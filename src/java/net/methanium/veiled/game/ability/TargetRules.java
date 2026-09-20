@@ -1,0 +1,66 @@
+package net.methanium.veiled.game.ability;
+
+import java.util.HashSet;
+
+public final class TargetRules {
+    private TargetRules() {}
+
+    public static final TargetRule NONE =
+        (context, target) ->
+            target instanceof AbilityTarget.NoTarget;
+
+    public static final TargetRule ANY_PLAYER =
+        (context, target) -> target instanceof AbilityTarget.PlayerTarget player
+            && context.session().findPlayer(player.playerId()) != null;
+
+    public static final TargetRule LIVING_PLAYER =
+        (context, target) -> {
+            if (!(target instanceof
+                    AbilityTarget.PlayerTarget playerTarget)) {
+                return false;
+            }
+
+            var player = context.session().findPlayer(playerTarget.playerId());
+            return player != null && player.alive();
+        };
+
+    public static final TargetRule OTHER_LIVING_PLAYER =
+        (context, target) -> {
+            if (!(target instanceof
+                    AbilityTarget.PlayerTarget playerTarget)) {
+                return false;
+            }
+
+            return !context.actor().id()
+                    .equals(playerTarget.playerId())
+                && context.session().findPlayer(playerTarget.playerId()) != null
+                && context.session().findPlayer(playerTarget.playerId()).alive();
+        };
+
+    public static TargetRule exactlyLivingPlayers(int amount, boolean allowSelf) {
+        return (context, target) -> {
+            if (!(target instanceof AbilityTarget.PlayerListTarget list)
+                    || list.players().size() != amount
+                    || new HashSet<>(list.players()).size() != amount) return false;
+            for (var id : list.players()) {
+                var selected = context.session().findPlayer(id);
+                if (selected == null || !selected.alive() || (!allowSelf && id.equals(context.actor().id()))) return false;
+            }
+            return true;
+        };
+    }
+
+    public static TargetRule playerRoleGuess(boolean allowSelf) {
+        return (context, target) -> target instanceof AbilityTarget.PlayerRoleGuessTarget guess
+            && context.session().findPlayer(guess.player()) != null
+            && (allowSelf || !context.actor().id().equals(guess.player()));
+    }
+
+    public static TargetRule guessList(int minimum, int maximum) {
+        return (context, target) -> {
+            if (!(target instanceof AbilityTarget.GuessListTarget list)
+                    || list.guesses().size() < minimum || list.guesses().size() > maximum) return false;
+            return list.guesses().stream().allMatch(guess -> context.session().findPlayer(guess.player()) != null);
+        };
+    }
+}

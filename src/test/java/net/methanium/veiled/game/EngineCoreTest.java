@@ -1,0 +1,65 @@
+package net.methanium.veiled.game;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.UUID;
+
+import org.junit.jupiter.api.Test;
+
+import net.methanium.veiled.game.ability.AbilityDefinition;
+import net.methanium.veiled.game.ability.AbilityInstance;
+import net.methanium.veiled.game.ability.AbilityTrigger;
+import net.methanium.veiled.game.ability.ActionWindow;
+import net.methanium.veiled.game.ability.ConsumptionTiming;
+import net.methanium.veiled.game.ability.DeliveryTiming;
+import net.methanium.veiled.game.ability.OwnerLifePolicy;
+import net.methanium.veiled.game.ability.PendingActionDeathPolicy;
+import net.methanium.veiled.game.ability.ResolutionStep;
+import net.methanium.veiled.game.ability.ResolutionTiming;
+import net.methanium.veiled.game.ability.TargetRules;
+import net.methanium.veiled.game.ability.UseResetPolicy;
+import net.methanium.veiled.game.meeting.BoardEntry;
+import net.methanium.veiled.game.meeting.BoardUpdate;
+import net.methanium.veiled.game.meeting.ExecutionBoard;
+import net.methanium.veiled.game.memory.MemoryKey;
+import net.methanium.veiled.game.memory.RuntimeMemory;
+
+class EngineCoreTest {
+    @Test
+    void runtimeMemoryKeepsTypedValues() {
+        RuntimeMemory memory = new RuntimeMemory();
+        MemoryKey<UUID> key = new MemoryKey<>("target", UUID.class);
+        UUID value = UUID.randomUUID();
+
+        memory.set(key, value);
+
+        assertEquals(value, memory.get(key).orElseThrow());
+    }
+
+    @Test
+    void abilityUsesResetAfterConsumption() {
+        AbilityDefinition definition = new AbilityDefinition(
+            "test", "", "", AbilityTrigger.ACTIVE_NIGHT, ActionWindow.NIGHT,
+            ResolutionTiming.NIGHT_END, ResolutionStep.CONTROL, DeliveryTiming.IMMEDIATE,
+            ConsumptionTiming.ON_SUCCESS, UseResetPolicy.EACH_NIGHT, OwnerLifePolicy.ALIVE_ONLY,
+            PendingActionDeathPolicy.CANCEL_ON_DEATH, 1, TargetRules.NONE, (context, intent, effects) -> true);
+        AbilityInstance ability = new AbilityInstance(definition);
+
+        ability.consume();
+        assertTrue(!ability.hasUses());
+        ability.resetUses();
+        assertTrue(ability.hasUses());
+    }
+
+    @Test
+    void boardTieDoesNotReplaceOccupant() {
+        ExecutionBoard board = new ExecutionBoard(1);
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+
+        assertTrue(board.consider(new BoardEntry(first, 2, 0), 1) instanceof BoardUpdate.Added);
+        assertTrue(board.consider(new BoardEntry(second, 2, 1), 1) instanceof BoardUpdate.Rejected);
+        assertEquals(first, board.executionOrder().getFirst().nominee());
+    }
+}

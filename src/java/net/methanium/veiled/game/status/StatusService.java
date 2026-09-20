@@ -1,0 +1,58 @@
+package net.methanium.veiled.game.status;
+
+import java.util.Iterator;
+
+import net.methanium.veiled.game.GameSession;
+import net.methanium.veiled.game.action.StatusApplication;
+import net.methanium.veiled.game.player.GamePlayer;
+import java.util.Optional;
+
+public final class StatusService {
+    private final GameSession session;
+
+    public StatusService(GameSession session) {
+        this.session = session;
+    }
+
+    public void apply(StatusApplication application) {
+        GamePlayer target = session.player(application.target());
+        target.statuses().removeIf(status -> status.definition().equals(application.status()));
+        target.statuses().add(new StatusInstance(application.status(), application.source(), session.round(), application.duration()));
+        session.audit("status_applied", application.target() + ":" + application.status().id());
+    }
+
+    public Optional<StatusInstance> find(GamePlayer player, StatusDefinition definition) {
+        return player.statuses().stream().filter(status -> status.definition().equals(definition)).findFirst();
+    }
+
+    public void remove(GamePlayer player, StatusDefinition definition) {
+        player.statuses().removeIf(status -> status.definition().equals(definition));
+    }
+
+    public boolean hasFlag(GamePlayer player, StatusFlag flag) {
+        return player.statuses().stream()
+            .anyMatch(status -> status.definition().flags().contains(flag));
+    }
+
+    public void expire(StatusExpiry expiry) {
+        for (GamePlayer player : session.players()) {
+            boolean removed = player.statuses().removeIf(status -> status.definition().expiry() == expiry);
+            if (removed) session.audit("status_expired", player.id() + ":" + expiry);
+        }
+    }
+
+    public void advanceRound() {
+        for (GamePlayer player : session.players()) {
+            Iterator<StatusInstance> iterator = player.statuses().iterator();
+            while (iterator.hasNext()) {
+                StatusInstance status = iterator.next();
+                if (status.definition().expiry() != StatusExpiry.AFTER_ROUNDS) continue;
+                status.decrementRound();
+                if (status.remainingRounds() <= 0) {
+                    session.audit("status_expired", player.id() + ":" + status.definition().id());
+                    iterator.remove();
+                }
+            }
+        }
+    }
+}

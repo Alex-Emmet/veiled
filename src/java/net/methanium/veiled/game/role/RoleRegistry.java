@@ -1,0 +1,50 @@
+package net.methanium.veiled.game.role;
+
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+public final class RoleRegistry {
+    private static final Map<
+        String,
+        RoleDefinition
+    > ROLES = new LinkedHashMap<>();
+
+    private RoleRegistry() {}
+
+    public static void register(
+        RoleDefinition role
+    ) {
+        if (ROLES.putIfAbsent(
+                role.id(),
+                role
+            ) != null) {
+            throw new IllegalArgumentException(
+                "Duplicate role id " + role.id()
+            );
+        }
+    }
+
+    public static Collection<RoleDefinition> all() {
+        return Collections.unmodifiableCollection(
+            ROLES.values()
+        );
+    }
+
+    public static RoleDefinition get(String id) {
+        var role = ROLES.get(id);
+
+        if (role == null) {
+            throw new IllegalArgumentException(
+                "Unknown role " + id
+            );
+        }
+
+        return role;
+    }
+
+    public static void initialize() {
+        net.methanium.veiled.game.production.ProductionContent.initialize();
+    }
+}

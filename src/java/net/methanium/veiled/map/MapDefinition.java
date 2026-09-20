@@ -1,0 +1,21 @@
+package net.methanium.veiled.map;
+
+import java.util.List;
+
+public record MapDefinition(
+    String id,
+    String displayName,
+
+    String levelId,
+
+    PositionRegion waitingSpawn,
+    PositionRegion daySpawn,
+
+    PositionRegion candidateBlock,
+
+    List<PositionRegion> houses,
+    List<PositionRegion> meetingSeats,
+    List<PositionRegion> executionPositions,
+
+    double mapRadius
+) {}

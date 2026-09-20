@@ -1,0 +1,50 @@
+package net.methanium.veiled;
+
+import net.fabricmc.api.ModInitializer;
+import net.minecraft.resources.Identifier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import net.methanium.veiled.command.VeiledCommands;
+import net.methanium.veiled.game.ability.AbilityRegistry;
+import net.methanium.veiled.game.ContentValidator;
+import net.methanium.veiled.game.development.DevelopmentAbilities;
+import net.methanium.veiled.game.development.DevelopmentRoles;
+import net.methanium.veiled.game.role.RoleRegistry;
+import net.methanium.veiled.game.status.StatusRegistry;
+import net.methanium.veiled.config.PresetRegistry;
+import net.methanium.veiled.item.VeiledItems;
+import net.methanium.veiled.network.VeiledNetworking;
+import net.methanium.veiled.server.ServerRuntime;
+
+public final class Veiled implements ModInitializer {
+    public static final String MOD_ID = "veiled";
+
+    public static final Logger LOGGER =
+        LoggerFactory.getLogger(MOD_ID);
+
+    public static Identifier id(String path) {
+        return Identifier.fromNamespaceAndPath(MOD_ID, path);
+    }
+
+    @Override
+    public void onInitialize() {
+        StatusRegistry.initialize();
+        AbilityRegistry.initialize();
+        RoleRegistry.initialize();
+        DevelopmentAbilities.initialize();
+        DevelopmentRoles.initialize();
+        PresetRegistry.initialize();
+        ContentValidator.validate();
+
+        VeiledItems.initialize();
+
+        VeiledNetworking.registerPayloadTypes();
+        VeiledNetworking.registerServerReceivers();
+
+        VeiledCommands.register();
+        ServerRuntime.register();
+
+        LOGGER.info("Veiled initialized");
+    }
+}

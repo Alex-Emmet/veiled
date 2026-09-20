@@ -1,0 +1,132 @@
+package net.methanium.veiled.game.action;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import net.methanium.veiled.game.DeathCause;
+import net.methanium.veiled.game.GameSession;
+import net.methanium.veiled.game.ability.AbilityDefinition;
+import net.methanium.veiled.game.ability.AbilityInstance;
+import net.methanium.veiled.game.ability.AbilityIntent;
+import net.methanium.veiled.game.ability.PendingActionDeathPolicy;
+import net.methanium.veiled.game.ability.ResolutionStep;
+import net.methanium.veiled.game.event.GameEvent;
+import net.methanium.veiled.game.player.GamePlayer;
+
+public final class NightResolver {
+    private final GameSession session;
+    private final AbilityExecutor executor;
+    private Map<UUID, AbilityIntent> intents = Map.of();
+    private int stepIndex;
+    private boolean started;
+    private boolean complete;
+    private NightResolutionState state = NightResolutionState.IDLE;
+    private long interactionDeadline;
+
+    private static final List<ResolutionStep> STEPS = List.of(
+        ResolutionStep.CONTROL,
+        ResolutionStep.INFORMATION_MODIFIERS,
+        ResolutionStep.PROTECTION_AND_LETHAL,
+        ResolutionStep.INFORMATION,
+        ResolutionStep.NIGHT_END
+    );
+
+    public NightResolver(GameSession session, AbilityExecutor executor, EffectResolver effects) {
+        this.session = session;
+        this.executor = executor;
+    }
+
+    public void resolve(Map<UUID, AbilityIntent> intents) {
+        begin(intents);
+        while (!complete && !session.prompts().hasPending()) {
+            tick(session.currentTick());
+            if (state == NightResolutionState.DEATH_INTERACTION_WINDOW
+                    && session.currentTick() < interactionDeadline) break;
+        }
+    }
+
+    public void begin(Map<UUID, AbilityIntent> intents) {
+        this.intents = Map.copyOf(intents);
+        stepIndex = 0;
+        started = true;
+        complete = false;
+        state = NightResolutionState.CONTROL;
+        interactionDeadline = 0;
+    }
+
+    public void tick(long currentTick) {
+        if (!started || complete) return;
+        if (session.prompts().hasPending() || session.resolution().blocked()) return;
+        if (state == NightResolutionState.DEATH_INTERACTION_WINDOW) {
+            if (currentTick < interactionDeadline) return;
+            session.resolution().pump();
+            if (!session.resolution().stable()) return;
+            if (session.checkWinConditions()) {
+                complete = true;
+                state = NightResolutionState.COMPLETE;
+                return;
+            }
+            state = NightResolutionState.INFORMATION;
+        }
+        if (stepIndex >= STEPS.size()) {
+            state = NightResolutionState.COMPLETE;
+            complete = true;
+            return;
+        }
+        ResolutionStep step = STEPS.get(stepIndex++);
+        state = stateFor(step);
+        List<AbilityResolution> results = resolveStep(step, intents);
+        session.applyAbilityResolutions(results,
+            step == ResolutionStep.PROTECTION_AND_LETHAL ? DeathCause.NIGHT_KILL : DeathCause.ABILITY);
+        if (step == ResolutionStep.PROTECTION_AND_LETHAL) {
+            interactionDeadline = currentTick + session.config().nightResolutionPromptTicks();
+            state = NightResolutionState.DEATH_INTERACTION_WINDOW;
+            return;
+        }
+        if (session.checkWinConditions() || session.prompts().hasPending()) return;
+        complete = stepIndex >= STEPS.size();
+        if (complete) state = NightResolutionState.COMPLETE;
+    }
+
+    private NightResolutionState stateFor(ResolutionStep step) {
+        return switch (step) {
+            case CONTROL -> NightResolutionState.CONTROL;
+            case INFORMATION_MODIFIERS -> NightResolutionState.INFORMATION_MODIFIERS;
+            case PROTECTION_AND_LETHAL -> NightResolutionState.LETHAL;
+            case INFORMATION -> NightResolutionState.INFORMATION;
+            case NIGHT_END -> NightResolutionState.NIGHT_END;
+            case DEATH_EFFECTS -> NightResolutionState.DEATH_INTERACTION_WINDOW;
+        };
+    }
+
+    public boolean started() { return started; }
+    public boolean complete() { return complete; }
+    public NightResolutionState state() { return state; }
+    public long interactionDeadline() { return interactionDeadline; }
+
+    public void reset() {
+        started = false;
+        complete = false;
+        state = NightResolutionState.IDLE;
+        intents = Map.of();
+        stepIndex = 0;
+        interactionDeadline = 0;
+    }
+
+    private List<AbilityResolution> resolveStep(ResolutionStep step, Map<UUID, AbilityIntent> intents) {
+        List<AbilityResolution> results = new ArrayList<>();
+        for (AbilityIntent intent : intents.values()) {
+            GamePlayer actor = session.player(intent.actorId());
+            AbilityInstance ability = session.findAbility(actor, intent.abilityInstanceId());
+            AbilityDefinition definition = ability.definition();
+            if (definition.resolutionStep() != step) continue;
+            if (!actor.alive() && definition.pendingDeathPolicy() == PendingActionDeathPolicy.CANCEL_ON_DEATH) continue;
+            results.add(executor.execute(intent, null));
+        }
+        results.addAll(session.events().dispatchAutomatic(new GameEvent.NightStep(session.round(), step),
+            ability -> ability.definition().resolutionStep() == step));
+        return results;
+    }
+}

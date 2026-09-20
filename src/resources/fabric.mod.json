@@ -1,0 +1,27 @@
+{
+	"schemaVersion": 1,
+	"id": "veiled",
+	"version": "${version}",
+	"name": "Veiled",
+	"description": "Minecraft implementation of Veiled.",
+	"authors": [
+		"Methanium"
+	],
+	"license": "All-Rights-Reserved",
+	"icon": "assets/veiled/icon.png",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"net.methanium.veiled.Veiled"
+		],
+		"client": [
+			"net.methanium.veiled.client.VeiledClient"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=0.19.5",
+		"minecraft": "~26.3",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}

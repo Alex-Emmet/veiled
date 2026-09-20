@@ -1,0 +1,26 @@
+package net.methanium.veiled.game.death;
+
+import java.util.List;
+import java.util.UUID;
+
+import net.methanium.veiled.game.DeathCause;
+import net.methanium.veiled.game.MatchPhase;
+import net.methanium.veiled.game.role.Team;
+import net.methanium.veiled.game.history.RoleSnapshot;
+
+public record DeathRecord(UUID victim, DeathCause cause, int round, MatchPhase phase,
+        List<DeathSource> sources, RoleSnapshot victimRole, int livingBeforeBatch, int livingAfterBatch) {
+    public DeathRecord(UUID victim, DeathCause cause, int round, MatchPhase phase, List<DeathSource> sources) {
+        this(victim, cause, round, phase, sources, null, -1, -1);
+    }
+
+    public DeathRecord { sources = List.copyOf(sources); }
+
+    public boolean causedByDemonKill() {
+        return sources.stream().anyMatch(source -> source.attackKind() == AttackKind.DEMON_NIGHT_KILL);
+    }
+
+    public boolean causedByGoodAbility() {
+        return sources.stream().anyMatch(source -> source.actorTeam() == Team.GOOD);
+    }
+}

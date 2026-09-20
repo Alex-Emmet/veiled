@@ -1,0 +1,84 @@
+package net.methanium.veiled.game.death;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import net.methanium.veiled.game.DeathCause;
+import net.methanium.veiled.game.GameSession;
+import net.methanium.veiled.game.player.GamePlayer;
+import net.methanium.veiled.game.history.RoleSnapshot;
+
+public final class DeathService {
+    private final GameSession session;
+
+    public DeathService(GameSession session) { this.session = session; }
+
+    public List<DeathRecord> resolve(Collection<DeathRequest> requests) {
+        int livingBefore = (int) session.players().stream().filter(GamePlayer::alive).count();
+        Map<UUID, DeathRequest> merged = new LinkedHashMap<>();
+        for (DeathRequest initial : requests) {
+            DeathRequest request = applyInterceptors(initial);
+            if (request == null) continue;
+            GamePlayer victim = session.player(request.victim());
+            if (!victim.alive()) continue;
+            DeathRequest previous = merged.get(victim.id());
+            if (previous == null) {
+                merged.put(victim.id(), request);
+            } else {
+                List<DeathSource> sources = new ArrayList<>(previous.sources());
+                sources.addAll(request.sources());
+                merged.put(victim.id(), new DeathRequest(victim.id(), previous.cause(), sources,
+                    previous.replaceable() && request.replaceable()));
+            }
+        }
+
+        List<GamePlayer> victims = merged.keySet().stream()
+            .map(session::player).filter(GamePlayer::alive).toList();
+        Map<UUID, RoleSnapshot> snapshots = new LinkedHashMap<>();
+        for (GamePlayer victim : victims) {
+            var definition = victim.role().definition();
+            snapshots.put(victim.id(), new RoleSnapshot(definition.id(), definition.team(), definition.archetype()));
+        }
+        for (GamePlayer victim : victims) victim.markDead();
+
+        int livingAfter = livingBefore - victims.size();
+        List<DeathRecord> records = new ArrayList<>();
+        for (GamePlayer victim : victims) {
+            DeathRequest request = merged.get(victim.id());
+            DeathRecord record = new DeathRecord(victim.id(), request.cause(), session.round(),
+                session.phase(), request.sources(), snapshots.get(victim.id()), livingBefore, livingAfter);
+            session.history().death(record);
+            session.audit("death", record.toString());
+            records.add(record);
+        }
+        return List.copyOf(records);
+    }
+
+    public DeathRecord resolve(UUID victim, DeathCause cause) {
+        return resolve(List.of(new DeathRequest(victim, cause, List.of(), false))).stream()
+            .findFirst().orElse(null);
+    }
+
+    private DeathRequest applyInterceptors(DeathRequest initial) {
+        if (!initial.replaceable()) return initial;
+        DeathRequest current = initial;
+        for (GamePlayer player : session.players()) {
+            if (player.role() == null) continue;
+            for (DeathInterceptor interceptor : player.role().definition().deathInterceptors()) {
+                DeathInterception result = interceptor.intercept(
+                    new DeathInterceptionContext(session, player, player.role()), current);
+                current = switch (result) {
+                    case DeathInterception.Unchanged unchanged -> unchanged.request();
+                    case DeathInterception.Redirected redirected -> redirected.request();
+                    case DeathInterception.Cancelled ignored -> null;
+                };
+                if (current == null) return null;
+            }
+        }
+        return current;
+    }
+}

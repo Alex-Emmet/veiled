@@ -1,0 +1,96 @@
+package net.methanium.veiled.game.event;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.UUID;
+import java.util.function.Predicate;
+
+import net.methanium.veiled.game.GameSession;
+import net.methanium.veiled.game.action.AbilityExecutor;
+import net.methanium.veiled.game.action.AbilityResolution;
+import net.methanium.veiled.game.ability.AbilityInstance;
+import net.methanium.veiled.game.ability.AbilityIntent;
+import net.methanium.veiled.game.ability.AbilityTarget;
+import net.methanium.veiled.game.ability.AbilityTrigger;
+import net.methanium.veiled.game.player.GamePlayer;
+import net.methanium.veiled.game.ability.TriggerInteraction;
+import net.methanium.veiled.game.prompt.PendingAbilityPrompt;
+
+public final class GameEventBus {
+    private final GameSession session;
+    private final AbilityExecutor executor;
+
+    public GameEventBus(GameSession session, AbilityExecutor executor) {
+        this.session = session;
+        this.executor = executor;
+    }
+
+    public List<AbilityResolution> collect(GameEvent event) {
+        List<AbilityResolution> results = new ArrayList<>();
+        for (GamePlayer player : session.players()) {
+            for (AbilityInstance ability : player.abilities()) {
+                if (!matches(player, ability, event)) continue;
+                results.add(executor.execute(
+                    new AbilityIntent(player.id(), ability.instanceId(), new AbilityTarget.NoTarget()), event));
+            }
+        }
+        return results;
+    }
+
+    public List<AbilityResolution> dispatchAutomatic(GameEvent event, Predicate<AbilityInstance> filter) {
+        List<AbilityResolution> results = new ArrayList<>();
+        for (GamePlayer player : session.players()) {
+            for (AbilityInstance ability : player.abilities()) {
+                if (!filter.test(ability) || !matches(player, ability, event)) continue;
+                results.add(executor.execute(
+                    new AbilityIntent(player.id(), ability.instanceId(), new AbilityTarget.NoTarget()), event));
+            }
+        }
+        return results;
+    }
+
+    public TriggerDispatch dispatch(Collection<GameEvent> events) {
+        List<AbilityResolution> automatic = new ArrayList<>();
+        List<PendingAbilityPrompt> prompts = new ArrayList<>();
+        for (GameEvent event : events) {
+            for (GamePlayer player : session.players()) {
+                for (AbilityInstance ability : player.abilities()) {
+                    if (!matches(player, ability, event)) continue;
+                    if (ability.definition().triggerInteraction() == TriggerInteraction.PROMPTED) {
+                        prompts.add(new PendingAbilityPrompt(UUID.randomUUID(), player.id(), ability.instanceId(), event,
+                            ability.definition().targetSpec(), ability.definition().promptVisibility(),
+                            session.currentTick() + session.config().nightResolutionPromptTicks()));
+                    } else {
+                        automatic.add(executor.execute(new AbilityIntent(player.id(), ability.instanceId(),
+                            new AbilityTarget.NoTarget()), event));
+                    }
+                }
+            }
+        }
+        return new TriggerDispatch(automatic, prompts);
+    }
+
+    private boolean matches(GamePlayer owner, AbilityInstance ability, GameEvent event) {
+        return triggerMatches(ability.definition().trigger(), event)
+            && ability.definition().eventRule().matches(session, owner, ability, event);
+    }
+
+    private boolean triggerMatches(AbilityTrigger trigger, GameEvent event) {
+        return switch (event) {
+            case GameEvent.GameStarted ignored -> trigger == AbilityTrigger.START_OF_GAME;
+            case GameEvent.MorningStarted ignored -> trigger == AbilityTrigger.ON_MORNING;
+            case GameEvent.EveningStarted ignored -> trigger == AbilityTrigger.ON_EVENING;
+            case GameEvent.PlayerDied death -> trigger == AbilityTrigger.ON_DEATH
+                || (trigger == AbilityTrigger.ON_EXECUTION
+                    && death.cause() == net.methanium.veiled.game.DeathCause.EXECUTION);
+            case GameEvent.PlayerExecuted ignored -> trigger == AbilityTrigger.ON_EXECUTION;
+            case GameEvent.PlayerNominated ignored -> trigger == AbilityTrigger.ON_NOMINATION;
+            case GameEvent.VoteLocked ignored -> trigger == AbilityTrigger.ON_VOTE_LOCK;
+            case GameEvent.MeetingEnded ignored -> trigger == AbilityTrigger.ON_MEETING_END;
+            case GameEvent.PlayerRevived ignored -> trigger == AbilityTrigger.ON_REVIVE;
+            case GameEvent.RoleChanged ignored -> trigger == AbilityTrigger.ON_ROLE_CHANGE;
+            case GameEvent.NightStep ignored -> trigger == AbilityTrigger.EACH_NIGHT;
+        };
+    }
+}

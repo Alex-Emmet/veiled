@@ -1,0 +1,6 @@
+{
+  "win.veiled.good.no_instigator": "Your team wins if no living Instigator remains.",
+  "win.veiled.bad.final_three": "Your team wins if a living Instigator is among the final 3 living players.",
+  "win.veiled.mayor.no_execution": "Your team wins if exactly 3 players are alive and a meeting ends without an execution.",
+  "win.veiled.saint.executed": "The opposing team wins if the Saint is executed."
+}
