@@ -113,15 +113,21 @@ public final class MeetingController {
     }
 
     private void tickVoting(long tick) {
-        if (currentVote.complete()) resolveVote();
-        else if (tick >= currentTurnEndTick) {
-            lockCurrentVoter(tick);
-            if (currentVote.complete()) resolveVote();
+        if (currentVote == null) {
+            throw new IllegalStateException("VOTING state without VoteSession");
         }
+        if (currentVote.complete()) {
+            resolveVote();
+            return;
+        }
+        if (tick >= currentTurnEndTick) lockCurrentVoter(tick);
     }
 
     private void lockCurrentVoter(long tick) {
         UUID voterId = currentVote.currentVoter();
+        if (voterId == null) {
+            throw new IllegalStateException("Attempted to lock a completed vote");
+        }
         GamePlayer voter = session.player(voterId);
         VoteIntent intent = voter.voting().handState() == HandState.UP ? VoteIntent.YES : VoteIntent.NO;
         voteRoleSnapshots.put(voterId, snapshot(voterId));
@@ -129,9 +135,11 @@ public final class MeetingController {
         session.resolveEvent(new GameEvent.VoteLocked(voterId, currentVote.nominee(), intent));
         session.audit("vote_lock", voterId + ":" + intent);
         currentVote.advance();
-        if (!currentVote.complete()) {
-            beginCurrentVoterTurn(tick);
+        if (currentVote.complete()) {
+            resolveVote();
+            return;
         }
+        beginCurrentVoterTurn(tick);
     }
 
     private void resolveVote() {
@@ -185,6 +193,7 @@ public final class MeetingController {
         }
         nextExecutionEndTick = tick + session.config().executionIntervalTicks();
         state = MeetingState.EXECUTING;
+        session.synchronizeViewsPublic();
     }
 
     private void tickExecution(long tick) {
@@ -209,6 +218,7 @@ public final class MeetingController {
             session.onMeetingFinished();
         } else {
             nextExecutionEndTick = tick + session.config().executionIntervalTicks();
+            session.synchronizeViewsPublic();
         }
     }
 
@@ -318,7 +328,6 @@ public final class MeetingController {
     public UUID currentNominee() { return currentVote == null ? pendingNominee : currentVote.nominee(); }
     public UUID currentVoter() { return currentVote == null ? null : currentVote.currentVoter(); }
     public long discussionRemainingTicks() { return discussionRemainingTicks; }
-    public long currentTurnEndTick() { return currentVote == null ? 0 : currentTurnEndTick; }
     public long nominationEndTick() { return state == MeetingState.NOMINATION_PENDING ? nominationEndTick : 0; }
     public List<UUID> boardOccupants() { return executionBoard.executionOrder().stream().map(BoardEntry::nominee).toList(); }
 

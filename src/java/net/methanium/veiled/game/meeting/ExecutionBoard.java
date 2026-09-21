@@ -10,6 +10,9 @@ public final class ExecutionBoard {
     private final List<BoardEntry> entries = new ArrayList<>();
 
     public ExecutionBoard(int capacity) {
+        if (capacity <= 0) {
+            throw new IllegalArgumentException("Execution board capacity must be positive");
+        }
         this.capacity = capacity;
     }
 

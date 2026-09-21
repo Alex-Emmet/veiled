@@ -9,8 +9,6 @@ import java.nio.file.StandardCopyOption;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 
 import net.fabricmc.loader.api.FabricLoader;
 
@@ -29,23 +27,8 @@ public final class ConfigStore {
                 saveWaitingConfig(defaults);
                 return defaults;
             }
-            JsonObject json = JsonParser.parseString(
-                Files.readString(WAITING, StandardCharsets.UTF_8)
-            ).getAsJsonObject();
-            JsonObject gameConfig = json.getAsJsonObject("gameConfig");
-            if (!gameConfig.has("voterTurnMinTicks")
-                    || !gameConfig.has("voterTurnMaxTicks")) {
-                long oldValue = gameConfig.has("voterTurnTicks")
-                    ? gameConfig.get("voterTurnTicks").getAsLong()
-                    : 100L;
-                gameConfig.addProperty("voterTurnMinTicks", oldValue);
-                gameConfig.addProperty(
-                    "voterTurnMaxTicks",
-                    oldValue == 100L ? 200L : oldValue
-                );
-                gameConfig.remove("voterTurnTicks");
-            }
-            WaitingConfig config = GSON.fromJson(json, WaitingConfig.class);
+            WaitingConfig config = GSON.fromJson(
+                Files.readString(WAITING, StandardCharsets.UTF_8), WaitingConfig.class);
             ConfigValidator.validate(config);
             return config;
         } catch (IOException | RuntimeException exception) {

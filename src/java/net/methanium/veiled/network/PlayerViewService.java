@@ -10,6 +10,7 @@ import net.methanium.veiled.game.ability.AbilityTarget;
 import net.methanium.veiled.game.ability.TargetSpec;
 import net.methanium.veiled.game.ability.TargetSpecContext;
 import net.methanium.veiled.game.player.GamePlayer;
+import net.methanium.veiled.game.meeting.MeetingState;
 import net.methanium.veiled.game.role.RoleDefinition;
 import net.methanium.veiled.game.role.RoleRegistry;
 import net.methanium.veiled.network.view.AbilityView;
@@ -19,6 +20,7 @@ import net.methanium.veiled.network.view.KnowledgeView;
 import net.methanium.veiled.network.view.MeetingPublicView;
 import net.methanium.veiled.network.view.PlayerGameView;
 import net.methanium.veiled.network.view.PlayerPublicView;
+import net.methanium.veiled.network.view.PrivateVoteView;
 import net.methanium.veiled.network.view.PositionView;
 import net.methanium.veiled.network.view.RolePublicView;
 
@@ -32,9 +34,13 @@ public final class PlayerViewService {
             )).toList();
 
         RoleDefinition role = viewer.role().apparentDefinition();
+        boolean voting = session.meeting().state() == MeetingState.VOTING;
+        UUID currentVoter = session.meeting().currentVoter();
+        boolean yourVoteTurn = voting && viewerId.equals(currentVoter);
+        long publicTicksRemaining = voting ? 0 : session.phaseTicksRemaining();
         return new PlayerGameView(
             viewer.id(),
-            session.phase(), session.round(), session.phaseTicksRemaining(),
+            session.phase(), session.round(), publicTicksRemaining,
             role.id(), role.nameTranslationKey(), role.team().name(), role.archetype().name(),
             viewer.alive(), viewer.nightReady(), viewer.voting().deadYesVotesRemaining(),
             viewer.abilities().stream().map(ability -> ability(session, viewer, ability)).toList(),
@@ -52,12 +58,16 @@ public final class PlayerViewService {
             new MeetingPublicView(
                 session.meeting().state(),
                 session.meeting().currentNominee(),
-                session.meeting().currentVoter(),
                 session.meeting().boardOccupants(),
                 session.meeting().discussionRemainingTicks(),
-                session.meeting().currentTurnEndTick(),
                 session.meeting().nominationEndTick()
-            )
+            ),
+            yourVoteTurn
+                ? new PrivateVoteView(
+                    true,
+                    session.meeting().remainingTicks(session.currentTick())
+                )
+                : PrivateVoteView.inactive()
         );
     }
 

@@ -33,8 +33,22 @@ public final class VeiledHud {
     }
 
     private static void renderTimer(GuiGraphicsExtractor graphics, PlayerGameView view) {
+        if (view.phase() == MatchPhase.MEETING
+                && view.meeting().state() == MeetingState.VOTING) {
+            renderLabel(graphics, "VOTING");
+            return;
+        }
+
         long ticks = ClientUiState.remainingTicks();
         Component text = Component.literal(timerLabel(view) + "  " + formatTicks(ticks));
+        renderText(graphics, text);
+    }
+
+    private static void renderLabel(GuiGraphicsExtractor graphics, String label) {
+        renderText(graphics, Component.literal(label));
+    }
+
+    private static void renderText(GuiGraphicsExtractor graphics, Component text) {
         Minecraft minecraft = Minecraft.getInstance();
         int textWidth = minecraft.font.width(text);
         int x = (graphics.guiWidth() - textWidth) / 2;

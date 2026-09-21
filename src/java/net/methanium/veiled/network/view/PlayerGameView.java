@@ -33,5 +33,6 @@ public record PlayerGameView(
 
     PositionView requiredPosition,
 
-    MeetingPublicView meeting
+    MeetingPublicView meeting,
+    PrivateVoteView vote
 ) {}

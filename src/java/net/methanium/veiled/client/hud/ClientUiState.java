@@ -1,7 +1,6 @@
 package net.methanium.veiled.client.hud;
 
 import net.methanium.veiled.client.ClientGameState;
-import net.methanium.veiled.game.meeting.MeetingState;
 import net.methanium.veiled.network.view.PlayerGameView;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
@@ -11,8 +10,10 @@ public final class ClientUiState {
     private static final int MAX_VOTE_DOTS = 40;
 
     private static long clientTick;
-    private static long remainingAtSync;
-    private static long syncClientTick;
+    private static long phaseRemainingAtSync;
+    private static long phaseSyncClientTick;
+    private static long voteRemainingAtSync;
+    private static long voteSyncClientTick;
     private static Popup popup;
     private static int lastVoteDots = -1;
     private static boolean ownsActionBar;
@@ -20,8 +21,13 @@ public final class ClientUiState {
     private ClientUiState() {}
 
     public static void onViewChanged(PlayerGameView previous, PlayerGameView current) {
-        remainingAtSync = current.ticksRemaining();
-        syncClientTick = clientTick;
+        phaseRemainingAtSync = current.ticksRemaining();
+        phaseSyncClientTick = clientTick;
+
+        if (current.vote() != null && current.vote().yourTurn()) {
+            voteRemainingAtSync = current.vote().ticksRemaining();
+            voteSyncClientTick = clientTick;
+        }
 
         if (isMyVoteTurn(current) && !isMyVoteTurn(previous)) {
             showPopup(Component.translatable("hud.veiled.you_are_voting"), 20);
@@ -35,7 +41,11 @@ public final class ClientUiState {
     }
 
     public static long remainingTicks() {
-        return Math.max(0, remainingAtSync - (clientTick - syncClientTick));
+        return Math.max(0, phaseRemainingAtSync - (clientTick - phaseSyncClientTick));
+    }
+
+    public static long voteRemainingTicks() {
+        return Math.max(0, voteRemainingAtSync - (clientTick - voteSyncClientTick));
     }
 
     public static Component popupText() {
@@ -48,10 +58,8 @@ public final class ClientUiState {
 
     private static boolean isMyVoteTurn(PlayerGameView view) {
         return view != null
-            && view.meeting() != null
-            && view.meeting().state() == MeetingState.VOTING
-            && view.meeting().currentVoter() != null
-            && view.selfId().equals(view.meeting().currentVoter());
+            && view.vote() != null
+            && view.vote().yourTurn();
     }
 
     private static void updateVoteActionBar(Minecraft minecraft) {
@@ -62,7 +70,7 @@ public final class ClientUiState {
             return;
         }
 
-        long remaining = remainingTicks();
+        long remaining = voteRemainingTicks();
         int dots = (int) Math.min(
             MAX_VOTE_DOTS,
             (remaining + VOTE_STEP_TICKS - 1) / VOTE_STEP_TICKS
@@ -91,8 +99,10 @@ public final class ClientUiState {
 
     public static void clear(Minecraft minecraft) {
         clearVoteActionBar(minecraft);
-        remainingAtSync = 0;
-        syncClientTick = clientTick;
+        phaseRemainingAtSync = 0;
+        phaseSyncClientTick = clientTick;
+        voteRemainingAtSync = 0;
+        voteSyncClientTick = clientTick;
         popup = null;
         lastVoteDots = -1;
     }

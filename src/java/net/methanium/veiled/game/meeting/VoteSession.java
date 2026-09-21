@@ -31,6 +31,9 @@ public final class VoteSession {
     }
 
     public UUID currentVoter() {
+        if (complete()) {
+            return null;
+        }
         return order.get(currentIndex);
     }
 
