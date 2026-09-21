@@ -9,6 +9,8 @@ import java.nio.file.StandardCopyOption;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 import net.fabricmc.loader.api.FabricLoader;
 
@@ -27,8 +29,23 @@ public final class ConfigStore {
                 saveWaitingConfig(defaults);
                 return defaults;
             }
-            WaitingConfig config = GSON.fromJson(
-                Files.readString(WAITING, StandardCharsets.UTF_8), WaitingConfig.class);
+            JsonObject json = JsonParser.parseString(
+                Files.readString(WAITING, StandardCharsets.UTF_8)
+            ).getAsJsonObject();
+            JsonObject gameConfig = json.getAsJsonObject("gameConfig");
+            if (!gameConfig.has("voterTurnMinTicks")
+                    || !gameConfig.has("voterTurnMaxTicks")) {
+                long oldValue = gameConfig.has("voterTurnTicks")
+                    ? gameConfig.get("voterTurnTicks").getAsLong()
+                    : 100L;
+                gameConfig.addProperty("voterTurnMinTicks", oldValue);
+                gameConfig.addProperty(
+                    "voterTurnMaxTicks",
+                    oldValue == 100L ? 200L : oldValue
+                );
+                gameConfig.remove("voterTurnTicks");
+            }
+            WaitingConfig config = GSON.fromJson(json, WaitingConfig.class);
             ConfigValidator.validate(config);
             return config;
         } catch (IOException | RuntimeException exception) {
@@ -57,8 +74,15 @@ public final class ConfigStore {
         config.setMapId("development");
         config.setPresetId("development");
         config.setGameConfig(new GameConfig(
-            40, 1200, 200, 1200, 200, 100, 40, 200, 200, 1200,
-            100, 40, 0.15, 1, 2, 2, 40, 20, 100));
+            40, 1200,
+            200, 1200, 200,
+            100, 200,
+            40, 200,
+            200, 1200,
+            100, 40, 0.15,
+            1, 2, 2,
+            40,
+            20, 100));
         return config;
     }
 }

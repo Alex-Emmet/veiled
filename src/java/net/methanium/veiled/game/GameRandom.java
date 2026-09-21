@@ -22,6 +22,13 @@ public final class GameRandom {
         return random.nextDouble() < probability;
     }
 
+    public int betweenInclusive(int minInclusive, int maxInclusive) {
+        if (minInclusive > maxInclusive) {
+            throw new IllegalArgumentException("Minimum exceeds maximum");
+        }
+        return minInclusive + random.nextInt(maxInclusive - minInclusive + 1);
+    }
+
     public <T> List<T> shuffled(Collection<T> input) {
         List<T> result = new ArrayList<>(input);
         Collections.shuffle(result, random);

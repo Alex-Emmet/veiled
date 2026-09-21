@@ -137,14 +137,6 @@ public final class VeiledScreen
         if (view == null) return;
         graphics.text(
             font,
-            Component.literal(view.phase().name() + "  " + view.ticksRemaining()),
-            12,
-            height - 46,
-            0xFFFFFFFF,
-            false
-        );
-        graphics.text(
-            font,
             Component.literal(view.alive() ? "Alive" : "Dead"),
             12,
             height - 32,

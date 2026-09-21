@@ -18,6 +18,8 @@ import net.methanium.veiled.position.PositionAssignment;
 import net.methanium.veiled.server.GameRuleException;
 
 public final class MeetingController {
+    private static final int VOTE_COUNTDOWN_STEP_TICKS = 5;
+
     private final GameSession session;
     private final ExecutionBoard executionBoard;
     private MeetingState state = MeetingState.POSITIONING;
@@ -128,8 +130,7 @@ public final class MeetingController {
         session.audit("vote_lock", voterId + ":" + intent);
         currentVote.advance();
         if (!currentVote.complete()) {
-            currentTurnEndTick = tick + session.config().voterTurnTicks();
-            session.synchronizeViewsPublic();
+            beginCurrentVoterTurn(tick);
         }
     }
 
@@ -234,8 +235,19 @@ public final class MeetingController {
 
     private void startVote(UUID nominee, long tick) {
         currentVote = new VoteSession(nominee, createVotingOrder(nominee));
-        currentTurnEndTick = tick + session.config().voterTurnTicks();
         state = MeetingState.VOTING;
+        beginCurrentVoterTurn(tick);
+    }
+
+    private void beginCurrentVoterTurn(long tick) {
+        int minSteps = Math.toIntExact(
+            session.config().voterTurnMinTicks() / VOTE_COUNTDOWN_STEP_TICKS
+        );
+        int maxSteps = Math.toIntExact(
+            session.config().voterTurnMaxTicks() / VOTE_COUNTDOWN_STEP_TICKS
+        );
+        int steps = session.random().betweenInclusive(minSteps, maxSteps);
+        currentTurnEndTick = tick + (long) steps * VOTE_COUNTDOWN_STEP_TICKS;
         session.synchronizeViewsPublic();
     }
 

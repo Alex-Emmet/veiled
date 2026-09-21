@@ -662,6 +662,7 @@ public final class GameSession {
             currentTick(),
             0
         );
+        synchronizeViews();
     }
 
     private void tickMorning(long tick) {

@@ -2,6 +2,7 @@ package net.methanium.veiled.client;
 
 import com.google.gson.Gson;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.methanium.veiled.client.hud.ClientUiState;
 import net.methanium.veiled.client.screen.VeiledScreen;
 import net.methanium.veiled.network.payload.GameViewPayload;
 import net.methanium.veiled.network.payload.OpenGameScreenPayload;
@@ -29,14 +30,19 @@ public final class VeiledClientNetworking {
             );
         ClientPlayNetworking.registerGlobalReceiver(
             SessionEndedPayload.TYPE,
-            (payload, context) -> context.client().execute(ClientGameState::clear)
+            (payload, context) -> context.client().execute(() -> {
+                ClientUiState.clear(context.client());
+                ClientGameState.clear();
+            })
         );
         ClientPlayNetworking.registerGlobalReceiver(
             ActionResultPayload.TYPE,
             (payload, context) -> context.client().execute(() -> {
-                if (!payload.success() && context.client().player != null) {
-                    context.client().player.sendOverlayMessage(
-                        Component.literal(payload.action() + " rejected: " + payload.reason()));
+                if (!payload.success()) {
+                    ClientUiState.showPopup(
+                        Component.literal(payload.action() + " rejected: " + payload.reason()),
+                        40
+                    );
                 }
             })
         );

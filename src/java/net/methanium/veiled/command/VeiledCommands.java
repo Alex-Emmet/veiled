@@ -516,7 +516,9 @@ public final class VeiledCommands {
             "Game configuration:",
             "morningTicks=" + config.morningTicks() + ", freeDayTicks=" + config.freeDayTicks(),
             "meetingPositioningTicks=" + config.meetingPositioningTicks() + ", meetingTicks=" + config.meetingTicks(),
-            "postNominationMinimumTicks=" + config.postNominationMinimumTicks() + ", voterTurnTicks=" + config.voterTurnTicks(),
+            "postNominationMinimumTicks=" + config.postNominationMinimumTicks()
+                + ", voterTurnMinTicks=" + config.voterTurnMinTicks()
+                + ", voterTurnMaxTicks=" + config.voterTurnMaxTicks(),
             "eveningTicks=" + config.eveningTicks() + ", returnHomeTicks=" + config.returnHomeTicks(),
             "positionGraceTicks=" + config.positionGraceTicks() + ", positionPullTicks=" + config.positionPullTicks()
                 + ", pullStrength=" + config.pullStrength(),

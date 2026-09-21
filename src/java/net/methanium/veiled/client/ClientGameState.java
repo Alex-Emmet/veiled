@@ -1,5 +1,6 @@
 package net.methanium.veiled.client;
 
+import net.methanium.veiled.client.hud.ClientUiState;
 import net.methanium.veiled.network.view.PlayerGameView;
 
 public final class ClientGameState {
@@ -18,7 +19,9 @@ public final class ClientGameState {
     public static void update(
         PlayerGameView newView
     ) {
+        PlayerGameView previous = view;
         view = newView;
+        ClientUiState.onViewChanged(previous, newView);
     }
 
     public static void clear() {

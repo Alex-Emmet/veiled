@@ -7,7 +7,8 @@ public record GameConfig(
     long meetingPositioningTicks,
     long meetingTicks,
     long postNominationMinimumTicks,
-    long voterTurnTicks,
+    long voterTurnMinTicks,
+    long voterTurnMaxTicks,
 
     long eveningTicks,
     long returnHomeTicks,
@@ -31,28 +32,32 @@ public record GameConfig(
 ) {
     public GameConfig(
         long morningTicks, long freeDayTicks, long meetingPositioningTicks,
-        long meetingTicks, long postNominationMinimumTicks, long voterTurnTicks,
+        long meetingTicks, long postNominationMinimumTicks,
+        long voterTurnMinTicks, long voterTurnMaxTicks,
         long eveningTicks, long returnHomeTicks, long nightMinimumTicks,
         long nightMaximumTicks, long positionGraceTicks, long positionPullTicks,
         double pullStrength, int configuredExecutionSlots, int deadYesVoteLimit,
         int instigatorSafeClaimCount, long gameEndTicks
     ) {
         this(morningTicks, freeDayTicks, meetingPositioningTicks, meetingTicks,
-            postNominationMinimumTicks, voterTurnTicks, eveningTicks, returnHomeTicks,
+            postNominationMinimumTicks, voterTurnMinTicks, voterTurnMaxTicks,
+            eveningTicks, returnHomeTicks,
             nightMinimumTicks, nightMaximumTicks, positionGraceTicks, positionPullTicks,
             pullStrength, configuredExecutionSlots, deadYesVoteLimit, instigatorSafeClaimCount,
-            gameEndTicks, 20, voterTurnTicks, 100);
+            gameEndTicks, 20, voterTurnMinTicks, 100);
     }
 
     public GameConfig(long morningTicks, long freeDayTicks, long meetingPositioningTicks,
-            long meetingTicks, long postNominationMinimumTicks, long voterTurnTicks,
+            long meetingTicks, long postNominationMinimumTicks,
+            long voterTurnMinTicks, long voterTurnMaxTicks,
             long eveningTicks, long returnHomeTicks, long nightMinimumTicks,
             long nightMaximumTicks, long positionGraceTicks, long positionPullTicks,
             double pullStrength, int configuredExecutionSlots, int deadYesVoteLimit,
             int instigatorSafeClaimCount, long gameEndTicks, long nominationDelayTicks,
             long executionIntervalTicks) {
         this(morningTicks, freeDayTicks, meetingPositioningTicks, meetingTicks,
-            postNominationMinimumTicks, voterTurnTicks, eveningTicks, returnHomeTicks,
+            postNominationMinimumTicks, voterTurnMinTicks, voterTurnMaxTicks,
+            eveningTicks, returnHomeTicks,
             nightMinimumTicks, nightMaximumTicks, positionGraceTicks, positionPullTicks,
             pullStrength, configuredExecutionSlots, deadYesVoteLimit, instigatorSafeClaimCount,
             gameEndTicks, nominationDelayTicks, executionIntervalTicks, 100);
