@@ -10,9 +10,8 @@ import net.methanium.veiled.game.death.DeathSource;
 import net.methanium.veiled.game.death.LethalImmunityContext;
 import net.methanium.veiled.game.event.GameEvent;
 import net.methanium.veiled.game.role.RoleRegistry;
+import net.methanium.veiled.game.role.RoleModifierBinding;
 import net.methanium.veiled.game.status.StatusFlag;
-import net.methanium.veiled.game.storyteller.StorytellerRequest;
-import java.util.UUID;
 
 public final class EffectResolver {
     private final GameSession session;
@@ -31,7 +30,6 @@ public final class EffectResolver {
         applyKnowledge(results);
         applyExecutions(results, events);
         events.addAll(resolveLethalBatch(results, lethalCause));
-        applyStorytellerRequests(results);
         deliverObservations(results);
         return new EffectApplicationResult(events);
     }
@@ -92,15 +90,6 @@ public final class EffectResolver {
         }
     }
 
-    private void applyStorytellerRequests(List<AbilityResolution> results) {
-        for (AbilityResolution result : results) {
-            for (StorytellerRequestEffect request : result.effects().storytellerRequests()) {
-                session.storyteller().request(new StorytellerRequest(UUID.randomUUID(), request.source(),
-                    result.ability().instanceId(), request.type(), request.prompt(), request.handlerId()));
-            }
-        }
-    }
-
     private List<GameEvent> resolveLethalBatch(List<AbilityResolution> results, DeathCause cause) {
         List<LethalAttempt> surviving = new ArrayList<>();
         List<GameEvent> events = new ArrayList<>();
@@ -116,7 +105,8 @@ public final class EffectResolver {
                 }
                 var target = session.player(attempt.target());
                 boolean roleImmune = target.role().definition().lethalImmunities().stream()
-                    .anyMatch(rule -> rule.blocks(new LethalImmunityContext(session, target), attempt));
+                    .filter(binding -> binding.active(target))
+                    .anyMatch(binding -> binding.modifier().blocks(new LethalImmunityContext(session, target), attempt));
                 if (!attempt.policy().ignoresImmunity() && roleImmune) continue;
                 if (!attempt.policy().ignoresImmunity()
                         && attempt.attackKind() == net.methanium.veiled.game.death.AttackKind.DEMON_NIGHT_KILL

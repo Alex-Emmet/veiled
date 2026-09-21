@@ -63,11 +63,7 @@ public final class NightResolver {
             if (currentTick < interactionDeadline) return;
             session.resolution().pump();
             if (!session.resolution().stable()) return;
-            if (session.checkWinConditions()) {
-                complete = true;
-                state = NightResolutionState.COMPLETE;
-                return;
-            }
+            if (finishIfTerminal()) return;
             state = NightResolutionState.INFORMATION;
         }
         if (stepIndex >= STEPS.size()) {
@@ -85,7 +81,8 @@ public final class NightResolver {
             state = NightResolutionState.DEATH_INTERACTION_WINDOW;
             return;
         }
-        if (session.checkWinConditions() || session.prompts().hasPending()) return;
+        if (finishIfTerminal()) return;
+        if (session.prompts().hasPending()) return;
         complete = stepIndex >= STEPS.size();
         if (complete) state = NightResolutionState.COMPLETE;
     }
@@ -99,6 +96,13 @@ public final class NightResolver {
             case NIGHT_END -> NightResolutionState.NIGHT_END;
             case DEATH_EFFECTS -> NightResolutionState.DEATH_INTERACTION_WINDOW;
         };
+    }
+
+    private boolean finishIfTerminal() {
+        if (!session.checkWinConditions()) return false;
+        complete = true;
+        state = NightResolutionState.COMPLETE;
+        return true;
     }
 
     public boolean started() { return started; }

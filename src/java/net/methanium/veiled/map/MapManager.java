@@ -14,10 +14,6 @@ public final class MapManager {
 
     public MapManager() {
         reload();
-        if (maps.isEmpty()) {
-            MapDefinition development = developmentMap();
-            maps.put(development.id(), development);
-        }
     }
 
     public void reload() {
@@ -30,6 +26,7 @@ public final class MapManager {
         } catch (IOException exception) {
             throw new IllegalStateException("Unable to load Veiled maps", exception);
         }
+        maps.putIfAbsent("development", developmentMap());
         selectedId = previousSelection != null && maps.containsKey(previousSelection)
             ? previousSelection : null;
     }
@@ -62,7 +59,7 @@ public final class MapManager {
         return Map.copyOf(maps);
     }
 
-    public MapEditorService editor() {
+    MapEditorService editorInternal() {
         return editor;
     }
 

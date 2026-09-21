@@ -26,18 +26,6 @@ public final class GameEventBus {
         this.executor = executor;
     }
 
-    public List<AbilityResolution> collect(GameEvent event) {
-        List<AbilityResolution> results = new ArrayList<>();
-        for (GamePlayer player : session.players()) {
-            for (AbilityInstance ability : player.abilities()) {
-                if (!matches(player, ability, event)) continue;
-                results.add(executor.execute(
-                    new AbilityIntent(player.id(), ability.instanceId(), new AbilityTarget.NoTarget()), event));
-            }
-        }
-        return results;
-    }
-
     public List<AbilityResolution> dispatchAutomatic(GameEvent event, Predicate<AbilityInstance> filter) {
         List<AbilityResolution> results = new ArrayList<>();
         for (GamePlayer player : session.players()) {

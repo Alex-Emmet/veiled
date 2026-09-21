@@ -1,0 +1,64 @@
+package net.methanium.veiled.client.screen;
+
+import java.util.UUID;
+
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+import net.methanium.veiled.client.ClientGameState;
+import net.methanium.veiled.client.VeiledClientActions;
+import net.methanium.veiled.network.view.AbilityView;
+
+public final class RoleGuessScreen extends Screen implements LiveVeiledScreen {
+    private final Screen back;
+    private final AbilityView ability;
+    private final UUID player;
+
+    public RoleGuessScreen(Screen back, AbilityView ability) {
+        this(back, ability, null);
+    }
+
+    private RoleGuessScreen(Screen back, AbilityView ability, UUID player) {
+        super(Component.literal(ability.id()));
+        this.back = back;
+        this.ability = ability;
+        this.player = player;
+    }
+
+    @Override
+    protected void init() {
+        int y = 35;
+        var view = ClientGameState.view();
+        if (view != null && player == null) {
+            for (var target : view.players()) {
+                if (ability.targetSpec().livingOnly() && !target.alive()) continue;
+                if (!ability.targetSpec().allowSelf() && target.id().equals(view.selfId())) continue;
+                addRenderableWidget(Button.builder(Component.literal(target.name()), ignored ->
+                    minecraft.gui.setScreen(new RoleGuessScreen(back, ability, target.id()))
+                ).bounds(width / 2 - 100, y, 200, 20).build());
+                y += 24;
+            }
+        } else if (view != null) {
+            addRenderableWidget(Button.builder(Component.literal("Back to players"), ignored ->
+                minecraft.gui.setScreen(new RoleGuessScreen(back, ability))
+            ).bounds(width / 2 - 100, y, 200, 20).build());
+            y += 24;
+            for (var role : view.possibleRoles()) {
+                addRenderableWidget(Button.builder(Component.literal(role.id()), ignored -> {
+                    VeiledClientActions.selectRoleGuess(ability.instanceId(), player, role.id());
+                    minecraft.gui.setScreen(back);
+                }).bounds(width / 2 - 100, y, 200, 20).build());
+                y += 24;
+            }
+        }
+        addRenderableWidget(Button.builder(Component.literal("Back"),
+            ignored -> minecraft.gui.setScreen(back))
+            .bounds(width / 2 - 100, y, 200, 20).build());
+    }
+
+    @Override
+    public void refreshFromView() {
+        clearWidgets();
+        init();
+    }
+}

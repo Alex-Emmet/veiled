@@ -15,7 +15,6 @@
 | Villager   | **Mayor**                  | With 3 alive and no execution, good wins. If you die at night, someone else might die instead.                                                                     |          1 |         4 |       4 |
 | Villager   | **Grandmother**            | Start knowing a good player and their character. If the Demon kills them, you die too.                                                                             |          1 |         4 |       3 |
 | Villager   | **Gambler**                | Each night except the first, choose a player and guess their character; if wrong, you die.                                                                         |          2 |         4 |       3 |
-| Villager   | **Gossip**                 | Once per day, publicly make a statement. If it is true, a player dies that night.                                                                                  |          2 |         4 |       4 |
 | Villager   | **Oracle**                 | Each night except the first, learn how many dead players are evil.                                                                                                 |          1 |         4 |       3 |
 | Villager   | **Clockmaker**             | Start knowing the number of steps from the Demon to their nearest Minion.                                                                                          |          1 |         3 |       3 |
 | Villager   | **Juggler**                | On your first day, publicly guess up to 5 player-character pairs; that night learn how many were correct.                                                          |          2 |         3 |       3 |
@@ -29,7 +28,6 @@
 | Burdener   | **Recluse**                | You may register as evil and as a Minion or Demon, even when dead.                                                                                                 |          2 |         4 |       4 |
 | Burdener   | **Saint**                  | If you die by execution, your team loses.                                                                                                                          |          1 |         4 |       4 |
 | Burdener   | **Moonchild**              | When you learn that you died, publicly choose a living player. If they are good, they die that night.                                                              |          2 |         3 |       2 |
-| Burdener   | **Tinker**                 | You may die at any time.                                                                                                                                           |          0 |         3 |       4 |
 | Accomplice | **Poisoner**               | Each night choose a player; they are poisoned that night and the following day.                                                                                    |          2 |         4 |       / |
 | Accomplice | **Spy**                    | Each night see the Grimoire. You may register as good and as a Villager.                                                                                           |          3 |         4 |       / |
 | Accomplice | **Scarlet Woman**          | If the Demon dies while 5 or more players live, you become the Demon.                                                                                              |          1 |         4 |       / |
@@ -41,10 +39,3 @@
 | Instigator | **Shabaloth**              | Each night except the first, choose 2 players; they die. A previous victim may later return to life.                                                               |          2 |         3 |       / |
 | Instigator | **Po**                     | Each night except the first, kill 1 player or choose nobody; after choosing nobody, choose 3 players the following night.                                          |          3 |         3 |       / |
 | Instigator | **Greater Imp**            | Each night except the first, choose 2 players; they die. If you choose yourself, you die, a living Minion becomes the Greater Imp, and your other target survives. |          2 |         4 |       / |
-
-Later on adds (Require preprogrammed info / Admin):
-
-| Archetype  | Character                  | Ability                                                                                                                                                            | Complexity | Stability | Mimicry |
-| ---------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------: | --------: | ------: |
-| Villager   | **Artist**                 | Once per game during the day, privately ask the Storyteller any yes/no question.                                                                                   |          2 |         4 |       4 |
-| Villager   | **Savant**                 | Each day, learn 2 pieces of information from the Storyteller; exactly 1 is true.                                                                                   |          3 |         3 |       4 |

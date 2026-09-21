@@ -16,8 +16,13 @@ public record PlayerGameView(
 
     String ownRoleId,
     String ownRoleName,
+    String ownRoleDescription,
     String ownTeam,
     String ownArchetype,
+    int ownComplexity,
+    int ownStability,
+    int ownMimicry,
+    List<String> ownWinConditions,
 
     boolean alive,
     boolean nightReady,
@@ -25,8 +30,10 @@ public record PlayerGameView(
     int deadYesVotesRemaining,
 
     List<AbilityView> abilities,
+    List<PendingPromptView> prompts,
     List<KnowledgeView> knowledge,
     List<PlayerPublicView> players,
+    List<PublicActionView> publicActions,
 
     ArchetypePresetView publicPreset,
     List<RolePublicView> possibleRoles,

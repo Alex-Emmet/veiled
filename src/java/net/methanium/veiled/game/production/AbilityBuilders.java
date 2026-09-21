@@ -41,11 +41,23 @@ public final class AbilityBuilders {
             TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, ActionVisibility.PRIVATE, 1, effect, null);
     }
 
+    public static void nightlyImmediateInfo(String id, AbilityAvailabilityRule availability, AbilityEffect effect) {
+        register(id, AbilityTrigger.EACH_NIGHT, ActionWindow.NONE, ResolutionStep.INFORMATION,
+            DeliveryTiming.IMMEDIATE, ConsumptionTiming.ON_SUCCESS, UseResetPolicy.EACH_NIGHT,
+            OwnerLifePolicy.ALIVE_ONLY, TargetRules.NONE, availability, TargetSpec.none(),
+            TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, ActionVisibility.PRIVATE, 1, effect, null);
+    }
+
     public static void nightlyEvent(String id, EventRule eventRule, ResolutionStep step,
             OwnerLifePolicy life, AbilityEffect effect) {
+        nightlyEvent(id, eventRule, step, life, AbilityAvailability.ALWAYS, effect);
+    }
+
+    public static void nightlyEvent(String id, EventRule eventRule, ResolutionStep step,
+            OwnerLifePolicy life, AbilityAvailabilityRule availability, AbilityEffect effect) {
         register(id, AbilityTrigger.EACH_NIGHT, ActionWindow.NONE, step, DeliveryTiming.IMMEDIATE,
             ConsumptionTiming.ON_SUCCESS, UseResetPolicy.EACH_NIGHT, life, TargetRules.NONE,
-            AbilityAvailability.ALWAYS, TargetSpec.none(), TriggerInteraction.AUTOMATIC,
+            availability, TargetSpec.none(), TriggerInteraction.AUTOMATIC,
             PromptVisibility.PRIVATE, ActionVisibility.PRIVATE, 1, effect, eventRule);
     }
 
@@ -80,9 +92,24 @@ public final class AbilityBuilders {
     public static void eventTrigger(String id, AbilityTrigger trigger, EventRule eventRule,
             TargetRule targetRule, TargetSpec targetSpec, OwnerLifePolicy life, TriggerInteraction interaction,
             PromptVisibility promptVisibility, AbilityEffect effect) {
+        eventTrigger(id, trigger, eventRule, targetRule, targetSpec, life, interaction,
+            promptVisibility, ActionVisibility.PRIVATE, effect);
+    }
+
+    public static void eventTrigger(String id, AbilityTrigger trigger, EventRule eventRule,
+            TargetRule targetRule, TargetSpec targetSpec, OwnerLifePolicy life, TriggerInteraction interaction,
+            PromptVisibility promptVisibility, ActionVisibility actionVisibility, AbilityEffect effect) {
         register(id, trigger, ActionWindow.NONE, ResolutionStep.DEATH_EFFECTS, DeliveryTiming.IMMEDIATE,
             ConsumptionTiming.ON_SUCCESS, UseResetPolicy.NEVER, life, targetRule, AbilityAvailability.ALWAYS,
-            targetSpec, interaction, promptVisibility, ActionVisibility.PRIVATE, 1, effect, eventRule);
+            targetSpec, interaction, promptVisibility, actionVisibility, 1, effect, eventRule);
+    }
+
+    public static void eventTrigger(String id, AbilityTrigger trigger, EventRule eventRule,
+            OwnerLifePolicy life, int uses, UseResetPolicy reset, AbilityEffect effect) {
+        register(id, trigger, ActionWindow.NONE, ResolutionStep.CONTROL, DeliveryTiming.IMMEDIATE,
+            ConsumptionTiming.ON_SUCCESS, reset, life, TargetRules.NONE, AbilityAvailability.ALWAYS,
+            TargetSpec.none(), TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, ActionVisibility.PRIVATE,
+            uses, effect, eventRule);
     }
 
     public static void register(String id, AbilityTrigger trigger, ActionWindow window, ResolutionStep step,

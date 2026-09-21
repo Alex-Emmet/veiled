@@ -1,20 +1,27 @@
 package net.methanium.veiled.game;
 
 public final class PhaseController {
+    private final PhaseTransitionListener listener;
     private MatchPhase phase;
     private long startTick;
     private long endTick;
+
+    public PhaseController() { this((previous, next, tick) -> {}); }
+
+    public PhaseController(PhaseTransitionListener listener) { this.listener = listener; }
 
     public void begin(
         MatchPhase phase,
         long currentTick,
         long duration
     ) {
+        MatchPhase previous = this.phase;
         this.phase = phase;
         this.startTick =
             currentTick;
         this.endTick =
             currentTick + duration;
+        listener.transitioned(previous, phase, currentTick);
     }
 
     public MatchPhase phase() {
@@ -22,9 +29,11 @@ public final class PhaseController {
     }
 
     public void beginOpenEnded(MatchPhase phase, long currentTick) {
+        MatchPhase previous = this.phase;
         this.phase = phase;
         this.startTick = currentTick;
         this.endTick = Long.MAX_VALUE;
+        listener.transitioned(previous, phase, currentTick);
     }
 
     public boolean expired(

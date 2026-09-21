@@ -20,7 +20,7 @@ public final class ExecutionService {
             deaths.getFirst().victimRole()));
         if (session.phase() == net.methanium.veiled.game.MatchPhase.MEETING
                 && effect.countsTowardMeetingLimit()) {
-            session.meeting().registerExternalExecution();
+            session.meeting().registerExecution();
         }
         return deaths;
     }

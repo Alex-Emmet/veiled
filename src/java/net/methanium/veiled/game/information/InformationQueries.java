@@ -4,12 +4,17 @@ import java.util.List;
 import java.util.UUID;
 
 import net.methanium.veiled.game.GameSession;
+import net.methanium.veiled.game.information.registration.RegistrationQueryScope;
 
 public final class InformationQueries {
     private InformationQueries() {}
 
     public static InformationValue registeredRole(GameSession session, UUID observer, UUID target) {
         return InformationValue.role(session.registration().resolve(observer, target).roleId());
+    }
+
+    public static InformationValue registeredRole(RegistrationQueryScope scope, UUID target) {
+        return InformationValue.role(scope.resolve(target).roleId());
     }
 
     public static InformationValue registeredTeam(GameSession session, UUID observer, UUID target) {

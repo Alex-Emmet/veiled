@@ -6,11 +6,13 @@ import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.ability.AbilityInstance;
 import net.methanium.veiled.game.event.GameEvent;
 import net.methanium.veiled.game.player.GamePlayer;
+import net.methanium.veiled.game.information.registration.RegistrationQueryScope;
 
 public final class ResolutionContext {
     private final GameSession session;
     private final AbilityInstance ability;
     private final GameEvent event;
+    private final RegistrationQueryScope registration;
 
     public ResolutionContext(
         GameSession session
@@ -23,9 +25,14 @@ public final class ResolutionContext {
         AbilityInstance ability,
         GameEvent event
     ) {
+        this(session, ability, event, null);
+    }
+
+    public ResolutionContext(GameSession session, AbilityInstance ability, GameEvent event, UUID observer) {
         this.session = session;
         this.ability = ability;
         this.event = event;
+        this.registration = session.registration().beginQuery(observer);
     }
 
     public GameSession session() {
@@ -39,6 +46,8 @@ public final class ResolutionContext {
     public GameEvent event() {
         return event;
     }
+
+    public RegistrationQueryScope registration() { return registration; }
 
     public GamePlayer player(UUID id) {
         return session.player(id);

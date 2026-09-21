@@ -9,7 +9,7 @@ import net.methanium.veiled.game.ability.AbilityTarget;
 import net.methanium.veiled.network.view.AbilityView;
 
 public final class ActionScreen
-        extends Screen {
+        extends Screen implements LiveVeiledScreen {
 
     private final Screen back;
 
@@ -31,9 +31,15 @@ public final class ActionScreen
         var view = ClientGameState.view();
         if (view != null) {
             for (var ability : view.abilities()) {
-                addRenderableWidget(Button.builder(Component.literal(ability.id()), button ->
+                if (!ability.manual()) continue;
+                String status = ability.selectionLocked() ? "Locked"
+                    : ability.availableNow() ? "Available"
+                    : ability.usesRemaining() == 0 ? "Used" : "Unavailable";
+                Button button = Button.builder(Component.literal(ability.id() + " - " + status), ignored ->
                     activate(ability)
-                ).bounds(width / 2 - 100, y, 200, 20).build());
+                ).bounds(width / 2 - 100, y, 200, 20).build();
+                button.active = ability.availableNow();
+                addRenderableWidget(button);
                 y += 25;
             }
         }
@@ -49,7 +55,15 @@ public final class ActionScreen
             }
             case PLAYER -> minecraft.gui.setScreen(new PlayerSelectScreen(this, ability.instanceId(), false));
             case PLAYER_LIST -> minecraft.gui.setScreen(new MultiPlayerSelectScreen(this, ability));
-            case PLAYER_ROLE_GUESS, GUESS_LIST, TEXT -> {}
+            case PLAYER_ROLE_GUESS -> minecraft.gui.setScreen(new RoleGuessScreen(this, ability));
+            case GUESS_LIST -> minecraft.gui.setScreen(new GuessListScreen(this, ability));
+            case TEXT -> {}
         }
+    }
+
+    @Override
+    public void refreshFromView() {
+        clearWidgets();
+        init();
     }
 }

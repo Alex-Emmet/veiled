@@ -19,10 +19,12 @@ public record RoleDefinition(
     List<String> abilityIds,
 
     RosterModifier rosterModifier,
-    List<VoteModifier> voteModifiers,
-    List<DeathInterceptor> deathInterceptors,
-    List<RegistrationModifier> registrationModifiers,
-    List<LethalImmunityRule> lethalImmunities,
+    List<RoleModifierBinding<VoteModifier>> voteModifiers,
+    List<RoleModifierBinding<DeathInterceptor>> deathInterceptors,
+    List<RoleModifierBinding<RegistrationModifier>> registrationModifiers,
+    List<RoleModifierBinding<LethalImmunityRule>> lethalImmunities,
+    RoleScores scores,
+    RoleCatalog catalog,
     RoleSetupHook setupHook,
     List<RoleWinRule> winRules,
     List<WinSuppressionRule> winSuppressions
@@ -36,36 +38,7 @@ public record RoleDefinition(
         winRules = List.copyOf(winRules);
         winSuppressions = List.copyOf(winSuppressions);
         if (setupHook == null) setupHook = RoleSetupHooks.NONE;
-    }
-
-    public RoleDefinition(
-        String id,
-        String nameTranslationKey,
-        String descriptionTranslationKey,
-        Team team,
-        RoleArchetype archetype,
-        List<String> abilityIds,
-        RosterModifier rosterModifier
-    ) {
-        this(id, nameTranslationKey, descriptionTranslationKey, team, archetype,
-            abilityIds, rosterModifier, List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE,
-            List.of(), List.of());
-    }
-
-    public RoleDefinition(String id, String nameTranslationKey, String descriptionTranslationKey,
-            Team team, RoleArchetype archetype, List<String> abilityIds,
-            RosterModifier rosterModifier, List<VoteModifier> voteModifiers) {
-        this(id, nameTranslationKey, descriptionTranslationKey, team, archetype, abilityIds,
-            rosterModifier, voteModifiers, List.of(), List.of(), List.of(), RoleSetupHooks.NONE,
-            List.of(), List.of());
-    }
-
-    public RoleDefinition(String id, String nameTranslationKey, String descriptionTranslationKey,
-            Team team, RoleArchetype archetype, List<String> abilityIds, RosterModifier rosterModifier,
-            List<VoteModifier> voteModifiers, List<DeathInterceptor> deathInterceptors,
-            List<RegistrationModifier> registrationModifiers) {
-        this(id, nameTranslationKey, descriptionTranslationKey, team, archetype, abilityIds, rosterModifier,
-            voteModifiers, deathInterceptors, registrationModifiers, List.of(), RoleSetupHooks.NONE,
-            List.of(), List.of());
+        if (scores == null) scores = RoleScores.UNSCORED;
+        if (catalog == null) catalog = RoleCatalog.DEVELOPMENT;
     }
 }

@@ -28,7 +28,9 @@ public record GameConfig(
 
     long nominationDelayTicks,
     long executionIntervalTicks,
-    long nightResolutionPromptTicks
+    long nightResolutionPromptTicks,
+    double shabalothReviveChance,
+    double mayorRedirectChance
 ) {
     public GameConfig(
         long morningTicks, long freeDayTicks, long meetingPositioningTicks,
@@ -44,7 +46,7 @@ public record GameConfig(
             eveningTicks, returnHomeTicks,
             nightMinimumTicks, nightMaximumTicks, positionGraceTicks, positionPullTicks,
             pullStrength, configuredExecutionSlots, deadYesVoteLimit, instigatorSafeClaimCount,
-            gameEndTicks, 20, voterTurnMinTicks, 100);
+            gameEndTicks, 20, voterTurnMinTicks, 100, 0.5, 0.5);
     }
 
     public GameConfig(long morningTicks, long freeDayTicks, long meetingPositioningTicks,
@@ -60,6 +62,6 @@ public record GameConfig(
             eveningTicks, returnHomeTicks,
             nightMinimumTicks, nightMaximumTicks, positionGraceTicks, positionPullTicks,
             pullStrength, configuredExecutionSlots, deadYesVoteLimit, instigatorSafeClaimCount,
-            gameEndTicks, nominationDelayTicks, executionIntervalTicks, 100);
+            gameEndTicks, nominationDelayTicks, executionIntervalTicks, 100, 0.5, 0.5);
     }
 }

@@ -5,7 +5,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.client.gui.components.Button;
 
 public final class KnowledgeScreen
-        extends Screen {
+        extends Screen implements LiveVeiledScreen {
 
     private final Screen back;
 
@@ -34,5 +34,11 @@ public final class KnowledgeScreen
         }
         addRenderableWidget(Button.builder(Component.literal("Back"), button -> minecraft.gui.setScreen(back))
             .bounds(width / 2 - 100, y, 200, 20).build());
+    }
+
+    @Override
+    public void refreshFromView() {
+        clearWidgets();
+        init();
     }
 }

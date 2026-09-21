@@ -11,6 +11,7 @@ import net.methanium.veiled.game.DeathCause;
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.history.RoleSnapshot;
+import net.methanium.veiled.game.role.RoleModifierBinding;
 
 public final class DeathService {
     private final GameSession session;
@@ -68,8 +69,9 @@ public final class DeathService {
         DeathRequest current = initial;
         for (GamePlayer player : session.players()) {
             if (player.role() == null) continue;
-            for (DeathInterceptor interceptor : player.role().definition().deathInterceptors()) {
-                DeathInterception result = interceptor.intercept(
+            for (RoleModifierBinding<DeathInterceptor> binding : player.role().definition().deathInterceptors()) {
+                if (!binding.active(player)) continue;
+                DeathInterception result = binding.modifier().intercept(
                     new DeathInterceptionContext(session, player, player.role()), current);
                 current = switch (result) {
                     case DeathInterception.Unchanged unchanged -> unchanged.request();

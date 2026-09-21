@@ -10,6 +10,7 @@ import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.event.GameEvent;
 import net.methanium.veiled.game.history.MeetingRecord;
 import net.methanium.veiled.game.history.NominationRecord;
+import net.methanium.veiled.game.history.RegistrationSnapshot;
 import net.methanium.veiled.game.history.VoteRecord;
 import net.methanium.veiled.game.history.RoleSnapshot;
 import net.methanium.veiled.game.player.GamePlayer;
@@ -37,6 +38,7 @@ public final class MeetingController {
     private long nextExecutionEndTick;
     private int executionsPerformed;
     private final Map<UUID, RoleSnapshot> voteRoleSnapshots = new HashMap<>();
+    private final Map<UUID, RegistrationSnapshot> voteRegistrationSnapshots = new HashMap<>();
 
     public MeetingController(GameSession session) {
         this.session = session;
@@ -54,6 +56,7 @@ public final class MeetingController {
         executionIndex = 0;
         executionsPerformed = 0;
         voteRoleSnapshots.clear();
+        voteRegistrationSnapshots.clear();
         pendingNominee = null;
         pendingNominator = null;
         executionBoard.clear();
@@ -129,8 +132,9 @@ public final class MeetingController {
             throw new IllegalStateException("Attempted to lock a completed vote");
         }
         GamePlayer voter = session.player(voterId);
-        VoteIntent intent = voter.voting().handState() == HandState.UP ? VoteIntent.YES : VoteIntent.NO;
+        VoteIntent intent = session.handState(voterId) == HandState.UP ? VoteIntent.YES : VoteIntent.NO;
         voteRoleSnapshots.put(voterId, snapshot(voterId));
+        voteRegistrationSnapshots.put(voterId, registrationSnapshot(voterId));
         currentVote.lock(voterId, intent);
         session.resolveEvent(new GameEvent.VoteLocked(voterId, currentVote.nominee(), intent));
         session.audit("vote_lock", voterId + ":" + intent);
@@ -151,7 +155,8 @@ public final class MeetingController {
             UUID voter = entry.getKey();
             session.history().vote(new VoteRecord(session.round(), nominee.id(), voter,
                 currentVote.lockedIntents().get(voter), entry.getValue(),
-                resolution.effectiveVotes().getOrDefault(voter, false), voteRoleSnapshots.get(voter)));
+                resolution.effectiveVotes().getOrDefault(voter, false), voteRoleSnapshots.get(voter),
+                voteRegistrationSnapshots.get(voter)));
         }
         BoardUpdate update = nominee.alive()
             ? executionBoard.consider(new BoardEntry(nominee.id(), yesVotes, nominationSequence++), resolution.requiredCount())
@@ -198,7 +203,7 @@ public final class MeetingController {
 
     private void tickExecution(long tick) {
         if (tick < nextExecutionEndTick) return;
-        if (session.executePlayer(pendingExecutions.get(executionIndex).nominee())) executionsPerformed++;
+        session.executePlayer(pendingExecutions.get(executionIndex).nominee());
         if (session.checkWinConditions()) {
             session.history().meeting(new MeetingRecord(session.round(), executionsPerformed));
             session.resolveEvent(new GameEvent.MeetingEnded(session.round(), executionsPerformed));
@@ -236,7 +241,7 @@ public final class MeetingController {
         state = MeetingState.NOMINATION_PENDING;
         moveCandidateToBlock(nominee);
         session.history().nomination(new NominationRecord(session.round(), session.currentTick(),
-            nominator, nominee, nominationSequence++, snapshot(nominator)));
+            nominator, nominee, nominationSequence++, snapshot(nominator), registrationSnapshot(nominator)));
         session.resolveEvent(new GameEvent.PlayerNominated(nominator, nominee, session.round()));
         session.resolveDeathCascades();
         session.audit("nomination", nominator + ":" + nominee);
@@ -294,21 +299,8 @@ public final class MeetingController {
         }
     }
 
-    public void toggleHand(UUID playerId) {
-        if (state != MeetingState.VOTING || currentVote == null) {
-            throw new GameRuleException("VOTING_NOT_OPEN");
-        }
-        GamePlayer player = session.findPlayer(playerId);
-        if (player == null) throw new GameRuleException("UNKNOWN_VOTER");
-        if (!playerId.equals(currentVote.currentVoter())) {
-            throw new GameRuleException("NOT_CURRENT_VOTER");
-        }
-        player.voting().toggleHand();
-        session.synchronizeViewsPublic();
-    }
-
     public MeetingState state() { return state; }
-    public void registerExternalExecution() { executionsPerformed++; }
+    public void registerExecution() { executionsPerformed++; }
 
     public long remainingTicks(long tick) {
         return switch (state) {
@@ -324,6 +316,10 @@ public final class MeetingController {
     private RoleSnapshot snapshot(UUID playerId) {
         var definition = session.player(playerId).role().definition();
         return new RoleSnapshot(definition.id(), definition.team(), definition.archetype());
+    }
+
+    private RegistrationSnapshot registrationSnapshot(UUID playerId) {
+        return RegistrationSnapshot.from(session.registration().beginQuery(playerId).resolve(playerId));
     }
     public UUID currentNominee() { return currentVote == null ? pendingNominee : currentVote.nominee(); }
     public UUID currentVoter() { return currentVote == null ? null : currentVote.currentVoter(); }

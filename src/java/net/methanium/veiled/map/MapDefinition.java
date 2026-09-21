@@ -17,5 +17,19 @@ public record MapDefinition(
     List<PositionRegion> meetingSeats,
     List<PositionRegion> executionPositions,
 
-    double mapRadius
-) {}
+    double mapRadius,
+    long revision
+) {
+    public MapDefinition {
+        houses = List.copyOf(houses == null ? List.of() : houses);
+        meetingSeats = List.copyOf(meetingSeats == null ? List.of() : meetingSeats);
+        executionPositions = List.copyOf(executionPositions == null ? List.of() : executionPositions);
+    }
+
+    public MapDefinition(String id, String displayName, String levelId, PositionRegion waitingSpawn,
+            PositionRegion daySpawn, PositionRegion candidateBlock, List<PositionRegion> houses,
+            List<PositionRegion> meetingSeats, List<PositionRegion> executionPositions, double mapRadius) {
+        this(id, displayName, levelId, waitingSpawn, daySpawn, candidateBlock, houses, meetingSeats,
+            executionPositions, mapRadius, 0L);
+    }
+}

@@ -13,8 +13,8 @@ import net.methanium.veiled.game.development.DevelopmentRoles;
 import net.methanium.veiled.game.role.RoleRegistry;
 import net.methanium.veiled.game.status.StatusRegistry;
 import net.methanium.veiled.config.PresetRegistry;
-import net.methanium.veiled.item.VeiledItems;
 import net.methanium.veiled.network.VeiledNetworking;
+import net.methanium.veiled.server.PlayerRestrictionHooks;
 import net.methanium.veiled.server.ServerRuntime;
 
 public final class Veiled implements ModInitializer {
@@ -37,13 +37,12 @@ public final class Veiled implements ModInitializer {
         PresetRegistry.initialize();
         ContentValidator.validate();
 
-        VeiledItems.initialize();
-
         VeiledNetworking.registerPayloadTypes();
         VeiledNetworking.registerServerReceivers();
 
         VeiledCommands.register();
         ServerRuntime.register();
+        PlayerRestrictionHooks.register();
 
         LOGGER.info("Veiled initialized");
     }

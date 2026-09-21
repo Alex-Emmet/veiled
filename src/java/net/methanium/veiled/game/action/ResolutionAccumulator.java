@@ -22,7 +22,6 @@ public final class ResolutionAccumulator {
     private final List<RoleTransformEffect> transformations = new ArrayList<>();
     private final List<ReviveEffect> revivals = new ArrayList<>();
     private final List<StatusRemoval> statusRemovals = new ArrayList<>();
-    private final List<StorytellerRequestEffect> storytellerRequests = new ArrayList<>();
     private final List<RoleMemoryBooleanEffect> roleMemoryBooleanEffects = new ArrayList<>();
 
     public void lethal(
@@ -55,7 +54,6 @@ public final class ResolutionAccumulator {
     public void transform(RoleTransformEffect effect) { transformations.add(effect); }
     public void revive(ReviveEffect effect) { revivals.add(effect); }
     public void removeStatus(StatusRemoval removal) { statusRemovals.add(removal); }
-    public void storyteller(StorytellerRequestEffect request) { storytellerRequests.add(request); }
     public void roleMemory(RoleMemoryBooleanEffect effect) { roleMemoryBooleanEffects.add(effect); }
 
     public void merge(ResolutionAccumulator other) {
@@ -68,7 +66,6 @@ public final class ResolutionAccumulator {
         transformations.addAll(other.transformations);
         revivals.addAll(other.revivals);
         statusRemovals.addAll(other.statusRemovals);
-        storytellerRequests.addAll(other.storytellerRequests);
         roleMemoryBooleanEffects.addAll(other.roleMemoryBooleanEffects);
     }
 
@@ -99,6 +96,5 @@ public final class ResolutionAccumulator {
     public List<RoleTransformEffect> transformations() { return List.copyOf(transformations); }
     public List<ReviveEffect> revivals() { return List.copyOf(revivals); }
     public List<StatusRemoval> statusRemovals() { return List.copyOf(statusRemovals); }
-    public List<StorytellerRequestEffect> storytellerRequests() { return List.copyOf(storytellerRequests); }
     public List<RoleMemoryBooleanEffect> roleMemoryBooleanEffects() { return List.copyOf(roleMemoryBooleanEffects); }
 }

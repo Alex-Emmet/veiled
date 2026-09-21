@@ -6,6 +6,7 @@ import java.util.UUID;
 
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.player.GamePlayer;
+import net.methanium.veiled.game.role.RoleModifierBinding;
 
 public final class VoteResolver {
     public VoteResolution resolve(GameSession session, VoteResolutionInput input) {
@@ -13,20 +14,26 @@ public final class VoteResolver {
         for (var entry : input.lockedIntents().entrySet()) {
             GamePlayer voter = session.player(entry.getKey());
             boolean yes = entry.getValue() == VoteIntent.YES;
-            baseVotes.put(voter.id(), yes && (voter.alive() || voter.voting().consumeDeadYes()));
+            baseVotes.put(voter.id(), yes && (voter.alive() || voter.voting().hasDeadYesRemaining()));
         }
 
         VoteResolutionContext context = new VoteResolutionContext(
             session, input.nominee(), Map.copyOf(baseVotes));
-        Map<UUID, Boolean> effectiveVotes = new LinkedHashMap<>(baseVotes);
+        Map<UUID, Boolean> effectiveVotes = new LinkedHashMap<>();
         for (GamePlayer player : input.players()) {
             boolean value = baseVotes.getOrDefault(player.id(), false);
             if (player.role() != null) {
-                for (VoteModifier modifier : player.role().definition().voteModifiers()) {
-                    value = modifier.modify(player.id(), value, context);
+                for (RoleModifierBinding<VoteModifier> binding : player.role().definition().voteModifiers()) {
+                    if (binding.active(player)) value = binding.modifier().modify(player.id(), value, context);
                 }
             }
+            if (!player.alive() && !player.voting().hasDeadYesRemaining()) value = false;
             effectiveVotes.put(player.id(), value);
+        }
+
+        for (GamePlayer player : input.players()) {
+            if (player.alive() || !effectiveVotes.getOrDefault(player.id(), false)) continue;
+            if (!player.voting().consumeDeadYes()) effectiveVotes.put(player.id(), false);
         }
 
         int yesCount = (int) effectiveVotes.values().stream().filter(Boolean::booleanValue).count();

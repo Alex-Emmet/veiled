@@ -1,4 +1,13 @@
 {
+  "key.veiled.toggle_hand": "Toggle hand",
+  "key.veiled.ready": "Ready",
+  "key.veiled.open": "Open Veiled",
+  "screen.veiled.main": "Veiled",
+  "screen.veiled.role": "Role",
+  "screen.veiled.game": "Game",
+  "screen.veiled.knowledge": "Knowledge",
+  "screen.veiled.actions": "Actions",
+  "screen.veiled.player_select": "Choose player",
   "hud.veiled.you_are_voting": "You are voting",
   "win.veiled.good.no_instigator": "Your team wins if no living Instigator remains.",
   "win.veiled.bad.final_three": "Your team wins if a living Instigator is among the final 3 living players.",

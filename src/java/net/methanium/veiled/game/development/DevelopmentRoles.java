@@ -5,6 +5,10 @@ import java.util.List;
 import net.methanium.veiled.game.role.RoleDefinition;
 import net.methanium.veiled.game.role.RoleRegistry;
 import net.methanium.veiled.game.role.RoleArchetype;
+import net.methanium.veiled.game.role.RoleCatalog;
+import net.methanium.veiled.game.role.RoleModifierBinding;
+import net.methanium.veiled.game.role.RoleScores;
+import net.methanium.veiled.game.role.RoleSetupHooks;
 import net.methanium.veiled.game.role.RosterModifiers;
 import net.methanium.veiled.game.role.Team;
 import net.methanium.veiled.game.meeting.VoteModifier;
@@ -31,7 +35,7 @@ public final class DevelopmentRoles {
                 var target = context.session().player(voter).role().memory().get(DevelopmentMemoryKeys.VOTE_TARGET).orElse(null);
                 return baseVote && target != null && context.baseVotes().getOrDefault(target, false);
             }));
-    register("test_burdener", RoleArchetype.BURDENER, Team.GOOD, List.of());
+        register("test_burdener", RoleArchetype.BURDENER, Team.GOOD, List.of());
         register("test_accomplice", RoleArchetype.ACCOMPLICE, Team.BAD, List.of("test_poison"));
         register("test_instigator_a", RoleArchetype.INSTIGATOR, Team.BAD, List.of("test_kill", "test_start_claims"));
         register("test_instigator_b", RoleArchetype.INSTIGATOR, Team.BAD, List.of("test_kill", "test_start_claims"));
@@ -55,8 +59,8 @@ public final class DevelopmentRoles {
             team,
             archetype,
             abilities,
-            modifier, voteModifiers, List.of(), List.of(), List.of(),
-            net.methanium.veiled.game.role.RoleSetupHooks.NONE,
+            modifier, voteModifiers.stream().map(RoleModifierBinding::aliveOnly).toList(), List.of(), List.of(), List.of(),
+            RoleScores.UNSCORED, RoleCatalog.DEVELOPMENT, RoleSetupHooks.NONE,
             StandardWinRules.standardFor(team), List.of()
         ));
     }

@@ -18,6 +18,10 @@ public final class SeatService {
         return Math.floorMod(session.player(to).seatIndex() - session.player(from).seatIndex(), session.players().size());
     }
 
+    public int circularDistance(UUID from, UUID to) {
+        return Math.min(clockwiseDistance(from, to), clockwiseDistance(to, from));
+    }
+
     private GamePlayer searchAlive(GamePlayer from, int direction) {
         List<GamePlayer> players = clockwise();
         for (int offset = 1; offset < players.size(); offset++) {

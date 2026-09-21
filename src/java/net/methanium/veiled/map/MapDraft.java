@@ -14,16 +14,24 @@ public final class MapDraft {
     private final List<PositionRegion> meetingSeats = new ArrayList<>();
     private final List<PositionRegion> executionPositions = new ArrayList<>();
     private double mapRadius;
+    private final long baseRevision;
+    private final boolean newMap;
 
     public MapDraft(String id, String displayName, String levelId, double mapRadius) {
+        this(id, displayName, levelId, mapRadius, 0L, true);
+    }
+
+    private MapDraft(String id, String displayName, String levelId, double mapRadius, long baseRevision, boolean newMap) {
         this.id = id;
         this.displayName = displayName;
         this.levelId = levelId;
         this.mapRadius = mapRadius;
+        this.baseRevision = baseRevision;
+        this.newMap = newMap;
     }
 
     public static MapDraft from(MapDefinition map) {
-        MapDraft draft = new MapDraft(map.id(), map.displayName(), map.levelId(), map.mapRadius());
+        MapDraft draft = new MapDraft(map.id(), map.displayName(), map.levelId(), map.mapRadius(), map.revision(), false);
         draft.waitingSpawn = map.waitingSpawn();
         draft.daySpawn = map.daySpawn();
         draft.candidateBlock = map.candidateBlock();
@@ -59,6 +67,11 @@ public final class MapDraft {
     public void removeHouse(int index) { houses.remove(requireIndex(houses, index)); }
     public void setMeetingSeat(int index, PositionRegion value) { meetingSeats.set(requireIndex(meetingSeats, index), value); }
     public void removeMeetingSeat(int index) { meetingSeats.remove(requireIndex(meetingSeats, index)); }
+    public void moveMeetingSeat(int from, int to) {
+        PositionRegion value = meetingSeats.remove(requireIndex(meetingSeats, from));
+        if (to < 0 || to > meetingSeats.size()) throw new IllegalArgumentException("Seat index out of range: " + to);
+        meetingSeats.add(to, value);
+    }
     public void setExecutionPosition(int index, PositionRegion value) {
         executionPositions.set(requireIndex(executionPositions, index), value);
     }
@@ -76,4 +89,7 @@ public final class MapDraft {
         return new MapDefinition(id, displayName, levelId, waitingSpawn, daySpawn, candidateBlock,
             List.copyOf(houses), List.copyOf(meetingSeats), List.copyOf(executionPositions), mapRadius);
     }
+
+    public long baseRevision() { return baseRevision; }
+    public boolean newMap() { return newMap; }
 }

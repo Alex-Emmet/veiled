@@ -5,7 +5,11 @@ import java.util.UUID;
 
 import net.methanium.veiled.config.ArchetypePreset;
 import net.methanium.veiled.game.GameSession;
+import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.game.ability.AbilityInstance;
+import net.methanium.veiled.game.ability.AbilityAvailabilityContext;
+import net.methanium.veiled.game.ability.ActionWindow;
+import net.methanium.veiled.game.ability.OwnerLifePolicy;
 import net.methanium.veiled.game.ability.AbilityTarget;
 import net.methanium.veiled.game.ability.TargetSpec;
 import net.methanium.veiled.game.ability.TargetSpecContext;
@@ -13,6 +17,7 @@ import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.meeting.MeetingState;
 import net.methanium.veiled.game.role.RoleDefinition;
 import net.methanium.veiled.game.role.RoleRegistry;
+import net.methanium.veiled.game.status.StatusFlag;
 import net.methanium.veiled.network.view.AbilityView;
 import net.methanium.veiled.network.view.AbilityTargetData;
 import net.methanium.veiled.network.view.ArchetypePresetView;
@@ -21,7 +26,9 @@ import net.methanium.veiled.network.view.MeetingPublicView;
 import net.methanium.veiled.network.view.PlayerGameView;
 import net.methanium.veiled.network.view.PlayerPublicView;
 import net.methanium.veiled.network.view.PrivateVoteView;
+import net.methanium.veiled.network.view.PendingPromptView;
 import net.methanium.veiled.network.view.PositionView;
+import net.methanium.veiled.network.view.PublicActionView;
 import net.methanium.veiled.network.view.RolePublicView;
 
 public final class PlayerViewService {
@@ -30,7 +37,7 @@ public final class PlayerViewService {
         List<PlayerPublicView> players = session.players().stream()
             .map(player -> new PlayerPublicView(
                 player.id(), session.playerName(player.id()), player.alive(),
-                player.voting().handState(), player.seatIndex()
+                session.handState(player.id()), player.seatIndex()
             )).toList();
 
         RoleDefinition role = viewer.role().apparentDefinition();
@@ -41,23 +48,32 @@ public final class PlayerViewService {
         return new PlayerGameView(
             viewer.id(),
             session.phase(), session.round(), publicTicksRemaining,
-            role.id(), role.nameTranslationKey(), role.team().name(), role.archetype().name(),
+            role.id(), role.nameTranslationKey(), role.descriptionTranslationKey(), role.team().name(),
+            role.archetype().name(), role.scores().complexity(), role.scores().stability(),
+            role.scores().mimicry(), role.winRules().stream().map(value -> value.descriptionTranslationKey()).toList(),
             viewer.alive(), viewer.nightReady(), viewer.voting().deadYesVotesRemaining(),
             viewer.abilities().stream().map(ability -> ability(session, viewer, ability)).toList(),
+            prompts(session, viewer),
             viewer.knowledge().entries().stream().map(entry -> new KnowledgeView(
                 entry.type(), entry.targetPlayer(), entry.value()
             )).toList(),
             players,
+            session.history().publicActions().stream().map(record -> new PublicActionView(
+                record.round(), record.tick(), record.actor(), record.abilityId(),
+                AbilityTargetData.from(record.target())
+            )).toList(),
             preset(session.publicPreset(), session.players().size()),
             session.publicPreset().possibleRoleIds().stream()
                 .map(RoleRegistry::get)
                 .map(value -> new RolePublicView(value.id(), value.nameTranslationKey(),
-                    value.team().name(), value.archetype().name()))
+                    value.descriptionTranslationKey(), value.team().name(), value.archetype().name(), value.scores().complexity(),
+                    value.scores().stability(), value.scores().mimicry()))
                 .toList(),
             position(session, viewerId),
             new MeetingPublicView(
                 session.meeting().state(),
                 session.meeting().currentNominee(),
+                session.meeting().currentVoter(),
                 session.meeting().boardOccupants(),
                 session.meeting().discussionRemainingTicks(),
                 session.meeting().nominationEndTick()
@@ -75,14 +91,51 @@ public final class PlayerViewService {
         TargetSpec targetSpec = ability.definition().effectiveTargetSpec(
             new TargetSpecContext(session, viewer, ability));
         AbilityTarget selected = session.actions().selectedTarget(viewer.id(), ability.instanceId());
+        boolean manual = ability.definition().actionWindow() != ActionWindow.NONE;
+        boolean available = manual && ability.hasUses()
+            && lifeAllowed(viewer, ability.definition().ownerLifePolicy())
+            && windowAllowed(session.phase(), ability.definition().actionWindow())
+            && !session.actions().selectionLocked(viewer.id())
+            && !session.statuses().hasFlag(viewer, StatusFlag.BLOCK_ACTIVE_ABILITIES)
+            && ability.definition().availabilityRule().available(
+                new AbilityAvailabilityContext(session, viewer, ability, null));
         return new AbilityView(
             ability.instanceId(), ability.definition().id(),
             ability.definition().nameTranslationKey(),
             ability.definition().descriptionTranslationKey(),
             ability.usesRemaining(), targetSpec,
             selected == null ? null : AbilityTargetData.from(selected),
-            session.actions().selectionLocked(viewer.id())
+            session.actions().selectionLocked(viewer.id()), manual, available
         );
+    }
+
+    private boolean windowAllowed(MatchPhase phase, ActionWindow window) {
+        return switch (window) {
+            case FREE_DAY -> phase == MatchPhase.FREE_DAY;
+            case NIGHT -> phase == MatchPhase.NIGHT_SELECTION;
+            case NONE -> false;
+        };
+    }
+
+    private List<PendingPromptView> prompts(GameSession session, GamePlayer viewer) {
+        return session.prompts().pending().stream()
+            .filter(prompt -> prompt.player().equals(viewer.id())
+                || prompt.visibility() == net.methanium.veiled.game.ability.PromptVisibility.PUBLIC)
+            .map(prompt -> {
+                AbilityInstance ability = session.findAbility(session.player(prompt.player()), prompt.abilityInstance());
+                return new PendingPromptView(prompt.promptId(), prompt.player(), prompt.abilityInstance(),
+                    ability.definition().id(), prompt.targetSpec(), prompt.visibility(), prompt.deadlineTick(),
+                    prompt.player().equals(viewer.id()));
+            }).toList();
+    }
+
+    private boolean lifeAllowed(GamePlayer player, OwnerLifePolicy policy) {
+        return switch (policy) {
+            case ALIVE_ONLY -> player.alive();
+            case DEAD_ONLY -> !player.alive();
+            case ALIVE_OR_DEAD -> true;
+            case ON_DEATH_ONLY -> false;
+        };
     }
 
     private ArchetypePresetView preset(ArchetypePreset preset, int playerCount) {

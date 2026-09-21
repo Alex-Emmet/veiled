@@ -11,7 +11,7 @@ import net.methanium.veiled.network.payload.NominatePayload;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 
 public final class PlayerSelectScreen
-        extends Screen {
+        extends Screen implements LiveVeiledScreen {
 
     private final Screen back;
     private final UUID abilityInstance;
@@ -45,7 +45,7 @@ public final class PlayerSelectScreen
         var view = ClientGameState.view();
         if (view != null) {
             for (var player : view.players()) {
-                if (!player.alive()) continue;
+                if (!nomination && !player.alive()) continue;
                 if (!nomination && !selectable(view, player)) continue;
                 if (!nomination && view.abilities().stream()
                         .filter(value -> value.instanceId().equals(abilityInstance))
@@ -69,5 +69,11 @@ public final class PlayerSelectScreen
             net.methanium.veiled.network.view.PlayerPublicView player) {
         var ability = view.abilities().stream().filter(value -> value.instanceId().equals(abilityInstance)).findFirst();
         return ability.isEmpty() || ability.get().targetSpec().allowSelf() || !player.id().equals(view.selfId());
+    }
+
+    @Override
+    public void refreshFromView() {
+        clearWidgets();
+        init();
     }
 }

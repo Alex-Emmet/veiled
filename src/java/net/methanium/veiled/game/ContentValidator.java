@@ -1,5 +1,8 @@
 package net.methanium.veiled.game;
 
+import java.util.List;
+import java.util.UUID;
+
 import net.methanium.veiled.config.PresetRegistry;
 import net.methanium.veiled.game.ability.AbilityDefinition;
 import net.methanium.veiled.game.ability.AbilityRegistry;
@@ -10,6 +13,9 @@ import net.methanium.veiled.game.ability.AbilityTrigger;
 import net.methanium.veiled.game.role.RoleDefinition;
 import net.methanium.veiled.game.role.RoleRegistry;
 import net.methanium.veiled.game.role.Team;
+import net.methanium.veiled.game.role.RoleCatalog;
+import net.methanium.veiled.game.role.RoleScores;
+import net.methanium.veiled.game.role.RosterAllocator;
 
 public final class ContentValidator {
     private ContentValidator() {}
@@ -17,9 +23,33 @@ public final class ContentValidator {
     public static void validate() {
         for (RoleDefinition role : RoleRegistry.all()) {
             for (String abilityId : role.abilityIds()) AbilityRegistry.get(abilityId);
+            if (role.catalog() == RoleCatalog.PRODUCTION && (role.scores() == null
+                    || role.scores().complexity() < 0 || role.scores().stability() < 1
+                    || role.scores().mimicry() < RoleScores.MIMICRY_NOT_APPLICABLE)) {
+                throw new IllegalArgumentException("Production role has invalid scores: " + role.id());
+            }
         }
         for (var preset : PresetRegistry.all()) {
             for (String roleId : preset.possibleRoleIds()) RoleRegistry.get(roleId);
+            for (var entry : preset.countsByPlayerCount().entrySet()) {
+                if (entry.getValue().total() != entry.getKey()) {
+                    throw new IllegalArgumentException("Preset count mismatch: " + preset.id() + " at " + entry.getKey());
+                }
+            }
+            if (preset.mode() == net.methanium.veiled.config.PresetMode.AUTO
+                    && preset.possibleRoleIds().stream().map(RoleRegistry::get)
+                        .anyMatch(role -> role.catalog() != RoleCatalog.PRODUCTION || !role.scores().stableForAuto())) {
+                throw new IllegalArgumentException("Auto preset contains an ineligible role: " + preset.id());
+            }
+            if (preset.mode() == net.methanium.veiled.config.PresetMode.AUTO) {
+                for (int playerCount : preset.countsByPlayerCount().keySet()) {
+                    List<UUID> players = java.util.stream.IntStream.range(0, playerCount)
+                        .mapToObj(ignored -> UUID.randomUUID()).toList();
+                    for (int seed = 0; seed < 3; seed++) {
+                        new RosterAllocator().allocate(players, preset, List.of(), new java.util.Random(seed));
+                    }
+                }
+            }
         }
         for (AbilityDefinition ability : AbilityRegistry.all()) {
             if (ability.maximumUses() < -1) throw new IllegalArgumentException(

@@ -54,7 +54,7 @@ public final class AbilityExecutor {
         }
         ResolutionAccumulator output = new ResolutionAccumulator();
         boolean success = definition.effect().resolve(
-            new ResolutionContext(session, ability, event), intent, output);
+            new ResolutionContext(session, ability, event, intent.actorId()), intent, output);
 
         if (success && definition.consumptionTiming() == ConsumptionTiming.ON_SUCCESS) {
             ability.consume();

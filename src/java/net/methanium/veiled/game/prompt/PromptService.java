@@ -12,13 +12,15 @@ import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.ability.AbilityInstance;
 import net.methanium.veiled.game.ability.AbilityIntent;
 import net.methanium.veiled.game.ability.AbilityTarget;
+import net.methanium.veiled.game.ability.ActionVisibility;
 import net.methanium.veiled.game.action.AbilityResolution;
+import net.methanium.veiled.game.history.PublicActionRecord;
 import net.methanium.veiled.server.GameRuleException;
 
 public final class PromptService {
     private final GameSession session;
     private final Map<UUID, PendingAbilityPrompt> prompts = new LinkedHashMap<>();
-    private final Map<UUID, AbilityTarget> answers = new HashMap<>();
+    private final Map<UUID, PromptAnswer> answers = new HashMap<>();
 
     public PromptService(GameSession session) { this.session = session; }
     public boolean hasPending() { return !prompts.isEmpty(); }
@@ -29,35 +31,65 @@ public final class PromptService {
         PendingAbilityPrompt prompt = prompts.get(promptId);
         if (prompt == null) throw new GameRuleException("Unknown prompt");
         if (!prompt.player().equals(player)) throw new GameRuleException("Prompt does not belong to player");
+        if (answers.containsKey(promptId)) throw new GameRuleException("Prompt already answered");
+        if (prompt.deadlineTick() <= session.currentTick()) throw new GameRuleException("Prompt expired");
         var actor = session.player(player);
         AbilityInstance ability = session.findAbility(actor, prompt.abilityInstance());
         if (!ability.definition().targetRule().valid(new net.methanium.veiled.game.ability.TargetValidationContext(
                 session, actor, ability), target)) {
             throw new GameRuleException("Invalid prompt target");
         }
-        answers.put(promptId, target);
-        if (answers.keySet().containsAll(prompts.keySet())) {
-            session.resolution().completePromptLayer(resolveCurrentBatch());
-        }
+        answers.put(promptId, new PromptAnswer.Target(target));
+        completeIfReady();
+    }
+
+    public void skip(UUID player, UUID promptId) {
+        PendingAbilityPrompt prompt = requireOwnedPrompt(player, promptId);
+        if (answers.containsKey(promptId)) throw new GameRuleException("Prompt already answered");
+        answers.put(prompt.promptId(), new PromptAnswer.Skipped());
+        completeIfReady();
     }
 
     public void tick(long tick) {
         if (prompts.isEmpty()) return;
-        if (prompts.values().stream().anyMatch(prompt -> prompt.deadlineTick() <= tick)) {
-            for (PendingAbilityPrompt prompt : prompts.values()) answers.putIfAbsent(prompt.promptId(), new AbilityTarget.NoTarget());
-            session.resolution().completePromptLayer(resolveCurrentBatch());
+        for (PendingAbilityPrompt prompt : prompts.values()) {
+            if (prompt.deadlineTick() <= tick) answers.putIfAbsent(prompt.promptId(), new PromptAnswer.Skipped());
         }
+        completeIfReady();
     }
 
     public List<AbilityResolution> resolveCurrentBatch() {
         if (prompts.isEmpty()) return List.of();
         List<AbilityResolution> results = new ArrayList<>();
         for (PendingAbilityPrompt prompt : prompts.values()) {
-            AbilityTarget target = answers.getOrDefault(prompt.promptId(), new AbilityTarget.NoTarget());
-            results.add(session.executeTriggered(new AbilityIntent(prompt.player(), prompt.abilityInstance(), target), prompt.trigger()));
+            PromptAnswer answer = answers.get(prompt.promptId());
+            if (answer instanceof PromptAnswer.Target target) {
+                AbilityInstance ability = session.findAbility(
+                    session.player(prompt.player()), prompt.abilityInstance());
+                if (ability.definition().actionVisibility() == ActionVisibility.PUBLIC) {
+                    session.history().publicAction(new PublicActionRecord(
+                        session.round(), session.currentTick(), prompt.player(),
+                        ability.definition().id(), target.value()));
+                }
+                results.add(session.executeTriggered(
+                    new AbilityIntent(prompt.player(), prompt.abilityInstance(), target.value()), prompt.trigger()));
+            }
         }
         prompts.clear();
         answers.clear();
         return List.copyOf(results);
+    }
+
+    private PendingAbilityPrompt requireOwnedPrompt(UUID player, UUID promptId) {
+        PendingAbilityPrompt prompt = prompts.get(promptId);
+        if (prompt == null) throw new GameRuleException("Unknown prompt");
+        if (!prompt.player().equals(player)) throw new GameRuleException("Prompt does not belong to player");
+        return prompt;
+    }
+
+    private void completeIfReady() {
+        if (answers.keySet().containsAll(prompts.keySet())) {
+            session.resolution().completePromptLayer(resolveCurrentBatch());
+        }
     }
 }

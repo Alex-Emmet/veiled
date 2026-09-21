@@ -14,7 +14,7 @@ import net.methanium.veiled.game.ability.TargetSpec;
 import net.methanium.veiled.network.payload.ClearAbilitySelectionPayload;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 
-public final class MultiPlayerSelectScreen extends Screen {
+public final class MultiPlayerSelectScreen extends Screen implements LiveVeiledScreen {
     private final Screen back;
     private final UUID abilityInstance;
     private final TargetSpec spec;
@@ -51,7 +51,7 @@ public final class MultiPlayerSelectScreen extends Screen {
             .bounds(width / 2 - 100, y, 200, 20).build();
         addRenderableWidget(submit);
         y += 24;
-        clear = Button.builder(Component.literal("Clear action"), clicked -> clear())
+        clear = Button.builder(Component.literal("Clear Selection"), clicked -> clear())
             .bounds(width / 2 - 100, y, 200, 20).build();
         clear.active = !selectionLocked && ClientGameState.view() != null
             && ClientGameState.view().abilities().stream()
@@ -96,5 +96,11 @@ public final class MultiPlayerSelectScreen extends Screen {
     private void clear() {
         ClientPlayNetworking.send(new ClearAbilitySelectionPayload(abilityInstance));
         minecraft.gui.setScreen(back);
+    }
+
+    @Override
+    public void refreshFromView() {
+        clearWidgets();
+        init();
     }
 }

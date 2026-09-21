@@ -1,7 +1,7 @@
 package net.methanium.veiled.game.production;
 
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 
 import net.methanium.veiled.game.ability.AbilityExecutionMode;
 import net.methanium.veiled.game.ability.AbilityInstance;
@@ -11,12 +11,16 @@ import net.methanium.veiled.game.death.DeathInterceptor;
 import net.methanium.veiled.game.death.DeathInterception;
 import net.methanium.veiled.game.death.DeathRequest;
 import net.methanium.veiled.game.death.LethalImmunityRule;
+import net.methanium.veiled.game.information.registration.RegistrationContext;
 import net.methanium.veiled.game.information.registration.RegistrationIdentity;
 import net.methanium.veiled.game.information.registration.RegistrationModifier;
 import net.methanium.veiled.game.meeting.VoteModifier;
 import net.methanium.veiled.game.role.RoleArchetype;
+import net.methanium.veiled.game.role.RoleCatalog;
 import net.methanium.veiled.game.role.RoleDefinition;
+import net.methanium.veiled.game.role.RoleModifierBinding;
 import net.methanium.veiled.game.role.RoleRegistry;
+import net.methanium.veiled.game.role.RoleScores;
 import net.methanium.veiled.game.role.RoleSetupHook;
 import net.methanium.veiled.game.role.RoleSetupHooks;
 import net.methanium.veiled.game.role.RosterModifier;
@@ -35,57 +39,65 @@ public final class ProductionRoles {
         if (initialized) return;
         initialized = true;
 
-        villager("washerwoman", "washerwoman_info");
-        villager("librarian", "librarian_info");
-        villager("investigator", "investigator_info");
-        villager("chef", "chef_info");
-        villager("empath", "empath_info");
-        villager("fortune_teller", "fortune_teller_setup", "fortune_teller_info");
-        villager("undertaker", "undertaker_info");
-        villager("monk", "monk_protect");
-        villager("ravenkeeper", "ravenkeeper_info");
-        villager("virgin", "virgin_trigger");
-        villager("slayer", "slayer_shot");
-        villager("soldier", List.of(), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(soldierImmunity()), RoleSetupHooks.NONE);
-        register("mayor", RoleArchetype.VILLAGER, Team.GOOD, List.of(), RosterModifiers.NONE, List.of(),
-            List.of(mayorInterceptor()), List.of(), List.of(), RoleSetupHooks.NONE,
-            List.of(StandardWinRules.MAYOR_NO_EXECUTION), List.of(StandardWinRules.MAYOR_FINAL_THREE_HOLD));
-        villager("grandmother", List.of("grandmother_setup", "grandmother_death"), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
-        villager("gambler", "gambler_guess");
-        villager("gossip", "gossip_statement", "gossip_night_kill");
-        villager("oracle", "oracle_info");
-        villager("clockmaker", "clockmaker_info");
-        villager("juggler", "juggler_guesses", "juggler_result");
-        villager("sage", "sage_info");
-        villager("town_crier", "town_crier_info");
-        villager("flowergirl", "flowergirl_info");
-        villager("dreamer", "dreamer_info");
-        villager("coroner", "coroner_info");
-        villager("artist", "artist_question");
-        villager("savant", "savant_request");
+        villager("washerwoman", scores(1, 4, 4), "washerwoman_info");
+        villager("librarian", scores(1, 4, 4), "librarian_info");
+        villager("investigator", scores(1, 4, 3), "investigator_info");
+        villager("chef", scores(1, 4, 4), "chef_info");
+        villager("empath", scores(1, 4, 3), "empath_info");
+        villager("fortune_teller", scores(2, 4, 3), "fortune_teller_setup", "fortune_teller_info");
+        villager("undertaker", scores(1, 4, 3), "undertaker_info");
+        villager("monk", scores(2, 4, 4), "monk_protect");
+        villager("ravenkeeper", scores(1, 4, 3), "ravenkeeper_info");
+        villager("virgin", scores(1, 4, 1), "virgin_trigger");
+        villager("slayer", scores(1, 4, 3), "slayer_shot");
+        villager("soldier", scores(0, 4, 4), List.of(), RosterModifiers.NONE, List.of(), List.of(), List.of(),
+            List.of(RoleModifierBinding.aliveOnly(soldierImmunity())), RoleSetupHooks.NONE);
+        register("mayor", RoleArchetype.VILLAGER, Team.GOOD, scores(1, 4, 4), List.of(), RosterModifiers.NONE,
+            List.of(), List.of(RoleModifierBinding.aliveOnly(mayorInterceptor())), List.of(), List.of(),
+            RoleSetupHooks.NONE, List.of(StandardWinRules.MAYOR_NO_EXECUTION),
+            List.of(StandardWinRules.MAYOR_FINAL_THREE_HOLD));
+        villager("grandmother", scores(1, 4, 3), List.of("grandmother_setup", "grandmother_death"),
+            RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
+        villager("gambler", scores(2, 4, 3), "gambler_guess");
+        villager("oracle", scores(1, 4, 3), "oracle_info");
+        villager("clockmaker", scores(1, 3, 3), "clockmaker_info");
+        villager("juggler", scores(2, 3, 3), "juggler_guesses", "juggler_result");
+        villager("sage", scores(1, 4, 3), "sage_info");
+        villager("town_crier", scores(1, 2, 3), "town_crier_info");
+        villager("flowergirl", scores(1, 2, 3), "flowergirl_info");
+        villager("dreamer", scores(2, 2, 2), "dreamer_info");
+        villager("coroner", scores(1, 4, 3), "coroner_info");
 
-        burdener("butler", List.of("butler_choose"), RosterModifiers.NONE, List.of(butlerVote()), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
-        burdener("drunk", List.of(), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), drunkSetup());
-        register("recluse", RoleArchetype.BURDENER, Team.GOOD, List.of(), RosterModifiers.NONE, List.of(), List.of(), List.of(recluseRegistration()), List.of(), RoleSetupHooks.NONE);
-        register("saint", RoleArchetype.BURDENER, Team.GOOD, List.of(), RosterModifiers.NONE, List.of(),
-            List.of(), List.of(), List.of(), RoleSetupHooks.NONE,
+        burdener("butler", scores(1, 4, 4), List.of("butler_choose", "butler_clear_master"), RosterModifiers.NONE,
+            List.of(RoleModifierBinding.aliveOnly(butlerVote())), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
+        burdener("drunk", scores(2, 4, 2), List.of(), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), drunkSetup());
+        register("recluse", RoleArchetype.BURDENER, Team.GOOD, scores(2, 4, 4), List.of(), RosterModifiers.NONE,
+            List.of(), List.of(), List.of(RoleModifierBinding.persistsAfterDeath(recluseRegistration())), List.of(),
+            RoleSetupHooks.NONE, List.of(), List.of());
+        register("saint", RoleArchetype.BURDENER, Team.GOOD, scores(1, 4, 4), List.of(), RosterModifiers.NONE,
+            List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE,
             List.of(StandardWinRules.SAINT_EXECUTED), List.of());
-        burdener("moonchild", "moonchild_choice");
-        burdener("tinker");
+        burdener("moonchild", scores(2, 3, 2), "moonchild_choice", "moonchild_resolve");
 
-        accomplice("poisoner", "poisoner_poison");
-        register("spy", RoleArchetype.ACCOMPLICE, Team.BAD, List.of("spy_grimoire"), RosterModifiers.NONE, List.of(), List.of(), List.of(spyRegistration()), List.of(), RoleSetupHooks.NONE);
-        accomplice("scarlet_woman", "scarlet_woman_change");
-        accomplice("baron", RosterModifiers.BARON);
-        accomplice("godfather", List.of("godfather_info", "godfather_kill"), RosterModifiers.GODFATHER,
+        accomplice("poisoner", scores(2, 4, -1), "poisoner_poison");
+        register("spy", RoleArchetype.ACCOMPLICE, Team.BAD, scores(3, 4, -1), List.of("spy_grimoire"), RosterModifiers.NONE,
+            List.of(), List.of(), List.of(RoleModifierBinding.aliveOnly(spyRegistration())), List.of(), RoleSetupHooks.NONE,
+            List.of(), List.of());
+        accomplice("scarlet_woman", scores(1, 4, -1), "scarlet_woman_change");
+        accomplice("baron", scores(0, 4, -1), RosterModifiers.BARON);
+        accomplice("godfather", scores(2, 4, -1), List.of("godfather_info", "godfather_kill"), RosterModifiers.GODFATHER,
             List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
-        accomplice("assassin", "assassin_kill");
-        accomplice("witch", "witch_curse", "witch_trigger");
+        accomplice("assassin", scores(1, 4, -1), "assassin_kill");
+        accomplice("witch", scores(2, 4, -1), "witch_curse", "witch_trigger");
 
-        instigator("imp", "imp_kill", "imp_succession");
-        instigator("shabaloth", "shabaloth_kill", "shabaloth_revival");
-        instigator("po", "po_kill");
-        instigator("greater_imp", "greater_imp_kill", "greater_imp_succession");
+        instigator("imp", scores(2, 4, -1), "imp_kill", "imp_succession");
+        instigator("shabaloth", scores(2, 3, -1), "shabaloth_kill", "shabaloth_revival");
+        instigator("po", scores(3, 3, -1), "po_kill");
+        instigator("greater_imp", scores(2, 4, -1), "greater_imp_kill", "greater_imp_succession");
+    }
+
+    private static RoleScores scores(int complexity, int stability, int mimicry) {
+        return new RoleScores(complexity, stability, mimicry);
     }
 
     private static LethalImmunityRule soldierImmunity() {
@@ -100,7 +112,9 @@ public final class ProductionRoles {
             }
             var replacement = context.session().players().stream()
                 .filter(player -> player.alive() && !player.id().equals(context.owner().id())).toList();
-            if (replacement.isEmpty() || !context.session().random().chance(0.5)) return new DeathInterception.Unchanged(request);
+            if (replacement.isEmpty() || !context.session().random().chance(context.session().config().mayorRedirectChance())) {
+                return new DeathInterception.Unchanged(request);
+            }
             return new DeathInterception.Redirected(new DeathRequest(context.session().random().choose(replacement).id(),
                 request.cause(), request.sources(), request.replaceable()));
         };
@@ -131,71 +145,92 @@ public final class ProductionRoles {
     }
 
     private static RegistrationModifier recluseRegistration() {
-        return (context, current) -> switch (context.session().random().choose(List.of(0, 1, 2))) {
-            case 0 -> current;
-            case 1 -> new RegistrationIdentity("recluse", Team.BAD, RoleArchetype.ACCOMPLICE);
-            default -> new RegistrationIdentity("recluse", Team.BAD, RoleArchetype.INSTIGATOR);
+        return (context, current) -> {
+            int mode = context.session().random().choose(List.of(0, 1, 2));
+            if (mode == 0) return current;
+            RegistrationIdentity falseIdentity = registeredAsRandomRole(context, Team.BAD,
+                mode == 1 ? RoleArchetype.ACCOMPLICE : RoleArchetype.INSTIGATOR);
+            return falseIdentity == null ? current : falseIdentity;
         };
     }
 
     private static RegistrationModifier spyRegistration() {
-        return (context, current) -> context.session().random().chance(0.5)
-            ? new RegistrationIdentity("spy", Team.GOOD, RoleArchetype.VILLAGER) : current;
+        return (context, current) -> {
+            if (!context.session().random().chance(0.5)) return current;
+            RegistrationIdentity falseIdentity = registeredAsRandomRole(context, Team.GOOD, RoleArchetype.VILLAGER);
+            return falseIdentity == null ? current : falseIdentity;
+        };
     }
 
-    private static void villager(String id, String... abilities) {
-        villager(id, List.of(abilities), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
+    private static RegistrationIdentity registeredAsRandomRole(RegistrationContext context, Team team, RoleArchetype archetype) {
+        List<RoleDefinition> candidates = context.session().publicPreset().possibleRoleIds().stream()
+            .map(RoleRegistry::get)
+            .filter(role -> role.team() == team && role.archetype() == archetype)
+            .toList();
+        if (candidates.isEmpty()) return null;
+        RoleDefinition chosen = context.session().random().choose(candidates);
+        return new RegistrationIdentity(chosen.id(), chosen.team(), chosen.archetype());
     }
 
-    private static void villager(String id, List<String> abilities, RosterModifier modifier, List<VoteModifier> votes,
-            List<DeathInterceptor> deaths, List<RegistrationModifier> registrations,
-            List<LethalImmunityRule> immunities, RoleSetupHook setup) {
-        register(id, RoleArchetype.VILLAGER, Team.GOOD, abilities, modifier, votes, deaths, registrations, immunities, setup);
+    private static void villager(String id, RoleScores scores, String... abilities) {
+        villager(id, scores, List.of(abilities), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
     }
 
-    private static void burdener(String id, String... abilities) {
-        burdener(id, List.of(abilities), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
-    }
-
-    private static void burdener(String id, List<String> abilities, RosterModifier modifier, List<VoteModifier> votes,
-            List<DeathInterceptor> deaths, List<RegistrationModifier> registrations,
-            List<LethalImmunityRule> immunities, RoleSetupHook setup) {
-        register(id, RoleArchetype.BURDENER, Team.GOOD, abilities, modifier, votes, deaths, registrations, immunities, setup);
-    }
-
-    private static void accomplice(String id, String... abilities) {
-        register(id, RoleArchetype.ACCOMPLICE, Team.BAD, List.of(abilities), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
-    }
-
-    private static void accomplice(String id, RosterModifier modifier) {
-        register(id, RoleArchetype.ACCOMPLICE, Team.BAD, List.of(), modifier, List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
-    }
-
-    private static void accomplice(String id, List<String> abilities, RosterModifier modifier, List<VoteModifier> votes,
-            List<DeathInterceptor> deaths, List<RegistrationModifier> registrations,
-            List<LethalImmunityRule> immunities, RoleSetupHook setup) {
-        register(id, RoleArchetype.ACCOMPLICE, Team.BAD, abilities, modifier, votes, deaths, registrations, immunities, setup);
-    }
-
-    private static void instigator(String id, String... abilities) {
-        register(id, RoleArchetype.INSTIGATOR, Team.BAD, List.of(abilities), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
-    }
-
-    private static void register(String id, RoleArchetype archetype, Team team, List<String> abilities,
-            RosterModifier modifier, List<VoteModifier> votes, List<DeathInterceptor> deaths,
-            List<RegistrationModifier> registrations, List<LethalImmunityRule> immunities, RoleSetupHook setup) {
-        register(id, archetype, team, abilities, modifier, votes, deaths, registrations, immunities, setup,
+    private static void villager(String id, RoleScores scores, List<String> abilities, RosterModifier modifier,
+            List<RoleModifierBinding<VoteModifier>> votes, List<RoleModifierBinding<DeathInterceptor>> deaths,
+            List<RoleModifierBinding<RegistrationModifier>> registrations,
+            List<RoleModifierBinding<LethalImmunityRule>> immunities, RoleSetupHook setup) {
+        register(id, RoleArchetype.VILLAGER, Team.GOOD, scores, abilities, modifier, votes, deaths, registrations, immunities, setup,
             List.of(), List.of());
     }
 
-    private static void register(String id, RoleArchetype archetype, Team team, List<String> abilities,
-            RosterModifier modifier, List<VoteModifier> votes, List<DeathInterceptor> deaths,
-            List<RegistrationModifier> registrations, List<LethalImmunityRule> immunities, RoleSetupHook setup,
+    private static void burdener(String id, RoleScores scores, String... abilities) {
+        burdener(id, scores, List.of(abilities), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
+    }
+
+    private static void burdener(String id, RoleScores scores, List<String> abilities, RosterModifier modifier,
+            List<RoleModifierBinding<VoteModifier>> votes, List<RoleModifierBinding<DeathInterceptor>> deaths,
+            List<RoleModifierBinding<RegistrationModifier>> registrations,
+            List<RoleModifierBinding<LethalImmunityRule>> immunities, RoleSetupHook setup) {
+        register(id, RoleArchetype.BURDENER, Team.GOOD, scores, abilities, modifier, votes, deaths, registrations, immunities, setup,
+            List.of(), List.of());
+    }
+
+    private static void accomplice(String id, RoleScores scores, String... abilities) {
+        register(id, RoleArchetype.ACCOMPLICE, Team.BAD, scores, List.of(abilities), RosterModifiers.NONE,
+            List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE, List.of(), List.of());
+    }
+
+    private static void accomplice(String id, RoleScores scores, RosterModifier modifier) {
+        register(id, RoleArchetype.ACCOMPLICE, Team.BAD, scores, List.of(), modifier,
+            List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE, List.of(), List.of());
+    }
+
+    private static void accomplice(String id, RoleScores scores, List<String> abilities, RosterModifier modifier,
+            List<RoleModifierBinding<VoteModifier>> votes, List<RoleModifierBinding<DeathInterceptor>> deaths,
+            List<RoleModifierBinding<RegistrationModifier>> registrations,
+            List<RoleModifierBinding<LethalImmunityRule>> immunities, RoleSetupHook setup) {
+        register(id, RoleArchetype.ACCOMPLICE, Team.BAD, scores, abilities, modifier, votes, deaths, registrations, immunities, setup,
+            List.of(), List.of());
+    }
+
+    private static void instigator(String id, RoleScores scores, String... abilities) {
+        List<String> all = new ArrayList<>();
+        all.add("instigator_safe_claims");
+        all.addAll(List.of(abilities));
+        register(id, RoleArchetype.INSTIGATOR, Team.BAD, scores, all, RosterModifiers.NONE,
+            List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE, List.of(), List.of());
+    }
+
+    private static void register(String id, RoleArchetype archetype, Team team, RoleScores scores, List<String> abilities,
+            RosterModifier modifier, List<RoleModifierBinding<VoteModifier>> votes,
+            List<RoleModifierBinding<DeathInterceptor>> deaths, List<RoleModifierBinding<RegistrationModifier>> registrations,
+            List<RoleModifierBinding<LethalImmunityRule>> immunities, RoleSetupHook setup,
             List<RoleWinRule> extraWinRules, List<WinSuppressionRule> winSuppressions) {
-        List<RoleWinRule> winRules = new java.util.ArrayList<>(StandardWinRules.standardFor(team));
+        List<RoleWinRule> winRules = new ArrayList<>(StandardWinRules.standardFor(team));
         winRules.addAll(extraWinRules);
-        RoleRegistry.register(new RoleDefinition("" + id, "role.veiled." + id,
-            "role.veiled." + id + ".description", team, archetype, abilities, modifier,
-            votes, deaths, registrations, immunities, setup, winRules, winSuppressions));
+        RoleRegistry.register(new RoleDefinition(id, "role.veiled." + id, "role.veiled." + id + ".description",
+            team, archetype, abilities, modifier, votes, deaths, registrations, immunities, scores, RoleCatalog.PRODUCTION,
+            setup, winRules, winSuppressions));
     }
 }

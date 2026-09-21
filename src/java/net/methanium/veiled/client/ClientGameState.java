@@ -22,6 +22,7 @@ public final class ClientGameState {
         PlayerGameView previous = view;
         view = newView;
         ClientUiState.onViewChanged(previous, newView);
+        ClientHandState.reconcile(newView.players());
     }
 
     public static void clear() {

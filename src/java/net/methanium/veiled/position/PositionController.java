@@ -50,6 +50,13 @@ public final class PositionController {
         return assignments.get(player);
     }
 
+    public void teleportToAssignment(UUID playerId) {
+        PositionAssignment assignment = assignments.get(playerId);
+        if (assignment == null) throw new IllegalStateException("No position assignment for " + playerId);
+        ServerPlayer player = session.serverPlayer(playerId);
+        if (player != null) session.teleportToRegion(player, assignment.region());
+    }
+
     public void beginTransition(
         UUID player,
         long graceEndTick,

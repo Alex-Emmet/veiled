@@ -12,5 +12,7 @@ public record AbilityView(
     int usesRemaining,
     TargetSpec targetSpec,
     AbilityTargetData selectedTarget,
-    boolean selectionLocked
+    boolean selectionLocked,
+    boolean manual,
+    boolean availableNow
 ) {}

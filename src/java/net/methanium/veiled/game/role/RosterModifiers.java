@@ -3,7 +3,7 @@ package net.methanium.veiled.game.role;
 public final class RosterModifiers {
     private RosterModifiers() {}
 
-    public static final int GODFATHER_BURDENER_DELTA = 0;
+    public static final int GODFATHER_BURDENER_DELTA = 1;
 
     public static final RosterModifier NONE = new RosterModifier() {
         @Override

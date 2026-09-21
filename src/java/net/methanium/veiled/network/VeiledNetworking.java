@@ -4,13 +4,14 @@ import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.network.payload.GameViewPayload;
 import net.methanium.veiled.network.payload.NominatePayload;
-import net.methanium.veiled.network.payload.OpenGameScreenPayload;
 import net.methanium.veiled.network.payload.ReadyPayload;
 import net.methanium.veiled.network.payload.SelectAbilityPayload;
 import net.methanium.veiled.network.payload.ClearAbilitySelectionPayload;
 import net.methanium.veiled.network.payload.ToggleHandPayload;
 import net.methanium.veiled.network.payload.SessionEndedPayload;
 import net.methanium.veiled.network.payload.ActionResultPayload;
+import net.methanium.veiled.network.payload.HandStatePayload;
+import net.methanium.veiled.network.payload.AnswerPromptPayload;
 import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.GameRuleException;
@@ -56,17 +57,17 @@ public final class VeiledNetworking {
             );
 
         PayloadTypeRegistry
-            .clientboundPlay()
+            .serverboundPlay()
             .register(
-                GameViewPayload.TYPE,
-                GameViewPayload.CODEC
+                AnswerPromptPayload.TYPE,
+                AnswerPromptPayload.CODEC
             );
 
         PayloadTypeRegistry
             .clientboundPlay()
             .register(
-                OpenGameScreenPayload.TYPE,
-                OpenGameScreenPayload.CODEC
+                GameViewPayload.TYPE,
+                GameViewPayload.CODEC
             );
 
         PayloadTypeRegistry
@@ -80,6 +81,12 @@ public final class VeiledNetworking {
             .register(
                 ActionResultPayload.TYPE,
                 ActionResultPayload.CODEC
+            );
+        PayloadTypeRegistry
+            .clientboundPlay()
+            .register(
+                HandStatePayload.TYPE,
+                HandStatePayload.CODEC
             );
     }
 
@@ -149,6 +156,24 @@ public final class VeiledNetworking {
                 } catch (GameRuleException exception) {
                     sendFailure(context.player(), "clear_ability", exception);
                     ServerRuntime.get(context.server()).resynchronize(context.player().getUUID());
+                }
+            }
+        );
+
+        ServerPlayNetworking.registerGlobalReceiver(
+            AnswerPromptPayload.TYPE,
+            (payload, context) -> {
+                GameManager manager = ServerRuntime.get(context.server());
+                try {
+                    if (payload.skipped()) {
+                        manager.skipPrompt(context.player().getUUID(), payload.promptId());
+                    } else {
+                        manager.answerPrompt(context.player().getUUID(), payload.promptId(),
+                            AbilityTargetJson.decode(payload.targetJson()));
+                    }
+                } catch (GameRuleException exception) {
+                    sendFailure(context.player(), "answer_prompt", exception);
+                    manager.resynchronize(context.player().getUUID());
                 }
             }
         );

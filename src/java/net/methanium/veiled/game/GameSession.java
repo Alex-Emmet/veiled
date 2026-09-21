@@ -61,7 +61,6 @@ import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.game.win.WinConditionEvaluator;
 import net.methanium.veiled.game.role.RosterAllocator;
 import net.methanium.veiled.game.status.StatusService;
-import net.methanium.veiled.game.storyteller.StorytellerService;
 import net.methanium.veiled.game.status.StatusExpiry;
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.PositionRegion;
@@ -75,17 +74,18 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.Level;
+import net.methanium.veiled.server.InventoryPolicy;
 import net.methanium.veiled.server.MinecraftPlayerAdapter;
-import net.methanium.veiled.server.MinecraftPlayerSnapshot;
+import net.methanium.veiled.server.GameRuleException;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.GameManager;
+import net.methanium.veiled.server.HandStateService;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.fabricmc.loader.api.FabricLoader;
 import com.google.gson.Gson;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.GameType;
-import net.methanium.veiled.item.VeiledItems;
-import net.minecraft.world.item.ItemStack;
 
 public final class GameSession {
     private final MinecraftServer server;
@@ -117,14 +117,13 @@ public final class GameSession {
     private final RoleService roleService;
     private final SeatService seatService;
     private final GrimoireService grimoireService;
-    private final StorytellerService storytellerService;
     private final RegistrationService registrationService;
     private final PromptService promptService;
     private final RuleResolutionCoordinator resolutionCoordinator;
     private final PlayerViewService viewService = new PlayerViewService();
     private final GameRandom random;
     private final long seed;
-    private final Map<UUID, MinecraftPlayerSnapshot> minecraftSnapshots = new LinkedHashMap<>();
+    private final HandStateService hands;
 
     private RoleRoster roster;
 
@@ -162,6 +161,19 @@ public final class GameSession {
         RoleRoster preparedRoster,
         long seed
     ) {
+        this(server, config, publicPreset, map, players, preparedRoster, seed, new HandStateService());
+    }
+
+    public GameSession(
+        MinecraftServer server,
+        GameConfig config,
+        ArchetypePreset publicPreset,
+        MapDefinition map,
+        Map<UUID, GamePlayer> players,
+        RoleRoster preparedRoster,
+        long seed,
+        HandStateService hands
+    ) {
         this.server = server;
         this.config = config;
         this.publicPreset = publicPreset;
@@ -169,9 +181,11 @@ public final class GameSession {
         this.players = players;
         this.roster = preparedRoster;
         this.seed = seed;
+        this.hands = hands;
         this.random = new GameRandom(seed);
 
-        this.phases = new PhaseController();
+        this.auditLog = new MatchAuditLog();
+        this.phases = new PhaseController((previous, next, tick) -> audit("phase", previous + "->" + next));
         this.abilityExecutor = new AbilityExecutor(this);
         this.effectResolver = new EffectResolver(this);
         this.actions = new ActionEngine(this, abilityExecutor, effectResolver);
@@ -182,14 +196,12 @@ public final class GameSession {
         this.winConditions = new WinConditionEvaluator(this);
         this.information = new InformationService(this);
         this.events = new GameEventBus(this, abilityExecutor);
-        this.auditLog = new MatchAuditLog();
         this.deathService = new DeathService(this);
         this.lifeService = new LifeService(this);
         this.executionService = new ExecutionService(this);
         this.roleService = new RoleService(this);
         this.seatService = new SeatService(this);
         this.grimoireService = new GrimoireService(this);
-        this.storytellerService = new StorytellerService(this);
         this.registrationService = new RegistrationService(this);
         this.promptService = new PromptService(this);
         this.resolutionCoordinator = new RuleResolutionCoordinator(this);
@@ -215,6 +227,19 @@ public final class GameSession {
         RoleRoster roster,
         long seed
     ) {
+        return create(server, waitingConfig, preset, playerIds, map, roster, seed, new HandStateService());
+    }
+
+    public static GameSession create(
+        MinecraftServer server,
+        WaitingConfig waitingConfig,
+        ArchetypePreset preset,
+        List<UUID> playerIds,
+        MapDefinition map,
+        RoleRoster roster,
+        long seed,
+        HandStateService hands
+    ) {
         Map<UUID, GamePlayer> players =
             new LinkedHashMap<>();
 
@@ -236,7 +261,8 @@ public final class GameSession {
             map,
             players,
             roster,
-            seed
+            seed,
+            hands
         );
     }
 
@@ -246,10 +272,6 @@ public final class GameSession {
 
     public GameRandom random() { return random; }
     public long seed() { return seed; }
-
-    public Map<UUID, MinecraftPlayerSnapshot> minecraftSnapshots() {
-        return Map.copyOf(minecraftSnapshots);
-    }
 
     public MapDefinition map() {
         return map;
@@ -277,6 +299,16 @@ public final class GameSession {
 
     public GamePlayer findPlayer(UUID id) {
         return players.get(id);
+    }
+
+    public GamePlayer requireParticipant(UUID id) {
+        GamePlayer player = findPlayer(id);
+        if (player == null) throw new GameRuleException("NOT_PARTICIPANT");
+        return player;
+    }
+
+    public net.methanium.veiled.game.meeting.HandState handState(UUID player) {
+        return hands.get(player);
     }
 
     public List<GamePlayer> players() {
@@ -326,7 +358,6 @@ public final class GameSession {
     public RoleService roles() { return roleService; }
     public SeatService seats() { return seatService; }
     public GrimoireService grimoire() { return grimoireService; }
-    public StorytellerService storyteller() { return storytellerService; }
     public RegistrationService registration() { return registrationService; }
     public PromptService prompts() { return promptService; }
     public RuleResolutionCoordinator resolution() { return resolutionCoordinator; }
@@ -336,9 +367,11 @@ public final class GameSession {
 
     public boolean phaseDeadlineExpired() { return phases.expired(currentTick); }
 
-    public void audit(String type, String data) { auditLog.record(type, data); }
+    public void audit(String type, String data) { auditLog.record(currentTick, round, phase(), type, data); }
 
-    public List<String> auditEntries() { return auditLog.entries(); }
+    public List<net.methanium.veiled.debug.AuditEntry> auditEntries() { return auditLog.entries(); }
+
+    public void saveAudit(java.nio.file.Path path) throws java.io.IOException { auditLog.save(path); }
 
     public ServerPlayer serverPlayer(UUID id) {
         return server.getPlayerList().getPlayer(id);
@@ -488,19 +521,6 @@ public final class GameSession {
         }
     }
 
-    private PositionRegion currentRegionFor(
-        GamePlayer gamePlayer
-    ) {
-        return switch (phase()) {
-            case MEETING -> {
-                PositionAssignment assignment = positions.assignment(gamePlayer.id());
-                yield assignment == null ? map.meetingSeats().get(gamePlayer.seatIndex()) : assignment.region();
-            }
-            case RETURN_HOME, NIGHT_SELECTION, NIGHT_RESOLUTION -> map.houses().get(gamePlayer.houseIndex());
-            case MORNING, FREE_DAY, EVENING, GAME_END -> map.daySpawn();
-        };
-    }
-
     public void resolveDeathCascades() {
         if (pendingDeathEvents.isEmpty()) return;
         List<GameEvent> layer = new ArrayList<>(pendingDeathEvents);
@@ -525,31 +545,39 @@ public final class GameSession {
         queuedMorningObservations.add(observation);
     }
 
-    public void toggleHand(UUID playerId) {
-        meeting.toggleHand(playerId);
-    }
-
     public void markReady(UUID playerId) {
+        requireParticipant(playerId);
         actions.markReady(playerId);
         synchronizeViews();
     }
 
     public void nominate(UUID nominator, UUID nominee) {
+        requireParticipant(nominator);
         meeting.nominate(nominator, nominee);
     }
 
     public void selectAbility(UUID actor, UUID abilityInstance, AbilityTarget target) {
+        requireParticipant(actor);
         actions.select(actor, abilityInstance, target);
         synchronizeViews();
     }
 
     public void clearAbilitySelection(UUID actor, UUID abilityInstance) {
+        requireParticipant(actor);
         actions.clearSelection(actor, abilityInstance);
         synchronizeViews();
     }
 
     public void answerPrompt(UUID playerId, UUID promptId, AbilityTarget target) {
+        requireParticipant(playerId);
         promptService.answer(playerId, promptId, target);
+        synchronizeViews();
+    }
+
+    public void skipPrompt(UUID playerId, UUID promptId) {
+        requireParticipant(playerId);
+        promptService.skip(playerId, promptId);
+        synchronizeViews();
     }
 
     public void start() {
@@ -557,8 +585,8 @@ public final class GameSession {
         assignSeatsAndHouses();
         instantiateRoster();
         initializeMinecraftPlayers();
-        auditLog.record("match_seed", Long.toString(seed));
-        auditLog.record("role_assignment", roster.assignments().toString());
+        audit("match_seed", Long.toString(seed));
+        audit("role_assignment", roster.assignments().toString());
         resolveEvent(new GameEvent.GameStarted());
         startMorning();
     }
@@ -574,16 +602,16 @@ public final class GameSession {
 
     private void initializeMinecraftPlayers() {
         for (GamePlayer gamePlayer : players.values()) {
+            positions.assign(gamePlayer.id(), new PositionAssignment(PositionKind.FREE, map.daySpawn(), false));
             ServerPlayer player = serverPlayer(gamePlayer.id());
             if (player == null) continue;
-            minecraftSnapshots.putIfAbsent(gamePlayer.id(), MinecraftPlayerSnapshot.capture(player));
             player.setGameMode(GameType.ADVENTURE);
-            rebuildHotbar(player);
+            InventoryPolicy.clear(player);
             if (map.daySpawn() != null) teleportToRegion(player, map.daySpawn());
         }
     }
 
-    public void restoreMinecraftState(
+    public void restoreMatchState(
         ServerPlayer player
     ) {
         GamePlayer gamePlayer =
@@ -595,14 +623,9 @@ public final class GameSession {
 
         player.setGameMode(GameType.ADVENTURE);
 
-        PositionRegion region =
-            currentRegionFor(gamePlayer);
+        positions.teleportToAssignment(gamePlayer.id());
 
-        if (region != null) {
-            teleportToRegion(player, region);
-        }
-
-        rebuildHotbar(player);
+        InventoryPolicy.clear(player);
         synchronizePlayer(gamePlayer.id());
     }
 
@@ -787,7 +810,7 @@ public final class GameSession {
 
         if (result.isPresent()) {
             this.outcome = result.get();
-            auditLog.record("game_outcome", outcome.winningTeam() + ":" + outcome.ruleId());
+            audit("game_outcome", outcome.winningTeam() + ":" + outcome.ruleId());
             return true;
         }
 
@@ -829,34 +852,32 @@ public final class GameSession {
             new net.methanium.veiled.game.action.ExecutionEffect(playerId, playerId, true));
         resolutionCoordinator.enqueueBatch(records.stream().map(record -> (GameEvent) new GameEvent.PlayerDied(record)).toList());
         resolutionCoordinator.pump();
-        auditLog.record("execution", playerId.toString());
+        audit("execution", playerId.toString());
         return !records.isEmpty();
     }
 
-    private void rebuildHotbar(ServerPlayer player) {
-        MinecraftPlayerAdapter.clearVeiledControlItems(player);
-        player.getInventory().setItem(0, new ItemStack(VeiledItems.MENU));
-        player.getInventory().setItem(1, new ItemStack(VeiledItems.HAND));
-        player.getInventory().setItem(8, new ItemStack(VeiledItems.READY));
-    }
-
-    private void clearGameHotbar(ServerPlayer player) {
-        MinecraftPlayerAdapter.clearVeiledControlItems(player);
-    }
-
-    public void abort() {
+    public void shutdown() {
+        try {
+            auditLog.save(FabricLoader.getInstance().getConfigDir().resolve("veiled").resolve("logs")
+                .resolve(seed + ".jsonl"));
+        } catch (java.io.IOException exception) {
+            server.sendSystemMessage(Component.literal("Veiled audit log could not be saved: " + exception.getMessage()));
+        }
         pendingDeathEvents.clear();
         queuedMorningObservations.clear();
         positions.clear();
         for (GamePlayer gamePlayer : players()) {
             ServerPlayer player = serverPlayer(gamePlayer.id());
             if (player == null) continue;
-            clearGameHotbar(player);
-            MinecraftPlayerSnapshot snapshot = minecraftSnapshots.get(gamePlayer.id());
-            if (snapshot != null) snapshot.restore(player);
+            InventoryPolicy.clear(player);
+            player.setGameMode(GameType.ADVENTURE);
             if (map.waitingSpawn() != null) teleportToRegion(player, map.waitingSpawn());
             ServerPlayNetworking.send(player,
                 new net.methanium.veiled.network.payload.SessionEndedPayload());
         }
+    }
+
+    public void abort() {
+        shutdown();
     }
 }

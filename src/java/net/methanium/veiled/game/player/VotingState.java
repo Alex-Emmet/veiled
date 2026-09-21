@@ -1,11 +1,6 @@
 package net.methanium.veiled.game.player;
 
-import net.methanium.veiled.game.meeting.HandState;
-
 public final class VotingState {
-    private HandState handState =
-        HandState.DOWN;
-
     private int deadYesVotesUsed;
     private final int deadYesVotesMaximum;
 
@@ -16,15 +11,8 @@ public final class VotingState {
             deadYesVotesMaximum;
     }
 
-    public HandState handState() {
-        return handState;
-    }
-
-    public void toggleHand() {
-        handState =
-            handState == HandState.UP
-                ? HandState.DOWN
-                : HandState.UP;
+    public boolean hasDeadYesRemaining() {
+        return deadYesVotesRemaining() > 0;
     }
 
     public int deadYesVotesRemaining() {

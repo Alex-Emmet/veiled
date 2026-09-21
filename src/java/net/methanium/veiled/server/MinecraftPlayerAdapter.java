@@ -1,13 +1,10 @@
 package net.methanium.veiled.server;
 
-import java.util.Set;
-
 import net.methanium.veiled.map.PositionRegion;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.world.item.ItemStack;
-import net.methanium.veiled.item.VeiledItems;
+import java.util.Set;
 
 public final class MinecraftPlayerAdapter {
     private MinecraftPlayerAdapter() {}
@@ -56,12 +53,4 @@ public final class MinecraftPlayerAdapter {
         );
     }
 
-    public static void clearVeiledControlItems(ServerPlayer player) {
-        for (int slot = 0; slot < player.getInventory().getContainerSize(); slot++) {
-            ItemStack stack = player.getInventory().getItem(slot);
-            if (VeiledItems.isControlItem(stack)) {
-                player.getInventory().setItem(slot, ItemStack.EMPTY);
-            }
-        }
-    }
 }
