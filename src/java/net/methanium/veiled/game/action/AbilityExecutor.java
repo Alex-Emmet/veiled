@@ -67,11 +67,17 @@ public final class AbilityExecutor {
             return new AbilityResolution(ability, intent, new ResolutionAccumulator(), true);
         }
         ResolutionAccumulator output = new ResolutionAccumulator();
-        if (dysfunctional && definition.dysfunctionPolicy() == DysfunctionPolicy.MISINFORM) {
-            output.markMisinformation();
+        if (dysfunctional && definition.dysfunctionPolicy() == DysfunctionPolicy.UNRELIABLE_INFORMATION) {
+            output.forceUnreliableInformation();
         }
         boolean success = definition.effect().resolve(
-            new ResolutionContext(session, ability, event, intent.actorId()), intent, output);
+            new ResolutionContext(session, ability, event, intent.actorId(), dysfunctional), intent, output);
+
+        if (definition.dysfunctionPolicy() == DysfunctionPolicy.UNRELIABLE_INFORMATION
+                && output.hasNonObservationEffects()) {
+            throw new IllegalStateException("Unreliable information ability " + definition.id()
+                + " produced non-information effects");
+        }
 
         if (success && definition.consumptionTiming() == ConsumptionTiming.ON_SUCCESS) {
             ability.consume();

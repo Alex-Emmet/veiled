@@ -86,6 +86,11 @@ public record InformationValue(
 
     public static InformationValue candidateRole(List<UUID> players, String roleId) {
         return new InformationValue(InformationValueType.CANDIDATE_ROLE, null, null, null,
-            null, players, null, null, null, null, new CandidateRoleValue(players, roleId));
+            null, players, null, null, null, null, CandidateRoleValue.candidates(players, roleId));
+    }
+
+    public static InformationValue candidateNone() {
+        return new InformationValue(InformationValueType.CANDIDATE_ROLE, null, null, null,
+            null, List.of(), null, null, null, null, CandidateRoleValue.none());
     }
 }

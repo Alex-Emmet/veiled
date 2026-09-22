@@ -72,7 +72,7 @@ public final class DeathService {
         for (GamePlayer player : session.players()) {
             if (player.role() == null) continue;
             for (RoleModifierBinding<DeathInterceptor> binding : player.role().definition().deathInterceptors()) {
-                if (!binding.active(player)) continue;
+                if (!binding.active(session, player)) continue;
                 DeathInterception result = binding.modifier().intercept(
                     new DeathInterceptionContext(session, player, player.role()), current);
                 current = switch (result) {

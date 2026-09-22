@@ -105,7 +105,7 @@ public final class EffectResolver {
                 }
                 var target = session.player(attempt.target());
                 boolean roleImmune = target.role().definition().lethalImmunities().stream()
-                    .filter(binding -> binding.active(target))
+                    .filter(binding -> binding.active(session, target))
                     .anyMatch(binding -> binding.modifier().blocks(new LethalImmunityContext(session, target), attempt));
                 if (!attempt.policy().ignoresImmunity() && roleImmune) continue;
                 if (!attempt.policy().ignoresImmunity()
@@ -143,7 +143,9 @@ public final class EffectResolver {
     private void deliverObservations(List<AbilityResolution> results) {
         for (AbilityResolution result : results) {
             for (ObservationRequest request : result.effects().observations()) {
-                session.information().resolve(request, result.ability().definition().deliveryTiming());
+                ObservationRequest effective = result.effects().unreliableInformationForced()
+                    ? request.forcedUnreliable() : request;
+                session.information().resolve(effective, result.ability().definition().deliveryTiming());
             }
         }
     }

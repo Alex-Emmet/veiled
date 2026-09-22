@@ -13,6 +13,7 @@ public final class ProductionMemoryKeys {
     @SuppressWarnings({"rawtypes", "unchecked"})
     public static final MemoryKey<List> JUGGLER_GUESSES = new MemoryKey<>("juggler_guesses", List.class);
     public static final MemoryKey<Boolean> JUGGLER_RESULT_RESOLVED = new MemoryKey<>("juggler_result_resolved", Boolean.class);
+    public static final MemoryKey<Boolean> JUGGLER_RESULT_UNRELIABLE = new MemoryKey<>("juggler_result_unreliable", Boolean.class);
     public static final MemoryKey<UUID> BUTLER_MASTER = new MemoryKey<>("butler_master", UUID.class);
     public static final MemoryKey<UUID> MOONCHILD_PENDING_TARGET = new MemoryKey<>("moonchild_pending_target", UUID.class);
     public static final MemoryKey<Boolean> PO_CHARGED = new MemoryKey<>("po_charged", Boolean.class);

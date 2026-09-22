@@ -26,7 +26,7 @@ public final class RegistrationService {
         RegistrationIdentity result = new RegistrationIdentity(role.id(), role.team(), role.archetype());
         RegistrationContext context = new RegistrationContext(session, observer, subject);
         for (RoleModifierBinding<RegistrationModifier> binding : role.registrationModifiers()) {
-            if (binding.active(subject)) result = binding.modifier().modify(context, result);
+            if (binding.active(session, subject)) result = binding.modifier().modify(context, result);
         }
         return result;
     }
