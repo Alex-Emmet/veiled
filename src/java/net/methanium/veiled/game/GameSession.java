@@ -409,6 +409,7 @@ public final class GameSession {
     public void saveAudit(java.nio.file.Path path) throws java.io.IOException { auditLog.save(path); }
 
     public ServerPlayer serverPlayer(UUID id) {
+        if (server == null) return null;
         return server.getPlayerList().getPlayer(id);
     }
 
@@ -445,7 +446,7 @@ public final class GameSession {
         this.currentTick = currentTick;
 
         positions.tick(currentTick);
-        promptService.tick(currentTick);
+        if (promptService.tick(currentTick)) synchronizeViews();
         if (promptService.hasPending()) return;
 
         switch (phase()) {
@@ -872,6 +873,7 @@ public final class GameSession {
 
     public void onResolutionStable() {
         if (phase() == null || phase() == MatchPhase.GAME_END || outcome != null) return;
+        if (phase() == MatchPhase.NIGHT_RESOLUTION) return;
         if (checkWinConditions()) beginGameEnd();
     }
 
@@ -895,7 +897,10 @@ public final class GameSession {
         ServerPlayNetworking.send(player, new GameViewPayload(json));
     }
 
-    public void synchronizeViewsPublic() { synchronizeViews(); }
+    public void synchronizeViewsPublic() {
+        if (server == null) return;
+        synchronizeViews();
+    }
 
     public boolean executePlayer(UUID playerId) {
         List<DeathRecord> records = executionService.execute(

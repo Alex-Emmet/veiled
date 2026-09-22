@@ -1,6 +1,7 @@
 package net.methanium.veiled.game;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -30,6 +31,24 @@ import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.PositionRegion;
 
 class NightResolverTest {
+    @Test
+    void lethalResolutionUsesImmediateDeathEffectsBarrier() {
+        GameSession session = sessionWithoutWinCondition();
+        NightResolver resolver = new NightResolver(
+            session, new AbilityExecutor(session), new EffectResolver(session));
+
+        resolver.begin(Map.of());
+        resolver.tick(0);
+        resolver.tick(0);
+        resolver.tick(0);
+
+        assertEquals(NightResolutionState.DEATH_EFFECTS, resolver.state());
+
+        resolver.tick(0);
+
+        assertNotEquals(NightResolutionState.DEATH_EFFECTS, resolver.state());
+    }
+
     @Test
     void terminalControlStopsLaterSteps() {
         GameSession session = session();
@@ -70,5 +89,23 @@ class NightResolverTest {
         var map = new MapDefinition("test", "test", "minecraft:overworld", null, null, null,
             List.of(), List.of(), List.of(new PositionRegion("minecraft:overworld", 0, 0, 0, 0, 0, 1)), 1);
         return GameSession.create(null, new WaitingConfig(null, "test", config), preset, ids, map, roster);
+    }
+
+    private static GameSession sessionWithoutWinCondition() {
+        List<UUID> ids = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+        var preset = new ArchetypePreset("test", Map.of(3, new RosterCounts(3, 0, 0, 0)), Set.of());
+        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+            1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
+        var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(3, 0, 0, 0));
+        var map = new MapDefinition("test", "test", "minecraft:overworld", null, null, null,
+            List.of(), List.of(), List.of(new PositionRegion("minecraft:overworld", 0, 0, 0, 0, 0, 1)), 1);
+        GameSession session = GameSession.create(null, new WaitingConfig(null, "test", config), preset, ids, map, roster);
+        for (var player : session.players()) {
+            player.setRole(new RoleInstance(new RoleDefinition(
+                "neutral_" + player.id(), "", "", Team.GOOD, RoleArchetype.VILLAGER, List.of(),
+                RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE,
+                List.of(), List.of())));
+        }
+        return session;
     }
 }

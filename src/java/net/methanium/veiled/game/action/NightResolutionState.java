@@ -5,7 +5,7 @@ public enum NightResolutionState {
     CONTROL,
     INFORMATION_MODIFIERS,
     LETHAL,
-    DEATH_INTERACTION_WINDOW,
+    DEATH_EFFECTS,
     INFORMATION,
     NIGHT_END,
     COMPLETE
