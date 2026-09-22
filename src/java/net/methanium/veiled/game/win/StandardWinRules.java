@@ -14,10 +14,21 @@ public final class StandardWinRules {
         GOOD_NO_INSTIGATOR_ID, "win.veiled.good.no_instigator", WinPriority.STANDARD,
         WinRecipient.OWNER_TEAM, context -> !context.hasLivingArchetype(RoleArchetype.INSTIGATOR));
 
+    public static final GlobalWinRule GOOD_NO_INSTIGATOR_GLOBAL = new GlobalWinRule(
+        GOOD_NO_INSTIGATOR_ID, "win.veiled.good.no_instigator", WinPriority.STANDARD,
+        Team.GOOD, session -> session.players().stream().noneMatch(player -> player.alive()
+            && player.role().definition().archetype() == RoleArchetype.INSTIGATOR));
+
     public static final RoleWinRule BAD_FINAL_THREE = new RoleWinRule(
         BAD_FINAL_THREE_ID, "win.veiled.bad.final_three", WinPriority.STANDARD,
         WinRecipient.OWNER_TEAM, context -> context.hasLivingArchetype(RoleArchetype.INSTIGATOR)
             && context.livingPlayers() <= 3);
+
+    public static final GlobalWinRule BAD_FINAL_THREE_GLOBAL = new GlobalWinRule(
+        BAD_FINAL_THREE_ID, "win.veiled.bad.final_three", WinPriority.STANDARD,
+        Team.BAD, session -> session.players().stream().anyMatch(player -> player.alive()
+            && player.role().definition().archetype() == RoleArchetype.INSTIGATOR)
+            && session.players().stream().filter(net.methanium.veiled.game.player.GamePlayer::alive).count() <= 3);
 
     public static final WinSuppressionRule MAYOR_FINAL_THREE_HOLD = new WinSuppressionRule(
         "mayor_final_three_hold", Set.of(BAD_FINAL_THREE_ID), context -> context.owner().alive()
@@ -37,11 +48,7 @@ public final class StandardWinRules {
 
     private StandardWinRules() {}
 
-    public static List<RoleWinRule> standardFor(Team team) {
-        return switch (team) {
-            case GOOD -> List.of(GOOD_NO_INSTIGATOR);
-            case BAD -> List.of(BAD_FINAL_THREE);
-            case NEUTRAL -> List.of();
-        };
+    public static List<GlobalWinRule> globalRules() {
+        return List.of(GOOD_NO_INSTIGATOR_GLOBAL, BAD_FINAL_THREE_GLOBAL);
     }
 }

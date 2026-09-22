@@ -230,8 +230,7 @@ public final class ProductionRoles {
             List<RoleModifierBinding<DeathInterceptor>> deaths, List<RoleModifierBinding<RegistrationModifier>> registrations,
             List<RoleModifierBinding<LethalImmunityRule>> immunities, RoleSetupHook setup,
             List<RoleWinRule> extraWinRules, List<WinSuppressionRule> winSuppressions) {
-        List<RoleWinRule> winRules = new ArrayList<>(StandardWinRules.standardFor(team));
-        winRules.addAll(extraWinRules);
+        List<RoleWinRule> winRules = List.copyOf(extraWinRules);
         RoleRegistry.register(new RoleDefinition(id, "role.veiled." + id + ".name", "role.veiled." + id + ".description",
             team, archetype, abilities, modifier, votes, deaths, registrations, immunities, scores, RoleCatalog.PRODUCTION,
             setup, winRules, winSuppressions));

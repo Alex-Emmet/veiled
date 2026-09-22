@@ -27,6 +27,8 @@ import net.methanium.veiled.network.view.PlayerGameView;
 import net.methanium.veiled.network.view.PlayerPublicView;
 import net.methanium.veiled.network.view.PrivateVoteView;
 import net.methanium.veiled.network.view.PendingPromptView;
+import net.methanium.veiled.network.view.GameResultView;
+import net.methanium.veiled.network.view.FinalPlayerView;
 import net.methanium.veiled.network.view.PositionView;
 import net.methanium.veiled.network.view.PublicActionView;
 import net.methanium.veiled.network.view.RolePublicView;
@@ -58,7 +60,7 @@ public final class PlayerViewService {
             viewer.abilities().stream().map(ability -> ability(session, viewer, ability)).toList(),
             prompts(session, viewer),
             viewer.knowledge().entries().stream().map(entry -> new KnowledgeView(
-                entry.type(), entry.targetPlayer(), entry.value()
+                entry.type(), entry.targetPlayer(), entry.value(), entry.source(), entry.round()
             )).toList(),
             players,
             session.history().publicActions().stream().map(record -> new PublicActionView(
@@ -85,8 +87,18 @@ public final class PlayerViewService {
                     true,
                     session.meeting().remainingTicks(session.currentTick())
                 )
-                : PrivateVoteView.inactive()
+                : PrivateVoteView.inactive(),
+            result(session)
         );
+    }
+
+    private GameResultView result(GameSession session) {
+        var outcome = session.outcome();
+        if (outcome == null) return null;
+        return new GameResultView(outcome.winningTeam().name(), outcome.ruleId(), outcome.reasonTranslationKey(),
+            session.playersBySeat().stream().map(player -> new FinalPlayerView(
+                player.id(), session.playerName(player.id()), player.role().startingDefinition().id(),
+                player.role().definition().id(), player.alive())).toList());
     }
 
     private AbilityView ability(GameSession session, GamePlayer viewer, AbilityInstance ability) {
@@ -126,7 +138,7 @@ public final class PlayerViewService {
             .map(prompt -> {
                 AbilityInstance ability = session.findAbility(session.player(prompt.player()), prompt.abilityInstance());
                 return new PendingPromptView(prompt.promptId(), prompt.player(), prompt.abilityInstance(),
-                    ability.definition().id(), prompt.targetSpec(), prompt.visibility(), prompt.deadlineTick(),
+                    ability.definition().id(), prompt.targetSpec(), prompt.visibility(), prompt.choiceRequirement(), prompt.deadlineTick(),
                     prompt.player().equals(viewer.id())
                         && !session.prompts().hasAnswer(prompt.promptId())
                         && prompt.deadlineTick() > session.currentTick());

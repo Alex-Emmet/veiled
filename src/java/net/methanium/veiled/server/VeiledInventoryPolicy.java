@@ -38,6 +38,20 @@ public final class VeiledInventoryPolicy {
         inventory.setChanged();
     }
 
+    public static boolean enforceUpperInventory(ServerPlayer player) {
+        Inventory inventory = player.getInventory();
+        var items = inventory.getNonEquipmentItems();
+        boolean changed = false;
+        for (int slot = REMOVED_START; slot < REMOVED_END; slot++) {
+            if (!items.get(slot).isEmpty()) {
+                items.set(slot, ItemStack.EMPTY);
+                changed = true;
+            }
+        }
+        if (changed) inventory.setChanged();
+        return changed;
+    }
+
     public static boolean isEmpty(ServerPlayer player) {
         return player.getInventory().isEmpty();
     }

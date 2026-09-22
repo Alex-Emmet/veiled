@@ -2,7 +2,13 @@
   "required": true,
   "package": "net.methanium.veiled.mixin",
   "mixins": [
-    "ItemEntityMixin"
+    "ItemEntityMixin",
+    "InventoryMixin",
+    "InventoryMenuMixin",
+    "SlotMixin"
+  ],
+  "client": [
+    "InventoryScreenMixin"
   ],
   "injectors": {
     "defaultRequire": 1

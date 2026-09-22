@@ -23,7 +23,7 @@ public final class TargetRules {
             }
 
             var player = context.session().findPlayer(playerTarget.playerId());
-            return player != null && player.alive();
+            return player != null && context.alive(playerTarget.playerId());
         };
 
     public static final TargetRule OTHER_LIVING_PLAYER =
@@ -36,7 +36,7 @@ public final class TargetRules {
             return !context.actor().id()
                     .equals(playerTarget.playerId())
                 && context.session().findPlayer(playerTarget.playerId()) != null
-                && context.session().findPlayer(playerTarget.playerId()).alive();
+                && context.alive(playerTarget.playerId());
         };
 
     public static TargetRule exactlyLivingPlayers(int amount, boolean allowSelf) {
@@ -46,7 +46,7 @@ public final class TargetRules {
                     || new HashSet<>(list.players()).size() != amount) return false;
             for (var id : list.players()) {
                 var selected = context.session().findPlayer(id);
-                if (selected == null || !selected.alive() || (!allowSelf && id.equals(context.actor().id()))) return false;
+                if (selected == null || !context.alive(id) || (!allowSelf && id.equals(context.actor().id()))) return false;
             }
             return true;
         };

@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.Comparator;
 
 import net.methanium.veiled.game.DeathCause;
 import net.methanium.veiled.game.GameSession;
@@ -116,7 +117,7 @@ public final class NightResolver {
 
     private List<AbilityResolution> resolveStep(ResolutionStep step, Map<UUID, AbilityIntent> intents) {
         List<AbilityResolution> results = new ArrayList<>();
-        for (AbilityIntent intent : intents.values()) {
+        for (AbilityIntent intent : orderedIntents(intents)) {
             GamePlayer actor = session.player(intent.actorId());
             AbilityInstance ability = session.findAbility(actor, intent.abilityInstanceId());
             AbilityDefinition definition = ability.definition();
@@ -127,5 +128,14 @@ public final class NightResolver {
         results.addAll(session.events().dispatchAutomatic(new GameEvent.NightStep(session.round(), step),
             ability -> ability.definition().resolutionStep() == step));
         return results;
+    }
+
+    private List<AbilityIntent> orderedIntents(Map<UUID, AbilityIntent> intents) {
+        return intents.values().stream()
+            .sorted(Comparator.comparingInt((AbilityIntent intent) -> session.player(intent.actorId()).seatIndex())
+                .thenComparing(intent -> session.findAbility(session.player(intent.actorId()), intent.abilityInstanceId())
+                    .definition().id())
+                .thenComparing(AbilityIntent::abilityInstanceId))
+            .toList();
     }
 }

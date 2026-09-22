@@ -19,7 +19,7 @@ import net.methanium.veiled.game.ability.ChoiceRequirement;
 import net.methanium.veiled.game.ability.ResolutionTiming;
 import net.methanium.veiled.game.ability.TargetSpec;
 import net.methanium.veiled.game.ability.TargetSpecContext;
-import net.methanium.veiled.game.ability.TargetSpecValidator;
+import net.methanium.veiled.game.ability.AbilityTargetValidator;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.status.StatusFlag;
 import net.methanium.veiled.game.history.PublicActionRecord;
@@ -197,10 +197,8 @@ public final class ActionEngine {
         if (session.statuses().hasFlag(player, StatusFlag.BLOCK_ACTIVE_ABILITIES)) {
             throw new GameRuleException("Active abilities are blocked");
         }
-        var validation = new net.methanium.veiled.game.ability.TargetValidationContext(session, player, ability);
         TargetSpec targetSpec = definition.effectiveTargetSpec(new TargetSpecContext(session, player, ability));
-        if (!TargetSpecValidator.valid(validation, targetSpec, target)
-                || !definition.targetRule().valid(validation, target)) {
+        if (!AbilityTargetValidator.valid(session, player, ability, targetSpec, target)) {
             throw new GameRuleException("Invalid target");
         }
         switch (definition.actionWindow()) {

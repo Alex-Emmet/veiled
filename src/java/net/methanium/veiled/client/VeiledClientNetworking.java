@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.hud.ClientUiState;
 import net.methanium.veiled.client.screen.LiveVeiledScreen;
+import net.methanium.veiled.client.screen.GameResultScreen;
 import net.methanium.veiled.network.payload.GameViewPayload;
 import net.methanium.veiled.network.payload.SessionEndedPayload;
 import net.methanium.veiled.network.payload.ActionResultPayload;
@@ -38,7 +39,8 @@ public final class VeiledClientNetworking {
             SessionEndedPayload.TYPE,
             (payload, context) -> context.client().execute(() -> {
                 ClientUiState.clear(context.client());
-                ClientGameState.clear();
+                ClientGameState.clearLiveSession();
+                if (ClientGameState.lastResult() != null) context.client().gui.setScreen(new GameResultScreen());
             })
         );
         ClientPlayNetworking.registerGlobalReceiver(

@@ -92,17 +92,19 @@ class NightResolverTest {
     }
 
     private static GameSession sessionWithoutWinCondition() {
-        List<UUID> ids = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
-        var preset = new ArchetypePreset("test", Map.of(3, new RosterCounts(3, 0, 0, 0)), Set.of());
+        List<UUID> ids = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+        var preset = new ArchetypePreset("test", Map.of(4, new RosterCounts(4, 0, 0, 0)), Set.of());
         var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
             1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
-        var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(3, 0, 0, 0));
+        var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(4, 0, 0, 0));
         var map = new MapDefinition("test", "test", "minecraft:overworld", null, null, null,
             List.of(), List.of(), List.of(new PositionRegion("minecraft:overworld", 0, 0, 0, 0, 0, 1)), 1);
         GameSession session = GameSession.create(null, new WaitingConfig(null, "test", config), preset, ids, map, roster);
-        for (var player : session.players()) {
+        for (int index = 0; index < session.players().size(); index++) {
+            var player = session.players().get(index);
             player.setRole(new RoleInstance(new RoleDefinition(
-                "neutral_" + player.id(), "", "", Team.GOOD, RoleArchetype.VILLAGER, List.of(),
+                "neutral_" + player.id(), "", "", index == 0 ? Team.BAD : Team.GOOD,
+                index == 0 ? RoleArchetype.INSTIGATOR : RoleArchetype.VILLAGER, List.of(),
                 RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE,
                 List.of(), List.of())));
         }

@@ -490,6 +490,7 @@ public final class GameSession {
     }
 
     public void beginGameEnd() {
+        presentation.revealAllLifeStates();
         phases.begin(MatchPhase.GAME_END, currentTick(), config.gameEndTicks());
         positions.clearLocks();
         synchronizeViews();

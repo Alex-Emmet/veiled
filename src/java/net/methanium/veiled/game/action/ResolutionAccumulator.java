@@ -23,7 +23,7 @@ public final class ResolutionAccumulator {
     private final List<RoleTransformEffect> transformations = new ArrayList<>();
     private final List<ReviveEffect> revivals = new ArrayList<>();
     private final List<StatusRemoval> statusRemovals = new ArrayList<>();
-    private final List<RoleMemoryBooleanEffect> roleMemoryBooleanEffects = new ArrayList<>();
+    private final List<RoleMemoryEffect> roleMemoryEffects = new ArrayList<>();
 
     public void lethal(
         LethalAttempt attempt
@@ -55,14 +55,16 @@ public final class ResolutionAccumulator {
     public void transform(RoleTransformEffect effect) { transformations.add(effect); }
     public void revive(ReviveEffect effect) { revivals.add(effect); }
     public void removeStatus(StatusRemoval removal) { statusRemovals.add(removal); }
-    public void roleMemory(RoleMemoryBooleanEffect effect) { roleMemoryBooleanEffects.add(effect); }
+    public void roleMemory(RoleMemoryEffect effect) { roleMemoryEffects.add(effect); }
     public void forceUnreliableInformation() { forceUnreliableInformation = true; }
     public boolean unreliableInformationForced() { return forceUnreliableInformation; }
-    public boolean hasNonObservationEffects() {
+    public boolean hasWorldEffects() {
         return !lethalAttempts.isEmpty() || !protections.isEmpty() || !statusApplications.isEmpty()
             || !knowledgeGrants.isEmpty() || !executions.isEmpty() || !transformations.isEmpty()
-            || !revivals.isEmpty() || !statusRemovals.isEmpty() || !roleMemoryBooleanEffects.isEmpty();
+            || !revivals.isEmpty() || !statusRemovals.isEmpty();
     }
+
+    public boolean hasNonObservationEffects() { return hasWorldEffects(); }
 
     public void merge(ResolutionAccumulator other) {
         lethalAttempts.addAll(other.lethalAttempts);
@@ -74,7 +76,7 @@ public final class ResolutionAccumulator {
         transformations.addAll(other.transformations);
         revivals.addAll(other.revivals);
         statusRemovals.addAll(other.statusRemovals);
-        roleMemoryBooleanEffects.addAll(other.roleMemoryBooleanEffects);
+        roleMemoryEffects.addAll(other.roleMemoryEffects);
         forceUnreliableInformation |= other.forceUnreliableInformation;
     }
 
@@ -105,5 +107,5 @@ public final class ResolutionAccumulator {
     public List<RoleTransformEffect> transformations() { return List.copyOf(transformations); }
     public List<ReviveEffect> revivals() { return List.copyOf(revivals); }
     public List<StatusRemoval> statusRemovals() { return List.copyOf(statusRemovals); }
-    public List<RoleMemoryBooleanEffect> roleMemoryBooleanEffects() { return List.copyOf(roleMemoryBooleanEffects); }
+    public List<RoleMemoryEffect> roleMemoryEffects() { return List.copyOf(roleMemoryEffects); }
 }

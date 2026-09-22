@@ -7,6 +7,7 @@ import net.methanium.veiled.client.ClientGameState;
 import net.methanium.veiled.client.ClientText;
 import net.methanium.veiled.client.VeiledClientActions;
 import net.methanium.veiled.game.ability.AbilityTarget;
+import net.methanium.veiled.game.ability.ChoiceRequirement;
 import net.methanium.veiled.network.view.PendingPromptView;
 
 public final class PromptSelectScreen extends Screen implements LiveVeiledScreen {
@@ -36,7 +37,7 @@ public final class PromptSelectScreen extends Screen implements LiveVeiledScreen
                 y += 24;
             }
         }
-        if (prompt.canAnswer()) {
+        if (prompt.canAnswer() && prompt.choiceRequirement() == ChoiceRequirement.OPTIONAL) {
             addRenderableWidget(Button.builder(Component.translatable("gui.veiled.skip"), ignored -> {
                 VeiledClientActions.skipPrompt(prompt.promptId());
                 minecraft.gui.setScreen(back);

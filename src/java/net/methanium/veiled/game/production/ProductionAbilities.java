@@ -22,6 +22,7 @@ import net.methanium.veiled.game.ability.TargetSpec;
 import net.methanium.veiled.game.ability.TriggerInteraction;
 import net.methanium.veiled.game.ability.UseResetPolicy;
 import net.methanium.veiled.game.ability.DysfunctionPolicy;
+import net.methanium.veiled.game.ability.ChoiceRequirement;
 import net.methanium.veiled.game.action.ExecutionEffect;
 import net.methanium.veiled.game.action.KnowledgeGrant;
 import net.methanium.veiled.game.action.LethalAttempt;
@@ -30,6 +31,7 @@ import net.methanium.veiled.game.action.ObservationRequest;
 import net.methanium.veiled.game.action.ProtectionEffect;
 import net.methanium.veiled.game.action.ReviveEffect;
 import net.methanium.veiled.game.action.RoleTransformEffect;
+import net.methanium.veiled.game.action.RoleMemoryEffect;
 import net.methanium.veiled.game.action.StatusApplication;
 import net.methanium.veiled.game.action.StatusRemoval;
 import net.methanium.veiled.game.death.AttackKind;
@@ -74,21 +76,24 @@ public final class ProductionAbilities {
             return true;
         });
         AbilityBuilders.startInfo("washerwoman_info", DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
+            var reading = candidateTruth(context, RoleArchetype.VILLAGER);
             observe(effects, intent.actorId(), null, ObservationType.CUSTOM,
-                candidateTruth(context, RoleArchetype.VILLAGER, false), InformationRecipientPolicy.ALIVE_ONLY,
-                InformationDomains.candidateRole(RoleArchetype.VILLAGER, false));
+                reading.truth(), InformationRecipientPolicy.ALIVE_ONLY,
+                InformationDomains.candidateRole(context.session(), RoleArchetype.VILLAGER, reading.holderCount()));
             return true;
         });
         AbilityBuilders.startInfo("librarian_info", DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
+            var reading = candidateTruth(context, RoleArchetype.BURDENER);
             observe(effects, intent.actorId(), null, ObservationType.CUSTOM,
-                candidateTruth(context, RoleArchetype.BURDENER, true), InformationRecipientPolicy.ALIVE_ONLY,
-                InformationDomains.candidateRole(RoleArchetype.BURDENER, true));
+                reading.truth(), InformationRecipientPolicy.ALIVE_ONLY,
+                InformationDomains.candidateRole(context.session(), RoleArchetype.BURDENER, reading.holderCount()));
             return true;
         });
         AbilityBuilders.startInfo("investigator_info", DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
+            var reading = candidateTruth(context, RoleArchetype.ACCOMPLICE);
             observe(effects, intent.actorId(), null, ObservationType.CUSTOM,
-                candidateTruth(context, RoleArchetype.ACCOMPLICE, false), InformationRecipientPolicy.ALIVE_ONLY,
-                InformationDomains.candidateRole(RoleArchetype.ACCOMPLICE, false));
+                reading.truth(), InformationRecipientPolicy.ALIVE_ONLY,
+                InformationDomains.candidateRole(context.session(), RoleArchetype.ACCOMPLICE, reading.holderCount()));
             return true;
         });
         AbilityBuilders.startInfo("chef_info", DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
@@ -101,7 +106,7 @@ public final class ProductionAbilities {
                         && context.registration().resolve(second.id()).team() == Team.BAD) count++;
             }
             observe(effects, intent.actorId(), null, ObservationType.COUNT_RESULT, InformationValue.integer(count),
-                InformationRecipientPolicy.ALIVE_ONLY, InformationDomains.integerRange(0, seats.size()));
+                InformationRecipientPolicy.ALIVE_ONLY, ProductionInformationDomains.chef(context));
             return true;
         });
         AbilityBuilders.startInfo("fortune_teller_setup", (context, intent, effects) -> {
@@ -140,7 +145,7 @@ public final class ProductionAbilities {
             }
             observe(effects, intent.actorId(), null, ObservationType.COUNT_RESULT,
                 InformationValue.integer(distance == Integer.MAX_VALUE ? 0 : distance),
-                InformationRecipientPolicy.ALIVE_ONLY, InformationDomains.integerRange(0, context.session().players().size() / 2));
+                InformationRecipientPolicy.ALIVE_ONLY, ProductionInformationDomains.clockmaker(context));
             return true;
         });
         AbilityBuilders.startInfo("godfather_info", (context, intent, effects) -> {
@@ -166,7 +171,7 @@ public final class ProductionAbilities {
                 if (context.registration().resolve(neighbor).team() == Team.BAD) count++;
             }
             observe(effects, owner.id(), null, ObservationType.COUNT_RESULT, InformationValue.integer(count),
-                InformationRecipientPolicy.ALIVE_ONLY, InformationDomains.integerRange(0, neighbors.size()));
+                InformationRecipientPolicy.ALIVE_ONLY, ProductionInformationDomains.empath(context, neighbors.size()));
             return true;
         });
         AbilityBuilders.nightlyInfo("undertaker_info", AbilityAvailability.NOT_FIRST_NIGHT, DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
@@ -183,7 +188,7 @@ public final class ProductionAbilities {
             int count = (int) context.session().players().stream().filter(player -> !player.alive())
                 .filter(player -> context.registration().resolve(player.id()).team() == Team.BAD).count();
             observe(effects, intent.actorId(), null, ObservationType.COUNT_RESULT, InformationValue.integer(count),
-                InformationRecipientPolicy.ALIVE_ONLY, InformationDomains.integerRange(0, (int) context.session().players().stream().filter(player -> !player.alive()).count()));
+                InformationRecipientPolicy.ALIVE_ONLY, ProductionInformationDomains.oracle(context));
             return true;
         });
         AbilityBuilders.nightlyInfo("town_crier_info", AbilityAvailability.NOT_FIRST_NIGHT, DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
@@ -191,7 +196,7 @@ public final class ProductionAbilities {
                 .anyMatch(record -> record.nominatorRegistration() != null
                     && record.nominatorRegistration().archetype() == RoleArchetype.ACCOMPLICE);
             observe(effects, intent.actorId(), null, ObservationType.BOOLEAN_RESULT, InformationValue.yesNo(value),
-                InformationRecipientPolicy.ALIVE_ONLY, InformationDomains.booleanResult());
+                InformationRecipientPolicy.ALIVE_ONLY, value ? InformationDomains.booleans(false, true) : InformationDomains.booleans(true, false));
             return true;
         });
         AbilityBuilders.nightlyInfo("flowergirl_info", AbilityAvailability.NOT_FIRST_NIGHT, DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
@@ -200,7 +205,7 @@ public final class ProductionAbilities {
                     && record.voterRegistration() != null
                     && record.voterRegistration().archetype() == RoleArchetype.INSTIGATOR);
             observe(effects, intent.actorId(), null, ObservationType.BOOLEAN_RESULT, InformationValue.yesNo(value),
-                InformationRecipientPolicy.ALIVE_ONLY, InformationDomains.booleanResult());
+                InformationRecipientPolicy.ALIVE_ONLY, value ? InformationDomains.booleans(false, true) : InformationDomains.booleans(true, false));
             return true;
         });
         AbilityBuilders.nightlyInfo("coroner_info", AbilityAvailability.NOT_FIRST_NIGHT, DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
@@ -233,9 +238,9 @@ public final class ProductionAbilities {
                 request = request.forcedUnreliable();
             }
             effects.observe(request);
-            context.player(intent.actorId()).role().memory().set(ProductionMemoryKeys.JUGGLER_RESULT_RESOLVED, true);
-            context.player(intent.actorId()).role().memory().remove(ProductionMemoryKeys.JUGGLER_GUESSES);
-            context.player(intent.actorId()).role().memory().remove(ProductionMemoryKeys.JUGGLER_RESULT_UNRELIABLE);
+            effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), ProductionMemoryKeys.JUGGLER_RESULT_RESOLVED, true));
+            effects.roleMemory(new RoleMemoryEffect.Remove(intent.actorId(), ProductionMemoryKeys.JUGGLER_GUESSES));
+            effects.roleMemory(new RoleMemoryEffect.Remove(intent.actorId(), ProductionMemoryKeys.JUGGLER_RESULT_UNRELIABLE));
             return true;
         });
         AbilityBuilders.nightlyEvent("moonchild_resolve", EventRules.ANY,
@@ -245,7 +250,7 @@ public final class ProductionAbilities {
                 UUID target = owner.role().memory()
                     .get(ProductionMemoryKeys.MOONCHILD_PENDING_TARGET).orElse(null);
                 if (target == null) return false;
-                owner.role().memory().remove(ProductionMemoryKeys.MOONCHILD_PENDING_TARGET);
+                effects.roleMemory(new RoleMemoryEffect.Remove(owner.id(), ProductionMemoryKeys.MOONCHILD_PENDING_TARGET));
                 var victim = context.session().findPlayer(target);
                 if (victim != null && victim.alive()) {
                     effects.lethal(new LethalAttempt(owner.id(), target, "moonchild_resolve",
@@ -283,9 +288,9 @@ public final class ProductionAbilities {
             AbilityAvailability.FIRST_DAY_ONLY, 1, UseResetPolicy.NEVER, ActionVisibility.PUBLIC,
             DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
                 var guesses = ((AbilityTarget.GuessListTarget) intent.target()).guesses();
-                context.player(intent.actorId()).role().memory().set(ProductionMemoryKeys.JUGGLER_GUESSES, guesses);
-                context.player(intent.actorId()).role().memory().set(
-                    ProductionMemoryKeys.JUGGLER_RESULT_UNRELIABLE, context.dysfunctional());
+                effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), ProductionMemoryKeys.JUGGLER_GUESSES, guesses));
+                effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(),
+                    ProductionMemoryKeys.JUGGLER_RESULT_UNRELIABLE, context.dysfunctional()));
                 return true;
             });
     }
@@ -326,8 +331,8 @@ public final class ProductionAbilities {
         AbilityBuilders.nightAction("butler_choose", TargetRules.LIVING_PLAYER, TargetSpec.player(true, false),
             AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.CONTROL,
             (context, intent, effects) -> {
-                context.player(intent.actorId()).role().memory().set(ProductionMemoryKeys.BUTLER_MASTER,
-                    ((AbilityTarget.PlayerTarget) intent.target()).playerId());
+                effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), ProductionMemoryKeys.BUTLER_MASTER,
+                    ((AbilityTarget.PlayerTarget) intent.target()).playerId()));
                 return true;
             });
         AbilityBuilders.nightAction("poisoner_poison", TargetRules.LIVING_PLAYER, TargetSpec.player(true, false),
@@ -445,9 +450,10 @@ public final class ProductionAbilities {
         AbilityBuilders.eventTrigger("ravenkeeper_info", AbilityTrigger.ON_DEATH,
             (session, owner, ability, event) -> event instanceof GameEvent.PlayerDied death
                 && death.phase() == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION
-                && death.player().equals(owner.id()), TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
+                && death.player().equals(owner.id()), TargetRules.OTHER_LIVING_PLAYER, TargetSpec.publicPlayer(true, false),
             OwnerLifePolicy.ON_DEATH_ONLY, TriggerInteraction.PROMPTED, PromptVisibility.PRIVATE,
-            DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
+            ActionVisibility.PRIVATE, ChoiceRequirement.REQUIRED, DysfunctionPolicy.UNRELIABLE_INFORMATION,
+            (context, intent, effects) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
                 observe(effects, intent.actorId(), target, ObservationType.PLAYER_ROLE,
                     InformationQueries.registeredRole(context.registration(), target),
@@ -460,7 +466,7 @@ public final class ProductionAbilities {
                 && !owner.role().memory().getOrDefault(ProductionMemoryKeys.VIRGIN_USED, false), TargetRules.NONE,
             TargetSpec.none(), OwnerLifePolicy.ALIVE_ONLY, TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE,
             (context, intent, effects) -> {
-                context.player(intent.actorId()).role().memory().set(ProductionMemoryKeys.VIRGIN_USED, true);
+                effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), ProductionMemoryKeys.VIRGIN_USED, true));
                 var nomination = (GameEvent.PlayerNominated) context.event();
                 if (context.registration().resolve(nomination.nominator()).archetype() == RoleArchetype.VILLAGER) {
                     effects.execution(new ExecutionEffect(intent.actorId(), nomination.nominator(), true));
@@ -500,19 +506,21 @@ public final class ProductionAbilities {
                 return true;
             });
         AbilityBuilders.eventTrigger("moonchild_choice", AbilityTrigger.ON_DEATH, EventRules.OWNER_DEATH,
-            TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false), OwnerLifePolicy.ON_DEATH_ONLY,
-            TriggerInteraction.PROMPTED, PromptVisibility.PUBLIC, ActionVisibility.PUBLIC, (context, intent, effects) -> {
+            TargetRules.OTHER_LIVING_PLAYER, TargetSpec.publicPlayer(true, false), OwnerLifePolicy.ON_DEATH_ONLY,
+            TriggerInteraction.PROMPTED, PromptVisibility.PUBLIC, ActionVisibility.PUBLIC, ChoiceRequirement.OPTIONAL,
+            DysfunctionPolicy.NO_EFFECT, (context, intent, effects) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
                 if (context.registration().resolve(target).team() != Team.GOOD) return true;
                 if (context.event() instanceof GameEvent.PlayerDied death
                         && death.phase() == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION) {
                     effects.lethal(new LethalAttempt(intent.actorId(), target, "moonchild_choice", AttackKind.SPECIAL, LethalPolicy.NORMAL));
-                } else context.player(intent.actorId()).role().memory().set(ProductionMemoryKeys.MOONCHILD_PENDING_TARGET, target);
+                } else effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(),
+                    ProductionMemoryKeys.MOONCHILD_PENDING_TARGET, target));
                 return true;
             });
         AbilityBuilders.eventTrigger("butler_clear_master", AbilityTrigger.ON_DEATH, EventRules.OWNER_DEATH,
             OwnerLifePolicy.ON_DEATH_ONLY, -1, UseResetPolicy.NEVER, (context, intent, effects) -> {
-                context.player(intent.actorId()).role().memory().remove(ProductionMemoryKeys.BUTLER_MASTER);
+                effects.roleMemory(new RoleMemoryEffect.Remove(intent.actorId(), ProductionMemoryKeys.BUTLER_MASTER));
                 return true;
             });
         AbilityBuilders.eventTrigger("scarlet_woman_change", AbilityTrigger.ON_DEATH,
@@ -531,7 +539,7 @@ public final class ProductionAbilities {
                     source.actor().equals(owner.id()) && "imp_kill".equals(source.abilityId())), TargetRules.NONE,
             TargetSpec.none(), OwnerLifePolicy.ON_DEATH_ONLY, TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE,
             (context, intent, effects) -> {
-                var successor = context.session().players().stream().filter(player -> player.alive()
+                var successor = context.session().players().stream().filter(player -> player.role() != null && player.alive()
                     && player.role().definition().archetype() == RoleArchetype.ACCOMPLICE).toList();
                 if (!successor.isEmpty()) effects.transform(new RoleTransformEffect(intent.actorId(),
                     context.session().random().choose(successor).id(), "imp"));
@@ -543,7 +551,7 @@ public final class ProductionAbilities {
                     source.actor().equals(owner.id()) && "greater_imp_kill".equals(source.abilityId())), TargetRules.NONE,
             TargetSpec.none(), OwnerLifePolicy.ON_DEATH_ONLY, TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE,
             (context, intent, effects) -> {
-                var successors = context.session().players().stream().filter(player -> player.alive()
+                var successors = context.session().players().stream().filter(player -> player.role() != null && player.alive()
                     && player.role().definition().archetype() == RoleArchetype.ACCOMPLICE).toList();
                 if (!successors.isEmpty()) effects.transform(new RoleTransformEffect(intent.actorId(),
                     context.session().random().choose(successors).id(), "greater_imp"));
@@ -563,20 +571,24 @@ public final class ProductionAbilities {
             });
     }
 
-    private static InformationValue candidateTruth(net.methanium.veiled.game.action.ResolutionContext context,
-            RoleArchetype archetype, boolean allowNone) {
+    private record CandidateReading(InformationValue truth, int holderCount) {}
+
+    private static CandidateReading candidateTruth(net.methanium.veiled.game.action.ResolutionContext context,
+            RoleArchetype archetype) {
         var holders = context.session().players().stream()
             .filter(player -> context.registration().resolve(player.id()).archetype() == archetype).toList();
         if (holders.isEmpty()) {
-            if (allowNone) return InformationValue.candidateNone();
-            throw new IllegalStateException("No holder exists for " + archetype);
+            return new CandidateReading(InformationValue.candidateNone(), 0);
         }
         var holder = context.session().random().choose(holders);
         var decoys = context.session().players().stream().filter(player -> !player.id().equals(holder.id())).toList();
         if (decoys.isEmpty()) throw new IllegalStateException("Candidate information needs a decoy");
-        return InformationValue.candidateRole(
-            context.session().random().shuffled(List.of(holder.id(), context.session().random().choose(decoys).id())),
-            context.registration().resolve(holder.id()).roleId());
+        UUID decoy = context.session().random().choose(decoys).id();
+        List<UUID> pair = java.util.stream.Stream.of(holder.id(), decoy)
+            .sorted(java.util.Comparator.comparingInt(id -> context.session().player(id).seatIndex()))
+            .toList();
+        return new CandidateReading(InformationValue.candidateRole(pair,
+            context.registration().resolve(holder.id()).roleId()), holders.size());
     }
 
     private static boolean poChargedTonight(net.methanium.veiled.game.GameSession session,
