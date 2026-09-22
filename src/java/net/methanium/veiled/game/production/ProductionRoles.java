@@ -2,6 +2,7 @@ package net.methanium.veiled.game.production;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.LinkedHashSet;
 
 import net.methanium.veiled.game.ability.AbilityExecutionMode;
 import net.methanium.veiled.game.ability.AbilityInstance;
@@ -149,30 +150,28 @@ public final class ProductionRoles {
 
     private static RegistrationModifier recluseRegistration() {
         return (context, current) -> {
-            int mode = context.session().random().choose(List.of(0, 1, 2));
-            if (mode == 0) return current;
-            RegistrationIdentity falseIdentity = registeredAsRandomRole(context, Team.BAD,
-                mode == 1 ? RoleArchetype.ACCOMPLICE : RoleArchetype.INSTIGATOR);
-            return falseIdentity == null ? current : falseIdentity;
+            var possibilities = new LinkedHashSet<RegistrationIdentity>();
+            possibilities.add(current);
+            context.session().publicPreset().possibleRoleIds().stream().map(RoleRegistry::get)
+                .filter(role -> role.team() == Team.BAD)
+                .filter(role -> role.archetype() == RoleArchetype.ACCOMPLICE
+                    || role.archetype() == RoleArchetype.INSTIGATOR)
+                .map(role -> new RegistrationIdentity(role.id(), role.team(), role.archetype()))
+                .forEach(possibilities::add);
+            return List.copyOf(possibilities);
         };
     }
 
     private static RegistrationModifier spyRegistration() {
         return (context, current) -> {
-            if (!context.session().random().chance(0.5)) return current;
-            RegistrationIdentity falseIdentity = registeredAsRandomRole(context, Team.GOOD, RoleArchetype.VILLAGER);
-            return falseIdentity == null ? current : falseIdentity;
+            var possibilities = new LinkedHashSet<RegistrationIdentity>();
+            possibilities.add(current);
+            context.session().publicPreset().possibleRoleIds().stream().map(RoleRegistry::get)
+                .filter(role -> role.team() == Team.GOOD && role.archetype() == RoleArchetype.VILLAGER)
+                .map(role -> new RegistrationIdentity(role.id(), role.team(), role.archetype()))
+                .forEach(possibilities::add);
+            return List.copyOf(possibilities);
         };
-    }
-
-    private static RegistrationIdentity registeredAsRandomRole(RegistrationContext context, Team team, RoleArchetype archetype) {
-        List<RoleDefinition> candidates = context.session().publicPreset().possibleRoleIds().stream()
-            .map(RoleRegistry::get)
-            .filter(role -> role.team() == team && role.archetype() == archetype)
-            .toList();
-        if (candidates.isEmpty()) return null;
-        RoleDefinition chosen = context.session().random().choose(candidates);
-        return new RegistrationIdentity(chosen.id(), chosen.team(), chosen.archetype());
     }
 
     private static void villager(String id, RoleScores scores, String... abilities) {

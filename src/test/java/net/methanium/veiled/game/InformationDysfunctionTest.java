@@ -1,6 +1,9 @@
 package net.methanium.veiled.game;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
@@ -25,5 +28,24 @@ class InformationDysfunctionTest {
             DeliveryTiming.IMMEDIATE);
 
         assertEquals(truth, player.knowledge().entries().getFirst().value());
+    }
+
+    @Test
+    void informationDomainCannotChangeValueType() {
+        GameSession session = TestSessionFactory.create(1);
+        var player = session.players().getFirst();
+        var request = ObservationRequest.modifiable(player.id(), null, ObservationType.COUNT_RESULT,
+            InformationValue.integer(1), InformationRecipientPolicy.ALIVE_ONLY,
+            (ignoredSession, ignoredRequest) -> InformationValue.yesNo(true)).forcedUnreliable();
+
+        assertThrows(IllegalStateException.class,
+            () -> session.information().resolve(request, DeliveryTiming.IMMEDIATE));
+    }
+
+    @Test
+    void fixedObservationCannotBeForcedUnreliable() {
+        var request = ObservationRequest.fixed(UUID.randomUUID(), null, ObservationType.CUSTOM,
+            InformationValue.integer(1), InformationRecipientPolicy.ALIVE_ONLY);
+        assertThrows(IllegalStateException.class, request::forcedUnreliable);
     }
 }

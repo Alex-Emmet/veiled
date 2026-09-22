@@ -1,6 +1,8 @@
 package net.methanium.veiled.game.information.registration;
 
+import java.util.List;
+
 @FunctionalInterface
 public interface RegistrationModifier {
-    RegistrationIdentity modify(RegistrationContext context, RegistrationIdentity current);
+    List<RegistrationIdentity> possibilities(RegistrationContext context, RegistrationIdentity current);
 }

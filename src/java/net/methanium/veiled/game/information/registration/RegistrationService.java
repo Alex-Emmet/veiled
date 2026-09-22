@@ -1,6 +1,8 @@
 package net.methanium.veiled.game.information.registration;
 
 import java.util.UUID;
+import java.util.LinkedHashSet;
+import java.util.List;
 
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.player.GamePlayer;
@@ -20,14 +22,21 @@ public final class RegistrationService {
         return beginQuery(observer).resolve(subjectId);
     }
 
-    RegistrationIdentity resolveFresh(UUID observer, UUID subjectId) {
+    List<RegistrationIdentity> possibilitiesFresh(UUID observer, UUID subjectId) {
         GamePlayer subject = session.player(subjectId);
         RoleDefinition role = subject.role().definition();
-        RegistrationIdentity result = new RegistrationIdentity(role.id(), role.team(), role.archetype());
+        List<RegistrationIdentity> identities = List.of(new RegistrationIdentity(role.id(), role.team(), role.archetype()));
         RegistrationContext context = new RegistrationContext(session, observer, subject);
         for (RoleModifierBinding<RegistrationModifier> binding : role.registrationModifiers()) {
-            if (binding.active(session, subject)) result = binding.modifier().modify(context, result);
+            if (!binding.active(session, subject)) continue;
+            var next = new LinkedHashSet<RegistrationIdentity>();
+            for (RegistrationIdentity current : identities) {
+                next.addAll(binding.modifier().possibilities(context, current));
+            }
+            identities = List.copyOf(next);
         }
-        return result;
+        return identities;
     }
+
+    GameSession session() { return session; }
 }

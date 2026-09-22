@@ -60,10 +60,22 @@ public final class EffectResolver {
 
     private void applyRoleMemory(List<AbilityResolution> results) {
         for (AbilityResolution result : results) {
-            for (RoleMemoryBooleanEffect effect : result.effects().roleMemoryBooleanEffects()) {
-                session.player(effect.target()).role().memory().set(effect.key(), effect.value());
+            boolean dysfunctional = result.effects().unreliableInformationForced();
+            for (RoleMemorySetEffect effect : result.effects().roleMemorySets()) {
+                if (dysfunctional && effect.policy() == RoleMemoryEffectPolicy.FUNCTIONAL_ONLY) continue;
+                setMemory(session.player(effect.target()).role().memory(), effect);
+            }
+            for (RoleMemoryRemoveEffect effect : result.effects().roleMemoryRemovals()) {
+                if (dysfunctional && effect.policy() == RoleMemoryEffectPolicy.FUNCTIONAL_ONLY) continue;
+                session.player(effect.target()).role().memory().remove(effect.key());
             }
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> void setMemory(net.methanium.veiled.game.memory.RuntimeMemory memory, RoleMemorySetEffect effect) {
+        var key = (net.methanium.veiled.game.memory.MemoryKey<T>) effect.key();
+        memory.set(key, key.type().cast(effect.value()));
     }
 
     private void applyTransforms(List<AbilityResolution> results, List<GameEvent> events) {

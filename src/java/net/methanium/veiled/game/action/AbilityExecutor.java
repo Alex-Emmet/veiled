@@ -73,10 +73,16 @@ public final class AbilityExecutor {
         boolean success = definition.effect().resolve(
             new ResolutionContext(session, ability, event, intent.actorId(), dysfunctional), intent, output);
 
-        if (definition.dysfunctionPolicy() == DysfunctionPolicy.UNRELIABLE_INFORMATION
-                && output.hasNonObservationEffects()) {
-            throw new IllegalStateException("Unreliable information ability " + definition.id()
-                + " produced non-information effects");
+        if (definition.dysfunctionPolicy() == DysfunctionPolicy.UNRELIABLE_INFORMATION) {
+            if (output.hasUnsafeMechanicalEffects()) {
+                throw new IllegalStateException("Unreliable information ability " + definition.id()
+                    + " produced an unsafe mechanical effect");
+            }
+            if (output.observations().stream().anyMatch(request ->
+                    request.modificationPolicy() == net.methanium.veiled.game.information.InformationModificationPolicy.FIXED)) {
+                throw new IllegalStateException("Unreliable information ability " + definition.id()
+                    + " produced a FIXED observation");
+            }
         }
 
         if (success && definition.consumptionTiming() == ConsumptionTiming.ON_SUCCESS) {
