@@ -46,7 +46,7 @@ public record GameConfig(
             eveningTicks, returnHomeTicks,
             nightMinimumTicks, nightMaximumTicks, positionGraceTicks, positionPullTicks,
             pullStrength, configuredExecutionSlots, deadYesVoteLimit, instigatorSafeClaimCount,
-            gameEndTicks, 20, voterTurnMinTicks, 100, 0.5, 0.5);
+            gameEndTicks, VeiledTicks.seconds(30), voterTurnMinTicks, 100, 0.5, 0.5);
     }
 
     public GameConfig(long morningTicks, long freeDayTicks, long meetingPositioningTicks,

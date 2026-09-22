@@ -28,6 +28,10 @@ public final class PhaseController {
         return phase;
     }
 
+    public long endTick() {
+        return endTick;
+    }
+
     public void beginOpenEnded(MatchPhase phase, long currentTick) {
         MatchPhase previous = this.phase;
         this.phase = phase;

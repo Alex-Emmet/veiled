@@ -67,13 +67,12 @@ import net.methanium.veiled.map.PositionRegion;
 import net.methanium.veiled.position.PositionController;
 import net.methanium.veiled.position.PositionAssignment;
 import net.methanium.veiled.map.PositionKind;
+import net.methanium.veiled.map.LoadedWorldManager;
+import net.methanium.veiled.map.WorldManager;
 import net.methanium.veiled.network.PlayerViewService;
+import net.methanium.veiled.game.presentation.GamePresentation;
 import net.methanium.veiled.network.payload.GameViewPayload;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
-import net.minecraft.resources.ResourceKey;
-import net.minecraft.core.registries.Registries;
-import net.minecraft.world.level.Level;
 import net.methanium.veiled.server.InventoryPolicy;
 import net.methanium.veiled.server.MinecraftPlayerAdapter;
 import net.methanium.veiled.server.GameRuleException;
@@ -124,6 +123,8 @@ public final class GameSession {
     private final GameRandom random;
     private final long seed;
     private final HandStateService hands;
+    private final GamePresentation presentation;
+    private final WorldManager worldManager;
 
     private RoleRoster roster;
 
@@ -136,6 +137,7 @@ public final class GameSession {
 
     private long nightMinimumEndTick;
     private long nightMaximumEndTick;
+    private long returnHomeArrivalDeadline;
 
     private int round = 1;
 
@@ -182,6 +184,8 @@ public final class GameSession {
         this.roster = preparedRoster;
         this.seed = seed;
         this.hands = hands;
+        this.presentation = new GamePresentation(this);
+        this.worldManager = new LoadedWorldManager(server);
         this.random = new GameRandom(seed);
 
         this.auditLog = new MatchAuditLog();
@@ -424,7 +428,7 @@ public final class GameSession {
                 meeting.tick(currentTick);
 
             case EVENING ->
-                tickEvening(currentTick);
+                startReturnHome();
 
             case RETURN_HOME ->
                 tickReturnHome(currentTick);
@@ -443,6 +447,9 @@ public final class GameSession {
     public MeetingController meeting() {
         return meeting;
     }
+
+    public GamePresentation presentation() { return presentation; }
+    public WorldManager worldManager() { return worldManager; }
 
     public void beginMeetingDiscussion() {
         meeting.beginDiscussion(currentTick());
@@ -505,10 +512,14 @@ public final class GameSession {
     ) {
         List<DeathRecord> records = deathService.resolve(ids.stream()
             .map(id -> new DeathRequest(id, cause, List.of(), false)).toList());
+        for (DeathRecord record : records) presentation.splash(record.victim(),
+            "splash.veiled.death.title", "splash.veiled.death.subtitle");
         pendingDeathEvents.addAll(records.stream().map(GameEvent.PlayerDied::new).toList());
     }
 
     public void queueDeathEvents(List<DeathRecord> records) {
+        for (DeathRecord record : records) presentation.splash(record.victim(),
+            "splash.veiled.death.title", "splash.veiled.death.subtitle");
         pendingDeathEvents.addAll(records.stream().map(GameEvent.PlayerDied::new).toList());
     }
 
@@ -625,6 +636,11 @@ public final class GameSession {
 
         positions.teleportToAssignment(gamePlayer.id());
 
+        if (phase() == MatchPhase.MEETING && meeting.currentNominee() != null
+                && meeting.currentNominee().equals(gamePlayer.id())) {
+            player.setGlowingTag(true);
+        }
+
         InventoryPolicy.clear(player);
         synchronizePlayer(gamePlayer.id());
     }
@@ -704,9 +720,12 @@ public final class GameSession {
     }
 
     private void startMeetingPositioning() {
+        long carriedDayTicks = phase() == MatchPhase.FREE_DAY
+            ? phases.remaining(currentTick()) : 0;
         phases.beginOpenEnded(MatchPhase.MEETING, currentTick());
         resetUses(UseResetPolicy.EACH_MEETING);
-        meeting.begin(currentTick());
+        meeting.begin(currentTick(), carriedDayTicks);
+        presentation.splashAll("splash.veiled.meeting.title", "splash.veiled.meeting.subtitle");
         synchronizeViews();
     }
 
@@ -715,7 +734,9 @@ public final class GameSession {
     }
 
     private void startReturnHome() {
+        setMapTime(13000L);
         phases.begin(MatchPhase.RETURN_HOME, currentTick(), config.returnHomeTicks());
+        returnHomeArrivalDeadline = currentTick() + config.returnHomeTicks();
         for (GamePlayer player : players()) {
             positions.assignAndTransition(
                 player.id(),
@@ -724,11 +745,15 @@ public final class GameSession {
                 config
             );
         }
+        presentation.splashAll("splash.veiled.night.title", "splash.veiled.night.subtitle");
         synchronizeViews();
     }
 
     private void tickReturnHome(long tick) {
-        if (positions.allConnectedPlayersInside(players()) || phases.expired(tick)) {
+        if (positions.allConnectedPlayersInside(players())) {
+            positions.lockAllCurrentAssignments();
+            startNight(tick);
+        } else if (tick >= returnHomeArrivalDeadline + config.positionPullTicks()) {
             positions.forceAllIntoPosition();
             startNight(tick);
         }
@@ -754,22 +779,34 @@ public final class GameSession {
     }
 
     private void startMorning() {
+        setMapTime(0L);
         resetUses(UseResetPolicy.EACH_DAY);
         phases.begin(MatchPhase.MORNING, currentTick(), config.morningTicks());
         deliverMorningInformation();
         statusService.expire(StatusExpiry.START_OF_MORNING);
         statusService.advanceRound();
         resolveEvent(new GameEvent.MorningStarted(round));
+        presentation.splashAll("splash.veiled.day.title", "splash.veiled.day.subtitle", Integer.toString(round));
         if (checkWinConditions()) beginGameEnd();
         synchronizeViews();
     }
 
     private void startEvening() {
         statusService.expire(StatusExpiry.END_OF_DAY);
-        phases.begin(MatchPhase.EVENING, currentTick(), config.eveningTicks());
         resolveEvent(new GameEvent.EveningStarted(round));
-        if (checkWinConditions()) beginGameEnd();
-        synchronizeViews();
+        if (checkWinConditions()) { beginGameEnd(); return; }
+        startReturnHome();
+    }
+
+    private void setMapTime(long dayTime) {
+        try {
+            var data = levelFor(map.daySpawn()).getLevelData();
+            var method = data.getClass().getDeclaredMethod("setDayTime", long.class);
+            method.setAccessible(true);
+            method.invoke(data, dayTime);
+        } catch (ReflectiveOperationException exception) {
+            throw new IllegalStateException("Unable to set map time", exception);
+        }
     }
 
     public void resolveEvent(GameEvent event) {
@@ -821,6 +858,15 @@ public final class GameSession {
         return outcome;
     }
 
+    public boolean characterFunctions(GamePlayer player) {
+        return !statuses().hasFlag(player, net.methanium.veiled.game.status.StatusFlag.POISONED);
+    }
+
+    public void onResolutionStable() {
+        if (phase() == null || phase() == MatchPhase.GAME_END || outcome != null) return;
+        if (checkWinConditions()) beginGameEnd();
+    }
+
     public void notifyRequiredPosition(UUID playerId, PositionAssignment assignment) {
         synchronizePlayer(playerId);
     }
@@ -830,11 +876,7 @@ public final class GameSession {
     }
 
     public net.minecraft.server.level.ServerLevel levelFor(PositionRegion region) {
-        Identifier id = Identifier.parse(region.levelId());
-        ResourceKey<Level> key = ResourceKey.create(Registries.DIMENSION, id);
-        net.minecraft.server.level.ServerLevel level = server.getLevel(key);
-        if (level == null) throw new IllegalStateException("Level not loaded: " + region.levelId());
-        return level;
+        return worldManager.requireLoaded(region.levelId());
     }
 
     public void synchronizePlayer(UUID playerId) {
@@ -852,6 +894,8 @@ public final class GameSession {
             new net.methanium.veiled.game.action.ExecutionEffect(playerId, playerId, true));
         resolutionCoordinator.enqueueBatch(records.stream().map(record -> (GameEvent) new GameEvent.PlayerDied(record)).toList());
         resolutionCoordinator.pump();
+        if (!records.isEmpty()) presentation.splashAll("splash.veiled.execution.title",
+            "splash.veiled.execution.subtitle", playerName(playerId));
         audit("execution", playerId.toString());
         return !records.isEmpty();
     }
@@ -865,6 +909,7 @@ public final class GameSession {
         }
         pendingDeathEvents.clear();
         queuedMorningObservations.clear();
+        meeting.clearPendingNomineePresentation();
         positions.clear();
         for (GamePlayer gamePlayer : players()) {
             ServerPlayer player = serverPlayer(gamePlayer.id());

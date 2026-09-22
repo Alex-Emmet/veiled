@@ -4,6 +4,7 @@ import net.methanium.veiled.client.ClientGameState;
 import net.methanium.veiled.network.view.PlayerGameView;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
+import net.methanium.veiled.map.PositionKind;
 
 public final class ClientUiState {
     private static final int VOTE_STEP_TICKS = 5;
@@ -15,6 +16,7 @@ public final class ClientUiState {
     private static long voteRemainingAtSync;
     private static long voteSyncClientTick;
     private static Popup popup;
+    private static Splash splash;
     private static int lastVoteDots = -1;
     private static boolean ownsActionBar;
 
@@ -56,6 +58,12 @@ public final class ClientUiState {
         popup = new Popup(text, clientTick + durationTicks);
     }
 
+    public static void showSplash(Component title, Component subtitle, long durationTicks) {
+        splash = new Splash(title, subtitle, clientTick + durationTicks);
+    }
+    public static Component splashTitle() { return splash == null ? null : splash.title(); }
+    public static Component splashSubtitle() { return splash == null ? null : splash.subtitle(); }
+
     private static boolean isMyVoteTurn(PlayerGameView view) {
         return view != null
             && view.vote() != null
@@ -66,7 +74,11 @@ public final class ClientUiState {
         if (minecraft.player == null) return;
         PlayerGameView view = ClientGameState.view();
         if (!isMyVoteTurn(view)) {
-            clearVoteActionBar(minecraft);
+            if (view != null && view.requiredPosition() != null
+                    && view.requiredPosition().kind() != PositionKind.FREE) {
+                ownsActionBar = true;
+                minecraft.player.sendOverlayMessage(positionMessage(view.requiredPosition().kind()));
+            } else clearVoteActionBar(minecraft);
             return;
         }
 
@@ -84,6 +96,15 @@ public final class ClientUiState {
         lastVoteDots = dots;
         ownsActionBar = true;
         minecraft.player.sendOverlayMessage(Component.literal("\u2022".repeat(dots)));
+    }
+
+    private static Component positionMessage(PositionKind kind) {
+        return switch (kind) {
+            case HOUSE -> Component.translatable("hud.veiled.position.house");
+            case MEETING_SEAT -> Component.translatable("hud.veiled.position.meeting_seat");
+            case EXECUTION_SLOT -> Component.translatable("hud.veiled.position.execution_slot");
+            case FREE, CANDIDATE_BLOCK -> Component.empty();
+        };
     }
 
     private static void clearVoteActionBar(Minecraft minecraft) {
@@ -104,8 +125,10 @@ public final class ClientUiState {
         voteRemainingAtSync = 0;
         voteSyncClientTick = clientTick;
         popup = null;
+        splash = null;
         lastVoteDots = -1;
     }
 
     private record Popup(Component text, long endTick) {}
+    private record Splash(Component title, Component subtitle, long endTick) {}
 }

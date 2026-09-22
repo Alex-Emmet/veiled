@@ -47,7 +47,10 @@ public final class GameEventBus {
                     if (!matches(player, ability, event)) continue;
                     if (ability.definition().triggerInteraction() == TriggerInteraction.PROMPTED) {
                         prompts.add(new PendingAbilityPrompt(UUID.randomUUID(), player.id(), ability.instanceId(), event,
-                            ability.definition().targetSpec(), ability.definition().promptVisibility(),
+                            ability.definition().effectiveTargetSpec(
+                                new net.methanium.veiled.game.ability.TargetSpecContext(session, player, ability)),
+                            ability.definition().promptVisibility(),
+                            ability.definition().choiceRequirement(),
                             session.currentTick() + session.config().nightResolutionPromptTicks()));
                     } else {
                         automatic.add(executor.execute(new AbilityIntent(player.id(), ability.instanceId(),

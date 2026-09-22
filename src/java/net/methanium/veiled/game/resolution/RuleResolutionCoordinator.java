@@ -44,6 +44,7 @@ public final class RuleResolutionCoordinator {
         } finally {
             pumping = false;
         }
+        if (stable()) session.onResolutionStable();
     }
 
     public void completePromptLayer(List<AbilityResolution> prompted) {

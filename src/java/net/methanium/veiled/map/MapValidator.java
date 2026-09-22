@@ -22,11 +22,6 @@ public final class MapValidator {
         if (map.houses() == null || map.houses().size() < playerCount) errors.add("Not enough houses");
         if (map.meetingSeats() == null || map.meetingSeats().size() < playerCount) errors.add("Not enough meeting seats");
         if (map.executionPositions() == null || map.executionPositions().isEmpty()) errors.add("No execution positions");
-        if (config != null && map.executionPositions() != null
-                && map.executionPositions().size() < config.configuredExecutionSlots()) {
-            errors.add("Configured execution slots (" + config.configuredExecutionSlots()
-                + ") exceed map execution positions (" + map.executionPositions().size() + ")");
-        }
         if (server != null && map.levelId() != null) {
             try {
                 ResourceKey<Level> key = ResourceKey.create(Registries.DIMENSION, Identifier.parse(map.levelId()));
@@ -47,13 +42,8 @@ public final class MapValidator {
         if (map.levelId() == null || map.levelId().isBlank()) errors.add("Map level missing");
         if (map.waitingSpawn() == null) errors.add("Waiting spawn missing");
         if (map.daySpawn() == null) errors.add("Day spawn missing");
-        if (map.candidateBlock() == null) errors.add("Candidate block missing");
         if (map.houses() == null || map.houses().isEmpty()) errors.add("No houses");
         if (map.meetingSeats() == null || map.meetingSeats().isEmpty()) errors.add("No meeting seats");
-        if (map.houses() != null && map.meetingSeats() != null
-                && map.houses().size() != map.meetingSeats().size()) {
-            errors.add("House count must match meeting seat count");
-        }
         if (map.executionPositions() == null || map.executionPositions().isEmpty()) errors.add("No execution positions");
         if (map.mapRadius() <= 0) errors.add("Map radius must be positive");
         for (PositionRegion region : regions(map)) {
@@ -67,7 +57,6 @@ public final class MapValidator {
         List<PositionRegion> result = new ArrayList<>();
         result.add(map.waitingSpawn());
         result.add(map.daySpawn());
-        result.add(map.candidateBlock());
         if (map.houses() != null) result.addAll(map.houses());
         if (map.meetingSeats() != null) result.addAll(map.meetingSeats());
         if (map.executionPositions() != null) result.addAll(map.executionPositions());

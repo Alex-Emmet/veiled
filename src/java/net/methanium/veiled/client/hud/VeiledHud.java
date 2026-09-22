@@ -30,22 +30,24 @@ public final class VeiledHud {
         if (view == null) return;
         renderTimer(graphics, view);
         renderPopup(graphics);
+        renderSplash(graphics);
     }
 
     private static void renderTimer(GuiGraphicsExtractor graphics, PlayerGameView view) {
         if (view.phase() == MatchPhase.MEETING
                 && view.meeting().state() == MeetingState.VOTING) {
-            renderLabel(graphics, "VOTING");
+            renderLabel(graphics, Component.translatable("hud.veiled.phase.voting"));
             return;
         }
 
         long ticks = ClientUiState.remainingTicks();
-        Component text = Component.literal(timerLabel(view) + "  " + formatTicks(ticks));
+        Component text = Component.empty().append(timerLabel(view)).append(
+            Component.literal("  " + formatTicks(ticks)));
         renderText(graphics, text);
     }
 
-    private static void renderLabel(GuiGraphicsExtractor graphics, String label) {
-        renderText(graphics, Component.literal(label));
+    private static void renderLabel(GuiGraphicsExtractor graphics, Component label) {
+        renderText(graphics, label);
     }
 
     private static void renderText(GuiGraphicsExtractor graphics, Component text) {
@@ -80,26 +82,42 @@ public final class VeiledHud {
         graphics.text(minecraft.font, popup, x, y, 0xFFFFFFFF, true);
     }
 
-    private static String timerLabel(PlayerGameView view) {
+    private static void renderSplash(GuiGraphicsExtractor graphics) {
+        Component title = ClientUiState.splashTitle();
+        if (title == null) return;
+        Minecraft minecraft = Minecraft.getInstance();
+        int titleWidth = minecraft.font.width(title);
+        int x = (graphics.guiWidth() - titleWidth) / 2;
+        int y = graphics.guiHeight() / 2 - 20;
+        graphics.text(minecraft.font, title, x, y, 0xFFFFFFFF, true);
+        Component subtitle = ClientUiState.splashSubtitle();
+        if (subtitle != null && !subtitle.getString().isBlank()) {
+            int width = minecraft.font.width(subtitle);
+            graphics.text(minecraft.font, subtitle,
+                (graphics.guiWidth() - width) / 2,
+                y + minecraft.font.lineHeight + 6, 0xFFDDDDDD, true);
+        }
+    }
+
+    private static Component timerLabel(PlayerGameView view) {
         if (view.phase() != MatchPhase.MEETING) {
             return switch (view.phase()) {
-                case MORNING -> "MORNING";
-                case FREE_DAY -> "FREE DAY";
-                case EVENING -> "EVENING";
-                case RETURN_HOME -> "RETURN HOME";
-                case NIGHT_SELECTION -> "NIGHT";
-                case NIGHT_RESOLUTION -> "NIGHT";
-                case GAME_END -> "GAME END";
-                case MEETING -> "MEETING";
+                case MORNING -> Component.translatable("hud.veiled.phase.morning");
+                case FREE_DAY -> Component.translatable("hud.veiled.phase.free_day");
+                case EVENING -> Component.translatable("hud.veiled.phase.return_home");
+                case RETURN_HOME -> Component.translatable("hud.veiled.phase.return_home");
+                case NIGHT_SELECTION, NIGHT_RESOLUTION -> Component.translatable("hud.veiled.phase.night");
+                case GAME_END -> Component.translatable("hud.veiled.phase.game_end");
+                case MEETING -> Component.translatable("hud.veiled.phase.discussion");
             };
         }
         return switch (view.meeting().state()) {
-            case POSITIONING -> "MEETING";
-            case DISCUSSION -> "DISCUSSION";
-            case NOMINATION_PENDING -> "NOMINATION";
-            case VOTING -> "VOTING";
-            case EXECUTING -> "EXECUTION";
-            case FINISHED -> "MEETING";
+            case POSITIONING -> Component.translatable("hud.veiled.phase.meeting_positioning");
+            case DISCUSSION -> Component.translatable("hud.veiled.phase.discussion");
+            case NOMINATION_PENDING -> Component.translatable("hud.veiled.phase.nomination");
+            case VOTING -> Component.translatable("hud.veiled.phase.voting");
+            case EXECUTING -> Component.translatable("hud.veiled.phase.execution");
+            case FINISHED -> Component.translatable("hud.veiled.phase.discussion");
         };
     }
 

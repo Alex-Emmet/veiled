@@ -87,6 +87,13 @@ public final class NightResolver {
         if (complete) state = NightResolutionState.COMPLETE;
     }
 
+    private boolean finishIfTerminal() {
+        if (session.outcome() == null && !session.checkWinConditions()) return false;
+        complete = true;
+        state = NightResolutionState.COMPLETE;
+        return true;
+    }
+
     private NightResolutionState stateFor(ResolutionStep step) {
         return switch (step) {
             case CONTROL -> NightResolutionState.CONTROL;
@@ -96,13 +103,6 @@ public final class NightResolver {
             case NIGHT_END -> NightResolutionState.NIGHT_END;
             case DEATH_EFFECTS -> NightResolutionState.DEATH_INTERACTION_WINDOW;
         };
-    }
-
-    private boolean finishIfTerminal() {
-        if (!session.checkWinConditions()) return false;
-        complete = true;
-        state = NightResolutionState.COMPLETE;
-        return true;
     }
 
     public boolean started() { return started; }
@@ -127,7 +127,7 @@ public final class NightResolver {
             AbilityDefinition definition = ability.definition();
             if (definition.resolutionStep() != step) continue;
             if (!actor.alive() && definition.pendingDeathPolicy() == PendingActionDeathPolicy.CANCEL_ON_DEATH) continue;
-            results.add(executor.execute(intent, null));
+            results.add(executor.executePending(intent));
         }
         results.addAll(session.events().dispatchAutomatic(new GameEvent.NightStep(session.round(), step),
             ability -> ability.definition().resolutionStep() == step));

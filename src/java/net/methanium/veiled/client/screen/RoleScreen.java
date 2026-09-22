@@ -30,24 +30,27 @@ public final class RoleScreen
             String[] details = {
                 view.ownRoleName(),
                 view.ownRoleDescription(),
-                "Team: " + view.ownTeam(),
-                "Archetype: " + view.ownArchetype(),
-                "Complexity: " + view.ownComplexity(),
-                "Stability: " + view.ownStability(),
-                "Mimicry: " + mimicry
+                "screen.veiled.role.team|" + view.ownTeam(),
+                "screen.veiled.role.archetype|" + view.ownArchetype(),
+                "screen.veiled.role.complexity|" + view.ownComplexity(),
+                "screen.veiled.role.stability|" + view.ownStability(),
+                "screen.veiled.role.mimicry|" + mimicry
             };
             for (String detail : details) {
-                addRenderableWidget(Button.builder(Component.literal(detail), button -> {})
+                Component text = detail.contains("|")
+                    ? Component.translatable(detail.substring(0, detail.indexOf('|')), detail.substring(detail.indexOf('|') + 1))
+                    : Component.translatable(detail);
+                addRenderableWidget(Button.builder(text, button -> {})
                     .bounds(width / 2 - 140, y, 280, 20).build());
                 y += 23;
             }
             for (String condition : view.ownWinConditions()) {
-                addRenderableWidget(Button.builder(Component.literal("Win: " + condition), button -> {})
+                addRenderableWidget(Button.builder(Component.translatable("screen.veiled.role.win", Component.translatable(condition)), button -> {})
                     .bounds(width / 2 - 140, y, 280, 20).build());
                 y += 23;
             }
         }
-        addRenderableWidget(Button.builder(Component.literal("Back"), button -> minecraft.gui.setScreen(back))
+        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), button -> minecraft.gui.setScreen(back))
             .bounds(width / 2 - 100, y, 200, 20).build());
     }
 

@@ -21,6 +21,8 @@ import net.methanium.veiled.map.MapAdministrationService;
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.MapManager;
 import net.methanium.veiled.map.MapValidator;
+import net.methanium.veiled.map.LoadedWorldManager;
+import net.methanium.veiled.map.WorldManager;
 import net.methanium.veiled.network.payload.HandStatePayload;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -28,10 +30,11 @@ import net.minecraft.world.level.GameType;
 
 public final class GameManager {
     private final MinecraftServer server;
-    private final WaitingConfig waitingConfig;
+    private WaitingConfig waitingConfig;
     private final HandStateService hands = new HandStateService();
     private final MapManager maps;
     private final MapAdministrationService mapAdmin;
+    private final WorldManager worldManager;
     private GameSession session;
 
     private static final int INVENTORY_SWEEP_INTERVAL = 20;
@@ -40,6 +43,7 @@ public final class GameManager {
         this.server = server;
         waitingConfig = ConfigStore.loadWaitingConfig();
         maps = new MapManager();
+        worldManager = new LoadedWorldManager(server);
         mapAdmin = new MapAdministrationService(maps, () -> session == null);
         if (waitingConfig.mapId() != null && maps.get(waitingConfig.mapId()) != null) maps.select(waitingConfig.mapId());
     }
@@ -139,14 +143,14 @@ public final class GameManager {
     public void selectMap(String id) {
         requireWaiting();
         maps.select(id);
-        waitingConfig.setMapId(id);
+        waitingConfig = waitingConfig.withMapId(id);
         ConfigStore.saveWaitingConfig(waitingConfig);
     }
 
     public void selectPreset(String id) {
         requireWaiting();
         PresetRegistry.get(id);
-        waitingConfig.setPresetId(id);
+        waitingConfig = waitingConfig.withPresetId(id);
         ConfigStore.saveWaitingConfig(waitingConfig);
     }
 
@@ -157,9 +161,7 @@ public final class GameManager {
         PresetRegistry.get(loaded.presetId());
         ConfigValidator.validate(loaded);
         maps.select(loaded.mapId());
-        waitingConfig.setMapId(loaded.mapId());
-        waitingConfig.setPresetId(loaded.presetId());
-        waitingConfig.setGameConfig(loaded.gameConfig());
+        waitingConfig = loaded;
     }
 
     public void saveConfig() {
@@ -170,6 +172,13 @@ public final class GameManager {
 
     public MapManager maps() { return maps; }
     public MapAdministrationService mapAdmin() { return mapAdmin; }
+
+    public boolean restrictedPlayer(ServerPlayer player) {
+        if (player.isCreative() || player.isSpectator()) return false;
+        return session != null
+            ? session.findPlayer(player.getUUID()) != null
+            : eligibleForMatch(player);
+    }
 
     public void reloadMaps() {
         requireWaiting();
@@ -184,12 +193,7 @@ public final class GameManager {
         ServerPlayer player = server.getPlayerList().getPlayer(playerId);
         if (map == null) throw new IllegalArgumentException("Unknown map: " + id);
         if (player == null) throw new IllegalArgumentException("Player is offline");
-        if (map.daySpawn() == null) throw new IllegalArgumentException("Map has no day spawn");
-        var level = server.getLevel(net.minecraft.resources.ResourceKey.create(
-            net.minecraft.core.registries.Registries.DIMENSION,
-            net.minecraft.resources.Identifier.parse(map.daySpawn().levelId())));
-        if (level == null) throw new IllegalArgumentException("Map level is not loaded");
-        MinecraftPlayerAdapter.teleport(player, level, map.daySpawn());
+        worldManager.teleportEditor(player, map);
     }
 
     public void ready(UUID playerId) { requireSession().markReady(playerId); }
@@ -271,6 +275,11 @@ public final class GameManager {
         }
         GamePlayer gamePlayer = session.findPlayer(player.getUUID());
         if (gamePlayer == null) {
+            player.setGameMode(GameType.ADVENTURE);
+            InventoryPolicy.clear(player);
+            if (session.map().waitingSpawn() != null) {
+                session.teleportToRegion(player, session.map().waitingSpawn());
+            }
             return;
         }
         gamePlayer.setConnected(true);

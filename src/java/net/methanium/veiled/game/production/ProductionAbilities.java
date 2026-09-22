@@ -40,6 +40,7 @@ import net.methanium.veiled.game.information.InformationValue;
 import net.methanium.veiled.game.information.KnowledgeEntry;
 import net.methanium.veiled.game.information.ObservationType;
 import net.methanium.veiled.game.meeting.VoteIntent;
+import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.game.role.Team;
 
@@ -319,7 +320,7 @@ public final class ProductionAbilities {
             AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.INFORMATION_MODIFIERS,
             (context, intent, effects) -> {
                 effects.status(new StatusApplication(intent.actorId(), ((AbilityTarget.PlayerTarget) intent.target()).playerId(),
-                    ProductionStatuses.INFORMATION_POISON, 1));
+                    ProductionStatuses.POISONED, 1));
                 return true;
             });
         AbilityBuilders.nightAction("godfather_kill", TargetRules.LIVING_PLAYER, TargetSpec.player(true, false),
@@ -339,7 +340,8 @@ public final class ProductionAbilities {
                 return true;
             });
         AbilityBuilders.nightAction("witch_curse", TargetRules.LIVING_PLAYER, TargetSpec.player(true, false),
-            AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.INFORMATION_MODIFIERS,
+            context -> context.session().players().stream().filter(GamePlayer::alive).count() > 3,
+            1, UseResetPolicy.EACH_NIGHT, ResolutionStep.INFORMATION_MODIFIERS,
             (context, intent, effects) -> {
                 effects.status(new StatusApplication(intent.actorId(), ((AbilityTarget.PlayerTarget) intent.target()).playerId(),
                     ProductionStatuses.WITCH_CURSE, 1));
@@ -362,7 +364,7 @@ public final class ProductionAbilities {
                 return true;
             });
         TargetRule poTargets = (context, target) -> {
-            boolean charged = context.ability().memory().getOrDefault(ProductionMemoryKeys.PO_CHARGED, false);
+            boolean charged = poChargedTonight(context.session(), context.ability());
             if (!(target instanceof AbilityTarget.PlayerListTarget list)) return false;
             if (!charged && list.players().isEmpty()) return true;
             int count = charged ? 3 : 1;
@@ -370,18 +372,20 @@ public final class ProductionAbilities {
         };
         AbilityBuilders.nightAction("po_kill", poTargets,
             TargetSpec.playerList(0, 1, true, true),
-            context -> context.ability().memory().getOrDefault(ProductionMemoryKeys.PO_CHARGED, false)
+            context -> poChargedTonight(context.session(), context.ability())
                 ? TargetSpec.exactlyPlayers(3, true, true) : TargetSpec.playerList(0, 1, true, true),
             AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.PROTECTION_AND_LETHAL,
             (context, intent, effects) -> {
-                boolean charged = context.ability().memory().getOrDefault(ProductionMemoryKeys.PO_CHARGED, false);
+                boolean charged = poChargedTonight(context.session(), context.ability());
                 var targets = ((AbilityTarget.PlayerListTarget) intent.target()).players();
                 if (!charged && targets.isEmpty()) {
                     context.ability().memory().set(ProductionMemoryKeys.PO_CHARGED, true);
+                    context.ability().memory().set(ProductionMemoryKeys.PO_CHARGE_ROUND, context.session().round());
                 } else if (charged) {
                     for (UUID target : targets) effects.lethal(new LethalAttempt(intent.actorId(), target, "po_kill",
                         AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
                     context.ability().memory().set(ProductionMemoryKeys.PO_CHARGED, false);
+                    context.ability().memory().remove(ProductionMemoryKeys.PO_CHARGE_ROUND);
                 } else {
                     effects.lethal(new LethalAttempt(intent.actorId(), targets.getFirst(), "po_kill",
                         AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
@@ -566,6 +570,18 @@ public final class ProductionAbilities {
         var players = random.shuffled(List.of(holder.id(), random.choose(decoys).id()));
         effects.knowledge(new KnowledgeGrant(observer, new KnowledgeEntry(ObservationType.CUSTOM, null,
             InformationQueries.candidateRole(players, context.registration().resolve(holder.id()).roleId()), "starting_information")));
+    }
+
+    private static boolean poChargedTonight(net.methanium.veiled.game.GameSession session,
+            net.methanium.veiled.game.ability.AbilityInstance ability) {
+        boolean charged = ability.memory().getOrDefault(ProductionMemoryKeys.PO_CHARGED, false);
+        Integer chargeRound = ability.memory().get(ProductionMemoryKeys.PO_CHARGE_ROUND).orElse(null);
+        if (charged && (chargeRound == null || session.round() > chargeRound + 1)) {
+            ability.memory().remove(ProductionMemoryKeys.PO_CHARGED);
+            ability.memory().remove(ProductionMemoryKeys.PO_CHARGE_ROUND);
+            return false;
+        }
+        return charged && chargeRound != null && session.round() == chargeRound + 1;
     }
 
     private static void observe(net.methanium.veiled.game.action.ResolutionAccumulator effects, UUID observer, UUID subject,

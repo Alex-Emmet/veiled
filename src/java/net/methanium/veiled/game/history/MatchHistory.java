@@ -58,7 +58,8 @@ public final class MatchHistory {
     public List<VoteRecord> votesToday(int round) { return votesInRound(round); }
     public List<DeathRecord> deathsToday(int round) { return deathsInRound(round); }
     public Optional<ExecutionRecord> executionToday(int round) {
-        return executionsInRound(round).stream().findFirst();
+        List<ExecutionRecord> values = executionsInRound(round);
+        return values.isEmpty() ? Optional.empty() : Optional.of(values.get(values.size() - 1));
     }
 
     public boolean hadExecution(int round) { return !executionsInRound(round).isEmpty(); }

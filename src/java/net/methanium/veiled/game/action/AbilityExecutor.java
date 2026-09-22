@@ -9,6 +9,11 @@ import net.methanium.veiled.game.ability.OwnerLifePolicy;
 import net.methanium.veiled.game.ability.TargetValidationPolicy;
 import net.methanium.veiled.game.ability.AbilityAvailabilityContext;
 import net.methanium.veiled.game.ability.AbilityExecutionMode;
+import net.methanium.veiled.game.ability.DysfunctionPolicy;
+import net.methanium.veiled.game.ability.TargetSpec;
+import net.methanium.veiled.game.ability.TargetSpecContext;
+import net.methanium.veiled.game.ability.TargetSpecValidator;
+import net.methanium.veiled.game.ability.TargetValidationContext;
 import net.methanium.veiled.game.event.GameEvent;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.status.StatusFlag;
@@ -21,13 +26,21 @@ public final class AbilityExecutor {
     }
 
     public AbilityResolution execute(AbilityIntent intent, GameEvent event) {
+        return executeInternal(intent, event, false);
+    }
+
+    public AbilityResolution executePending(AbilityIntent intent) {
+        return executeInternal(intent, null, true);
+    }
+
+    private AbilityResolution executeInternal(AbilityIntent intent, GameEvent event, boolean pending) {
         GamePlayer actor = session.player(intent.actorId());
         AbilityInstance ability = session.findAbility(actor, intent.abilityInstanceId());
         AbilityDefinition definition = ability.definition();
 
         boolean paidAtSelection = definition.consumptionTiming() == ConsumptionTiming.ON_SELECTION
             || definition.consumptionTiming() == ConsumptionTiming.ON_LOCK;
-        if (!ownerMayResolve(actor, definition, event) || (!paidAtSelection && !ability.hasUses())) {
+        if (!ownerMayResolve(actor, definition, event, pending) || (!paidAtSelection && !ability.hasUses())) {
             return failed(ability, intent);
         }
 
@@ -41,18 +54,22 @@ public final class AbilityExecutor {
         }
 
         if (definition.targetValidationPolicy() == TargetValidationPolicy.SELECTION_AND_RESOLUTION
-                && !definition.targetRule().valid(new net.methanium.veiled.game.ability.TargetValidationContext(
-                    session, actor, ability), intent.target())) {
+                && !validTarget(actor, ability, intent.target())) {
             consumeAttemptIfNeeded(ability);
             return failed(ability, intent);
         }
 
         consumeAttemptIfNeeded(ability);
-        if (ability.executionMode() == AbilityExecutionMode.DUD) {
+        boolean dysfunctional = ability.executionMode() == AbilityExecutionMode.DUD
+            || !session.characterFunctions(actor);
+        if (dysfunctional && definition.dysfunctionPolicy() == DysfunctionPolicy.NO_EFFECT) {
             if (definition.consumptionTiming() == ConsumptionTiming.ON_SUCCESS) ability.consume();
             return new AbilityResolution(ability, intent, new ResolutionAccumulator(), true);
         }
         ResolutionAccumulator output = new ResolutionAccumulator();
+        if (dysfunctional && definition.dysfunctionPolicy() == DysfunctionPolicy.MISINFORM) {
+            output.markMisinformation();
+        }
         boolean success = definition.effect().resolve(
             new ResolutionContext(session, ability, event, intent.actorId()), intent, output);
 
@@ -64,13 +81,23 @@ public final class AbilityExecutor {
         return new AbilityResolution(ability, intent, output, success);
     }
 
+    private boolean validTarget(GamePlayer actor, AbilityInstance ability, net.methanium.veiled.game.ability.AbilityTarget target) {
+        TargetValidationContext context = new TargetValidationContext(session, actor, ability);
+        TargetSpec spec = ability.definition().effectiveTargetSpec(new TargetSpecContext(session, actor, ability));
+        return TargetSpecValidator.valid(context, spec, target)
+            && ability.definition().targetRule().valid(context, target);
+    }
+
     private void consumeAttemptIfNeeded(AbilityInstance ability) {
         if (ability.definition().consumptionTiming() == ConsumptionTiming.ON_RESOLUTION_ATTEMPT) {
             ability.consume();
         }
     }
 
-    private boolean ownerMayResolve(GamePlayer actor, AbilityDefinition definition, GameEvent event) {
+    private boolean ownerMayResolve(GamePlayer actor, AbilityDefinition definition, GameEvent event, boolean pending) {
+        if (pending && !actor.alive()) {
+            return definition.pendingDeathPolicy() == net.methanium.veiled.game.ability.PendingActionDeathPolicy.RESOLVE_AFTER_DEATH;
+        }
         return switch (definition.ownerLifePolicy()) {
             case ALIVE_ONLY -> actor.alive();
             case DEAD_ONLY -> !actor.alive();

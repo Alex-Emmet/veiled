@@ -14,6 +14,8 @@ import com.google.gson.JsonParser;
 
 import net.fabricmc.loader.api.FabricLoader;
 
+import static net.methanium.veiled.config.VeiledTicks.*;
+
 public final class ConfigStore {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Path DIRECTORY = FabricLoader.getInstance().getConfigDir().resolve("veiled");
@@ -33,20 +35,6 @@ public final class ConfigStore {
                 Files.readString(WAITING, StandardCharsets.UTF_8)
             ).getAsJsonObject();
             JsonObject gameConfig = json.getAsJsonObject("gameConfig");
-            if (!gameConfig.has("voterTurnMinTicks")
-                    || !gameConfig.has("voterTurnMaxTicks")) {
-                long oldValue = gameConfig.has("voterTurnTicks")
-                    ? gameConfig.get("voterTurnTicks").getAsLong()
-                    : 100L;
-                gameConfig.addProperty("voterTurnMinTicks", oldValue);
-                gameConfig.addProperty(
-                    "voterTurnMaxTicks",
-                    oldValue == 100L ? 200L : oldValue
-                );
-                gameConfig.remove("voterTurnTicks");
-            }
-            if (!gameConfig.has("shabalothReviveChance")) gameConfig.addProperty("shabalothReviveChance", 0.5);
-            if (!gameConfig.has("mayorRedirectChance")) gameConfig.addProperty("mayorRedirectChance", 0.5);
             WaitingConfig config = GSON.fromJson(json, WaitingConfig.class);
             ConfigValidator.validate(config);
             return config;
@@ -72,19 +60,9 @@ public final class ConfigStore {
     }
 
     private static WaitingConfig createDefaults() {
-        WaitingConfig config = new WaitingConfig();
-        config.setMapId("development");
-        config.setPresetId("auto_standard");
-        config.setGameConfig(new GameConfig(
-            40, 1200,
-            200, 1200, 200,
-            100, 200,
-            40, 200,
-            200, 1200,
-            100, 40, 0.15,
-            1, 2, 2,
-            40,
-            20, 100));
-        return config;
+        return new WaitingConfig("development", "auto_standard", new GameConfig(
+            40, minutesAndSeconds(6, 30), seconds(30), minutesAndSeconds(3, 30), seconds(10),
+            seconds(5), seconds(10), 0, seconds(30), seconds(10), minutes(1),
+            seconds(30), seconds(2), 0.15, 1, 2, 2, seconds(2), seconds(30), seconds(5)));
     }
 }

@@ -42,7 +42,6 @@ public final class GameInfoScreen
             y += 23;
             addInfo("Nominee: " + name(view, view.meeting().currentNominee()), y);
             y += 23;
-            addInfo("Current voter: " + name(view, view.meeting().currentVoter()), y);
             y += 23;
             addInfo("Execution board: " + view.meeting().boardOccupants().size(), y);
             y += 23;

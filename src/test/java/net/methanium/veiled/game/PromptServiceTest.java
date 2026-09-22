@@ -1,0 +1,168 @@
+package net.methanium.veiled.game;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import net.methanium.veiled.config.ArchetypePreset;
+import net.methanium.veiled.config.GameConfig;
+import net.methanium.veiled.config.WaitingConfig;
+import net.methanium.veiled.game.ability.AbilityAvailability;
+import net.methanium.veiled.game.ability.AbilityDefinition;
+import net.methanium.veiled.game.ability.AbilityInstance;
+import net.methanium.veiled.game.ability.AbilityTarget;
+import net.methanium.veiled.game.ability.ActionVisibility;
+import net.methanium.veiled.game.ability.ActionWindow;
+import net.methanium.veiled.game.ability.ChoiceRequirement;
+import net.methanium.veiled.game.ability.ConsumptionTiming;
+import net.methanium.veiled.game.ability.DeliveryTiming;
+import net.methanium.veiled.game.ability.OwnerLifePolicy;
+import net.methanium.veiled.game.ability.PendingActionDeathPolicy;
+import net.methanium.veiled.game.ability.PromptVisibility;
+import net.methanium.veiled.game.ability.ResolutionStep;
+import net.methanium.veiled.game.ability.ResolutionTiming;
+import net.methanium.veiled.game.ability.TargetRules;
+import net.methanium.veiled.game.ability.TargetSpec;
+import net.methanium.veiled.game.ability.AbilityTrigger;
+import net.methanium.veiled.game.ability.TriggerInteraction;
+import net.methanium.veiled.game.ability.UseResetPolicy;
+import net.methanium.veiled.game.event.GameEvent;
+import net.methanium.veiled.game.player.GamePlayer;
+import net.methanium.veiled.game.prompt.PendingAbilityPrompt;
+import net.methanium.veiled.game.prompt.PromptService;
+import net.methanium.veiled.game.role.RoleArchetype;
+import net.methanium.veiled.game.role.RoleDefinition;
+import net.methanium.veiled.game.role.RoleInstance;
+import net.methanium.veiled.game.role.RoleRoster;
+import net.methanium.veiled.game.role.RosterCounts;
+import net.methanium.veiled.game.role.RosterModifiers;
+import net.methanium.veiled.game.role.RoleSetupHooks;
+import net.methanium.veiled.game.role.Team;
+import net.methanium.veiled.map.MapDefinition;
+import net.methanium.veiled.map.PositionRegion;
+import net.methanium.veiled.server.GameRuleException;
+
+class PromptServiceTest {
+    private GameSession session;
+    private GamePlayer owner;
+    private GamePlayer target;
+    private AbilityInstance ability;
+
+    @BeforeEach
+    void setup() {
+        session = session();
+        owner = session.players().getFirst();
+        target = session.players().get(1);
+        owner.setRole(new RoleInstance(role("owner")));
+        target.setRole(new RoleInstance(role("target")));
+        ability = new AbilityInstance(ability(ActionVisibility.PUBLIC));
+        owner.abilities().add(ability);
+    }
+
+    @Test
+    void ownerAnswerCreatesPublicAction() {
+        PromptService prompts = session.prompts();
+        UUID answered = UUID.randomUUID();
+        prompts.openBatch(List.of(
+            prompt(answered, ChoiceRequirement.REQUIRED),
+            prompt(UUID.randomUUID(), ChoiceRequirement.REQUIRED)
+        ));
+
+        assertThrows(GameRuleException.class, () -> prompts.answer(
+            target.id(), answered, new AbilityTarget.PlayerTarget(target.id())));
+
+        prompts.answer(owner.id(), answered, new AbilityTarget.PlayerTarget(target.id()));
+        prompts.resolveCurrentBatch();
+
+        assertEquals(1, session.history().publicActions().size());
+        var selected = (AbilityTarget.PlayerTarget) session.history().publicActions().getFirst().target();
+        assertEquals(target.id(), selected.playerId());
+    }
+
+    @Test
+    void requiredPromptRejectsSkip() {
+        UUID promptId = UUID.randomUUID();
+        session.prompts().openBatch(List.of(prompt(promptId, ChoiceRequirement.REQUIRED)));
+
+        assertThrows(GameRuleException.class, () -> session.prompts().skip(owner.id(), promptId));
+    }
+
+    @Test
+    void optionalPromptSkipCreatesNoAction() {
+        UUID promptId = UUID.randomUUID();
+        session.prompts().openBatch(List.of(prompt(promptId, ChoiceRequirement.OPTIONAL)));
+
+        session.prompts().skip(owner.id(), promptId);
+        session.prompts().resolveCurrentBatch();
+
+        assertEquals(0, session.history().publicActions().size());
+    }
+
+    @Test
+    void privatePromptDoesNotCreatePublicAction() {
+        owner.abilities().clear();
+        ability = new AbilityInstance(ability(ActionVisibility.PRIVATE));
+        owner.abilities().add(ability);
+        UUID promptId = UUID.randomUUID();
+        session.prompts().openBatch(List.of(
+            prompt(promptId, ChoiceRequirement.REQUIRED),
+            prompt(UUID.randomUUID(), ChoiceRequirement.REQUIRED)
+        ));
+
+        session.prompts().answer(owner.id(), promptId, new AbilityTarget.PlayerTarget(target.id()));
+        session.prompts().resolveCurrentBatch();
+
+        assertEquals(0, session.history().publicActions().size());
+    }
+
+    @Test
+    void expiredOptionalPromptRejectsAnswer() {
+        UUID promptId = UUID.randomUUID();
+        session.prompts().openBatch(List.of(new PendingAbilityPrompt(promptId, owner.id(), ability.instanceId(),
+            new GameEvent.GameStarted(), TargetSpec.player(true, false), PromptVisibility.PUBLIC,
+            ChoiceRequirement.OPTIONAL, 0)));
+
+        assertThrows(GameRuleException.class, () -> session.prompts().answer(
+            owner.id(), promptId, new AbilityTarget.PlayerTarget(target.id())));
+    }
+
+    private PendingAbilityPrompt prompt(UUID id, ChoiceRequirement requirement) {
+        return new PendingAbilityPrompt(id, owner.id(), ability.instanceId(), new GameEvent.GameStarted(),
+            TargetSpec.player(true, false), PromptVisibility.PUBLIC, requirement, 100);
+    }
+
+    private static AbilityDefinition ability(ActionVisibility visibility) {
+        return new AbilityDefinition(
+            "test_prompt", "ability.test_prompt", "", AbilityTrigger.ACTIVE_NIGHT, ActionWindow.NIGHT,
+            ResolutionTiming.NIGHT_END, ResolutionStep.INFORMATION, DeliveryTiming.IMMEDIATE,
+            ConsumptionTiming.ON_SUCCESS, UseResetPolicy.NEVER, OwnerLifePolicy.ALIVE_ONLY,
+            PendingActionDeathPolicy.RESOLVE_AFTER_DEATH, net.methanium.veiled.game.ability.TargetValidationPolicy.SELECTION_AND_RESOLUTION,
+            1, TargetRules.OTHER_LIVING_PLAYER, (context, intent, effects) -> true, AbilityAvailability.ALWAYS,
+            TargetSpec.player(true, false), TriggerInteraction.PROMPTED, PromptVisibility.PUBLIC, visibility
+        );
+    }
+
+    private static RoleDefinition role(String id) {
+        return new RoleDefinition(id, "", "", Team.GOOD, RoleArchetype.VILLAGER, List.of(), RosterModifiers.NONE,
+            List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE, List.of(), List.of());
+    }
+
+    private static GameSession session() {
+        List<UUID> ids = List.of(UUID.randomUUID(), UUID.randomUUID());
+        var preset = new ArchetypePreset("test", Map.of(2, new RosterCounts(2, 0, 0, 0)),
+            Set.of("owner", "target"));
+        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+            1.0, 1, 1, 1, 1);
+        var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(2, 0, 0, 0));
+        var map = new MapDefinition("test", "test", "minecraft:overworld", null, null, null,
+            List.of(), List.of(), List.of(new PositionRegion("minecraft:overworld", 0, 0, 0, 0, 0, 1)), 1);
+        return GameSession.create(null, new WaitingConfig(null, "test", config), preset, ids, map, roster);
+    }
+}

@@ -33,6 +33,7 @@ public final class WinConditionEvaluator {
     private List<WinSuppressionRule> collectSuppressions() {
         List<WinSuppressionRule> active = new ArrayList<>();
         for (GamePlayer player : session.players()) {
+            if (!session.characterFunctions(player)) continue;
             RoleDefinition role = player.role().definition();
             WinRuleContext context = new WinRuleContext(session, player, role);
             for (WinSuppressionRule rule : role.winSuppressions()) {
@@ -45,6 +46,7 @@ public final class WinConditionEvaluator {
     private List<WinClaim> collectClaims(Set<String> suppressed) {
         List<WinClaim> claims = new ArrayList<>();
         for (GamePlayer player : session.players()) {
+            if (!session.characterFunctions(player)) continue;
             RoleDefinition role = player.role().definition();
             WinRuleContext context = new WinRuleContext(session, player, role);
             for (RoleWinRule rule : role.winRules()) {

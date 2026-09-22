@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import org.junit.jupiter.api.Test;
 
 import net.methanium.veiled.config.PresetRegistry;
+
 import net.methanium.veiled.game.ability.AbilityRegistry;
 import net.methanium.veiled.game.ability.ActionVisibility;
 import net.methanium.veiled.game.ability.OwnerLifePolicy;

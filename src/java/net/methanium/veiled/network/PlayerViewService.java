@@ -73,7 +73,6 @@ public final class PlayerViewService {
             new MeetingPublicView(
                 session.meeting().state(),
                 session.meeting().currentNominee(),
-                session.meeting().currentVoter(),
                 session.meeting().boardOccupants(),
                 session.meeting().discussionRemainingTicks(),
                 session.meeting().nominationEndTick()
@@ -150,9 +149,10 @@ public final class PlayerViewService {
         var assignment = session.positionFor(playerId);
         if (assignment == null) return null;
         var region = assignment.region();
+        var transition = session.positionController().transition(playerId);
         return new PositionView(
             assignment.kind(), region.levelId(), region.x(), region.y(), region.z(),
-            region.radius(), 0
+            region.radius(), transition == null ? 0 : transition.graceEndTick()
         );
     }
 }

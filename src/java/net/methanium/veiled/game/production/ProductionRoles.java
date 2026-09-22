@@ -131,7 +131,10 @@ public final class ProductionRoles {
     private static RoleSetupHook drunkSetup() {
         return (session, player, role) -> {
             List<RoleDefinition> possible = session.publicPreset().possibleRoleIds().stream()
-                .map(RoleRegistry::get).filter(candidate -> candidate.archetype() == RoleArchetype.VILLAGER).toList();
+                .map(RoleRegistry::get)
+                .filter(candidate -> candidate.archetype() == RoleArchetype.VILLAGER)
+                .filter(candidate -> !session.roster().containsRole(candidate.id()))
+                .toList();
             if (possible.isEmpty()) return;
             RoleDefinition apparent = session.random().choose(possible);
             role.setApparentDefinition(apparent);

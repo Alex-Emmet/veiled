@@ -1,31 +1,15 @@
 package net.methanium.veiled.config;
 
-public final class WaitingConfig {
-    private String mapId;
-    private String presetId;
-    private GameConfig gameConfig;
-
-    public String mapId() {
-        return mapId;
+public record WaitingConfig(String mapId, String presetId, GameConfig gameConfig) {
+    public WaitingConfig withMapId(String value) {
+        return new WaitingConfig(value, presetId, gameConfig);
     }
 
-    public void setMapId(String mapId) {
-        this.mapId = mapId;
+    public WaitingConfig withPresetId(String value) {
+        return new WaitingConfig(mapId, value, gameConfig);
     }
 
-    public String presetId() {
-        return presetId;
-    }
-
-    public void setPresetId(String presetId) {
-        this.presetId = presetId;
-    }
-
-    public GameConfig gameConfig() {
-        return gameConfig;
-    }
-
-    public void setGameConfig(GameConfig gameConfig) {
-        this.gameConfig = gameConfig;
+    public WaitingConfig withGameConfig(GameConfig value) {
+        return new WaitingConfig(mapId, presetId, value);
     }
 }

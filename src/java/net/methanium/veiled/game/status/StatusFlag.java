@@ -1,7 +1,7 @@
 package net.methanium.veiled.game.status;
 
 public enum StatusFlag {
-    INFORMATION_POISON,
+    POISONED,
     BLOCK_ACTIVE_ABILITIES,
     NIGHT_KILL_IMMUNE
 }

@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 public final class ResolutionAccumulator {
+    private boolean forceMisinformation;
     private final List<LethalAttempt>
         lethalAttempts = new ArrayList<>();
 
@@ -55,6 +56,8 @@ public final class ResolutionAccumulator {
     public void revive(ReviveEffect effect) { revivals.add(effect); }
     public void removeStatus(StatusRemoval removal) { statusRemovals.add(removal); }
     public void roleMemory(RoleMemoryBooleanEffect effect) { roleMemoryBooleanEffects.add(effect); }
+    public void markMisinformation() { forceMisinformation = true; }
+    public boolean misinformationForced() { return forceMisinformation; }
 
     public void merge(ResolutionAccumulator other) {
         lethalAttempts.addAll(other.lethalAttempts);
@@ -67,6 +70,7 @@ public final class ResolutionAccumulator {
         revivals.addAll(other.revivals);
         statusRemovals.addAll(other.statusRemovals);
         roleMemoryBooleanEffects.addAll(other.roleMemoryBooleanEffects);
+        forceMisinformation |= other.forceMisinformation;
     }
 
     public List<LethalAttempt>

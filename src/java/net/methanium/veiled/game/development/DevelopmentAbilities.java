@@ -132,7 +132,7 @@ public final class DevelopmentAbilities {
             (context, intent, accumulator) -> {
                 AbilityTarget.PlayerTarget target = (AbilityTarget.PlayerTarget) intent.target();
                 accumulator.status(new StatusApplication(
-                    intent.actorId(), target.playerId(), StatusRegistry.INFORMATION_POISON, 1));
+                    intent.actorId(), target.playerId(), StatusRegistry.POISONED, 1));
                 return true;
             }
         ));

@@ -11,6 +11,7 @@ import net.methanium.veiled.network.payload.ToggleHandPayload;
 import net.methanium.veiled.network.payload.SessionEndedPayload;
 import net.methanium.veiled.network.payload.ActionResultPayload;
 import net.methanium.veiled.network.payload.HandStatePayload;
+import net.methanium.veiled.network.payload.SplashPayload;
 import net.methanium.veiled.network.payload.AnswerPromptPayload;
 import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.ServerRuntime;
@@ -88,6 +89,7 @@ public final class VeiledNetworking {
                 HandStatePayload.TYPE,
                 HandStatePayload.CODEC
             );
+        PayloadTypeRegistry.clientboundPlay().register(SplashPayload.TYPE, SplashPayload.CODEC);
     }
 
     public static void registerServerReceivers() {

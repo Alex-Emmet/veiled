@@ -10,6 +10,7 @@ import net.methanium.veiled.network.payload.ActionResultPayload;
 import net.minecraft.network.chat.Component;
 import net.methanium.veiled.network.view.PlayerGameView;
 import net.methanium.veiled.network.payload.HandStatePayload;
+import net.methanium.veiled.network.payload.SplashPayload;
 
 public final class VeiledClientNetworking {
     private VeiledClientNetworking() {}
@@ -45,11 +46,17 @@ public final class VeiledClientNetworking {
             (payload, context) -> context.client().execute(() -> {
                 if (!payload.success()) {
                     ClientUiState.showPopup(
-                        Component.literal(payload.action() + " rejected: " + payload.reason()),
+                        Component.translatable("hud.veiled.action_rejected", payload.action(), payload.reason()),
                         40
                     );
                 }
             })
         );
+        ClientPlayNetworking.registerGlobalReceiver(SplashPayload.TYPE, (payload, context) ->
+            context.client().execute(() -> ClientUiState.showSplash(
+                payload.argument().isBlank() ? Component.translatable(payload.titleKey())
+                    : Component.translatable(payload.titleKey(), payload.argument()),
+                payload.subtitleKey().isBlank() ? Component.empty() : Component.translatable(payload.subtitleKey()),
+                payload.durationTicks())));
     }
 }

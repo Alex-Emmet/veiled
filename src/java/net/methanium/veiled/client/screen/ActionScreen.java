@@ -35,7 +35,7 @@ public final class ActionScreen
                 String status = ability.selectionLocked() ? "Locked"
                     : ability.availableNow() ? "Available"
                     : ability.usesRemaining() == 0 ? "Used" : "Unavailable";
-                Button button = Button.builder(Component.literal(ability.id() + " - " + status), ignored ->
+                Button button = Button.builder(Component.translatable(ability.name()), ignored ->
                     activate(ability)
                 ).bounds(width / 2 - 100, y, 200, 20).build();
                 button.active = ability.availableNow();
@@ -43,7 +43,7 @@ public final class ActionScreen
                 y += 25;
             }
         }
-        addRenderableWidget(Button.builder(Component.literal("Back"), button -> minecraft.gui.setScreen(back))
+        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), button -> minecraft.gui.setScreen(back))
             .bounds(width / 2 - 100, y, 200, 20).build());
     }
 

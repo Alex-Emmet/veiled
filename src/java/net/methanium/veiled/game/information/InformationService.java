@@ -2,16 +2,14 @@ package net.methanium.veiled.game.information;
 
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.ability.DeliveryTiming;
-import net.methanium.veiled.game.action.FalseInformationGenerator;
 import net.methanium.veiled.game.action.ObservationRequest;
+import net.methanium.veiled.game.action.MisinformationRules;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.status.StatusFlag;
 import net.methanium.veiled.game.information.registration.RegistrationIdentity;
 
 public final class InformationService {
     private final GameSession session;
-    private final FalseInformationGenerator falseInformationGenerator = new FalseInformationGenerator();
-
     public InformationService(GameSession session) {
         this.session = session;
     }
@@ -26,8 +24,10 @@ public final class InformationService {
             request.type(), request.observer(), request.target(), truth, truth,
             request.recipientPolicy());
         if (request.modificationPolicy() == InformationModificationPolicy.MODIFIABLE
-                && session.statuses().hasFlag(observer, StatusFlag.INFORMATION_POISON)) {
-            observation = falseInformationGenerator.replaceWithRandomFalseValue(session, observation);
+                && (request.forceMisinformation() || !session.characterFunctions(observer))) {
+            var rule = request.misinformationRule() == null
+                ? MisinformationRules.forValue(truth) : request.misinformationRule();
+            observation = observation.withDeliveredValue(rule.falseValue(session, request));
         }
         session.audit("observation", request.observer() + ":" + observation.deliveredValue()
             + ":" + delivery);

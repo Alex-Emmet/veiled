@@ -5,6 +5,7 @@ import java.util.Map;
 
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.server.MinecraftServer;
 
@@ -15,6 +16,24 @@ public final class ServerRuntime {
     private ServerRuntime() {}
 
     public static void register() {
+        ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
+            GameManager manager = MANAGERS.get(newPlayer.level().getServer());
+            if (manager == null || !manager.restrictedPlayer(newPlayer)) {
+                return;
+            }
+
+            net.methanium.veiled.Veiled.LOGGER.error(
+                "Restricted Veiled player {} unexpectedly respawned",
+                newPlayer.getGameProfile().name()
+            );
+
+            PlayerSafetyPolicy.enforce(newPlayer);
+            var session = manager.session();
+            if (session != null && session.findPlayer(newPlayer.getUUID()) != null) {
+                session.restoreMatchState(newPlayer);
+            }
+        });
+
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             MANAGERS.put(server, new GameManager(server));
         });
@@ -67,5 +86,9 @@ public final class ServerRuntime {
         }
 
         return manager;
+    }
+
+    public static GameManager find(MinecraftServer server) {
+        return server == null ? null : MANAGERS.get(server);
     }
 }

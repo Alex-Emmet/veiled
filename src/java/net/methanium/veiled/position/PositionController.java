@@ -50,6 +50,16 @@ public final class PositionController {
         return assignments.get(player);
     }
 
+    public PositionTransition transition(UUID player) {
+        return transitions.get(player);
+    }
+
+    public void lockAllCurrentAssignments() {
+        assignments.replaceAll((id, assignment) -> new PositionAssignment(
+            assignment.kind(), assignment.region(), true));
+        transitions.clear();
+    }
+
     public void teleportToAssignment(UUID playerId) {
         PositionAssignment assignment = assignments.get(playerId);
         if (assignment == null) throw new IllegalStateException("No position assignment for " + playerId);

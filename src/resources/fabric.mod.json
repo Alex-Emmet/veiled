@@ -9,6 +9,9 @@
 	],
 	"license": "All-Rights-Reserved",
 	"icon": "assets/veiled/icon.png",
+	"mixins": [
+		"veiled.mixins.json"
+	],
 	"environment": "*",
 	"mixins": [
 		"veiled.mixins.json"

@@ -9,9 +9,9 @@ import net.methanium.veiled.game.status.StatusFlag;
 public final class ProductionStatuses {
     private ProductionStatuses() {}
 
-    public static final StatusDefinition INFORMATION_POISON = new StatusDefinition(
-        "information_poison", "status.veiled.information_poison", StatusExpiry.END_OF_DAY,
-        Set.of(StatusFlag.INFORMATION_POISON));
+    public static final StatusDefinition POISONED = new StatusDefinition(
+        "poisoned", "status.veiled.poisoned", StatusExpiry.END_OF_DAY,
+        Set.of(StatusFlag.POISONED));
     public static final StatusDefinition WITCH_CURSE = new StatusDefinition(
         "witch_curse", "status.veiled.witch_curse", StatusExpiry.END_OF_DAY, Set.of());
 }

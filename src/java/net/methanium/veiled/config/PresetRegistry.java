@@ -83,8 +83,8 @@ public final class PresetRegistry {
         register(new ArchetypePreset(
             "development",
             Map.of(
-                8, new RosterCounts(4, 1, 1, 2),
-                9, new RosterCounts(5, 1, 1, 2)
+                8, new RosterCounts(3, 2, 2, 1),
+                9, new RosterCounts(4, 2, 2, 1)
             ),
             java.util.Set.of(
                 "test_villager_a",
