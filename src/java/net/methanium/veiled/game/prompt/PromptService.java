@@ -13,6 +13,7 @@ import net.methanium.veiled.game.ability.AbilityInstance;
 import net.methanium.veiled.game.ability.AbilityIntent;
 import net.methanium.veiled.game.ability.AbilityTarget;
 import net.methanium.veiled.game.ability.ActionVisibility;
+import net.methanium.veiled.game.ability.ChoiceRequirement;
 import net.methanium.veiled.game.action.AbilityResolution;
 import net.methanium.veiled.game.history.PublicActionRecord;
 import net.methanium.veiled.server.GameRuleException;
@@ -25,6 +26,7 @@ public final class PromptService {
     public PromptService(GameSession session) { this.session = session; }
     public boolean hasPending() { return !prompts.isEmpty(); }
     public Collection<PendingAbilityPrompt> pending() { return List.copyOf(prompts.values()); }
+    public boolean hasAnswer(UUID promptId) { return answers.containsKey(promptId); }
     public void openBatch(Collection<PendingAbilityPrompt> batch) { batch.forEach(prompt -> prompts.put(prompt.promptId(), prompt)); }
 
     public void answer(UUID player, UUID promptId, AbilityTarget target) {
@@ -46,16 +48,24 @@ public final class PromptService {
     public void skip(UUID player, UUID promptId) {
         PendingAbilityPrompt prompt = requireOwnedPrompt(player, promptId);
         if (answers.containsKey(promptId)) throw new GameRuleException("Prompt already answered");
+        if (prompt.choiceRequirement() == ChoiceRequirement.REQUIRED) {
+            throw new GameRuleException("Prompt requires a choice");
+        }
         answers.put(prompt.promptId(), new PromptAnswer.Skipped());
         completeIfReady();
     }
 
-    public void tick(long tick) {
-        if (prompts.isEmpty()) return;
+    public boolean tick(long tick) {
+        if (prompts.isEmpty()) return false;
+        boolean changed = false;
         for (PendingAbilityPrompt prompt : prompts.values()) {
-            if (prompt.deadlineTick() <= tick) answers.putIfAbsent(prompt.promptId(), new PromptAnswer.Skipped());
+            if (prompt.deadlineTick() <= tick && !answers.containsKey(prompt.promptId())) {
+                answers.put(prompt.promptId(), new PromptAnswer.Skipped());
+                changed = true;
+            }
         }
-        completeIfReady();
+        if (changed) completeIfReady();
+        return changed;
     }
 
     public List<AbilityResolution> resolveCurrentBatch() {

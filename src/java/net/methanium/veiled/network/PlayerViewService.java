@@ -127,7 +127,9 @@ public final class PlayerViewService {
                 AbilityInstance ability = session.findAbility(session.player(prompt.player()), prompt.abilityInstance());
                 return new PendingPromptView(prompt.promptId(), prompt.player(), prompt.abilityInstance(),
                     ability.definition().id(), prompt.targetSpec(), prompt.visibility(), prompt.deadlineTick(),
-                    prompt.player().equals(viewer.id()));
+                    prompt.player().equals(viewer.id())
+                        && !session.prompts().hasAnswer(prompt.promptId())
+                        && prompt.deadlineTick() > session.currentTick());
             }).toList();
     }
 

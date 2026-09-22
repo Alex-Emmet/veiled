@@ -37,6 +37,7 @@ public final class RuleResolutionCoordinator {
                 if (!dispatch.prompts().isEmpty()) {
                     blockedLayer = new PendingTriggerLayer(dispatch.automatic(), dispatch.prompts());
                     session.prompts().openBatch(dispatch.prompts());
+                    session.synchronizeViewsPublic();
                     return;
                 }
                 apply(dispatch.automatic());

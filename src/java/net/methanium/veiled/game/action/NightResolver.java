@@ -23,7 +23,6 @@ public final class NightResolver {
     private boolean started;
     private boolean complete;
     private NightResolutionState state = NightResolutionState.IDLE;
-    private long interactionDeadline;
 
     private static final List<ResolutionStep> STEPS = List.of(
         ResolutionStep.INFORMATION_MODIFIERS,
@@ -41,9 +40,11 @@ public final class NightResolver {
     public void resolve(Map<UUID, AbilityIntent> intents) {
         begin(intents);
         while (!complete && !session.prompts().hasPending()) {
+            int previousStep = stepIndex;
+            NightResolutionState previousState = state;
             tick(session.currentTick());
-            if (state == NightResolutionState.DEATH_INTERACTION_WINDOW
-                    && session.currentTick() < interactionDeadline) break;
+            if (!complete && !session.prompts().hasPending()
+                    && previousStep == stepIndex && previousState == state) break;
         }
     }
 
@@ -53,14 +54,12 @@ public final class NightResolver {
         started = true;
         complete = false;
         state = NightResolutionState.INFORMATION_MODIFIERS;
-        interactionDeadline = 0;
     }
 
     public void tick(long currentTick) {
         if (!started || complete) return;
         if (session.prompts().hasPending() || session.resolution().blocked()) return;
-        if (state == NightResolutionState.DEATH_INTERACTION_WINDOW) {
-            if (currentTick < interactionDeadline) return;
+        if (state == NightResolutionState.DEATH_EFFECTS) {
             session.resolution().pump();
             if (!session.resolution().stable()) return;
             if (finishIfTerminal()) return;
@@ -77,8 +76,7 @@ public final class NightResolver {
         session.applyAbilityResolutions(results,
             step == ResolutionStep.PROTECTION_AND_LETHAL ? DeathCause.NIGHT_KILL : DeathCause.ABILITY);
         if (step == ResolutionStep.PROTECTION_AND_LETHAL) {
-            interactionDeadline = currentTick + session.config().nightResolutionPromptTicks();
-            state = NightResolutionState.DEATH_INTERACTION_WINDOW;
+            state = NightResolutionState.DEATH_EFFECTS;
             return;
         }
         if (finishIfTerminal()) return;
@@ -101,22 +99,19 @@ public final class NightResolver {
             case PROTECTION_AND_LETHAL -> NightResolutionState.LETHAL;
             case INFORMATION -> NightResolutionState.INFORMATION;
             case NIGHT_END -> NightResolutionState.NIGHT_END;
-            case DEATH_EFFECTS -> NightResolutionState.DEATH_INTERACTION_WINDOW;
+            case DEATH_EFFECTS -> NightResolutionState.DEATH_EFFECTS;
         };
     }
 
     public boolean started() { return started; }
     public boolean complete() { return complete; }
     public NightResolutionState state() { return state; }
-    public long interactionDeadline() { return interactionDeadline; }
-
     public void reset() {
         started = false;
         complete = false;
         state = NightResolutionState.IDLE;
         intents = Map.of();
         stepIndex = 0;
-        interactionDeadline = 0;
     }
 
     private List<AbilityResolution> resolveStep(ResolutionStep step, Map<UUID, AbilityIntent> intents) {
