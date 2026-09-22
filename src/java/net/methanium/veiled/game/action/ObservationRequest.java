@@ -2,6 +2,8 @@ package net.methanium.veiled.game.action;
 
 import java.util.UUID;
 
+import java.util.Objects;
+import net.methanium.veiled.game.information.InformationDomain;
 import net.methanium.veiled.game.information.InformationModificationPolicy;
 import net.methanium.veiled.game.information.InformationRecipientPolicy;
 import net.methanium.veiled.game.information.InformationValue;
@@ -14,33 +16,33 @@ public record ObservationRequest(
     InformationValue trueValue,
     InformationRecipientPolicy recipientPolicy,
     InformationModificationPolicy modificationPolicy,
-    MisinformationRule misinformationRule,
-    boolean forceMisinformation
+    InformationDomain domain,
+    boolean forceUnreliable
 ) {
-    public ObservationRequest(UUID observer, UUID subject, ObservationType type,
-            InformationRecipientPolicy recipientPolicy) {
-        this(observer, subject, type, null, recipientPolicy, InformationModificationPolicy.MODIFIABLE, null, false);
-    }
-
-    public ObservationRequest(UUID observer, UUID subject, ObservationType type) {
-        this(observer, subject, type, null, InformationRecipientPolicy.ALIVE_ONLY,
-            InformationModificationPolicy.MODIFIABLE, null, false);
-    }
-
-    public ObservationRequest(UUID observer, UUID subject, ObservationType type, InformationValue trueValue,
-            InformationRecipientPolicy recipientPolicy) {
-        this(observer, subject, type, trueValue, recipientPolicy, InformationModificationPolicy.MODIFIABLE, null, false);
-    }
-
-    public ObservationRequest(UUID observer, UUID subject, ObservationType type, InformationValue trueValue,
-            InformationRecipientPolicy recipientPolicy, InformationModificationPolicy modificationPolicy) {
-        this(observer, subject, type, trueValue, recipientPolicy, modificationPolicy, null, false);
+    public ObservationRequest {
+        Objects.requireNonNull(observer); Objects.requireNonNull(type); Objects.requireNonNull(trueValue);
+        Objects.requireNonNull(recipientPolicy); Objects.requireNonNull(modificationPolicy);
+        if (modificationPolicy == InformationModificationPolicy.MODIFIABLE && domain == null)
+            throw new IllegalArgumentException("Modifiable observation requires an information domain");
     }
 
     public UUID target() { return subject; }
 
-    public ObservationRequest forcedMisinformation() {
+    public static ObservationRequest modifiable(UUID observer, UUID subject, ObservationType type,
+            InformationValue truth, InformationRecipientPolicy recipient, InformationDomain domain) {
+        return new ObservationRequest(observer, subject, type, truth, recipient,
+            InformationModificationPolicy.MODIFIABLE, domain, false);
+    }
+
+    public static ObservationRequest fixed(UUID observer, UUID subject, ObservationType type,
+            InformationValue truth, InformationRecipientPolicy recipient) {
+        return new ObservationRequest(observer, subject, type, truth, recipient,
+            InformationModificationPolicy.FIXED, null, false);
+    }
+
+    public ObservationRequest forcedUnreliable() {
+        if (modificationPolicy == InformationModificationPolicy.FIXED) return this;
         return new ObservationRequest(observer, subject, type, trueValue, recipientPolicy, modificationPolicy,
-            misinformationRule, true);
+            domain, true);
     }
 }

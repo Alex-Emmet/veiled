@@ -24,7 +24,7 @@ public final class VoteResolver {
             boolean value = baseVotes.getOrDefault(player.id(), false);
             if (player.role() != null) {
                 for (RoleModifierBinding<VoteModifier> binding : player.role().definition().voteModifiers()) {
-                    if (binding.active(player)) value = binding.modifier().modify(player.id(), value, context);
+                    if (binding.active(session, player)) value = binding.modifier().modify(player.id(), value, context);
                 }
             }
             if (!player.alive() && !player.voting().hasDeadYesRemaining()) value = false;

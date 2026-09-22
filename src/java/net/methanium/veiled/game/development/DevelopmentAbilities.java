@@ -21,6 +21,7 @@ import net.methanium.veiled.game.action.StatusApplication;
 import net.methanium.veiled.game.action.KnowledgeGrant;
 import net.methanium.veiled.game.information.KnowledgeEntry;
 import net.methanium.veiled.game.information.InformationValue;
+import net.methanium.veiled.game.information.InformationRecipientPolicy;
 import net.methanium.veiled.game.information.ObservationType;
 import net.methanium.veiled.game.development.DevelopmentMemoryKeys;
 import net.methanium.veiled.game.status.StatusRegistry;
@@ -116,8 +117,10 @@ public final class DevelopmentAbilities {
             TargetRules.LIVING_PLAYER,
             (context, intent, accumulator) -> {
                 AbilityTarget.PlayerTarget target = (AbilityTarget.PlayerTarget) intent.target();
-                accumulator.observe(new ObservationRequest(intent.actorId(), target.playerId(),
-                    net.methanium.veiled.game.information.ObservationType.PLAYER_ROLE));
+                accumulator.observe(ObservationRequest.fixed(intent.actorId(), target.playerId(),
+                    net.methanium.veiled.game.information.ObservationType.PLAYER_ROLE,
+                    InformationValue.role(context.registration().resolve(target.playerId()).roleId()),
+                    InformationRecipientPolicy.ALIVE_ONLY));
                 return true;
             }
         ));

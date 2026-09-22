@@ -26,8 +26,8 @@ public final class NightResolver {
     private long interactionDeadline;
 
     private static final List<ResolutionStep> STEPS = List.of(
-        ResolutionStep.CONTROL,
         ResolutionStep.INFORMATION_MODIFIERS,
+        ResolutionStep.CONTROL,
         ResolutionStep.PROTECTION_AND_LETHAL,
         ResolutionStep.INFORMATION,
         ResolutionStep.NIGHT_END
@@ -52,7 +52,7 @@ public final class NightResolver {
         stepIndex = 0;
         started = true;
         complete = false;
-        state = NightResolutionState.CONTROL;
+        state = NightResolutionState.INFORMATION_MODIFIERS;
         interactionDeadline = 0;
     }
 
