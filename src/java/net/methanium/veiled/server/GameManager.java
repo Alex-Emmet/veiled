@@ -136,9 +136,9 @@ public final class GameManager {
     private void enforceInventories() {
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             if (!inventoryRestricted(player)) continue;
-            if (InventoryPolicy.enforce(player)) {
+            if (VeiledInventoryPolicy.enforceUpperInventory(player)) {
                 net.methanium.veiled.Veiled.LOGGER.warn(
-                    "Removed unexpected inventory items from {}",
+                    "Removed items from disabled inventory slots for {}",
                     player.getGameProfile().name()
                 );
             }

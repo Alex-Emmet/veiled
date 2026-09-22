@@ -12,6 +12,7 @@ import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.ability.AbilityInstance;
 import net.methanium.veiled.game.ability.AbilityIntent;
 import net.methanium.veiled.game.ability.AbilityTarget;
+import net.methanium.veiled.game.ability.AbilityTargetValidator;
 import net.methanium.veiled.game.ability.ActionVisibility;
 import net.methanium.veiled.game.ability.ChoiceRequirement;
 import net.methanium.veiled.game.action.AbilityResolution;
@@ -37,8 +38,7 @@ public final class PromptService {
         if (prompt.deadlineTick() <= session.currentTick()) throw new GameRuleException("Prompt expired");
         var actor = session.player(player);
         AbilityInstance ability = session.findAbility(actor, prompt.abilityInstance());
-        if (!ability.definition().targetRule().valid(new net.methanium.veiled.game.ability.TargetValidationContext(
-                session, actor, ability), target)) {
+        if (!AbilityTargetValidator.valid(session, actor, ability, prompt.targetSpec(), target)) {
             throw new GameRuleException("Invalid prompt target");
         }
         answers.put(promptId, new PromptAnswer.Target(target));

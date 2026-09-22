@@ -61,7 +61,7 @@ public final class DevelopmentRoles {
             abilities,
             modifier, voteModifiers.stream().map(RoleModifierBinding::aliveOnly).toList(), List.of(), List.of(), List.of(),
             RoleScores.UNSCORED, RoleCatalog.DEVELOPMENT, RoleSetupHooks.NONE,
-            StandardWinRules.standardFor(team), List.of()
+            List.of(), List.of()
         ));
     }
 }

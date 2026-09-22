@@ -60,10 +60,17 @@ public final class EffectResolver {
 
     private void applyRoleMemory(List<AbilityResolution> results) {
         for (AbilityResolution result : results) {
-            for (RoleMemoryBooleanEffect effect : result.effects().roleMemoryBooleanEffects()) {
-                session.player(effect.target()).role().memory().set(effect.key(), effect.value());
+            for (RoleMemoryEffect effect : result.effects().roleMemoryEffects()) {
+                switch (effect) {
+                    case RoleMemoryEffect.Set<?> set -> applyRoleMemorySet(set);
+                    case RoleMemoryEffect.Remove remove -> session.player(remove.target()).role().memory().remove(remove.key());
+                }
             }
         }
+    }
+
+    private <T> void applyRoleMemorySet(RoleMemoryEffect.Set<T> effect) {
+        session.player(effect.target()).role().memory().set(effect.key(), effect.value());
     }
 
     private void applyTransforms(List<AbilityResolution> results, List<GameEvent> events) {

@@ -14,6 +14,7 @@ import net.methanium.veiled.game.ability.TargetSpec;
 import net.methanium.veiled.game.ability.TargetSpecContext;
 import net.methanium.veiled.game.ability.TargetSpecValidator;
 import net.methanium.veiled.game.ability.TargetValidationContext;
+import net.methanium.veiled.game.ability.AbilityTargetValidator;
 import net.methanium.veiled.game.event.GameEvent;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.status.StatusFlag;
@@ -31,6 +32,14 @@ public final class AbilityExecutor {
 
     public AbilityResolution executePending(AbilityIntent intent) {
         return executeInternal(intent, null, true);
+    }
+
+    public boolean canTrigger(GamePlayer actor, AbilityInstance ability, GameEvent event) {
+        AbilityDefinition definition = ability.definition();
+        if (!ownerMayResolve(actor, definition, event, false) || !ability.hasUses()) return false;
+        if (!definition.availabilityRule().available(new AbilityAvailabilityContext(session, actor, ability, event))) return false;
+        return !session.statuses().hasFlag(actor, StatusFlag.BLOCK_ACTIVE_ABILITIES)
+            || definition.actionWindow() == net.methanium.veiled.game.ability.ActionWindow.NONE;
     }
 
     private AbilityResolution executeInternal(AbilityIntent intent, GameEvent event, boolean pending) {
@@ -74,7 +83,7 @@ public final class AbilityExecutor {
             new ResolutionContext(session, ability, event, intent.actorId(), dysfunctional), intent, output);
 
         if (definition.dysfunctionPolicy() == DysfunctionPolicy.UNRELIABLE_INFORMATION
-                && output.hasNonObservationEffects()) {
+                && output.hasWorldEffects()) {
             throw new IllegalStateException("Unreliable information ability " + definition.id()
                 + " produced non-information effects");
         }
@@ -88,10 +97,8 @@ public final class AbilityExecutor {
     }
 
     private boolean validTarget(GamePlayer actor, AbilityInstance ability, net.methanium.veiled.game.ability.AbilityTarget target) {
-        TargetValidationContext context = new TargetValidationContext(session, actor, ability);
         TargetSpec spec = ability.definition().effectiveTargetSpec(new TargetSpecContext(session, actor, ability));
-        return TargetSpecValidator.valid(context, spec, target)
-            && ability.definition().targetRule().valid(context, target);
+        return AbilityTargetValidator.valid(session, actor, ability, spec, target);
     }
 
     private void consumeAttemptIfNeeded(AbilityInstance ability) {

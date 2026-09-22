@@ -3,6 +3,7 @@ package net.methanium.veiled.client.screen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.client.gui.components.Button;
+import net.methanium.veiled.client.KnowledgeText;
 
 public final class KnowledgeScreen
         extends Screen implements LiveVeiledScreen {
@@ -27,8 +28,7 @@ public final class KnowledgeScreen
         int y = 40;
         if (view != null) {
             for (var entry : view.knowledge()) {
-                addRenderableWidget(Button.builder(Component.translatable("knowledge.veiled.entry",
-                    Component.translatable("knowledge.veiled.type." + entry.type().name().toLowerCase(java.util.Locale.ROOT)), entry.value()), button -> {})
+                addRenderableWidget(Button.builder(KnowledgeText.format(view, entry), button -> {})
                     .bounds(width / 2 - 100, y, 200, 20).build());
                 y += 25;
             }

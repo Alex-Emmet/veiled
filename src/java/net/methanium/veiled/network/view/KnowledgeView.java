@@ -8,5 +8,7 @@ import net.methanium.veiled.game.information.InformationValue;
 public record KnowledgeView(
     ObservationType type,
     UUID targetPlayer,
-    InformationValue value
+    InformationValue value,
+    String source,
+    int round
 ) {}

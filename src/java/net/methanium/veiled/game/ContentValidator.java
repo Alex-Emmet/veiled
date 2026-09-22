@@ -82,9 +82,6 @@ public final class ContentValidator {
             if (role.setupHook() == null || role.lethalImmunities() == null) {
                 throw new IllegalArgumentException("Incomplete role definition: " + role.id());
             }
-            if (role.team() != Team.NEUTRAL && role.winRules().isEmpty()) {
-                throw new IllegalArgumentException("Role has no win rules: " + role.id());
-            }
             role.winRules().forEach(rule -> {
                 if (rule.id() == null || rule.id().isBlank() || rule.descriptionTranslationKey() == null
                         || rule.descriptionTranslationKey().isBlank() || rule.priority() == null

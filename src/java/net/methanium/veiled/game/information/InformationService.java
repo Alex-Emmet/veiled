@@ -41,7 +41,7 @@ public final class InformationService {
         GamePlayer recipient = session.player(observation.observer());
         if (canReceive(recipient, observation.recipientPolicy())) {
             recipient.knowledge().add(new KnowledgeEntry(
-                observation.type(), observation.target(), observation.deliveredValue(), source));
+                observation.type(), observation.target(), observation.deliveredValue(), source, session.round()));
         }
     }
 

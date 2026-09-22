@@ -45,6 +45,12 @@ public final class WinConditionEvaluator {
 
     private List<WinClaim> collectClaims(Set<String> suppressed) {
         List<WinClaim> claims = new ArrayList<>();
+        for (GlobalWinRule rule : StandardWinRules.globalRules()) {
+            if (!suppressed.contains(rule.id()) && rule.predicate().test(session)) {
+                claims.add(new WinClaim(rule.winningTeam(), rule.priority(), rule.id(),
+                    rule.descriptionTranslationKey(), null, null));
+            }
+        }
         for (GamePlayer player : session.players()) {
             if (!session.characterFunctions(player)) continue;
             RoleDefinition role = player.role().definition();

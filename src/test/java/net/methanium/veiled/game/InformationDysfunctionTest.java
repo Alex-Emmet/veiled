@@ -17,7 +17,7 @@ class InformationDysfunctionTest {
         GameSession session = TestSessionFactory.create(1);
         var player = session.players().getFirst();
         InformationValue truth = InformationValue.yesNo(true);
-        InformationDomain returnsTruth = (ignoredSession, request) -> request.trueValue();
+        InformationDomain returnsTruth = (ignoredSession, request) -> java.util.List.of(request.trueValue());
 
         session.information().resolve(
             ObservationRequest.modifiable(player.id(), null, ObservationType.BOOLEAN_RESULT,

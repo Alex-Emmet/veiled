@@ -60,7 +60,7 @@ class RavenkeeperTest {
     }
 
     @Test
-    void cannotSelectPlayerWhoAlsoDied() {
+    void hiddenNightDeathRemainsSelectable() {
         GameSession session = TestSessionFactory.create(3);
         GamePlayer ravenkeeper = session.players().getFirst();
         GamePlayer deadTarget = session.players().get(1);
@@ -70,6 +70,28 @@ class RavenkeeperTest {
         ravenkeeper.abilities().add(new AbilityInstance(AbilityRegistry.get("ravenkeeper_info")));
         ravenkeeper.markDead();
         deadTarget.markDead();
+
+        session.resolveEvent(new GameEvent.PlayerDied(new DeathRecord(
+            ravenkeeper.id(), DeathCause.NIGHT_KILL, 1, MatchPhase.NIGHT_RESOLUTION, List.of())));
+
+        PendingAbilityPrompt prompt = session.prompts().pending().iterator().next();
+        session.prompts().answer(ravenkeeper.id(), prompt.promptId(),
+            new AbilityTarget.PlayerTarget(deadTarget.id()));
+        assertFalse(ravenkeeper.knowledge().entries().isEmpty());
+    }
+
+    @Test
+    void publiclyRevealedDeathCannotBeSelected() {
+        GameSession session = TestSessionFactory.create(3);
+        GamePlayer ravenkeeper = session.players().getFirst();
+        GamePlayer deadTarget = session.players().get(1);
+        ravenkeeper.setRole(new RoleInstance(RoleRegistry.get("ravenkeeper")));
+        deadTarget.setRole(new RoleInstance(role("dead_target")));
+        session.players().get(2).setRole(new RoleInstance(role("living_target")));
+        ravenkeeper.abilities().add(new AbilityInstance(AbilityRegistry.get("ravenkeeper_info")));
+        ravenkeeper.markDead();
+        deadTarget.markDead();
+        session.presentation().revealLifeState(deadTarget.id());
 
         session.resolveEvent(new GameEvent.PlayerDied(new DeathRecord(
             ravenkeeper.id(), DeathCause.NIGHT_KILL, 1, MatchPhase.NIGHT_RESOLUTION, List.of())));

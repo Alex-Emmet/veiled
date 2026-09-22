@@ -24,6 +24,7 @@ import net.methanium.veiled.game.ability.TargetValidationPolicy;
 import net.methanium.veiled.game.ability.TriggerInteraction;
 import net.methanium.veiled.game.ability.UseResetPolicy;
 import net.methanium.veiled.game.ability.DysfunctionPolicy;
+import net.methanium.veiled.game.ability.ChoiceRequirement;
 
 public final class AbilityBuilders {
     private AbilityBuilders() {}
@@ -167,9 +168,18 @@ public final class AbilityBuilders {
     public static void eventTrigger(String id, AbilityTrigger trigger, EventRule eventRule,
             TargetRule targetRule, TargetSpec targetSpec, OwnerLifePolicy life, TriggerInteraction interaction,
             PromptVisibility promptVisibility, ActionVisibility actionVisibility, AbilityEffect effect) {
-        register(id, trigger, ActionWindow.NONE, ResolutionStep.DEATH_EFFECTS, DeliveryTiming.IMMEDIATE,
-            ConsumptionTiming.ON_SUCCESS, UseResetPolicy.NEVER, life, targetRule, AbilityAvailability.ALWAYS,
-            targetSpec, interaction, promptVisibility, actionVisibility, 1, effect, eventRule);
+        eventTrigger(id, trigger, eventRule, targetRule, targetSpec, life, interaction,
+            promptVisibility, actionVisibility, ChoiceRequirement.OPTIONAL, DysfunctionPolicy.NO_EFFECT, effect);
+    }
+
+    public static void eventTrigger(String id, AbilityTrigger trigger, EventRule eventRule,
+            TargetRule targetRule, TargetSpec targetSpec, OwnerLifePolicy life, TriggerInteraction interaction,
+            PromptVisibility promptVisibility, ActionVisibility actionVisibility, ChoiceRequirement choiceRequirement,
+            DysfunctionPolicy policy, AbilityEffect effect) {
+        register(id, trigger, ActionWindow.NONE, ResolutionTiming.IMMEDIATE, ResolutionStep.DEATH_EFFECTS,
+            DeliveryTiming.IMMEDIATE, ConsumptionTiming.ON_SUCCESS, UseResetPolicy.NEVER, life,
+            PendingActionDeathPolicy.RESOLVE_AFTER_DEATH, targetRule, AbilityAvailability.ALWAYS, targetSpec, null,
+            interaction, promptVisibility, actionVisibility, 1, effect, eventRule, policy, choiceRequirement);
     }
 
     public static void eventTrigger(String id, AbilityTrigger trigger, EventRule eventRule,
@@ -196,11 +206,23 @@ public final class AbilityBuilders {
             TargetRule rule, AbilityAvailabilityRule availability, TargetSpec spec, TargetSpecResolver targetSpecResolver,
             TriggerInteraction interaction, PromptVisibility promptVisibility, ActionVisibility visibility, int uses,
             AbilityEffect effect, EventRule eventRule, DysfunctionPolicy dysfunctionPolicy) {
+        register(id, trigger, window, timing, step, delivery, consumption, reset, life, pendingDeath, rule,
+            availability, spec, targetSpecResolver, interaction, promptVisibility, visibility, uses, effect,
+            eventRule, dysfunctionPolicy, net.methanium.veiled.game.ability.ChoiceRequirement.OPTIONAL);
+    }
+
+    private static void register(String id, AbilityTrigger trigger, ActionWindow window, ResolutionTiming timing,
+            ResolutionStep step, DeliveryTiming delivery, ConsumptionTiming consumption, UseResetPolicy reset,
+            OwnerLifePolicy life, PendingActionDeathPolicy pendingDeath, TargetRule rule,
+            AbilityAvailabilityRule availability, TargetSpec spec, TargetSpecResolver targetSpecResolver,
+            TriggerInteraction interaction, PromptVisibility promptVisibility, ActionVisibility visibility, int uses,
+            AbilityEffect effect, EventRule eventRule, DysfunctionPolicy dysfunctionPolicy,
+            net.methanium.veiled.game.ability.ChoiceRequirement choiceRequirement) {
         AbilityRegistry.register(new AbilityDefinition(id, "ability.veiled." + id + ".name",
             "ability.veiled." + id + ".description", trigger, window, timing,
             step, delivery, consumption, reset, life, pendingDeath,
             TargetValidationPolicy.SELECTION_AND_RESOLUTION, uses, rule, effect, availability, spec,
             targetSpecResolver, interaction, promptVisibility, visibility, eventRule,
-            net.methanium.veiled.game.ability.ChoiceRequirement.OPTIONAL, dysfunctionPolicy));
+            choiceRequirement, dysfunctionPolicy));
     }
 }

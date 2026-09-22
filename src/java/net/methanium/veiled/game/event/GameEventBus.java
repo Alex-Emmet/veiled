@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
+import java.util.Comparator;
 import java.util.function.Predicate;
 
 import net.methanium.veiled.game.GameSession;
@@ -28,9 +29,11 @@ public final class GameEventBus {
 
     public List<AbilityResolution> dispatchAutomatic(GameEvent event, Predicate<AbilityInstance> filter) {
         List<AbilityResolution> results = new ArrayList<>();
-        for (GamePlayer player : session.players()) {
-            for (AbilityInstance ability : player.abilities()) {
-                if (!filter.test(ability) || !matches(player, ability, event)) continue;
+        for (GamePlayer player : session.playersBySeat()) {
+            for (AbilityInstance ability : orderedAbilities(player)) {
+                if (!filter.test(ability) || !matches(player, ability, event)
+                        || ability.definition().triggerInteraction() != TriggerInteraction.AUTOMATIC
+                        || !executor.canTrigger(player, ability, event)) continue;
                 results.add(executor.execute(
                     new AbilityIntent(player.id(), ability.instanceId(), new AbilityTarget.NoTarget()), event));
             }
@@ -38,28 +41,38 @@ public final class GameEventBus {
         return results;
     }
 
-    public TriggerDispatch dispatch(Collection<GameEvent> events) {
+    public List<AbilityResolution> dispatchAutomatic(Collection<GameEvent> events) {
         List<AbilityResolution> automatic = new ArrayList<>();
+        for (GameEvent event : events) {
+            automatic.addAll(dispatchAutomatic(event, ability -> true));
+        }
+        return List.copyOf(automatic);
+    }
+
+    public List<PendingAbilityPrompt> collectPrompts(Collection<GameEvent> events) {
         List<PendingAbilityPrompt> prompts = new ArrayList<>();
         for (GameEvent event : events) {
-            for (GamePlayer player : session.players()) {
-                for (AbilityInstance ability : player.abilities()) {
-                    if (!matches(player, ability, event)) continue;
-                    if (ability.definition().triggerInteraction() == TriggerInteraction.PROMPTED) {
-                        prompts.add(new PendingAbilityPrompt(UUID.randomUUID(), player.id(), ability.instanceId(), event,
-                            ability.definition().effectiveTargetSpec(
-                                new net.methanium.veiled.game.ability.TargetSpecContext(session, player, ability)),
-                            ability.definition().promptVisibility(),
-                            ability.definition().choiceRequirement(),
-                            session.currentTick() + session.config().nightResolutionPromptTicks()));
-                    } else {
-                        automatic.add(executor.execute(new AbilityIntent(player.id(), ability.instanceId(),
-                            new AbilityTarget.NoTarget()), event));
-                    }
+            for (GamePlayer player : session.playersBySeat()) {
+                for (AbilityInstance ability : orderedAbilities(player)) {
+                    if (!matches(player, ability, event)
+                            || ability.definition().triggerInteraction() != TriggerInteraction.PROMPTED
+                            || !executor.canTrigger(player, ability, event)) continue;
+                    prompts.add(new PendingAbilityPrompt(UUID.randomUUID(), player.id(), ability.instanceId(), event,
+                        ability.definition().effectiveTargetSpec(
+                            new net.methanium.veiled.game.ability.TargetSpecContext(session, player, ability)),
+                        ability.definition().promptVisibility(), ability.definition().choiceRequirement(),
+                        session.currentTick() + session.config().nightResolutionPromptTicks()));
                 }
             }
         }
-        return new TriggerDispatch(automatic, prompts);
+        return List.copyOf(prompts);
+    }
+
+    private List<AbilityInstance> orderedAbilities(GamePlayer player) {
+        return player.abilities().stream()
+            .sorted(Comparator.comparing((AbilityInstance ability) -> ability.definition().id())
+                .thenComparing(AbilityInstance::instanceId))
+            .toList();
     }
 
     private boolean matches(GamePlayer owner, AbilityInstance ability, GameEvent event) {
