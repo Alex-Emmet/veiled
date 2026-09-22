@@ -10,6 +10,8 @@
 
       minecraftLibs = with pkgs; [
         libGL
+        vulkan-loader
+        udev
         glfw3-minecraft
         openal
         libpulseaudio

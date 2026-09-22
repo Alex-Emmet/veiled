@@ -1,12 +1,11 @@
-package net.methanium.veiled.mixin;
+package net.methanium.veiled.inventory;
 
-import net.minecraft.world.Container;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 
-final class HiddenInventorySlot extends Slot {
-    HiddenInventorySlot(Slot original) {
+public final class HiddenInventorySlot extends Slot {
+    public HiddenInventorySlot(Slot original) {
         super(original.container, original.index, original.x, original.y);
     }
 

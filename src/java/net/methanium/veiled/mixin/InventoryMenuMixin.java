@@ -1,6 +1,7 @@
 package net.methanium.veiled.mixin;
 
 import net.methanium.veiled.server.VeiledInventoryPolicy;
+import net.methanium.veiled.inventory.HiddenInventorySlot;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.InventoryMenu;
 import org.spongepowered.asm.mixin.Mixin;
