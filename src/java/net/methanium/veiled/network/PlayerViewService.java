@@ -36,7 +36,10 @@ public final class PlayerViewService {
         GamePlayer viewer = session.player(viewerId);
         List<PlayerPublicView> players = session.players().stream()
             .map(player -> new PlayerPublicView(
-                player.id(), session.playerName(player.id()), player.alive(),
+                player.id(), session.playerName(player.id()),
+                player.id().equals(viewerId)
+                    ? player.alive()
+                    : session.presentation().publiclyAlive(player.id()),
                 session.handState(player.id()), player.seatIndex()
             )).toList();
 
