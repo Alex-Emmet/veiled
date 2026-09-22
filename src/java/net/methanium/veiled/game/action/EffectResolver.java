@@ -60,10 +60,21 @@ public final class EffectResolver {
 
     private void applyRoleMemory(List<AbilityResolution> results) {
         for (AbilityResolution result : results) {
+            boolean dysfunctional = result.effects().unreliableInformationForced();
             for (RoleMemoryEffect effect : result.effects().roleMemoryEffects()) {
                 switch (effect) {
                     case RoleMemoryEffect.Set<?> set -> applyRoleMemorySet(set);
                     case RoleMemoryEffect.Remove remove -> session.player(remove.target()).role().memory().remove(remove.key());
+                }
+            }
+            for (RoleMemorySetEffect effect : result.effects().roleMemorySets()) {
+                if (!dysfunctional || effect.policy() == RoleMemoryEffectPolicy.ALWAYS) {
+                    setMemory(session.player(effect.target()).role().memory(), effect);
+                }
+            }
+            for (RoleMemoryRemoveEffect effect : result.effects().roleMemoryRemovals()) {
+                if (!dysfunctional || effect.policy() == RoleMemoryEffectPolicy.ALWAYS) {
+                    session.player(effect.target()).role().memory().remove(effect.key());
                 }
             }
         }
@@ -71,6 +82,12 @@ public final class EffectResolver {
 
     private <T> void applyRoleMemorySet(RoleMemoryEffect.Set<T> effect) {
         session.player(effect.target()).role().memory().set(effect.key(), effect.value());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> void setMemory(net.methanium.veiled.game.memory.RuntimeMemory memory, RoleMemorySetEffect effect) {
+        var key = (net.methanium.veiled.game.memory.MemoryKey<T>) effect.key();
+        memory.set(key, key.type().cast(effect.value()));
     }
 
     private void applyTransforms(List<AbilityResolution> results, List<GameEvent> events) {

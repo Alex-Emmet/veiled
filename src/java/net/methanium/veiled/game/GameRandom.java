@@ -22,6 +22,10 @@ public final class GameRandom {
         return random.nextDouble() < probability;
     }
 
+    public long nextLong() {
+        return random.nextLong();
+    }
+
     public int betweenInclusive(int minInclusive, int maxInclusive) {
         if (minInclusive > maxInclusive) {
             throw new IllegalArgumentException("Minimum exceeds maximum");

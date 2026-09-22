@@ -32,6 +32,9 @@ import net.methanium.veiled.game.action.ProtectionEffect;
 import net.methanium.veiled.game.action.ReviveEffect;
 import net.methanium.veiled.game.action.RoleTransformEffect;
 import net.methanium.veiled.game.action.RoleMemoryEffect;
+import net.methanium.veiled.game.action.RoleMemoryEffectPolicy;
+import net.methanium.veiled.game.action.RoleMemoryRemoveEffect;
+import net.methanium.veiled.game.action.RoleMemorySetEffect;
 import net.methanium.veiled.game.action.StatusApplication;
 import net.methanium.veiled.game.action.StatusRemoval;
 import net.methanium.veiled.game.death.AttackKind;
@@ -41,6 +44,8 @@ import net.methanium.veiled.game.information.InformationDomain;
 import net.methanium.veiled.game.information.InformationDomains;
 import net.methanium.veiled.game.information.InformationRecipientPolicy;
 import net.methanium.veiled.game.information.InformationValue;
+import net.methanium.veiled.game.information.GrimoireInformationDomains;
+import net.methanium.veiled.game.information.PublicRosterPossibilities;
 import net.methanium.veiled.game.information.KnowledgeEntry;
 import net.methanium.veiled.game.information.ObservationType;
 import net.methanium.veiled.game.meeting.VoteIntent;
@@ -106,7 +111,7 @@ public final class ProductionAbilities {
                         && context.registration().resolve(second.id()).team() == Team.BAD) count++;
             }
             observe(effects, intent.actorId(), null, ObservationType.COUNT_RESULT, InformationValue.integer(count),
-                InformationRecipientPolicy.ALIVE_ONLY, ProductionInformationDomains.chef(context));
+                InformationRecipientPolicy.ALIVE_ONLY, InformationDomains.integerChoices(PublicRosterPossibilities.possibleChefCounts(context.session())));
             return true;
         });
         AbilityBuilders.startInfo("fortune_teller_setup", (context, intent, effects) -> {
@@ -180,7 +185,7 @@ public final class ProductionAbilities {
                 UUID target = execution.get().player();
                 observe(effects, intent.actorId(), target, ObservationType.PLAYER_ROLE,
                     InformationQueries.registeredRole(context.registration(), target), InformationRecipientPolicy.ALIVE_ONLY,
-                    InformationDomains.anyPublicRole());
+                    InformationDomains.anyPlausiblePublicRole());
             }
             return true;
         });
@@ -215,9 +220,11 @@ public final class ProductionAbilities {
                 InformationRecipientPolicy.ALIVE_ONLY, InformationDomains.booleanResult());
             return true;
         });
-        AbilityBuilders.nightlyImmediateInfo("spy_grimoire", AbilityAvailability.ALWAYS, (context, intent, effects) -> {
-            observeFixed(effects, intent.actorId(), null, ObservationType.CUSTOM,
-                context.session().grimoire().snapshot(), InformationRecipientPolicy.ALIVE_ONLY);
+        AbilityBuilders.nightlyImmediateInfo("spy_grimoire", AbilityAvailability.ALWAYS,
+            DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
+            observe(effects, intent.actorId(), null, ObservationType.CUSTOM,
+                context.session().grimoire().snapshot(), InformationRecipientPolicy.ALIVE_ONLY,
+                GrimoireInformationDomains.plausibleSnapshot());
             return true;
         });
         AbilityBuilders.nightlyInfo("juggler_result", context -> context.actor().role().memory()
@@ -238,9 +245,12 @@ public final class ProductionAbilities {
                 request = request.forcedUnreliable();
             }
             effects.observe(request);
-            effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), ProductionMemoryKeys.JUGGLER_RESULT_RESOLVED, true));
-            effects.roleMemory(new RoleMemoryEffect.Remove(intent.actorId(), ProductionMemoryKeys.JUGGLER_GUESSES));
-            effects.roleMemory(new RoleMemoryEffect.Remove(intent.actorId(), ProductionMemoryKeys.JUGGLER_RESULT_UNRELIABLE));
+            effects.setRoleMemory(new RoleMemorySetEffect(intent.actorId(), ProductionMemoryKeys.JUGGLER_RESULT_RESOLVED,
+                true, RoleMemoryEffectPolicy.ALWAYS));
+            effects.removeRoleMemory(new RoleMemoryRemoveEffect(intent.actorId(), ProductionMemoryKeys.JUGGLER_GUESSES,
+                RoleMemoryEffectPolicy.ALWAYS));
+            effects.removeRoleMemory(new RoleMemoryRemoveEffect(intent.actorId(), ProductionMemoryKeys.JUGGLER_RESULT_UNRELIABLE,
+                RoleMemoryEffectPolicy.ALWAYS));
             return true;
         });
         AbilityBuilders.nightlyEvent("moonchild_resolve", EventRules.ANY,
@@ -600,7 +610,8 @@ public final class ProductionAbilities {
             ability.memory().remove(ProductionMemoryKeys.PO_CHARGE_ROUND);
             return false;
         }
-        return charged && chargeRound != null && session.round() == chargeRound + 1;
+        return charged && chargeRound != null && session.round() >= chargeRound
+            && session.round() <= chargeRound + 1;
     }
 
     private static void observe(net.methanium.veiled.game.action.ResolutionAccumulator effects, UUID observer, UUID subject,

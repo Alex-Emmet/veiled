@@ -28,6 +28,13 @@ public final class KnowledgeScreen
         int y = 40;
         if (view != null) {
             for (var entry : view.knowledge()) {
+                if (entry.value().type() == net.methanium.veiled.game.information.InformationValueType.GRIMOIRE) {
+                    addRenderableWidget(Button.builder(Component.translatable("knowledge.veiled.grimoire.open"), button ->
+                        minecraft.gui.setScreen(new GrimoireScreen(this, entry.value().grimoire())))
+                        .bounds(width / 2 - 100, y, 200, 20).build());
+                    y += 25;
+                    continue;
+                }
                 addRenderableWidget(Button.builder(KnowledgeText.format(view, entry), button -> {})
                     .bounds(width / 2 - 100, y, 200, 20).build());
                 y += 25;

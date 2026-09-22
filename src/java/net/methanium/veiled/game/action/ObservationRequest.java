@@ -41,7 +41,9 @@ public record ObservationRequest(
     }
 
     public ObservationRequest forcedUnreliable() {
-        if (modificationPolicy == InformationModificationPolicy.FIXED) return this;
+        if (modificationPolicy == InformationModificationPolicy.FIXED) {
+            throw new IllegalStateException("Cannot force a FIXED observation to unreliable");
+        }
         return new ObservationRequest(observer, subject, type, trueValue, recipientPolicy, modificationPolicy,
             domain, true);
     }
