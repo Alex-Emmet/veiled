@@ -17,6 +17,7 @@ import net.methanium.veiled.game.meeting.HandState;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.role.RoleRoster;
 import net.methanium.veiled.game.role.RosterAllocator;
+import net.methanium.veiled.game.presentation.GamePresentation;
 import net.methanium.veiled.map.MapAdministrationService;
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.MapManager;
@@ -41,6 +42,7 @@ public final class GameManager {
 
     public GameManager(MinecraftServer server) {
         this.server = server;
+        GamePresentation.clearStaleMatchTeam(server);
         waitingConfig = ConfigStore.loadWaitingConfig();
         maps = new MapManager();
         worldManager = new LoadedWorldManager(server);
@@ -274,6 +276,8 @@ public final class GameManager {
         synchronizeHands(player);
         if (inventoryRestricted(player)) InventoryPolicy.clear(player);
         if (session == null) {
+            player.setInvisible(false);
+            player.setGlowingTag(false);
             return;
         }
         GamePlayer gamePlayer = session.findPlayer(player.getUUID());

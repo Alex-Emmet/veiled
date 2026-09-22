@@ -16,7 +16,6 @@ import net.methanium.veiled.config.PresetRegistry;
 import net.methanium.veiled.network.VeiledNetworking;
 import net.methanium.veiled.server.PlayerRestrictionHooks;
 import net.methanium.veiled.server.ServerRuntime;
-import net.methanium.veiled.server.PlayerRestrictionHooks;
 
 public final class Veiled implements ModInitializer {
     public static final String MOD_ID = "veiled";
@@ -44,7 +43,6 @@ public final class Veiled implements ModInitializer {
         VeiledCommands.register();
         PlayerRestrictionHooks.register();
         ServerRuntime.register();
-        PlayerRestrictionHooks.register();
 
         LOGGER.info("Veiled initialized");
     }

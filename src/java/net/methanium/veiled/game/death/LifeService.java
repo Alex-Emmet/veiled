@@ -15,6 +15,7 @@ public final class LifeService {
         if (player.alive()) return Optional.empty();
         player.revive();
         session.audit("revive", playerId.toString());
+        session.onPlayerRevived(playerId);
         return Optional.of(new net.methanium.veiled.game.event.GameEvent.PlayerRevived(playerId));
     }
 }

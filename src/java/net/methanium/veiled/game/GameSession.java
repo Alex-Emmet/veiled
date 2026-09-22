@@ -198,7 +198,7 @@ public final class GameSession {
         this.roster = preparedRoster;
         this.seed = seed;
         this.hands = hands;
-        this.presentation = new GamePresentation(this);
+        this.presentation = new GamePresentation(this, server);
         this.worldManager = java.util.Objects.requireNonNull(worldManager);
         this.random = new GameRandom(seed);
 
@@ -544,9 +544,25 @@ public final class GameSession {
     }
 
     public void onDeathsFinalized(List<DeathRecord> deaths) {
+        boolean publicNow = !concealLifeChanges();
         for (DeathRecord death : deaths) {
             presentation.splash(death.victim(), "splash.veiled.death.title", "splash.veiled.death.subtitle");
+            if (publicNow) presentation.revealLifeState(death.victim());
         }
+        if (publicNow && !deaths.isEmpty()) synchronizeViews();
+    }
+
+    private boolean concealLifeChanges() {
+        return switch (phase()) {
+            case RETURN_HOME, NIGHT_SELECTION, NIGHT_RESOLUTION -> true;
+            default -> false;
+        };
+    }
+
+    public void onPlayerRevived(UUID playerId) {
+        if (concealLifeChanges()) return;
+        presentation.revealLifeState(playerId);
+        synchronizeViews();
     }
 
     private void deliverMorningInformation() {
@@ -612,6 +628,7 @@ public final class GameSession {
         assignSeatsAndHouses();
         instantiateRoster();
         initializeMinecraftPlayers();
+        presentation.beginMatch();
         audit("match_seed", Long.toString(seed));
         audit("role_assignment", roster.assignments().toString());
         resolveEvent(new GameEvent.GameStarted());
@@ -651,6 +668,9 @@ public final class GameSession {
         player.setGameMode(GameType.ADVENTURE);
 
         positions.teleportToAssignment(gamePlayer.id());
+
+        presentation.restoreParticipant(player);
+        player.setGlowingTag(false);
 
         if (phase() == MatchPhase.MEETING && meeting.currentNominee() != null
                 && meeting.currentNominee().equals(gamePlayer.id())) {
@@ -794,6 +814,7 @@ public final class GameSession {
         moveMapClock(net.minecraft.world.clock.ClockTimeMarkers.DAY);
         resetUses(UseResetPolicy.EACH_DAY);
         phases.begin(MatchPhase.MORNING, currentTick(), config.morningTicks());
+        presentation.revealAllLifeStates();
         deliverMorningInformation();
         statusService.expire(StatusExpiry.START_OF_MORNING);
         statusService.advanceRound();
@@ -917,6 +938,7 @@ public final class GameSession {
         }
         queuedMorningObservations.clear();
         meeting.clearPendingNomineePresentation();
+        presentation.endMatch();
         positions.clear();
         for (GamePlayer gamePlayer : players()) {
             ServerPlayer player = serverPlayer(gamePlayer.id());
