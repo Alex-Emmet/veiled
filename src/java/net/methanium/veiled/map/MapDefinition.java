@@ -11,8 +11,6 @@ public record MapDefinition(
     PositionRegion waitingSpawn,
     PositionRegion daySpawn,
 
-    PositionRegion candidateBlock,
-
     List<PositionRegion> houses,
     List<PositionRegion> meetingSeats,
     List<PositionRegion> executionPositions,
@@ -27,9 +25,16 @@ public record MapDefinition(
     }
 
     public MapDefinition(String id, String displayName, String levelId, PositionRegion waitingSpawn,
-            PositionRegion daySpawn, PositionRegion candidateBlock, List<PositionRegion> houses,
+            PositionRegion daySpawn, List<PositionRegion> houses, List<PositionRegion> meetingSeats,
+            List<PositionRegion> executionPositions, double mapRadius) {
+        this(id, displayName, levelId, waitingSpawn, daySpawn, houses, meetingSeats, executionPositions,
+            mapRadius, 0L);
+    }
+
+    public MapDefinition(String id, String displayName, String levelId, PositionRegion waitingSpawn,
+            PositionRegion daySpawn, PositionRegion ignoredCandidateBlock, List<PositionRegion> houses,
             List<PositionRegion> meetingSeats, List<PositionRegion> executionPositions, double mapRadius) {
-        this(id, displayName, levelId, waitingSpawn, daySpawn, candidateBlock, houses, meetingSeats,
+        this(id, displayName, levelId, waitingSpawn, daySpawn, houses, meetingSeats,
             executionPositions, mapRadius, 0L);
     }
 }

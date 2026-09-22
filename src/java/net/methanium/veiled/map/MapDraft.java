@@ -9,7 +9,6 @@ public final class MapDraft {
     private String levelId;
     private PositionRegion waitingSpawn;
     private PositionRegion daySpawn;
-    private PositionRegion candidateBlock;
     private final List<PositionRegion> houses = new ArrayList<>();
     private final List<PositionRegion> meetingSeats = new ArrayList<>();
     private final List<PositionRegion> executionPositions = new ArrayList<>();
@@ -34,7 +33,6 @@ public final class MapDraft {
         MapDraft draft = new MapDraft(map.id(), map.displayName(), map.levelId(), map.mapRadius(), map.revision(), false);
         draft.waitingSpawn = map.waitingSpawn();
         draft.daySpawn = map.daySpawn();
-        draft.candidateBlock = map.candidateBlock();
         if (map.houses() != null) draft.houses.addAll(map.houses());
         if (map.meetingSeats() != null) draft.meetingSeats.addAll(map.meetingSeats());
         if (map.executionPositions() != null) draft.executionPositions.addAll(map.executionPositions());
@@ -50,13 +48,11 @@ public final class MapDraft {
     public void setMapRadius(double value) { mapRadius = value; }
     public PositionRegion waitingSpawn() { return waitingSpawn; }
     public PositionRegion daySpawn() { return daySpawn; }
-    public PositionRegion candidateBlock() { return candidateBlock; }
     public List<PositionRegion> houses() { return List.copyOf(houses); }
     public List<PositionRegion> meetingSeats() { return List.copyOf(meetingSeats); }
     public List<PositionRegion> executionPositions() { return List.copyOf(executionPositions); }
     public void setWaitingSpawn(PositionRegion value) { waitingSpawn = value; }
     public void setDaySpawn(PositionRegion value) { daySpawn = value; }
-    public void setCandidateBlock(PositionRegion value) { candidateBlock = value; }
     public void addHouse(PositionRegion value) { houses.add(value); }
     public void addMeetingSeat(PositionRegion value) { meetingSeats.add(value); }
     public void addExecutionPosition(PositionRegion value) { executionPositions.add(value); }
@@ -86,7 +82,7 @@ public final class MapDraft {
     }
 
     public MapDefinition build() {
-        return new MapDefinition(id, displayName, levelId, waitingSpawn, daySpawn, candidateBlock,
+        return new MapDefinition(id, displayName, levelId, waitingSpawn, daySpawn,
             List.copyOf(houses), List.copyOf(meetingSeats), List.copyOf(executionPositions), mapRadius);
     }
 

@@ -3,6 +3,7 @@ package net.methanium.veiled.client.screen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.client.gui.components.Button;
+import net.methanium.veiled.client.ClientText;
 
 public final class GameInfoScreen
         extends Screen implements LiveVeiledScreen {
@@ -26,45 +27,46 @@ public final class GameInfoScreen
         var view = net.methanium.veiled.client.ClientGameState.view();
         int y = 35;
         if (view != null) {
-            addInfo("Phase: " + view.phase() + "  Round: " + view.round(), y);
+            addInfo(Component.translatable("screen.veiled.game.phase_round",
+                Component.translatable("phase.veiled." + view.phase().name().toLowerCase(java.util.Locale.ROOT)),
+                view.round()), y);
             y += 23;
-            addInfo("Countdown: " + view.ticksRemaining(), y);
+            addInfo(Component.translatable("screen.veiled.game.countdown", view.ticksRemaining()), y);
             y += 23;
             long alive = view.players().stream().filter(value -> value.alive()).count();
-            addInfo("Alive: " + alive + "  Dead: " + (view.players().size() - alive), y);
+            addInfo(Component.translatable("screen.veiled.game.population", alive, view.players().size() - alive), y);
             y += 23;
-            addInfo("Archetypes: " + view.publicPreset().villagers() + " villagers, "
-                + view.publicPreset().burdeners() + " burdeners, "
-                + view.publicPreset().accomplices() + " accomplices, "
-                + view.publicPreset().instigators() + " instigators", y);
+            addInfo(Component.translatable("screen.veiled.game.archetypes", view.publicPreset().villagers(),
+                view.publicPreset().burdeners(), view.publicPreset().accomplices(), view.publicPreset().instigators()), y);
             y += 23;
-            addInfo("Meeting: " + view.meeting().state(), y);
+            addInfo(Component.translatable("screen.veiled.game.meeting_state",
+                Component.translatable("meeting.veiled." + view.meeting().state().name().toLowerCase(java.util.Locale.ROOT))), y);
             y += 23;
-            addInfo("Nominee: " + name(view, view.meeting().currentNominee()), y);
+            addInfo(Component.translatable("screen.veiled.game.nominee",
+                ClientText.playerName(view, view.meeting().currentNominee())), y);
             y += 23;
             y += 23;
-            addInfo("Execution board: " + view.meeting().boardOccupants().size(), y);
+            addInfo(Component.translatable("screen.veiled.game.execution_board", view.meeting().boardOccupants().size()), y);
             y += 23;
+            addRenderableWidget(Button.builder(Component.translatable("screen.veiled.possible_roles"), button ->
+                minecraft.gui.setScreen(new PossibleRolesScreen(this, 0)))
+                .bounds(width / 2 - 100, y, 200, 20).build());
+            y += 25;
             for (var action : view.publicActions()) {
-                addInfo("Public: " + name(view, action.actorId()) + " used " + action.abilityId(), y);
+                addInfo(Component.translatable("screen.veiled.game.public_action",
+                    ClientText.playerName(view, action.actorId()), ClientText.ability(action.abilityId())), y);
                 y += 23;
             }
         }
-        addRenderableWidget(Button.builder(Component.literal("Back"), button -> minecraft.gui.setScreen(back))
+        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), button -> minecraft.gui.setScreen(back))
             .bounds(width / 2 - 100, y, 200, 20).build());
     }
 
-    private void addInfo(String text, int y) {
-        Button info = Button.builder(Component.literal(text), button -> {})
+    private void addInfo(Component text, int y) {
+        Button info = Button.builder(text, button -> {})
             .bounds(width / 2 - 180, y, 360, 20).build();
         info.active = false;
         addRenderableWidget(info);
-    }
-
-    private String name(net.methanium.veiled.network.view.PlayerGameView view, java.util.UUID id) {
-        if (id == null) return "-";
-        return view.players().stream().filter(player -> player.id().equals(id))
-            .map(player -> player.name()).findFirst().orElse(id.toString());
     }
 
     @Override

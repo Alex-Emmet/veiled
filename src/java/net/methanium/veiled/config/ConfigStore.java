@@ -9,7 +9,6 @@ import java.nio.file.StandardCopyOption;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import net.fabricmc.loader.api.FabricLoader;
@@ -31,10 +30,9 @@ public final class ConfigStore {
                 saveWaitingConfig(defaults);
                 return defaults;
             }
-            JsonObject json = JsonParser.parseString(
+            var json = JsonParser.parseString(
                 Files.readString(WAITING, StandardCharsets.UTF_8)
             ).getAsJsonObject();
-            JsonObject gameConfig = json.getAsJsonObject("gameConfig");
             WaitingConfig config = GSON.fromJson(json, WaitingConfig.class);
             ConfigValidator.validate(config);
             return config;
@@ -62,7 +60,8 @@ public final class ConfigStore {
     private static WaitingConfig createDefaults() {
         return new WaitingConfig("development", "auto_standard", new GameConfig(
             40, minutesAndSeconds(6, 30), seconds(30), minutesAndSeconds(3, 30), seconds(10),
-            seconds(5), seconds(10), 0, seconds(30), seconds(10), minutes(1),
-            seconds(30), seconds(2), 0.15, 1, 2, 2, seconds(2), seconds(30), seconds(5)));
+            seconds(5), seconds(10), seconds(30), seconds(10), minutes(1), seconds(30),
+            seconds(2), 0.15, 1, 2, 2, seconds(2), seconds(30), seconds(5), seconds(5),
+            seconds(5), seconds(3), 0.5, 0.5));
     }
 }

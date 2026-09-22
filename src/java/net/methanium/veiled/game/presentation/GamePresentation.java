@@ -16,7 +16,8 @@ public final class GamePresentation {
     public void splash(UUID id, String title, String subtitle) { splash(id, title, subtitle, ""); }
     public void splash(UUID id, String title, String subtitle, String argument) {
         ServerPlayer player = session.serverPlayer(id);
-        if (player != null) ServerPlayNetworking.send(player, new SplashPayload(title, subtitle, argument, 60));
+        if (player != null) ServerPlayNetworking.send(player, new SplashPayload(title, subtitle, argument,
+            Math.toIntExact(session.config().eventSplashTicks())));
     }
     public void splashAll(String title, String subtitle) { splashAll(title, subtitle, ""); }
     public void splashAll(String title, String subtitle, String argument) {

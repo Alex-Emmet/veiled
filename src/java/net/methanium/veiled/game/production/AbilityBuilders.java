@@ -64,18 +64,33 @@ public final class AbilityBuilders {
     public static void nightAction(String id, TargetRule targetRule, TargetSpec targetSpec,
             AbilityAvailabilityRule availability, int uses, UseResetPolicy reset, ResolutionStep step,
             AbilityEffect effect) {
-        register(id, AbilityTrigger.ACTIVE_NIGHT, ActionWindow.NIGHT, step,
-            step == ResolutionStep.INFORMATION ? DeliveryTiming.NEXT_MORNING : DeliveryTiming.IMMEDIATE,
-            ConsumptionTiming.ON_LOCK, reset, OwnerLifePolicy.ALIVE_ONLY, targetRule, availability, targetSpec,
-            TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, ActionVisibility.PRIVATE, uses, effect, null);
+        nightAction(id, targetRule, targetSpec, availability, uses, reset,
+            step == ResolutionStep.INFORMATION ? ActionPolicy.information() : ActionPolicy.deferred(step), effect);
+    }
+
+    public static void nightAction(String id, TargetRule targetRule, TargetSpec targetSpec,
+            AbilityAvailabilityRule availability, int uses, UseResetPolicy reset, ActionPolicy policy,
+            AbilityEffect effect) {
+        register(id, AbilityTrigger.ACTIVE_NIGHT, ActionWindow.NIGHT, policy.resolutionTiming(),
+            policy.resolutionStep(), policy.deliveryTiming(), policy.consumptionTiming(), reset,
+            OwnerLifePolicy.ALIVE_ONLY, policy.pendingDeathPolicy(), targetRule, availability, targetSpec,
+            null, TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, ActionVisibility.PRIVATE,
+            uses, effect, null);
     }
 
     public static void nightAction(String id, TargetRule targetRule, TargetSpec targetSpec,
             TargetSpecResolver targetSpecResolver, AbilityAvailabilityRule availability, int uses,
             UseResetPolicy reset, ResolutionStep step, AbilityEffect effect) {
-        register(id, AbilityTrigger.ACTIVE_NIGHT, ActionWindow.NIGHT, step,
-            step == ResolutionStep.INFORMATION ? DeliveryTiming.NEXT_MORNING : DeliveryTiming.IMMEDIATE,
-            ConsumptionTiming.ON_LOCK, reset, OwnerLifePolicy.ALIVE_ONLY, targetRule, availability, targetSpec,
+        nightAction(id, targetRule, targetSpec, targetSpecResolver, availability, uses, reset,
+            step == ResolutionStep.INFORMATION ? ActionPolicy.information() : ActionPolicy.deferred(step), effect);
+    }
+
+    public static void nightAction(String id, TargetRule targetRule, TargetSpec targetSpec,
+            TargetSpecResolver targetSpecResolver, AbilityAvailabilityRule availability, int uses,
+            UseResetPolicy reset, ActionPolicy policy, AbilityEffect effect) {
+        register(id, AbilityTrigger.ACTIVE_NIGHT, ActionWindow.NIGHT, policy.resolutionTiming(),
+            policy.resolutionStep(), policy.deliveryTiming(), policy.consumptionTiming(), reset,
+            OwnerLifePolicy.ALIVE_ONLY, policy.pendingDeathPolicy(), targetRule, availability, targetSpec,
             targetSpecResolver, TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, ActionVisibility.PRIVATE,
             uses, effect, null);
     }
@@ -117,20 +132,20 @@ public final class AbilityBuilders {
             TargetRule rule, AbilityAvailabilityRule availability, TargetSpec spec, TriggerInteraction interaction,
             PromptVisibility promptVisibility, ActionVisibility visibility, int uses, AbilityEffect effect,
             EventRule eventRule) {
-        register(id, trigger, window, step, delivery, consumption, reset, life, rule, availability, spec, null,
+        register(id, trigger, window, ResolutionTiming.IMMEDIATE, step, delivery, consumption, reset,
+            life, PendingActionDeathPolicy.RESOLVE_AFTER_DEATH, rule, availability, spec, null,
             interaction, promptVisibility, visibility, uses, effect, eventRule);
     }
 
-    private static void register(String id, AbilityTrigger trigger, ActionWindow window, ResolutionStep step,
-            DeliveryTiming delivery, ConsumptionTiming consumption, UseResetPolicy reset, OwnerLifePolicy life,
+    private static void register(String id, AbilityTrigger trigger, ActionWindow window, ResolutionTiming timing,
+            ResolutionStep step, DeliveryTiming delivery, ConsumptionTiming consumption, UseResetPolicy reset,
+            OwnerLifePolicy life, PendingActionDeathPolicy pendingDeath,
             TargetRule rule, AbilityAvailabilityRule availability, TargetSpec spec, TargetSpecResolver targetSpecResolver,
             TriggerInteraction interaction, PromptVisibility promptVisibility, ActionVisibility visibility, int uses,
             AbilityEffect effect, EventRule eventRule) {
-        ResolutionTiming timing = trigger == AbilityTrigger.ACTIVE_NIGHT || trigger == AbilityTrigger.EACH_NIGHT
-            ? ResolutionTiming.NIGHT_END : ResolutionTiming.IMMEDIATE;
-        AbilityRegistry.register(new AbilityDefinition(id, "ability.veiled." + id,
+        AbilityRegistry.register(new AbilityDefinition(id, "ability.veiled." + id + ".name",
             "ability.veiled." + id + ".description", trigger, window, timing,
-            step, delivery, consumption, reset, life, PendingActionDeathPolicy.RESOLVE_AFTER_DEATH,
+            step, delivery, consumption, reset, life, pendingDeath,
             TargetValidationPolicy.SELECTION_AND_RESOLUTION, uses, rule, effect, availability, spec,
             targetSpecResolver, interaction, promptVisibility, visibility, eventRule));
     }

@@ -18,6 +18,7 @@ public final class VeiledClient
         VeiledScreenHooks.register();
         PauseMenuTweaks.init();
         VeiledHud.register();
+        PositionMarkerParticles.register();
         ClientTickEvents.END_CLIENT_TICK.register(ClientUiState::tick);
         VeiledHandAnimations.register();
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {

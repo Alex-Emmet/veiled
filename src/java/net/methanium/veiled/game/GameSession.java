@@ -128,8 +128,6 @@ public final class GameSession {
 
     private RoleRoster roster;
 
-    private final List<GameEvent.PlayerDied> pendingDeathEvents = new ArrayList<>();
-
     private final List<Observation>
         queuedMorningObservations = new ArrayList<>();
 
@@ -163,7 +161,8 @@ public final class GameSession {
         RoleRoster preparedRoster,
         long seed
     ) {
-        this(server, config, publicPreset, map, players, preparedRoster, seed, new HandStateService());
+        this(server, config, publicPreset, map, players, preparedRoster, seed, new HandStateService(),
+            new LoadedWorldManager(server));
     }
 
     public GameSession(
@@ -176,6 +175,21 @@ public final class GameSession {
         long seed,
         HandStateService hands
     ) {
+        this(server, config, publicPreset, map, players, preparedRoster, seed, hands,
+            new LoadedWorldManager(server));
+    }
+
+    public GameSession(
+        MinecraftServer server,
+        GameConfig config,
+        ArchetypePreset publicPreset,
+        MapDefinition map,
+        Map<UUID, GamePlayer> players,
+        RoleRoster preparedRoster,
+        long seed,
+        HandStateService hands,
+        WorldManager worldManager
+    ) {
         this.server = server;
         this.config = config;
         this.publicPreset = publicPreset;
@@ -185,7 +199,7 @@ public final class GameSession {
         this.seed = seed;
         this.hands = hands;
         this.presentation = new GamePresentation(this);
-        this.worldManager = new LoadedWorldManager(server);
+        this.worldManager = java.util.Objects.requireNonNull(worldManager);
         this.random = new GameRandom(seed);
 
         this.auditLog = new MatchAuditLog();
@@ -231,7 +245,8 @@ public final class GameSession {
         RoleRoster roster,
         long seed
     ) {
-        return create(server, waitingConfig, preset, playerIds, map, roster, seed, new HandStateService());
+        return create(server, waitingConfig, preset, playerIds, map, roster, seed, new HandStateService(),
+            new LoadedWorldManager(server));
     }
 
     public static GameSession create(
@@ -243,6 +258,21 @@ public final class GameSession {
         RoleRoster roster,
         long seed,
         HandStateService hands
+    ) {
+        return create(server, waitingConfig, preset, playerIds, map, roster, seed, hands,
+            new LoadedWorldManager(server));
+    }
+
+    public static GameSession create(
+        MinecraftServer server,
+        WaitingConfig waitingConfig,
+        ArchetypePreset preset,
+        List<UUID> playerIds,
+        MapDefinition map,
+        RoleRoster roster,
+        long seed,
+        HandStateService hands,
+        WorldManager worldManager
     ) {
         Map<UUID, GamePlayer> players =
             new LinkedHashMap<>();
@@ -266,7 +296,8 @@ public final class GameSession {
             players,
             roster,
             seed,
-            hands
+            hands,
+            worldManager
         );
     }
 
@@ -427,9 +458,6 @@ public final class GameSession {
             case MEETING ->
                 meeting.tick(currentTick);
 
-            case EVENING ->
-                startReturnHome();
-
             case RETURN_HOME ->
                 tickReturnHome(currentTick);
 
@@ -457,7 +485,7 @@ public final class GameSession {
     }
 
     public void onMeetingFinished() {
-        startEvening();
+        finishDay();
     }
 
     public void beginGameEnd() {
@@ -506,23 +534,6 @@ public final class GameSession {
             .allMatch(GamePlayer::nightReady);
     }
 
-    public void applyDeathBatch(
-        Set<UUID> ids,
-        DeathCause cause
-    ) {
-        List<DeathRecord> records = deathService.resolve(ids.stream()
-            .map(id -> new DeathRequest(id, cause, List.of(), false)).toList());
-        for (DeathRecord record : records) presentation.splash(record.victim(),
-            "splash.veiled.death.title", "splash.veiled.death.subtitle");
-        pendingDeathEvents.addAll(records.stream().map(GameEvent.PlayerDied::new).toList());
-    }
-
-    public void queueDeathEvents(List<DeathRecord> records) {
-        for (DeathRecord record : records) presentation.splash(record.victim(),
-            "splash.veiled.death.title", "splash.veiled.death.subtitle");
-        pendingDeathEvents.addAll(records.stream().map(GameEvent.PlayerDied::new).toList());
-    }
-
     private void assignSeatsAndHouses() {
         List<GamePlayer> shuffled = new ArrayList<>(players.values());
         shuffled = new ArrayList<>(random.shuffled(shuffled));
@@ -532,12 +543,10 @@ public final class GameSession {
         }
     }
 
-    public void resolveDeathCascades() {
-        if (pendingDeathEvents.isEmpty()) return;
-        List<GameEvent> layer = new ArrayList<>(pendingDeathEvents);
-        pendingDeathEvents.clear();
-        resolutionCoordinator.enqueueBatch(layer);
-        resolutionCoordinator.pump();
+    public void onDeathsFinalized(List<DeathRecord> deaths) {
+        for (DeathRecord death : deaths) {
+            presentation.splash(death.victim(), "splash.veiled.death.title", "splash.veiled.death.subtitle");
+        }
     }
 
     private void deliverMorningInformation() {
@@ -565,6 +574,13 @@ public final class GameSession {
     public void nominate(UUID nominator, UUID nominee) {
         requireParticipant(nominator);
         meeting.nominate(nominator, nominee);
+    }
+
+    public void requestMeetingStart() {
+        if (phase() != MatchPhase.FREE_DAY) {
+            throw new GameRuleException("MEETING_REQUIRES_FREE_DAY");
+        }
+        startMeetingPositioning();
     }
 
     public void selectAbility(UUID actor, UUID abilityInstance, AbilityTarget target) {
@@ -729,12 +745,8 @@ public final class GameSession {
         synchronizeViews();
     }
 
-    private void tickEvening(long tick) {
-        if (phases.expired(tick)) startReturnHome();
-    }
-
     private void startReturnHome() {
-        setMapTime(13000L);
+        moveMapClock(net.minecraft.world.clock.ClockTimeMarkers.NIGHT);
         phases.begin(MatchPhase.RETURN_HOME, currentTick(), config.returnHomeTicks());
         returnHomeArrivalDeadline = currentTick() + config.returnHomeTicks();
         for (GamePlayer player : players()) {
@@ -779,7 +791,7 @@ public final class GameSession {
     }
 
     private void startMorning() {
-        setMapTime(0L);
+        moveMapClock(net.minecraft.world.clock.ClockTimeMarkers.DAY);
         resetUses(UseResetPolicy.EACH_DAY);
         phases.begin(MatchPhase.MORNING, currentTick(), config.morningTicks());
         deliverMorningInformation();
@@ -791,22 +803,18 @@ public final class GameSession {
         synchronizeViews();
     }
 
-    private void startEvening() {
+    private void finishDay() {
         statusService.expire(StatusExpiry.END_OF_DAY);
         resolveEvent(new GameEvent.EveningStarted(round));
         if (checkWinConditions()) { beginGameEnd(); return; }
         startReturnHome();
     }
 
-    private void setMapTime(long dayTime) {
-        try {
-            var data = levelFor(map.daySpawn()).getLevelData();
-            var method = data.getClass().getDeclaredMethod("setDayTime", long.class);
-            method.setAccessible(true);
-            method.invoke(data, dayTime);
-        } catch (ReflectiveOperationException exception) {
-            throw new IllegalStateException("Unable to set map time", exception);
-        }
+    private void moveMapClock(net.minecraft.resources.ResourceKey<net.minecraft.world.clock.ClockTimeMarker> marker) {
+        var level = levelFor(map.daySpawn());
+        var clock = level.dimensionType().defaultClock().orElseThrow(() ->
+            new IllegalStateException("Map dimension has no default clock: " + map.levelId()));
+        level.clockManager().moveToTimeMarker(clock, marker);
     }
 
     public void resolveEvent(GameEvent event) {
@@ -907,7 +915,6 @@ public final class GameSession {
         } catch (java.io.IOException exception) {
             server.sendSystemMessage(Component.literal("Veiled audit log could not be saved: " + exception.getMessage()));
         }
-        pendingDeathEvents.clear();
         queuedMorningObservations.clear();
         meeting.clearPendingNomineePresentation();
         positions.clear();

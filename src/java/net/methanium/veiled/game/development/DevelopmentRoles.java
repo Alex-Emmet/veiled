@@ -54,7 +54,7 @@ public final class DevelopmentRoles {
             net.methanium.veiled.game.role.RosterModifier modifier, List<VoteModifier> voteModifiers) {
         RoleRegistry.register(new RoleDefinition(
             id,
-            "role.veiled." + id,
+            "role.veiled." + id + ".name",
             "role.veiled." + id + ".description",
             team,
             archetype,

@@ -56,7 +56,9 @@ public final class DeathService {
             session.audit("death", record.toString());
             records.add(record);
         }
-        return List.copyOf(records);
+        List<DeathRecord> finalized = List.copyOf(records);
+        session.onDeathsFinalized(finalized);
+        return finalized;
     }
 
     public DeathRecord resolve(UUID victim, DeathCause cause) {

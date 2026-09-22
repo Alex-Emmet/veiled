@@ -78,7 +78,6 @@ public final class MapManager {
             "minecraft:overworld",
             region(0, 64, 0, 3),
             region(0, 64, 0, 3),
-            region(0, 64, 0, 2),
             houses,
             seats,
             List.of(region(0, 64, 0, 2)),

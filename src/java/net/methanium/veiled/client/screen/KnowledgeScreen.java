@@ -27,12 +27,13 @@ public final class KnowledgeScreen
         int y = 40;
         if (view != null) {
             for (var entry : view.knowledge()) {
-                addRenderableWidget(Button.builder(Component.literal(entry.type() + ": " + entry.value()), button -> {})
+                addRenderableWidget(Button.builder(Component.translatable("knowledge.veiled.entry",
+                    Component.translatable("knowledge.veiled.type." + entry.type().name().toLowerCase(java.util.Locale.ROOT)), entry.value()), button -> {})
                     .bounds(width / 2 - 100, y, 200, 20).build());
                 y += 25;
             }
         }
-        addRenderableWidget(Button.builder(Component.literal("Back"), button -> minecraft.gui.setScreen(back))
+        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), button -> minecraft.gui.setScreen(back))
             .bounds(width / 2 - 100, y, 200, 20).build());
     }
 

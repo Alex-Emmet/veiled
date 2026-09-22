@@ -16,6 +16,7 @@ import net.methanium.veiled.game.history.RoleSnapshot;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.map.PositionKind;
 import net.methanium.veiled.position.PositionAssignment;
+import net.methanium.veiled.position.PositionTiming;
 import net.methanium.veiled.server.GameRuleException;
 
 public final class MeetingController {
@@ -30,7 +31,9 @@ public final class MeetingController {
     private long currentTurnEndTick;
     private long nominationEndTick;
     private long positioningDeadline;
+    private long executionPositioningDeadline;
     private long nominationSequence;
+    private long pendingNominationSequence;
     private UUID pendingNominator;
     private UUID pendingNominee;
     private List<BoardEntry> pendingExecutions = List.of();
@@ -98,6 +101,7 @@ public final class MeetingController {
             case DISCUSSION -> tickDiscussion(tick);
             case NOMINATION_PENDING -> tickNominationPending(tick);
             case VOTING -> tickVoting(tick);
+            case EXECUTION_POSITIONING -> tickExecutionPositioning(tick);
             case EXECUTING -> tickExecution(tick);
             case FINISHED -> {}
         }
@@ -179,7 +183,7 @@ public final class MeetingController {
                 voteRegistrationSnapshots.get(voter)));
         }
         BoardUpdate update = nominee.alive()
-            ? executionBoard.consider(new BoardEntry(nominee.id(), yesVotes, nominationSequence++), resolution.requiredCount())
+            ? executionBoard.consider(new BoardEntry(nominee.id(), yesVotes, pendingNominationSequence), resolution.requiredCount())
             : new BoardUpdate.Rejected();
 
         clearPendingNomineePresentation();
@@ -199,31 +203,44 @@ public final class MeetingController {
         pendingExecutions = executionBoard.executionOrder();
         executionIndex = 0;
         if (pendingExecutions.isEmpty()) {
-            session.history().meeting(new MeetingRecord(session.round(), executionsPerformed));
-            session.resolveEvent(new GameEvent.MeetingEnded(session.round(), executionsPerformed));
-            state = MeetingState.FINISHED;
-            if (session.checkWinConditions()) {
-                session.beginGameEnd();
-                return;
-            }
-            session.onMeetingFinished();
+            finishMeeting();
             return;
         }
-        positionExecutionBoard();
-        nextExecutionEndTick = tick + session.config().executionIntervalTicks();
-        state = MeetingState.EXECUTING;
+        positionExecutionBoard(tick);
+        executionPositioningDeadline = tick + session.config().executionPositioningTicks();
+        state = MeetingState.EXECUTION_POSITIONING;
         session.synchronizeViewsPublic();
     }
 
-    private void positionExecutionBoard() {
+    private void positionExecutionBoard(long tick) {
+        PositionTiming timing = new PositionTiming(
+            session.config().executionPositioningTicks(), session.config().positionPullTicks());
         for (int index = 0; index < pendingExecutions.size(); index++) {
             BoardEntry entry = pendingExecutions.get(index);
             session.positionController().assignAndTransition(
                 entry.nominee(),
                 new PositionAssignment(PositionKind.EXECUTION_SLOT,
                     session.map().executionPositions().get(index), true),
-                session.currentTick(), session.config());
+                tick, timing);
         }
+    }
+
+    private void tickExecutionPositioning(long tick) {
+        List<UUID> players = pendingExecutions.stream().map(BoardEntry::nominee).toList();
+        if (session.positionController().allConnectedPlayersInside(players)) {
+            beginExecuting(tick);
+            return;
+        }
+        if (tick >= executionPositioningDeadline + session.config().positionPullTicks()) {
+            session.positionController().forceIntoPosition(players);
+            beginExecuting(tick);
+        }
+    }
+
+    private void beginExecuting(long tick) {
+        state = MeetingState.EXECUTING;
+        nextExecutionEndTick = tick + session.config().executionIntervalTicks();
+        session.synchronizeViewsPublic();
     }
 
     private void tickExecution(long tick) {
@@ -262,15 +279,15 @@ public final class MeetingController {
         if (executionBoard.contains(nominee)) throw new GameRuleException("TARGET_ALREADY_ON_EXECUTION_BOARD");
         pendingNominator = nominator;
         pendingNominee = nominee;
+        pendingNominationSequence = nominationSequence++;
         nominationEndTick = session.currentTick() + session.config().nominationDelayTicks();
         state = MeetingState.NOMINATION_PENDING;
         session.presentation().setNomineeGlow(nominee, true);
         session.presentation().splashAll("splash.veiled.nomination.title",
             "splash.veiled.nomination.subtitle", session.playerName(nominee));
         session.history().nomination(new NominationRecord(session.round(), session.currentTick(),
-            nominator, nominee, nominationSequence++, snapshot(nominator), registrationSnapshot(nominator)));
+            nominator, nominee, pendingNominationSequence, snapshot(nominator), registrationSnapshot(nominator)));
         session.resolveEvent(new GameEvent.PlayerNominated(nominator, nominee, session.round()));
-        session.resolveDeathCascades();
         session.audit("nomination", nominator + ":" + nominee);
         session.synchronizeViewsPublic();
     }
@@ -293,38 +310,6 @@ public final class MeetingController {
         session.synchronizeViewsPublic();
     }
 
-    private void moveCandidateToBlock(UUID player) {
-        session.positionController().assignAndTransition(
-            player,
-            new PositionAssignment(PositionKind.CANDIDATE_BLOCK, session.map().candidateBlock(), true),
-            session.currentTick(), session.config());
-    }
-
-    private void moveToSeat(UUID player) {
-        GamePlayer gamePlayer = session.findPlayer(player);
-        if (gamePlayer == null) return;
-        session.positionController().assignAndTransition(
-            player,
-            new PositionAssignment(PositionKind.MEETING_SEAT,
-                session.map().meetingSeats().get(gamePlayer.seatIndex()), true),
-            session.currentTick(), session.config());
-    }
-
-    private void updateBoardPositions() {
-        List<BoardEntry> occupants = executionBoard.executionOrder();
-        for (GamePlayer player : session.players()) {
-            if (occupants.stream().anyMatch(entry -> entry.nominee().equals(player.id()))) continue;
-            if (currentVote != null && currentVote.nominee().equals(player.id())) continue;
-            moveToSeat(player.id());
-        }
-        for (int index = 0; index < occupants.size(); index++) {
-            session.positionController().assignAndTransition(
-                occupants.get(index).nominee(),
-                new PositionAssignment(PositionKind.EXECUTION_SLOT,
-                    session.map().executionPositions().get(index), true),
-                session.currentTick(), session.config());
-        }
-    }
 
     public MeetingState state() { return state; }
     public void registerExecution() { executionsPerformed++; }
@@ -335,9 +320,21 @@ public final class MeetingController {
             case DISCUSSION -> discussionRemainingTicks;
             case NOMINATION_PENDING -> Math.max(0, nominationEndTick - tick);
             case VOTING -> Math.max(0, currentTurnEndTick - tick);
+            case EXECUTION_POSITIONING -> Math.max(0, executionPositioningDeadline - tick);
             case EXECUTING -> Math.max(0, nextExecutionEndTick - tick);
             case FINISHED -> 0;
         };
+    }
+
+    private void finishMeeting() {
+        session.history().meeting(new MeetingRecord(session.round(), executionsPerformed));
+        session.resolveEvent(new GameEvent.MeetingEnded(session.round(), executionsPerformed));
+        state = MeetingState.FINISHED;
+        if (session.checkWinConditions()) {
+            session.beginGameEnd();
+            return;
+        }
+        session.onMeetingFinished();
     }
 
     private RoleSnapshot snapshot(UUID playerId) {

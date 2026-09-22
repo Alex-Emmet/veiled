@@ -61,7 +61,7 @@ public final class PlayerSelectScreen
                 y += 25;
             }
         }
-        addRenderableWidget(Button.builder(Component.literal("Back"), button -> minecraft.gui.setScreen(back))
+        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), button -> minecraft.gui.setScreen(back))
             .bounds(width / 2 - 100, y, 200, 20).build());
     }
 

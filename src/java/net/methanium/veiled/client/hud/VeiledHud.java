@@ -104,7 +104,6 @@ public final class VeiledHud {
             return switch (view.phase()) {
                 case MORNING -> Component.translatable("hud.veiled.phase.morning");
                 case FREE_DAY -> Component.translatable("hud.veiled.phase.free_day");
-                case EVENING -> Component.translatable("hud.veiled.phase.return_home");
                 case RETURN_HOME -> Component.translatable("hud.veiled.phase.return_home");
                 case NIGHT_SELECTION, NIGHT_RESOLUTION -> Component.translatable("hud.veiled.phase.night");
                 case GAME_END -> Component.translatable("hud.veiled.phase.game_end");
@@ -116,6 +115,7 @@ public final class VeiledHud {
             case DISCUSSION -> Component.translatable("hud.veiled.phase.discussion");
             case NOMINATION_PENDING -> Component.translatable("hud.veiled.phase.nomination");
             case VOTING -> Component.translatable("hud.veiled.phase.voting");
+            case EXECUTION_POSITIONING -> Component.translatable("hud.veiled.phase.execution_positioning");
             case EXECUTING -> Component.translatable("hud.veiled.phase.execution");
             case FINISHED -> Component.translatable("hud.veiled.phase.discussion");
         };

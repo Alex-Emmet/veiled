@@ -6,6 +6,7 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.methanium.veiled.client.ClientGameState;
+import net.methanium.veiled.client.ClientText;
 import net.methanium.veiled.client.VeiledClientActions;
 import net.methanium.veiled.network.view.AbilityView;
 
@@ -19,7 +20,7 @@ public final class RoleGuessScreen extends Screen implements LiveVeiledScreen {
     }
 
     private RoleGuessScreen(Screen back, AbilityView ability, UUID player) {
-        super(Component.literal(ability.id()));
+        super(ClientText.ability(ability.id()));
         this.back = back;
         this.ability = ability;
         this.player = player;
@@ -39,19 +40,19 @@ public final class RoleGuessScreen extends Screen implements LiveVeiledScreen {
                 y += 24;
             }
         } else if (view != null) {
-            addRenderableWidget(Button.builder(Component.literal("Back to players"), ignored ->
+            addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back_to_players"), ignored ->
                 minecraft.gui.setScreen(new RoleGuessScreen(back, ability))
             ).bounds(width / 2 - 100, y, 200, 20).build());
             y += 24;
             for (var role : view.possibleRoles()) {
-                addRenderableWidget(Button.builder(Component.literal(role.id()), ignored -> {
+                addRenderableWidget(Button.builder(ClientText.role(role.id()), ignored -> {
                     VeiledClientActions.selectRoleGuess(ability.instanceId(), player, role.id());
                     minecraft.gui.setScreen(back);
                 }).bounds(width / 2 - 100, y, 200, 20).build());
                 y += 24;
             }
         }
-        addRenderableWidget(Button.builder(Component.literal("Back"),
+        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"),
             ignored -> minecraft.gui.setScreen(back))
             .bounds(width / 2 - 100, y, 200, 20).build());
     }

@@ -31,7 +31,6 @@ public final class MapAdministrationService {
     public void cancel(ServerPlayer admin) { editor().cancel(admin); }
     public void setWaitingSpawn(ServerPlayer admin, double radius) { editor().setWaitingSpawn(admin, radius); }
     public void setDaySpawn(ServerPlayer admin, double radius) { editor().setDaySpawn(admin, radius); }
-    public void setCandidateBlock(ServerPlayer admin, double radius) { editor().setCandidateBlock(admin, radius); }
     public void setDisplayName(ServerPlayer admin, String name) { editor().setDisplayName(admin, name); }
     public void setMapRadius(ServerPlayer admin, double radius) { editor().setMapRadius(admin, radius); }
     public void addHouse(ServerPlayer admin, double radius) { editor().addHouse(admin, radius); }

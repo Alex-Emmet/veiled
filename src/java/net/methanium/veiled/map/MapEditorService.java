@@ -53,7 +53,7 @@ public final class MapEditorService {
             throw new IllegalStateException("Map changed since editing began");
         }
         map = new MapDefinition(map.id(), map.displayName(), map.levelId(), map.waitingSpawn(), map.daySpawn(),
-            map.candidateBlock(), map.houses(), map.meetingSeats(), map.executionPositions(), map.mapRadius(),
+            map.houses(), map.meetingSeats(), map.executionPositions(), map.mapRadius(),
             draft.newMap() ? 1L : draft.baseRevision() + 1L);
         List<String> errors = new MapValidator().validateDefinition(map);
         if (!errors.isEmpty()) throw new IllegalArgumentException(
@@ -77,7 +77,6 @@ public final class MapEditorService {
 
     public synchronized void setWaitingSpawn(ServerPlayer admin, double radius) { draft(admin).setWaitingSpawn(fromPlayer(admin, radius)); }
     public synchronized void setDaySpawn(ServerPlayer admin, double radius) { draft(admin).setDaySpawn(fromPlayer(admin, radius)); }
-    public synchronized void setCandidateBlock(ServerPlayer admin, double radius) { draft(admin).setCandidateBlock(fromPlayer(admin, radius)); }
     public synchronized void setDisplayName(ServerPlayer admin, String name) { draft(admin).setDisplayName(name); }
     public synchronized void setMapRadius(ServerPlayer admin, double radius) { draft(admin).setMapRadius(radius); }
     public synchronized void addHouse(ServerPlayer admin, double radius) { draft(admin).addHouse(fromPlayer(admin, radius)); }

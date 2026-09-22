@@ -44,7 +44,7 @@ public final class LoadedWorldManager implements WorldManager {
         PositionRegion workspaceOrigin = region(levelId, workspace.origin().getX(),
             workspace.origin().getY(), workspace.origin().getZ(), 3);
         allocatedWorkspaces.add(new MapDefinition(id, displayName, levelId,
-            workspaceOrigin, workspaceOrigin, workspaceOrigin,
+            workspaceOrigin, workspaceOrigin,
             List.of(), List.of(), List.of(), 32));
         double x = workspace.origin().getX();
         double y = 64;
@@ -58,7 +58,7 @@ public final class LoadedWorldManager implements WorldManager {
             houses.add(region(levelId, x + 12 * Math.cos(angle), y, z + 12 * Math.sin(angle), 2));
             seats.add(region(levelId, x + 6 * Math.cos(angle), y, z + 6 * Math.sin(angle), 2));
         }
-        return new MapDefinition(id, displayName, levelId, waiting, day, waiting,
+        return new MapDefinition(id, displayName, levelId, waiting, day,
             houses, seats, List.of(region(levelId, x, y, z, 2)), 32);
     }
 

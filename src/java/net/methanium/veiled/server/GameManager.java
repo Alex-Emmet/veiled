@@ -63,9 +63,12 @@ public final class GameManager {
         long matchSeed = new java.util.SplittableRandom().nextLong();
         RoleRoster preparedRoster = new RosterAllocator().allocate(
             participants, preset, List.of(), new java.util.Random(matchSeed));
+        List<String> rosterErrors = net.methanium.veiled.game.role.RosterPreflight.validate(
+            preset, preparedRoster, waitingConfig.gameConfig());
+        if (!rosterErrors.isEmpty()) throw new VeiledOperationException(rosterErrors);
 
         GameSession candidate = GameSession.create(server, waitingConfig, preset, participants, maps.selected(),
-            preparedRoster, matchSeed, hands);
+            preparedRoster, matchSeed, hands, worldManager);
         session = candidate;
         try {
             candidate.start();

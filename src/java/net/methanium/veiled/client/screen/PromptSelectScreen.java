@@ -4,6 +4,7 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.methanium.veiled.client.ClientGameState;
+import net.methanium.veiled.client.ClientText;
 import net.methanium.veiled.client.VeiledClientActions;
 import net.methanium.veiled.game.ability.AbilityTarget;
 import net.methanium.veiled.network.view.PendingPromptView;
@@ -13,7 +14,7 @@ public final class PromptSelectScreen extends Screen implements LiveVeiledScreen
     private final PendingPromptView prompt;
 
     public PromptSelectScreen(Screen back, PendingPromptView prompt) {
-        super(Component.literal(prompt.abilityId()));
+        super(ClientText.ability(prompt.abilityId()));
         this.back = back;
         this.prompt = prompt;
     }
@@ -36,13 +37,13 @@ public final class PromptSelectScreen extends Screen implements LiveVeiledScreen
             }
         }
         if (prompt.canAnswer()) {
-            addRenderableWidget(Button.builder(Component.literal("Skip"), ignored -> {
+            addRenderableWidget(Button.builder(Component.translatable("gui.veiled.skip"), ignored -> {
                 VeiledClientActions.skipPrompt(prompt.promptId());
                 minecraft.gui.setScreen(back);
             }).bounds(width / 2 - 100, y, 200, 20).build());
             y += 24;
         }
-        addRenderableWidget(Button.builder(Component.literal("Back"),
+        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"),
             ignored -> minecraft.gui.setScreen(back))
             .bounds(width / 2 - 100, y, 200, 20).build());
     }

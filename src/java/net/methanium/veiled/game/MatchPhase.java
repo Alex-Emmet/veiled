@@ -5,7 +5,6 @@ public enum MatchPhase {
 
     MEETING,
 
-    EVENING,
     RETURN_HOME,
 
     NIGHT_SELECTION,

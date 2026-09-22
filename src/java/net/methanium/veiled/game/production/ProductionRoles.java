@@ -232,7 +232,7 @@ public final class ProductionRoles {
             List<RoleWinRule> extraWinRules, List<WinSuppressionRule> winSuppressions) {
         List<RoleWinRule> winRules = new ArrayList<>(StandardWinRules.standardFor(team));
         winRules.addAll(extraWinRules);
-        RoleRegistry.register(new RoleDefinition(id, "role.veiled." + id, "role.veiled." + id + ".description",
+        RoleRegistry.register(new RoleDefinition(id, "role.veiled." + id + ".name", "role.veiled." + id + ".description",
             team, archetype, abilities, modifier, votes, deaths, registrations, immunities, scores, RoleCatalog.PRODUCTION,
             setup, winRules, winSuppressions));
     }

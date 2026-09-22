@@ -196,7 +196,7 @@ public final class VeiledCommands {
                     }))))
             .then(positionCommand("waiting", (manager, player, radius) -> manager.mapAdmin().setWaitingSpawn(player, radius)))
             .then(positionCommand("day", (manager, player, radius) -> manager.mapAdmin().setDaySpawn(player, radius)))
-            .then(positionCommand("candidate", (manager, player, radius) -> manager.mapAdmin().setCandidateBlock(player, radius)));
+            ;
     }
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> positionCommand(
@@ -338,7 +338,6 @@ public final class VeiledCommands {
             "Level: " + draft.levelId() + ", radius: " + draft.mapRadius(),
             "Waiting: " + regionState(draft.waitingSpawn()),
             "Day: " + regionState(draft.daySpawn()),
-            "Candidate: " + regionState(draft.candidateBlock()),
             "Houses: " + draft.houses().size(),
             "Meeting seats: " + draft.meetingSeats().size(),
             "Execution positions: " + draft.executionPositions().size()));
@@ -450,7 +449,6 @@ public final class VeiledCommands {
         lines.add("Radius: " + map.mapRadius());
         lines.add("Waiting spawn: " + regionState(map.waitingSpawn()));
         lines.add("Day spawn: " + regionState(map.daySpawn()));
-        lines.add("Candidate block: " + regionState(map.candidateBlock()));
         lines.add("Houses: " + size(map.houses()));
         lines.add("Meeting seats: " + size(map.meetingSeats()));
         lines.add("Execution positions: " + size(map.executionPositions()));
@@ -468,7 +466,7 @@ public final class VeiledCommands {
             "postNominationMinimumTicks=" + config.postNominationMinimumTicks()
                 + ", voterTurnMinTicks=" + config.voterTurnMinTicks()
                 + ", voterTurnMaxTicks=" + config.voterTurnMaxTicks(),
-            "eveningTicks=" + config.eveningTicks() + ", returnHomeTicks=" + config.returnHomeTicks(),
+            "returnHomeTicks=" + config.returnHomeTicks(),
             "positionGraceTicks=" + config.positionGraceTicks() + ", positionPullTicks=" + config.positionPullTicks()
                 + ", pullStrength=" + config.pullStrength(),
             "nightMinimumTicks=" + config.nightMinimumTicks() + ", nightMaximumTicks=" + config.nightMaximumTicks(),

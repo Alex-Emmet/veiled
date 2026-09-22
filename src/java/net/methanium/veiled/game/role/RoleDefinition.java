@@ -29,6 +29,32 @@ public record RoleDefinition(
     List<RoleWinRule> winRules,
     List<WinSuppressionRule> winSuppressions
 ) {
+    public RoleDefinition(
+        String id, String nameTranslationKey, String descriptionTranslationKey,
+        Team team, RoleArchetype archetype, List<String> abilityIds,
+        RosterModifier rosterModifier,
+        List<RoleModifierBinding<VoteModifier>> voteModifiers,
+        List<RoleModifierBinding<DeathInterceptor>> deathInterceptors,
+        List<RoleModifierBinding<RegistrationModifier>> registrationModifiers,
+        List<RoleModifierBinding<LethalImmunityRule>> lethalImmunities,
+        RoleSetupHook setupHook, List<RoleWinRule> winRules,
+        List<WinSuppressionRule> winSuppressions
+    ) {
+        this(id, nameTranslationKey, descriptionTranslationKey, team, archetype, abilityIds, rosterModifier,
+            voteModifiers, deathInterceptors, registrationModifiers, lethalImmunities, RoleScores.UNSCORED,
+            RoleCatalog.DEVELOPMENT, setupHook, winRules, winSuppressions);
+    }
+
+    public RoleDefinition(
+        String id, String nameTranslationKey, String descriptionTranslationKey,
+        Team team, RoleArchetype archetype, List<String> abilityIds,
+        RosterModifier rosterModifier, List<net.methanium.veiled.game.meeting.VoteModifier> voteModifiers
+    ) {
+        this(id, nameTranslationKey, descriptionTranslationKey, team, archetype, abilityIds, rosterModifier,
+            voteModifiers.stream().map(RoleModifierBinding::aliveOnly).toList(), List.of(), List.of(), List.of(),
+            RoleScores.UNSCORED, RoleCatalog.DEVELOPMENT, RoleSetupHooks.NONE, List.of(), List.of());
+    }
+
     public RoleDefinition {
         abilityIds = List.copyOf(abilityIds);
         voteModifiers = List.copyOf(voteModifiers);

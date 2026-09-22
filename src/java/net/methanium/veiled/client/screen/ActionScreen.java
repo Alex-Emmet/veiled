@@ -32,9 +32,6 @@ public final class ActionScreen
         if (view != null) {
             for (var ability : view.abilities()) {
                 if (!ability.manual()) continue;
-                String status = ability.selectionLocked() ? "Locked"
-                    : ability.availableNow() ? "Available"
-                    : ability.usesRemaining() == 0 ? "Used" : "Unavailable";
                 Button button = Button.builder(Component.translatable(ability.name()), ignored ->
                     activate(ability)
                 ).bounds(width / 2 - 100, y, 200, 20).build();

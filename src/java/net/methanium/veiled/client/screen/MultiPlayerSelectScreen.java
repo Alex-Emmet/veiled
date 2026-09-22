@@ -57,11 +57,11 @@ public final class MultiPlayerSelectScreen extends Screen implements LiveVeiledS
                 y += 22;
             }
         }
-        submit = Button.builder(Component.literal("Submit"), clicked -> submit())
+        submit = Button.builder(Component.translatable("gui.veiled.submit"), clicked -> submit())
             .bounds(width / 2 - 100, y, 200, 20).build();
         addRenderableWidget(submit);
         y += 24;
-        clear = Button.builder(Component.literal("Clear Selection"), clicked -> clear())
+        clear = Button.builder(Component.translatable("gui.veiled.clear_selection"), clicked -> clear())
             .bounds(width / 2 - 100, y, 200, 20).build();
         clear.active = !selectionLocked && ClientGameState.view() != null
             && ClientGameState.view().abilities().stream()
@@ -69,7 +69,7 @@ public final class MultiPlayerSelectScreen extends Screen implements LiveVeiledS
                 .anyMatch(value -> value.selectedTarget() != null);
         addRenderableWidget(clear);
         y += 24;
-        addRenderableWidget(Button.builder(Component.literal("Back"), clicked -> minecraft.gui.setScreen(back))
+        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), clicked -> minecraft.gui.setScreen(back))
             .bounds(width / 2 - 100, y, 200, 20).build());
         updateSubmit(spec, selectionLocked);
     }

@@ -81,7 +81,7 @@ class MoonchildTest {
         var preset = new ArchetypePreset("test", Map.of(2, new RosterCounts(2, 0, 0, 0)),
             Set.of("moonchild", "test_good"));
         var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            1.0, 1, 1, 1, 1);
+            1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(2, 0, 0, 0));
         var map = new MapDefinition("test", "test", "minecraft:overworld", null, null, null,
             List.of(), List.of(), List.of(new PositionRegion("minecraft:overworld", 0, 0, 0, 0, 0, 1)), 1);

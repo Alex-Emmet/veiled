@@ -2,6 +2,7 @@ package net.methanium.veiled.position;
 
 import java.util.HashMap;
 import java.util.List;
+import java.util.Collection;
 import java.util.Map;
 import java.util.UUID;
 
@@ -36,10 +37,19 @@ public final class PositionController {
         long tick,
         GameConfig config
     ) {
+        assignAndTransition(player, assignment, tick, PositionTiming.standard(config));
+    }
+
+    public void assignAndTransition(
+        UUID player,
+        PositionAssignment assignment,
+        long tick,
+        PositionTiming timing
+    ) {
         assignments.put(player, assignment);
         transitions.put(player, new PositionTransition(
-            tick + config.positionGraceTicks(),
-            tick + config.positionGraceTicks() + config.positionPullTicks()
+            tick + timing.graceTicks(),
+            tick + timing.graceTicks() + timing.pullTicks()
         ));
         session.notifyRequiredPosition(player, assignment);
     }
@@ -118,14 +128,30 @@ public final class PositionController {
         ));
     }
 
-    public boolean allConnectedPlayersInside(List<GamePlayer> players) {
-        for (GamePlayer gamePlayer : players) {
-            if (!gamePlayer.connected()) continue;
+    public boolean allConnectedPlayersInside(Collection<UUID> playerIds) {
+        for (UUID playerId : playerIds) {
+            GamePlayer gamePlayer = session.findPlayer(playerId);
+            if (gamePlayer == null || !gamePlayer.connected()) continue;
             PositionAssignment assignment = assignments.get(gamePlayer.id());
             ServerPlayer player = session.serverPlayer(gamePlayer.id());
             if (assignment == null || player == null || !inside(player, assignment.region())) return false;
         }
         return true;
+    }
+
+    public boolean allConnectedPlayersInside(List<GamePlayer> players) {
+        return allConnectedPlayersInside(players.stream().map(GamePlayer::id).toList());
+    }
+
+    public void forceIntoPosition(Collection<UUID> playerIds) {
+        for (UUID id : playerIds) {
+            PositionAssignment assignment = assignments.get(id);
+            if (assignment == null) continue;
+            ServerPlayer player = session.serverPlayer(id);
+            if (player != null) session.teleportToRegion(player, assignment.region());
+            transitions.remove(id);
+            assignments.put(id, new PositionAssignment(assignment.kind(), assignment.region(), true));
+        }
     }
 
     public void forceAllIntoPosition() {

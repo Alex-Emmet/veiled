@@ -39,6 +39,7 @@ public final class ClientUiState {
     public static void tick(Minecraft minecraft) {
         clientTick++;
         if (popup != null && clientTick >= popup.endTick()) popup = null;
+        if (splash != null && clientTick >= splash.endTick()) splash = null;
         updateVoteActionBar(minecraft);
     }
 
@@ -103,7 +104,7 @@ public final class ClientUiState {
             case HOUSE -> Component.translatable("hud.veiled.position.house");
             case MEETING_SEAT -> Component.translatable("hud.veiled.position.meeting_seat");
             case EXECUTION_SLOT -> Component.translatable("hud.veiled.position.execution_slot");
-            case FREE, CANDIDATE_BLOCK -> Component.empty();
+            case FREE, WAITING -> Component.empty();
         };
     }
 

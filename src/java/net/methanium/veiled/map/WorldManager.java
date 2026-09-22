@@ -9,4 +9,6 @@ public interface WorldManager {
     void teleportEditor(ServerPlayer player, MapDefinition map);
 
     MapDefinition createMapWorkspace(String id, String displayName, ServerLevel level);
+
+    default boolean supportsDynamicWorlds() { return false; }
 }

@@ -5,6 +5,7 @@ public enum MeetingState {
     DISCUSSION,
     NOMINATION_PENDING,
     VOTING,
+    EXECUTION_POSITIONING,
     EXECUTING,
     FINISHED
 }
