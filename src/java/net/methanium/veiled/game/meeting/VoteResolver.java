@@ -14,7 +14,8 @@ public final class VoteResolver {
         for (var entry : input.lockedIntents().entrySet()) {
             GamePlayer voter = session.player(entry.getKey());
             boolean yes = entry.getValue() == VoteIntent.YES;
-            baseVotes.put(voter.id(), yes && (voter.alive() || voter.voting().hasDeadYesRemaining()));
+            boolean eligibleYes = yes && (voter.alive() || voter.voting().consumeDeadYes());
+            baseVotes.put(voter.id(), eligibleYes);
         }
 
         VoteResolutionContext context = new VoteResolutionContext(
@@ -27,13 +28,7 @@ public final class VoteResolver {
                     if (binding.active(session, player)) value = binding.modifier().modify(player.id(), value, context);
                 }
             }
-            if (!player.alive() && !player.voting().hasDeadYesRemaining()) value = false;
             effectiveVotes.put(player.id(), value);
-        }
-
-        for (GamePlayer player : input.players()) {
-            if (player.alive() || !effectiveVotes.getOrDefault(player.id(), false)) continue;
-            if (!player.voting().consumeDeadYes()) effectiveVotes.put(player.id(), false);
         }
 
         int yesCount = (int) effectiveVotes.values().stream().filter(Boolean::booleanValue).count();
