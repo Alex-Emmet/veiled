@@ -77,7 +77,21 @@ public final class EffectResolver {
                     session.player(effect.target()).role().memory().remove(effect.key());
                 }
             }
+            for (AbilityMemoryEffect effect : result.effects().abilityMemoryEffects()) {
+                var ability = session.findAbility(session.player(effect.owner()), effect.abilityInstanceId());
+                switch (effect) {
+                    case AbilityMemoryEffect.Set<?> set -> setAbilityMemory(ability.memory(), set);
+                    case AbilityMemoryEffect.Remove remove -> ability.memory().remove(remove.key());
+                }
+            }
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> void setAbilityMemory(net.methanium.veiled.game.memory.RuntimeMemory memory,
+            AbilityMemoryEffect.Set<?> effect) {
+        var typed = (AbilityMemoryEffect.Set<T>) effect;
+        memory.set(typed.key(), typed.value());
     }
 
     private <T> void applyRoleMemorySet(RoleMemoryEffect.Set<T> effect) {

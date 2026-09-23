@@ -26,6 +26,7 @@ public final class ResolutionAccumulator {
     private final List<RoleMemoryEffect> roleMemoryEffects = new ArrayList<>();
     private final List<RoleMemorySetEffect> roleMemorySets = new ArrayList<>();
     private final List<RoleMemoryRemoveEffect> roleMemoryRemovals = new ArrayList<>();
+    private final List<AbilityMemoryEffect> abilityMemoryEffects = new ArrayList<>();
 
     public void lethal(
         LethalAttempt attempt
@@ -60,6 +61,7 @@ public final class ResolutionAccumulator {
     public void roleMemory(RoleMemoryEffect effect) { roleMemoryEffects.add(effect); }
     public void setRoleMemory(RoleMemorySetEffect effect) { roleMemorySets.add(effect); }
     public void removeRoleMemory(RoleMemoryRemoveEffect effect) { roleMemoryRemovals.add(effect); }
+    public void abilityMemory(AbilityMemoryEffect effect) { abilityMemoryEffects.add(effect); }
     public void forceUnreliableInformation() { forceUnreliableInformation = true; }
     public boolean unreliableInformationForced() { return forceUnreliableInformation; }
     public boolean hasWorldEffects() {
@@ -85,6 +87,7 @@ public final class ResolutionAccumulator {
         roleMemoryEffects.addAll(other.roleMemoryEffects);
         roleMemorySets.addAll(other.roleMemorySets);
         roleMemoryRemovals.addAll(other.roleMemoryRemovals);
+        abilityMemoryEffects.addAll(other.abilityMemoryEffects);
         forceUnreliableInformation |= other.forceUnreliableInformation;
     }
 
@@ -118,4 +121,5 @@ public final class ResolutionAccumulator {
     public List<RoleMemoryEffect> roleMemoryEffects() { return List.copyOf(roleMemoryEffects); }
     public List<RoleMemorySetEffect> roleMemorySets() { return List.copyOf(roleMemorySets); }
     public List<RoleMemoryRemoveEffect> roleMemoryRemovals() { return List.copyOf(roleMemoryRemovals); }
+    public List<AbilityMemoryEffect> abilityMemoryEffects() { return List.copyOf(abilityMemoryEffects); }
 }

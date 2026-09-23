@@ -413,13 +413,16 @@ public final class ProductionAbilities {
                 boolean charged = isPoChargedForRound(context.session(), context.ability());
                 var targets = ((AbilityTarget.PlayerListTarget) intent.target()).players();
                 if (!charged && targets.isEmpty()) {
-                    ability.memory().set(ProductionMemoryKeys.PO_CHARGE_ROUND, context.session().round());
+                    effects.abilityMemory(new net.methanium.veiled.game.action.AbilityMemoryEffect.Set<>(intent.actorId(),
+                        ability.instanceId(), ProductionMemoryKeys.PO_CHARGE_ROUND, context.session().round()));
                 } else if (charged) {
                     for (UUID target : targets) effects.lethal(new LethalAttempt(intent.actorId(), target, "po_kill",
                         AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
-                    ability.memory().remove(ProductionMemoryKeys.PO_CHARGE_ROUND);
+                    effects.abilityMemory(new net.methanium.veiled.game.action.AbilityMemoryEffect.Remove(intent.actorId(),
+                        ability.instanceId(), ProductionMemoryKeys.PO_CHARGE_ROUND));
                 } else {
-                    ability.memory().remove(ProductionMemoryKeys.PO_CHARGE_ROUND);
+                    effects.abilityMemory(new net.methanium.veiled.game.action.AbilityMemoryEffect.Remove(intent.actorId(),
+                        ability.instanceId(), ProductionMemoryKeys.PO_CHARGE_ROUND));
                     effects.lethal(new LethalAttempt(intent.actorId(), targets.getFirst(), "po_kill",
                         AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
                 }
@@ -467,13 +470,11 @@ public final class ProductionAbilities {
                     .filter(ability -> ability.definition().id().equals("po_kill"))
                     .filter(ability -> {
                         Integer chargeRound = ability.memory().get(ProductionMemoryKeys.PO_CHARGE_ROUND).orElse(null);
-                        return ability.memory().getOrDefault(ProductionMemoryKeys.PO_CHARGED, false)
-                            && (chargeRound == null || context.session().round() > chargeRound + 1);
+                        return chargeRound != null && context.session().round() > chargeRound + 1;
                     })
-                    .forEach(ability -> {
-                        ability.memory().remove(ProductionMemoryKeys.PO_CHARGED);
-                        ability.memory().remove(ProductionMemoryKeys.PO_CHARGE_ROUND);
-                    });
+                    .forEach(ability -> effects.abilityMemory(
+                        new net.methanium.veiled.game.action.AbilityMemoryEffect.Remove(intent.actorId(),
+                            ability.instanceId(), ProductionMemoryKeys.PO_CHARGE_ROUND)));
                 return true;
             });
         AbilityBuilders.eventTrigger("ravenkeeper_info", AbilityTrigger.ON_DEATH,
