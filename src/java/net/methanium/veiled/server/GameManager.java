@@ -26,7 +26,7 @@ import net.methanium.veiled.map.MapStore;
 import net.methanium.veiled.map.MapValidationService;
 import net.methanium.veiled.map.validation.IssueSeverity;
 import net.methanium.veiled.map.validation.ValidationIssue;
-import net.methanium.veiled.map.LoadedWorldManager;
+import net.methanium.veiled.map.ExistingLevelWorldManager;
 import net.methanium.veiled.map.WorldManager;
 import net.methanium.veiled.network.payload.HandStatePayload;
 import net.minecraft.server.MinecraftServer;
@@ -50,7 +50,7 @@ public final class GameManager {
         waitingConfig = ConfigStore.loadWaitingConfig();
         MapValidationService validation = new MapValidationService();
         maps = new MapRepository(new MapStore(validation), validation);
-        worldManager = new LoadedWorldManager(server);
+        worldManager = new ExistingLevelWorldManager(server);
         mapAdmin = new MapAdministrationService(new MapEditorService(maps), () -> session == null);
     }
 

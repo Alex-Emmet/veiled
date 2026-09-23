@@ -35,7 +35,6 @@ abstract class HotbarInventoryScreen extends AbstractContainerScreen<InventoryMe
 
     @Override
     public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-        super.extractBackground(graphics, mouseX, mouseY, partialTick);
         HotbarRenderer.extract(graphics, player, leftPos, topPos);
     }
 
@@ -52,7 +51,12 @@ abstract class HotbarInventoryScreen extends AbstractContainerScreen<InventoryMe
 
     @Override
     protected void slotClicked(Slot slot, int slotId, int buttonNum, ContainerInput input) {
-        if (input == ContainerInput.QUICK_MOVE || input == ContainerInput.PICKUP_ALL) {
+        if (input == ContainerInput.QUICK_MOVE) {
+            return;
+        }
+        if (input == ContainerInput.PICKUP_ALL
+                && (slot == null || slotId < InventoryMenu.USE_ROW_SLOT_START
+                    || slotId >= InventoryMenu.USE_ROW_SLOT_END)) {
             return;
         }
         super.slotClicked(slot, slotId, buttonNum, input);

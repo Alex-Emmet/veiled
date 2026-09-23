@@ -114,7 +114,8 @@ public final class ProductionAbilities {
                         && context.registration().resolve(second.id()).team() == Team.BAD) count++;
             }
             observe(effects, intent.actorId(), null, ObservationType.COUNT_RESULT, InformationValue.integer(count),
-                InformationRecipientPolicy.ALIVE_ONLY, InformationDomains.integers(PublicRosterPossibilities.possibleChefCounts(context.session())));
+                InformationRecipientPolicy.ALIVE_ONLY, InformationDomains.integers(
+                    PublicRosterPossibilities.possibleChefCounts(context.session())));
             return true;
         });
         AbilityBuilders.startInfo("fortune_teller_setup", (context, intent, effects) -> {
@@ -341,7 +342,7 @@ public final class ProductionAbilities {
                 }
                 return true;
             });
-        AbilityBuilders.nightAction("butler_choose", TargetRules.LIVING_PLAYER, TargetSpec.player(true, false),
+        AbilityBuilders.nightAction("butler_choose", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
             AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.CONTROL,
             (context, intent, effects) -> {
                 effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), ProductionMemoryKeys.BUTLER_MASTER,
@@ -397,20 +398,19 @@ public final class ProductionAbilities {
             });
         TargetRule poTargets = (context, target) -> {
             if (!(target instanceof AbilityTarget.PlayerListTarget list)) return false;
-            boolean charged = poChargedTonight(context.session(), context.ability());
+            boolean charged = isPoChargedForRound(context.session(), context.ability());
             if (!charged && list.players().isEmpty()) return true;
             int count = charged ? 3 : 1;
             return list.players().size() == count && TargetRules.exactlyLivingPlayers(count, true).valid(context, target);
         };
         AbilityBuilders.nightAction("po_kill", poTargets,
             TargetSpec.playerList(0, 1, true, true),
-            context -> poChargedTonight(context.session(), context.ability())
+            context -> isPoChargedForRound(context.session(), context.ability())
                 ? TargetSpec.exactlyPlayers(3, true, true) : TargetSpec.playerList(0, 1, true, true),
             AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.PROTECTION_AND_LETHAL,
             (context, intent, effects) -> {
                 var ability = context.ability();
-                discardExpiredPoCharge(context.session(), ability);
-                boolean charged = poChargedTonight(context.session(), context.ability());
+                boolean charged = isPoChargedForRound(context.session(), context.ability());
                 var targets = ((AbilityTarget.PlayerListTarget) intent.target()).players();
                 if (!charged && targets.isEmpty()) {
                     ability.memory().set(ProductionMemoryKeys.PO_CHARGE_ROUND, context.session().round());
@@ -419,6 +419,7 @@ public final class ProductionAbilities {
                         AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
                     ability.memory().remove(ProductionMemoryKeys.PO_CHARGE_ROUND);
                 } else {
+                    ability.memory().remove(ProductionMemoryKeys.PO_CHARGE_ROUND);
                     effects.lethal(new LethalAttempt(intent.actorId(), targets.getFirst(), "po_kill",
                         AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
                 }
@@ -607,18 +608,10 @@ public final class ProductionAbilities {
             context.registration().resolve(holder.id()).roleId()));
     }
 
-    private static boolean poChargedTonight(net.methanium.veiled.game.GameSession session,
+    private static boolean isPoChargedForRound(net.methanium.veiled.game.GameSession session,
             net.methanium.veiled.game.ability.AbilityInstance ability) {
         Integer chargeRound = ability.memory().get(ProductionMemoryKeys.PO_CHARGE_ROUND).orElse(null);
         return chargeRound != null && session.round() == chargeRound + 1;
-    }
-
-    private static void discardExpiredPoCharge(net.methanium.veiled.game.GameSession session,
-            net.methanium.veiled.game.ability.AbilityInstance ability) {
-        Integer chargeRound = ability.memory().get(ProductionMemoryKeys.PO_CHARGE_ROUND).orElse(null);
-        if (chargeRound != null && session.round() > chargeRound + 1) {
-            ability.memory().remove(ProductionMemoryKeys.PO_CHARGE_ROUND);
-        }
     }
 
     private static void observe(net.methanium.veiled.game.action.ResolutionAccumulator effects, UUID observer, UUID subject,

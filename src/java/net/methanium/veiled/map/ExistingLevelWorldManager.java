@@ -12,12 +12,12 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 
-public final class LoadedWorldManager implements WorldManager {
+public final class ExistingLevelWorldManager implements WorldManager {
     private final MinecraftServer server;
     private final MapWorkspaceService workspaces = new MapWorkspaceService();
     private final List<MapDefinition> allocatedWorkspaces = new ArrayList<>();
 
-    public LoadedWorldManager(MinecraftServer server) {
+    public ExistingLevelWorldManager(MinecraftServer server) {
         this.server = server;
     }
 

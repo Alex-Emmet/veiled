@@ -11,7 +11,7 @@ public final class GrimoireInformationDomains {
     private GrimoireInformationDomains() {}
 
     public static InformationDomain plausibleSnapshot() {
-        return InformationDomains.includingTruth((session, request) -> {
+        return (session, request) -> {
             var observer = session.player(request.observer());
             RoleDefinition knownSelfRole = observer.role().definition();
             var ids = session.playersBySeat().stream().map(player -> player.id()).toList();
@@ -50,6 +50,6 @@ public final class GrimoireInformationDomains {
                 }
             }
             return List.of(alternative);
-        });
+        };
     }
 }

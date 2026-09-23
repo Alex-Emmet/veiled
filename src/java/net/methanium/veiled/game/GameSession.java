@@ -68,7 +68,7 @@ import net.methanium.veiled.position.PositionController;
 import net.methanium.veiled.position.PositionAssignment;
 import net.methanium.veiled.position.PositionTiming;
 import net.methanium.veiled.map.PositionKind;
-import net.methanium.veiled.map.LoadedWorldManager;
+import net.methanium.veiled.map.ExistingLevelWorldManager;
 import net.methanium.veiled.map.WorldManager;
 import net.methanium.veiled.network.PlayerViewService;
 import net.methanium.veiled.game.presentation.GamePresentation;
@@ -163,7 +163,7 @@ public final class GameSession {
         long seed
     ) {
         this(server, config, publicPreset, map, players, preparedRoster, seed, new HandStateService(),
-            new LoadedWorldManager(server));
+            new ExistingLevelWorldManager(server));
     }
 
     public GameSession(
@@ -177,7 +177,7 @@ public final class GameSession {
         HandStateService hands
     ) {
         this(server, config, publicPreset, map, players, preparedRoster, seed, hands,
-            new LoadedWorldManager(server));
+            new ExistingLevelWorldManager(server));
     }
 
     public GameSession(
@@ -247,7 +247,7 @@ public final class GameSession {
         long seed
     ) {
         return create(server, waitingConfig, preset, playerIds, map, roster, seed, new HandStateService(),
-            new LoadedWorldManager(server));
+            new ExistingLevelWorldManager(server));
     }
 
     public static GameSession create(
@@ -261,7 +261,7 @@ public final class GameSession {
         HandStateService hands
     ) {
         return create(server, waitingConfig, preset, playerIds, map, roster, seed, hands,
-            new LoadedWorldManager(server));
+            new ExistingLevelWorldManager(server));
     }
 
     public static GameSession create(
