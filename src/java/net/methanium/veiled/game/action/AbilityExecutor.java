@@ -69,18 +69,19 @@ public final class AbilityExecutor {
         }
 
         consumeAttemptIfNeeded(ability);
-        boolean dysfunctional = ability.executionMode() == AbilityExecutionMode.DUD
-            || !session.characterFunctions(actor);
-        if (dysfunctional && definition.dysfunctionPolicy() == DysfunctionPolicy.NO_EFFECT) {
+        boolean dud = ability.executionMode() == AbilityExecutionMode.DUD;
+        boolean unreliableInformation = definition.dysfunctionPolicy() == DysfunctionPolicy.UNRELIABLE_INFORMATION
+            && (dud || session.statuses().hasFlag(actor, StatusFlag.POISONED));
+        if (dud && definition.dysfunctionPolicy() == DysfunctionPolicy.NO_EFFECT) {
             if (definition.consumptionTiming() == ConsumptionTiming.ON_SUCCESS) ability.consume();
             return new AbilityResolution(ability, intent, new ResolutionAccumulator(), true);
         }
         ResolutionAccumulator output = new ResolutionAccumulator();
-        if (dysfunctional && definition.dysfunctionPolicy() == DysfunctionPolicy.UNRELIABLE_INFORMATION) {
+        if (unreliableInformation) {
             output.forceUnreliableInformation();
         }
         boolean success = definition.effect().resolve(
-            new ResolutionContext(session, ability, event, intent.actorId(), dysfunctional), intent, output);
+            new ResolutionContext(session, ability, event, intent.actorId(), unreliableInformation), intent, output);
 
         if (definition.dysfunctionPolicy() == DysfunctionPolicy.UNRELIABLE_INFORMATION) {
             if (output.hasUnsafeMechanicalEffects()) {
