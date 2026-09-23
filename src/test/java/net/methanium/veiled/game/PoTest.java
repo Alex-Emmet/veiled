@@ -17,6 +17,7 @@ import net.methanium.veiled.game.ability.TargetSpec;
 import net.methanium.veiled.game.ability.TargetSpecContext;
 import net.methanium.veiled.game.action.ResolutionAccumulator;
 import net.methanium.veiled.game.action.ResolutionContext;
+import net.methanium.veiled.game.action.AbilityMemoryEffect;
 import net.methanium.veiled.game.production.ProductionMemoryKeys;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.role.RoleInstance;
@@ -102,7 +103,19 @@ class PoTest {
         var intent = new AbilityIntent(actor, ability.instanceId(), new AbilityTarget.PlayerListTarget(targets));
         var effects = new ResolutionAccumulator();
         assertTrue(ability.definition().effect().resolve(new ResolutionContext(session, ability, null), intent, effects));
+        for (AbilityMemoryEffect effect : effects.abilityMemoryEffects()) {
+            switch (effect) {
+                case AbilityMemoryEffect.Set<?> set -> applyChargeMemory(ability, set);
+                case AbilityMemoryEffect.Remove remove -> ability.memory().remove(remove.key());
+            }
+        }
         return effects;
+    }
+
+    private void applyChargeMemory(AbilityInstance ability, AbilityMemoryEffect.Set<?> effect) {
+        if (effect.key() == ProductionMemoryKeys.PO_CHARGE_ROUND) {
+            ability.memory().set(ProductionMemoryKeys.PO_CHARGE_ROUND, (Integer) effect.value());
+        }
     }
 
     private TargetSpec targetSpec(GameSession session, GamePlayer po, AbilityInstance ability) {
