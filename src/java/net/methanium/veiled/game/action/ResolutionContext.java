@@ -13,7 +13,7 @@ public final class ResolutionContext {
     private final AbilityInstance ability;
     private final GameEvent event;
     private final RegistrationQueryScope registration;
-    private final boolean dysfunctional;
+    private final boolean unreliableInformation;
 
     public ResolutionContext(
         GameSession session
@@ -34,12 +34,12 @@ public final class ResolutionContext {
     }
 
     public ResolutionContext(GameSession session, AbilityInstance ability, GameEvent event, UUID observer,
-            boolean dysfunctional) {
+            boolean unreliableInformation) {
         this.session = session;
         this.ability = ability;
         this.event = event;
         this.registration = session.registration().beginQuery(observer);
-        this.dysfunctional = dysfunctional;
+        this.unreliableInformation = unreliableInformation;
     }
 
     public GameSession session() {
@@ -55,7 +55,7 @@ public final class ResolutionContext {
     }
 
     public RegistrationQueryScope registration() { return registration; }
-    public boolean dysfunctional() { return dysfunctional; }
+    public boolean unreliableInformation() { return unreliableInformation; }
 
     public GamePlayer player(UUID id) {
         return session.player(id);

@@ -60,7 +60,7 @@ public final class EffectResolver {
 
     private void applyRoleMemory(List<AbilityResolution> results) {
         for (AbilityResolution result : results) {
-            boolean dysfunctional = result.effects().unreliableInformationForced();
+            boolean unreliableInformation = result.effects().unreliableInformationForced();
             for (RoleMemoryEffect effect : result.effects().roleMemoryEffects()) {
                 switch (effect) {
                     case RoleMemoryEffect.Set<?> set -> applyRoleMemorySet(set);
@@ -68,12 +68,12 @@ public final class EffectResolver {
                 }
             }
             for (RoleMemorySetEffect effect : result.effects().roleMemorySets()) {
-                if (!dysfunctional || effect.policy() == RoleMemoryEffectPolicy.ALWAYS) {
+                if (!unreliableInformation || effect.policy() == RoleMemoryEffectPolicy.ALWAYS) {
                     setMemory(session.player(effect.target()).role().memory(), effect);
                 }
             }
             for (RoleMemoryRemoveEffect effect : result.effects().roleMemoryRemovals()) {
-                if (!dysfunctional || effect.policy() == RoleMemoryEffectPolicy.ALWAYS) {
+                if (!unreliableInformation || effect.policy() == RoleMemoryEffectPolicy.ALWAYS) {
                     session.player(effect.target()).role().memory().remove(effect.key());
                 }
             }

@@ -70,7 +70,7 @@ public final class DevelopmentAbilities {
             OwnerLifePolicy.ALIVE_ONLY, PendingActionDeathPolicy.CANCEL_ON_DEATH, 1,
             TargetRules.NONE,
             (context, intent, accumulator) -> {
-                for (var role : context.session().roleKnowledge().randomAbsentGoodVillagerRoles(
+                for (var role : context.session().roleKnowledge().randomSafeClaimVillagerRoles(
                         context.session().config().instigatorSafeClaimCount(), context.session().random())) {
                     accumulator.knowledge(new KnowledgeGrant(intent.actorId(), new KnowledgeEntry(
                         ObservationType.ROLE_ABSENT, null, InformationValue.role(role.id()), "instigator_starting_information")));

@@ -92,17 +92,4 @@ public final class RosterAllocator {
         }
     }
 
-    public List<RoleDefinition> generateInstigatorSafeClaims(ArchetypePreset preset,
-            RoleRoster roster, int count, Random random) {
-        List<RoleDefinition> candidates = RoleRegistry.all().stream()
-            .filter(role -> role.team() == Team.GOOD)
-            .filter(role -> role.archetype() == RoleArchetype.VILLAGER)
-            .filter(role -> preset.possibleRoleIds().contains(role.id()))
-            .filter(role -> !roster.containsRole(role.id()))
-            .collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
-        if (candidates.size() < count) throw new IllegalStateException(
-            "Preset cannot provide " + count + " Instigator safe claims");
-        Collections.shuffle(candidates, random);
-        return candidates.subList(0, count);
-    }
 }

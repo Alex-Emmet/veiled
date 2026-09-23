@@ -1,11 +1,11 @@
 package net.methanium.veiled.game.role;
 
-import java.util.ArrayList;
-import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Random;
+import java.util.Set;
 
 import net.methanium.veiled.config.ArchetypePreset;
+import net.methanium.veiled.game.GameRandom;
 import net.methanium.veiled.game.GameSession;
 
 public final class RoleKnowledgeService {
@@ -15,30 +15,24 @@ public final class RoleKnowledgeService {
         this.session = session;
     }
 
-    public List<RoleDefinition> randomAbsentGoodVillagerRoles(int amount, Random random) {
+    public List<RoleDefinition> randomSafeClaimVillagerRoles(int amount, GameRandom random) {
         ArchetypePreset preset = session.publicPreset();
-        List<RoleDefinition> candidates = RoleRegistry.all().stream()
-            .filter(role -> role.team() == Team.GOOD)
-            .filter(role -> role.archetype() == RoleArchetype.VILLAGER)
-            .filter(role -> preset.possibleRoleIds().contains(role.id()))
-            .filter(role -> !session.roster().containsRole(role.id()))
-            .collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
-        if (candidates.size() < amount) throw new IllegalStateException(
-            "Preset cannot provide " + amount + " Instigator safe claims");
-        Collections.shuffle(candidates, random);
-        return candidates.subList(0, amount);
-    }
+        Set<String> unavailable = new LinkedHashSet<>();
+        session.roster().selectedRoles().stream().map(RoleDefinition::id).forEach(unavailable::add);
+        for (var player : session.players()) {
+            if (player.role() == null) continue;
+            RoleDefinition apparent = player.role().apparentDefinition();
+            if (apparent != null) unavailable.add(apparent.id());
+        }
 
-    public List<RoleDefinition> randomAbsentGoodVillagerRoles(int amount, net.methanium.veiled.game.GameRandom random) {
-        ArchetypePreset preset = session.publicPreset();
-        List<RoleDefinition> candidates = RoleRegistry.all().stream()
+        List<RoleDefinition> candidates = preset.possibleRoleIds().stream()
+            .map(RoleRegistry::get)
             .filter(role -> role.team() == Team.GOOD)
             .filter(role -> role.archetype() == RoleArchetype.VILLAGER)
-            .filter(role -> preset.possibleRoleIds().contains(role.id()))
-            .filter(role -> !session.roster().containsRole(role.id()))
+            .filter(role -> !unavailable.contains(role.id()))
             .toList();
         if (candidates.size() < amount) throw new IllegalStateException(
-            "Preset cannot provide " + amount + " Instigator safe claims");
+            "Preset cannot provide " + amount + " socially safe Instigator claims");
         return random.shuffled(candidates).subList(0, amount);
     }
 }

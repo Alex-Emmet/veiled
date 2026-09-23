@@ -889,10 +889,6 @@ public final class GameSession {
         return outcome;
     }
 
-    public boolean characterFunctions(GamePlayer player) {
-        return !statuses().hasFlag(player, net.methanium.veiled.game.status.StatusFlag.POISONED);
-    }
-
     public void onResolutionStable() {
         if (phase() == null || phase() == MatchPhase.GAME_END || outcome != null) return;
         if (phase() == MatchPhase.NIGHT_RESOLUTION) return;

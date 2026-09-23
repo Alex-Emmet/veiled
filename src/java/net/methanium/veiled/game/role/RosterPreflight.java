@@ -13,14 +13,17 @@ public final class RosterPreflight {
         long absentVillagers = preset.possibleRoleIds().stream().map(RoleRegistry::get)
             .filter(role -> role.team() == Team.GOOD && role.archetype() == RoleArchetype.VILLAGER)
             .filter(role -> !roster.containsRole(role.id())).count();
-        boolean hasInstigator = roster.assignments().values().stream()
-            .anyMatch(role -> role.archetype() == RoleArchetype.INSTIGATOR);
-        if (hasInstigator && absentVillagers < config.instigatorSafeClaimCount()) {
-            errors.add("Not enough absent Villager roles for Instigator safe claims: " + absentVillagers
-                + " available, " + config.instigatorSafeClaimCount() + " required.");
-        }
-        if (roster.containsRole("drunk") && absentVillagers == 0) {
-            errors.add("Drunk requires at least one possible Villager role to remain unselected.");
+        long drunkClaims = roster.assignments().values().stream()
+            .filter(role -> role.id().equals("drunk"))
+            .count();
+        long instigatorClaims = roster.assignments().values().stream()
+            .anyMatch(role -> role.archetype() == RoleArchetype.INSTIGATOR)
+            ? config.instigatorSafeClaimCount()
+            : 0;
+        long requiredAbsentVillagers = drunkClaims + instigatorClaims;
+        if (absentVillagers < requiredAbsentVillagers) {
+            errors.add("Not enough absent Villager roles for Drunk identities and Instigator safe claims: "
+                + absentVillagers + " available, " + requiredAbsentVillagers + " required.");
         }
         return List.copyOf(errors);
     }

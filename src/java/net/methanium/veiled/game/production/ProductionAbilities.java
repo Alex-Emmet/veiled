@@ -73,7 +73,7 @@ public final class ProductionAbilities {
 
     private static void startInformation() {
         AbilityBuilders.startInfo("instigator_safe_claims", (context, intent, effects) -> {
-            for (var role : context.session().roleKnowledge().randomAbsentGoodVillagerRoles(
+            for (var role : context.session().roleKnowledge().randomSafeClaimVillagerRoles(
                     context.session().config().instigatorSafeClaimCount(), context.session().random())) {
                 effects.knowledge(new KnowledgeGrant(intent.actorId(), new KnowledgeEntry(
                     ObservationType.ROLE_ABSENT, null, InformationValue.role(role.id()), "instigator_safe_claim")));
@@ -300,7 +300,7 @@ public final class ProductionAbilities {
                 var guesses = ((AbilityTarget.GuessListTarget) intent.target()).guesses();
                 effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), ProductionMemoryKeys.JUGGLER_GUESSES, guesses));
                 effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(),
-                    ProductionMemoryKeys.JUGGLER_RESULT_UNRELIABLE, context.dysfunctional()));
+                    ProductionMemoryKeys.JUGGLER_RESULT_UNRELIABLE, context.unreliableInformation()));
                 return true;
             });
     }
