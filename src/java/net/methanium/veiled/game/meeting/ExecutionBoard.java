@@ -24,6 +24,10 @@ public final class ExecutionBoard {
         entries.clear();
     }
 
+    public boolean remove(UUID player) {
+        return entries.removeIf(entry -> entry.nominee().equals(player));
+    }
+
     public BoardUpdate consider(BoardEntry candidate, int requiredVotes) {
         if (candidate.yesVotes() < requiredVotes || contains(candidate.nominee())) {
             return new BoardUpdate.Rejected();

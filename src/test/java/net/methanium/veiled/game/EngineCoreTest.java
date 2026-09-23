@@ -62,4 +62,17 @@ class EngineCoreTest {
         assertTrue(board.consider(new BoardEntry(second, 2, 1), 1) instanceof BoardUpdate.Rejected);
         assertEquals(first, board.executionOrder().getFirst().nominee());
     }
+
+    @Test
+    void removingBoardOccupantFreesExecutionSlot() {
+        ExecutionBoard board = new ExecutionBoard(1);
+        UUID dead = UUID.randomUUID();
+        UUID living = UUID.randomUUID();
+
+        board.consider(new BoardEntry(dead, 3, 0), 1);
+
+        assertTrue(board.remove(dead));
+        assertTrue(board.consider(new BoardEntry(living, 1, 1), 1) instanceof BoardUpdate.Added);
+        assertEquals(living, board.executionOrder().getFirst().nominee());
+    }
 }
