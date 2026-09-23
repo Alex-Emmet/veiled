@@ -903,6 +903,7 @@ public final class GameSession {
     }
 
     public void onResolutionStable() {
+        meeting.removeDeadExecutionBoardOccupants();
         if (phase() == null || phase() == MatchPhase.GAME_END || outcome != null) return;
         if (phase() == MatchPhase.NIGHT_RESOLUTION) return;
         if (checkWinConditions()) beginGameEnd();

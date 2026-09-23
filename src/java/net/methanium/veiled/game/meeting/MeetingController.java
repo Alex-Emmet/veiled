@@ -74,6 +74,23 @@ public final class MeetingController {
         }
     }
 
+    public void removeDeadExecutionBoardOccupants() {
+        List<UUID> dead = executionBoard.executionOrder().stream()
+            .map(BoardEntry::nominee)
+            .filter(player -> !session.player(player).alive())
+            .toList();
+        if (dead.isEmpty()) return;
+
+        dead.forEach(executionBoard::remove);
+        if (state == MeetingState.EXECUTION_POSITIONING || state == MeetingState.EXECUTING) {
+            pendingExecutions = pendingExecutions.stream()
+                .filter(entry -> session.player(entry.nominee()).alive())
+                .toList();
+        }
+        positionExecutionBoard(executionBoard.executionOrder(), session.currentTick(),
+            PositionTiming.generic(session.config()));
+    }
+
     private void assignInitialPositions(long tick) {
         PositionTiming timing = new PositionTiming(
             session.config().meetingPositioningTicks(),
