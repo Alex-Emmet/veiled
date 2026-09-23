@@ -5,5 +5,7 @@ import net.methanium.veiled.game.player.GamePlayer;
 
 @FunctionalInterface
 public interface RoleSetupHook {
-    void setup(GameSession session, GamePlayer player, RoleInstance role);
+    void initialSetup(GameSession session, GamePlayer player, RoleInstance role);
+
+    default void onTransformInto(GameSession session, GamePlayer player, RoleInstance role) {}
 }

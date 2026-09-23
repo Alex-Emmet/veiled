@@ -646,7 +646,7 @@ public final class GameSession {
             instantiateRoleWithoutSetup(player, roster);
         }
         for (GamePlayer player : players.values()) {
-            player.role().definition().setupHook().setup(this, player, player.role());
+            player.role().definition().setupHook().initialSetup(this, player, player.role());
         }
     }
 
