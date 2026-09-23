@@ -6,7 +6,7 @@
 | Villager | **Chef** | Start knowing how many pairs of neighbouring evil players there are. | Starting information remains. | 1 | 4 | 4 |
 | Villager | **Empath** | Each night, learn how many of your 2 alive neighbours are evil. | Stops; No further information. | 1 | 4 | 3 |
 | Villager | **Fortune Teller** | Each night choose 2 players; learn if either is the Instigator. One good player falsely registers as a Instigator to you. | Stops; No further information. | 2 | 4 | 3 |
-| Villager | **Undertaker** | Each night except the first, learn the character of the player executed today. | Stops; No further information. | 1 | 4 | 3 |
+| Villager | **Undertaker** | Each night except the first, learn the character of the last player executed today. | Stops; No further information. | 1 | 4 | 3 |
 | Villager | **Monk** | Each night except the first, choose another player; they are safe from the Instigator tonight. | Stops; No new protection; a protection already chosen for the current night still resolves. | 2 | 4 | 4 |
 | Villager | **Ravenkeeper** | If you die at night, choose a player and learn their character. | On death at night, choose a living player and learn their character; no later ability use. | 1 | 4 | 3 |
 | Villager | **Virgin** | The first time you are nominated, if the nominator is a Villager, they are immediately executed. | Stops; No further ability use. | 1 | 4 | 1 |
