@@ -93,7 +93,7 @@ public final class ProductionRoles {
 
         instigator("imp", scores(2, 4, -1), "imp_kill", "imp_succession");
         instigator("shabaloth", scores(2, 3, -1), "shabaloth_kill", "shabaloth_revival");
-        instigator("po", scores(3, 3, -1), "po_kill");
+        instigator("po", scores(3, 3, -1), "po_kill", "po_charge_expiry");
         instigator("greater_imp", scores(2, 4, -1), "greater_imp_kill", "greater_imp_succession");
     }
 

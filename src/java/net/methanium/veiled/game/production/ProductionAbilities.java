@@ -461,6 +461,21 @@ public final class ProductionAbilities {
     }
 
     private static void eventAbilities() {
+        AbilityBuilders.eventTrigger("po_charge_expiry", AbilityTrigger.ON_MORNING, EventRules.ANY,
+            OwnerLifePolicy.ALIVE_OR_DEAD, -1, UseResetPolicy.NEVER, (context, intent, effects) -> {
+                context.session().player(intent.actorId()).abilities().stream()
+                    .filter(ability -> ability.definition().id().equals("po_kill"))
+                    .filter(ability -> {
+                        Integer chargeRound = ability.memory().get(ProductionMemoryKeys.PO_CHARGE_ROUND).orElse(null);
+                        return ability.memory().getOrDefault(ProductionMemoryKeys.PO_CHARGED, false)
+                            && (chargeRound == null || context.session().round() > chargeRound + 1);
+                    })
+                    .forEach(ability -> {
+                        ability.memory().remove(ProductionMemoryKeys.PO_CHARGED);
+                        ability.memory().remove(ProductionMemoryKeys.PO_CHARGE_ROUND);
+                    });
+                return true;
+            });
         AbilityBuilders.eventTrigger("ravenkeeper_info", AbilityTrigger.ON_DEATH,
             (session, owner, ability, event) -> event instanceof GameEvent.PlayerDied death
                 && death.phase() == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION
