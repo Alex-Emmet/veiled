@@ -6,86 +6,85 @@ import java.util.List;
 public final class MapDraft {
     private final String id;
     private String displayName;
-    private String levelId;
+    private String worldTemplateId;
+    private CircularPlayArea playArea;
     private PositionRegion waitingSpawn;
     private PositionRegion daySpawn;
-    private final List<PositionRegion> houses = new ArrayList<>();
-    private final List<PositionRegion> meetingSeats = new ArrayList<>();
+    private final List<PlayerSlot> playerSlots = new ArrayList<>();
     private final List<PositionRegion> executionPositions = new ArrayList<>();
-    private double mapRadius;
     private final long baseRevision;
     private final boolean newMap;
 
-    public MapDraft(String id, String displayName, String levelId, double mapRadius) {
-        this(id, displayName, levelId, mapRadius, 0L, true);
+    public MapDraft(String id, String displayName, String worldTemplateId, CircularPlayArea playArea) {
+        this(id, displayName, worldTemplateId, playArea, 0L, true);
     }
 
-    private MapDraft(String id, String displayName, String levelId, double mapRadius, long baseRevision, boolean newMap) {
+    private MapDraft(String id, String displayName, String worldTemplateId, CircularPlayArea playArea,
+            long baseRevision, boolean newMap) {
         this.id = id;
         this.displayName = displayName;
-        this.levelId = levelId;
-        this.mapRadius = mapRadius;
+        this.worldTemplateId = worldTemplateId;
+        this.playArea = playArea;
         this.baseRevision = baseRevision;
         this.newMap = newMap;
     }
 
     public static MapDraft from(MapDefinition map) {
-        MapDraft draft = new MapDraft(map.id(), map.displayName(), map.levelId(), map.mapRadius(), map.revision(), false);
+        MapDraft draft = new MapDraft(map.id(), map.displayName(), map.worldTemplateId(), map.playArea(),
+            map.revision(), false);
         draft.waitingSpawn = map.waitingSpawn();
         draft.daySpawn = map.daySpawn();
-        if (map.houses() != null) draft.houses.addAll(map.houses());
-        if (map.meetingSeats() != null) draft.meetingSeats.addAll(map.meetingSeats());
-        if (map.executionPositions() != null) draft.executionPositions.addAll(map.executionPositions());
+        draft.playerSlots.addAll(map.playerSlots());
+        draft.executionPositions.addAll(map.executionPositions());
         return draft;
     }
 
     public String id() { return id; }
     public String displayName() { return displayName; }
-    public String levelId() { return levelId; }
-    public double mapRadius() { return mapRadius; }
-    public void setDisplayName(String value) { displayName = value; }
-    public void setLevelId(String value) { levelId = value; }
-    public void setMapRadius(double value) { mapRadius = value; }
+    public String worldTemplateId() { return worldTemplateId; }
+    public CircularPlayArea playArea() { return playArea; }
     public PositionRegion waitingSpawn() { return waitingSpawn; }
     public PositionRegion daySpawn() { return daySpawn; }
-    public List<PositionRegion> houses() { return List.copyOf(houses); }
-    public List<PositionRegion> meetingSeats() { return List.copyOf(meetingSeats); }
+    public List<PlayerSlot> playerSlots() { return List.copyOf(playerSlots); }
     public List<PositionRegion> executionPositions() { return List.copyOf(executionPositions); }
+    public void setDisplayName(String value) { displayName = value; }
+    public void setWorldTemplateId(String value) { worldTemplateId = value; }
+    public void setPlayArea(CircularPlayArea value) { playArea = value; }
     public void setWaitingSpawn(PositionRegion value) { waitingSpawn = value; }
     public void setDaySpawn(PositionRegion value) { daySpawn = value; }
-    public void addHouse(PositionRegion value) { houses.add(value); }
-    public void addMeetingSeat(PositionRegion value) { meetingSeats.add(value); }
-    public void addExecutionPosition(PositionRegion value) { executionPositions.add(value); }
-    public void clearHouses() { houses.clear(); }
-    public void clearMeetingSeats() { meetingSeats.clear(); }
-    public void clearExecutionPositions() { executionPositions.clear(); }
-    public void setHouse(int index, PositionRegion value) { houses.set(requireIndex(houses, index), value); }
-    public void removeHouse(int index) { houses.remove(requireIndex(houses, index)); }
-    public void setMeetingSeat(int index, PositionRegion value) { meetingSeats.set(requireIndex(meetingSeats, index), value); }
-    public void removeMeetingSeat(int index) { meetingSeats.remove(requireIndex(meetingSeats, index)); }
-    public void moveMeetingSeat(int from, int to) {
-        PositionRegion value = meetingSeats.remove(requireIndex(meetingSeats, from));
-        if (to < 0 || to > meetingSeats.size()) throw new IllegalArgumentException("Seat index out of range: " + to);
-        meetingSeats.add(to, value);
+    public void addPlayerSlot() { playerSlots.add(new PlayerSlot(null, null)); }
+    public void removePlayerSlot(int index) { playerSlots.remove(requireIndex(playerSlots, index)); }
+    public void setSlotHouse(int index, PositionRegion value) {
+        PlayerSlot old = playerSlots.get(requireIndex(playerSlots, index));
+        playerSlots.set(index, new PlayerSlot(value, old.meetingSeat()));
     }
+    public void setSlotMeetingSeat(int index, PositionRegion value) {
+        PlayerSlot old = playerSlots.get(requireIndex(playerSlots, index));
+        playerSlots.set(index, new PlayerSlot(old.house(), value));
+    }
+    public void moveSlot(int from, int to) {
+        PlayerSlot value = playerSlots.remove(requireIndex(playerSlots, from));
+        if (to < 0 || to > playerSlots.size()) throw new IllegalArgumentException("Slot index out of range: " + to);
+        playerSlots.add(to, value);
+    }
+    public void addExecutionPosition(PositionRegion value) { executionPositions.add(value); }
     public void setExecutionPosition(int index, PositionRegion value) {
         executionPositions.set(requireIndex(executionPositions, index), value);
     }
-    public void removeExecutionPosition(int index) {
-        executionPositions.remove(requireIndex(executionPositions, index));
-    }
+    public void removeExecutionPosition(int index) { executionPositions.remove(requireIndex(executionPositions, index)); }
+    public void clearExecutionPositions() { executionPositions.clear(); }
 
     private static int requireIndex(List<?> values, int index) {
-        if (index < 0 || index >= values.size()) throw new IllegalArgumentException(
-            "Position index out of range: " + index);
+        if (index < 0 || index >= values.size()) throw new IllegalArgumentException("Position index out of range: " + index);
         return index;
     }
 
-    public MapDefinition build() {
-        return new MapDefinition(id, displayName, levelId, waitingSpawn, daySpawn,
-            List.copyOf(houses), List.copyOf(meetingSeats), List.copyOf(executionPositions), mapRadius);
+    public MapDefinition build(long revision) {
+        return new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, displayName, worldTemplateId, playArea,
+            waitingSpawn, daySpawn, playerSlots, executionPositions, revision);
     }
 
+    public MapDefinition build() { return build(newMap ? 0L : baseRevision); }
     public long baseRevision() { return baseRevision; }
     public boolean newMap() { return newMap; }
 }

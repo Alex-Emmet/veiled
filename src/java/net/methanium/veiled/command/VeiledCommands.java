@@ -13,6 +13,7 @@ import net.methanium.veiled.config.PresetRegistry;
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.MapValidator;
+import net.methanium.veiled.map.PlayerSlot;
 import net.methanium.veiled.map.PositionRegion;
 import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.GameStartCheck;
@@ -107,11 +108,12 @@ public final class VeiledCommands {
                         send(context.getSource(), "Selected map '" + id + "'.");
                     }))))
             .then(Commands.literal("list").executes(context -> {
-                send(context.getSource(), "Maps: " + manager(context.getSource()).maps().all().keySet().stream().sorted().toList());
+                send(context.getSource(), "Maps: " + manager(context.getSource()).maps().all().stream().map(MapDefinition::id).sorted().toList());
                 return 1;
             }))
             .then(Commands.literal("show").executes(context -> execute(context, "Show map", () -> showMapInfo(
-                context.getSource(), manager(context.getSource()).maps().selected())))
+                        context.getSource(), manager(context.getSource()).waitingConfig().mapId() == null ? null
+                            : manager(context.getSource()).maps().get(manager(context.getSource()).waitingConfig().mapId()))))
                 .then(Commands.argument("id", StringArgumentType.word()).suggests(VeiledCommands::suggestMapIds)
                     .executes(context -> execute(context, "Show map", () -> showMapInfo(
                         context.getSource(), manager(context.getSource()).maps().get(
@@ -298,7 +300,7 @@ public final class VeiledCommands {
 
     private static CompletableFuture<Suggestions> suggestMapIds(
         CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
-        manager(context.getSource()).maps().all().keySet().forEach(builder::suggest);
+        manager(context.getSource()).maps().all().stream().map(MapDefinition::id).forEach(builder::suggest);
         return builder.buildFuture();
     }
 
@@ -314,7 +316,7 @@ public final class VeiledCommands {
             String id = StringArgumentType.getString(context, "id");
             MapDefinition map = manager.maps().get(id);
             if (map == null) throw new IllegalArgumentException("Unknown map '" + id + "'. Available maps: "
-                + manager.maps().all().keySet().stream().sorted().toList());
+                + manager.maps().all().stream().map(MapDefinition::id).sorted().toList());
             int playerCount = requestedPlayers == null ? 0 : requestedPlayers;
             var errors = new MapValidator().validateMatch(context.getSource().getServer(), map,
                 playerCount, manager.waitingConfig().gameConfig());
@@ -335,11 +337,10 @@ public final class VeiledCommands {
         if (draft == null) throw new IllegalArgumentException("No map edit in progress");
         send(source, List.of(
             "Draft: " + draft.id() + " (" + draft.displayName() + ")",
-            "Level: " + draft.levelId() + ", radius: " + draft.mapRadius(),
+            "World: " + draft.worldTemplateId() + ", play area radius: " + (draft.playArea() == null ? "missing" : draft.playArea().radius()),
             "Waiting: " + regionState(draft.waitingSpawn()),
             "Day: " + regionState(draft.daySpawn()),
-            "Houses: " + draft.houses().size(),
-            "Meeting seats: " + draft.meetingSeats().size(),
+            "Player slots: " + draft.playerSlots().size(),
             "Execution positions: " + draft.executionPositions().size()));
         return 1;
     }
@@ -348,8 +349,8 @@ public final class VeiledCommands {
         var draft = manager(source).mapAdmin().draft(player.getUUID());
         if (draft == null) throw new IllegalArgumentException("No map edit in progress");
         List<PositionRegion> positions = switch (kind) {
-            case "house" -> draft.houses();
-            case "seat" -> draft.meetingSeats();
+            case "house" -> draft.playerSlots().stream().map(PlayerSlot::house).toList();
+            case "seat" -> draft.playerSlots().stream().map(PlayerSlot::meetingSeat).toList();
             case "execution" -> draft.executionPositions();
             default -> throw new IllegalArgumentException("Unknown position kind: " + kind);
         };
@@ -365,7 +366,7 @@ public final class VeiledCommands {
     }
 
     private static int mapCapacity(MapDefinition map) {
-        return Math.min(size(map.houses()), size(map.meetingSeats()));
+        return map.capacity();
     }
 
     private static int showGameInfo(CommandSourceStack source) {
@@ -375,9 +376,10 @@ public final class VeiledCommands {
         lines.add("Lobby players: " + manager.lobbyPlayers().size());
         lines.add("Online players: " + source.getServer().getPlayerList().getPlayers().size());
         lines.add("Preset: " + valueOrNone(manager.waitingConfig().presetId()));
-        lines.add("Map: " + (manager.maps().selected() == null ? "none" : manager.maps().selected().id()));
-        if (manager.maps().selected() != null) {
-            lines.add("Map capacity: " + mapCapacity(manager.maps().selected()));
+        MapDefinition selected = manager.waitingConfig().mapId() == null ? null : manager.maps().get(manager.waitingConfig().mapId());
+        lines.add("Map: " + (selected == null ? "none" : selected.id()));
+        if (selected != null) {
+            lines.add("Map capacity: " + mapCapacity(selected));
         }
         GameSession session = manager.session();
         if (session != null) {
@@ -418,7 +420,6 @@ public final class VeiledCommands {
             lines.add("Connected: " + player.connected());
             lines.add("Alive: " + player.alive());
             lines.add("Seat: " + player.seatIndex());
-            lines.add("House: " + player.houseIndex());
             lines.add("Role: " + (player.role() == null ? "none" : player.role().definition().id()));
             lines.add("Night ready: " + player.nightReady());
         }
@@ -445,12 +446,11 @@ public final class VeiledCommands {
         List<String> lines = new ArrayList<>();
         lines.add("Map: " + map.id());
         lines.add("Display name: " + map.displayName());
-        lines.add("Level: " + map.levelId());
-        lines.add("Radius: " + map.mapRadius());
+        lines.add("World template: " + map.worldTemplateId());
+        lines.add("Play area radius: " + (map.playArea() == null ? "missing" : map.playArea().radius()));
         lines.add("Waiting spawn: " + regionState(map.waitingSpawn()));
         lines.add("Day spawn: " + regionState(map.daySpawn()));
-        lines.add("Houses: " + size(map.houses()));
-        lines.add("Meeting seats: " + size(map.meetingSeats()));
+        lines.add("Player slots: " + map.playerSlots().size());
         lines.add("Execution positions: " + size(map.executionPositions()));
         lines.add("Player capacity: " + mapCapacity(map));
         send(source, lines);
@@ -501,7 +501,7 @@ public final class VeiledCommands {
     }
 
     private static String regionState(PositionRegion region) {
-        return region == null ? "missing" : region.levelId() + " @ "
+        return region == null ? "missing" : "@ "
             + region.x() + ", " + region.y() + ", " + region.z()
             + " radius=" + region.radius();
     }

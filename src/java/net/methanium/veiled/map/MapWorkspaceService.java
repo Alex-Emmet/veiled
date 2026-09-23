@@ -19,8 +19,8 @@ public final class MapWorkspaceService {
             double requestedRadius, int y) {
         double x = 0;
         for (MapDefinition map : maps) {
-            if (!levelId.equals(map.levelId()) || map.daySpawn() == null) continue;
-            x = Math.max(x, map.daySpawn().x() + map.mapRadius() + requestedRadius + gap);
+            if (!levelId.equals(map.worldTemplateId()) || map.daySpawn() == null) continue;
+            x = Math.max(x, map.daySpawn().x() + map.playArea().radius() + requestedRadius + gap);
         }
         return new MapWorkspace(levelId, BlockPos.containing(x, y, 0), (int) Math.ceil(requestedRadius));
     }

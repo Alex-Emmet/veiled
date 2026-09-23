@@ -3,38 +3,25 @@ package net.methanium.veiled.map;
 import java.util.List;
 
 public record MapDefinition(
+    int schemaVersion,
     String id,
     String displayName,
-
-    String levelId,
-
+    String worldTemplateId,
+    CircularPlayArea playArea,
     PositionRegion waitingSpawn,
     PositionRegion daySpawn,
-
-    List<PositionRegion> houses,
-    List<PositionRegion> meetingSeats,
+    List<PlayerSlot> playerSlots,
     List<PositionRegion> executionPositions,
-
-    double mapRadius,
     long revision
 ) {
+    public static final int CURRENT_SCHEMA = 1;
+
     public MapDefinition {
-        houses = List.copyOf(houses == null ? List.of() : houses);
-        meetingSeats = List.copyOf(meetingSeats == null ? List.of() : meetingSeats);
+        playerSlots = List.copyOf(playerSlots == null ? List.of() : playerSlots);
         executionPositions = List.copyOf(executionPositions == null ? List.of() : executionPositions);
     }
 
-    public MapDefinition(String id, String displayName, String levelId, PositionRegion waitingSpawn,
-            PositionRegion daySpawn, List<PositionRegion> houses, List<PositionRegion> meetingSeats,
-            List<PositionRegion> executionPositions, double mapRadius) {
-        this(id, displayName, levelId, waitingSpawn, daySpawn, houses, meetingSeats, executionPositions,
-            mapRadius, 0L);
-    }
-
-    public MapDefinition(String id, String displayName, String levelId, PositionRegion waitingSpawn,
-            PositionRegion daySpawn, PositionRegion ignoredCandidateBlock, List<PositionRegion> houses,
-            List<PositionRegion> meetingSeats, List<PositionRegion> executionPositions, double mapRadius) {
-        this(id, displayName, levelId, waitingSpawn, daySpawn, houses, meetingSeats,
-            executionPositions, mapRadius, 0L);
+    public int capacity() {
+        return playerSlots.size();
     }
 }

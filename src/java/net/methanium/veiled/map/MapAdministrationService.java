@@ -8,10 +8,10 @@ import net.methanium.veiled.server.GameRuleException;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class MapAdministrationService {
-    private final MapManager maps;
+    private final MapRepository maps;
     private final BooleanSupplier waiting;
 
-    public MapAdministrationService(MapManager maps, BooleanSupplier waiting) {
+    public MapAdministrationService(MapRepository maps, BooleanSupplier waiting) {
         this.maps = maps;
         this.waiting = waiting;
     }

@@ -168,7 +168,7 @@ public final class PlayerViewService {
         var region = assignment.region();
         var transition = session.positionController().transition(playerId);
         return new PositionView(
-            assignment.kind(), region.levelId(), region.x(), region.y(), region.z(),
+            assignment.kind(), session.map().worldTemplateId(), region.x(), region.y(), region.z(),
             region.radius(), transition == null ? 0 : transition.graceEndTick()
         );
     }

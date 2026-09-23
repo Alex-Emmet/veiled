@@ -33,7 +33,7 @@ public final class LoadedWorldManager implements WorldManager {
     @Override
     public void teleportEditor(ServerPlayer player, MapDefinition map) {
         if (map.daySpawn() == null) throw new IllegalArgumentException("Map has no day spawn");
-        MinecraftPlayerAdapter.teleport(player, requireLoaded(map.daySpawn().levelId()), map.daySpawn());
+        MinecraftPlayerAdapter.teleport(player, requireLoaded(map.worldTemplateId()), map.daySpawn());
     }
 
     @Override
@@ -43,26 +43,26 @@ public final class LoadedWorldManager implements WorldManager {
             levelId, allocatedWorkspaces, 32, 64);
         PositionRegion workspaceOrigin = region(levelId, workspace.origin().getX(),
             workspace.origin().getY(), workspace.origin().getZ(), 3);
-        allocatedWorkspaces.add(new MapDefinition(id, displayName, levelId,
-            workspaceOrigin, workspaceOrigin,
-            List.of(), List.of(), List.of(), 32));
+        allocatedWorkspaces.add(new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, displayName, levelId,
+            new CircularPlayArea(workspaceOrigin.x(), workspaceOrigin.z(), 32), workspaceOrigin, workspaceOrigin,
+            List.of(), List.of(), 0L));
         double x = workspace.origin().getX();
         double y = 64;
         double z = 0;
         PositionRegion waiting = region(levelId, x, y, z, 3);
         PositionRegion day = region(levelId, x, y, z, 3);
-        List<PositionRegion> houses = new ArrayList<>();
-        List<PositionRegion> seats = new ArrayList<>();
+        List<PlayerSlot> slots = new ArrayList<>();
         for (int index = 0; index < 8; index++) {
             double angle = index * Math.PI / 4;
-            houses.add(region(levelId, x + 12 * Math.cos(angle), y, z + 12 * Math.sin(angle), 2));
-            seats.add(region(levelId, x + 6 * Math.cos(angle), y, z + 6 * Math.sin(angle), 2));
+            slots.add(new PlayerSlot(region(levelId, x + 12 * Math.cos(angle), y, z + 12 * Math.sin(angle), 2),
+                region(levelId, x + 6 * Math.cos(angle), y, z + 6 * Math.sin(angle), 2)));
         }
-        return new MapDefinition(id, displayName, levelId, waiting, day,
-            houses, seats, List.of(region(levelId, x, y, z, 2)), 32);
+        return new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, displayName, levelId,
+            new CircularPlayArea(x, z, 32), waiting, day, slots,
+            List.of(region(levelId, x, y, z, 2)), 0L);
     }
 
     private static PositionRegion region(String levelId, double x, double y, double z, double radius) {
-        return new PositionRegion(levelId, x, y, z, 0, 0, radius);
+        return new PositionRegion(x, y, z, 0, 0, radius);
     }
 }

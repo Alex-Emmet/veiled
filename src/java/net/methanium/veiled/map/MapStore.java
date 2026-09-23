@@ -16,6 +16,8 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 
 import net.fabricmc.loader.api.FabricLoader;
+import net.methanium.veiled.map.validation.MapDefinitionValidator;
+import net.methanium.veiled.map.validation.MapGeometryValidator;
 
 public final class MapStore {
     private static final Logger LOGGER = Logger.getLogger(MapStore.class.getName());
@@ -23,6 +25,8 @@ public final class MapStore {
         new GsonBuilder()
             .setPrettyPrinting()
             .create();
+    private static final MapDefinitionValidator VALIDATOR = new MapDefinitionValidator();
+    private static final MapGeometryValidator GEOMETRY_VALIDATOR = new MapGeometryValidator();
 
     private final Path directory =
         FabricLoader.getInstance()
@@ -37,15 +41,12 @@ public final class MapStore {
             directory
         );
 
-        Path target =
-            directory.resolve(
-                map.id() + ".json"
-            );
+        Path mapDirectory = directory.resolve(map.id());
+        Files.createDirectories(mapDirectory);
+        Path target = mapDirectory.resolve("map.json");
 
         Path temp =
-            directory.resolve(
-                map.id() + ".json.tmp"
-            );
+            mapDirectory.resolve("map.json.tmp");
 
         Files.writeString(
             temp,
@@ -67,13 +68,16 @@ public final class MapStore {
             List<MapDefinition> maps = new ArrayList<>();
             Set<String> ids = new HashSet<>();
             stream
-                .filter(path -> path.getFileName().toString().endsWith(".json"))
+                .filter(Files::isDirectory)
                 .forEach(path -> {
                     try {
+                        Path mapFile = path.resolve("map.json");
                         MapDefinition map = GSON.fromJson(
-                            Files.readString(path, StandardCharsets.UTF_8), MapDefinition.class);
-                        if (map == null || map.id() == null || map.id().isBlank()) {
-                            LOGGER.warning("Rejected map " + path + ": missing map ID");
+                            Files.readString(mapFile, StandardCharsets.UTF_8), MapDefinition.class);
+                        var definition = VALIDATOR.validate(map);
+                        var geometry = GEOMETRY_VALIDATOR.validate(map);
+                        if (!definition.valid() || !geometry.valid()) {
+                            LOGGER.warning("Rejected map " + path + ": " + definition.issues() + geometry.issues());
                         } else if (!ids.add(map.id())) {
                             LOGGER.warning("Rejected map " + path + ": duplicate map ID '" + map.id() + "'");
                         } else {

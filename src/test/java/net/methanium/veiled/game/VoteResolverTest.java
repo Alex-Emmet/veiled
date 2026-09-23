@@ -166,8 +166,8 @@ class VoteResolverTest {
             1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(count, 0, 0, 0));
         var map = new MapDefinition(
-            "test", "test", "minecraft:overworld", null, null, null,
-            List.of(), List.of(), List.of(new PositionRegion("minecraft:overworld", 0, 0, 0, 0, 0, 1)), 1
+            1, "test", "test", "minecraft:overworld", null, null, null,
+            List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), 0
         );
         return GameSession.create(null, new WaitingConfig(null, "test", config), preset, ids, map, roster);
     }
