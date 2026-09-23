@@ -125,7 +125,7 @@ public final class EffectResolver {
                 if (attempt.attackKind() == net.methanium.veiled.game.death.AttackKind.DEMON_NIGHT_KILL
                         && session.player(attempt.source()).role().definition().team()
                             != net.methanium.veiled.game.role.Team.BAD) {
-                    throw new IllegalStateException("Demon night kill used by non-Bad role " + attempt.source());
+                    throw new IllegalStateException("Instigator night kill used by non-Bad role " + attempt.source());
                 }
                 var target = session.player(attempt.target());
                 boolean roleImmune = target.role().definition().lethalImmunities().stream()

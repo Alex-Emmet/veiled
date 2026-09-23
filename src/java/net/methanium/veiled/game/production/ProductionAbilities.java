@@ -140,13 +140,13 @@ public final class ProductionAbilities {
             return true;
         });
         AbilityBuilders.startInfo("clockmaker_info", DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
-            var demons = context.session().players().stream()
+            var instigators = context.session().players().stream()
                 .filter(player -> context.registration().resolve(player.id()).archetype() == RoleArchetype.INSTIGATOR).toList();
-            var minions = context.session().players().stream()
+            var accomplices = context.session().players().stream()
                 .filter(player -> context.registration().resolve(player.id()).archetype() == RoleArchetype.ACCOMPLICE).toList();
             int distance = Integer.MAX_VALUE;
-            for (var demon : demons) for (var minion : minions) {
-                distance = Math.min(distance, context.session().seats().circularDistance(demon.id(), minion.id()));
+            for (var instigator : instigators) for (var accomplice : accomplices) {
+                distance = Math.min(distance, context.session().seats().circularDistance(instigator.id(), accomplice.id()));
             }
             observe(effects, intent.actorId(), null, ObservationType.COUNT_RESULT,
                 InformationValue.integer(distance == Integer.MAX_VALUE ? 0 : distance),
@@ -313,10 +313,10 @@ public final class ProductionAbilities {
                 var targets = ((AbilityTarget.PlayerListTarget) intent.target()).players();
                 UUID redHerring = context.player(intent.actorId()).role().memory()
                     .getOrDefault(ProductionMemoryKeys.FORTUNE_RED_HERRING, null);
-                boolean demon = targets.stream().anyMatch(target ->
+                boolean instigator = targets.stream().anyMatch(target ->
                     context.registration().resolve(target).archetype() == RoleArchetype.INSTIGATOR
                     || target.equals(redHerring));
-                observe(effects, intent.actorId(), null, ObservationType.BOOLEAN_RESULT, InformationValue.yesNo(demon),
+                observe(effects, intent.actorId(), null, ObservationType.BOOLEAN_RESULT, InformationValue.yesNo(instigator),
                     InformationRecipientPolicy.ALIVE_ONLY, InformationDomains.booleanResult());
                 return true;
             });
@@ -485,7 +485,7 @@ public final class ProductionAbilities {
             });
         AbilityBuilders.eventTrigger("grandmother_death", AbilityTrigger.ON_DEATH,
             (session, owner, ability, event) -> event instanceof GameEvent.PlayerDied death
-                && death.causedByDemonKill()
+                && death.causedByInstigatorKill()
                 && owner.role().memory().get(ProductionMemoryKeys.GRANDMOTHER_LINKED_PLAYER).orElse(null) != null
                 && death.player().equals(owner.role().memory().get(ProductionMemoryKeys.GRANDMOTHER_LINKED_PLAYER).orElse(null)),
             TargetRules.NONE, TargetSpec.none(), OwnerLifePolicy.ALIVE_ONLY, TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE,
@@ -495,20 +495,20 @@ public final class ProductionAbilities {
             });
         AbilityBuilders.eventTrigger("sage_info", AbilityTrigger.ON_DEATH,
             (session, owner, ability, event) -> event instanceof GameEvent.PlayerDied death
-                && death.player().equals(owner.id()) && death.causedByDemonKill(), TargetRules.NONE, TargetSpec.none(),
+                && death.player().equals(owner.id()) && death.causedByInstigatorKill(), TargetRules.NONE, TargetSpec.none(),
             OwnerLifePolicy.ON_DEATH_ONLY, TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE,
             DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
                 var death = (GameEvent.PlayerDied) context.event();
-                UUID demon = death.sources().stream()
+                UUID instigator = death.sources().stream()
                     .filter(source -> source.attackKind() == AttackKind.DEMON_NIGHT_KILL)
                     .map(net.methanium.veiled.game.death.DeathSource::actor)
                     .findFirst().orElse(null);
-                if (demon == null) return false;
-                var demons = context.session().players().stream().filter(player -> player.id().equals(demon)).toList();
+                if (instigator == null) return false;
+                var instigators = context.session().players().stream().filter(player -> player.id().equals(instigator)).toList();
                 var decoys = context.session().players().stream().filter(player -> player.alive()
-                    && !player.id().equals(demon)).toList();
-                if (!demons.isEmpty() && !decoys.isEmpty()) {
-                    List<UUID> pair = context.session().random().shuffled(List.of(demons.getFirst().id(), context.session().random().choose(decoys).id()));
+                    && !player.id().equals(instigator)).toList();
+                if (!instigators.isEmpty() && !decoys.isEmpty()) {
+                    List<UUID> pair = context.session().random().shuffled(List.of(instigators.getFirst().id(), context.session().random().choose(decoys).id()));
                     observe(effects, intent.actorId(), null, ObservationType.CUSTOM, InformationValue.players(pair),
                         InformationRecipientPolicy.ALIVE_OR_DEAD, InformationDomains.playerList(2,
                             player -> player.alive() && !player.id().equals(intent.actorId())));

@@ -16,7 +16,7 @@ public record DeathRecord(UUID victim, DeathCause cause, int round, MatchPhase p
 
     public DeathRecord { sources = List.copyOf(sources); }
 
-    public boolean causedByDemonKill() {
+    public boolean causedByInstigatorKill() {
         return sources.stream().anyMatch(source -> source.attackKind() == AttackKind.DEMON_NIGHT_KILL);
     }
 

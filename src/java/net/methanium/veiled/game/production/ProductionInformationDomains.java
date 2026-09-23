@@ -49,15 +49,15 @@ public final class ProductionInformationDomains {
         if (instigators == 0 || accomplices == 0) return InformationDomains.integers(Set.of(0));
 
         Set<Integer> distances = new TreeSet<>();
-        for (Set<Integer> demons : combinations(seats, instigators)) {
+        for (Set<Integer> instigators : combinations(seats, instigators)) {
             List<Integer> free = java.util.stream.IntStream.range(0, seats)
-                .filter(index -> !demons.contains(index)).boxed().toList();
+                .filter(index -> !instigators.contains(index)).boxed().toList();
             for (Set<Integer> relative : combinations(free.size(), accomplices)) {
-                Set<Integer> minions = relative.stream().map(free::get).collect(java.util.stream.Collectors.toSet());
+                Set<Integer> accomplices = relative.stream().map(free::get).collect(java.util.stream.Collectors.toSet());
                 int nearest = Integer.MAX_VALUE;
-                for (int demon : demons) for (int minion : minions) {
-                    int clockwise = Math.floorMod(minion - demon, seats);
-                    int counterClockwise = Math.floorMod(demon - minion, seats);
+                for (int instigator : instigators) for (int accomplice : accomplices) {
+                    int clockwise = Math.floorMod(accomplice - instigator, seats);
+                    int counterClockwise = Math.floorMod(instigator - accomplice, seats);
                     nearest = Math.min(nearest, Math.min(clockwise, counterClockwise));
                 }
                 distances.add(nearest);

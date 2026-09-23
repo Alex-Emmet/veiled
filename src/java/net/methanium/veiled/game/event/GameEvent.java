@@ -25,7 +25,7 @@ public sealed interface GameEvent {
         public net.methanium.veiled.game.history.RoleSnapshot victimRole() { return death.victimRole(); }
         public int livingBeforeBatch() { return death.livingBeforeBatch(); }
         public int livingAfterBatch() { return death.livingAfterBatch(); }
-        public boolean causedByDemonKill() { return death.causedByDemonKill(); }
+        public boolean causedByInstigatorKill() { return death.causedByInstigatorKill(); }
     }
 
     record PlayerExecuted(
