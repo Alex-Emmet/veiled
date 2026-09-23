@@ -635,7 +635,9 @@ public final class GameSession {
         audit("match_seed", Long.toString(seed));
         audit("role_assignment", roster.assignments().toString());
         resolveEvent(new GameEvent.GameStarted());
-        startMorning();
+        moveMapClock(net.minecraft.world.clock.ClockTimeMarkers.NIGHT);
+        presentation.splashAll("splash.veiled.night.title", "splash.veiled.night.subtitle");
+        startNight(currentTick);
     }
 
     private void instantiateRoster() {
@@ -649,12 +651,12 @@ public final class GameSession {
 
     private void initializeMinecraftPlayers() {
         for (GamePlayer gamePlayer : players.values()) {
-            positions.assign(gamePlayer.id(), new PositionAssignment(PositionKind.FREE, map.daySpawn(), false));
+            positions.assign(gamePlayer.id(), new PositionAssignment(PositionKind.HOUSE, slot(gamePlayer).house(), true));
             ServerPlayer player = serverPlayer(gamePlayer.id());
             if (player == null) continue;
             player.setGameMode(GameType.ADVENTURE);
             InventoryPolicy.clear(player);
-            if (map.daySpawn() != null) teleportToRegion(player, map.daySpawn());
+            teleportToRegion(player, slot(gamePlayer).house());
         }
     }
 
