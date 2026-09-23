@@ -801,8 +801,12 @@ public final class GameSession {
             return;
         }
         nightResolver.reset();
-        round++;
+        advanceRound();
         startMorning();
+    }
+
+    void advanceRound() {
+        round++;
     }
 
     private void tickGameEnd(long tick) {
