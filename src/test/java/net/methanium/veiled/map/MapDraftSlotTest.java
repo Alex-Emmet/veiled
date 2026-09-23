@@ -1,0 +1,100 @@
+package net.methanium.veiled.map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import org.junit.jupiter.api.Test;
+
+final class MapDraftSlotTest {
+    @Test
+    void slotsCanBeCompletedIndependentlyOfCaptureOrder() {
+        MapDraft draft = draft();
+        draft.addPlayerSlot();
+        draft.addPlayerSlot();
+
+        PositionRegion house = region(1);
+        PositionRegion seat = region(2);
+        draft.setSlotHouse(0, house);
+        draft.setSlotMeetingSeat(0, seat);
+
+        assertEquals(house, draft.playerSlots().get(0).house());
+        assertEquals(seat, draft.playerSlots().get(0).meetingSeat());
+    }
+
+    @Test
+    void clearingHouseKeepsSeat() {
+        MapDraft draft = draft();
+        draft.addPlayerSlot();
+        PositionRegion seat = region(2);
+        draft.setSlotHouse(0, region(1));
+        draft.setSlotMeetingSeat(0, seat);
+
+        draft.setSlotHouse(0, null);
+
+        assertNull(draft.playerSlots().get(0).house());
+        assertEquals(seat, draft.playerSlots().get(0).meetingSeat());
+    }
+
+    @Test
+    void removingSlotDeletesBothPositions() {
+        MapDraft draft = draft();
+        draft.addPlayerSlot();
+        draft.setSlotHouse(0, region(1));
+        draft.setSlotMeetingSeat(0, region(2));
+
+        draft.removePlayerSlot(0);
+
+        assertEquals(0, draft.playerSlots().size());
+    }
+
+    @Test
+    void movingSlotKeepsHouseAndSeatPaired() {
+        MapDraft draft = draft();
+        draft.addPlayerSlot();
+        draft.addPlayerSlot();
+        draft.setSlotHouse(0, region(1));
+        draft.setSlotMeetingSeat(0, region(2));
+        draft.setSlotHouse(1, region(3));
+        draft.setSlotMeetingSeat(1, region(4));
+
+        draft.moveSlot(0, 1);
+
+        assertEquals(region(3), draft.playerSlots().get(0).house());
+        assertEquals(region(4), draft.playerSlots().get(0).meetingSeat());
+        assertEquals(region(1), draft.playerSlots().get(1).house());
+        assertEquals(region(2), draft.playerSlots().get(1).meetingSeat());
+    }
+
+    @Test
+    void invalidMoveLeavesSlotsUnchanged() {
+        MapDraft draft = draft();
+        draft.addPlayerSlot();
+        draft.setSlotHouse(0, region(1));
+
+        assertThrows(IllegalArgumentException.class, () -> draft.moveSlot(0, 1));
+
+        assertEquals(region(1), draft.playerSlots().get(0).house());
+    }
+
+    @Test
+    void editorUndoAndRedoRestoreSlotState() {
+        MapDraft draft = draft();
+        MapEditorSession session = new MapEditorSession(java.util.UUID.randomUUID(), draft);
+        session.mutate(MapDraft::addPlayerSlot);
+
+        session.undo();
+        assertEquals(0, draft.playerSlots().size());
+
+        session.redo();
+        assertEquals(1, draft.playerSlots().size());
+    }
+
+    private static MapDraft draft() {
+        return new MapDraft("test", "Test", "minecraft:overworld", new CircularPlayArea(0, 0, 20));
+    }
+
+    private static PositionRegion region(double x) {
+        return new PositionRegion(x, 0, 0, 0, 0, 1);
+    }
+}

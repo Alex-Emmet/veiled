@@ -47,6 +47,19 @@ public final class MapDraft {
     public PositionRegion daySpawn() { return daySpawn; }
     public List<PlayerSlot> playerSlots() { return List.copyOf(playerSlots); }
     public List<PositionRegion> executionPositions() { return List.copyOf(executionPositions); }
+    public MapDraftState snapshot() {
+        return new MapDraftState(displayName, playArea, waitingSpawn, daySpawn, playerSlots, executionPositions);
+    }
+    public void restore(MapDraftState state) {
+        displayName = state.displayName();
+        playArea = state.playArea();
+        waitingSpawn = state.waitingSpawn();
+        daySpawn = state.daySpawn();
+        playerSlots.clear();
+        playerSlots.addAll(state.playerSlots());
+        executionPositions.clear();
+        executionPositions.addAll(state.executionPositions());
+    }
     public void setDisplayName(String value) { displayName = value; }
     public void setWorldTemplateId(String value) { worldTemplateId = value; }
     public void setPlayArea(CircularPlayArea value) { playArea = value; }
@@ -63,8 +76,9 @@ public final class MapDraft {
         playerSlots.set(index, new PlayerSlot(old.house(), value));
     }
     public void moveSlot(int from, int to) {
-        PlayerSlot value = playerSlots.remove(requireIndex(playerSlots, from));
-        if (to < 0 || to > playerSlots.size()) throw new IllegalArgumentException("Slot index out of range: " + to);
+        requireIndex(playerSlots, from);
+        if (to < 0 || to >= playerSlots.size()) throw new IllegalArgumentException("Slot index out of range: " + to);
+        PlayerSlot value = playerSlots.remove(from);
         playerSlots.add(to, value);
     }
     public void addExecutionPosition(PositionRegion value) { executionPositions.add(value); }

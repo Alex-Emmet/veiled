@@ -8,11 +8,11 @@ import net.methanium.veiled.server.GameRuleException;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class MapAdministrationService {
-    private final MapRepository maps;
+    private final MapEditorService editor;
     private final BooleanSupplier waiting;
 
-    public MapAdministrationService(MapRepository maps, BooleanSupplier waiting) {
-        this.maps = maps;
+    public MapAdministrationService(MapEditorService editor, BooleanSupplier waiting) {
+        this.editor = editor;
         this.waiting = waiting;
     }
 
@@ -22,7 +22,7 @@ public final class MapAdministrationService {
 
     private MapEditorService editor() {
         requireWaiting();
-        return maps.editorInternal();
+        return editor;
     }
 
     public MapDraft create(ServerPlayer admin, String id, double radius) { return editor().createMap(admin, id, radius); }
@@ -33,15 +33,16 @@ public final class MapAdministrationService {
     public void setDaySpawn(ServerPlayer admin, double radius) { editor().setDaySpawn(admin, radius); }
     public void setDisplayName(ServerPlayer admin, String name) { editor().setDisplayName(admin, name); }
     public void setMapRadius(ServerPlayer admin, double radius) { editor().setMapRadius(admin, radius); }
-    public void addHouse(ServerPlayer admin, double radius) { editor().addHouse(admin, radius); }
-    public void clearHouses(ServerPlayer admin) { editor().clearHouses(admin); }
-    public void setHouse(ServerPlayer admin, int index, double radius) { editor().setHouse(admin, index, radius); }
-    public void removeHouse(ServerPlayer admin, int index) { editor().removeHouse(admin, index); }
-    public void addMeetingSeat(ServerPlayer admin, double radius) { editor().addMeetingSeat(admin, radius); }
-    public void clearMeetingSeats(ServerPlayer admin) { editor().clearMeetingSeats(admin); }
-    public void setMeetingSeat(ServerPlayer admin, int index, double radius) { editor().setMeetingSeat(admin, index, radius); }
-    public void removeMeetingSeat(ServerPlayer admin, int index) { editor().removeMeetingSeat(admin, index); }
-    public void moveMeetingSeat(ServerPlayer admin, int from, int to) { editor().moveMeetingSeat(admin, from, to); }
+    public void setPlayAreaCenter(ServerPlayer admin) { editor().setPlayAreaCenter(admin); }
+    public int addSlot(ServerPlayer admin) { return editor().addSlot(admin); }
+    public void removeSlot(ServerPlayer admin, int index) { editor().removeSlot(admin, index); }
+    public void moveSlot(ServerPlayer admin, int from, int to) { editor().moveSlot(admin, from, to); }
+    public void setSlotHouse(ServerPlayer admin, int index, double radius) { editor().setSlotHouse(admin, index, radius); }
+    public void clearSlotHouse(ServerPlayer admin, int index) { editor().clearSlotHouse(admin, index); }
+    public void setSlotSeat(ServerPlayer admin, int index, double radius) { editor().setSlotSeat(admin, index, radius); }
+    public void clearSlotSeat(ServerPlayer admin, int index) { editor().clearSlotSeat(admin, index); }
+    public void undo(ServerPlayer admin) { editor().undo(admin); }
+    public void redo(ServerPlayer admin) { editor().redo(admin); }
     public void addExecutionPosition(ServerPlayer admin, double radius) { editor().addExecutionPosition(admin, radius); }
     public void clearExecutionPositions(ServerPlayer admin) { editor().clearExecutionPositions(admin); }
     public void setExecutionPosition(ServerPlayer admin, int index, double radius) { editor().setExecutionPosition(admin, index, radius); }
@@ -49,13 +50,15 @@ public final class MapAdministrationService {
 
     public MapDraft draft(UUID administrator) {
         requireWaiting();
-        return maps.editorInternal().editing(administrator);
+        return editor.editing(administrator);
     }
 
     public List<String> validateDraft(ServerPlayer admin) {
-        MapDraft draft = editor().editing(admin.getUUID());
-        if (draft == null) throw new IllegalStateException("No active map draft");
-        return new MapValidator().validateDefinition(draft.build());
+        return validateDraftReport(admin).issues().stream().map(issue -> issue.message()).toList();
+    }
+
+    public net.methanium.veiled.map.validation.ValidationReport validateDraftReport(ServerPlayer admin) {
+        return editor().validationReport(admin);
     }
 
     public void abandon(UUID administrator) {
@@ -64,6 +67,10 @@ public final class MapAdministrationService {
     }
 
     public boolean hasActiveSessions() {
-        return maps.editorInternal().hasActiveSessions();
+        return editor.hasActiveSessions();
+    }
+
+    public boolean hasActiveSessionFor(String mapId) {
+        return editor.hasActiveSessionFor(mapId);
     }
 }

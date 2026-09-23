@@ -1,0 +1,40 @@
+package net.methanium.veiled.map;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+import net.methanium.veiled.config.GameConfig;
+import net.methanium.veiled.world.WorldState;
+
+final class MapValidationConsistencyTest {
+    @Test
+    void definitionAndCompatibilityReportsShareGeometryIssueCodes() {
+        MapValidationService validation = new MapValidationService();
+        MapDefinition map = malformedMap();
+        GameConfig config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+            1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
+
+        var definition = validation.validateDefinition(map);
+        var compatibility = new MapCompatibilityAnalyzer(validation)
+            .analyze(map, 1, config, WorldState.READY).validation();
+
+        assertTrue(definition.issues().stream().anyMatch(issue ->
+            issue.code().equals("map.position.outside_play_area")));
+        assertTrue(compatibility.issues().stream().anyMatch(issue ->
+            issue.code().equals("map.position.outside_play_area")));
+    }
+
+    private static MapDefinition malformedMap() {
+        PlayerSlot slot = new PlayerSlot(region(9, 2), region(0, 1));
+        return new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "Test", "minecraft:overworld",
+            new CircularPlayArea(0, 0, 10), region(0, 1), region(0, 1), List.of(slot),
+            List.of(region(0, 1)), 1);
+    }
+
+    private static PositionRegion region(double x, double radius) {
+        return new PositionRegion(x, 0, 0, 0, 0, radius);
+    }
+}

@@ -4,11 +4,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 import net.minecraft.server.level.ServerPlayer;
 
 public final class MapEditorService {
-    private final Map<UUID, MapDraft> sessions = new HashMap<>();
+    private final Map<UUID, MapEditorSession> sessions = new HashMap<>();
     private final Map<String, UUID> owners = new HashMap<>();
     private final MapRepository maps;
 
@@ -16,7 +17,10 @@ public final class MapEditorService {
         this.maps = maps;
     }
 
-    public synchronized MapDraft editing(UUID administrator) { return sessions.get(administrator); }
+    public synchronized MapDraft editing(UUID administrator) {
+        MapEditorSession session = sessions.get(administrator);
+        return session == null ? null : session.draft();
+    }
 
     public synchronized MapDraft createMap(ServerPlayer admin, String id, double radius) {
         if (sessions.containsKey(admin.getUUID())) throw new IllegalStateException("You are already editing a map.");
@@ -24,7 +28,7 @@ public final class MapEditorService {
         refuseConcurrent(admin, id);
         MapDraft draft = new MapDraft(id, id, admin.level().dimension().identifier().toString(),
             new CircularPlayArea(admin.getX(), admin.getZ(), radius));
-        sessions.put(admin.getUUID(), draft);
+        sessions.put(admin.getUUID(), new MapEditorSession(admin.getUUID(), draft));
         owners.put(id, admin.getUUID());
         return draft;
     }
@@ -35,18 +39,18 @@ public final class MapEditorService {
         if (map == null) throw new IllegalArgumentException("Unknown map: " + id);
         refuseConcurrent(admin, id);
         MapDraft draft = MapDraft.from(map);
-        sessions.put(admin.getUUID(), draft);
+        sessions.put(admin.getUUID(), new MapEditorSession(admin.getUUID(), draft));
         owners.put(id, admin.getUUID());
         return draft;
     }
 
     public synchronized void cancel(ServerPlayer admin) {
-        MapDraft draft = sessions.remove(admin.getUUID());
-        if (draft != null) owners.remove(draft.id(), admin.getUUID());
+        MapEditorSession session = sessions.remove(admin.getUUID());
+        if (session != null) owners.remove(session.draft().id(), admin.getUUID());
     }
 
     public synchronized void save(ServerPlayer admin) {
-        MapDraft draft = sessions.get(admin.getUUID());
+        MapDraft draft = editing(admin.getUUID());
         if (draft == null) throw new IllegalStateException("No map edit in progress");
         MapDefinition map = draft.build();
         MapDefinition current = maps.get(draft.id());
@@ -54,9 +58,9 @@ public final class MapEditorService {
             throw new IllegalStateException("Map changed since editing began");
         }
         map = draft.build(draft.newMap() ? 1L : draft.baseRevision() + 1L);
-        List<String> errors = new MapValidator().validateDefinition(map);
-        if (!errors.isEmpty()) throw new IllegalArgumentException(
-            "Cannot save map: " + String.join("; ", errors));
+        var report = maps.validateDefinition(map);
+        if (!report.valid()) throw new IllegalArgumentException(
+            "Cannot save map: " + report.issues().stream().map(issue -> issue.message()).toList());
         maps.save(map);
         sessions.remove(admin.getUUID());
         owners.remove(draft.id(), admin.getUUID());
@@ -64,9 +68,21 @@ public final class MapEditorService {
 
     public synchronized boolean hasActiveSessions() { return !sessions.isEmpty(); }
 
+    public synchronized boolean hasActiveSessionFor(String mapId) { return owners.containsKey(mapId); }
+
+    public synchronized void undo(ServerPlayer admin) { session(admin).undo(); }
+
+    public synchronized void redo(ServerPlayer admin) { session(admin).redo(); }
+
+    public synchronized net.methanium.veiled.map.validation.ValidationReport validationReport(ServerPlayer admin) {
+        MapDraft draft = editing(admin.getUUID());
+        if (draft == null) throw new IllegalStateException("No map edit in progress");
+        return maps.validateDefinition(draft.build());
+    }
+
     public synchronized void abandon(UUID administrator) {
-        MapDraft draft = sessions.remove(administrator);
-        if (draft != null) owners.remove(draft.id(), administrator);
+        MapEditorSession session = sessions.remove(administrator);
+        if (session != null) owners.remove(session.draft().id(), administrator);
     }
 
     private void refuseConcurrent(ServerPlayer admin, String id) {
@@ -74,44 +90,51 @@ public final class MapEditorService {
         if (owner != null && !owner.equals(admin.getUUID())) throw new IllegalStateException("Map is already being edited");
     }
 
-    public synchronized void setWaitingSpawn(ServerPlayer admin, double radius) { draft(admin).setWaitingSpawn(fromPlayer(admin, radius)); }
-    public synchronized void setDaySpawn(ServerPlayer admin, double radius) { draft(admin).setDaySpawn(fromPlayer(admin, radius)); }
-    public synchronized void setDisplayName(ServerPlayer admin, String name) { draft(admin).setDisplayName(name); }
+    public synchronized void setWaitingSpawn(ServerPlayer admin, double radius) { mutate(admin, draft -> draft.setWaitingSpawn(fromPlayer(admin, radius))); }
+    public synchronized void setDaySpawn(ServerPlayer admin, double radius) { mutate(admin, draft -> draft.setDaySpawn(fromPlayer(admin, radius))); }
+    public synchronized void setDisplayName(ServerPlayer admin, String name) { mutate(admin, draft -> draft.setDisplayName(name)); }
     public synchronized void setMapRadius(ServerPlayer admin, double radius) {
+        mutate(admin, draft -> {
+            CircularPlayArea area = draft.playArea();
+            draft.setPlayArea(new CircularPlayArea(area == null ? admin.getX() : area.centerX(),
+                area == null ? admin.getZ() : area.centerZ(), radius));
+        });
+    }
+    public synchronized void setPlayAreaCenter(ServerPlayer admin) {
         MapDraft draft = draft(admin);
         CircularPlayArea area = draft.playArea();
-        draft.setPlayArea(new CircularPlayArea(area == null ? admin.getX() : area.centerX(),
-            area == null ? admin.getZ() : area.centerZ(), radius));
+        if (area == null) throw new IllegalStateException("Play area has no radius");
+        mutate(admin, value -> value.setPlayArea(new CircularPlayArea(admin.getX(), admin.getZ(), area.radius())));
     }
-    public synchronized void addHouse(ServerPlayer admin, double radius) { draft(admin).addPlayerSlot(); setHouse(admin, draft(admin).playerSlots().size() - 1, radius); }
-    public synchronized void addMeetingSeat(ServerPlayer admin, double radius) {
+    public synchronized int addSlot(ServerPlayer admin) {
         MapDraft draft = draft(admin);
-        if (draft.playerSlots().isEmpty()) draft.addPlayerSlot();
-        setMeetingSeat(admin, draft.playerSlots().size() - 1, radius);
+        session(admin).mutate(MapDraft::addPlayerSlot);
+        return draft.playerSlots().size() - 1;
     }
-    public synchronized void addExecutionPosition(ServerPlayer admin, double radius) { draft(admin).addExecutionPosition(fromPlayer(admin, radius)); }
-    public synchronized void clearHouses(ServerPlayer admin) {
-        MapDraft draft = draft(admin);
-        for (int index = draft.playerSlots().size() - 1; index >= 0; index--) draft.removePlayerSlot(index);
+    public synchronized void removeSlot(ServerPlayer admin, int index) { mutate(admin, draft -> draft.removePlayerSlot(index)); }
+    public synchronized void moveSlot(ServerPlayer admin, int from, int to) { mutate(admin, draft -> draft.moveSlot(from, to)); }
+    public synchronized void setSlotHouse(ServerPlayer admin, int index, double radius) {
+        mutate(admin, draft -> draft.setSlotHouse(index, fromPlayer(admin, radius)));
     }
-    public synchronized void clearMeetingSeats(ServerPlayer admin) {
-        MapDraft draft = draft(admin);
-        for (int index = 0; index < draft.playerSlots().size(); index++) draft.setSlotMeetingSeat(index, null);
+    public synchronized void clearSlotHouse(ServerPlayer admin, int index) { mutate(admin, draft -> draft.setSlotHouse(index, null)); }
+    public synchronized void setSlotSeat(ServerPlayer admin, int index, double radius) {
+        mutate(admin, draft -> draft.setSlotMeetingSeat(index, fromPlayer(admin, radius)));
     }
-    public synchronized void clearExecutionPositions(ServerPlayer admin) { draft(admin).clearExecutionPositions(); }
-    public synchronized void setHouse(ServerPlayer admin, int index, double radius) {
-        draft(admin).setSlotHouse(index, fromPlayer(admin, radius));
-    }
-    public synchronized void removeHouse(ServerPlayer admin, int index) { draft(admin).removePlayerSlot(index); }
-    public synchronized void setMeetingSeat(ServerPlayer admin, int index, double radius) {
-        draft(admin).setSlotMeetingSeat(index, fromPlayer(admin, radius));
-    }
-    public synchronized void removeMeetingSeat(ServerPlayer admin, int index) { draft(admin).setSlotMeetingSeat(index, null); }
-    public synchronized void moveMeetingSeat(ServerPlayer admin, int from, int to) { draft(admin).moveSlot(from, to); }
+    public synchronized void clearSlotSeat(ServerPlayer admin, int index) { mutate(admin, draft -> draft.setSlotMeetingSeat(index, null)); }
+    public synchronized void addExecutionPosition(ServerPlayer admin, double radius) { mutate(admin, draft -> draft.addExecutionPosition(fromPlayer(admin, radius))); }
+    public synchronized void clearExecutionPositions(ServerPlayer admin) { mutate(admin, MapDraft::clearExecutionPositions); }
     public synchronized void setExecutionPosition(ServerPlayer admin, int index, double radius) {
-        draft(admin).setExecutionPosition(index, fromPlayer(admin, radius));
+        mutate(admin, draft -> draft.setExecutionPosition(index, fromPlayer(admin, radius)));
     }
-    public synchronized void removeExecutionPosition(ServerPlayer admin, int index) { draft(admin).removeExecutionPosition(index); }
+    public synchronized void removeExecutionPosition(ServerPlayer admin, int index) { mutate(admin, draft -> draft.removeExecutionPosition(index)); }
+
+    private void mutate(ServerPlayer admin, Consumer<MapDraft> mutation) { session(admin).mutate(mutation); }
+
+    private MapEditorSession session(ServerPlayer admin) {
+        MapEditorSession session = sessions.get(admin.getUUID());
+        if (session == null) throw new IllegalStateException("No map edit in progress");
+        return session;
+    }
 
     private MapDraft draft(ServerPlayer admin) {
         MapDraft draft = editing(admin.getUUID());

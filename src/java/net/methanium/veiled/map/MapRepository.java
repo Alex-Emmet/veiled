@@ -5,13 +5,34 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import net.methanium.veiled.config.GameConfig;
+import net.methanium.veiled.map.validation.ValidationReport;
+import net.methanium.veiled.world.WorldState;
 
 public final class MapRepository {
-    private final MapStore store = new MapStore();
+    private final MapValidationService validation;
+    private final MapCompatibilityAnalyzer compatibility;
+    private final MapStore store;
     private final Map<String, MapDefinition> maps = new LinkedHashMap<>();
-    private final MapEditorService editor = new MapEditorService(this);
 
-    public MapRepository() { reload(); }
+    public MapRepository(MapStore store, MapValidationService validation) {
+        this.store = store;
+        this.validation = validation;
+        compatibility = new MapCompatibilityAnalyzer(validation);
+        reload();
+    }
+
+    public ValidationReport validateMatch(MapDefinition map, int playerCount, GameConfig config) {
+        return validation.validateMatch(map, playerCount, config, WorldState.UNLOADED);
+    }
+
+    public MapCompatibilityReport analyzeCompatibility(MapDefinition map, int playerCount, GameConfig config) {
+        return compatibility.analyze(map, playerCount, config, WorldState.UNLOADED);
+    }
+
+    public ValidationReport validateDefinition(MapDefinition map) {
+        return validation.validateDefinition(map);
+    }
 
     public MapDefinition get(String id) { return maps.get(id); }
 
@@ -41,5 +62,4 @@ public final class MapRepository {
         }
     }
 
-    MapEditorService editorInternal() { return editor; }
 }

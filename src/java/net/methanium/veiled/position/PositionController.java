@@ -7,7 +7,6 @@ import java.util.Map;
 import java.util.UUID;
 
 import net.methanium.veiled.map.PositionRegion;
-import net.methanium.veiled.config.GameConfig;
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.minecraft.server.level.ServerPlayer;
@@ -29,15 +28,6 @@ public final class PositionController {
         PositionAssignment assignment
     ) {
         assignments.put(player, assignment);
-    }
-
-    public void assignAndTransition(
-        UUID player,
-        PositionAssignment assignment,
-        long tick,
-        GameConfig config
-    ) {
-        assignAndTransition(player, assignment, tick, PositionTiming.standard(config));
     }
 
     public void assignAndTransition(
@@ -129,18 +119,36 @@ public final class PositionController {
     }
 
     public boolean allConnectedPlayersInside(Collection<UUID> playerIds) {
+        boolean foundConnected = false;
         for (UUID playerId : playerIds) {
             GamePlayer gamePlayer = session.findPlayer(playerId);
             if (gamePlayer == null || !gamePlayer.connected()) continue;
+            foundConnected = true;
             PositionAssignment assignment = assignments.get(gamePlayer.id());
             ServerPlayer player = session.serverPlayer(gamePlayer.id());
             if (assignment == null || player == null || !inside(player, assignment.region())) return false;
         }
-        return true;
+        return foundConnected;
     }
 
     public boolean allConnectedPlayersInside(List<GamePlayer> players) {
         return allConnectedPlayersInside(players.stream().map(GamePlayer::id).toList());
+    }
+
+    public boolean allConnectedPlayersInsideTargets(
+        Collection<GamePlayer> players,
+        java.util.function.Function<GamePlayer, PositionRegion> target
+    ) {
+        boolean foundConnected = false;
+        for (GamePlayer gamePlayer : players) {
+            if (!gamePlayer.connected()) continue;
+            ServerPlayer player = session.serverPlayer(gamePlayer.id());
+            if (player == null) continue;
+            foundConnected = true;
+            PositionRegion region = target.apply(gamePlayer);
+            if (region == null || !inside(player, region)) return false;
+        }
+        return foundConnected;
     }
 
     public void forceIntoPosition(Collection<UUID> playerIds) {

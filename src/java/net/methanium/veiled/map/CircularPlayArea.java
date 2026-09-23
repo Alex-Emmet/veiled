@@ -13,4 +13,9 @@ public record CircularPlayArea(double centerX, double centerZ, double radius) {
         double dz = z - centerZ;
         return dx * dx + dz * dz <= radius * radius;
     }
+
+    public boolean contains(PositionRegion region) {
+        return contains(region.x(), region.z())
+            && Math.hypot(region.x() - centerX, region.z() - centerZ) + region.radius() <= radius;
+    }
 }
