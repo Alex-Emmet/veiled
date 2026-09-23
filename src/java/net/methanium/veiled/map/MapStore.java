@@ -16,8 +16,6 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 
 import net.fabricmc.loader.api.FabricLoader;
-import net.methanium.veiled.map.validation.MapDefinitionValidator;
-import net.methanium.veiled.map.validation.MapGeometryValidator;
 
 public final class MapStore {
     private static final Logger LOGGER = Logger.getLogger(MapStore.class.getName());
@@ -25,8 +23,15 @@ public final class MapStore {
         new GsonBuilder()
             .setPrettyPrinting()
             .create();
-    private static final MapDefinitionValidator VALIDATOR = new MapDefinitionValidator();
-    private static final MapGeometryValidator GEOMETRY_VALIDATOR = new MapGeometryValidator();
+    private final MapValidationService validation;
+
+    public MapStore() {
+        this(new MapValidationService());
+    }
+
+    public MapStore(MapValidationService validation) {
+        this.validation = validation;
+    }
 
     private final Path directory =
         FabricLoader.getInstance()
@@ -37,6 +42,8 @@ public final class MapStore {
     public void save(
         MapDefinition map
     ) throws IOException {
+        var report = validation.validateDefinition(map);
+        if (!report.valid()) throw new IllegalArgumentException("Invalid map: " + report.issues());
         Files.createDirectories(
             directory
         );
@@ -74,10 +81,9 @@ public final class MapStore {
                         Path mapFile = path.resolve("map.json");
                         MapDefinition map = GSON.fromJson(
                             Files.readString(mapFile, StandardCharsets.UTF_8), MapDefinition.class);
-                        var definition = VALIDATOR.validate(map);
-                        var geometry = GEOMETRY_VALIDATOR.validate(map);
-                        if (!definition.valid() || !geometry.valid()) {
-                            LOGGER.warning("Rejected map " + path + ": " + definition.issues() + geometry.issues());
+                        var report = validation.validateDefinition(map);
+                        if (!report.valid()) {
+                            LOGGER.warning("Rejected map " + path + ": " + report.issues());
                         } else if (!ids.add(map.id())) {
                             LOGGER.warning("Rejected map " + path + ": duplicate map ID '" + map.id() + "'");
                         } else {

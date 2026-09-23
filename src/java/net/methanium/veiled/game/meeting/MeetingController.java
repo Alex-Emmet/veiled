@@ -46,9 +46,7 @@ public final class MeetingController {
 
     public MeetingController(GameSession session) {
         this.session = session;
-        int capacity = Math.min(session.config().configuredExecutionSlots(),
-            session.map().executionPositions().size());
-        executionBoard = new ExecutionBoard(capacity);
+        executionBoard = new ExecutionBoard(session.config().configuredExecutionSlots());
     }
 
     public void begin(long tick) {
@@ -71,15 +69,22 @@ public final class MeetingController {
         executionBoard.clear();
         carriedDiscussionTicks = Math.max(0, carriedDayTicks);
         assignInitialPositions(tick);
+        if (session.positionController().allConnectedPlayersInside(session.players())) {
+            beginDiscussion(tick);
+        }
     }
 
     private void assignInitialPositions(long tick) {
+        PositionTiming timing = new PositionTiming(
+            session.config().meetingPositioningTicks(),
+            session.config().positionPullTicks()
+        );
         for (GamePlayer player : session.players()) {
             session.positionController().assignAndTransition(
                 player.id(),
                 new PositionAssignment(PositionKind.MEETING_SEAT,
-                    session.map().playerSlots().get(player.seatIndex()).meetingSeat(), true),
-                tick, session.config());
+                    session.slot(player).meetingSeat(), true),
+                tick, timing);
         }
         positioningDeadline = tick + session.config().meetingPositioningTicks();
     }
@@ -191,7 +196,7 @@ public final class MeetingController {
         }
         if (!(update instanceof BoardUpdate.Rejected)) {
             positionExecutionBoard(executionBoard.executionOrder(), session.currentTick(),
-                PositionTiming.standard(session.config()));
+                PositionTiming.generic(session.config()));
         }
         clearPendingNomineePresentation();
 
@@ -213,6 +218,11 @@ public final class MeetingController {
             finishMeeting();
             return;
         }
+        PositionTiming timing = new PositionTiming(
+            session.config().executionPositioningTicks(),
+            session.config().positionPullTicks()
+        );
+        positionExecutionBoard(pendingExecutions, tick, timing);
         executionPositioningDeadline = tick + session.config().executionPositioningTicks();
         state = MeetingState.EXECUTION_POSITIONING;
         session.synchronizeViewsPublic();
@@ -234,9 +244,9 @@ public final class MeetingController {
         session.positionController().assignAndTransition(
             playerId,
             new PositionAssignment(PositionKind.MEETING_SEAT,
-                session.map().playerSlots().get(player.seatIndex()).meetingSeat(), true),
+                session.slot(player).meetingSeat(), true),
             tick,
-            session.config());
+            PositionTiming.generic(session.config()));
     }
 
     private void tickExecutionPositioning(long tick) {

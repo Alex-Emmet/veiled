@@ -20,8 +20,12 @@ import net.methanium.veiled.game.role.RosterAllocator;
 import net.methanium.veiled.game.presentation.GamePresentation;
 import net.methanium.veiled.map.MapAdministrationService;
 import net.methanium.veiled.map.MapDefinition;
+import net.methanium.veiled.map.MapEditorService;
 import net.methanium.veiled.map.MapRepository;
-import net.methanium.veiled.map.MapValidator;
+import net.methanium.veiled.map.MapStore;
+import net.methanium.veiled.map.MapValidationService;
+import net.methanium.veiled.map.validation.IssueSeverity;
+import net.methanium.veiled.map.validation.ValidationIssue;
 import net.methanium.veiled.map.LoadedWorldManager;
 import net.methanium.veiled.map.WorldManager;
 import net.methanium.veiled.network.payload.HandStatePayload;
@@ -44,9 +48,10 @@ public final class GameManager {
         this.server = server;
         GamePresentation.clearStaleMatchTeam(server);
         waitingConfig = ConfigStore.loadWaitingConfig();
-        maps = new MapRepository();
+        MapValidationService validation = new MapValidationService();
+        maps = new MapRepository(new MapStore(validation), validation);
         worldManager = new LoadedWorldManager(server);
-        mapAdmin = new MapAdministrationService(maps, () -> session == null);
+        mapAdmin = new MapAdministrationService(new MapEditorService(maps), () -> session == null);
     }
 
     public void tick() {
@@ -58,7 +63,8 @@ public final class GameManager {
     public void startGame() {
         requireWaiting();
         GameStartCheck check = checkStart();
-        if (!check.ready()) throw new VeiledOperationException(check.errors());
+        if (!check.ready()) throw new VeiledOperationException(check.issues().stream()
+            .filter(issue -> issue.severity() == IssueSeverity.ERROR).map(ValidationIssue::message).toList());
         List<UUID> participants = List.copyOf(check.players());
         ArchetypePreset preset = PresetRegistry.get(waitingConfig.presetId());
         long matchSeed = new java.util.SplittableRandom().nextLong();
@@ -229,29 +235,37 @@ public final class GameManager {
     public GameStartCheck checkStart() {
         requireWaiting();
         List<UUID> participants = List.copyOf(waitingParticipants());
-        List<String> errors = new ArrayList<>();
-        errors.addAll(ConfigValidator.errors(waitingConfig));
+        List<ValidationIssue> issues = new ArrayList<>();
+        ConfigValidator.errors(waitingConfig).forEach(message -> issues.add(error("game.config.invalid", "config", message)));
         MapDefinition map = waitingConfig.mapId() == null ? null : maps.get(waitingConfig.mapId());
-        if (map == null) errors.add("No map selected.");
-        if (mapAdmin.hasActiveSessions()) errors.add("A map is currently being edited.");
+        if (map == null) issues.add(error("map.selection.missing", "mapId", "No map selected."));
+        if (map != null && mapAdmin.hasActiveSessionFor(map.id())) {
+            issues.add(error("map.edit.active", "map", "The selected map is currently being edited."));
+        }
 
         ArchetypePreset preset = null;
-        if (waitingConfig.presetId() == null) errors.add("No role preset selected.");
+        if (waitingConfig.presetId() == null) issues.add(error("preset.selection.missing", "presetId", "No role preset selected."));
         else preset = PresetRegistry.find(waitingConfig.presetId());
         if (waitingConfig.presetId() != null && preset == null) {
-            errors.add("Unknown preset: " + waitingConfig.presetId());
+            issues.add(error("preset.unknown", "presetId", "Unknown preset: " + waitingConfig.presetId()));
         }
         int playerCount = participants.size();
-        if (preset != null && !preset.supports(playerCount)) errors.add("Preset does not support " + playerCount + " players.");
+        if (preset != null && !preset.supports(playerCount)) issues.add(error("preset.player_count.unsupported", "presetId", "Preset does not support " + playerCount + " players."));
         if (preset != null && preset.supports(playerCount) && preset.countsFor(playerCount).total() != playerCount) {
-            errors.add("Preset role count does not match lobby players.");
+            issues.add(error("preset.player_count.mismatch", "presetId", "Preset role count does not match lobby players."));
         }
-        if (map != null) errors.addAll(new MapValidator().validateMatch(server, map, playerCount, waitingConfig.gameConfig()));
-        return new GameStartCheck(participants, errors);
+        if (map != null) issues.addAll(maps.analyzeCompatibility(map, playerCount, waitingConfig.gameConfig())
+            .validation().issues());
+        return new GameStartCheck(participants, issues);
     }
 
     public List<String> startErrors() {
-        return checkStart().errors();
+        return checkStart().issues().stream().filter(issue -> issue.severity() == IssueSeverity.ERROR)
+            .map(ValidationIssue::message).toList();
+    }
+
+    private static ValidationIssue error(String code, String path, String message) {
+        return new ValidationIssue(IssueSeverity.ERROR, code, path, message);
     }
 
     private void requireWaiting() {

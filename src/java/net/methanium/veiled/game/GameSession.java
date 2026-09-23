@@ -66,6 +66,7 @@ import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.PositionRegion;
 import net.methanium.veiled.position.PositionController;
 import net.methanium.veiled.position.PositionAssignment;
+import net.methanium.veiled.position.PositionTiming;
 import net.methanium.veiled.map.PositionKind;
 import net.methanium.veiled.map.LoadedWorldManager;
 import net.methanium.veiled.map.WorldManager;
@@ -310,6 +311,14 @@ public final class GameSession {
 
     public MapDefinition map() {
         return map;
+    }
+
+    public net.methanium.veiled.map.PlayerSlot slot(GamePlayer player) {
+        int index = player.seatIndex();
+        if (index < 0 || index >= map.playerSlots().size()) {
+            throw new IllegalStateException("Player has invalid seat index: " + player.id() + " -> " + index);
+        }
+        return map.playerSlots().get(index);
     }
 
     public MatchPhase phase() {
@@ -593,13 +602,6 @@ public final class GameSession {
         meeting.nominate(nominator, nominee);
     }
 
-    public void requestMeetingStart() {
-        if (phase() != MatchPhase.FREE_DAY) {
-            throw new GameRuleException("MEETING_REQUIRES_FREE_DAY");
-        }
-        startMeetingPositioning();
-    }
-
     public void selectAbility(UUID actor, UUID abilityInstance, AbilityTarget target) {
         requireParticipant(actor);
         actions.select(actor, abilityInstance, target);
@@ -718,14 +720,11 @@ public final class GameSession {
             return;
         }
 
-        boolean allReady =
-            players().stream()
-                .filter(
-                    GamePlayer::connected
-                )
-                .allMatch(
-                    GamePlayer::nightReady
-                );
+        List<GamePlayer> connectedPlayers = players().stream()
+            .filter(GamePlayer::connected)
+            .toList();
+        boolean allReady = !connectedPlayers.isEmpty()
+            && connectedPlayers.stream().allMatch(GamePlayer::nightReady);
 
         if (allReady) {
             closeNight();
@@ -753,29 +752,38 @@ public final class GameSession {
     }
 
     private void tickFreeDay(long tick) {
-        if (phases.expired(tick)) startMeetingPositioning();
+        if (positions.allConnectedPlayersInsideTargets(
+                players(), player -> slot(player).meetingSeat())) {
+            startMeetingPositioning(tick);
+            return;
+        }
+        if (phases.expired(tick)) startMeetingPositioning(tick);
     }
 
-    private void startMeetingPositioning() {
-        long carriedDayTicks = phase() == MatchPhase.FREE_DAY
-            ? phases.remaining(currentTick()) : 0;
-        phases.beginOpenEnded(MatchPhase.MEETING, currentTick());
+    private void startMeetingPositioning(long tick) {
+        if (phase() != MatchPhase.FREE_DAY) {
+            throw new IllegalStateException("Meeting positioning can only start during free day");
+        }
+        long carriedDayTicks = phases.remaining(tick);
+        phases.beginOpenEnded(MatchPhase.MEETING, tick);
         resetUses(UseResetPolicy.EACH_MEETING);
-        meeting.begin(currentTick(), carriedDayTicks);
+        meeting.begin(tick, carriedDayTicks);
         presentation.splashAll("splash.veiled.meeting.title", "splash.veiled.meeting.subtitle");
         synchronizeViews();
     }
 
     private void startReturnHome() {
+        long tick = currentTick();
         moveMapClock(net.minecraft.world.clock.ClockTimeMarkers.NIGHT);
-        phases.begin(MatchPhase.RETURN_HOME, currentTick(), config.returnHomeTicks());
-        returnHomeArrivalDeadline = currentTick() + config.returnHomeTicks();
+        phases.begin(MatchPhase.RETURN_HOME, tick, config.returnHomeTicks());
+        returnHomeArrivalDeadline = tick + config.returnHomeTicks();
+        PositionTiming timing = new PositionTiming(config.returnHomeTicks(), config.positionPullTicks());
         for (GamePlayer player : players()) {
             positions.assignAndTransition(
                 player.id(),
-                new PositionAssignment(PositionKind.HOUSE, map.playerSlots().get(player.seatIndex()).house(), false),
-                currentTick(),
-                config
+                new PositionAssignment(PositionKind.HOUSE, slot(player).house(), false),
+                tick,
+                timing
             );
         }
         presentation.splashAll("splash.veiled.night.title", "splash.veiled.night.subtitle");

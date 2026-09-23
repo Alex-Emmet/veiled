@@ -12,7 +12,6 @@ import net.methanium.veiled.config.ArchetypePreset;
 import net.methanium.veiled.config.PresetRegistry;
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.map.MapDefinition;
-import net.methanium.veiled.map.MapValidator;
 import net.methanium.veiled.map.PlayerSlot;
 import net.methanium.veiled.map.PositionRegion;
 import net.methanium.veiled.server.GameManager;
@@ -56,7 +55,9 @@ public final class VeiledCommands {
                     send(context.getSource(), "Game is ready to start with "
                         + check.players().size() + " players.");
                 } else {
-                    throw new net.methanium.veiled.server.VeiledOperationException(check.errors());
+                    throw new net.methanium.veiled.server.VeiledOperationException(check.issues().stream()
+                        .filter(issue -> issue.severity() == net.methanium.veiled.map.validation.IssueSeverity.ERROR)
+                        .map(net.methanium.veiled.map.validation.ValidationIssue::message).toList());
                 }
             })))
             .then(Commands.literal("start").executes(context -> execute(context, "Start game", () -> {
@@ -153,15 +154,28 @@ public final class VeiledCommands {
                 .then(Commands.literal("status")
                     .executes(context -> execute(context, "Show map draft", () ->
                         showDraft(context.getSource(), context.getSource().getPlayerOrException()))))
-                .then(mapPositionCommands())
-                .then(positionListCommand("house", (manager, player, radius) -> manager.mapAdmin().addHouse(player, radius),
-                    (manager, player) -> manager.mapAdmin().clearHouses(player),
-                    (manager, player, index, radius) -> manager.mapAdmin().setHouse(player, index, radius),
-                    (manager, player, index) -> manager.mapAdmin().removeHouse(player, index)))
-                .then(positionListCommand("seat", (manager, player, radius) -> manager.mapAdmin().addMeetingSeat(player, radius),
-                    (manager, player) -> manager.mapAdmin().clearMeetingSeats(player),
-                    (manager, player, index, radius) -> manager.mapAdmin().setMeetingSeat(player, index, radius),
-                    (manager, player, index) -> manager.mapAdmin().removeMeetingSeat(player, index)))
+                .then(Commands.literal("undo").executes(context -> execute(context, "Undo map edit", () -> {
+                    var source = context.getSource();
+                    manager(source).mapAdmin().undo(source.getPlayerOrException());
+                    send(source, "Map edit undone.");
+                })))
+                .then(Commands.literal("redo").executes(context -> execute(context, "Redo map edit", () -> {
+                    var source = context.getSource();
+                    manager(source).mapAdmin().redo(source.getPlayerOrException());
+                    send(source, "Map edit redone.");
+                })))
+                .then(mapAreaCommands())
+                .then(Commands.literal("set")
+                    .then(Commands.literal("name").then(Commands.argument("name", StringArgumentType.greedyString())
+                        .executes(context -> execute(context, "Set map name", () -> {
+                            var source = context.getSource();
+                            manager(source).mapAdmin().setDisplayName(source.getPlayerOrException(),
+                                StringArgumentType.getString(context, "name"));
+                            send(source, "Map name updated.");
+                        }))))
+                    .then(positionCommand("waiting", (admin, player, radius) -> admin.mapAdmin().setWaitingSpawn(player, radius)))
+                    .then(positionCommand("day", (admin, player, radius) -> admin.mapAdmin().setDaySpawn(player, radius))))
+                .then(slotCommands())
                 .then(positionListCommand("execution", (manager, player, radius) -> manager.mapAdmin().addExecutionPosition(player, radius),
                     (manager, player) -> manager.mapAdmin().clearExecutionPositions(player),
                     (manager, player, index, radius) -> manager.mapAdmin().setExecutionPosition(player, index, radius),
@@ -178,16 +192,13 @@ public final class VeiledCommands {
             ;
     }
 
-    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> mapPositionCommands() {
-        return Commands.literal("set")
-            .then(Commands.literal("name")
-                .then(Commands.argument("name", StringArgumentType.greedyString())
-                    .executes(context -> execute(context, "Set map name", () -> {
-                        var source = context.getSource();
-                        manager(source).mapAdmin().setDisplayName(
-                            source.getPlayerOrException(), StringArgumentType.getString(context, "name"));
-                        send(source, "Map draft name updated.");
-                    }))))
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> mapAreaCommands() {
+        return Commands.literal("area")
+            .then(Commands.literal("center").executes(context -> execute(context, "Set map area center", () -> {
+                var source = context.getSource();
+                manager(source).mapAdmin().setPlayAreaCenter(source.getPlayerOrException());
+                send(source, "Map area center updated.");
+            })))
             .then(Commands.literal("radius")
                 .then(Commands.argument("radius", DoubleArgumentType.doubleArg(0.1))
                     .executes(context -> execute(context, "Set map radius", () -> {
@@ -195,10 +206,74 @@ public final class VeiledCommands {
                         manager(source).mapAdmin().setMapRadius(
                             source.getPlayerOrException(), DoubleArgumentType.getDouble(context, "radius"));
                         send(source, "Map draft radius updated.");
-                    }))))
-            .then(positionCommand("waiting", (manager, player, radius) -> manager.mapAdmin().setWaitingSpawn(player, radius)))
-            .then(positionCommand("day", (manager, player, radius) -> manager.mapAdmin().setDaySpawn(player, radius)))
-            ;
+                    }))));
+    }
+
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> slotCommands() {
+        var root = Commands.literal("slot");
+        root.then(Commands.literal("add").executes(context -> execute(context, "Add player slot", () -> {
+            var source = context.getSource();
+            int index = manager(source).mapAdmin().addSlot(source.getPlayerOrException());
+            send(source, "Added player slot " + index + ".");
+        })));
+        root.then(Commands.literal("list").executes(context -> execute(context, "List player slots", () -> {
+            var source = context.getSource();
+            var draft = manager(source).mapAdmin().draft(source.getPlayerOrException().getUUID());
+            if (draft == null) throw new IllegalArgumentException("No map edit in progress");
+            send(source, draft.playerSlots().toString());
+        })));
+        root.then(Commands.literal("remove").then(Commands.argument("index", IntegerArgumentType.integer(0))
+            .executes(context -> execute(context, "Remove player slot", () -> {
+                var source = context.getSource();
+                manager(source).mapAdmin().removeSlot(source.getPlayerOrException(),
+                    IntegerArgumentType.getInteger(context, "index"));
+                send(source, "Player slot removed.");
+            }))));
+        root.then(Commands.literal("move").then(Commands.argument("from", IntegerArgumentType.integer(0))
+            .then(Commands.argument("to", IntegerArgumentType.integer(0)).executes(context -> execute(context,
+                "Move player slot", () -> {
+                    var source = context.getSource();
+                    manager(source).mapAdmin().moveSlot(source.getPlayerOrException(),
+                        IntegerArgumentType.getInteger(context, "from"),
+                        IntegerArgumentType.getInteger(context, "to"));
+                    send(source, "Player slot moved.");
+                })))));
+        root.then(slotPositionCommand("house", true));
+        root.then(slotPositionCommand("seat", false));
+        root.then(slotPositionClearCommand("house-clear", true));
+        root.then(slotPositionClearCommand("seat-clear", false));
+        return root;
+    }
+
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> slotPositionCommand(
+        String name, boolean house) {
+        var root = Commands.literal(name);
+        root.then(Commands.argument("index", IntegerArgumentType.integer(0))
+            .then(Commands.argument("radius", DoubleArgumentType.doubleArg(0.1)).executes(context -> execute(context,
+                "Set slot " + name, () -> {
+                    var source = context.getSource();
+                    var admin = manager(source).mapAdmin();
+                    var player = source.getPlayerOrException();
+                    int index = IntegerArgumentType.getInteger(context, "index");
+                    double radius = DoubleArgumentType.getDouble(context, "radius");
+                    if (house) admin.setSlotHouse(player, index, radius);
+                    else admin.setSlotSeat(player, index, radius);
+                    send(source, "Updated slot " + name + ".");
+                }))));
+        return root;
+    }
+
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> slotPositionClearCommand(
+        String name, boolean house) {
+        return Commands.literal(name).then(Commands.argument("index", IntegerArgumentType.integer(0))
+            .executes(context -> execute(context, "Clear slot position", () -> {
+                var source = context.getSource();
+                var admin = manager(source).mapAdmin();
+                int index = IntegerArgumentType.getInteger(context, "index");
+                if (house) admin.clearSlotHouse(source.getPlayerOrException(), index);
+                else admin.clearSlotSeat(source.getPlayerOrException(), index);
+                send(source, "Cleared slot " + (house ? "house" : "seat") + ".");
+            })));
     }
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> positionCommand(
@@ -248,18 +323,6 @@ public final class VeiledCommands {
             clear.run(manager(source), source.getPlayerOrException());
             send(source, "Cleared " + name + " positions.");
         })));
-        if (name.equals("seat")) {
-            root.then(Commands.literal("move")
-                .then(Commands.argument("from", IntegerArgumentType.integer(0))
-                    .then(Commands.argument("to", IntegerArgumentType.integer(0))
-                        .executes(context -> execute(context, "Move meeting seat", () -> {
-                            var source = context.getSource();
-                            manager(source).mapAdmin().moveMeetingSeat(source.getPlayerOrException(),
-                                IntegerArgumentType.getInteger(context, "from"),
-                                IntegerArgumentType.getInteger(context, "to"));
-                            send(source, "Meeting seat moved.");
-                        })))));
-        }
         return root;
     }
 
@@ -318,16 +381,16 @@ public final class VeiledCommands {
             if (map == null) throw new IllegalArgumentException("Unknown map '" + id + "'. Available maps: "
                 + manager.maps().all().stream().map(MapDefinition::id).sorted().toList());
             int playerCount = requestedPlayers == null ? 0 : requestedPlayers;
-            var errors = new MapValidator().validateMatch(context.getSource().getServer(), map,
-                playerCount, manager.waitingConfig().gameConfig());
-            if (errors.isEmpty()) {
+            var report = manager.maps().analyzeCompatibility(map, playerCount,
+                manager.waitingConfig().gameConfig()).validation();
+            if (report.valid()) {
                 send(context.getSource(), requestedPlayers == null
                     ? "Map '" + id + "' definition is valid. Capacity: " + mapCapacity(map) + "."
                     : "Map '" + id + "' is valid for " + playerCount + " players. Capacity: "
                         + mapCapacity(map) + ".");
                 return;
             }
-            errors.replaceAll(error -> "Map '" + id + "': " + error);
+            var errors = report.issues().stream().map(issue -> "Map '" + id + "': " + issue.message()).toList();
             throw new net.methanium.veiled.server.VeiledOperationException(errors);
         });
     }
