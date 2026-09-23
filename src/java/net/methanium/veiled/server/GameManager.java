@@ -141,7 +141,7 @@ public final class GameManager {
     private void enforceInventories() {
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             if (!inventoryRestricted(player)) continue;
-            if (VeiledInventoryPolicy.enforceUpperInventory(player)) {
+            if (VeiledInventoryPolicy.enforceRestrictedStorage(player)) {
                 net.methanium.veiled.Veiled.LOGGER.warn(
                     "Removed items from disabled inventory slots for {}",
                     player.getGameProfile().name()
@@ -291,7 +291,6 @@ public final class GameManager {
         GamePlayer gamePlayer = session.findPlayer(player.getUUID());
         if (gamePlayer == null) {
             player.setGameMode(GameType.ADVENTURE);
-            InventoryPolicy.clear(player);
             if (session.map().waitingSpawn() != null) {
                 session.teleportToRegion(player, session.map().waitingSpawn());
             }

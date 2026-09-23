@@ -101,7 +101,7 @@ public final class AbilityBuilders {
         register(id, AbilityTrigger.ACTIVE_NIGHT, ActionWindow.NIGHT, action.resolutionTiming(), action.resolutionStep(),
             action.deliveryTiming(), action.consumptionTiming(), reset, OwnerLifePolicy.ALIVE_ONLY,
             action.pendingDeathPolicy(), targetRule, availability, targetSpec, null, TriggerInteraction.AUTOMATIC,
-            PromptVisibility.PRIVATE, ActionVisibility.PRIVATE, uses, effect, null, policy);
+            PromptVisibility.PRIVATE, ActionVisibility.PRIVATE, uses, effect, null, policy, ChoiceRequirement.REQUIRED);
     }
 
     public static void nightAction(String id, TargetRule targetRule, TargetSpec targetSpec,
@@ -111,7 +111,7 @@ public final class AbilityBuilders {
             policy.resolutionStep(), policy.deliveryTiming(), policy.consumptionTiming(), reset,
             OwnerLifePolicy.ALIVE_ONLY, policy.pendingDeathPolicy(), targetRule, availability, targetSpec,
             null, TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, ActionVisibility.PRIVATE,
-            uses, effect, null, DysfunctionPolicy.NO_EFFECT);
+            uses, effect, null, DysfunctionPolicy.NO_EFFECT, ChoiceRequirement.REQUIRED);
     }
 
     public static void nightAction(String id, TargetRule targetRule, TargetSpec targetSpec,
@@ -128,7 +128,7 @@ public final class AbilityBuilders {
             policy.resolutionStep(), policy.deliveryTiming(), policy.consumptionTiming(), reset,
             OwnerLifePolicy.ALIVE_ONLY, policy.pendingDeathPolicy(), targetRule, availability, targetSpec,
             targetSpecResolver, TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, ActionVisibility.PRIVATE,
-            uses, effect, null, DysfunctionPolicy.NO_EFFECT);
+            uses, effect, null, DysfunctionPolicy.NO_EFFECT, ChoiceRequirement.REQUIRED);
     }
 
     public static void dayAction(String id, TargetRule targetRule, TargetSpec targetSpec,

@@ -75,6 +75,7 @@ import net.methanium.veiled.game.presentation.GamePresentation;
 import net.methanium.veiled.network.payload.GameViewPayload;
 import net.minecraft.network.chat.Component;
 import net.methanium.veiled.server.InventoryPolicy;
+import net.methanium.veiled.server.VeiledInventoryPolicy;
 import net.methanium.veiled.server.MinecraftPlayerAdapter;
 import net.methanium.veiled.server.GameRuleException;
 import net.methanium.veiled.server.ServerRuntime;
@@ -682,7 +683,7 @@ public final class GameSession {
             player.setGlowingTag(true);
         }
 
-        InventoryPolicy.clear(player);
+        VeiledInventoryPolicy.enforceRestrictedStorage(player);
         synchronizePlayer(gamePlayer.id());
     }
 

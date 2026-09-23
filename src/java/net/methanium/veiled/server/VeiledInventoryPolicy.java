@@ -7,13 +7,13 @@ import net.minecraft.world.item.ItemStack;
 public final class VeiledInventoryPolicy {
     public static final int HOTBAR_START = 0;
     public static final int HOTBAR_END = 9;
-    public static final int REMOVED_START = 9;
-    public static final int REMOVED_END = 36;
+    public static final int DISABLED_STORAGE_START = 9;
+    public static final int DISABLED_STORAGE_END = 36;
 
     private VeiledInventoryPolicy() {}
 
     public static boolean removedSlot(int slot) {
-        return slot >= REMOVED_START && slot < REMOVED_END;
+        return slot >= DISABLED_STORAGE_START && slot < DISABLED_STORAGE_END;
     }
 
     public static void clearHotbar(ServerPlayer player) {
@@ -28,23 +28,12 @@ public final class VeiledInventoryPolicy {
         player.getInventory().clearContent();
     }
 
-    public static void clearUpperInventory(ServerPlayer player) {
-        clearUpperInventory(player.getInventory());
-    }
-
-    public static void clearUpperInventory(Inventory inventory) {
-        var items = inventory.getNonEquipmentItems();
-        for (int slot = REMOVED_START; slot < REMOVED_END; slot++) items.set(slot, ItemStack.EMPTY);
-        inventory.setChanged();
-    }
-
-    public static boolean enforceUpperInventory(ServerPlayer player) {
+    public static boolean enforceRestrictedStorage(ServerPlayer player) {
         Inventory inventory = player.getInventory();
-        var items = inventory.getNonEquipmentItems();
         boolean changed = false;
-        for (int slot = REMOVED_START; slot < REMOVED_END; slot++) {
-            if (!items.get(slot).isEmpty()) {
-                items.set(slot, ItemStack.EMPTY);
+        for (int slot = DISABLED_STORAGE_START; slot < DISABLED_STORAGE_END; slot++) {
+            if (!inventory.getItem(slot).isEmpty()) {
+                inventory.setItem(slot, ItemStack.EMPTY);
                 changed = true;
             }
         }

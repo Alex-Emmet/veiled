@@ -19,6 +19,7 @@ public final class ClientUiState {
     private static Splash splash;
     private static int lastVoteDots = -1;
     private static boolean ownsActionBar;
+    private static PositionKind lastPositionPrompt;
 
     private ClientUiState() {}
 
@@ -77,12 +78,17 @@ public final class ClientUiState {
         if (!isMyVoteTurn(view)) {
             if (view != null && view.requiredPosition() != null
                     && view.requiredPosition().kind() != PositionKind.FREE) {
-                ownsActionBar = true;
-                minecraft.player.sendOverlayMessage(positionMessage(view.requiredPosition().kind()));
+                PositionKind kind = view.requiredPosition().kind();
+                if (kind != lastPositionPrompt) {
+                    ownsActionBar = true;
+                    lastPositionPrompt = kind;
+                    minecraft.player.sendOverlayMessage(positionMessage(kind));
+                }
             } else clearVoteActionBar(minecraft);
             return;
         }
 
+        lastPositionPrompt = null;
         long remaining = voteRemainingTicks();
         int dots = (int) Math.min(
             MAX_VOTE_DOTS,
@@ -96,6 +102,7 @@ public final class ClientUiState {
 
         lastVoteDots = dots;
         ownsActionBar = true;
+        lastPositionPrompt = null;
         minecraft.player.sendOverlayMessage(Component.literal("\u2022".repeat(dots)));
     }
 
@@ -117,6 +124,7 @@ public final class ClientUiState {
         minecraft.player.sendOverlayMessage(Component.empty());
         ownsActionBar = false;
         lastVoteDots = -1;
+        lastPositionPrompt = null;
     }
 
     public static void clear(Minecraft minecraft) {
