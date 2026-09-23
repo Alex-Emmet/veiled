@@ -234,7 +234,7 @@ public final class MeetingController {
         session.positionController().assignAndTransition(
             playerId,
             new PositionAssignment(PositionKind.MEETING_SEAT,
-                session.map().meetingSeats().get(player.seatIndex()), true),
+                session.map().playerSlots().get(player.seatIndex()).meetingSeat(), true),
             tick,
             session.config());
     }
