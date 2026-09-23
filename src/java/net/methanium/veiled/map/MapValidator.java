@@ -2,64 +2,32 @@ package net.methanium.veiled.map;
 
 import java.util.ArrayList;
 import java.util.List;
-
 import net.methanium.veiled.config.GameConfig;
-import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.Identifier;
-import net.minecraft.resources.ResourceKey;
+import net.methanium.veiled.map.validation.MapDefinitionValidator;
+import net.methanium.veiled.map.validation.ValidationIssue;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.world.level.Level;
 
+/** Compatibility facade for existing commands until they consume reports directly. */
 public final class MapValidator {
+    private final MapDefinitionValidator definitions = new MapDefinitionValidator();
+
     public List<String> validate(MapDefinition map, int playerCount, GameConfig config) {
         return validateMatch(null, map, playerCount, config);
     }
 
-    public List<String> validateMatch(MinecraftServer server, MapDefinition map,
-            int playerCount, GameConfig config) {
-        List<String> errors = validateDefinition(map);
+    public List<String> validateMatch(MinecraftServer server, MapDefinition map, int playerCount, GameConfig config) {
+        List<String> errors = new ArrayList<>(messages(definitions.validate(map).issues()));
         if (map == null) return errors;
-        if (map.houses() == null || map.houses().size() < playerCount) errors.add("Not enough houses");
-        if (map.meetingSeats() == null || map.meetingSeats().size() < playerCount) errors.add("Not enough meeting seats");
-        if (map.executionPositions() == null || map.executionPositions().isEmpty()) errors.add("No execution positions");
-        if (server != null && map.levelId() != null) {
-            try {
-                ResourceKey<Level> key = ResourceKey.create(Registries.DIMENSION, Identifier.parse(map.levelId()));
-                if (server.getLevel(key) == null) errors.add("Map level is not loaded: " + map.levelId());
-            } catch (RuntimeException exception) {
-                errors.add("Invalid map level: " + map.levelId());
-            }
-        }
+        if (map.playerSlots().size() < playerCount) errors.add("Map has fewer player slots than required");
+        if (map.executionPositions().size() < config.configuredExecutionSlots()) errors.add("Not enough execution positions");
         return errors;
     }
 
     public List<String> validateDefinition(MapDefinition map) {
-        List<String> errors = new ArrayList<>();
-        if (map == null) return List.of("Map is missing");
-        if (map.id() == null || map.id().isBlank()) errors.add("Map ID missing");
-        else if (!map.id().matches("[a-z0-9_-]+")) errors.add("Map ID must use lowercase letters, numbers, '_' or '-'");
-        if (map.displayName() == null || map.displayName().isBlank()) errors.add("Map display name missing");
-        if (map.levelId() == null || map.levelId().isBlank()) errors.add("Map level missing");
-        if (map.waitingSpawn() == null) errors.add("Waiting spawn missing");
-        if (map.daySpawn() == null) errors.add("Day spawn missing");
-        if (map.houses() == null || map.houses().isEmpty()) errors.add("No houses");
-        if (map.meetingSeats() == null || map.meetingSeats().isEmpty()) errors.add("No meeting seats");
-        if (map.executionPositions() == null || map.executionPositions().isEmpty()) errors.add("No execution positions");
-        if (map.mapRadius() <= 0) errors.add("Map radius must be positive");
-        for (PositionRegion region : regions(map)) {
-            if (region == null || region.radius() <= 0) errors.add("All position radii must be positive");
-            else if (map.levelId() != null && !map.levelId().equals(region.levelId())) errors.add("Position region uses another level");
-        }
-        return errors;
+        return messages(definitions.validate(map).issues());
     }
 
-    private List<PositionRegion> regions(MapDefinition map) {
-        List<PositionRegion> result = new ArrayList<>();
-        result.add(map.waitingSpawn());
-        result.add(map.daySpawn());
-        if (map.houses() != null) result.addAll(map.houses());
-        if (map.meetingSeats() != null) result.addAll(map.meetingSeats());
-        if (map.executionPositions() != null) result.addAll(map.executionPositions());
-        return result;
+    private static List<String> messages(List<ValidationIssue> issues) {
+        return issues.stream().map(ValidationIssue::message).toList();
     }
 }

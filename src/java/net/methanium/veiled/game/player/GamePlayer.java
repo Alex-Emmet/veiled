@@ -28,8 +28,7 @@ public final class GamePlayer {
     private final List<StatusInstance> statuses =
         new ArrayList<>();
 
-    private int seatIndex;
-    private int houseIndex;
+    private int seatIndex = -1;
 
     private boolean nightReady;
 
@@ -104,14 +103,6 @@ public final class GamePlayer {
 
     public void setSeatIndex(int seatIndex) {
         this.seatIndex = seatIndex;
-    }
-
-    public int houseIndex() {
-        return houseIndex;
-    }
-
-    public void setHouseIndex(int houseIndex) {
-        this.houseIndex = houseIndex;
     }
 
     public boolean nightReady() {

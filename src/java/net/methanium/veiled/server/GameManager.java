@@ -20,7 +20,7 @@ import net.methanium.veiled.game.role.RosterAllocator;
 import net.methanium.veiled.game.presentation.GamePresentation;
 import net.methanium.veiled.map.MapAdministrationService;
 import net.methanium.veiled.map.MapDefinition;
-import net.methanium.veiled.map.MapManager;
+import net.methanium.veiled.map.MapRepository;
 import net.methanium.veiled.map.MapValidator;
 import net.methanium.veiled.map.LoadedWorldManager;
 import net.methanium.veiled.map.WorldManager;
@@ -33,7 +33,7 @@ public final class GameManager {
     private final MinecraftServer server;
     private WaitingConfig waitingConfig;
     private final HandStateService hands = new HandStateService();
-    private final MapManager maps;
+    private final MapRepository maps;
     private final MapAdministrationService mapAdmin;
     private final WorldManager worldManager;
     private GameSession session;
@@ -44,10 +44,9 @@ public final class GameManager {
         this.server = server;
         GamePresentation.clearStaleMatchTeam(server);
         waitingConfig = ConfigStore.loadWaitingConfig();
-        maps = new MapManager();
+        maps = new MapRepository();
         worldManager = new LoadedWorldManager(server);
         mapAdmin = new MapAdministrationService(maps, () -> session == null);
-        if (waitingConfig.mapId() != null && maps.get(waitingConfig.mapId()) != null) maps.select(waitingConfig.mapId());
     }
 
     public void tick() {
@@ -69,7 +68,7 @@ public final class GameManager {
             preset, preparedRoster, waitingConfig.gameConfig());
         if (!rosterErrors.isEmpty()) throw new VeiledOperationException(rosterErrors);
 
-        GameSession candidate = GameSession.create(server, waitingConfig, preset, participants, maps.selected(),
+        GameSession candidate = GameSession.create(server, waitingConfig, preset, participants, maps.require(waitingConfig.mapId()),
             preparedRoster, matchSeed, hands, worldManager);
         session = candidate;
         try {
@@ -147,7 +146,7 @@ public final class GameManager {
 
     public void selectMap(String id) {
         requireWaiting();
-        maps.select(id);
+        maps.require(id);
         waitingConfig = waitingConfig.withMapId(id);
         ConfigStore.saveWaitingConfig(waitingConfig);
     }
@@ -165,7 +164,6 @@ public final class GameManager {
         if (loaded.mapId() == null || maps.get(loaded.mapId()) == null) throw new IllegalArgumentException("Unknown configured map: " + loaded.mapId());
         PresetRegistry.get(loaded.presetId());
         ConfigValidator.validate(loaded);
-        maps.select(loaded.mapId());
         waitingConfig = loaded;
     }
 
@@ -175,7 +173,7 @@ public final class GameManager {
         ConfigStore.saveWaitingConfig(waitingConfig);
     }
 
-    public MapManager maps() { return maps; }
+    public MapRepository maps() { return maps; }
     public MapAdministrationService mapAdmin() { return mapAdmin; }
 
     public boolean restrictedPlayer(ServerPlayer player) {
@@ -189,7 +187,6 @@ public final class GameManager {
         requireWaiting();
         if (mapAdmin.hasActiveSessions()) throw new IllegalStateException("Cannot reload maps while a map is being edited");
         maps.reload();
-        if (waitingConfig.mapId() != null && maps.get(waitingConfig.mapId()) != null) maps.select(waitingConfig.mapId());
     }
 
     public void gotoMap(UUID playerId, String id) {
@@ -236,9 +233,6 @@ public final class GameManager {
         errors.addAll(ConfigValidator.errors(waitingConfig));
         MapDefinition map = waitingConfig.mapId() == null ? null : maps.get(waitingConfig.mapId());
         if (map == null) errors.add("No map selected.");
-        else if (maps.selected() == null || !maps.selected().id().equals(map.id())) {
-            errors.add("Selected map does not match configured map '" + waitingConfig.mapId() + "'.");
-        }
         if (mapAdmin.hasActiveSessions()) errors.add("A map is currently being edited.");
 
         ArchetypePreset preset = null;

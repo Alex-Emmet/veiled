@@ -78,7 +78,7 @@ public final class MeetingController {
             session.positionController().assignAndTransition(
                 player.id(),
                 new PositionAssignment(PositionKind.MEETING_SEAT,
-                    session.map().meetingSeats().get(player.seatIndex()), true),
+                    session.map().playerSlots().get(player.seatIndex()).meetingSeat(), true),
                 tick, session.config());
         }
         positioningDeadline = tick + session.config().meetingPositioningTicks();

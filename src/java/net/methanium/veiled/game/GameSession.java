@@ -541,7 +541,6 @@ public final class GameSession {
         shuffled = new ArrayList<>(random.shuffled(shuffled));
         for (int index = 0; index < shuffled.size(); index++) {
             shuffled.get(index).setSeatIndex(index);
-            shuffled.get(index).setHouseIndex(index);
         }
     }
 
@@ -774,7 +773,7 @@ public final class GameSession {
         for (GamePlayer player : players()) {
             positions.assignAndTransition(
                 player.id(),
-                new PositionAssignment(PositionKind.HOUSE, map.houses().get(player.houseIndex()), false),
+                new PositionAssignment(PositionKind.HOUSE, map.playerSlots().get(player.seatIndex()).house(), false),
                 currentTick(),
                 config
             );
@@ -836,7 +835,7 @@ public final class GameSession {
     private void moveMapClock(net.minecraft.resources.ResourceKey<net.minecraft.world.clock.ClockTimeMarker> marker) {
         var level = levelFor(map.daySpawn());
         var clock = level.dimensionType().defaultClock().orElseThrow(() ->
-            new IllegalStateException("Map dimension has no default clock: " + map.levelId()));
+            new IllegalStateException("Map world has no default clock: " + map.worldTemplateId()));
         level.clockManager().moveToTimeMarker(clock, marker);
     }
 
@@ -904,7 +903,7 @@ public final class GameSession {
     }
 
     public net.minecraft.server.level.ServerLevel levelFor(PositionRegion region) {
-        return worldManager.requireLoaded(region.levelId());
+        return worldManager.requireLoaded(map.worldTemplateId());
     }
 
     public void synchronizePlayer(UUID playerId) {
