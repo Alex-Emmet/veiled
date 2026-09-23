@@ -807,7 +807,7 @@ public final class GameSession {
         if (!nightResolver.started()) nightResolver.begin(actions.lockAllAndSnapshot());
         nightResolver.tick(currentTick);
         if (!nightResolver.complete() || promptService.hasPending()) return;
-        if (checkWinConditions()) {
+        if (outcome != null) {
             beginGameEnd();
             return;
         }
@@ -905,11 +905,7 @@ public final class GameSession {
 
     public void onResolutionStable() {
         meeting.removeDeadExecutionBoardOccupants();
-        if (phase() == null || phase() == MatchPhase.GAME_END || outcome != null) return;
-        if (phase() == MatchPhase.NIGHT_RESOLUTION) return;
-        if (checkWinConditions()) beginGameEnd();
     }
-
     public void notifyRequiredPosition(UUID playerId, PositionAssignment assignment) {
         synchronizePlayer(playerId);
     }
