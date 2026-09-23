@@ -186,6 +186,13 @@ public final class MeetingController {
             ? executionBoard.consider(new BoardEntry(nominee.id(), yesVotes, pendingNominationSequence), resolution.requiredCount())
             : new BoardUpdate.Rejected();
 
+        if (update instanceof BoardUpdate.Replaced replaced) {
+            positionMeetingSeat(replaced.removed().nominee(), session.currentTick());
+        }
+        if (!(update instanceof BoardUpdate.Rejected)) {
+            positionExecutionBoard(executionBoard.executionOrder(), session.currentTick(),
+                PositionTiming.standard(session.config()));
+        }
         clearPendingNomineePresentation();
 
         session.audit("board_update", update.getClass().getSimpleName() + ":" + nominee.id());
@@ -206,23 +213,30 @@ public final class MeetingController {
             finishMeeting();
             return;
         }
-        positionExecutionBoard(tick);
         executionPositioningDeadline = tick + session.config().executionPositioningTicks();
         state = MeetingState.EXECUTION_POSITIONING;
         session.synchronizeViewsPublic();
     }
 
-    private void positionExecutionBoard(long tick) {
-        PositionTiming timing = new PositionTiming(
-            session.config().executionPositioningTicks(), session.config().positionPullTicks());
-        for (int index = 0; index < pendingExecutions.size(); index++) {
-            BoardEntry entry = pendingExecutions.get(index);
+    private void positionExecutionBoard(List<BoardEntry> entries, long tick, PositionTiming timing) {
+        for (int index = 0; index < entries.size(); index++) {
+            BoardEntry entry = entries.get(index);
             session.positionController().assignAndTransition(
                 entry.nominee(),
                 new PositionAssignment(PositionKind.EXECUTION_SLOT,
                     session.map().executionPositions().get(index), true),
                 tick, timing);
         }
+    }
+
+    private void positionMeetingSeat(UUID playerId, long tick) {
+        GamePlayer player = session.player(playerId);
+        session.positionController().assignAndTransition(
+            playerId,
+            new PositionAssignment(PositionKind.MEETING_SEAT,
+                session.map().meetingSeats().get(player.seatIndex()), true),
+            tick,
+            session.config());
     }
 
     private void tickExecutionPositioning(long tick) {
