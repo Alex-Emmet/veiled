@@ -4,11 +4,10 @@
   "mixins": [
     "ItemEntityMixin",
     "InventoryMixin",
-    "InventoryMenuMixin",
     "SlotMixin"
   ],
   "client": [
-    "InventoryScreenMixin"
+    "client.SlotPositionMixin"
   ],
   "injectors": {
     "defaultRequire": 1

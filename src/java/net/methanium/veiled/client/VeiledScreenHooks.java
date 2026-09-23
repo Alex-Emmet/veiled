@@ -25,12 +25,17 @@ public final class VeiledScreenHooks {
                     return;
                 }
 
+                var player = client.player;
+                if (player == null) {
+                    return;
+                }
+
                 client.execute(() -> {
                     if (client.gui.screen()
                             == screen) {
 
                         client.gui.setScreen(
-                            new VeiledScreen()
+                            new VeiledScreen(player)
                         );
                     }
                 });

@@ -2,11 +2,8 @@ package net.methanium.veiled.client.screen;
 
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
-import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.entity.player.Player;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.ClientGameState;
 import net.methanium.veiled.game.MatchPhase;
@@ -16,18 +13,10 @@ import net.methanium.veiled.network.payload.ReadyPayload;
 import net.methanium.veiled.network.payload.ToggleHandPayload;
 
 public final class VeiledScreen
-        extends Screen implements LiveVeiledScreen {
-    private static final Identifier HOTBAR_SPRITE =
-        Identifier.fromNamespaceAndPath("minecraft", "hud/hotbar");
-    private static final Identifier HOTBAR_SELECTION_SPRITE =
-        Identifier.fromNamespaceAndPath("minecraft", "hud/hotbar_selection");
-    private static final Identifier HOTBAR_OFFHAND_LEFT_SPRITE =
-        Identifier.fromNamespaceAndPath("minecraft", "hud/hotbar_offhand_left");
-    private static final Identifier HOTBAR_OFFHAND_RIGHT_SPRITE =
-        Identifier.fromNamespaceAndPath("minecraft", "hud/hotbar_offhand_right");
-
-    public VeiledScreen() {
+        extends HotbarInventoryScreen implements LiveVeiledScreen {
+    public VeiledScreen(Player player) {
         super(
+            player,
             Component.translatable(
                 "screen.veiled.main"
             )
@@ -35,7 +24,7 @@ public final class VeiledScreen
     }
 
     @Override
-    protected void init() {
+    protected void initVeiledWidgets() {
         int x = width / 2 - 100;
         var view = ClientGameState.view();
 
@@ -154,8 +143,7 @@ public final class VeiledScreen
 
     @Override
     public void refreshFromView() {
-        clearWidgets();
-        init();
+        rebuildWidgets();
     }
 
     @Override
@@ -183,7 +171,6 @@ public final class VeiledScreen
         );
 
         renderSummary(graphics);
-        renderHotbar(graphics);
     }
 
     private void renderSummary(
@@ -201,54 +188,4 @@ public final class VeiledScreen
         );
     }
 
-    private void renderHotbar(
-        GuiGraphicsExtractor graphics
-    ) {
-        var player = minecraft.player;
-        if (player == null) return;
-
-        int hotbarX = HotbarLayout.x(graphics.guiWidth());
-        int hotbarY = HotbarLayout.y(graphics.guiHeight());
-        graphics.blitSprite(
-            RenderPipelines.GUI_TEXTURED,
-            HOTBAR_SPRITE,
-            hotbarX,
-            hotbarY,
-            HotbarLayout.WIDTH,
-            HotbarLayout.HEIGHT
-        );
-        graphics.blitSprite(
-            RenderPipelines.GUI_TEXTURED,
-            HOTBAR_SELECTION_SPRITE,
-            hotbarX - 1 + player.getInventory().getSelectedSlot() * HotbarLayout.SLOT_SIZE,
-            hotbarY - 1,
-            24,
-            23
-        );
-
-        for (int slot = 0; slot < HotbarLayout.SLOT_COUNT; slot++) {
-            var stack = player.getInventory().getItem(slot);
-            int itemX = HotbarLayout.itemX(graphics.guiWidth(), slot);
-            int itemY = HotbarLayout.itemY(graphics.guiHeight());
-            graphics.item(stack, itemX, itemY);
-            graphics.itemDecorations(font, stack, itemX, itemY);
-        }
-
-        var offhand = player.getOffhandItem();
-        if (offhand.isEmpty()) return;
-
-        boolean offhandIsLeft = player.getMainArm() == HumanoidArm.RIGHT;
-        graphics.blitSprite(
-            RenderPipelines.GUI_TEXTURED,
-            offhandIsLeft ? HOTBAR_OFFHAND_LEFT_SPRITE : HOTBAR_OFFHAND_RIGHT_SPRITE,
-            offhandIsLeft ? hotbarX - 29 : hotbarX + HotbarLayout.WIDTH,
-            hotbarY - 1,
-            29,
-            24
-        );
-        int offhandX = offhandIsLeft ? hotbarX - 26 : hotbarX + 101;
-        int offhandY = hotbarY + 3;
-        graphics.item(offhand, offhandX, offhandY);
-        graphics.itemDecorations(font, offhand, offhandX, offhandY);
-    }
 }

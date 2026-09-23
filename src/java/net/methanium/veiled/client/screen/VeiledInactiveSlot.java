@@ -1,13 +1,15 @@
-package net.methanium.veiled.mixin;
+package net.methanium.veiled.client.screen;
 
-import net.minecraft.world.Container;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 
-final class HiddenInventorySlot extends Slot {
-    HiddenInventorySlot(Slot original) {
-        super(original.container, original.index, original.x, original.y);
+final class VeiledInactiveSlot extends Slot {
+    private static final int HIDDEN_COORDINATE = -10_000;
+
+    VeiledInactiveSlot(Slot original) {
+        super(original.container, original.getContainerSlot(), HIDDEN_COORDINATE, HIDDEN_COORDINATE);
+        this.index = original.index;
     }
 
     @Override

@@ -38,7 +38,11 @@ public final class PauseMenuTweaks {
             if (ClientGameState.inGame()) {
                 Screens.getWidgets(screen).add(
                     Button.builder(Component.translatable("screen.veiled.main"),
-                        ignored -> client.gui.setScreen(new VeiledScreen()))
+                        ignored -> {
+                            if (client.player != null) {
+                                client.gui.setScreen(new VeiledScreen(client.player));
+                            }
+                        })
                         .bounds(width / 2 - 102, height / 4 + 144, 204, 20)
                         .build()
                 );
