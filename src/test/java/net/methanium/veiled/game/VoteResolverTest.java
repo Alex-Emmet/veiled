@@ -18,6 +18,7 @@ import net.methanium.veiled.config.GameConfig;
 import net.methanium.veiled.config.WaitingConfig;
 import net.methanium.veiled.game.development.DevelopmentAbilities;
 import net.methanium.veiled.game.development.DevelopmentRoles;
+import net.methanium.veiled.game.meeting.MeetingState;
 import net.methanium.veiled.game.meeting.VoteIntent;
 import net.methanium.veiled.game.meeting.VoteResolution;
 import net.methanium.veiled.game.meeting.VoteResolutionInput;
@@ -26,6 +27,7 @@ import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.game.role.RoleDefinition;
 import net.methanium.veiled.game.role.RoleInstance;
+import net.methanium.veiled.game.role.RoleRegistry;
 import net.methanium.veiled.game.role.RoleRoster;
 import net.methanium.veiled.game.role.RosterCounts;
 import net.methanium.veiled.game.role.RosterModifiers;
@@ -52,6 +54,36 @@ class VoteResolverTest {
         assertTrue(resolution.baseVotes().get(players.get(0).id()));
         assertFalse(resolution.baseVotes().get(players.get(1).id()));
         assertEquals(1, resolution.yesCount());
+    }
+
+    @Test
+    void discussionTimerFreezesDuringNominationAndVotingThenResumes() {
+        GameSession session = session(2, 100, 0);
+        var meeting = session.meeting();
+        GamePlayer nominator = session.players().getFirst();
+        GamePlayer nominee = session.players().get(1);
+        session.players().forEach(player ->
+            player.setRole(new RoleInstance(RoleRegistry.get("test_villager_d"))));
+        long start = 0;
+
+        meeting.beginDiscussion(start);
+        meeting.tick(start + 40);
+        long beforeNomination = meeting.discussionRemainingTicks();
+
+        meeting.nominate(nominator.id(), nominee.id());
+        long voteStart = start + 40 + session.config().nominationDelayTicks();
+        meeting.tick(voteStart);
+        assertEquals(beforeNomination, meeting.discussionRemainingTicks());
+
+        while (meeting.state() == MeetingState.VOTING) {
+            meeting.tick(voteStart);
+        }
+
+        assertEquals(MeetingState.DISCUSSION, meeting.state());
+        assertEquals(beforeNomination, meeting.discussionRemainingTicks());
+
+        meeting.tick(voteStart + 1);
+        assertEquals(beforeNomination - 1, meeting.discussionRemainingTicks());
     }
 
     @Test
@@ -157,12 +189,16 @@ class VoteResolverTest {
     }
 
     private static GameSession session(int count) {
+        return session(count, 1, 1);
+    }
+
+    private static GameSession session(int count, long meetingTicks, long postNominationMinimumTicks) {
         List<UUID> ids = new ArrayList<>();
         for (int i = 0; i < count; i++) ids.add(UUID.randomUUID());
 
         var preset = new ArchetypePreset(
             "test", Map.of(count, new RosterCounts(count, 0, 0, 0)), Set.of());
-        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        var config = new GameConfig(1, 1, 1, meetingTicks, postNominationMinimumTicks, 1, 1, 1, 1, 1, 1, 1,
             1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(count, 0, 0, 0));
         var map = new MapDefinition(

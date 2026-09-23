@@ -144,7 +144,7 @@ public final class MeetingController {
             throw new IllegalStateException("VOTING state without VoteSession");
         }
         if (currentVote.complete()) {
-            resolveVote();
+            resolveVote(tick);
             return;
         }
         if (tick >= currentTurnEndTick) lockCurrentVoter(tick);
@@ -164,13 +164,13 @@ public final class MeetingController {
         session.audit("vote_lock", voterId + ":" + intent);
         currentVote.advance();
         if (currentVote.complete()) {
-            resolveVote();
+            resolveVote(tick);
             return;
         }
         beginCurrentVoterTurn(tick);
     }
 
-    private void resolveVote() {
+    private void resolveVote(long tick) {
         VoteResolution resolution = new VoteResolver().resolve(session, new VoteResolutionInput(
             currentVote.nominee(), session.players(), currentVote.lockedIntents()));
         int yesVotes = resolution.yesCount();
@@ -195,7 +195,7 @@ public final class MeetingController {
         discussionRemainingTicks = Math.max(discussionRemainingTicks,
             session.config().postNominationMinimumTicks());
         state = MeetingState.DISCUSSION;
-        lastDiscussionTick = session.currentTick();
+        lastDiscussionTick = tick;
         session.synchronizeViewsPublic();
     }
 
