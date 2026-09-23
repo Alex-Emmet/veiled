@@ -25,6 +25,9 @@ public final class KnowledgeText {
             case TEXT -> Component.literal(value.textValue());
             default -> Component.translatable("knowledge.veiled.unknown");
         };
-        return Component.translatable("knowledge.veiled.entry", Component.literal("Night " + entry.round()), body);
+        Component timing = entry.phase() == net.methanium.veiled.game.MatchPhase.STARTING
+            ? Component.literal("Starting information")
+            : Component.literal("Night " + (entry.round() + 1));
+        return Component.translatable("knowledge.veiled.entry", timing, body);
     }
 }

@@ -2,7 +2,7 @@ package net.methanium.veiled.game;
 
 public final class PhaseController {
     private final PhaseTransitionListener listener;
-    private MatchPhase phase;
+    private MatchPhase phase = MatchPhase.STARTING;
     private long startTick;
     private long endTick;
 

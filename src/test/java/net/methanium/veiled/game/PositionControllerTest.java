@@ -1,0 +1,48 @@
+package net.methanium.veiled.game;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.HashSet;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import net.methanium.veiled.map.PositionKind;
+import net.methanium.veiled.map.PositionRegion;
+import net.methanium.veiled.position.PlayerMovementPort;
+import net.methanium.veiled.position.PositionAssignment;
+import net.methanium.veiled.position.PositionController;
+import net.methanium.veiled.position.PositionTiming;
+
+class PositionControllerTest {
+    @Test
+    void transitionPullsThenTeleportsWithoutMinecraftPlayer() {
+        GameSession session = TestSessionFactory.create(1);
+        var player = session.players().getFirst();
+        player.setConnected(true);
+        PositionRegion region = new PositionRegion(1, 2, 3, 0, 0, 1);
+        Set<UUID> inside = new HashSet<>();
+        int[] pulls = {0};
+        int[] publications = {0};
+        PlayerMovementPort movement = new PlayerMovementPort() {
+            public boolean online(UUID id) { return true; }
+            public boolean inside(UUID id, PositionRegion target) { return inside.contains(id); }
+            public void pullToward(UUID id, PositionRegion target, double strength) { pulls[0]++; }
+            public void teleport(UUID id, PositionRegion target) { inside.add(id); }
+        };
+        PositionController positions = new PositionController(session.config(), movement, ignored -> publications[0]++);
+        positions.assignAndTransition(player.id(), new PositionAssignment(PositionKind.HOUSE, region, false),
+            10, new PositionTiming(2, 3));
+
+        assertEquals(1, publications[0]);
+        assertFalse(positions.allConnectedPlayersInside(session.players()));
+        positions.tick(11);
+        assertEquals(0, pulls[0]);
+        positions.tick(12);
+        assertEquals(1, pulls[0]);
+        positions.tick(15);
+        assertTrue(positions.allConnectedPlayersInside(session.players()));
+        assertTrue(positions.assignment(player.id()).locked());
+    }
+}

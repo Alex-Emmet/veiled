@@ -28,7 +28,7 @@ class ConfigValidatorTest {
     }
 
     private static WaitingConfig config(long min, long max) {
-        return new WaitingConfig("development", "development", new GameConfig(
+        return new WaitingConfig("development", "auto_standard", new GameConfig(
             40, 1200,
             200, 1200, 200,
             min, max,

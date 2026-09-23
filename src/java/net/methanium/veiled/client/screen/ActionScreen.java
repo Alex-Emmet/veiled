@@ -8,21 +8,17 @@ import net.methanium.veiled.client.VeiledClientActions;
 import net.methanium.veiled.game.ability.AbilityTarget;
 import net.methanium.veiled.network.view.AbilityView;
 
-public final class ActionScreen
-        extends Screen implements LiveVeiledScreen {
-
-    private final Screen back;
+public final class ActionScreen extends VeiledSubScreen {
 
     public ActionScreen(
         Screen back
     ) {
         super(
+            back,
             Component.translatable(
                 "screen.veiled.actions"
             )
         );
-
-        this.back = back;
     }
 
     @Override
@@ -40,7 +36,7 @@ public final class ActionScreen
                 y += 25;
             }
         }
-        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), button -> minecraft.gui.setScreen(back))
+        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), button -> goBack())
             .bounds(width / 2 - 100, y, 200, 20).build());
     }
 
@@ -48,7 +44,7 @@ public final class ActionScreen
         switch (ability.targetSpec().kind()) {
             case NONE -> {
                 VeiledClientActions.selectAbility(ability.instanceId(), new AbilityTarget.NoTarget());
-                minecraft.gui.setScreen(back);
+                goBack();
             }
             case PLAYER -> minecraft.gui.setScreen(new PlayerSelectScreen(this, ability.instanceId(), false));
             case PLAYER_LIST -> minecraft.gui.setScreen(new MultiPlayerSelectScreen(this, ability));

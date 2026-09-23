@@ -30,7 +30,7 @@ public final class ServerRuntime {
             PlayerSafetyPolicy.enforce(newPlayer);
             var session = manager.session();
             if (session != null && session.findPlayer(newPlayer.getUUID()) != null) {
-                session.restoreMatchState(newPlayer);
+                session.restoreMatchState(newPlayer.getUUID());
             }
         });
 

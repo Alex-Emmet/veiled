@@ -21,6 +21,7 @@ import net.methanium.veiled.game.prompt.PendingAbilityPrompt;
 public final class GameEventBus {
     private final GameSession session;
     private final AbilityExecutor executor;
+    private long eventSequence;
 
     public GameEventBus(GameSession session, AbilityExecutor executor) {
         this.session = session;
@@ -52,12 +53,16 @@ public final class GameEventBus {
     public List<PendingAbilityPrompt> collectPrompts(Collection<GameEvent> events) {
         List<PendingAbilityPrompt> prompts = new ArrayList<>();
         for (GameEvent event : events) {
+            long sequence = eventSequence++;
+            int promptSequence = 0;
             for (GamePlayer player : session.playersBySeat()) {
                 for (AbilityInstance ability : orderedAbilities(player)) {
                     if (!matches(player, ability, event)
                             || ability.definition().triggerInteraction() != TriggerInteraction.PROMPTED
                             || !executor.canTrigger(player, ability, event)) continue;
-                    prompts.add(new PendingAbilityPrompt(UUID.randomUUID(), player.id(), ability.instanceId(), event,
+                    UUID promptId = UUID.nameUUIDFromBytes((sequence + ":" + promptSequence++)
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    prompts.add(new PendingAbilityPrompt(promptId, player.id(), ability.instanceId(), event,
                         ability.definition().effectiveTargetSpec(
                             new net.methanium.veiled.game.ability.TargetSpecContext(session, player, ability)),
                         ability.definition().promptVisibility(), ability.definition().choiceRequirement(),

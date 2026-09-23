@@ -1,0 +1,16 @@
+package net.methanium.veiled.game;
+
+import java.util.UUID;
+
+public interface MatchPresentation {
+    void beginMatch();
+    void restoreParticipant(UUID playerId);
+    void revealLifeState(UUID playerId);
+    void revealAllLifeStates();
+    boolean publiclyAlive(UUID playerId);
+    void endMatch();
+    void setNomineeGlow(UUID playerId, boolean glowing);
+    void splash(UUID playerId, String title, String subtitle);
+    void splashAll(String title, String subtitle);
+    void splashAll(String title, String subtitle, String argument);
+}

@@ -8,8 +8,6 @@ import org.slf4j.LoggerFactory;
 import net.methanium.veiled.command.VeiledCommands;
 import net.methanium.veiled.game.ability.AbilityRegistry;
 import net.methanium.veiled.game.ContentValidator;
-import net.methanium.veiled.game.development.DevelopmentAbilities;
-import net.methanium.veiled.game.development.DevelopmentRoles;
 import net.methanium.veiled.game.role.RoleRegistry;
 import net.methanium.veiled.game.status.StatusRegistry;
 import net.methanium.veiled.config.PresetRegistry;
@@ -32,8 +30,6 @@ public final class Veiled implements ModInitializer {
         StatusRegistry.initialize();
         AbilityRegistry.initialize();
         RoleRegistry.initialize();
-        DevelopmentAbilities.initialize();
-        DevelopmentRoles.initialize();
         PresetRegistry.initialize();
         ContentValidator.validate();
 

@@ -15,7 +15,7 @@ public final class RoleKnowledgeService {
         this.session = session;
     }
 
-    public List<RoleDefinition> randomSafeClaimVillagerRoles(int amount, GameRandom random) {
+    public List<RoleDefinition> randomSafeClaimRoles(int amount, GameRandom random) {
         ArchetypePreset preset = session.publicPreset();
         Set<String> unavailable = new LinkedHashSet<>();
         session.roster().selectedRoles().stream().map(RoleDefinition::id).forEach(unavailable::add);
@@ -25,10 +25,12 @@ public final class RoleKnowledgeService {
             if (apparent != null) unavailable.add(apparent.id());
         }
 
-        List<RoleDefinition> candidates = preset.possibleRoleIds().stream()
-            .map(RoleRegistry::get)
+        List<RoleDefinition> candidates = session.content().possibleRoleIds(preset).stream()
+            .map(session.content()::role)
             .filter(role -> role.team() == Team.GOOD)
-            .filter(role -> role.archetype() == RoleArchetype.VILLAGER)
+            .filter(role -> role.archetype() == RoleArchetype.VILLAGER
+                || role.archetype() == RoleArchetype.BURDENER)
+            .filter(role -> !role.id().equals("drunk"))
             .filter(role -> !unavailable.contains(role.id()))
             .toList();
         if (candidates.size() < amount) throw new IllegalStateException(

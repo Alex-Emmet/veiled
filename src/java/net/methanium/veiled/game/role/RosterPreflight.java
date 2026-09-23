@@ -4,14 +4,24 @@ import java.util.ArrayList;
 import java.util.List;
 import net.methanium.veiled.config.ArchetypePreset;
 import net.methanium.veiled.config.GameConfig;
+import net.methanium.veiled.game.ContentCatalog;
 
 public final class RosterPreflight {
     private RosterPreflight() {}
 
     public static List<String> validate(ArchetypePreset preset, RoleRoster roster, GameConfig config) {
+        return validate(preset, roster, config, ContentCatalog.fromRegistries());
+    }
+
+    public static List<String> validate(ArchetypePreset preset, RoleRoster roster, GameConfig config,
+            ContentCatalog content) {
         List<String> errors = new ArrayList<>();
-        long absentVillagers = preset.possibleRoleIds().stream().map(RoleRegistry::get)
+        long absentVillagers = content.possibleRoleIds(preset).stream().map(content::role)
             .filter(role -> role.team() == Team.GOOD && role.archetype() == RoleArchetype.VILLAGER)
+            .filter(role -> !roster.containsRole(role.id())).count();
+        long absentBurdeners = content.possibleRoleIds(preset).stream().map(content::role)
+            .filter(role -> role.team() == Team.GOOD && role.archetype() == RoleArchetype.BURDENER)
+            .filter(role -> !role.id().equals("drunk"))
             .filter(role -> !roster.containsRole(role.id())).count();
         long drunkClaims = roster.assignments().values().stream()
             .filter(role -> role.id().equals("drunk"))
@@ -20,10 +30,10 @@ public final class RosterPreflight {
             .anyMatch(role -> role.archetype() == RoleArchetype.INSTIGATOR)
             ? config.instigatorSafeClaimCount()
             : 0;
-        long requiredAbsentVillagers = drunkClaims + instigatorClaims;
-        if (absentVillagers < requiredAbsentVillagers) {
-            errors.add("Not enough absent Villager roles for Drunk identities and Instigator safe claims: "
-                + absentVillagers + " available, " + requiredAbsentVillagers + " required.");
+        long availableInstigatorClaims = absentVillagers - drunkClaims + absentBurdeners;
+        if (availableInstigatorClaims < instigatorClaims) {
+            errors.add("Not enough absent Villager or Burdener roles for Instigator safe claims: "
+                + availableInstigatorClaims + " available, " + instigatorClaims + " required.");
         }
         return List.copyOf(errors);
     }

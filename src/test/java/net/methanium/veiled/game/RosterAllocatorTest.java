@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.UUID;
 import java.util.stream.IntStream;
@@ -17,6 +18,7 @@ import net.methanium.veiled.game.ability.AbilityRegistry;
 import net.methanium.veiled.game.development.DevelopmentAbilities;
 import net.methanium.veiled.game.development.DevelopmentRoles;
 import net.methanium.veiled.game.role.RoleRegistry;
+import net.methanium.veiled.game.role.RosterCounts;
 import net.methanium.veiled.game.role.RosterAllocator;
 
 class RosterAllocatorTest {
@@ -31,7 +33,7 @@ class RosterAllocatorTest {
 
     @Test
     void baronAddsTwoBurdeners() {
-        ArchetypePreset preset = PresetRegistry.get("development");
+        ArchetypePreset preset = testPreset();
         int count = 8;
 
         var publicCounts = preset.countsFor(count);
@@ -48,7 +50,7 @@ class RosterAllocatorTest {
 
     @Test
     void godfatherAddsOneBurdener() {
-        ArchetypePreset preset = PresetRegistry.get("development");
+        ArchetypePreset preset = testPreset();
         int count = 8;
 
         var publicCounts = preset.countsFor(count);
@@ -65,7 +67,7 @@ class RosterAllocatorTest {
 
     @Test
     void baronAndGodfatherReconcileTogether() {
-        ArchetypePreset preset = PresetRegistry.get("development");
+        ArchetypePreset preset = testPreset();
         int count = 8;
 
         var publicCounts = preset.countsFor(count);
@@ -106,5 +108,12 @@ class RosterAllocatorTest {
         return IntStream.range(0, count)
             .mapToObj(ignored -> UUID.randomUUID())
             .toList();
+    }
+
+    private static ArchetypePreset testPreset() {
+        return new ArchetypePreset("test", Map.of(
+            8, new RosterCounts(3, 2, 2, 1),
+            9, new RosterCounts(4, 2, 2, 1)
+        ), RoleRegistry.all().stream().map(role -> role.id()).collect(java.util.stream.Collectors.toSet()));
     }
 }

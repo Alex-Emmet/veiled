@@ -1,4 +1,4 @@
-package net.methanium.veiled.game.production;
+package net.methanium.veiled.game.core;
 
 import java.util.Set;
 
@@ -6,8 +6,8 @@ import net.methanium.veiled.game.status.StatusDefinition;
 import net.methanium.veiled.game.status.StatusExpiry;
 import net.methanium.veiled.game.status.StatusFlag;
 
-public final class ProductionStatuses {
-    private ProductionStatuses() {}
+public final class CoreStatuses {
+    private CoreStatuses() {}
 
     public static final StatusDefinition POISONED = new StatusDefinition(
         "poisoned", "status.veiled.poisoned", StatusExpiry.END_OF_DAY,

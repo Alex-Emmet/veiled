@@ -3,14 +3,27 @@ package net.methanium.veiled.game.action;
 import java.util.UUID;
 
 import net.methanium.veiled.game.death.AttackKind;
+import net.methanium.veiled.game.role.RoleArchetype;
+import net.methanium.veiled.game.role.Team;
 
 public record LethalAttempt(
     UUID source,
     UUID target,
     String abilityId,
     AttackKind attackKind,
-    LethalPolicy policy
+    LethalPolicy policy,
+    SourceRole sourceRole
 ) {
+    public record SourceRole(String roleId, Team team, RoleArchetype archetype) {}
+
+    public LethalAttempt(UUID source, UUID target, String abilityId, AttackKind attackKind, LethalPolicy policy) {
+        this(source, target, abilityId, attackKind, policy, null);
+    }
+
+    public LethalAttempt withSourceRole(SourceRole role) {
+        return new LethalAttempt(source, target, abilityId, attackKind, policy, role);
+    }
+
     public LethalAttempt(UUID source, UUID target, String abilityId) {
         this(source, target, abilityId, AttackKind.ABILITY_KILL, LethalPolicy.NORMAL);
     }

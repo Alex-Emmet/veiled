@@ -1,5 +1,6 @@
 package net.methanium.veiled.game;
 public enum MatchPhase {
+    STARTING,
     MORNING,
     FREE_DAY,
 

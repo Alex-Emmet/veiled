@@ -16,7 +16,6 @@ import net.methanium.veiled.game.ability.TargetSpecContext;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.meeting.MeetingState;
 import net.methanium.veiled.game.role.RoleDefinition;
-import net.methanium.veiled.game.role.RoleRegistry;
 import net.methanium.veiled.game.status.StatusFlag;
 import net.methanium.veiled.network.view.AbilityView;
 import net.methanium.veiled.network.view.AbilityTargetData;
@@ -60,16 +59,17 @@ public final class PlayerViewService {
             viewer.abilities().stream().map(ability -> ability(session, viewer, ability)).toList(),
             prompts(session, viewer),
             viewer.knowledge().entries().stream().map(entry -> new KnowledgeView(
-                entry.type(), entry.targetPlayer(), entry.value(), entry.source(), entry.round()
+                entry.type(), entry.targetPlayer(), entry.value(), entry.source(), entry.round(), entry.phase()
             )).toList(),
             players,
             session.history().publicActions().stream().map(record -> new PublicActionView(
-                record.round(), record.tick(), record.actor(), record.abilityId(),
+                record.round(), record.tick(), record.actor(),
+                net.methanium.veiled.network.view.PublicActionKind.PLAYER_ACTION,
                 AbilityTargetData.from(record.target())
             )).toList(),
             preset(session.publicPreset(), session.players().size()),
-            session.publicPreset().possibleRoleIds().stream()
-                .map(RoleRegistry::get)
+            session.content().possibleRoleIds(session.publicPreset()).stream()
+                .map(session.content()::role)
                 .map(value -> new RolePublicView(value.id(), value.nameTranslationKey(),
                     value.descriptionTranslationKey(), value.team().name(), value.archetype().name(), value.scores().complexity(),
                     value.scores().stability(), value.scores().mimicry()))
@@ -137,8 +137,9 @@ public final class PlayerViewService {
                 || prompt.visibility() == net.methanium.veiled.game.ability.PromptVisibility.PUBLIC)
             .map(prompt -> {
                 AbilityInstance ability = session.findAbility(session.player(prompt.player()), prompt.abilityInstance());
-                return new PendingPromptView(prompt.promptId(), prompt.player(), prompt.abilityInstance(),
-                    ability.definition().id(), prompt.targetSpec(), prompt.visibility(), prompt.choiceRequirement(), prompt.deadlineTick(),
+                return new PendingPromptView(prompt.promptId(), prompt.player(),
+                    prompt.player().equals(viewer.id()) ? ability.definition().id() : null,
+                    prompt.targetSpec(), prompt.visibility(), prompt.choiceRequirement(), prompt.deadlineTick(),
                     prompt.player().equals(viewer.id())
                         && !session.prompts().hasAnswer(prompt.promptId())
                         && prompt.deadlineTick() > session.currentTick());

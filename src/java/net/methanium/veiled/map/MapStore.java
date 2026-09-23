@@ -10,34 +10,39 @@ import java.util.List;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Set;
-import java.util.logging.Logger;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 
-import net.fabricmc.loader.api.FabricLoader;
+import net.methanium.veiled.Veiled;
 
 public final class MapStore {
-    private static final Logger LOGGER = Logger.getLogger(MapStore.class.getName());
     private static final Gson GSON =
         new GsonBuilder()
             .setPrettyPrinting()
             .create();
     private final MapValidationService validation;
+    private final Path directory;
 
-    public MapStore() {
-        this(new MapValidationService());
+    public MapStore(Path directory) {
+        this(directory, new MapValidationService());
     }
 
-    public MapStore(MapValidationService validation) {
+    public MapStore(Path directory, MapValidationService validation) {
+        this.directory = java.util.Objects.requireNonNull(directory);
         this.validation = validation;
     }
 
-    private final Path directory =
-        FabricLoader.getInstance()
-            .getConfigDir()
-            .resolve("veiled")
-            .resolve("maps");
+    private static MapDefinition migrate(MapDefinition map) {
+        if (map == null) throw new IllegalArgumentException("Missing map definition");
+        return switch (map.schemaVersion()) {
+            case 0 -> new MapDefinition(MapDefinition.CURRENT_SCHEMA, map.id(), map.displayName(),
+                map.worldTemplateId(), map.playArea(), map.waitingSpawn(), map.daySpawn(),
+                map.playerSlots(), map.executionPositions(), map.revision());
+            case MapDefinition.CURRENT_SCHEMA -> map;
+            default -> throw new IllegalArgumentException("Unsupported map schema " + map.schemaVersion());
+        };
+    }
 
     public void save(
         MapDefinition map
@@ -79,18 +84,18 @@ public final class MapStore {
                 .forEach(path -> {
                     try {
                         Path mapFile = path.resolve("map.json");
-                        MapDefinition map = GSON.fromJson(
-                            Files.readString(mapFile, StandardCharsets.UTF_8), MapDefinition.class);
+                        MapDefinition map = migrate(GSON.fromJson(
+                            Files.readString(mapFile, StandardCharsets.UTF_8), MapDefinition.class));
                         var report = validation.validateDefinition(map);
                         if (!report.valid()) {
-                            LOGGER.warning("Rejected map " + path + ": " + report.issues());
+                            Veiled.LOGGER.warn("Rejected map {}: {}", path, report.issues());
                         } else if (!ids.add(map.id())) {
-                            LOGGER.warning("Rejected map " + path + ": duplicate map ID '" + map.id() + "'");
+                            Veiled.LOGGER.warn("Rejected map {}: duplicate map ID '{}'", path, map.id());
                         } else {
                             maps.add(map);
                         }
                     } catch (IOException | RuntimeException exception) {
-                        LOGGER.warning("Rejected map " + path + ": " + exception.getMessage());
+                        Veiled.LOGGER.warn("Rejected map {}: {}", path, exception.getMessage());
                     }
                 });
             return List.copyOf(maps);

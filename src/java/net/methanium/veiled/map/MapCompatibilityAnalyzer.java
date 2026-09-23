@@ -18,7 +18,6 @@ public final class MapCompatibilityAnalyzer {
     public MapCompatibilityReport analyze(MapDefinition map, int playerCount, GameConfig config, WorldState worldState) {
         List<ValidationIssue> issues = new ArrayList<>(validation.validateDefinition(map).issues());
         if (map != null && map.playerSlots().size() < playerCount) error(issues, "map.capacity.players", "playerSlots", "Map has fewer player slots than the lobby requires");
-        if (map != null && map.executionPositions().size() < config.configuredExecutionSlots()) error(issues, "map.capacity.executions", "executionPositions", "Map has fewer execution positions than configured");
         if (worldState == WorldState.UNAVAILABLE || worldState == WorldState.FAILED) error(issues, "map.world.unavailable", "worldTemplateId", "Map world is unavailable");
         MapStats stats = map == null ? null : new MapStats(map.playerSlots().size(), map.executionPositions().size(), map.revision(), map.worldTemplateId(), worldState);
         return new MapCompatibilityReport(map, stats, new ValidationReport(issues));

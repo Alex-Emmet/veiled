@@ -1,0 +1,13 @@
+package net.methanium.veiled.game.core;
+
+public final class CoreContent {
+    private static boolean initialized;
+    private CoreContent() {}
+
+    public static void initialize() {
+        if (initialized) return;
+        initialized = true;
+        CoreAbilities.initialize();
+        CoreRoles.initialize();
+    }
+}

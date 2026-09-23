@@ -5,13 +5,11 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
-public final class PossibleRoleDetailScreen extends Screen implements LiveVeiledScreen {
-    private final Screen back;
+public final class PossibleRoleDetailScreen extends VeiledSubScreen {
     private final RolePublicView role;
 
     public PossibleRoleDetailScreen(Screen back, RolePublicView role) {
-        super(Component.translatable(role.name()));
-        this.back = back;
+        super(back, Component.translatable(role.name()));
         this.role = role;
     }
 
@@ -25,7 +23,7 @@ public final class PossibleRoleDetailScreen extends Screen implements LiveVeiled
         addInfo(Component.translatable("screen.veiled.role.archetype", Component.translatable(
             "archetype.veiled." + role.archetype().toLowerCase(java.util.Locale.ROOT))), y);
         y += 23;
-        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), button -> minecraft.gui.setScreen(back))
+        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), button -> goBack())
             .bounds(width / 2 - 100, y + 20, 200, 20).build());
     }
 

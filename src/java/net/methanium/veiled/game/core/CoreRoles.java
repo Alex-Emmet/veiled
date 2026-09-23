@@ -1,4 +1,4 @@
-package net.methanium.veiled.game.production;
+package net.methanium.veiled.game.core;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -6,7 +6,6 @@ import java.util.LinkedHashSet;
 
 import net.methanium.veiled.game.ability.AbilityExecutionMode;
 import net.methanium.veiled.game.ability.AbilityInstance;
-import net.methanium.veiled.game.ability.AbilityRegistry;
 import net.methanium.veiled.game.death.AttackKind;
 import net.methanium.veiled.game.death.DeathInterceptor;
 import net.methanium.veiled.game.death.DeathInterception;
@@ -17,7 +16,6 @@ import net.methanium.veiled.game.information.registration.RegistrationIdentity;
 import net.methanium.veiled.game.information.registration.RegistrationModifier;
 import net.methanium.veiled.game.meeting.VoteModifier;
 import net.methanium.veiled.game.role.RoleArchetype;
-import net.methanium.veiled.game.role.RoleCatalog;
 import net.methanium.veiled.game.role.RoleDefinition;
 import net.methanium.veiled.game.role.RoleModifierBinding;
 import net.methanium.veiled.game.role.RoleRegistry;
@@ -31,10 +29,10 @@ import net.methanium.veiled.game.win.RoleWinRule;
 import net.methanium.veiled.game.win.StandardWinRules;
 import net.methanium.veiled.game.win.WinSuppressionRule;
 
-public final class ProductionRoles {
+public final class CoreRoles {
     private static boolean initialized;
 
-    private ProductionRoles() {}
+    private CoreRoles() {}
 
     public static void initialize() {
         if (initialized) return;
@@ -117,31 +115,32 @@ public final class ProductionRoles {
                 return new DeathInterception.Unchanged(request);
             }
             return new DeathInterception.Redirected(new DeathRequest(context.session().random().choose(replacement).id(),
-                request.cause(), request.sources(), request.replaceable()));
+                request.cause(), request.sources(), request.replaceable(), request.attempts()));
         };
     }
 
     private static VoteModifier butlerVote() {
         return (voter, baseVote, context) -> {
             if (!baseVote || context.session() == null) return false;
-            var master = context.session().player(voter).role().memory().get(ProductionMemoryKeys.BUTLER_MASTER);
+            var master = context.session().player(voter).role().memory().get(CoreMemoryKeys.BUTLER_MASTER);
             return master.map(id -> context.baseVotes().getOrDefault(id, false)).orElse(false);
         };
     }
 
     private static RoleSetupHook drunkSetup() {
         return (session, player, role) -> {
-            List<RoleDefinition> possible = session.publicPreset().possibleRoleIds().stream()
-                .map(RoleRegistry::get)
+            List<RoleDefinition> possible = session.content().possibleRoleIds(session.publicPreset()).stream()
+                .map(session.content()::role)
                 .filter(candidate -> candidate.archetype() == RoleArchetype.VILLAGER)
                 .filter(candidate -> !session.roster().containsRole(candidate.id()))
                 .toList();
             if (possible.isEmpty()) return;
             RoleDefinition apparent = session.random().choose(possible);
             role.setApparentDefinition(apparent);
+            player.nextRoleGeneration();
             player.abilities().clear();
             for (String abilityId : apparent.abilityIds()) {
-                AbilityInstance ability = new AbilityInstance(AbilityRegistry.get(abilityId));
+                AbilityInstance ability = session.newAbilityInstance(player, session.content().ability(abilityId));
                 ability.setExecutionMode(AbilityExecutionMode.DUD);
                 player.abilities().add(ability);
             }
@@ -152,7 +151,8 @@ public final class ProductionRoles {
         return (context, current) -> {
             var possibilities = new LinkedHashSet<RegistrationIdentity>();
             possibilities.add(current);
-            context.session().publicPreset().possibleRoleIds().stream().map(RoleRegistry::get)
+            context.session().content().possibleRoleIds(context.session().publicPreset()).stream()
+                .map(context.session().content()::role)
                 .filter(role -> role.team() == Team.BAD)
                 .filter(role -> role.archetype() == RoleArchetype.ACCOMPLICE
                     || role.archetype() == RoleArchetype.INSTIGATOR)
@@ -166,7 +166,8 @@ public final class ProductionRoles {
         return (context, current) -> {
             var possibilities = new LinkedHashSet<RegistrationIdentity>();
             possibilities.add(current);
-            context.session().publicPreset().possibleRoleIds().stream().map(RoleRegistry::get)
+            context.session().content().possibleRoleIds(context.session().publicPreset()).stream()
+                .map(context.session().content()::role)
                 .filter(role -> role.team() == Team.GOOD && role.archetype() == RoleArchetype.VILLAGER)
                 .map(role -> new RegistrationIdentity(role.id(), role.team(), role.archetype()))
                 .forEach(possibilities::add);
@@ -231,7 +232,7 @@ public final class ProductionRoles {
             List<RoleWinRule> extraWinRules, List<WinSuppressionRule> winSuppressions) {
         List<RoleWinRule> winRules = List.copyOf(extraWinRules);
         RoleRegistry.register(new RoleDefinition(id, "role.veiled." + id + ".name", "role.veiled." + id + ".description",
-            team, archetype, abilities, modifier, votes, deaths, registrations, immunities, scores, RoleCatalog.PRODUCTION,
+            team, archetype, abilities, modifier, votes, deaths, registrations, immunities, scores,
             setup, winRules, winSuppressions));
     }
 }

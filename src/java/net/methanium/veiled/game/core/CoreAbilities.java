@@ -1,4 +1,4 @@
-package net.methanium.veiled.game.production;
+package net.methanium.veiled.game.core;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -7,7 +7,6 @@ import java.util.UUID;
 import net.methanium.veiled.game.ability.AbilityAvailability;
 import net.methanium.veiled.game.ability.AbilityAvailabilityRule;
 import net.methanium.veiled.game.ability.AbilityDefinition;
-import net.methanium.veiled.game.ability.AbilityRegistry;
 import net.methanium.veiled.game.ability.AbilityTarget;
 import net.methanium.veiled.game.ability.AbilityTrigger;
 import net.methanium.veiled.game.ability.ActionVisibility;
@@ -53,12 +52,12 @@ import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.game.role.Team;
 
-public final class ProductionAbilities {
+public final class CoreAbilities {
     private static boolean initialized;
     private static final AbilityAvailabilityRule MOONCHILD_PENDING = context ->
-        context.actor().role().memory().get(ProductionMemoryKeys.MOONCHILD_PENDING_TARGET).isPresent();
+        context.actor().role().memory().get(CoreMemoryKeys.MOONCHILD_PENDING_TARGET).isPresent();
 
-    private ProductionAbilities() {}
+    private CoreAbilities() {}
 
     public static void initialize() {
         if (initialized) return;
@@ -73,7 +72,7 @@ public final class ProductionAbilities {
 
     private static void startInformation() {
         AbilityBuilders.startInfo("instigator_safe_claims", (context, intent, effects) -> {
-            for (var role : context.session().roleKnowledge().randomSafeClaimVillagerRoles(
+            for (var role : context.session().roleKnowledge().randomSafeClaimRoles(
                     context.session().config().instigatorSafeClaimCount(), context.session().random())) {
                 effects.knowledge(new KnowledgeGrant(intent.actorId(), new KnowledgeEntry(
                     ObservationType.ROLE_ABSENT, null, InformationValue.role(role.id()), "instigator_safe_claim")));
@@ -123,8 +122,8 @@ public final class ProductionAbilities {
                 .filter(player -> !player.id().equals(intent.actorId()))
                 .filter(player -> player.role().definition().team() == Team.GOOD)
                 .toList();
-            if (!good.isEmpty()) context.player(intent.actorId()).role().memory()
-                .set(ProductionMemoryKeys.FORTUNE_RED_HERRING, context.session().random().choose(good).id());
+            if (!good.isEmpty()) effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(),
+                CoreMemoryKeys.FORTUNE_RED_HERRING, context.session().random().choose(good).id()));
             return true;
         });
         AbilityBuilders.startInfo("grandmother_setup", DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
@@ -134,8 +133,8 @@ public final class ProductionAbilities {
                 .toList();
             if (!good.isEmpty()) {
                 var linked = context.session().random().choose(good);
-                context.player(intent.actorId()).role().memory()
-                    .set(ProductionMemoryKeys.GRANDMOTHER_LINKED_PLAYER, linked.id());
+                effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(),
+                    CoreMemoryKeys.GRANDMOTHER_LINKED_PLAYER, linked.id()));
                 observe(effects, intent.actorId(), null, ObservationType.CUSTOM,
                     InformationValue.playerRoles(List.of(new net.methanium.veiled.game.information.PlayerRoleValue(
                         linked.id(), context.registration().resolve(linked.id()).roleId()))),
@@ -154,7 +153,7 @@ public final class ProductionAbilities {
             }
             observe(effects, intent.actorId(), null, ObservationType.COUNT_RESULT,
                 InformationValue.integer(distance == Integer.MAX_VALUE ? 0 : distance),
-                InformationRecipientPolicy.ALIVE_ONLY, ProductionInformationDomains.clockmaker(context));
+                InformationRecipientPolicy.ALIVE_ONLY, CoreInformationDomains.clockmaker(context));
             return true;
         });
         AbilityBuilders.startInfo("godfather_info", (context, intent, effects) -> {
@@ -180,7 +179,7 @@ public final class ProductionAbilities {
                 if (context.registration().resolve(neighbor).team() == Team.BAD) count++;
             }
             observe(effects, owner.id(), null, ObservationType.COUNT_RESULT, InformationValue.integer(count),
-                InformationRecipientPolicy.ALIVE_ONLY, ProductionInformationDomains.empath(context, neighbors.size()));
+                InformationRecipientPolicy.ALIVE_ONLY, CoreInformationDomains.empath(context, neighbors.size()));
             return true;
         });
         AbilityBuilders.nightlyInfo("undertaker_info", AbilityAvailability.NOT_FIRST_NIGHT, DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
@@ -197,7 +196,7 @@ public final class ProductionAbilities {
             int count = (int) context.session().players().stream().filter(player -> !player.alive())
                 .filter(player -> context.registration().resolve(player.id()).team() == Team.BAD).count();
             observe(effects, intent.actorId(), null, ObservationType.COUNT_RESULT, InformationValue.integer(count),
-                InformationRecipientPolicy.ALIVE_ONLY, ProductionInformationDomains.oracle(context));
+                InformationRecipientPolicy.ALIVE_ONLY, CoreInformationDomains.oracle(context));
             return true;
         });
         AbilityBuilders.nightlyInfo("town_crier_info", AbilityAvailability.NOT_FIRST_NIGHT, DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
@@ -232,10 +231,10 @@ public final class ProductionAbilities {
             return true;
         });
         AbilityBuilders.nightlyInfo("juggler_result", context -> context.actor().role().memory()
-                .get(ProductionMemoryKeys.JUGGLER_GUESSES).isPresent()
-                && !context.actor().role().memory().getOrDefault(ProductionMemoryKeys.JUGGLER_RESULT_RESOLVED, false), DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
+                .get(CoreMemoryKeys.JUGGLER_GUESSES).isPresent()
+                && !context.actor().role().memory().getOrDefault(CoreMemoryKeys.JUGGLER_RESULT_RESOLVED, false), DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
             var guesses = context.player(intent.actorId()).role().memory().getOrDefault(
-                ProductionMemoryKeys.JUGGLER_GUESSES, List.of());
+                CoreMemoryKeys.JUGGLER_GUESSES, List.of());
             int correct = 0;
             for (Object value : guesses) {
                 var guess = (net.methanium.veiled.game.ability.PlayerRoleGuess) value;
@@ -245,15 +244,15 @@ public final class ProductionAbilities {
                 ObservationType.COUNT_RESULT, InformationValue.integer(correct), InformationRecipientPolicy.ALIVE_ONLY,
                 InformationDomains.integerRange(0, guesses.size()));
             if (context.player(intent.actorId()).role().memory()
-                    .getOrDefault(ProductionMemoryKeys.JUGGLER_RESULT_UNRELIABLE, false)) {
+                    .getOrDefault(CoreMemoryKeys.JUGGLER_RESULT_UNRELIABLE, false)) {
                 request = request.forcedUnreliable();
             }
             effects.observe(request);
-            effects.setRoleMemory(new RoleMemorySetEffect(intent.actorId(), ProductionMemoryKeys.JUGGLER_RESULT_RESOLVED,
+            effects.setRoleMemory(new RoleMemorySetEffect(intent.actorId(), CoreMemoryKeys.JUGGLER_RESULT_RESOLVED,
                 true, RoleMemoryEffectPolicy.ALWAYS));
-            effects.removeRoleMemory(new RoleMemoryRemoveEffect(intent.actorId(), ProductionMemoryKeys.JUGGLER_GUESSES,
+            effects.removeRoleMemory(new RoleMemoryRemoveEffect(intent.actorId(), CoreMemoryKeys.JUGGLER_GUESSES,
                 RoleMemoryEffectPolicy.ALWAYS));
-            effects.removeRoleMemory(new RoleMemoryRemoveEffect(intent.actorId(), ProductionMemoryKeys.JUGGLER_RESULT_UNRELIABLE,
+            effects.removeRoleMemory(new RoleMemoryRemoveEffect(intent.actorId(), CoreMemoryKeys.JUGGLER_RESULT_UNRELIABLE,
                 RoleMemoryEffectPolicy.ALWAYS));
             return true;
         });
@@ -262,9 +261,9 @@ public final class ProductionAbilities {
             (context, intent, effects) -> {
                 var owner = context.player(intent.actorId());
                 UUID target = owner.role().memory()
-                    .get(ProductionMemoryKeys.MOONCHILD_PENDING_TARGET).orElse(null);
+                    .get(CoreMemoryKeys.MOONCHILD_PENDING_TARGET).orElse(null);
                 if (target == null) return false;
-                effects.roleMemory(new RoleMemoryEffect.Remove(owner.id(), ProductionMemoryKeys.MOONCHILD_PENDING_TARGET));
+                effects.roleMemory(new RoleMemoryEffect.Remove(owner.id(), CoreMemoryKeys.MOONCHILD_PENDING_TARGET));
                 var victim = context.session().findPlayer(target);
                 if (victim != null && victim.alive()) {
                     effects.lethal(new LethalAttempt(owner.id(), target, "moonchild_resolve",
@@ -302,9 +301,9 @@ public final class ProductionAbilities {
             AbilityAvailability.FIRST_DAY_ONLY, 1, UseResetPolicy.NEVER, ActionVisibility.PUBLIC,
             DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
                 var guesses = ((AbilityTarget.GuessListTarget) intent.target()).guesses();
-                effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), ProductionMemoryKeys.JUGGLER_GUESSES, guesses));
+                effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), CoreMemoryKeys.JUGGLER_GUESSES, guesses));
                 effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(),
-                    ProductionMemoryKeys.JUGGLER_RESULT_UNRELIABLE, context.unreliableInformation()));
+                    CoreMemoryKeys.JUGGLER_RESULT_UNRELIABLE, context.unreliableInformation()));
                 return true;
             });
     }
@@ -316,7 +315,7 @@ public final class ProductionAbilities {
             DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
                 var targets = ((AbilityTarget.PlayerListTarget) intent.target()).players();
                 UUID redHerring = context.player(intent.actorId()).role().memory()
-                    .getOrDefault(ProductionMemoryKeys.FORTUNE_RED_HERRING, null);
+                    .getOrDefault(CoreMemoryKeys.FORTUNE_RED_HERRING, null);
                 boolean instigator = targets.stream().anyMatch(target ->
                     context.registration().resolve(target).archetype() == RoleArchetype.INSTIGATOR
                     || target.equals(redHerring));
@@ -345,7 +344,7 @@ public final class ProductionAbilities {
         AbilityBuilders.nightAction("butler_choose", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
             AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.CONTROL,
             (context, intent, effects) -> {
-                effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), ProductionMemoryKeys.BUTLER_MASTER,
+                effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), CoreMemoryKeys.BUTLER_MASTER,
                     ((AbilityTarget.PlayerTarget) intent.target()).playerId()));
                 return true;
             });
@@ -353,11 +352,11 @@ public final class ProductionAbilities {
             AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.INFORMATION_MODIFIERS,
             (context, intent, effects) -> {
                 effects.status(new StatusApplication(intent.actorId(), ((AbilityTarget.PlayerTarget) intent.target()).playerId(),
-                    ProductionStatuses.POISONED, 1));
+                    CoreStatuses.POISONED, 1));
                 return true;
             });
         AbilityBuilders.nightAction("godfather_kill", TargetRules.LIVING_PLAYER, TargetSpec.player(true, false),
-            context -> context.session().round() > 1 && context.session().history().deathsToday(context.session().round()).stream()
+            context -> context.session().round() > 0 && context.session().history().deathsToday(context.session().round()).stream()
                 .anyMatch(death -> death.victimRole() != null && death.victimRole().archetype() == RoleArchetype.BURDENER),
             1, UseResetPolicy.EACH_NIGHT, ResolutionStep.PROTECTION_AND_LETHAL,
             (context, intent, effects) -> {
@@ -377,7 +376,7 @@ public final class ProductionAbilities {
             1, UseResetPolicy.EACH_NIGHT, ResolutionStep.INFORMATION_MODIFIERS,
             (context, intent, effects) -> {
                 effects.status(new StatusApplication(intent.actorId(), ((AbilityTarget.PlayerTarget) intent.target()).playerId(),
-                    ProductionStatuses.WITCH_CURSE, 1));
+                    CoreStatuses.WITCH_CURSE, 1));
                 return true;
             });
         AbilityBuilders.nightAction("imp_kill", TargetRules.LIVING_PLAYER, TargetSpec.player(true, true),
@@ -414,15 +413,15 @@ public final class ProductionAbilities {
                 var targets = ((AbilityTarget.PlayerListTarget) intent.target()).players();
                 if (!charged && targets.isEmpty()) {
                     effects.abilityMemory(new net.methanium.veiled.game.action.AbilityMemoryEffect.Set<>(intent.actorId(),
-                        ability.instanceId(), ProductionMemoryKeys.PO_CHARGE_ROUND, context.session().round()));
+                        ability.instanceId(), CoreMemoryKeys.PO_CHARGE_ROUND, context.session().round()));
                 } else if (charged) {
                     for (UUID target : targets) effects.lethal(new LethalAttempt(intent.actorId(), target, "po_kill",
                         AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
                     effects.abilityMemory(new net.methanium.veiled.game.action.AbilityMemoryEffect.Remove(intent.actorId(),
-                        ability.instanceId(), ProductionMemoryKeys.PO_CHARGE_ROUND));
+                        ability.instanceId(), CoreMemoryKeys.PO_CHARGE_ROUND));
                 } else {
                     effects.abilityMemory(new net.methanium.veiled.game.action.AbilityMemoryEffect.Remove(intent.actorId(),
-                        ability.instanceId(), ProductionMemoryKeys.PO_CHARGE_ROUND));
+                        ability.instanceId(), CoreMemoryKeys.PO_CHARGE_ROUND));
                     effects.lethal(new LethalAttempt(intent.actorId(), targets.getFirst(), "po_kill",
                         AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
                 }
@@ -445,11 +444,11 @@ public final class ProductionAbilities {
             DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
                 String actual = context.registration().resolve(target).roleId();
-                List<String> good = context.session().publicPreset().possibleRoleIds().stream().sorted()
-                    .map(net.methanium.veiled.game.role.RoleRegistry::get)
+                List<String> good = context.session().content().possibleRoleIds(context.session().publicPreset()).stream().sorted()
+                    .map(context.session().content()::role)
                     .filter(role -> role.team() == Team.GOOD).map(role -> role.id()).filter(role -> !role.equals(actual)).toList();
-                List<String> bad = context.session().publicPreset().possibleRoleIds().stream().sorted()
-                    .map(net.methanium.veiled.game.role.RoleRegistry::get)
+                List<String> bad = context.session().content().possibleRoleIds(context.session().publicPreset()).stream().sorted()
+                    .map(context.session().content()::role)
                     .filter(role -> role.team() == Team.BAD).map(role -> role.id()).filter(role -> !role.equals(actual)).toList();
                 List<String> pair = new ArrayList<>();
                 if (context.registration().resolve(target).team() == Team.GOOD) {
@@ -469,12 +468,12 @@ public final class ProductionAbilities {
                 context.session().player(intent.actorId()).abilities().stream()
                     .filter(ability -> ability.definition().id().equals("po_kill"))
                     .filter(ability -> {
-                        Integer chargeRound = ability.memory().get(ProductionMemoryKeys.PO_CHARGE_ROUND).orElse(null);
+                        Integer chargeRound = ability.memory().get(CoreMemoryKeys.PO_CHARGE_ROUND).orElse(null);
                         return chargeRound != null && context.session().round() > chargeRound + 1;
                     })
                     .forEach(ability -> effects.abilityMemory(
                         new net.methanium.veiled.game.action.AbilityMemoryEffect.Remove(intent.actorId(),
-                            ability.instanceId(), ProductionMemoryKeys.PO_CHARGE_ROUND)));
+                            ability.instanceId(), CoreMemoryKeys.PO_CHARGE_ROUND)));
                 return true;
             });
         AbilityBuilders.eventTrigger("ravenkeeper_info", AbilityTrigger.ON_DEATH,
@@ -493,10 +492,10 @@ public final class ProductionAbilities {
         AbilityBuilders.eventTrigger("virgin_trigger", AbilityTrigger.ON_NOMINATION,
             (session, owner, ability, event) -> event instanceof GameEvent.PlayerNominated nomination
                 && nomination.nominee().equals(owner.id())
-                && !owner.role().memory().getOrDefault(ProductionMemoryKeys.VIRGIN_USED, false), TargetRules.NONE,
+                && !owner.role().memory().getOrDefault(CoreMemoryKeys.VIRGIN_USED, false), TargetRules.NONE,
             TargetSpec.none(), OwnerLifePolicy.ALIVE_ONLY, TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE,
             (context, intent, effects) -> {
-                effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), ProductionMemoryKeys.VIRGIN_USED, true));
+                effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), CoreMemoryKeys.VIRGIN_USED, true));
                 var nomination = (GameEvent.PlayerNominated) context.event();
                 if (context.registration().resolve(nomination.nominator()).archetype() == RoleArchetype.VILLAGER) {
                     effects.execution(new ExecutionEffect(intent.actorId(), nomination.nominator(), true));
@@ -506,8 +505,8 @@ public final class ProductionAbilities {
         AbilityBuilders.eventTrigger("grandmother_death", AbilityTrigger.ON_DEATH,
             (session, owner, ability, event) -> event instanceof GameEvent.PlayerDied death
                 && death.causedByInstigatorKill()
-                && owner.role().memory().get(ProductionMemoryKeys.GRANDMOTHER_LINKED_PLAYER).orElse(null) != null
-                && death.player().equals(owner.role().memory().get(ProductionMemoryKeys.GRANDMOTHER_LINKED_PLAYER).orElse(null)),
+                && owner.role().memory().get(CoreMemoryKeys.GRANDMOTHER_LINKED_PLAYER).orElse(null) != null
+                && death.player().equals(owner.role().memory().get(CoreMemoryKeys.GRANDMOTHER_LINKED_PLAYER).orElse(null)),
             TargetRules.NONE, TargetSpec.none(), OwnerLifePolicy.ALIVE_ONLY, TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE,
             (context, intent, effects) -> {
                 effects.lethal(new LethalAttempt(intent.actorId(), intent.actorId(), "grandmother_death", AttackKind.SPECIAL, LethalPolicy.NORMAL));
@@ -548,12 +547,12 @@ public final class ProductionAbilities {
                         && death.phase() == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION) {
                     effects.lethal(new LethalAttempt(intent.actorId(), target, "moonchild_choice", AttackKind.SPECIAL, LethalPolicy.NORMAL));
                 } else effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(),
-                    ProductionMemoryKeys.MOONCHILD_PENDING_TARGET, target));
+                    CoreMemoryKeys.MOONCHILD_PENDING_TARGET, target));
                 return true;
             });
         AbilityBuilders.eventTrigger("butler_clear_master", AbilityTrigger.ON_DEATH, EventRules.OWNER_DEATH,
             OwnerLifePolicy.ON_DEATH_ONLY, -1, UseResetPolicy.NEVER, (context, intent, effects) -> {
-                effects.roleMemory(new RoleMemoryEffect.Remove(intent.actorId(), ProductionMemoryKeys.BUTLER_MASTER));
+                effects.roleMemory(new RoleMemoryEffect.Remove(intent.actorId(), CoreMemoryKeys.BUTLER_MASTER));
                 return true;
             });
         AbilityBuilders.eventTrigger("scarlet_woman_change", AbilityTrigger.ON_DEATH,
@@ -593,13 +592,13 @@ public final class ProductionAbilities {
         AbilityBuilders.eventTrigger("witch_trigger", AbilityTrigger.ON_NOMINATION,
             (session, owner, ability, event) -> event instanceof GameEvent.PlayerNominated nomination
                 && owner.alive() && session.players().stream().filter(value -> value.alive()).count() > 3
-                && session.statuses().find(session.player(nomination.nominator()), ProductionStatuses.WITCH_CURSE)
+                && session.statuses().find(session.player(nomination.nominator()), CoreStatuses.WITCH_CURSE)
                     .map(status -> owner.id().equals(status.source())).orElse(false),
             OwnerLifePolicy.ALIVE_ONLY, -1, UseResetPolicy.NEVER,
             (context, intent, effects) -> {
                 var nomination = (GameEvent.PlayerNominated) context.event();
                 effects.lethal(new LethalAttempt(intent.actorId(), nomination.nominator(), "witch_trigger", AttackKind.ABILITY_KILL, LethalPolicy.NORMAL));
-                effects.removeStatus(new StatusRemoval(intent.actorId(), nomination.nominator(), ProductionStatuses.WITCH_CURSE));
+                effects.removeStatus(new StatusRemoval(intent.actorId(), nomination.nominator(), CoreStatuses.WITCH_CURSE));
                 return true;
             });
     }
@@ -626,7 +625,7 @@ public final class ProductionAbilities {
 
     private static boolean isPoChargedForRound(net.methanium.veiled.game.GameSession session,
             net.methanium.veiled.game.ability.AbilityInstance ability) {
-        Integer chargeRound = ability.memory().get(ProductionMemoryKeys.PO_CHARGE_ROUND).orElse(null);
+        Integer chargeRound = ability.memory().get(CoreMemoryKeys.PO_CHARGE_ROUND).orElse(null);
         return chargeRound != null && session.round() == chargeRound + 1;
     }
 

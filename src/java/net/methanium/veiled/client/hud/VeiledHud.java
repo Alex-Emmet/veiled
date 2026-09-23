@@ -102,6 +102,7 @@ public final class VeiledHud {
     private static Component timerLabel(PlayerGameView view) {
         if (view.phase() != MatchPhase.MEETING) {
             return switch (view.phase()) {
+                case STARTING -> Component.translatable("hud.veiled.phase.night");
                 case MORNING -> Component.translatable("hud.veiled.phase.morning");
                 case FREE_DAY -> Component.translatable("hud.veiled.phase.free_day");
                 case RETURN_HOME -> Component.translatable("hud.veiled.phase.return_home");

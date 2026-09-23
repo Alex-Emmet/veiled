@@ -8,16 +8,17 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.config.ArchetypePreset;
 import net.methanium.veiled.config.ConfigStore;
 import net.methanium.veiled.config.ConfigValidator;
-import net.methanium.veiled.config.PresetRegistry;
 import net.methanium.veiled.config.WaitingConfig;
+import net.methanium.veiled.debug.MatchAuditStore;
 import net.methanium.veiled.game.GameSession;
+import net.methanium.veiled.game.ContentCatalog;
 import net.methanium.veiled.game.GameState;
 import net.methanium.veiled.game.ability.AbilityTarget;
 import net.methanium.veiled.game.meeting.HandState;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.role.RoleRoster;
 import net.methanium.veiled.game.role.RosterAllocator;
-import net.methanium.veiled.game.presentation.GamePresentation;
+import net.methanium.veiled.server.match.MinecraftPresentation;
 import net.methanium.veiled.map.MapAdministrationService;
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.MapEditorService;
@@ -40,24 +41,32 @@ public final class GameManager {
     private final MapRepository maps;
     private final MapAdministrationService mapAdmin;
     private final WorldManager worldManager;
+    private final GameSessionFactory sessions;
+    private final ContentCatalog content;
     private GameSession session;
 
     private static final int INVENTORY_SWEEP_INTERVAL = 20;
 
     public GameManager(MinecraftServer server) {
         this.server = server;
-        GamePresentation.clearStaleMatchTeam(server);
+        MinecraftPresentation.clearStaleMatchTeam(server);
         waitingConfig = ConfigStore.loadWaitingConfig();
         MapValidationService validation = new MapValidationService();
-        maps = new MapRepository(new MapStore(validation), validation);
+        content = ContentCatalog.fromRegistries();
+        maps = new MapRepository(new MapStore(net.fabricmc.loader.api.FabricLoader.getInstance()
+            .getConfigDir().resolve("veiled").resolve("maps"), validation), validation);
         worldManager = new ExistingLevelWorldManager(server);
+        sessions = new GameSessionFactory(server, hands, worldManager, MatchAuditStore.defaultStore(), content);
         mapAdmin = new MapAdministrationService(new MapEditorService(maps), () -> session == null);
     }
 
     public void tick() {
         long tick = server.getTickCount();
         if (tick % INVENTORY_SWEEP_INTERVAL == 0) enforceInventories();
-        if (session != null) session.tick(tick);
+        GameSession active = session;
+        if (active == null) return;
+        active.tick(tick);
+        if (active.finished()) finishSession(active);
     }
 
     public void startGame() {
@@ -66,16 +75,16 @@ public final class GameManager {
         if (!check.ready()) throw new VeiledOperationException(check.issues().stream()
             .filter(issue -> issue.severity() == IssueSeverity.ERROR).map(ValidationIssue::message).toList());
         List<UUID> participants = List.copyOf(check.players());
-        ArchetypePreset preset = PresetRegistry.get(waitingConfig.presetId());
+        ArchetypePreset preset = content.preset(waitingConfig.presetId());
         long matchSeed = new java.util.SplittableRandom().nextLong();
-        RoleRoster preparedRoster = new RosterAllocator().allocate(
+        RoleRoster preparedRoster = new RosterAllocator(content).allocate(
             participants, preset, List.of(), new java.util.Random(matchSeed));
         List<String> rosterErrors = net.methanium.veiled.game.role.RosterPreflight.validate(
-            preset, preparedRoster, waitingConfig.gameConfig());
+            preset, preparedRoster, waitingConfig.gameConfig(), content);
         if (!rosterErrors.isEmpty()) throw new VeiledOperationException(rosterErrors);
 
-        GameSession candidate = GameSession.create(server, waitingConfig, preset, participants, maps.require(waitingConfig.mapId()),
-            preparedRoster, matchSeed, hands, worldManager);
+        GameSession candidate = sessions.create(waitingConfig, preset, participants, maps.require(waitingConfig.mapId()),
+            preparedRoster, matchSeed);
         session = candidate;
         try {
             candidate.start();
@@ -93,9 +102,10 @@ public final class GameManager {
     }
 
     public void toggleHand(UUID playerId) {
+        if (session != null) session.requireParticipant(playerId);
         HandState state = hands.toggle(playerId);
         broadcastHandState(playerId, state);
-        if (session != null) session.synchronizeViewsPublic();
+        if (session != null) session.views().publishAll();
     }
 
     private void broadcastHandState(UUID playerId, HandState state) {
@@ -159,7 +169,7 @@ public final class GameManager {
 
     public void selectPreset(String id) {
         requireWaiting();
-        PresetRegistry.get(id);
+        content.preset(id);
         waitingConfig = waitingConfig.withPresetId(id);
         ConfigStore.saveWaitingConfig(waitingConfig);
     }
@@ -168,7 +178,7 @@ public final class GameManager {
         requireWaiting();
         WaitingConfig loaded = ConfigStore.loadWaitingConfig();
         if (loaded.mapId() == null || maps.get(loaded.mapId()) == null) throw new IllegalArgumentException("Unknown configured map: " + loaded.mapId());
-        PresetRegistry.get(loaded.presetId());
+        content.preset(loaded.presetId());
         ConfigValidator.validate(loaded);
         waitingConfig = loaded;
     }
@@ -223,7 +233,7 @@ public final class GameManager {
     }
 
     public void resynchronize(UUID playerId) {
-        if (session != null) session.synchronizePlayer(playerId);
+        if (session != null) session.views().publish(playerId);
     }
 
     public void finishSession(GameSession finished) {
@@ -245,7 +255,7 @@ public final class GameManager {
 
         ArchetypePreset preset = null;
         if (waitingConfig.presetId() == null) issues.add(error("preset.selection.missing", "presetId", "No role preset selected."));
-        else preset = PresetRegistry.find(waitingConfig.presetId());
+        else preset = content.presets().get(waitingConfig.presetId());
         if (waitingConfig.presetId() != null && preset == null) {
             issues.add(error("preset.unknown", "presetId", "Unknown preset: " + waitingConfig.presetId()));
         }
@@ -292,12 +302,13 @@ public final class GameManager {
         if (gamePlayer == null) {
             player.setGameMode(GameType.ADVENTURE);
             if (session.map().waitingSpawn() != null) {
-                session.teleportToRegion(player, session.map().waitingSpawn());
+                MinecraftPlayerAdapter.teleport(player,
+                    worldManager.requireLoaded(session.map().worldTemplateId()), session.map().waitingSpawn());
             }
             return;
         }
         gamePlayer.setConnected(true);
-        session.restoreMatchState(player);
+        session.restoreMatchState(player.getUUID());
     }
 
     public void onDisconnect(ServerPlayer player) {

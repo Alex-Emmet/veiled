@@ -13,8 +13,7 @@ import net.methanium.veiled.client.VeiledClientActions;
 import net.methanium.veiled.game.ability.PlayerRoleGuess;
 import net.methanium.veiled.network.view.AbilityView;
 
-public final class GuessListScreen extends Screen implements LiveVeiledScreen {
-    private final Screen back;
+public final class GuessListScreen extends VeiledSubScreen {
     private final AbilityView ability;
     private final List<PlayerRoleGuess> guesses;
     private final UUID selectedPlayer;
@@ -24,8 +23,7 @@ public final class GuessListScreen extends Screen implements LiveVeiledScreen {
     }
 
     private GuessListScreen(Screen back, AbilityView ability, List<PlayerRoleGuess> guesses, UUID selectedPlayer) {
-        super(ClientText.ability(ability.id()));
-        this.back = back;
+        super(back, ClientText.ability(ability.id()));
         this.ability = ability;
         this.guesses = List.copyOf(guesses);
         this.selectedPlayer = selectedPlayer;
@@ -40,30 +38,30 @@ public final class GuessListScreen extends Screen implements LiveVeiledScreen {
                 if (guesses.size() >= ability.targetSpec().maximumPlayers()) break;
                 if (guesses.stream().anyMatch(guess -> guess.player().equals(player.id()))) continue;
                 addRenderableWidget(Button.builder(Component.literal(player.name()), ignored ->
-                    minecraft.gui.setScreen(new GuessListScreen(back, ability, guesses, player.id()))
+                    minecraft.gui.setScreen(new GuessListScreen(backScreen(), ability, guesses, player.id()))
                 ).bounds(width / 2 - 100, y, 200, 20).build());
                 y += 22;
             }
         } else if (selectedPlayer != null && view != null) {
             addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back_to_players"), ignored ->
-                minecraft.gui.setScreen(new GuessListScreen(back, ability, guesses, null))
+                minecraft.gui.setScreen(new GuessListScreen(backScreen(), ability, guesses, null))
             ).bounds(width / 2 - 100, y, 200, 20).build());
             y += 22;
             for (var role : view.possibleRoles()) {
                 addRenderableWidget(Button.builder(ClientText.role(role.id()), ignored -> {
                     List<PlayerRoleGuess> next = new ArrayList<>(guesses);
                     next.add(new PlayerRoleGuess(selectedPlayer, role.id()));
-                    minecraft.gui.setScreen(new GuessListScreen(back, ability, next, null));
+                    minecraft.gui.setScreen(new GuessListScreen(backScreen(), ability, next, null));
                 }).bounds(width / 2 - 100, y, 200, 20).build());
                 y += 22;
             }
         }
         addRenderableWidget(Button.builder(Component.translatable("gui.veiled.submit_count", guesses.size()), ignored -> {
             VeiledClientActions.selectGuessList(ability.instanceId(), guesses);
-            minecraft.gui.setScreen(back);
+            goBack();
         }).bounds(width / 2 - 100, y, 200, 20).build());
         y += 24;
-        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), ignored -> minecraft.gui.setScreen(back))
+        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), ignored -> goBack())
             .bounds(width / 2 - 100, y, 200, 20).build());
     }
 

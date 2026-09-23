@@ -6,6 +6,6 @@ public record PublicActionView(
     int round,
     long tick,
     UUID actorId,
-    String abilityId,
+    PublicActionKind kind,
     AbilityTargetData target
 ) {}

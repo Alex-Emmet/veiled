@@ -29,6 +29,7 @@ public final class GamePlayer {
         new ArrayList<>();
 
     private int seatIndex = -1;
+    private int roleGeneration;
 
     private boolean nightReady;
 
@@ -104,6 +105,10 @@ public final class GamePlayer {
     public void setSeatIndex(int seatIndex) {
         this.seatIndex = seatIndex;
     }
+
+    public int roleGeneration() { return roleGeneration; }
+
+    public int nextRoleGeneration() { return ++roleGeneration; }
 
     public boolean nightReady() {
         return nightReady;

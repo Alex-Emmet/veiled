@@ -43,7 +43,7 @@ public final class RuleResolutionCoordinator {
                 List<PendingAbilityPrompt> prompts = session.events().collectPrompts(candidates);
                 if (!prompts.isEmpty()) {
                     session.prompts().openBatch(prompts);
-                    session.synchronizeViewsPublic();
+        session.views().publishAll();
                     return;
                 }
             }

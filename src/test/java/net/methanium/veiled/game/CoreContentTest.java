@@ -14,18 +14,14 @@ import net.methanium.veiled.game.ability.AbilityRegistry;
 import net.methanium.veiled.game.ability.ActionVisibility;
 import net.methanium.veiled.game.ability.OwnerLifePolicy;
 import net.methanium.veiled.game.ability.ResolutionStep;
-import net.methanium.veiled.game.development.DevelopmentAbilities;
-import net.methanium.veiled.game.development.DevelopmentRoles;
 import net.methanium.veiled.game.role.RoleRegistry;
 import net.methanium.veiled.game.role.RosterCounts;
 
-class ProductionContentTest {
+class CoreContentTest {
     @Test
     void plannedContentRegistersAndValidates() {
         AbilityRegistry.initialize();
-        DevelopmentAbilities.initialize();
         RoleRegistry.initialize();
-        DevelopmentRoles.initialize();
         PresetRegistry.initialize();
         ContentValidator.validate();
 
@@ -65,7 +61,7 @@ class ProductionContentTest {
     }
 
     @Test
-    void productionRosterModifiersAreOrderIndependent() {
+    void coreRosterModifiersAreOrderIndependent() {
         AbilityRegistry.initialize();
         RoleRegistry.initialize();
         var modifiers = RoleRegistry.all().stream().filter(role -> role.rosterModifier().changesRoster()).toList();

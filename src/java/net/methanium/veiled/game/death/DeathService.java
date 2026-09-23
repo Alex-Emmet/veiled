@@ -19,10 +19,22 @@ public final class DeathService {
     public DeathService(GameSession session) { this.session = session; }
 
     public List<DeathRecord> resolve(Collection<DeathRequest> requests) {
+        return finalizeRequests(requests, true);
+    }
+
+    public DeathRequest intercept(DeathRequest request) {
+        return applyInterceptors(request);
+    }
+
+    public List<DeathRecord> finalizeResolved(Collection<DeathRequest> requests) {
+        return finalizeRequests(requests, false);
+    }
+
+    private List<DeathRecord> finalizeRequests(Collection<DeathRequest> requests, boolean intercept) {
         int livingBefore = (int) session.players().stream().filter(GamePlayer::alive).count();
         Map<UUID, DeathRequest> merged = new LinkedHashMap<>();
         for (DeathRequest initial : requests) {
-            DeathRequest request = applyInterceptors(initial);
+            DeathRequest request = intercept ? applyInterceptors(initial) : initial;
             if (request == null) continue;
             GamePlayer victim = session.player(request.victim());
             if (!victim.alive()) continue;
@@ -32,8 +44,11 @@ public final class DeathService {
             } else {
                 List<DeathSource> sources = new ArrayList<>(previous.sources());
                 sources.addAll(request.sources());
+                List<net.methanium.veiled.game.action.LethalAttempt> attempts =
+                    new ArrayList<>(previous.attempts());
+                attempts.addAll(request.attempts());
                 merged.put(victim.id(), new DeathRequest(victim.id(), previous.cause(), sources,
-                    previous.replaceable() && request.replaceable()));
+                    previous.replaceable() && request.replaceable(), attempts));
             }
         }
 
@@ -53,6 +68,7 @@ public final class DeathService {
             DeathRecord record = new DeathRecord(victim.id(), request.cause(), session.round(),
                 session.phase(), request.sources(), snapshots.get(victim.id()), livingBefore, livingAfter);
             session.history().death(record);
+            if (session.journal() != null) session.journal().death(record);
             session.audit("death", record.toString());
             records.add(record);
         }
@@ -81,6 +97,7 @@ public final class DeathService {
                     case DeathInterception.Cancelled ignored -> null;
                 };
                 if (current == null) return null;
+                if (!current.victim().equals(initial.victim())) return current;
             }
         }
         return current;

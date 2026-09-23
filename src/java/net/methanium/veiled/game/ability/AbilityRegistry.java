@@ -51,6 +51,6 @@ public final class AbilityRegistry {
     }
 
     public static void initialize() {
-        net.methanium.veiled.game.production.ProductionContent.initialize();
+        net.methanium.veiled.game.core.CoreContent.initialize();
     }
 }

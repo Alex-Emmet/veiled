@@ -6,20 +6,17 @@ import net.minecraft.client.gui.components.Button;
 import net.methanium.veiled.client.KnowledgeText;
 
 public final class KnowledgeScreen
-        extends Screen implements LiveVeiledScreen {
-
-    private final Screen back;
+        extends VeiledSubScreen {
 
     public KnowledgeScreen(
         Screen back
     ) {
         super(
+            back,
             Component.translatable(
                 "screen.veiled.knowledge"
             )
         );
-
-        this.back = back;
     }
 
     @Override
@@ -40,7 +37,7 @@ public final class KnowledgeScreen
                 y += 25;
             }
         }
-        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), button -> minecraft.gui.setScreen(back))
+        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), button -> goBack())
             .bounds(width / 2 - 100, y, 200, 20).build());
     }
 

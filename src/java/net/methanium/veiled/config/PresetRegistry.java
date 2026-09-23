@@ -80,32 +80,5 @@ public final class PresetRegistry {
                 Map.entry(12, new RosterCounts(7, 2, 2, 1))),
             Set.of(), 3
         ));
-        register(new ArchetypePreset(
-            "development",
-            Map.of(
-                8, new RosterCounts(3, 2, 2, 1),
-                9, new RosterCounts(4, 2, 2, 1)
-            ),
-            java.util.Set.of(
-                "test_villager_a",
-                "test_villager_b",
-                "test_villager_c",
-                "test_villager_d",
-                "test_villager_e",
-                "test_villager_f",
-                "test_roster_modifier",
-                "test_vote_dependent",
-                "test_burdener",
-                "test_accomplice",
-                "test_instigator_a",
-                "test_instigator_b",
-                "washerwoman", "librarian", "investigator", "chef", "empath", "fortune_teller",
-                "undertaker", "monk", "ravenkeeper", "virgin", "slayer", "soldier", "mayor",
-                "grandmother", "gambler", "oracle", "clockmaker", "juggler", "sage",
-                "town_crier", "flowergirl", "dreamer", "coroner", "butler", "drunk", "recluse",
-                "saint", "moonchild", "poisoner", "spy", "scarlet_woman", "baron",
-                "godfather", "assassin", "witch", "imp", "shabaloth", "po", "greater_imp"
-            )
-        ));
     }
 }

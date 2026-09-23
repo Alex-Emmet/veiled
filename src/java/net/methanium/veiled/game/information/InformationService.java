@@ -19,7 +19,7 @@ public final class InformationService {
 
         Observation observation = new Observation(
             request.type(), request.observer(), request.target(), truth, truth,
-            request.recipientPolicy());
+            request.recipientPolicy(), session.round(), session.phase());
         if (request.modificationPolicy() == InformationModificationPolicy.MODIFIABLE
                 && request.forceUnreliable()) {
             InformationValue delivered = request.domain().sample(session, request);
@@ -46,7 +46,9 @@ public final class InformationService {
         GamePlayer recipient = session.player(observation.observer());
         if (canReceive(recipient, observation.recipientPolicy())) {
             recipient.knowledge().add(new KnowledgeEntry(
-                observation.type(), observation.target(), observation.deliveredValue(), source, session.round()));
+                observation.type(), observation.target(), observation.deliveredValue(), source,
+                observation.sourceRound(), observation.sourcePhase()));
+            if (session.journal() != null) session.journal().informationDelivered(observation);
         }
     }
 

@@ -10,13 +10,12 @@ import net.methanium.veiled.game.ability.AbilityTarget;
 import net.methanium.veiled.game.ability.ChoiceRequirement;
 import net.methanium.veiled.network.view.PendingPromptView;
 
-public final class PromptSelectScreen extends Screen implements LiveVeiledScreen {
-    private final Screen back;
+public final class PromptSelectScreen extends VeiledSubScreen {
     private final PendingPromptView prompt;
 
     public PromptSelectScreen(Screen back, PendingPromptView prompt) {
-        super(ClientText.ability(prompt.abilityId()));
-        this.back = back;
+        super(back, prompt.abilityId() == null ? Component.translatable("screen.veiled.prompt")
+            : ClientText.ability(prompt.abilityId()));
         this.prompt = prompt;
     }
 
@@ -32,7 +31,7 @@ public final class PromptSelectScreen extends Screen implements LiveVeiledScreen
                 addRenderableWidget(Button.builder(Component.literal(player.name()), ignored -> {
                     VeiledClientActions.answerPrompt(prompt.promptId(),
                         new AbilityTarget.PlayerTarget(player.id()));
-                    minecraft.gui.setScreen(back);
+                    goBack();
                 }).bounds(width / 2 - 100, y, 200, 20).build());
                 y += 24;
             }
@@ -40,12 +39,12 @@ public final class PromptSelectScreen extends Screen implements LiveVeiledScreen
         if (prompt.canAnswer() && prompt.choiceRequirement() == ChoiceRequirement.OPTIONAL) {
             addRenderableWidget(Button.builder(Component.translatable("gui.veiled.skip"), ignored -> {
                 VeiledClientActions.skipPrompt(prompt.promptId());
-                minecraft.gui.setScreen(back);
+                goBack();
             }).bounds(width / 2 - 100, y, 200, 20).build());
             y += 24;
         }
         addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"),
-            ignored -> minecraft.gui.setScreen(back))
+            ignored -> goBack())
             .bounds(width / 2 - 100, y, 200, 20).build());
     }
 
@@ -55,7 +54,7 @@ public final class PromptSelectScreen extends Screen implements LiveVeiledScreen
         boolean pending = view != null && view.prompts().stream()
             .anyMatch(value -> value.promptId().equals(prompt.promptId()) && value.canAnswer());
         if (!pending) {
-            minecraft.gui.setScreen(back);
+            goBack();
             return;
         }
         clearWidgets();

@@ -20,12 +20,12 @@ public final class MapGeometryValidator {
             requireInside(area, slot.house(), "playerSlots[" + index + "].house", issues);
             requireInside(area, slot.meetingSeat(), "playerSlots[" + index + "].meetingSeat", issues);
         }
-        warnDuplicateCenters(map.playerSlots().stream().filter(java.util.Objects::nonNull)
+        warnOverlaps(map.playerSlots().stream().filter(java.util.Objects::nonNull)
             .map(PlayerSlot::meetingSeat).toList(), "playerSlots.meetingSeat", issues);
         for (int index = 0; index < map.executionPositions().size(); index++) {
             requireInside(area, map.executionPositions().get(index), "executionPositions[" + index + "]", issues);
         }
-        warnDuplicateCenters(map.executionPositions(), "executionPositions", issues);
+        warnOverlaps(map.executionPositions(), "executionPositions", issues);
         return new ValidationReport(issues);
     }
 
@@ -35,16 +35,21 @@ public final class MapGeometryValidator {
         }
     }
 
-    private static void warnDuplicateCenters(List<PositionRegion> regions, String path, List<ValidationIssue> issues) {
+    private static void warnOverlaps(List<PositionRegion> regions, String path, List<ValidationIssue> issues) {
         for (int first = 0; first < regions.size(); first++) {
             PositionRegion a = regions.get(first);
             if (a == null) continue;
             for (int second = first + 1; second < regions.size(); second++) {
                 PositionRegion b = regions.get(second);
-                if (b != null && Double.compare(a.x(), b.x()) == 0
-                    && Double.compare(a.y(), b.y()) == 0 && Double.compare(a.z(), b.z()) == 0) {
-                    issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.position.duplicate", path,
-                        "Positions " + first + " and " + second + " share a centre"));
+                if (b != null) {
+                    double dx = a.x() - b.x();
+                    double dy = a.y() - b.y();
+                    double dz = a.z() - b.z();
+                    double radii = a.radius() + b.radius();
+                    if (dx * dx + dy * dy + dz * dz < radii * radii) {
+                        issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.position.overlap", path,
+                            "Positions " + first + " and " + second + " have overlapping regions"));
+                    }
                 }
             }
         }

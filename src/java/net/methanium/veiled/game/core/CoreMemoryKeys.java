@@ -1,12 +1,12 @@
-package net.methanium.veiled.game.production;
+package net.methanium.veiled.game.core;
 
 import java.util.List;
 import java.util.UUID;
 
 import net.methanium.veiled.game.memory.MemoryKey;
 
-public final class ProductionMemoryKeys {
-    private ProductionMemoryKeys() {}
+public final class CoreMemoryKeys {
+    private CoreMemoryKeys() {}
 
     public static final MemoryKey<UUID> FORTUNE_RED_HERRING = new MemoryKey<>("fortune_red_herring", UUID.class);
     public static final MemoryKey<UUID> GRANDMOTHER_LINKED_PLAYER = new MemoryKey<>("grandmother_linked_player", UUID.class);

@@ -10,7 +10,6 @@ import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.game.role.RoleDefinition;
-import net.methanium.veiled.game.role.RoleRegistry;
 import net.methanium.veiled.game.role.Team;
 
 public final class InformationDomains {
@@ -125,7 +124,7 @@ public final class InformationDomains {
     }
 
     private static List<String> publicRoleIds(GameSession session, Predicate<RoleDefinition> predicate) {
-        return session.publicPreset().possibleRoleIds().stream().sorted().map(RoleRegistry::get)
+        return session.content().possibleRoleIds(session.publicPreset()).stream().sorted().map(session.content()::role)
             .filter(predicate)
             .map(RoleDefinition::id).toList();
     }

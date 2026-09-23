@@ -1,13 +1,14 @@
 package net.methanium.veiled.network.payload;
 
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.network.PlayerGameViewCodec;
+import net.methanium.veiled.network.view.PlayerGameView;
 import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
 public record GameViewPayload(
-    String json
+    PlayerGameView view
 ) implements CustomPacketPayload {
 
     public static final Type<GameViewPayload>
@@ -21,8 +22,8 @@ public record GameViewPayload(
         GameViewPayload
     > CODEC =
         StreamCodec.composite(
-            ByteBufCodecs.STRING_UTF8,
-            GameViewPayload::json,
+            PlayerGameViewCodec.CODEC,
+            GameViewPayload::view,
             GameViewPayload::new
         );
 

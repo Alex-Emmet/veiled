@@ -5,7 +5,6 @@ import java.util.List;
 import net.methanium.veiled.game.role.RoleDefinition;
 import net.methanium.veiled.game.role.RoleRegistry;
 import net.methanium.veiled.game.role.RoleArchetype;
-import net.methanium.veiled.game.role.RoleCatalog;
 import net.methanium.veiled.game.role.RoleModifierBinding;
 import net.methanium.veiled.game.role.RoleScores;
 import net.methanium.veiled.game.role.RoleSetupHooks;
@@ -22,12 +21,6 @@ public final class DevelopmentRoles {
     public static void initialize() {
         if (initialized) return;
         initialized = true;
-        register("test_villager_a", RoleArchetype.VILLAGER, Team.GOOD, List.of("test_investigate"));
-        register("test_villager_b", RoleArchetype.VILLAGER, Team.GOOD, List.of("test_protect"));
-        register("test_villager_c", RoleArchetype.VILLAGER, Team.GOOD, List.of("test_morning_knowledge"));
-        register("test_villager_d", RoleArchetype.VILLAGER, Team.GOOD, List.of());
-        register("test_villager_e", RoleArchetype.VILLAGER, Team.GOOD, List.of());
-        register("test_villager_f", RoleArchetype.VILLAGER, Team.GOOD, List.of());
         register("test_roster_modifier", RoleArchetype.VILLAGER, Team.GOOD, List.of(), RosterModifiers.EXTRA_VILLAGER, List.of());
         register("test_vote_dependent", RoleArchetype.VILLAGER, Team.GOOD, List.of("test_set_vote_target"), RosterModifiers.NONE,
             List.of((voter, baseVote, context) -> {
@@ -60,7 +53,7 @@ public final class DevelopmentRoles {
             archetype,
             abilities,
             modifier, voteModifiers.stream().map(RoleModifierBinding::aliveOnly).toList(), List.of(), List.of(), List.of(),
-            RoleScores.UNSCORED, RoleCatalog.DEVELOPMENT, RoleSetupHooks.NONE,
+            new RoleScores(0, 1, RoleScores.MIMICRY_NOT_APPLICABLE), RoleSetupHooks.NONE,
             List.of(), List.of()
         ));
     }

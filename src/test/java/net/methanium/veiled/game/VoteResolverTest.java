@@ -63,7 +63,7 @@ class VoteResolverTest {
         GamePlayer nominator = session.players().getFirst();
         GamePlayer nominee = session.players().get(1);
         session.players().forEach(player ->
-            player.setRole(new RoleInstance(RoleRegistry.get("test_villager_d"))));
+            player.setRole(new RoleInstance(RoleRegistry.get("test_roster_modifier"))));
         long start = 0;
 
         meeting.beginDiscussion(start);
@@ -205,6 +205,6 @@ class VoteResolverTest {
             1, "test", "test", "minecraft:overworld", null, null, null,
             List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), 0
         );
-        return GameSession.create(null, new WaitingConfig(null, "test", config), preset, ids, map, roster);
+        return TestSessionFactory.create(new WaitingConfig(null, "test", config), preset, ids, map, roster);
     }
 }

@@ -1,9 +1,11 @@
-package net.methanium.veiled.game.presentation;
+package net.methanium.veiled.server.match;
 
 import java.util.UUID;
 
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.game.GameSession;
+import net.methanium.veiled.game.MatchPresentation;
+import net.methanium.veiled.game.presentation.PublicLifeState;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.network.payload.SplashPayload;
 import net.minecraft.server.MinecraftServer;
@@ -11,16 +13,18 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.scores.PlayerTeam;
 import net.minecraft.world.scores.Scoreboard;
 
-public final class GamePresentation {
+public final class MinecraftPresentation implements MatchPresentation {
     private static final String MATCH_TEAM_NAME = "veiled_game";
 
     private final GameSession session;
     private final MinecraftServer server;
+    private final MinecraftMatchHost minecraft;
     private final PublicLifeState publicLife = new PublicLifeState();
 
-    public GamePresentation(GameSession session, MinecraftServer server) {
+    public MinecraftPresentation(GameSession session, MinecraftServer server, MinecraftMatchHost minecraft) {
         this.session = session;
         this.server = server;
+        this.minecraft = minecraft;
     }
 
     public void beginMatch() {
@@ -31,14 +35,15 @@ public final class GamePresentation {
         configureMatchTeam(team);
 
         for (GamePlayer gamePlayer : session.players()) {
-            ServerPlayer player = session.serverPlayer(gamePlayer.id());
-            if (player != null) restoreParticipant(player);
+            restoreParticipant(gamePlayer.id());
         }
     }
 
-    public void restoreParticipant(ServerPlayer player) {
-        GamePlayer gamePlayer = session.findPlayer(player.getUUID());
+    public void restoreParticipant(UUID playerId) {
+        GamePlayer gamePlayer = session.findPlayer(playerId);
         if (gamePlayer == null) return;
+        ServerPlayer player = minecraft.player(playerId);
+        if (player == null) return;
 
         PlayerTeam team = requireMatchTeam();
         server.getScoreboard().addPlayerToTeam(player.getScoreboardName(), team);
@@ -48,8 +53,7 @@ public final class GamePresentation {
     public void revealLifeState(UUID playerId) {
         GamePlayer player = session.player(playerId);
         publicLife.reveal(playerId, player.alive());
-        ServerPlayer serverPlayer = session.serverPlayer(playerId);
-        if (serverPlayer != null) restoreParticipant(serverPlayer);
+        restoreParticipant(playerId);
     }
 
     public void revealAllLifeStates() {
@@ -58,8 +62,7 @@ public final class GamePresentation {
             publicLife.reveal(player.id(), player.alive());
         }
         for (GamePlayer gamePlayer : session.players()) {
-            ServerPlayer player = session.serverPlayer(gamePlayer.id());
-            if (player != null) restoreParticipant(player);
+            restoreParticipant(gamePlayer.id());
         }
     }
 
@@ -69,7 +72,7 @@ public final class GamePresentation {
 
     public void endMatch() {
         for (GamePlayer gamePlayer : session.players()) {
-            ServerPlayer player = session.serverPlayer(gamePlayer.id());
+            ServerPlayer player = minecraft.player(gamePlayer.id());
             if (player != null) player.setInvisible(false);
         }
 
@@ -99,7 +102,7 @@ public final class GamePresentation {
     }
 
     public void setNomineeGlow(UUID id, boolean glowing) {
-        ServerPlayer player = session.serverPlayer(id);
+        ServerPlayer player = minecraft.player(id);
         if (player != null) player.setGlowingTag(glowing);
     }
 
@@ -108,7 +111,7 @@ public final class GamePresentation {
     }
 
     public void splash(UUID id, String title, String subtitle, String argument) {
-        ServerPlayer player = session.serverPlayer(id);
+        ServerPlayer player = minecraft.player(id);
         if (player != null) ServerPlayNetworking.send(player, new SplashPayload(title, subtitle, argument,
             Math.toIntExact(session.config().eventSplashTicks())));
     }

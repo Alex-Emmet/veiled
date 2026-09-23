@@ -1,12 +1,12 @@
-package net.methanium.veiled.game.production;
+package net.methanium.veiled.game.core;
 
 import net.methanium.veiled.game.action.ResolutionContext;
 import net.methanium.veiled.game.information.InformationDomain;
 import net.methanium.veiled.game.information.InformationDomains;
 import net.methanium.veiled.game.information.PublicRosterPossibilities;
 
-public final class ProductionInformationDomains {
-    private ProductionInformationDomains() {}
+public final class CoreInformationDomains {
+    private CoreInformationDomains() {}
 
     public static InformationDomain empath(ResolutionContext context, int neighborSlots) {
         return InformationDomains.integers(PublicRosterPossibilities.possibleEmpathCounts(context.session(), neighborSlots));

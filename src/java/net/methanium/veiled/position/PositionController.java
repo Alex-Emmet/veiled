@@ -1,26 +1,30 @@
 package net.methanium.veiled.position;
 
 import java.util.HashMap;
-import java.util.List;
 import java.util.Collection;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.function.Function;
 
+import net.methanium.veiled.config.GameConfig;
 import net.methanium.veiled.map.PositionRegion;
-import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.player.GamePlayer;
-import net.minecraft.server.level.ServerPlayer;
 
 public final class PositionController {
-    private final GameSession session;
+    private final GameConfig config;
+    private final PlayerMovementPort movement;
+    private final Consumer<UUID> assignmentChanged;
     private final Map<UUID, PositionAssignment>
         assignments = new HashMap<>();
 
     private final Map<UUID, PositionTransition>
         transitions = new HashMap<>();
 
-    public PositionController(GameSession session) {
-        this.session = session;
+    public PositionController(GameConfig config, PlayerMovementPort movement, Consumer<UUID> assignmentChanged) {
+        this.config = config;
+        this.movement = movement;
+        this.assignmentChanged = assignmentChanged;
     }
 
     public void assign(
@@ -41,7 +45,7 @@ public final class PositionController {
             tick + timing.graceTicks(),
             tick + timing.graceTicks() + timing.pullTicks()
         ));
-        session.notifyRequiredPosition(player, assignment);
+        assignmentChanged.accept(player);
     }
 
     public PositionAssignment assignment(
@@ -63,8 +67,7 @@ public final class PositionController {
     public void teleportToAssignment(UUID playerId) {
         PositionAssignment assignment = assignments.get(playerId);
         if (assignment == null) throw new IllegalStateException("No position assignment for " + playerId);
-        ServerPlayer player = session.serverPlayer(playerId);
-        if (player != null) session.teleportToRegion(player, assignment.region());
+        movement.teleport(playerId, assignment.region());
     }
 
     public void beginTransition(
@@ -85,8 +88,7 @@ public final class PositionController {
         for (var entry : assignments.entrySet()) {
             UUID playerId = entry.getKey();
             PositionAssignment assignment = entry.getValue();
-            ServerPlayer player = session.serverPlayer(playerId);
-            if (player == null || inside(player, assignment.region())) {
+            if (!movement.online(playerId) || movement.inside(playerId, assignment.region())) {
                 transitions.remove(playerId);
                 continue;
             }
@@ -98,12 +100,10 @@ public final class PositionController {
             }
             if (currentTick < transition.graceEndTick()) continue;
             if (currentTick < transition.pullEndTick()) {
-                net.methanium.veiled.server.MinecraftPlayerAdapter.pullToward(
-                    player, assignment.region(), session.config().pullStrength()
-                );
+                movement.pullToward(playerId, assignment.region(), config.pullStrength());
                 continue;
             }
-            session.teleportToRegion(player, assignment.region());
+            movement.teleport(playerId, assignment.region());
             transitions.remove(playerId);
             assignments.put(playerId, new PositionAssignment(
                 assignment.kind(), assignment.region(), true
@@ -114,39 +114,32 @@ public final class PositionController {
     private void beginCorrection(UUID playerId, long tick) {
         transitions.put(playerId, new PositionTransition(
             tick,
-            tick + session.config().positionPullTicks()
+            tick + config.positionPullTicks()
         ));
     }
 
-    public boolean allConnectedPlayersInside(Collection<UUID> playerIds) {
+    public boolean allConnectedPlayersInside(Collection<GamePlayer> players) {
         boolean foundConnected = false;
-        for (UUID playerId : playerIds) {
-            GamePlayer gamePlayer = session.findPlayer(playerId);
-            if (gamePlayer == null || !gamePlayer.connected()) continue;
+        for (GamePlayer player : players) {
+            if (!player.connected()) continue;
             foundConnected = true;
-            PositionAssignment assignment = assignments.get(gamePlayer.id());
-            ServerPlayer player = session.serverPlayer(gamePlayer.id());
-            if (assignment == null || player == null || !inside(player, assignment.region())) return false;
+            PositionAssignment assignment = assignments.get(player.id());
+            if (assignment == null || !movement.online(player.id()) || !movement.inside(player.id(), assignment.region())) return false;
         }
         return foundConnected;
     }
 
-    public boolean allConnectedPlayersInside(List<GamePlayer> players) {
-        return allConnectedPlayersInside(players.stream().map(GamePlayer::id).toList());
-    }
-
     public boolean allConnectedPlayersInsideTargets(
         Collection<GamePlayer> players,
-        java.util.function.Function<GamePlayer, PositionRegion> target
+        Function<GamePlayer, PositionRegion> target
     ) {
         boolean foundConnected = false;
         for (GamePlayer gamePlayer : players) {
             if (!gamePlayer.connected()) continue;
-            ServerPlayer player = session.serverPlayer(gamePlayer.id());
-            if (player == null) continue;
+            if (!movement.online(gamePlayer.id())) continue;
             foundConnected = true;
             PositionRegion region = target.apply(gamePlayer);
-            if (region == null || !inside(player, region)) return false;
+            if (region == null || !movement.inside(gamePlayer.id(), region)) return false;
         }
         return foundConnected;
     }
@@ -155,8 +148,7 @@ public final class PositionController {
         for (UUID id : playerIds) {
             PositionAssignment assignment = assignments.get(id);
             if (assignment == null) continue;
-            ServerPlayer player = session.serverPlayer(id);
-            if (player != null) session.teleportToRegion(player, assignment.region());
+            movement.teleport(id, assignment.region());
             transitions.remove(id);
             assignments.put(id, new PositionAssignment(assignment.kind(), assignment.region(), true));
         }
@@ -164,8 +156,7 @@ public final class PositionController {
 
     public void forceAllIntoPosition() {
         for (var entry : assignments.entrySet()) {
-            ServerPlayer player = session.serverPlayer(entry.getKey());
-            if (player != null) session.teleportToRegion(player, entry.getValue().region());
+            movement.teleport(entry.getKey(), entry.getValue().region());
             transitions.remove(entry.getKey());
             assignments.put(entry.getKey(), new PositionAssignment(
                 entry.getValue().kind(), entry.getValue().region(), true
@@ -184,27 +175,4 @@ public final class PositionController {
         transitions.clear();
     }
 
-    private boolean inside(
-        ServerPlayer player,
-        PositionRegion region
-    ) {
-        if (player.level() != session.levelFor(region)) {
-            return false;
-        }
-
-        double dx =
-            player.getX() - region.x();
-
-        double dy =
-            player.getY() - region.y();
-
-        double dz =
-            player.getZ() - region.z();
-
-        return dx * dx
-            + dy * dy
-            + dz * dz
-            <= region.radius()
-                * region.radius();
-    }
 }

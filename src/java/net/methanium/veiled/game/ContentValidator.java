@@ -13,7 +13,6 @@ import net.methanium.veiled.game.ability.AbilityTrigger;
 import net.methanium.veiled.game.role.RoleDefinition;
 import net.methanium.veiled.game.role.RoleRegistry;
 import net.methanium.veiled.game.role.Team;
-import net.methanium.veiled.game.role.RoleCatalog;
 import net.methanium.veiled.game.role.RoleScores;
 import net.methanium.veiled.game.role.RosterAllocator;
 
@@ -23,10 +22,10 @@ public final class ContentValidator {
     public static void validate() {
         for (RoleDefinition role : RoleRegistry.all()) {
             for (String abilityId : role.abilityIds()) AbilityRegistry.get(abilityId);
-            if (role.catalog() == RoleCatalog.PRODUCTION && (role.scores() == null
+            if (role.scores() == null
                     || role.scores().complexity() < 0 || role.scores().stability() < 1
-                    || role.scores().mimicry() < RoleScores.MIMICRY_NOT_APPLICABLE)) {
-                throw new IllegalArgumentException("Production role has invalid scores: " + role.id());
+                    || role.scores().mimicry() < RoleScores.MIMICRY_NOT_APPLICABLE) {
+                throw new IllegalArgumentException("Role has invalid scores: " + role.id());
             }
         }
         for (var preset : PresetRegistry.all()) {
@@ -38,7 +37,7 @@ public final class ContentValidator {
             }
             if (preset.mode() == net.methanium.veiled.config.PresetMode.AUTO
                     && preset.possibleRoleIds().stream().map(RoleRegistry::get)
-                        .anyMatch(role -> role.catalog() != RoleCatalog.PRODUCTION || !role.scores().stableForAuto())) {
+                        .anyMatch(role -> !role.scores().stableForAuto())) {
                 throw new IllegalArgumentException("Auto preset contains an ineligible role: " + preset.id());
             }
             if (preset.mode() == net.methanium.veiled.config.PresetMode.AUTO) {

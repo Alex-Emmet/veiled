@@ -16,7 +16,7 @@ public final class GrimoireInformationDomains {
             RoleDefinition knownSelfRole = observer.role().definition();
             var ids = session.playersBySeat().stream().map(player -> player.id()).toList();
             Random random = new Random(session.seed());
-            var sampled = new RosterAllocator().allocate(ids, session.publicPreset(), List.of(knownSelfRole), random);
+            var sampled = new RosterAllocator(session.content()).allocate(ids, session.publicPreset(), List.of(knownSelfRole), random);
             List<RoleDefinition> remaining = new ArrayList<>(sampled.selectedRoles());
             final List<RoleDefinition> sampledRoles = remaining;
             int selfIndex = java.util.stream.IntStream.range(0, sampledRoles.size())

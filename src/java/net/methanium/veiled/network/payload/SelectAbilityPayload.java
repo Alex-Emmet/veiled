@@ -3,11 +3,13 @@ package net.methanium.veiled.network.payload;
 import java.util.UUID;
 
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.network.AbilityTargetCodec;
+import net.methanium.veiled.network.view.AbilityTargetData;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
-public record SelectAbilityPayload(UUID abilityInstance, String targetJson)
+public record SelectAbilityPayload(UUID abilityInstance, AbilityTargetData target)
         implements CustomPacketPayload {
 
     public static final Type<SelectAbilityPayload>
@@ -23,8 +25,8 @@ public record SelectAbilityPayload(UUID abilityInstance, String targetJson)
         StreamCodec.composite(
             net.minecraft.network.codec.ByteBufCodecs.STRING_UTF8.map(UUID::fromString, UUID::toString),
             SelectAbilityPayload::abilityInstance,
-            net.minecraft.network.codec.ByteBufCodecs.STRING_UTF8,
-            SelectAbilityPayload::targetJson,
+            AbilityTargetCodec.CODEC,
+            SelectAbilityPayload::target,
             SelectAbilityPayload::new
         );
 

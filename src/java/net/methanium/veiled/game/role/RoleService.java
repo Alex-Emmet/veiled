@@ -4,7 +4,6 @@ import java.util.UUID;
 
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.ability.AbilityInstance;
-import net.methanium.veiled.game.ability.AbilityRegistry;
 import net.methanium.veiled.game.history.RoleChangeRecord;
 
 public final class RoleService {
@@ -18,9 +17,10 @@ public final class RoleService {
         player.role().setCurrentDefinition(newRole);
         player.role().setApparentDefinition(newRole);
         player.role().memory().clear();
+        player.nextRoleGeneration();
         player.abilities().clear();
         for (String abilityId : newRole.abilityIds()) player.abilities().add(
-            new AbilityInstance(AbilityRegistry.get(abilityId)));
+            session.newAbilityInstance(player, session.content().ability(abilityId)));
         newRole.setupHook().onTransformInto(session, player, player.role());
         session.history().roleChanged(new RoleChangeRecord(session.round(), playerId, previous, newRole.id()));
         return new net.methanium.veiled.game.event.GameEvent.RoleChanged(playerId, previous, newRole.id());

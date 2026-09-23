@@ -10,10 +10,7 @@ import net.methanium.veiled.game.ability.AbilityTarget;
 import net.methanium.veiled.network.payload.NominatePayload;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 
-public final class PlayerSelectScreen
-        extends Screen implements LiveVeiledScreen {
-
-    private final Screen back;
+public final class PlayerSelectScreen extends VeiledSubScreen {
     private final UUID abilityInstance;
     private final boolean nomination;
 
@@ -29,12 +26,11 @@ public final class PlayerSelectScreen
         boolean nomination
     ) {
         super(
+            back,
             Component.translatable(
                 "screen.veiled.player_select"
             )
         );
-
-        this.back = back;
         this.abilityInstance = abilityInstance;
         this.nomination = nomination;
     }
@@ -56,12 +52,12 @@ public final class PlayerSelectScreen
                     } else {
                         VeiledClientActions.selectAbility(abilityInstance, new AbilityTarget.PlayerTarget(player.id()));
                     }
-                    minecraft.gui.setScreen(back);
+                    goBack();
                 }).bounds(width / 2 - 100, y, 200, 20).build());
                 y += 25;
             }
         }
-        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), button -> minecraft.gui.setScreen(back))
+        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), button -> goBack())
             .bounds(width / 2 - 100, y, 200, 20).build());
     }
 

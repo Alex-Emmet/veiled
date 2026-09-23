@@ -6,10 +6,10 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.Player;
 
 final class HotbarRenderer {
-    private static final Identifier HOTBAR = Identifier.fromNamespaceAndPath("minecraft", "hud/hotbar");
+    private static final Identifier HOTBAR = Identifier.fromNamespaceAndPath("veiled", "hud/hotbar");
     private static final Identifier HOTBAR_SELECTION = Identifier.fromNamespaceAndPath("minecraft", "hud/hotbar_selection");
-    private static final Identifier OFFHAND_LEFT = Identifier.fromNamespaceAndPath("minecraft", "hud/hotbar_offhand_left");
-    private static final Identifier OFFHAND_RIGHT = Identifier.fromNamespaceAndPath("minecraft", "hud/hotbar_offhand_right");
+    private static final Identifier OFFHAND_LEFT = Identifier.fromNamespaceAndPath("veiled", "hud/hotbar_offhand_left");
+    private static final Identifier OFFHAND_RIGHT = Identifier.fromNamespaceAndPath("veiled", "hud/hotbar_offhand_right");
 
     private HotbarRenderer() {}
 

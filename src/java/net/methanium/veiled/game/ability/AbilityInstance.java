@@ -5,8 +5,7 @@ import java.util.UUID;
 import net.methanium.veiled.game.memory.RuntimeMemory;
 
 public final class AbilityInstance {
-    private final UUID instanceId =
-        UUID.randomUUID();
+    private final UUID instanceId;
 
     private final AbilityDefinition definition;
 
@@ -18,6 +17,11 @@ public final class AbilityInstance {
     public AbilityInstance(
         AbilityDefinition definition
     ) {
+        this(UUID.randomUUID(), definition);
+    }
+
+    public AbilityInstance(UUID instanceId, AbilityDefinition definition) {
+        this.instanceId = instanceId;
         this.definition = definition;
         this.usesRemaining =
             definition.maximumUses();

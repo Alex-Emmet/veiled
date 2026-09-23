@@ -83,7 +83,7 @@ class WinConditionEvaluatorTest {
         players.get(0).setRole(new RoleInstance(badRole("instigator")));
         players.get(1).setRole(new RoleInstance(mayorRole(true)));
         players.get(2).setRole(new RoleInstance(goodRole("good", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of())));
-        session.history().meeting(new MeetingRecord(1, 0));
+        session.history().meeting(new MeetingRecord(session.round(), 0));
 
         var outcome = new WinConditionEvaluator(session).evaluate().orElseThrow();
 
@@ -165,6 +165,6 @@ class WinConditionEvaluatorTest {
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(count, 0, 0, 0));
         var map = new MapDefinition(1, "test", "test", "minecraft:overworld", null, null, null,
             List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), 0);
-        return GameSession.create(null, new WaitingConfig(null, "test", config), preset, ids, map, roster);
+        return TestSessionFactory.create(new WaitingConfig(null, "test", config), preset, ids, map, roster);
     }
 }

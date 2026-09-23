@@ -11,7 +11,6 @@ import java.util.Set;
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.game.role.RoleDefinition;
-import net.methanium.veiled.game.role.RoleRegistry;
 import net.methanium.veiled.game.role.RosterCounts;
 
 public final class PublicRosterPossibilities {
@@ -21,8 +20,8 @@ public final class PublicRosterPossibilities {
 
     public static List<PublicRosterScenario> scenarios(GameSession session) {
         RosterCounts base = session.publicPreset().countsFor(session.players().size());
-        List<RoleDefinition> modifiers = session.publicPreset().possibleRoleIds().stream()
-            .map(RoleRegistry::get)
+        List<RoleDefinition> modifiers = session.content().possibleRoleIds(session.publicPreset()).stream()
+            .map(session.content()::role)
             .filter(role -> role.rosterModifier().changesRoster())
             .sorted(Comparator.comparing(RoleDefinition::id))
             .toList();
@@ -68,7 +67,7 @@ public final class PublicRosterPossibilities {
     private static boolean canFillInitialRoster(GameSession session, RosterCounts base,
             Map<RoleArchetype, Integer> selectedModifiers) {
         for (RoleArchetype archetype : RoleArchetype.values()) {
-            long possible = session.publicPreset().possibleRoleIds().stream().map(RoleRegistry::get)
+            long possible = session.content().possibleRoleIds(session.publicPreset()).stream().map(session.content()::role)
                 .filter(role -> role.archetype() == archetype)
                 .filter(role -> !role.rosterModifier().changesRoster()).count();
             int remaining = base.get(archetype) - selectedModifiers.getOrDefault(archetype, 0);

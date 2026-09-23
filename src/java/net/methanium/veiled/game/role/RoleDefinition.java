@@ -24,7 +24,6 @@ public record RoleDefinition(
     List<RoleModifierBinding<RegistrationModifier>> registrationModifiers,
     List<RoleModifierBinding<LethalImmunityRule>> lethalImmunities,
     RoleScores scores,
-    RoleCatalog catalog,
     RoleSetupHook setupHook,
     List<RoleWinRule> winRules,
     List<WinSuppressionRule> winSuppressions
@@ -42,7 +41,7 @@ public record RoleDefinition(
     ) {
         this(id, nameTranslationKey, descriptionTranslationKey, team, archetype, abilityIds, rosterModifier,
             voteModifiers, deathInterceptors, registrationModifiers, lethalImmunities, RoleScores.UNSCORED,
-            RoleCatalog.DEVELOPMENT, setupHook, winRules, winSuppressions);
+            setupHook, winRules, winSuppressions);
     }
 
     public RoleDefinition(
@@ -52,7 +51,7 @@ public record RoleDefinition(
     ) {
         this(id, nameTranslationKey, descriptionTranslationKey, team, archetype, abilityIds, rosterModifier,
             voteModifiers.stream().map(RoleModifierBinding::aliveOnly).toList(), List.of(), List.of(), List.of(),
-            RoleScores.UNSCORED, RoleCatalog.DEVELOPMENT, RoleSetupHooks.NONE, List.of(), List.of());
+            RoleScores.UNSCORED, RoleSetupHooks.NONE, List.of(), List.of());
     }
 
     public RoleDefinition {
@@ -65,6 +64,5 @@ public record RoleDefinition(
         winSuppressions = List.copyOf(winSuppressions);
         if (setupHook == null) setupHook = RoleSetupHooks.NONE;
         if (scores == null) scores = RoleScores.UNSCORED;
-        if (catalog == null) catalog = RoleCatalog.DEVELOPMENT;
     }
 }

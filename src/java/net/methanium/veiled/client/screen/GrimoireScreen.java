@@ -7,13 +7,11 @@ import net.minecraft.network.chat.Component;
 import net.methanium.veiled.game.information.GrimoireEntry;
 import net.methanium.veiled.client.ClientGameState;
 
-public final class GrimoireScreen extends Screen implements LiveVeiledScreen {
-    private final Screen back;
+public final class GrimoireScreen extends VeiledSubScreen {
     private final java.util.List<GrimoireEntry> entries;
 
     public GrimoireScreen(Screen back, java.util.List<GrimoireEntry> entries) {
-        super(Component.translatable("knowledge.veiled.grimoire"));
-        this.back = back;
+        super(back, Component.translatable("knowledge.veiled.grimoire"));
         this.entries = entries;
     }
 
@@ -38,7 +36,7 @@ public final class GrimoireScreen extends Screen implements LiveVeiledScreen {
                 y += 25;
             }
         }
-        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), button -> minecraft.gui.setScreen(back))
+        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), button -> goBack())
             .bounds(width / 2 - 100, y, 200, 20).build());
     }
 

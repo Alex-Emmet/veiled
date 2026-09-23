@@ -18,7 +18,7 @@ import net.methanium.veiled.game.ability.TargetSpecContext;
 import net.methanium.veiled.game.action.ResolutionAccumulator;
 import net.methanium.veiled.game.action.ResolutionContext;
 import net.methanium.veiled.game.action.AbilityMemoryEffect;
-import net.methanium.veiled.game.production.ProductionMemoryKeys;
+import net.methanium.veiled.game.core.CoreMemoryKeys;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.role.RoleInstance;
 import net.methanium.veiled.game.role.RoleRegistry;
@@ -51,7 +51,7 @@ class PoTest {
         ResolutionAccumulator kill = resolve(session, po.id(), ability,
             session.players().subList(1, 4).stream().map(GamePlayer::id).toList());
         assertEquals(3, kill.lethalAttempts().size());
-        assertTrue(ability.memory().get(ProductionMemoryKeys.PO_CHARGE_ROUND).isEmpty());
+        assertTrue(ability.memory().get(CoreMemoryKeys.PO_CHARGE_ROUND).isEmpty());
     }
 
     @Test
@@ -59,7 +59,7 @@ class PoTest {
         GameSession session = configuredSession();
         var po = session.players().getFirst();
         AbilityInstance ability = po.abilities().getFirst();
-        ability.memory().set(ProductionMemoryKeys.PO_CHARGE_ROUND, session.round() - 2);
+        ability.memory().set(CoreMemoryKeys.PO_CHARGE_ROUND, session.round() - 2);
         Integer before = chargeRound(ability);
 
         targetSpec(session, po, ability);
@@ -80,11 +80,11 @@ class PoTest {
         TargetSpec spec = targetSpec(session, po, ability);
         assertEquals(0, spec.minimumPlayers());
         assertEquals(1, spec.maximumPlayers());
-        assertTrue(ability.memory().get(ProductionMemoryKeys.PO_CHARGE_ROUND).isPresent());
+        assertTrue(ability.memory().get(CoreMemoryKeys.PO_CHARGE_ROUND).isPresent());
 
         ResolutionAccumulator attack = resolve(session, po.id(), ability, List.of(session.players().get(1).id()));
         assertEquals(1, attack.lethalAttempts().size());
-        assertTrue(ability.memory().get(ProductionMemoryKeys.PO_CHARGE_ROUND).isEmpty());
+        assertTrue(ability.memory().get(CoreMemoryKeys.PO_CHARGE_ROUND).isEmpty());
     }
 
     private GameSession configuredSession() {
@@ -113,8 +113,8 @@ class PoTest {
     }
 
     private void applyChargeMemory(AbilityInstance ability, AbilityMemoryEffect.Set<?> effect) {
-        if (effect.key() == ProductionMemoryKeys.PO_CHARGE_ROUND) {
-            ability.memory().set(ProductionMemoryKeys.PO_CHARGE_ROUND, (Integer) effect.value());
+        if (effect.key() == CoreMemoryKeys.PO_CHARGE_ROUND) {
+            ability.memory().set(CoreMemoryKeys.PO_CHARGE_ROUND, (Integer) effect.value());
         }
     }
 
@@ -123,6 +123,6 @@ class PoTest {
     }
 
     private Integer chargeRound(AbilityInstance ability) {
-        return ability.memory().get(ProductionMemoryKeys.PO_CHARGE_ROUND).orElseThrow();
+        return ability.memory().get(CoreMemoryKeys.PO_CHARGE_ROUND).orElseThrow();
     }
 }

@@ -4,7 +4,6 @@ import java.util.Map;
 import java.util.Set;
 
 import net.methanium.veiled.game.role.RosterCounts;
-import net.methanium.veiled.game.role.RoleCatalog;
 import net.methanium.veiled.game.role.RoleDefinition;
 import net.methanium.veiled.game.role.RoleRegistry;
 
@@ -27,7 +26,6 @@ public record ArchetypePreset(
     public Set<String> possibleRoleIds() {
         if (mode == PresetMode.EXPLICIT) return explicitRoleIds;
         return RoleRegistry.all().stream()
-            .filter(role -> role.catalog() == RoleCatalog.PRODUCTION)
             .filter(role -> role.scores().stability() >= Math.max(3, minimumStability))
             .map(RoleDefinition::id)
             .collect(java.util.stream.Collectors.toUnmodifiableSet());

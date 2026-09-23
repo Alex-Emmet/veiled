@@ -60,11 +60,14 @@ public final class ActionEngine {
             AbilityResolution result = executor.execute(
                 new AbilityIntent(playerId, abilityInstanceId, target), null);
             session.applyAbilityResolutions(java.util.List.of(result), net.methanium.veiled.game.DeathCause.ABILITY);
+            if (session.journal() != null) {
+                session.journal().abilityResolved(playerId, ability.definition().id(), target, result.successful());
+            }
             if (result.successful() && ability.definition().actionVisibility()
                     == net.methanium.veiled.game.ability.ActionVisibility.PUBLIC) {
                 recordPublicAction(player, ability, target);
             }
-            session.synchronizeViewsPublic();
+        session.views().publishAll();
             return;
         }
 
@@ -92,6 +95,9 @@ public final class ActionEngine {
         for (AbilityIntent intent : nightIntents.values()) {
             if (!intent.actorId().equals(player.id())) continue;
             AbilityInstance ability = session.findAbility(player, intent.abilityInstanceId());
+            if (session.journal() != null) {
+                session.journal().abilityChoice(player.id(), ability.definition().id(), intent.target());
+            }
             if (ability.definition().consumptionTiming() == ConsumptionTiming.ON_LOCK) {
                 ability.consume();
             }

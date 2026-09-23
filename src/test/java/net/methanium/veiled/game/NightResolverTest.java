@@ -88,7 +88,7 @@ class NightResolverTest {
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(2, 0, 0, 1));
         var map = new MapDefinition(1, "test", "test", "minecraft:overworld", null, null, null,
             List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), 0);
-        return GameSession.create(null, new WaitingConfig(null, "test", config), preset, ids, map, roster);
+        return TestSessionFactory.create(new WaitingConfig(null, "test", config), preset, ids, map, roster);
     }
 
     private static GameSession sessionWithoutWinCondition() {
@@ -99,7 +99,7 @@ class NightResolverTest {
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(4, 0, 0, 0));
         var map = new MapDefinition(1, "test", "test", "minecraft:overworld", null, null, null,
             List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), 0);
-        GameSession session = GameSession.create(null, new WaitingConfig(null, "test", config), preset, ids, map, roster);
+        GameSession session = TestSessionFactory.create(new WaitingConfig(null, "test", config), preset, ids, map, roster);
         for (int index = 0; index < session.players().size(); index++) {
             var player = session.players().get(index);
             player.setRole(new RoleInstance(new RoleDefinition(

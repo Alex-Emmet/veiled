@@ -7,7 +7,7 @@ public final class AbilityAvailability {
     private AbilityAvailability() {}
 
     public static final AbilityAvailabilityRule ALWAYS = context -> true;
-    public static final AbilityAvailabilityRule NOT_FIRST_NIGHT = context -> context.session().round() > 1;
+    public static final AbilityAvailabilityRule NOT_FIRST_NIGHT = context -> context.session().round() > 0;
     public static final AbilityAvailabilityRule FIRST_DAY_ONLY = context -> context.session().round() == 1
         && context.session().phase() == MatchPhase.FREE_DAY;
 

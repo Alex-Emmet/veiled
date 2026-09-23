@@ -83,8 +83,11 @@ public final class VeiledScreen
         if (view != null) {
             for (var prompt : view.prompts().stream()
                     .filter(net.methanium.veiled.network.view.PendingPromptView::canAnswer).toList()) {
+                Component promptLabel = prompt.abilityId() == null
+                    ? Component.translatable("screen.veiled.prompt")
+                    : Component.translatable("ability.veiled." + prompt.abilityId() + ".name");
                 addRenderableWidget(Button.builder(Component.translatable("gui.veiled.choose_ability",
-                    Component.translatable("ability.veiled." + prompt.abilityId() + ".name")), button ->
+                    promptLabel), button ->
                     minecraft.gui.setScreen(new PromptSelectScreen(this, prompt))
                 ).bounds(x, promptY, 200, 20).build());
                 promptY += 25;

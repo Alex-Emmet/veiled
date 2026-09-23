@@ -5,20 +5,17 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.client.gui.components.Button;
 
 public final class RoleScreen
-        extends Screen implements LiveVeiledScreen {
-
-    private final Screen back;
+        extends VeiledSubScreen {
 
     public RoleScreen(
         Screen back
     ) {
         super(
+            back,
             Component.translatable(
                 "screen.veiled.role"
             )
         );
-
-        this.back = back;
     }
 
     @Override
@@ -50,7 +47,7 @@ public final class RoleScreen
                 y += 23;
             }
         }
-        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), button -> minecraft.gui.setScreen(back))
+        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), button -> goBack())
             .bounds(width / 2 - 100, y, 200, 20).build());
     }
 

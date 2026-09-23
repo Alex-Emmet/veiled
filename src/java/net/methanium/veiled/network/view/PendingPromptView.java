@@ -9,7 +9,6 @@ import net.methanium.veiled.game.ability.TargetSpec;
 public record PendingPromptView(
     UUID promptId,
     UUID ownerId,
-    UUID abilityInstance,
     String abilityId,
     TargetSpec targetSpec,
     PromptVisibility visibility,

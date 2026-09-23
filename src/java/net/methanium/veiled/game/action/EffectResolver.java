@@ -2,6 +2,8 @@ package net.methanium.veiled.game.action;
 
 import java.util.List;
 import java.util.ArrayList;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 import net.methanium.veiled.game.DeathCause;
 import net.methanium.veiled.game.GameSession;
@@ -9,7 +11,6 @@ import net.methanium.veiled.game.death.DeathRequest;
 import net.methanium.veiled.game.death.DeathSource;
 import net.methanium.veiled.game.death.LethalImmunityContext;
 import net.methanium.veiled.game.event.GameEvent;
-import net.methanium.veiled.game.role.RoleRegistry;
 import net.methanium.veiled.game.role.RoleModifierBinding;
 import net.methanium.veiled.game.status.StatusFlag;
 
@@ -22,6 +23,13 @@ public final class EffectResolver {
 
     public EffectApplicationResult apply(List<AbilityResolution> results, DeathCause lethalCause) {
         List<GameEvent> events = new ArrayList<>();
+        Map<java.util.UUID, LethalAttempt.SourceRole> sourceRoles = results.stream()
+            .flatMap(result -> result.effects().lethalAttempts().stream())
+            .map(LethalAttempt::source).distinct()
+            .collect(Collectors.toMap(source -> source, source -> {
+                var role = session.player(source).role().definition();
+                return new LethalAttempt.SourceRole(role.id(), role.team(), role.archetype());
+            }));
         removeStatuses(results);
         applyStatuses(results);
         applyTransforms(results, events);
@@ -29,7 +37,7 @@ public final class EffectResolver {
         applyRoleMemory(results);
         applyKnowledge(results);
         applyExecutions(results, events);
-        events.addAll(resolveLethalBatch(results, lethalCause));
+        events.addAll(resolveLethalBatch(results, lethalCause, sourceRoles));
         deliverObservations(results);
         return new EffectApplicationResult(events);
     }
@@ -107,7 +115,7 @@ public final class EffectResolver {
     private void applyTransforms(List<AbilityResolution> results, List<GameEvent> events) {
         for (AbilityResolution result : results) {
             for (RoleTransformEffect transform : result.effects().transformations()) {
-                events.add(session.roles().transform(transform.target(), RoleRegistry.get(transform.newRoleId())));
+                events.add(session.roles().transform(transform.target(), session.content().role(transform.newRoleId())));
             }
         }
     }
@@ -128,44 +136,58 @@ public final class EffectResolver {
         }
     }
 
-    private List<GameEvent> resolveLethalBatch(List<AbilityResolution> results, DeathCause cause) {
-        List<LethalAttempt> surviving = new ArrayList<>();
+    private List<GameEvent> resolveLethalBatch(List<AbilityResolution> results, DeathCause cause,
+            Map<java.util.UUID, LethalAttempt.SourceRole> sourceRoles) {
         List<GameEvent> events = new ArrayList<>();
         List<ProtectionEffect> protections = results.stream()
             .flatMap(result -> result.effects().protections().stream()).toList();
+        Map<java.util.UUID, List<LethalAttempt>> grouped = new java.util.LinkedHashMap<>();
         for (AbilityResolution result : results) {
-            for (LethalAttempt attempt : result.effects().lethalAttempts()) {
+            for (LethalAttempt emitted : result.effects().lethalAttempts()) {
+                LethalAttempt attempt = emitted.sourceRole() == null
+                    ? emitted.withSourceRole(sourceRoles.get(emitted.source())) : emitted;
                 session.audit("lethal_attempt", attempt.source() + ":" + attempt.target() + ":" + attempt.attackKind());
                 if (attempt.attackKind() == net.methanium.veiled.game.death.AttackKind.DEMON_NIGHT_KILL
-                        && session.player(attempt.source()).role().definition().team()
+                        && attempt.sourceRole().team()
                             != net.methanium.veiled.game.role.Team.BAD) {
                     throw new IllegalStateException("Instigator night kill used by non-Bad role " + attempt.source());
                 }
-                var target = session.player(attempt.target());
+                grouped.computeIfAbsent(attempt.target(), ignored -> new ArrayList<>()).add(attempt);
+            }
+        }
+        List<DeathRequest> requests = new ArrayList<>();
+        for (var entry : grouped.entrySet()) {
+            List<LethalAttempt> initialAttempts = entry.getValue();
+            DeathRequest pending = new DeathRequest(entry.getKey(), deathCause(initialAttempts, cause),
+                initialAttempts.stream().map(attempt -> new DeathSource(attempt.source(), attempt.abilityId(),
+                    attempt.attackKind(), attempt.sourceRole().team(), attempt.sourceRole().archetype())).toList(),
+                initialAttempts.stream().allMatch(attempt -> attempt.policy().replaceable()), initialAttempts);
+            DeathRequest intercepted = session.deaths().intercept(pending);
+            if (intercepted == null) continue;
+
+            List<LethalAttempt> surviving = new ArrayList<>();
+            for (LethalAttempt attempt : intercepted.attempts()) {
+                var target = session.player(intercepted.victim());
                 boolean roleImmune = target.role().definition().lethalImmunities().stream()
                     .filter(binding -> binding.active(session, target))
                     .anyMatch(binding -> binding.modifier().blocks(new LethalImmunityContext(session, target), attempt));
                 if (!attempt.policy().ignoresImmunity() && roleImmune) continue;
                 if (!attempt.policy().ignoresImmunity()
                         && attempt.attackKind() == net.methanium.veiled.game.death.AttackKind.DEMON_NIGHT_KILL
-                        && session.statuses().hasFlag(session.player(attempt.target()), StatusFlag.NIGHT_KILL_IMMUNE)) continue;
+                        && session.statuses().hasFlag(target, StatusFlag.NIGHT_KILL_IMMUNE)) continue;
                 if (!attempt.policy().ignoresProtection() && protections.stream()
-                        .anyMatch(protection -> protection.target().equals(attempt.target())
+                        .anyMatch(protection -> protection.target().equals(intercepted.victim())
                             && protection.blocks(attempt.attackKind()))) continue;
                 surviving.add(attempt);
             }
+            if (surviving.isEmpty()) continue;
+            requests.add(new DeathRequest(intercepted.victim(), deathCause(surviving, cause),
+                surviving.stream().map(attempt -> new DeathSource(attempt.source(), attempt.abilityId(),
+                    attempt.attackKind(), attempt.sourceRole().team(), attempt.sourceRole().archetype())).toList(),
+                false, surviving));
         }
-        List<DeathRequest> requests = surviving.stream().collect(
-            java.util.stream.Collectors.groupingBy(LethalAttempt::target)).entrySet().stream()
-            .map(entry -> new DeathRequest(entry.getKey(), deathCause(entry.getValue(), cause), entry.getValue().stream()
-                .map(attempt -> {
-                    var actor = session.player(attempt.source());
-                    return new DeathSource(attempt.source(), attempt.abilityId(), attempt.attackKind(),
-                        actor.role().definition().team(), actor.role().definition().archetype());
-                }).toList(), entry.getValue().stream().allMatch(value -> value.policy().replaceable())))
-            .toList();
         if (!requests.isEmpty()) {
-            var records = session.deaths().resolve(requests);
+            var records = session.deaths().finalizeResolved(requests);
             records.forEach(record -> events.add(new GameEvent.PlayerDied(record)));
         }
         return events;

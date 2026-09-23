@@ -1,4 +1,4 @@
-package net.methanium.veiled.game.production;
+package net.methanium.veiled.game.core;
 
 import net.methanium.veiled.game.ability.ConsumptionTiming;
 import net.methanium.veiled.game.ability.DeliveryTiming;

@@ -2,7 +2,6 @@ package net.methanium.veiled.game.ability;
 
 import java.util.HashSet;
 
-import net.methanium.veiled.game.role.RoleRegistry;
 
 public final class TargetRules {
     private TargetRules() {}
@@ -55,7 +54,7 @@ public final class TargetRules {
     public static TargetRule playerRoleGuess(boolean allowSelf) {
         return (context, target) -> target instanceof AbilityTarget.PlayerRoleGuessTarget guess
             && context.session().findPlayer(guess.player()) != null
-            && knownRole(guess.roleId())
+            && knownRole(context.session(), guess.roleId())
             && (allowSelf || !context.actor().id().equals(guess.player()));
     }
 
@@ -64,17 +63,11 @@ public final class TargetRules {
             if (!(target instanceof AbilityTarget.GuessListTarget list)
                     || list.guesses().size() < minimum || list.guesses().size() > maximum) return false;
             return list.guesses().stream().allMatch(guess -> context.session().findPlayer(guess.player()) != null
-                && knownRole(guess.roleId()));
+                && knownRole(context.session(), guess.roleId()));
         };
     }
 
-    private static boolean knownRole(String roleId) {
-        if (roleId == null) return false;
-        try {
-            RoleRegistry.get(roleId);
-            return true;
-        } catch (IllegalArgumentException ignored) {
-            return false;
-        }
+    private static boolean knownRole(net.methanium.veiled.game.GameSession session, String roleId) {
+        return roleId != null && session.content().roles().containsKey(roleId);
     }
 }

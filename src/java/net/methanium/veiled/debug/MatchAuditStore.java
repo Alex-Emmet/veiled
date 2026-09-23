@@ -1,0 +1,21 @@
+package net.methanium.veiled.debug;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import net.fabricmc.loader.api.FabricLoader;
+
+public final class MatchAuditStore {
+    private final Path directory;
+
+    public MatchAuditStore(Path directory) { this.directory = directory; }
+
+    public static MatchAuditStore defaultStore() {
+        return new MatchAuditStore(FabricLoader.getInstance().getConfigDir().resolve("veiled").resolve("logs"));
+    }
+
+    public void save(long seed, MatchAuditLog log) throws IOException {
+        save(directory.resolve(seed + ".jsonl"), log);
+    }
+
+    public void save(Path path, MatchAuditLog log) throws IOException { log.save(path); }
+}

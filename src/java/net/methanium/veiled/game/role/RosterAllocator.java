@@ -11,8 +11,19 @@ import java.util.Set;
 import java.util.UUID;
 
 import net.methanium.veiled.config.ArchetypePreset;
+import net.methanium.veiled.game.ContentCatalog;
 
 public final class RosterAllocator {
+    private final ContentCatalog content;
+
+    public RosterAllocator() {
+        this(ContentCatalog.fromRegistries());
+    }
+
+    public RosterAllocator(ContentCatalog content) {
+        this.content = content;
+    }
+
     public RoleRoster allocate(List<UUID> playerIds, ArchetypePreset preset,
             List<RoleDefinition> forcedRoles, Random random) {
         RosterCounts publicCounts = preset.countsFor(playerIds.size());
@@ -77,9 +88,9 @@ public final class RosterAllocator {
     private void addCandidates(List<RoleDefinition> selected, Set<String> selectedIds,
             ArchetypePreset preset, RoleArchetype archetype, int amount, Random random,
             boolean allowModifiers) {
-        List<RoleDefinition> candidates = RoleRegistry.all().stream()
+        List<RoleDefinition> candidates = content.allRoles().stream()
             .filter(role -> role.archetype() == archetype)
-            .filter(role -> preset.possibleRoleIds().contains(role.id()))
+            .filter(role -> content.possibleRoleIds(preset).contains(role.id()))
             .filter(role -> !selectedIds.contains(role.id()))
             .filter(role -> allowModifiers || !role.rosterModifier().changesRoster())
             .collect(ArrayList::new, ArrayList::add, ArrayList::addAll);

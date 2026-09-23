@@ -5,21 +5,17 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.client.gui.components.Button;
 import net.methanium.veiled.client.ClientText;
 
-public final class GameInfoScreen
-        extends Screen implements LiveVeiledScreen {
-
-    private final Screen back;
+public final class GameInfoScreen extends VeiledSubScreen {
 
     public GameInfoScreen(
         Screen back
     ) {
         super(
+            back,
             Component.translatable(
                 "screen.veiled.game"
             )
         );
-
-        this.back = back;
     }
 
     @Override
@@ -54,11 +50,12 @@ public final class GameInfoScreen
             y += 25;
             for (var action : view.publicActions()) {
                 addInfo(Component.translatable("screen.veiled.game.public_action",
-                    ClientText.playerName(view, action.actorId()), ClientText.ability(action.abilityId())), y);
+                    ClientText.playerName(view, action.actorId()),
+                    Component.translatable("screen.veiled.public_action.player_action")), y);
                 y += 23;
             }
         }
-        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), button -> minecraft.gui.setScreen(back))
+        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), button -> goBack())
             .bounds(width / 2 - 100, y, 200, 20).build());
     }
 

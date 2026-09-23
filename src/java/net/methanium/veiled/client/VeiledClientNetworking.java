@@ -1,6 +1,5 @@
 package net.methanium.veiled.client;
 
-import com.google.gson.Gson;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.hud.ClientUiState;
 import net.methanium.veiled.client.screen.LiveVeiledScreen;
@@ -26,7 +25,7 @@ public final class VeiledClientNetworking {
         ClientPlayNetworking.registerGlobalReceiver(
             GameViewPayload.TYPE,
             (payload, context) -> {
-                PlayerGameView view = new Gson().fromJson(payload.json(), PlayerGameView.class);
+                PlayerGameView view = payload.view();
                 context.client().execute(() -> {
                     ClientGameState.update(view);
                     if (context.client().gui.screen() instanceof LiveVeiledScreen live) {

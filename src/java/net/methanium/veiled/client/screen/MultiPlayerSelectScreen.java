@@ -15,16 +15,14 @@ import net.methanium.veiled.game.ability.TargetSpec;
 import net.methanium.veiled.network.payload.ClearAbilitySelectionPayload;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 
-public final class MultiPlayerSelectScreen extends Screen implements LiveVeiledScreen {
-    private final Screen back;
+public final class MultiPlayerSelectScreen extends VeiledSubScreen {
     private final UUID abilityInstance;
     private final LinkedHashSet<UUID> selected = new LinkedHashSet<>();
     private Button submit;
     private Button clear;
 
     public MultiPlayerSelectScreen(Screen back, net.methanium.veiled.network.view.AbilityView ability) {
-        super(Component.translatable("screen.veiled.player_select"));
-        this.back = back;
+        super(back, Component.translatable("screen.veiled.player_select"));
         this.abilityInstance = ability.instanceId();
         if (ability.selectedTarget() != null) selected.addAll(ability.selectedTarget().players());
     }
@@ -33,7 +31,7 @@ public final class MultiPlayerSelectScreen extends Screen implements LiveVeiledS
     protected void init() {
         var ability = ClientAbilityLookup.find(abilityInstance).orElse(null);
         if (ability == null) {
-            minecraft.gui.setScreen(back);
+            goBack();
             return;
         }
 
@@ -69,7 +67,7 @@ public final class MultiPlayerSelectScreen extends Screen implements LiveVeiledS
                 .anyMatch(value -> value.selectedTarget() != null);
         addRenderableWidget(clear);
         y += 24;
-        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), clicked -> minecraft.gui.setScreen(back))
+        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), clicked -> goBack())
             .bounds(width / 2 - 100, y, 200, 20).build());
         updateSubmit(spec, selectionLocked);
     }
@@ -106,12 +104,12 @@ public final class MultiPlayerSelectScreen extends Screen implements LiveVeiledS
 
     private void submit() {
         VeiledClientActions.selectAbility(abilityInstance, new AbilityTarget.PlayerListTarget(List.copyOf(selected)));
-        minecraft.gui.setScreen(back);
+        goBack();
     }
 
     private void clear() {
         ClientPlayNetworking.send(new ClearAbilitySelectionPayload(abilityInstance));
-        minecraft.gui.setScreen(back);
+        goBack();
     }
 
     @Override

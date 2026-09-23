@@ -139,7 +139,7 @@ public final class VeiledNetworking {
             SelectAbilityPayload.TYPE,
             (payload, context) -> {
                 try {
-                    AbilityTarget target = AbilityTargetJson.decode(payload.targetJson());
+                    AbilityTarget target = payload.target().toDomain();
                     ServerRuntime.get(context.server()).selectAbility(
                         context.player().getUUID(), payload.abilityInstance(), target);
                 } catch (GameRuleException exception) {
@@ -171,7 +171,7 @@ public final class VeiledNetworking {
                         manager.skipPrompt(context.player().getUUID(), payload.promptId());
                     } else {
                         manager.answerPrompt(context.player().getUUID(), payload.promptId(),
-                            AbilityTargetJson.decode(payload.targetJson()));
+                            payload.target().toDomain());
                     }
                 } catch (GameRuleException exception) {
                     sendFailure(context.player(), "answer_prompt", exception);

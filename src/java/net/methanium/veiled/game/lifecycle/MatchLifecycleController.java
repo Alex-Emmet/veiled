@@ -1,0 +1,208 @@
+package net.methanium.veiled.game.lifecycle;
+
+import java.util.ArrayList;
+import java.util.List;
+import net.methanium.veiled.game.GameSession;
+import net.methanium.veiled.game.MatchPhase;
+import net.methanium.veiled.game.PhaseController;
+import net.methanium.veiled.game.ability.UseResetPolicy;
+import net.methanium.veiled.game.action.NightResolver;
+import net.methanium.veiled.game.event.GameEvent;
+import net.methanium.veiled.game.information.Observation;
+import net.methanium.veiled.game.player.GamePlayer;
+import net.methanium.veiled.game.status.StatusExpiry;
+import net.methanium.veiled.map.PositionKind;
+import net.methanium.veiled.position.PositionAssignment;
+import net.methanium.veiled.position.PositionTiming;
+
+public final class MatchLifecycleController {
+    private final GameSession session;
+    private final NightResolver nightResolver;
+    private final PhaseController phases;
+    private final List<Observation> queuedMorningObservations = new ArrayList<>();
+    private long currentTick;
+    private long nightMinimumEndTick;
+    private long nightMaximumEndTick;
+    private long returnHomeArrivalDeadline;
+    private int round;
+    private boolean finished;
+
+    public MatchLifecycleController(GameSession session, NightResolver nightResolver) {
+        this.session = session;
+        this.nightResolver = nightResolver;
+        this.phases = new PhaseController((previous, next, tick) -> session.audit("phase", previous + "->" + next));
+    }
+
+    public MatchPhase phase() { return phases.phase(); }
+    public int round() { return round; }
+    public long currentTick() { return currentTick; }
+    public boolean finished() { return finished; }
+    public boolean deadlineExpired() { return phases.expired(currentTick); }
+
+    public long phaseTicksRemaining() {
+        return phase() == MatchPhase.MEETING
+            ? session.meeting().remainingTicks(currentTick) : phases.remaining(currentTick);
+    }
+
+    public void initializeTick(long tick) { currentTick = tick; }
+    public void advanceRound() { round++; }
+    public void queueMorningObservation(Observation observation) { queuedMorningObservations.add(observation); }
+    public void clearTransientState() { queuedMorningObservations.clear(); }
+
+    public void beginInitialNight() {
+        session.host().setDaytime(false);
+        session.presentation().splashAll("splash.veiled.night.title", "splash.veiled.night.subtitle");
+        startNight(currentTick);
+    }
+
+    public void tick(long tick) {
+        currentTick = tick;
+        session.positionController().tick(tick);
+        if (session.prompts().tick(tick)) session.views().publishAll();
+        if (session.prompts().hasPending()) return;
+        switch (phase()) {
+            case MORNING -> tickMorning(tick);
+            case FREE_DAY -> tickFreeDay(tick);
+            case MEETING -> session.meeting().tick(tick);
+            case RETURN_HOME -> tickReturnHome(tick);
+            case NIGHT_SELECTION -> tickNightSelection(tick);
+            case NIGHT_RESOLUTION -> resolveNight();
+            case GAME_END -> tickGameEnd(tick);
+        }
+    }
+
+    private void startNight(long tick) {
+        session.journal().beginNight();
+        session.resetAbilityUses(UseResetPolicy.EACH_NIGHT);
+        session.actions().beginNight();
+        phases.begin(MatchPhase.NIGHT_SELECTION, tick, session.config().nightMaximumTicks());
+        nightMinimumEndTick = tick + session.config().nightMinimumTicks();
+        nightMaximumEndTick = tick + session.config().nightMaximumTicks();
+        session.views().publishAll();
+    }
+
+    private void tickNightSelection(long tick) {
+        if (tick >= nightMaximumEndTick) {
+            session.actions().lockAllPlayers();
+            closeNight();
+            return;
+        }
+        if (tick < nightMinimumEndTick) return;
+        List<GamePlayer> connected = session.players().stream().filter(GamePlayer::connected).toList();
+        if (!connected.isEmpty() && connected.stream().allMatch(GamePlayer::nightReady)) closeNight();
+    }
+
+    private void closeNight() {
+        phases.begin(MatchPhase.NIGHT_RESOLUTION, currentTick, 0);
+        session.views().publishAll();
+    }
+
+    private void resolveNight() {
+        if (!nightResolver.started()) nightResolver.begin(session.actions().lockAllAndSnapshot());
+        nightResolver.tick(currentTick);
+        if (!nightResolver.complete() || session.prompts().hasPending()) return;
+        if (session.outcome() != null) {
+            beginGameEnd();
+            return;
+        }
+        nightResolver.reset();
+        advanceRound();
+        startMorning();
+    }
+
+    private void startMorning() {
+        session.journal().beginMorning();
+        session.journal().morningDeaths(session.history().deathsTonight(round - 1));
+        session.host().setDaytime(true);
+        session.resetAbilityUses(UseResetPolicy.EACH_DAY);
+        phases.begin(MatchPhase.MORNING, currentTick, session.config().morningTicks());
+        session.presentation().revealAllLifeStates();
+        for (Observation observation : queuedMorningObservations) {
+            session.information().deliverStored(observation, "night_information");
+        }
+        queuedMorningObservations.clear();
+        session.statuses().expire(StatusExpiry.START_OF_MORNING);
+        session.statuses().advanceRound();
+        session.resolveEvent(new GameEvent.MorningStarted(round));
+        session.presentation().splashAll("splash.veiled.day.title", "splash.veiled.day.subtitle", Integer.toString(round));
+        if (session.checkWinConditions()) beginGameEnd();
+        session.views().publishAll();
+    }
+
+    private void tickMorning(long tick) {
+        if (!phases.expired(tick)) return;
+        session.journal().beginDay();
+        phases.begin(MatchPhase.FREE_DAY, tick, session.config().freeDayTicks());
+        for (GamePlayer player : session.players()) {
+            session.positionController().assign(player.id(),
+                new PositionAssignment(PositionKind.FREE, session.map().daySpawn(), false));
+        }
+        session.positionController().clearLocks();
+        session.views().publishAll();
+    }
+
+    private void tickFreeDay(long tick) {
+        if (session.positionController().allConnectedPlayersInsideTargets(
+                session.players(), player -> session.slot(player).meetingSeat()) || phases.expired(tick)) {
+            startMeetingPositioning(tick);
+        }
+    }
+
+    private void startMeetingPositioning(long tick) {
+        if (phase() != MatchPhase.FREE_DAY) {
+            throw new IllegalStateException("Meeting positioning can only start during free day");
+        }
+        session.journal().beginMeeting();
+        long carriedDayTicks = phases.remaining(tick);
+        phases.beginOpenEnded(MatchPhase.MEETING, tick);
+        session.resetAbilityUses(UseResetPolicy.EACH_MEETING);
+        session.meeting().begin(tick, carriedDayTicks);
+        session.presentation().splashAll("splash.veiled.meeting.title", "splash.veiled.meeting.subtitle");
+        session.views().publishAll();
+    }
+
+    public void onMeetingFinished() {
+        session.statuses().expire(StatusExpiry.END_OF_DAY);
+        session.resolveEvent(new GameEvent.EveningStarted(round));
+        if (session.checkWinConditions()) {
+            beginGameEnd();
+            return;
+        }
+        startReturnHome();
+    }
+
+    private void startReturnHome() {
+        long tick = currentTick;
+        session.host().setDaytime(false);
+        phases.begin(MatchPhase.RETURN_HOME, tick, session.config().returnHomeTicks());
+        returnHomeArrivalDeadline = tick + session.config().returnHomeTicks();
+        PositionTiming timing = new PositionTiming(session.config().returnHomeTicks(), session.config().positionPullTicks());
+        for (GamePlayer player : session.players()) {
+            session.positionController().assignAndTransition(player.id(),
+                new PositionAssignment(PositionKind.HOUSE, session.slot(player).house(), false), tick, timing);
+        }
+        session.presentation().splashAll("splash.veiled.night.title", "splash.veiled.night.subtitle");
+        session.views().publishAll();
+    }
+
+    private void tickReturnHome(long tick) {
+        if (session.positionController().allConnectedPlayersInside(session.players())) {
+            session.positionController().lockAllCurrentAssignments();
+            startNight(tick);
+        } else if (tick >= returnHomeArrivalDeadline + session.config().positionPullTicks()) {
+            session.positionController().forceAllIntoPosition();
+            startNight(tick);
+        }
+    }
+
+    public void beginGameEnd() {
+        session.presentation().revealAllLifeStates();
+        phases.begin(MatchPhase.GAME_END, currentTick, session.config().gameEndTicks());
+        session.positionController().clearLocks();
+        session.views().publishAll();
+    }
+
+    private void tickGameEnd(long tick) {
+        if (phases.expired(tick)) finished = true;
+    }
+}
