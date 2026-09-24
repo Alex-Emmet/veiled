@@ -503,6 +503,7 @@ public final class GameSession {
 
     public void onResolutionStable() {
         meeting.removeDeadExecutionBoardOccupants();
+        meeting.onResolutionStable();
     }
     public boolean executePlayer(UUID playerId) {
         List<DeathRecord> records = executionService.execute(

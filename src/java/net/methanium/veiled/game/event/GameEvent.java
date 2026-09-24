@@ -5,6 +5,7 @@ import java.util.UUID;
 import net.methanium.veiled.game.DeathCause;
 import net.methanium.veiled.game.death.DeathRecord;
 import net.methanium.veiled.game.meeting.VoteIntent;
+import net.methanium.veiled.game.meeting.VoteProgress;
 import net.methanium.veiled.game.ability.ResolutionStep;
 
 public sealed interface GameEvent {
@@ -34,6 +35,7 @@ public sealed interface GameEvent {
 
     record PlayerNominated(UUID nominator, UUID nominee, int round) implements GameEvent {}
     record VoteLocked(UUID voter, UUID nominee, VoteIntent intent) implements GameEvent {}
+    record VoteProgressed(UUID nominee, VoteProgress previous, VoteProgress current) implements GameEvent {}
     record MeetingEnded(int round, int executions) implements GameEvent {}
     record PlayerRevived(UUID player) implements GameEvent {}
     record RoleChanged(UUID player, String previousRole, String newRole) implements GameEvent {}

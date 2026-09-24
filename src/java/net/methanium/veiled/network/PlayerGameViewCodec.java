@@ -13,6 +13,8 @@ import net.methanium.veiled.game.ability.TargetInputKind;
 import net.methanium.veiled.game.ability.TargetLifeView;
 import net.methanium.veiled.game.ability.TargetSpec;
 import net.methanium.veiled.game.information.GrimoireEntry;
+import net.methanium.veiled.game.information.GrimoireMark;
+import net.methanium.veiled.game.information.GrimoireMarkType;
 import net.methanium.veiled.game.information.InformationValue;
 import net.methanium.veiled.game.information.InformationValueType;
 import net.methanium.veiled.game.information.ObservationType;
@@ -136,7 +138,10 @@ public final class PlayerGameViewCodec {
                 string(out, entry.team());
                 string(out, entry.archetype());
                 out.writeBoolean(entry.alive());
-                list(out, entry.statuses(), PlayerGameViewCodec::string);
+                list(out, entry.marks(), (markBuffer, mark) -> {
+                    markBuffer.writeEnum(mark.type());
+                    optional(markBuffer, mark.detailId(), PlayerGameViewCodec::string);
+                });
             });
         }
     }
@@ -158,7 +163,8 @@ public final class PlayerGameViewCodec {
                 : InformationValue.candidateRole(list(buffer, PlayerGameViewCodec::uuid), string(buffer));
             case GRIMOIRE -> InformationValue.grimoire(list(buffer, input -> new GrimoireEntry(
                 uuid(input), string(input), string(input), string(input), input.readBoolean(),
-                list(input, PlayerGameViewCodec::string))));
+                list(input, markBuffer -> new GrimoireMark(markBuffer.readEnum(GrimoireMarkType.class),
+                    optional(markBuffer, PlayerGameViewCodec::string))))));
         };
     }
 

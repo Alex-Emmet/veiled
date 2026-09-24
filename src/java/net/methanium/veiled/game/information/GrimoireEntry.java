@@ -4,8 +4,8 @@ import java.util.List;
 import java.util.UUID;
 
 public record GrimoireEntry(UUID player, String roleId, String team, String archetype,
-        boolean alive, List<String> statuses) {
+        boolean alive, List<GrimoireMark> marks) {
     public GrimoireEntry {
-        statuses = List.copyOf(statuses);
+        marks = List.copyOf(marks);
     }
 }

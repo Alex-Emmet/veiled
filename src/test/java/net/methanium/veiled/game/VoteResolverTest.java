@@ -21,8 +21,12 @@ import net.methanium.veiled.game.development.DevelopmentRoles;
 import net.methanium.veiled.game.meeting.MeetingState;
 import net.methanium.veiled.game.meeting.VoteIntent;
 import net.methanium.veiled.game.meeting.VoteResolution;
-import net.methanium.veiled.game.meeting.VoteResolutionInput;
 import net.methanium.veiled.game.meeting.VoteResolver;
+import net.methanium.veiled.game.meeting.VoteSession;
+import net.methanium.veiled.game.meeting.LockedVote;
+import net.methanium.veiled.game.meeting.VoteLockContext;
+import net.methanium.veiled.game.meeting.EffectiveVoteState;
+import net.methanium.veiled.game.role.RoleModifierBinding;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.game.role.RoleDefinition;
@@ -75,14 +79,16 @@ class VoteResolverTest {
         meeting.tick(voteStart);
         assertEquals(beforeNomination, meeting.discussionRemainingTicks());
 
+        long tick = voteStart;
         while (meeting.state() == MeetingState.VOTING) {
-            meeting.tick(voteStart);
+            tick += 100;
+            meeting.tick(tick);
         }
 
         assertEquals(MeetingState.DISCUSSION, meeting.state());
         assertEquals(beforeNomination, meeting.discussionRemainingTicks());
 
-        meeting.tick(voteStart + 1);
+        meeting.tick(tick + 1);
         assertEquals(beforeNomination - 1, meeting.discussionRemainingTicks());
     }
 
@@ -121,6 +127,23 @@ class VoteResolverTest {
         VoteResolution resolution = resolve(session, session.players(), Map.of(dead.id(), VoteIntent.YES));
 
         assertFalse(resolution.baseVotes().get(dead.id()));
+    }
+
+    @Test
+    void aliveYesRemainsValidAfterVoterDies() {
+        GameSession session = session(2);
+        GamePlayer voter = session.players().getFirst();
+        int deadYesBefore = voter.voting().deadYesVotesRemaining();
+        VoteSession vote = new VoteSession(session.players().get(1).id(), List.of(voter.id()));
+        vote.lock(new LockedVote(voter.id(), VoteIntent.YES, true, true, false, 0,
+            null, null, List.of()));
+
+        voter.markDead();
+        var progress = new VoteResolver().resolveProgress(session, vote);
+
+        assertEquals(EffectiveVoteState.YES, progress.effectiveVotes().get(voter.id()));
+        assertEquals(deadYesBefore, voter.voting().deadYesVotesRemaining());
+        assertEquals(1, progress.livingCount());
     }
 
     @Test
@@ -174,17 +197,36 @@ class VoteResolverTest {
         List<GamePlayer> players,
         Map<UUID, VoteIntent> intents
     ) {
-        return new VoteResolver().resolve(
-            session,
-            new VoteResolutionInput(players.getFirst().id(), players, intents)
-        );
+        VoteSession vote = new VoteSession(players.getFirst().id(), players.stream().map(GamePlayer::id).toList());
+        for (GamePlayer player : players) {
+            VoteIntent intent = intents.getOrDefault(player.id(), VoteIntent.NO);
+            boolean aliveAtLock = player.alive();
+            boolean baseYes = intent == VoteIntent.YES && aliveAtLock;
+            boolean consumedDeadYes = intent == VoteIntent.YES && !aliveAtLock && player.voting().consumeDeadYes();
+            baseYes |= consumedDeadYes;
+            var snapshots = player.role() == null ? List.<net.methanium.veiled.game.meeting.VoteModifierSnapshot>of()
+                : player.role().definition().voteModifiers().stream()
+                    .filter(binding -> binding.active(session, player))
+                    .map(RoleModifierBinding::modifier)
+                    .map(modifier -> modifier.snapshot(new VoteLockContext(session, player))).toList();
+            vote.lock(new LockedVote(player.id(), intent, aliveAtLock, baseYes, consumedDeadYes,
+                vote.nextLockSequence(), null, null, snapshots));
+        }
+        var progress = new VoteResolver().resolveProgress(session, vote);
+        Map<UUID, Boolean> base = vote.lockedVotes().entrySet().stream().collect(
+            java.util.stream.Collectors.toMap(Map.Entry::getKey, entry -> entry.getValue().baseYes()));
+        Map<UUID, Boolean> effective = progress.effectiveVotes().entrySet().stream().collect(
+            java.util.stream.Collectors.toMap(Map.Entry::getKey, entry -> entry.getValue() == EffectiveVoteState.YES));
+        return new VoteResolution(base, effective, progress.yesCount(), progress.requiredCount());
     }
 
     private static RoleDefinition butlerRole(UUID master) {
         return new RoleDefinition(
             "test_butler", "", "", Team.GOOD, RoleArchetype.BURDENER,
             List.of(), RosterModifiers.NONE,
-            List.of((voter, baseVote, context) -> context.baseVotes().getOrDefault(master, false))
+            List.of(lock -> (input, context) -> input != EffectiveVoteState.YES ? input
+                : context.baseVote(master) == net.methanium.veiled.game.meeting.BaseVoteState.YES
+                    ? EffectiveVoteState.YES : EffectiveVoteState.NO)
         );
     }
 

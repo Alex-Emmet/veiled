@@ -13,6 +13,7 @@ import net.methanium.veiled.game.history.NominationRecord;
 import net.methanium.veiled.game.history.RegistrationSnapshot;
 import net.methanium.veiled.game.history.VoteRecord;
 import net.methanium.veiled.game.history.RoleSnapshot;
+import net.methanium.veiled.game.role.RoleModifierBinding;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.map.PositionKind;
 import net.methanium.veiled.position.PositionAssignment;
@@ -29,6 +30,7 @@ public final class MeetingController {
     private long discussionRemainingTicks;
     private long lastDiscussionTick;
     private long currentTurnEndTick;
+    private long voteSettlementTick;
     private long nominationEndTick;
     private long positioningDeadline;
     private long executionPositioningDeadline;
@@ -170,6 +172,7 @@ public final class MeetingController {
         if (currentVote == null) {
             throw new IllegalStateException("VOTING state without VoteSession");
         }
+        if (currentVote.settling()) return;
         if (currentVote.complete()) {
             resolveVote(tick);
             return;
@@ -178,42 +181,91 @@ public final class MeetingController {
     }
 
     private void lockCurrentVoter(long tick) {
+        voteSettlementTick = tick;
         UUID voterId = currentVote.currentVoter();
         if (voterId == null) {
             throw new IllegalStateException("Attempted to lock a completed vote");
         }
         GamePlayer voter = session.player(voterId);
         VoteIntent intent = session.handState(voterId) == HandState.UP ? VoteIntent.YES : VoteIntent.NO;
-        voteRoleSnapshots.put(voterId, snapshot(voterId));
-        voteRegistrationSnapshots.put(voterId, registrationSnapshot(voterId));
-        currentVote.lock(voterId, intent);
-        session.resolveEvent(new GameEvent.VoteLocked(voterId, currentVote.nominee(), intent));
-        session.audit("vote_lock", voterId + ":" + intent);
+        boolean aliveAtLock = voter.alive();
+        boolean consumedDeadYes = false;
+        boolean baseYes = intent == VoteIntent.YES && aliveAtLock;
+        if (intent == VoteIntent.YES && !aliveAtLock && voter.voting().consumeDeadYes()) {
+            baseYes = true;
+            consumedDeadYes = true;
+        }
+        LockedVote locked = new LockedVote(voterId, intent, aliveAtLock, baseYes, consumedDeadYes,
+            currentVote.nextLockSequence(), snapshot(voterId), registrationSnapshot(voterId),
+            snapshotVoteModifiers(voter));
+        voteRoleSnapshots.put(voterId, locked.roleSnapshot());
+        voteRegistrationSnapshots.put(voterId, locked.registrationSnapshot());
+        currentVote.lock(locked);
+        session.audit("vote_lock", voterId + ":" + intent + ":alive=" + aliveAtLock + ":baseYes=" + baseYes);
         currentVote.advance();
-        if (currentVote.complete()) {
-            resolveVote(tick);
+        currentVote.beginSettlement();
+        session.resolveEvent(new GameEvent.VoteLocked(voterId, currentVote.nominee(), intent));
+    }
+
+    private List<VoteModifierSnapshot> snapshotVoteModifiers(GamePlayer voter) {
+        if (voter.role() == null) return List.of();
+        VoteLockContext context = new VoteLockContext(session, voter);
+        return voter.role().definition().voteModifiers().stream()
+            .filter(binding -> binding.active(session, voter))
+            .map(RoleModifierBinding::modifier)
+            .map(modifier -> modifier.snapshot(context))
+            .toList();
+    }
+
+    public void onResolutionStable() {
+        if (state != MeetingState.VOTING || currentVote == null || !currentVote.settling()) return;
+        VoteProgress previous = currentVote.progress();
+        VoteProgress next = new VoteResolver().resolveProgress(session, currentVote);
+        if (!next.equals(previous)) {
+            if (previous.livingCount() > 0 && next.livingCount() < previous.livingCount()) {
+                currentVote.markWinCheckPending();
+            }
+            currentVote.setProgress(next);
+            session.audit("vote_progress", currentVote.nominee() + ":yes=" + next.yesCount()
+                + ":required=" + next.requiredCount() + ":qualified=" + next.qualified());
+            session.resolveEvent(new GameEvent.VoteProgressed(currentVote.nominee(), previous, next));
             return;
         }
-        beginCurrentVoterTurn(tick);
+        currentVote.finishSettlement();
+        if (currentVote.consumeWinCheckPending() && session.checkWinConditions()) {
+            state = MeetingState.FINISHED;
+            session.beginGameEnd();
+        } else if (currentVote.complete()) {
+            resolveVote(Math.max(voteSettlementTick, session.currentTick()));
+        } else {
+            beginCurrentVoterTurn(Math.max(voteSettlementTick, session.currentTick()));
+        }
     }
 
     private void resolveVote(long tick) {
-        VoteResolution resolution = new VoteResolver().resolve(session, new VoteResolutionInput(
-            currentVote.nominee(), session.players(), currentVote.lockedIntents()));
+        VoteProgress resolution = currentVote.progress();
+        if (resolution.effectiveVotes().containsValue(EffectiveVoteState.PENDING)) {
+            throw new IllegalStateException("Completed vote still contains pending votes");
+        }
         int yesVotes = resolution.yesCount();
         GamePlayer nominee = session.player(currentVote.nominee());
-        for (var entry : resolution.baseVotes().entrySet()) {
-            UUID voter = entry.getKey();
+        for (LockedVote vote : currentVote.lockedVotes().values()) {
+            UUID voter = vote.voter();
+            boolean effectiveYes = resolution.effectiveVotes().get(voter) == EffectiveVoteState.YES;
             session.history().vote(new VoteRecord(session.round(), nominee.id(), voter,
-                currentVote.lockedIntents().get(voter), entry.getValue(),
-                resolution.effectiveVotes().getOrDefault(voter, false), voteRoleSnapshots.get(voter),
+                vote.intent(), vote.aliveAtLock(), vote.consumedDeadYes(), vote.baseYes(), effectiveYes,
+                voteRoleSnapshots.get(voter),
                 voteRegistrationSnapshots.get(voter)));
         }
         BoardUpdate update = nominee.alive()
             ? executionBoard.consider(new BoardEntry(nominee.id(), yesVotes, pendingNominationSequence), resolution.requiredCount())
             : new BoardUpdate.Rejected();
         if (session.journal() != null) {
-            session.journal().voteResolved(nominee.id(), currentVote.lockedIntents(), resolution, update);
+            session.journal().voteResolved(nominee.id(), currentVote.lockedIntents(),
+                new VoteResolution(currentVote.lockedVotes().values().stream().collect(java.util.stream.Collectors.toMap(
+                    LockedVote::voter, LockedVote::baseYes)), resolution.effectiveVotes().entrySet().stream().collect(
+                    java.util.stream.Collectors.toMap(Map.Entry::getKey, entry -> entry.getValue() == EffectiveVoteState.YES)),
+                    resolution.yesCount(), resolution.requiredCount()), update);
         }
 
         if (update instanceof BoardUpdate.Replaced replaced) {
@@ -364,6 +416,7 @@ public final class MeetingController {
 
     private void startVote(UUID nominee, long tick) {
         currentVote = new VoteSession(nominee, createVotingOrder(nominee));
+        currentVote.setProgress(new VoteResolver().resolveProgress(session, currentVote));
         state = MeetingState.VOTING;
         beginCurrentVoterTurn(tick);
     }

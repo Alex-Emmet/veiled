@@ -50,7 +50,11 @@ class RosterAllocatorTest {
 
     @Test
     void godfatherAddsOneBurdener() {
-        ArchetypePreset preset = testPreset();
+        ArchetypePreset preset = new ArchetypePreset("test", Map.of(
+            8, new RosterCounts(3, 2, 2, 1),
+            9, new RosterCounts(4, 2, 2, 1)
+        ), RoleRegistry.all().stream().filter(role -> !role.id().equals("baron"))
+            .map(role -> role.id()).collect(java.util.stream.Collectors.toSet()));
         int count = 8;
 
         var publicCounts = preset.countsFor(count);

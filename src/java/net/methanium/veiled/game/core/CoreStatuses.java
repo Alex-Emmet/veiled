@@ -14,4 +14,6 @@ public final class CoreStatuses {
         Set.of(StatusFlag.POISONED));
     public static final StatusDefinition WITCH_CURSE = new StatusDefinition(
         "witch_curse", "status.veiled.witch_curse", StatusExpiry.END_OF_DAY, Set.of());
+    public static final StatusDefinition VOTE_CURSE = new StatusDefinition(
+        "vote_curse", "status.veiled.vote_curse", StatusExpiry.END_OF_DAY, Set.of());
 }

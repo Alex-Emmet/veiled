@@ -11,7 +11,6 @@ import net.methanium.veiled.game.role.RoleSetupHooks;
 import net.methanium.veiled.game.role.RosterModifiers;
 import net.methanium.veiled.game.role.Team;
 import net.methanium.veiled.game.meeting.VoteModifier;
-import net.methanium.veiled.game.meeting.VoteResolutionContext;
 import net.methanium.veiled.game.win.StandardWinRules;
 
 public final class DevelopmentRoles {
@@ -23,10 +22,14 @@ public final class DevelopmentRoles {
         initialized = true;
         register("test_roster_modifier", RoleArchetype.VILLAGER, Team.GOOD, List.of(), RosterModifiers.EXTRA_VILLAGER, List.of());
         register("test_vote_dependent", RoleArchetype.VILLAGER, Team.GOOD, List.of("test_set_vote_target"), RosterModifiers.NONE,
-            List.of((voter, baseVote, context) -> {
-                if (context.session() == null) return baseVote;
-                var target = context.session().player(voter).role().memory().get(DevelopmentMemoryKeys.VOTE_TARGET).orElse(null);
-                return baseVote && target != null && context.baseVotes().getOrDefault(target, false);
+            List.of(lock -> {
+                var target = lock.voter().role().memory().get(DevelopmentMemoryKeys.VOTE_TARGET).orElse(null);
+                if (target == null) return net.methanium.veiled.game.meeting.VoteModifierSnapshot.identity();
+                return (input, context) -> input != net.methanium.veiled.game.meeting.EffectiveVoteState.YES
+                    ? input
+                    : context.baseVote(target) == net.methanium.veiled.game.meeting.BaseVoteState.YES
+                        ? net.methanium.veiled.game.meeting.EffectiveVoteState.YES
+                        : net.methanium.veiled.game.meeting.EffectiveVoteState.NO;
             }));
         register("test_burdener", RoleArchetype.BURDENER, Team.GOOD, List.of());
         register("test_accomplice", RoleArchetype.ACCOMPLICE, Team.BAD, List.of("test_poison"));

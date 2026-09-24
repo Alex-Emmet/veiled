@@ -16,6 +16,9 @@ public interface InformationDomain {
         if (values.stream().anyMatch(value -> value.type() != type)) {
             throw new IllegalStateException("Information domain contains mixed value types");
         }
+        if (!values.contains(request.trueValue())) {
+            throw new IllegalStateException("Information domain excludes truth");
+        }
         return values;
     }
 

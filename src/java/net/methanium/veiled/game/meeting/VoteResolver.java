@@ -6,33 +6,24 @@ import java.util.UUID;
 
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.player.GamePlayer;
-import net.methanium.veiled.game.role.RoleModifierBinding;
 
 public final class VoteResolver {
-    public VoteResolution resolve(GameSession session, VoteResolutionInput input) {
-        Map<UUID, Boolean> baseVotes = new LinkedHashMap<>();
-        for (var entry : input.lockedIntents().entrySet()) {
-            GamePlayer voter = session.player(entry.getKey());
-            boolean yes = entry.getValue() == VoteIntent.YES;
-            boolean eligibleYes = yes && (voter.alive() || voter.voting().consumeDeadYes());
-            baseVotes.put(voter.id(), eligibleYes);
-        }
-
-        VoteResolutionContext context = new VoteResolutionContext(
-            session, input.nominee(), Map.copyOf(baseVotes));
-        Map<UUID, Boolean> effectiveVotes = new LinkedHashMap<>();
-        for (GamePlayer player : input.players()) {
-            boolean value = baseVotes.getOrDefault(player.id(), false);
-            if (player.role() != null) {
-                for (RoleModifierBinding<VoteModifier> binding : player.role().definition().voteModifiers()) {
-                    if (binding.active(session, player)) value = binding.modifier().modify(player.id(), value, context);
-                }
+    public VoteProgress resolveProgress(GameSession session, VoteSession vote) {
+        Map<UUID, LockedVote> locked = vote.lockedVotes();
+        VoteEvaluationContext context = new VoteEvaluationContext(session, vote.nominee(), locked);
+        Map<UUID, EffectiveVoteState> effective = new LinkedHashMap<>();
+        for (LockedVote lockedVote : locked.values()) {
+            EffectiveVoteState state = lockedVote.baseYes()
+                ? EffectiveVoteState.YES : EffectiveVoteState.NO;
+            for (VoteModifierSnapshot modifier : lockedVote.modifierSnapshots()) {
+                state = modifier.modify(state, context);
             }
-            effectiveVotes.put(player.id(), value);
+            effective.put(lockedVote.voter(), state);
         }
-
-        int yesCount = (int) effectiveVotes.values().stream().filter(Boolean::booleanValue).count();
-        int living = (int) input.players().stream().filter(GamePlayer::alive).count();
-        return new VoteResolution(Map.copyOf(baseVotes), Map.copyOf(effectiveVotes), yesCount, (living + 1) / 2);
+        int yesCount = (int) effective.values().stream()
+            .filter(value -> value == EffectiveVoteState.YES).count();
+        int livingCount = (int) session.players().stream().filter(GamePlayer::alive).count();
+        int requiredCount = (livingCount + 1) / 2;
+        return new VoteProgress(effective, yesCount, livingCount, requiredCount, yesCount >= requiredCount);
     }
 }

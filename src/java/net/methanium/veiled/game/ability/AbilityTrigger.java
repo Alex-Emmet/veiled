@@ -11,6 +11,7 @@ public enum AbilityTrigger {
     ON_EVENING,
     ON_NOMINATION,
     ON_VOTE_LOCK,
+    ON_VOTE_PROGRESS,
     ON_MEETING_END,
     ON_REVIVE,
     ON_ROLE_CHANGE,

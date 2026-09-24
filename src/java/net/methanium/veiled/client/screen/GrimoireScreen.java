@@ -26,10 +26,13 @@ public final class GrimoireScreen extends VeiledSubScreen {
                 Component role = view.possibleRoles().stream().filter(value -> value.id().equals(entry.roleId()))
                     .map(value -> Component.translatable(value.name())).findFirst()
                     .orElseGet(() -> Component.translatable("role.veiled." + entry.roleId() + ".name"));
-                Component statuses = entry.statuses().isEmpty()
-                    ? Component.translatable("knowledge.veiled.no_statuses")
-                    : Component.literal(String.join(", ", entry.statuses().stream()
-                        .map(status -> Component.translatable("status.veiled." + status).getString()).toList()));
+                Component statuses = entry.marks().isEmpty()
+                    ? Component.translatable("knowledge.veiled.grimoire.no_modifiers")
+                    : Component.literal(String.join(", ", entry.marks().stream().map(mark -> switch (mark.type()) {
+                        case STATUS -> Component.translatable("status.veiled." + mark.detailId()).getString();
+                        case PROTECTED -> Component.translatable("knowledge.veiled.grimoire.protected").getString();
+                        case MURDER_TARGET -> Component.translatable("knowledge.veiled.grimoire.murder_target").getString();
+                    }).toList()));
                 addRenderableWidget(Button.builder(Component.translatable("knowledge.veiled.grimoire.entry", player,
                     role, Component.translatable(entry.alive() ? "knowledge.veiled.alive" : "knowledge.veiled.dead"), statuses), button -> {})
                     .bounds(width / 2 - 150, y, 300, 20).build());

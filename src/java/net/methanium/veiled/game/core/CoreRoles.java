@@ -3,6 +3,7 @@ package net.methanium.veiled.game.core;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.LinkedHashSet;
+import java.util.UUID;
 
 import net.methanium.veiled.game.ability.AbilityExecutionMode;
 import net.methanium.veiled.game.ability.AbilityInstance;
@@ -88,6 +89,7 @@ public final class CoreRoles {
             List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
         accomplice("assassin", scores(1, 4, -1), "assassin_kill");
         accomplice("witch", scores(2, 4, -1), "witch_curse", "witch_trigger");
+        accomplice("harridan", scores(2, 4, -1), "vote_curse_choose", "vote_curse_trigger");
 
         instigator("imp", scores(2, 4, -1), "imp_kill", "imp_succession");
         instigator("shabaloth", scores(2, 1, -1), "shabaloth_kill", "shabaloth_revival");
@@ -120,10 +122,17 @@ public final class CoreRoles {
     }
 
     private static VoteModifier butlerVote() {
-        return (voter, baseVote, context) -> {
-            if (!baseVote || context.session() == null) return false;
-            var master = context.session().player(voter).role().memory().get(CoreMemoryKeys.BUTLER_MASTER);
-            return master.map(id -> context.baseVotes().getOrDefault(id, false)).orElse(false);
+        return lock -> {
+            UUID master = lock.voter().role().memory().get(CoreMemoryKeys.BUTLER_MASTER).orElse(null);
+            if (master == null) return net.methanium.veiled.game.meeting.VoteModifierSnapshot.identity();
+            return (input, context) -> {
+                if (input == net.methanium.veiled.game.meeting.EffectiveVoteState.NO) return input;
+                return switch (context.baseVote(master)) {
+                    case UNLOCKED -> net.methanium.veiled.game.meeting.EffectiveVoteState.PENDING;
+                    case NO -> net.methanium.veiled.game.meeting.EffectiveVoteState.NO;
+                    case YES -> net.methanium.veiled.game.meeting.EffectiveVoteState.YES;
+                };
+            };
         };
     }
 

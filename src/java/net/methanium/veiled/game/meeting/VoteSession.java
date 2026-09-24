@@ -9,11 +9,12 @@ public final class VoteSession {
     private final UUID nominee;
     private final List<UUID> order;
 
-    private final Map<
-        UUID,
-        VoteIntent
-    > lockedIntents =
+    private final Map<UUID, LockedVote> lockedVotes =
         new LinkedHashMap<>();
+    private VoteProgress progress = VoteProgress.empty();
+    private long nextLockSequence;
+    private boolean settling;
+    private boolean winCheckPending;
 
     private int currentIndex;
     private long currentTurnEndTick;
@@ -42,24 +43,37 @@ public final class VoteSession {
             >= order.size();
     }
 
-    public void lock(
-        UUID player,
-        VoteIntent vote
-    ) {
-        lockedIntents.put(
-            player,
-            vote
-        );
+    public void lock(LockedVote vote) {
+        lockedVotes.put(vote.voter(), vote);
     }
 
     public void advance() {
         currentIndex++;
     }
 
-    public Map<UUID, VoteIntent>
-    lockedIntents() {
-        return Map.copyOf(
-            lockedIntents
-        );
+    public Map<UUID, LockedVote> lockedVotes() {
+        return Map.copyOf(lockedVotes);
+    }
+
+    public long nextLockSequence() {
+        return nextLockSequence++;
+    }
+
+    public VoteProgress progress() { return progress; }
+    public void setProgress(VoteProgress progress) { this.progress = progress; }
+    public boolean settling() { return settling; }
+    public void beginSettlement() { settling = true; }
+    public void finishSettlement() { settling = false; }
+    public void markWinCheckPending() { winCheckPending = true; }
+    public boolean consumeWinCheckPending() {
+        boolean pending = winCheckPending;
+        winCheckPending = false;
+        return pending;
+    }
+
+    public Map<UUID, VoteIntent> lockedIntents() {
+        Map<UUID, VoteIntent> intents = new LinkedHashMap<>();
+        lockedVotes.forEach((player, vote) -> intents.put(player, vote.intent()));
+        return Map.copyOf(intents);
     }
 }

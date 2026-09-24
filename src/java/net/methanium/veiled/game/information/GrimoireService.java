@@ -11,6 +11,6 @@ public final class GrimoireService {
         return InformationValue.grimoire(session.players().stream().map(player -> new GrimoireEntry(
             player.id(), player.role().definition().id(), player.role().definition().team().name(),
             player.role().definition().archetype().name(), player.alive(), player.statuses().stream()
-                .map(status -> status.definition().id()).toList())).toList());
+                .map(status -> GrimoireMark.status(status.definition().id())).toList())).toList());
     }
 }

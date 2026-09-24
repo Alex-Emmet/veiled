@@ -110,6 +110,9 @@
   "knowledge.veiled.grimoire": "Grimoire",
   "knowledge.veiled.grimoire.open": "Open Grimoire",
   "knowledge.veiled.grimoire.entry": "%s: %s, %s, %s",
+  "knowledge.veiled.grimoire.no_modifiers": "No modifiers",
+  "knowledge.veiled.grimoire.protected": "Protected",
+  "knowledge.veiled.grimoire.murder_target": "Murder target",
   "knowledge.veiled.alive": "Alive",
   "knowledge.veiled.dead": "Dead",
   "knowledge.veiled.no_statuses": "No statuses",
@@ -196,6 +199,8 @@
   "role.veiled.assassin.description": "Kill a player with an unstoppable attack.",
   "role.veiled.witch.name": "Witch",
   "role.veiled.witch.description": "Curse a player. They die if they nominate someone.",
+  "role.veiled.harridan.name": "Harridan",
+  "role.veiled.harridan.description": "Every second night, curse a player. They die if they effectively vote for a passing nomination the next day.",
   "role.veiled.imp.name": "Imp",
   "role.veiled.imp.description": "Kill a player each night. You pass the role on if you kill yourself.",
   "role.veiled.shabaloth.name": "Shabaloth",
@@ -291,5 +296,10 @@
   "ability.veiled.greater_imp_succession.name": "Pass on the role",
   "ability.veiled.greater_imp_succession.description": "Pass the Instigator role to a successor.",
   "ability.veiled.witch_trigger.name": "Witch's trigger",
-  "ability.veiled.witch_trigger.description": "Resolve a curse after its target nominates."
+  "ability.veiled.witch_trigger.description": "Resolve a curse after its target nominates.",
+  "status.veiled.vote_curse": "Vote curse",
+  "ability.veiled.vote_curse_choose.name": "Choose a vote curse",
+  "ability.veiled.vote_curse_choose.description": "Choose a player to die if they effectively vote for a passing nomination tomorrow.",
+  "ability.veiled.vote_curse_trigger.name": "Vote curse trigger",
+  "ability.veiled.vote_curse_trigger.description": "Resolve a curse when its target effectively votes for a passing nomination."
 }

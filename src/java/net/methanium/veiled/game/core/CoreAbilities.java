@@ -38,6 +38,7 @@ import net.methanium.veiled.game.action.StatusApplication;
 import net.methanium.veiled.game.action.StatusRemoval;
 import net.methanium.veiled.game.death.AttackKind;
 import net.methanium.veiled.game.event.GameEvent;
+import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.information.InformationQueries;
 import net.methanium.veiled.game.information.InformationDomain;
 import net.methanium.veiled.game.information.InformationDomains;
@@ -379,6 +380,13 @@ public final class CoreAbilities {
                     CoreStatuses.WITCH_CURSE, 1));
                 return true;
             });
+        AbilityBuilders.nightAction("vote_curse_choose", TargetRules.LIVING_PLAYER, TargetSpec.player(true, false),
+            AbilityAvailability.EVERY_SECOND_NIGHT, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.CONTROL,
+            (context, intent, effects) -> {
+                UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
+                effects.status(new StatusApplication(intent.actorId(), target, CoreStatuses.VOTE_CURSE, 1));
+                return true;
+            });
         AbilityBuilders.nightAction("imp_kill", TargetRules.LIVING_PLAYER, TargetSpec.player(true, true),
             AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.PROTECTION_AND_LETHAL,
             (context, intent, effects) -> {
@@ -601,6 +609,29 @@ public final class CoreAbilities {
                 effects.removeStatus(new StatusRemoval(intent.actorId(), nomination.nominator(), CoreStatuses.WITCH_CURSE));
                 return true;
             });
+        AbilityBuilders.eventTrigger("vote_curse_trigger", AbilityTrigger.ON_VOTE_PROGRESS,
+            (session, owner, ability, event) -> {
+                if (!(event instanceof GameEvent.VoteProgressed progressed) || !progressed.current().qualified()) return false;
+                return voteCurseTarget(session, owner.id())
+                    .filter(target -> session.player(target).alive())
+                    .filter(progressed.current()::effectiveYes)
+                    .isPresent();
+            }, OwnerLifePolicy.ALIVE_ONLY, -1, UseResetPolicy.NEVER,
+            (context, intent, effects) -> {
+                UUID target = voteCurseTarget(context.session(), intent.actorId()).orElse(null);
+                if (target == null || !context.session().player(target).alive()) return false;
+                effects.removeStatus(new StatusRemoval(intent.actorId(), target, CoreStatuses.VOTE_CURSE));
+                effects.lethal(new LethalAttempt(intent.actorId(), target, "vote_curse_trigger",
+                    AttackKind.ABILITY_KILL, LethalPolicy.NORMAL));
+                return true;
+            });
+    }
+
+    private static java.util.Optional<UUID> voteCurseTarget(GameSession session, UUID owner) {
+        return session.players().stream().filter(GamePlayer::alive)
+            .filter(player -> session.statuses().find(player, CoreStatuses.VOTE_CURSE)
+                .map(status -> owner.equals(status.source())).orElse(false))
+            .map(GamePlayer::id).findFirst();
     }
 
     private record CandidateReading(InformationValue truth) {}
