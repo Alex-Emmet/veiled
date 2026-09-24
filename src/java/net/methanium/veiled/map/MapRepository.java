@@ -27,7 +27,12 @@ public final class MapRepository {
     }
 
     public MapCompatibilityReport analyzeCompatibility(MapDefinition map, int playerCount, GameConfig config) {
-        return compatibility.analyze(map, playerCount, config, WorldState.UNLOADED);
+        return analyzeCompatibility(map, playerCount, config, WorldState.UNLOADED);
+    }
+
+    public MapCompatibilityReport analyzeCompatibility(MapDefinition map, int playerCount, GameConfig config,
+            WorldState worldState) {
+        return compatibility.analyze(map, playerCount, config, worldState);
     }
 
     public ValidationReport validateDefinition(MapDefinition map) {

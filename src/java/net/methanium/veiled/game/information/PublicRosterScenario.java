@@ -13,7 +13,7 @@ public record PublicRosterScenario(
         Set<String> selectedModifierRoles,
         Map<RoleArchetype, Integer> modifierCounts) {
     public boolean canContainRole(GameSession session, String roleId) {
-        if (!session.content().possibleRoleIds(session.publicPreset()).contains(roleId)) return false;
+        if (!session.possibleRoleIds().contains(roleId)) return false;
         RoleDefinition role = session.content().role(roleId);
         if (role.rosterModifier().changesRoster()) return selectedModifierRoles.contains(roleId);
         int occupied = modifierCounts.getOrDefault(role.archetype(), 0);

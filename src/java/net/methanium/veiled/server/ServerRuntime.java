@@ -72,7 +72,7 @@ public final class ServerRuntime {
 
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             GameManager manager = MANAGERS.get(server);
-            if (manager != null) manager.stopGame();
+            if (manager != null) manager.shutdown();
         });
     }
 

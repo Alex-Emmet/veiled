@@ -5,7 +5,6 @@ import java.util.Map;
 import java.util.UUID;
 
 import net.methanium.veiled.game.GameSession;
-import net.methanium.veiled.game.player.GamePlayer;
 
 public final class VoteResolver {
     public VoteProgress resolveProgress(GameSession session, VoteSession vote) {
@@ -22,8 +21,8 @@ public final class VoteResolver {
         }
         int yesCount = (int) effective.values().stream()
             .filter(value -> value == EffectiveVoteState.YES).count();
-        int livingCount = (int) session.players().stream().filter(GamePlayer::alive).count();
-        int requiredCount = (livingCount + 1) / 2;
+        int livingCount = VoteThresholds.livingPlayers(session);
+        int requiredCount = VoteThresholds.requiredYes(livingCount);
         return new VoteProgress(effective, yesCount, livingCount, requiredCount, yesCount >= requiredCount);
     }
 }

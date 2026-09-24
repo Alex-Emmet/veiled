@@ -25,7 +25,7 @@ public final class RoleKnowledgeService {
             if (apparent != null) unavailable.add(apparent.id());
         }
 
-        List<RoleDefinition> candidates = session.content().possibleRoleIds(preset).stream()
+        List<RoleDefinition> candidates = session.possibleRoleIds().stream()
             .map(session.content()::role)
             .filter(role -> role.team() == Team.GOOD)
             .filter(role -> role.archetype() == RoleArchetype.VILLAGER

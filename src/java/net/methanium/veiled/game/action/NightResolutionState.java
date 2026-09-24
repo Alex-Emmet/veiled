@@ -2,11 +2,12 @@ package net.methanium.veiled.game.action;
 
 public enum NightResolutionState {
     IDLE,
-    CONTROL,
     INFORMATION_MODIFIERS,
+    CONTROL,
     LETHAL,
     DEATH_EFFECTS,
-    INFORMATION,
+    POST_LETHAL,
     NIGHT_END,
+    INFORMATION,
     COMPLETE
 }

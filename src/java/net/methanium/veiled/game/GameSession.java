@@ -52,6 +52,7 @@ import net.methanium.veiled.game.player.SeatService;
 import net.methanium.veiled.game.prompt.PromptService;
 import net.methanium.veiled.game.role.RoleService;
 import net.methanium.veiled.game.role.RoleRoster;
+import net.methanium.veiled.game.role.EffectiveRolePool;
 import net.methanium.veiled.game.role.RoleKnowledgeService;
 import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.game.win.WinConditionEvaluator;
@@ -65,7 +66,9 @@ import net.methanium.veiled.server.GameRuleException;
 import net.methanium.veiled.server.HandStateService;
 
 public final class GameSession {
+    private final MatchId matchId;
     private final ContentCatalog content;
+    private final EffectiveRolePool rolePool;
     private final GameConfig config;
     private final MapDefinition map;
     private final ArchetypePreset publicPreset;
@@ -124,7 +127,7 @@ public final class GameSession {
         HandStateService hands,
         MatchAuditStore auditStore
     ) {
-        this(host, config, publicPreset, map, players, preparedRoster, seed, hands, auditStore,
+        this(MatchId.create(), host, config, publicPreset, map, players, preparedRoster, seed, hands, auditStore,
             ContentCatalog.fromRegistries());
     }
 
@@ -133,7 +136,26 @@ public final class GameSession {
         Map<UUID, GamePlayer> players, RoleRoster preparedRoster, long seed, HandStateService hands,
         MatchAuditStore auditStore, ContentCatalog content
     ) {
+        this(MatchId.create(), host, config, publicPreset, map, players, preparedRoster, seed, hands, auditStore, content);
+    }
+
+    public GameSession(
+        MatchId matchId, MatchHost host, GameConfig config, ArchetypePreset publicPreset, MapDefinition map,
+        Map<UUID, GamePlayer> players, RoleRoster preparedRoster, long seed, HandStateService hands,
+        MatchAuditStore auditStore, ContentCatalog content
+    ) {
+        this(matchId, host, config, publicPreset, map, players, preparedRoster, seed, hands, auditStore, content,
+            content.possibleRoleIds(publicPreset));
+    }
+
+    public GameSession(
+        MatchId matchId, MatchHost host, GameConfig config, ArchetypePreset publicPreset, MapDefinition map,
+        Map<UUID, GamePlayer> players, RoleRoster preparedRoster, long seed, HandStateService hands,
+        MatchAuditStore auditStore, ContentCatalog content, java.util.Set<String> roleIds
+    ) {
+        this.matchId = java.util.Objects.requireNonNull(matchId);
         this.content = java.util.Objects.requireNonNull(content);
+        this.rolePool = new EffectiveRolePool(roleIds);
         this.config = config;
         this.publicPreset = publicPreset;
         this.map = map;
@@ -175,8 +197,14 @@ public final class GameSession {
         return config;
     }
 
+    public MatchId matchId() { return matchId; }
+
     public ContentCatalog content() {
         return content;
+    }
+
+    public java.util.Set<String> possibleRoleIds() {
+        return rolePool.roleIds();
     }
 
     public GameRandom random() { return random; }
@@ -292,7 +320,8 @@ public final class GameSession {
     public void audit(String type, String data) { auditLog.record(currentTick(), round(), phase(), type, data); }
 
     public AbilityInstance newAbilityInstance(GamePlayer player, AbilityDefinition definition) {
-        String id = player.seatIndex() + ":" + player.roleGeneration() + ":" + player.abilities().size();
+        String id = matchId.value() + ":ability:" + player.id() + ":" + player.roleGeneration()
+            + ":" + player.abilities().size() + ":" + definition.id();
         return new AbilityInstance(UUID.nameUUIDFromBytes(id.getBytes(java.nio.charset.StandardCharsets.UTF_8)), definition);
     }
 
@@ -379,12 +408,6 @@ public final class GameSession {
         lifecycle.queueMorningObservation(observation);
     }
 
-    public void markReady(UUID playerId) {
-        requireParticipant(playerId);
-        actions.markReady(playerId);
-        views.publishAll();
-    }
-
     public void nominate(UUID nominator, UUID nominee) {
         requireParticipant(nominator);
         meeting.nominate(nominator, nominee);
@@ -396,9 +419,15 @@ public final class GameSession {
         views.publishAll();
     }
 
-    public void clearAbilitySelection(UUID actor, UUID abilityInstance) {
+    public void clearNightDecision(UUID actor, UUID abilityInstance) {
         requireParticipant(actor);
-        actions.clearSelection(actor, abilityInstance);
+        actions.clearNightDecision(actor, abilityInstance);
+        views.publishAll();
+    }
+
+    public void passAbility(UUID actor, UUID abilityInstance) {
+        requireParticipant(actor);
+        actions.passNightAbility(actor, abilityInstance);
         views.publishAll();
     }
 
@@ -527,7 +556,7 @@ public final class GameSession {
             journal.close();
         }
         try {
-            auditStore.save(seed, auditLog);
+            auditStore.save(matchId, seed, auditLog);
         } catch (java.io.IOException exception) {
             net.methanium.veiled.Veiled.LOGGER.error("Could not save audit log for match {}", seed, exception);
         }
@@ -535,10 +564,22 @@ public final class GameSession {
         meeting.clearPendingNomineePresentation();
         if (presentationStarted) presentation.endMatch();
         positions.clear();
+        RuntimeException failure = null;
         for (GamePlayer gamePlayer : players()) {
-            host.releaseParticipant(gamePlayer.id(), map.waitingSpawn());
-            views.sessionEnded(gamePlayer.id());
+            try {
+                host.releaseParticipant(gamePlayer.id());
+            } catch (RuntimeException exception) {
+                if (failure == null) failure = exception;
+                else failure.addSuppressed(exception);
+            }
+            try {
+                views.sessionEnded(gamePlayer.id());
+            } catch (RuntimeException exception) {
+                if (failure == null) failure = exception;
+                else failure.addSuppressed(exception);
+            }
         }
+        if (failure != null) throw failure;
     }
 
     public void abort() {

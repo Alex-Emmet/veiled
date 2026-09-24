@@ -34,6 +34,6 @@ public final class MatchViewPublisher implements MatchViews {
 
     public void sessionEnded(UUID playerId) {
         ServerPlayer player = minecraft.player(playerId);
-        if (player != null) ServerPlayNetworking.send(player, new SessionEndedPayload());
+        if (player != null) ServerPlayNetworking.send(player, new SessionEndedPayload(session.matchId().value()));
     }
 }

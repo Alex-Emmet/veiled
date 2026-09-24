@@ -26,6 +26,11 @@ public final class RosterAllocator {
 
     public RoleRoster allocate(List<UUID> playerIds, ArchetypePreset preset,
             List<RoleDefinition> forcedRoles, Random random) {
+        return allocate(playerIds, preset, content.possibleRoleIds(preset), forcedRoles, random);
+    }
+
+    public RoleRoster allocate(List<UUID> playerIds, ArchetypePreset preset, Set<String> rolePool,
+            List<RoleDefinition> forcedRoles, Random random) {
         RosterCounts publicCounts = preset.countsFor(playerIds.size());
         List<RoleDefinition> selected = new ArrayList<>();
         Set<String> selectedIds = new HashSet<>();
@@ -38,7 +43,7 @@ public final class RosterAllocator {
             int missing = publicCounts.get(archetype) - (int) selected.stream()
                 .filter(role -> role.archetype() == archetype).count();
             if (missing < 0) throw new IllegalStateException("Too many roles for " + archetype);
-            addCandidates(selected, selectedIds, preset, archetype, missing, random, true);
+            addCandidates(selected, selectedIds, rolePool, archetype, missing, random, true);
         }
 
         RosterCounts actual = publicCounts;
@@ -53,7 +58,7 @@ public final class RosterAllocator {
             throw new IllegalStateException("Roster modifier changed total player count");
         }
 
-        reconcile(selected, selectedIds, preset, actual, random);
+        reconcile(selected, selectedIds, rolePool, actual, random);
         if (selected.size() != playerIds.size()) throw new IllegalStateException("Role count does not match player count");
         Collections.shuffle(selected, random);
         List<UUID> shuffledPlayers = new ArrayList<>(playerIds);
@@ -64,7 +69,7 @@ public final class RosterAllocator {
     }
 
     private void reconcile(List<RoleDefinition> selected, Set<String> selectedIds,
-            ArchetypePreset preset, RosterCounts target, Random random) {
+            Set<String> rolePool, RosterCounts target, Random random) {
         for (RoleArchetype archetype : RoleArchetype.values()) {
             List<RoleDefinition> current = selected.stream()
                 .filter(role -> role.archetype() == archetype).toList();
@@ -80,17 +85,17 @@ public final class RosterAllocator {
                     selectedIds.remove(role.id());
                 }
             } else if (difference < 0) {
-                addCandidates(selected, selectedIds, preset, archetype, -difference, random, false);
+                addCandidates(selected, selectedIds, rolePool, archetype, -difference, random, false);
             }
         }
     }
 
     private void addCandidates(List<RoleDefinition> selected, Set<String> selectedIds,
-            ArchetypePreset preset, RoleArchetype archetype, int amount, Random random,
+            Set<String> rolePool, RoleArchetype archetype, int amount, Random random,
             boolean allowModifiers) {
         List<RoleDefinition> candidates = content.allRoles().stream()
             .filter(role -> role.archetype() == archetype)
-            .filter(role -> content.possibleRoleIds(preset).contains(role.id()))
+            .filter(role -> rolePool.contains(role.id()))
             .filter(role -> !selectedIds.contains(role.id()))
             .filter(role -> allowModifiers || !role.rosterModifier().changesRoster())
             .collect(ArrayList::new, ArrayList::add, ArrayList::addAll);

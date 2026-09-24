@@ -22,7 +22,6 @@ public final class MatchLifecycleController {
     private final List<Observation> queuedMorningObservations = new ArrayList<>();
     private long currentTick;
     private long nightMinimumEndTick;
-    private long nightMaximumEndTick;
     private long returnHomeArrivalDeadline;
     private int round;
     private boolean finished;
@@ -40,6 +39,7 @@ public final class MatchLifecycleController {
     public boolean deadlineExpired() { return phases.expired(currentTick); }
 
     public long phaseTicksRemaining() {
+        if (phase() == MatchPhase.NIGHT_SELECTION || phase() == MatchPhase.NIGHT_RESOLUTION) return -1L;
         return phase() == MatchPhase.MEETING
             ? session.meeting().remainingTicks(currentTick) : phases.remaining(currentTick);
     }
@@ -50,7 +50,6 @@ public final class MatchLifecycleController {
     public void clearTransientState() { queuedMorningObservations.clear(); }
 
     public void beginInitialNight() {
-        session.host().setDaytime(false);
         session.presentation().splashAll("splash.veiled.night.title", "splash.veiled.night.subtitle");
         startNight(currentTick);
     }
@@ -75,22 +74,16 @@ public final class MatchLifecycleController {
         session.journal().beginNight();
         session.resetAbilityUses(UseResetPolicy.EACH_NIGHT);
         session.actions().beginNight();
-        phases.begin(MatchPhase.NIGHT_SELECTION, tick, session.config().nightMaximumTicks());
+        session.host().freezeAtMidnight();
+        phases.beginOpenEnded(MatchPhase.NIGHT_SELECTION, tick);
         session.grimoire().captureNightOpportunities();
         nightMinimumEndTick = tick + session.config().nightMinimumTicks();
-        nightMaximumEndTick = tick + session.config().nightMaximumTicks();
         session.views().publishAll();
     }
 
     private void tickNightSelection(long tick) {
-        if (tick >= nightMaximumEndTick) {
-            session.actions().lockAllPlayers();
-            closeNight();
-            return;
-        }
         if (tick < nightMinimumEndTick) return;
-        List<GamePlayer> connected = session.players().stream().filter(GamePlayer::connected).toList();
-        if (!connected.isEmpty() && connected.stream().allMatch(GamePlayer::nightReady)) closeNight();
+        if (session.actions().allNightDecisionsResolved()) closeNight();
     }
 
     private void closeNight() {
@@ -115,7 +108,7 @@ public final class MatchLifecycleController {
     private void startMorning() {
         session.journal().beginMorning();
         session.journal().morningDeaths(session.ledger().deathsTonight(round - 1));
-        session.host().setDaytime(true);
+        session.host().beginMorning();
         session.resetAbilityUses(UseResetPolicy.EACH_DAY);
         phases.begin(MatchPhase.MORNING, currentTick, session.config().morningTicks());
         session.presentation().revealAllLifeStates();
@@ -175,7 +168,7 @@ public final class MatchLifecycleController {
 
     private void startReturnHome() {
         long tick = currentTick;
-        session.host().setDaytime(false);
+        session.host().beginEvening();
         phases.begin(MatchPhase.RETURN_HOME, tick, session.config().returnHomeTicks());
         returnHomeArrivalDeadline = tick + session.config().returnHomeTicks();
         PositionTiming timing = new PositionTiming(session.config().returnHomeTicks(), session.config().positionPullTicks());

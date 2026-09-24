@@ -1,0 +1,22 @@
+package net.methanium.veiled.network.payload;
+
+import java.util.UUID;
+
+import net.methanium.veiled.Veiled;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+
+public record PassAbilityPayload(UUID matchId, UUID abilityInstance) implements CustomPacketPayload {
+    public static final Type<PassAbilityPayload> TYPE = new Type<>(Veiled.id("pass_ability"));
+    public static final StreamCodec<RegistryFriendlyByteBuf, PassAbilityPayload> CODEC =
+        StreamCodec.composite(ByteBufCodecs.STRING_UTF8.map(UUID::fromString, UUID::toString),
+            PassAbilityPayload::matchId,
+            ByteBufCodecs.STRING_UTF8.map(UUID::fromString, UUID::toString),
+            PassAbilityPayload::abilityInstance,
+            PassAbilityPayload::new);
+
+    @Override
+    public Type<? extends CustomPacketPayload> type() { return TYPE; }
+}

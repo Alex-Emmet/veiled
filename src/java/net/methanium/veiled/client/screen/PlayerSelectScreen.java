@@ -48,7 +48,7 @@ public final class PlayerSelectScreen extends VeiledSubScreen {
                         .anyMatch(value -> value.selectionLocked())) continue;
                 addRenderableWidget(Button.builder(Component.literal(player.name()), button -> {
                     if (nomination) {
-                        ClientPlayNetworking.send(new NominatePayload(player.id()));
+                        ClientPlayNetworking.send(new NominatePayload(ClientGameState.view().matchId(), player.id()));
                     } else {
                         VeiledClientActions.selectAbility(abilityInstance, new AbilityTarget.PlayerTarget(player.id()));
                     }

@@ -5,32 +5,31 @@ import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.MatchHost;
 import net.methanium.veiled.game.MatchPresentation;
 import net.methanium.veiled.game.MatchViews;
-import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.PositionRegion;
-import net.methanium.veiled.map.WorldManager;
+import net.methanium.veiled.map.RuntimeMap;
+import net.methanium.veiled.world.WorldLocation;
 import net.methanium.veiled.position.PlayerMovementPort;
 import net.methanium.veiled.server.InventoryPolicy;
 import net.methanium.veiled.server.MinecraftPlayerAdapter;
 import net.methanium.veiled.server.PlayerSafetyPolicy;
 import net.methanium.veiled.server.VeiledInventoryPolicy;
-import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.clock.ClockTimeMarker;
 import net.minecraft.world.clock.ClockTimeMarkers;
+import net.minecraft.world.clock.WorldClock;
 import net.minecraft.world.level.GameType;
 
 public final class MinecraftMatchHost implements MatchHost {
     private final MinecraftServer server;
-    private final MapDefinition map;
-    private final WorldManager worlds;
+    private final RuntimeMap runtimeMap;
+    private final WorldLocation lobby;
     private final MinecraftMovementPort movement = new MinecraftMovementPort(this);
 
-    public MinecraftMatchHost(MinecraftServer server, MapDefinition map, WorldManager worlds) {
+    public MinecraftMatchHost(MinecraftServer server, RuntimeMap runtimeMap, WorldLocation lobby) {
         this.server = server;
-        this.map = map;
-        this.worlds = worlds;
+        this.runtimeMap = runtimeMap;
+        this.lobby = lobby;
     }
 
     public long currentTick() { return server.getTickCount(); }
@@ -48,23 +47,48 @@ public final class MinecraftMatchHost implements MatchHost {
     }
 
     public ServerLevel levelFor(PositionRegion region) {
-        return worlds.requireLoaded(map.worldTemplateId());
+        return runtimeMap.level();
     }
 
     public void teleport(ServerPlayer player, PositionRegion region) {
         MinecraftPlayerAdapter.teleport(player, levelFor(region), region);
     }
 
-    public void moveMapClock(ResourceKey<ClockTimeMarker> marker) {
-        ServerLevel level = levelFor(map.daySpawn());
+    private record MapClock(ServerLevel level, net.minecraft.core.Holder<WorldClock> clock) {}
+
+    private MapClock mapClock() {
+        ServerLevel level = runtimeMap.level();
         var clock = level.dimensionType().defaultClock().orElseThrow(() ->
-            new IllegalStateException("Map world has no default clock: " + map.worldTemplateId()));
-        level.clockManager().moveToTimeMarker(clock, marker);
+            new IllegalStateException("Map world has no default clock: " + runtimeMap.runtimeId()));
+        return new MapClock(level, clock);
     }
 
     @Override
-    public void setDaytime(boolean daytime) {
-        moveMapClock(daytime ? ClockTimeMarkers.DAY : ClockTimeMarkers.NIGHT);
+    public void beginEvening() {
+        MapClock mapClock = mapClock();
+        var manager = mapClock.level().clockManager();
+        manager.setPaused(mapClock.clock(), false);
+        manager.moveToTimeMarker(mapClock.clock(), ClockTimeMarkers.NIGHT);
+    }
+
+    @Override
+    public void freezeAtMidnight() {
+        MapClock mapClock = mapClock();
+        var manager = mapClock.level().clockManager();
+        long current = manager.getInstance(mapClock.clock()).totalTicks();
+        long dayBase = Math.floorDiv(current, 24_000L) * 24_000L;
+        long midnight = dayBase + 18_000L;
+        if (current > midnight) midnight += 24_000L;
+        manager.setTotalTicks(mapClock.clock(), midnight);
+        manager.setPaused(mapClock.clock(), true);
+    }
+
+    @Override
+    public void beginMorning() {
+        MapClock mapClock = mapClock();
+        var manager = mapClock.level().clockManager();
+        manager.setPaused(mapClock.clock(), false);
+        manager.moveToTimeMarker(mapClock.clock(), ClockTimeMarkers.DAY);
     }
 
     @Override
@@ -98,12 +122,15 @@ public final class MinecraftMatchHost implements MatchHost {
         if (player != null) VeiledInventoryPolicy.enforceRestrictedStorage(player);
     }
 
-    public void releaseParticipant(UUID id, PositionRegion waitingSpawn) {
+    public void releaseParticipant(UUID id) {
         ServerPlayer player = player(id);
         if (player == null) return;
         PlayerSafetyPolicy.release(player);
         InventoryPolicy.clear(player);
         player.setGameMode(GameType.ADVENTURE);
-        if (waitingSpawn != null) teleport(player, waitingSpawn);
+        MinecraftPlayerAdapter.teleport(player, lobby.level(), lobby.position());
     }
+
+    @Override
+    public String runtimeWorldId() { return runtimeMap.level().dimension().identifier().toString(); }
 }

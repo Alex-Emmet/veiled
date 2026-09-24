@@ -10,9 +10,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import net.methanium.veiled.debug.MatchAuditStore;
-import net.methanium.veiled.map.ExistingLevelWorldManager;
 import net.methanium.veiled.server.HandStateService;
-import net.methanium.veiled.server.match.MinecraftMatchHost;
 
 class MatchLifecycleOwnershipTest {
     @Test
@@ -30,14 +28,14 @@ class MatchLifecycleOwnershipTest {
     void shutdownBeforeStartupIsIdempotent(@TempDir Path directory) {
         GameSession base = TestSessionFactory.create(1);
         var player = base.players().getFirst();
-        GameSession session = new GameSession(new MinecraftMatchHost(null, base.map(), new ExistingLevelWorldManager(null)),
+        GameSession session = new GameSession(base.matchId(), new FakeMatchHost(),
             base.config(), base.publicPreset(), base.map(),
             Map.of(player.id(), player), base.roster(), 17L, new HandStateService(),
-            new MatchAuditStore(directory));
+            new MatchAuditStore(directory), ContentCatalog.fromRegistries());
 
         session.shutdown();
         session.shutdown();
 
-        assertTrue(Files.exists(directory.resolve("17.jsonl")));
+        assertTrue(Files.exists(directory.resolve(session.matchId() + "-17.jsonl")));
     }
 }

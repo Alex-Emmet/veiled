@@ -60,7 +60,8 @@ public final class GameEventBus {
                     if (!matches(player, ability, event)
                             || ability.definition().triggerInteraction() != TriggerInteraction.PROMPTED
                             || !executor.canTrigger(player, ability, event)) continue;
-                    UUID promptId = UUID.nameUUIDFromBytes((sequence + ":" + promptSequence++)
+                    String rawPromptId = session.matchId().value() + ":prompt:" + sequence + ":" + promptSequence++;
+                    UUID promptId = UUID.nameUUIDFromBytes(rawPromptId
                         .getBytes(java.nio.charset.StandardCharsets.UTF_8));
                     prompts.add(new PendingAbilityPrompt(promptId, player.id(), ability.instanceId(), event,
                         ability.definition().effectiveTargetSpec(

@@ -21,6 +21,7 @@ import net.methanium.veiled.game.information.ObservationType;
 import net.methanium.veiled.game.information.PlayerRoleValue;
 import net.methanium.veiled.game.meeting.HandState;
 import net.methanium.veiled.game.meeting.MeetingState;
+import net.methanium.veiled.game.action.NightDecisionState;
 import net.methanium.veiled.map.PositionKind;
 import net.methanium.veiled.network.view.*;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -84,6 +85,8 @@ public final class PlayerGameViewCodec {
         buffer.writeVarInt(value.usesRemaining());
         targetSpec(buffer, value.targetSpec());
         optional(buffer, value.selectedTarget(), (out, target) -> AbilityTargetCodec.CODEC.encode(out, target));
+        buffer.writeEnum(value.choiceRequirement());
+        buffer.writeEnum(value.nightDecisionState());
         buffer.writeBoolean(value.selectionLocked());
         buffer.writeBoolean(value.manual());
         buffer.writeBoolean(value.availableNow());
@@ -91,14 +94,18 @@ public final class PlayerGameViewCodec {
 
     private static AbilityView ability(RegistryFriendlyByteBuf buffer) {
         return new AbilityView(uuid(buffer), string(buffer), string(buffer), string(buffer), string(buffer), buffer.readVarInt(),
-            targetSpec(buffer), optional(buffer, AbilityTargetCodec.CODEC::decode), buffer.readBoolean(),
-            buffer.readBoolean(), buffer.readBoolean());
+            targetSpec(buffer), optional(buffer, AbilityTargetCodec.CODEC::decode),
+            buffer.readEnum(ChoiceRequirement.class), buffer.readEnum(NightDecisionState.class),
+            buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean());
     }
 
     private static void prompt(RegistryFriendlyByteBuf buffer, PendingPromptView value) {
         uuid(buffer, value.promptId());
         uuid(buffer, value.ownerId());
         optional(buffer, value.abilityId(), PlayerGameViewCodec::string);
+        optional(buffer, value.abilityName(), PlayerGameViewCodec::string);
+        optional(buffer, value.abilityDescription(), PlayerGameViewCodec::string);
+        optional(buffer, value.presentationId(), PlayerGameViewCodec::string);
         targetSpec(buffer, value.targetSpec());
         buffer.writeEnum(value.visibility());
         buffer.writeEnum(value.choiceRequirement());
@@ -107,7 +114,9 @@ public final class PlayerGameViewCodec {
     }
 
     private static PendingPromptView prompt(RegistryFriendlyByteBuf buffer) {
-        return new PendingPromptView(uuid(buffer), uuid(buffer), optional(buffer, PlayerGameViewCodec::string), targetSpec(buffer),
+        return new PendingPromptView(uuid(buffer), uuid(buffer), optional(buffer, PlayerGameViewCodec::string),
+            optional(buffer, PlayerGameViewCodec::string), optional(buffer, PlayerGameViewCodec::string),
+            optional(buffer, PlayerGameViewCodec::string), targetSpec(buffer),
             buffer.readEnum(PromptVisibility.class), buffer.readEnum(ChoiceRequirement.class),
             buffer.readLong(), buffer.readBoolean());
     }
@@ -240,6 +249,18 @@ public final class PlayerGameViewCodec {
             buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt());
     }
 
+    private static void roleGuide(RegistryFriendlyByteBuf buffer, RoleGuideEntryView value) {
+        role(buffer, value.role());
+        buffer.writeEnum(value.category());
+        buffer.writeBoolean(value.ownRole());
+        buffer.writeBoolean(value.guessable());
+    }
+
+    private static RoleGuideEntryView roleGuide(RegistryFriendlyByteBuf buffer) {
+        return new RoleGuideEntryView(role(buffer), buffer.readEnum(RoleGuideCategory.class), buffer.readBoolean(),
+            buffer.readBoolean());
+    }
+
     private static void position(RegistryFriendlyByteBuf buffer, PositionView value) {
         buffer.writeEnum(value.kind());
         string(buffer, value.levelId());
@@ -311,6 +332,7 @@ public final class PlayerGameViewCodec {
     }
 
     private static void write(RegistryFriendlyByteBuf buffer, PlayerGameView view) {
+        uuid(buffer, view.matchId());
         uuid(buffer, view.selfId());
         buffer.writeEnum(view.phase());
         buffer.writeVarInt(view.round());
@@ -325,7 +347,7 @@ public final class PlayerGameViewCodec {
         buffer.writeVarInt(view.ownMimicry());
         list(buffer, view.ownWinConditions(), PlayerGameViewCodec::string);
         buffer.writeBoolean(view.alive());
-        buffer.writeBoolean(view.nightReady());
+        buffer.writeBoolean(view.nightComplete());
         buffer.writeVarInt(view.deadYesVotesRemaining());
         list(buffer, view.abilities(), PlayerGameViewCodec::ability);
         list(buffer, view.prompts(), PlayerGameViewCodec::prompt);
@@ -333,7 +355,7 @@ public final class PlayerGameViewCodec {
         list(buffer, view.players(), PlayerGameViewCodec::player);
         list(buffer, view.publicActions(), PlayerGameViewCodec::publicAction);
         preset(buffer, view.publicPreset());
-        list(buffer, view.possibleRoles(), PlayerGameViewCodec::role);
+        list(buffer, view.roleGuide(), PlayerGameViewCodec::roleGuide);
         optional(buffer, view.requiredPosition(), PlayerGameViewCodec::position);
         tableLayout(buffer, view.tableLayout());
         meeting(buffer, view.meeting());
@@ -342,14 +364,14 @@ public final class PlayerGameViewCodec {
     }
 
     private static PlayerGameView read(RegistryFriendlyByteBuf buffer) {
-        return new PlayerGameView(uuid(buffer), buffer.readEnum(MatchPhase.class), buffer.readVarInt(), buffer.readLong(),
+        return new PlayerGameView(uuid(buffer), uuid(buffer), buffer.readEnum(MatchPhase.class), buffer.readVarInt(), buffer.readLong(),
             string(buffer), string(buffer), string(buffer), string(buffer), string(buffer),
             buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt(), list(buffer, PlayerGameViewCodec::string),
             buffer.readBoolean(), buffer.readBoolean(), buffer.readVarInt(),
             list(buffer, PlayerGameViewCodec::ability), list(buffer, PlayerGameViewCodec::prompt),
             list(buffer, PlayerGameViewCodec::knowledge), list(buffer, PlayerGameViewCodec::player),
             list(buffer, PlayerGameViewCodec::publicAction), preset(buffer),
-            list(buffer, PlayerGameViewCodec::role), optional(buffer, PlayerGameViewCodec::position),
+            list(buffer, PlayerGameViewCodec::roleGuide), optional(buffer, PlayerGameViewCodec::position),
             tableLayout(buffer), meeting(buffer), vote(buffer), optional(buffer, PlayerGameViewCodec::result));
     }
 }

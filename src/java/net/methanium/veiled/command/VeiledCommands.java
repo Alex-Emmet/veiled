@@ -45,6 +45,7 @@ public final class VeiledCommands {
                 .executes(context -> execute(context, "Show player", () -> showPlayerInfo(
                     context.getSource(), EntityArgument.getPlayer(context, "player"))))))
             .then(presetCommands())
+            .then(roleCommands())
             .then(mapCommands())
             .then(configCommands())
             .then(auditCommands())
@@ -70,7 +71,44 @@ public final class VeiledCommands {
                 boolean stopped = manager.stopGame();
                 send(context.getSource(), stopped ? "Veiled stopped." : "No Veiled game is running.");
             })))
+            .then(Commands.literal("night").then(Commands.literal("force").executes(context -> execute(context,
+                "Force night decisions", () -> {
+                    manager(context.getSource()).forceResolveNightDecisions();
+                    send(context.getSource(), "Unresolved night decisions were force-resolved.");
+                }))))
             );
+    }
+
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> roleCommands() {
+        return Commands.literal("role")
+            .then(Commands.literal("enable").then(Commands.argument("id", StringArgumentType.word())
+                .suggests(VeiledCommands::suggestRoleIds)
+                .executes(context -> execute(context, "Enable role", () -> {
+                    String id = StringArgumentType.getString(context, "id");
+                    manager(context.getSource()).setRoleEnabled(id, true);
+                    send(context.getSource(), "Enabled role '" + id + "'.");
+                }))))
+            .then(Commands.literal("disable").then(Commands.argument("id", StringArgumentType.word())
+                .suggests(VeiledCommands::suggestRoleIds)
+                .executes(context -> execute(context, "Disable role", () -> {
+                    String id = StringArgumentType.getString(context, "id");
+                    manager(context.getSource()).setRoleEnabled(id, false);
+                    send(context.getSource(), "Disabled role '" + id + "'.");
+                }))))
+            .then(Commands.literal("list").executes(context -> {
+                var waiting = manager(context.getSource()).waitingConfig();
+                send(context.getSource(), net.methanium.veiled.game.role.RoleRegistry.all().stream()
+                    .map(role -> role.id() + "=" + (waiting.rolePool().enabled(role.id()) ? "enabled" : "disabled"))
+                    .sorted().toList());
+                return 1;
+            }));
+    }
+
+    private static CompletableFuture<Suggestions> suggestRoleIds(CommandContext<CommandSourceStack> context,
+            SuggestionsBuilder builder) {
+        net.methanium.veiled.game.role.RoleRegistry.all().stream().map(net.methanium.veiled.game.role.RoleDefinition::id)
+            .filter(id -> id.startsWith(builder.getRemaining())).forEach(builder::suggest);
+        return builder.buildFuture();
     }
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> presetCommands() {
@@ -138,7 +176,7 @@ public final class VeiledCommands {
                         .then(Commands.argument("radius", DoubleArgumentType.doubleArg(0.1))
                             .executes(context -> execute(context, "Create map", () -> {
                                 var source = context.getSource();
-                                manager(source).mapAdmin().create(source.getPlayerOrException(),
+                                manager(source).createMapEditor(source.getPlayerOrException(),
                                     StringArgumentType.getString(context, "id"),
                                     DoubleArgumentType.getDouble(context, "radius"));
                                 send(source, "Map edit started.");
@@ -147,7 +185,7 @@ public final class VeiledCommands {
                     .then(Commands.argument("id", StringArgumentType.word()).suggests(VeiledCommands::suggestMapIds)
                         .executes(context -> execute(context, "Edit map", () -> {
                             var source = context.getSource();
-                            manager(source).mapAdmin().edit(source.getPlayerOrException(),
+                            manager(source).openMapEditor(source.getPlayerOrException(),
                                 StringArgumentType.getString(context, "id"));
                             send(source, "Map edit started.");
                         }))))
@@ -181,12 +219,12 @@ public final class VeiledCommands {
                     (manager, player, index, radius) -> manager.mapAdmin().setExecutionPosition(player, index, radius),
                     (manager, player, index) -> manager.mapAdmin().removeExecutionPosition(player, index)))
                 .then(Commands.literal("save").executes(context -> execute(context, "Save map", () -> {
-                    manager(context.getSource()).mapAdmin().save(context.getSource().getPlayerOrException());
+                    manager(context.getSource()).saveMapEditor(context.getSource().getPlayerOrException());
                     send(context.getSource(), "Map saved.");
                 })))
                 .then(Commands.literal("cancel").executes(context -> execute(context, "Cancel map edit", () -> {
                     var source = context.getSource();
-                    manager(source).mapAdmin().cancel(source.getPlayerOrException());
+                    manager(source).cancelMapEditor(source.getPlayerOrException());
                     send(source, "Map edit cancelled.");
                 }))))
             ;
@@ -348,7 +386,8 @@ public final class VeiledCommands {
             .then(Commands.literal("save").executes(context -> execute(context, "Save audit", () -> {
                 var manager = manager(context.getSource());
                 if (manager.session() == null) throw new IllegalStateException("No active game");
-                manager.session().saveAudit(java.nio.file.Path.of("logs", "veiled", manager.session().seed() + ".jsonl"));
+                manager.session().saveAudit(java.nio.file.Path.of("logs", "veiled",
+                    manager.session().matchId() + "-" + Long.toUnsignedString(manager.session().seed()) + ".jsonl"));
                 send(context.getSource(), "Audit saved.");
             })));
     }
@@ -484,7 +523,6 @@ public final class VeiledCommands {
             lines.add("Alive: " + player.alive());
             lines.add("Seat: " + player.seatIndex());
             lines.add("Role: " + (player.role() == null ? "none" : player.role().definition().id()));
-            lines.add("Night ready: " + player.nightReady());
         }
         send(source, lines);
         return 1;
@@ -532,7 +570,7 @@ public final class VeiledCommands {
             "returnHomeTicks=" + config.returnHomeTicks(),
             "positionGraceTicks=" + config.positionGraceTicks() + ", positionPullTicks=" + config.positionPullTicks()
                 + ", pullStrength=" + config.pullStrength(),
-            "nightMinimumTicks=" + config.nightMinimumTicks() + ", nightMaximumTicks=" + config.nightMaximumTicks(),
+            "nightMinimumTicks=" + config.nightMinimumTicks(),
             "configuredExecutionSlots=" + config.configuredExecutionSlots() + ", deadYesVoteLimit=" + config.deadYesVoteLimit(),
             "instigatorSafeClaimCount=" + config.instigatorSafeClaimCount() + ", gameEndTicks=" + config.gameEndTicks(),
             "nominationDelayTicks=" + config.nominationDelayTicks() + ", executionIntervalTicks=" + config.executionIntervalTicks(),

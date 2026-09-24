@@ -47,7 +47,7 @@ public final class GuessListScreen extends VeiledSubScreen {
                 minecraft.gui.setScreen(new GuessListScreen(backScreen(), ability, guesses, null))
             ).bounds(width / 2 - 100, y, 200, 20).build());
             y += 22;
-            for (var role : view.possibleRoles()) {
+            for (var role : view.roleGuide().stream().filter(entry -> entry.category() != net.methanium.veiled.network.view.RoleGuideCategory.EXISTING).map(net.methanium.veiled.network.view.RoleGuideEntryView::role).toList()) {
                 addRenderableWidget(Button.builder(ClientText.role(role.id()), ignored -> {
                     List<PlayerRoleGuess> next = new ArrayList<>(guesses);
                     next.add(new PlayerRoleGuess(selectedPlayer, role.id()));

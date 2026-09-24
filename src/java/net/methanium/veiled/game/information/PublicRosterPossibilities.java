@@ -20,7 +20,7 @@ public final class PublicRosterPossibilities {
 
     public static List<PublicRosterScenario> scenarios(GameSession session) {
         RosterCounts base = session.publicPreset().countsFor(session.players().size());
-        List<RoleDefinition> modifiers = session.content().possibleRoleIds(session.publicPreset()).stream()
+        List<RoleDefinition> modifiers = session.possibleRoleIds().stream()
             .map(session.content()::role)
             .filter(role -> role.rosterModifier().changesRoster())
             .sorted(Comparator.comparing(RoleDefinition::id))
@@ -67,7 +67,7 @@ public final class PublicRosterPossibilities {
     private static boolean canFillInitialRoster(GameSession session, RosterCounts base,
             Map<RoleArchetype, Integer> selectedModifiers) {
         for (RoleArchetype archetype : RoleArchetype.values()) {
-            long possible = session.content().possibleRoleIds(session.publicPreset()).stream().map(session.content()::role)
+            long possible = session.possibleRoleIds().stream().map(session.content()::role)
                 .filter(role -> role.archetype() == archetype)
                 .filter(role -> !role.rosterModifier().changesRoster()).count();
             int remaining = base.get(archetype) - selectedModifiers.getOrDefault(archetype, 0);

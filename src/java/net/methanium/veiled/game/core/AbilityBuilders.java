@@ -94,6 +94,35 @@ public final class AbilityBuilders {
             step == ResolutionStep.INFORMATION ? ActionPolicy.information() : ActionPolicy.deferred(step), effect);
     }
 
+    public static void requiredNightAction(String id, TargetRule targetRule, TargetSpec targetSpec,
+            AbilityAvailabilityRule availability, int uses, UseResetPolicy reset, ResolutionStep step,
+            AbilityEffect effect) {
+        requiredNightAction(id, targetRule, targetSpec, availability, uses, reset, step,
+            DysfunctionPolicy.NO_EFFECT, effect);
+    }
+
+    public static void requiredNightAction(String id, TargetRule targetRule, TargetSpec targetSpec,
+            AbilityAvailabilityRule availability, int uses, UseResetPolicy reset, ResolutionStep step,
+            DysfunctionPolicy dysfunctionPolicy, AbilityEffect effect) {
+        ActionPolicy action = step == ResolutionStep.INFORMATION ? ActionPolicy.information() : ActionPolicy.deferred(step);
+        register(id, AbilityTrigger.ACTIVE_NIGHT, ActionWindow.NIGHT, action.resolutionTiming(), action.resolutionStep(),
+            action.deliveryTiming(), action.consumptionTiming(), reset, OwnerLifePolicy.ALIVE_ONLY,
+            action.pendingDeathPolicy(), targetRule, availability, targetSpec, null, TriggerInteraction.AUTOMATIC,
+            PromptVisibility.PRIVATE, ActionVisibility.PRIVATE, uses, effect, null, dysfunctionPolicy,
+            ChoiceRequirement.REQUIRED);
+    }
+
+    public static void requiredNightAction(String id, TargetRule targetRule, TargetSpec targetSpec,
+            TargetSpecResolver targetSpecResolver, AbilityAvailabilityRule availability, int uses,
+            UseResetPolicy reset, ResolutionStep step, AbilityEffect effect) {
+        ActionPolicy action = step == ResolutionStep.INFORMATION ? ActionPolicy.information() : ActionPolicy.deferred(step);
+        register(id, AbilityTrigger.ACTIVE_NIGHT, ActionWindow.NIGHT, action.resolutionTiming(), action.resolutionStep(),
+            action.deliveryTiming(), action.consumptionTiming(), reset, OwnerLifePolicy.ALIVE_ONLY,
+            action.pendingDeathPolicy(), targetRule, availability, targetSpec, targetSpecResolver,
+            TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, ActionVisibility.PRIVATE, uses, effect, null,
+            DysfunctionPolicy.NO_EFFECT, ChoiceRequirement.REQUIRED);
+    }
+
     public static void nightAction(String id, TargetRule targetRule, TargetSpec targetSpec,
             AbilityAvailabilityRule availability, int uses, UseResetPolicy reset, ResolutionStep step,
             DysfunctionPolicy policy, AbilityEffect effect) {

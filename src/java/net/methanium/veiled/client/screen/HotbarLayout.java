@@ -11,6 +11,9 @@ final class HotbarLayout {
     static final int SLOT_Y = 3;
     static final int OFFHAND_FRAME_WIDTH = 29;
     static final int OFFHAND_FRAME_HEIGHT = 24;
+    static final int ABILITY_SIZE = 18;
+    static final int ABILITY_GAP = 2;
+    static final int ABILITY_BAR_GAP = 4;
 
     private static final int OFFHAND_FRAME_LEFT_X = -29;
     private static final int OFFHAND_FRAME_RIGHT_X = WIDTH;
@@ -25,6 +28,15 @@ final class HotbarLayout {
 
     static int y(int screenHeight) {
         return screenHeight - HEIGHT;
+    }
+
+    static int abilityY(int screenHeight) {
+        return y(screenHeight) - ABILITY_SIZE - ABILITY_BAR_GAP;
+    }
+
+    static int abilityX(int screenWidth, int count, int index) {
+        int total = count * ABILITY_SIZE + Math.max(0, count - 1) * ABILITY_GAP;
+        return screenWidth / 2 - total / 2 + index * (ABILITY_SIZE + ABILITY_GAP);
     }
 
     static int hotbarSlotX(int slot) {

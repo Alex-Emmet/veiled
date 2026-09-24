@@ -23,7 +23,7 @@ public final class GrimoireScreen extends VeiledSubScreen {
             for (GrimoireEntry entry : entries) {
                 String player = view.players().stream().filter(value -> value.id().equals(entry.player()))
                     .map(value -> value.name()).findFirst().orElse(entry.player().toString());
-                Component role = view.possibleRoles().stream().filter(value -> value.id().equals(entry.roleId()))
+                Component role = view.roleGuide().stream().map(net.methanium.veiled.network.view.RoleGuideEntryView::role).toList().stream().filter(value -> value.id().equals(entry.roleId()))
                     .map(value -> Component.translatable(value.name())).findFirst()
                     .orElseGet(() -> Component.translatable("role.veiled." + entry.roleId() + ".name"));
                 Component statuses = entry.marks().isEmpty()

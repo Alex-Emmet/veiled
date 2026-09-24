@@ -22,6 +22,7 @@ import net.methanium.veiled.game.meeting.MeetingState;
 import net.methanium.veiled.game.meeting.VoteIntent;
 import net.methanium.veiled.game.meeting.VoteResolution;
 import net.methanium.veiled.game.meeting.VoteResolver;
+import net.methanium.veiled.game.meeting.VoteProgress;
 import net.methanium.veiled.game.meeting.VoteSession;
 import net.methanium.veiled.game.meeting.LockedVote;
 import net.methanium.veiled.game.meeting.VoteLockContext;
@@ -58,6 +59,39 @@ class VoteResolverTest {
         assertTrue(resolution.baseVotes().get(players.get(0).id()));
         assertFalse(resolution.baseVotes().get(players.get(1).id()));
         assertEquals(1, resolution.yesCount());
+    }
+
+    @Test
+    void requiredThresholdTracksCurrentLivingCount() {
+        GameSession session = session(5);
+        VoteSession vote = new VoteSession(session.players().getFirst().id(),
+            session.players().stream().map(GamePlayer::id).toList());
+        VoteResolver resolver = new VoteResolver();
+
+        VoteProgress before = resolver.resolveProgress(session, vote);
+        assertEquals(5, before.livingCount());
+        assertEquals(3, before.requiredCount());
+
+        session.players().getLast().markDead();
+        VoteProgress after = resolver.resolveProgress(session, vote);
+        assertEquals(4, after.livingCount());
+        assertEquals(2, after.requiredCount());
+    }
+
+    @Test
+    void deadYesContributesWithoutChangingLivingThreshold() {
+        GameSession session = session(5);
+        GamePlayer dead = session.players().getLast();
+        dead.markDead();
+        VoteSession vote = new VoteSession(session.players().getFirst().id(),
+            session.players().stream().map(GamePlayer::id).toList());
+        vote.lock(new LockedVote(dead.id(), VoteIntent.YES, false, true, true, 0,
+            null, null, List.of()));
+
+        VoteProgress progress = new VoteResolver().resolveProgress(session, vote);
+        assertEquals(4, progress.livingCount());
+        assertEquals(2, progress.requiredCount());
+        assertEquals(1, progress.yesCount());
     }
 
     @Test
@@ -240,7 +274,7 @@ class VoteResolverTest {
 
         var preset = new ArchetypePreset(
             "test", Map.of(count, new RosterCounts(count, 0, 0, 0)), Set.of());
-        var config = new GameConfig(1, 1, 1, meetingTicks, postNominationMinimumTicks, 1, 1, 1, 1, 1, 1, 1,
+        var config = new GameConfig(1, 1, 1, meetingTicks, postNominationMinimumTicks, 1, 1, 1, 1, 1, 1,
             1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(count, 0, 0, 0));
         var map = new MapDefinition(

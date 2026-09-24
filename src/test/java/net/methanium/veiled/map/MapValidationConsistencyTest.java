@@ -14,7 +14,7 @@ final class MapValidationConsistencyTest {
     void definitionAndCompatibilityReportsShareGeometryIssueCodes() {
         MapValidationService validation = new MapValidationService();
         MapDefinition map = malformedMap();
-        GameConfig config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        GameConfig config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
             1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
 
         var definition = validation.validateDefinition(map);

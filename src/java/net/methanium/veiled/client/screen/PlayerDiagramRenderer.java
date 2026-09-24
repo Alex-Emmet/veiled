@@ -76,11 +76,11 @@ final class PlayerDiagramRenderer {
     }
 
     void extractTooltip(GuiGraphicsExtractor graphics, Minecraft minecraft, PlayerGameView view, int mouseX, int mouseY) {
-        DiagramPlayer hovered = hoveredPlayer(mouseX, mouseY);
+        DiagramPlayer hovered = playerAt(mouseX, mouseY);
         if (hovered != null) graphics.setComponentTooltipForNextFrame(minecraft.font, PlayerDiagramTooltip.lines(view, hovered), mouseX, mouseY);
     }
 
-    private DiagramPlayer hoveredPlayer(double mouseX, double mouseY) {
+    DiagramPlayer playerAt(double mouseX, double mouseY) {
         if (lastFrame == null) return null;
         DiagramLayout layout = lastFrame.layout();
         PlayerDiagramModel model = lastFrame.model();

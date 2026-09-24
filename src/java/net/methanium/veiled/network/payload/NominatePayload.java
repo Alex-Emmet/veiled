@@ -7,7 +7,7 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
-public record NominatePayload(UUID nominee)
+public record NominatePayload(UUID matchId, UUID nominee)
         implements CustomPacketPayload {
 
     public static final Type<NominatePayload>
@@ -21,6 +21,8 @@ public record NominatePayload(UUID nominee)
         NominatePayload
     > CODEC =
         StreamCodec.composite(
+            net.minecraft.network.codec.ByteBufCodecs.STRING_UTF8.map(UUID::fromString, UUID::toString),
+            NominatePayload::matchId,
             net.minecraft.network.codec.ByteBufCodecs.STRING_UTF8.map(UUID::fromString, UUID::toString),
             NominatePayload::nominee,
             NominatePayload::new

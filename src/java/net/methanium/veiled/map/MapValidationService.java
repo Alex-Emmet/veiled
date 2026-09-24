@@ -26,9 +26,6 @@ public final class MapValidationService {
         if (map != null && map.playerSlots().size() < playerCount) {
             error(issues, "map.capacity.players", "playerSlots", "Map has fewer player slots than required");
         }
-        if (map != null && map.executionPositions().size() < config.configuredExecutionSlots()) {
-            error(issues, "map.capacity.executions", "executionPositions", "Not enough execution positions");
-        }
         if (worldState == WorldState.UNAVAILABLE || worldState == WorldState.FAILED) {
             error(issues, "map.world.unavailable", "worldTemplateId", "Map world is unavailable");
         }

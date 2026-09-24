@@ -10,9 +10,10 @@ import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
-public record AnswerPromptPayload(UUID promptId, boolean skipped, AbilityTargetData target) implements CustomPacketPayload {
+public record AnswerPromptPayload(UUID matchId, UUID promptId, boolean skipped, AbilityTargetData target) implements CustomPacketPayload {
     public static final Type<AnswerPromptPayload> TYPE = new Type<>(Veiled.id("answer_prompt"));
     public static final StreamCodec<RegistryFriendlyByteBuf, AnswerPromptPayload> CODEC = StreamCodec.composite(
+        ByteBufCodecs.STRING_UTF8.map(UUID::fromString, UUID::toString), AnswerPromptPayload::matchId,
         ByteBufCodecs.STRING_UTF8.map(UUID::fromString, UUID::toString), AnswerPromptPayload::promptId,
         ByteBufCodecs.BOOL, AnswerPromptPayload::skipped,
         AbilityTargetCodec.CODEC, AnswerPromptPayload::target,

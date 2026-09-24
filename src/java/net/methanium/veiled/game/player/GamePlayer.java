@@ -31,8 +31,6 @@ public final class GamePlayer {
     private int seatIndex = -1;
     private int roleGeneration;
 
-    private boolean nightReady;
-
     public GamePlayer(
         UUID id,
         int deadYesVoteLimit
@@ -110,11 +108,4 @@ public final class GamePlayer {
 
     public int nextRoleGeneration() { return ++roleGeneration; }
 
-    public boolean nightReady() {
-        return nightReady;
-    }
-
-    public void setNightReady(boolean nightReady) {
-        this.nightReady = nightReady;
-    }
 }

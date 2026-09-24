@@ -8,8 +8,6 @@ import net.methanium.veiled.map.PlayerSlot;
 import net.methanium.veiled.map.PositionRegion;
 
 public final class MapGeometryValidator {
-    private static final double ANGLE_EPSILON = 1.0e-6;
-
     public ValidationReport validate(MapDefinition map) {
         List<ValidationIssue> issues = new ArrayList<>();
         if (map == null || map.playArea() == null) return new ValidationReport(issues);
@@ -29,51 +27,7 @@ public final class MapGeometryValidator {
         }
         warnOverlaps(map.executionPositions(), "executionPositions", issues);
         warnSeatExecutionOverlaps(map, issues);
-        validateSeatOrder(map, issues);
         return new ValidationReport(issues);
-    }
-
-    private static void validateSeatOrder(MapDefinition map, List<ValidationIssue> issues) {
-        if (map.playerSlots().size() < 2 || map.executionPositions().isEmpty()) return;
-        List<PositionRegion> seats = map.playerSlots().stream()
-            .map(slot -> slot == null ? null : slot.meetingSeat()).toList();
-        if (seats.stream().anyMatch(java.util.Objects::isNull)) return;
-        if (map.executionPositions().stream().anyMatch(java.util.Objects::isNull)) return;
-        double centerX = seats.stream().mapToDouble(PositionRegion::x).average().orElseThrow();
-        double centerZ = seats.stream().mapToDouble(PositionRegion::z).average().orElseThrow();
-        double executionX = map.executionPositions().stream().mapToDouble(PositionRegion::x).average().orElseThrow();
-        double executionZ = map.executionPositions().stream().mapToDouble(PositionRegion::z).average().orElseThrow();
-        double blockDx = executionX - centerX;
-        double blockDz = executionZ - centerZ;
-        if (blockDx * blockDx + blockDz * blockDz < 1.0e-8) {
-            issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.seat_order.execution_direction",
-                "executionPositions", "Execution positions do not define a direction from the meeting-seat centre"));
-            return;
-        }
-        double blockHeading = Math.atan2(blockDx, -blockDz);
-        double previous = -1.0;
-        for (int index = 0; index < seats.size(); index++) {
-            PositionRegion seat = seats.get(index);
-            double relative = normalizeAngle(Math.atan2(seat.x() - centerX, -(seat.z() - centerZ)) - blockHeading);
-            double distanceFromExecutionDirection = Math.min(relative, Math.PI * 2.0 - relative);
-            if (distanceFromExecutionDirection <= ANGLE_EPSILON) {
-                issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.seat_order.on_execution_direction",
-                    "playerSlots[" + index + "].meetingSeat", "Meeting seat lies on the execution direction"));
-                return;
-            }
-            if (relative <= previous + ANGLE_EPSILON) {
-                issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.seat_order.not_clockwise",
-                    "playerSlots[" + index + "].meetingSeat", "Player slots must be ordered clockwise from the execution area"));
-                return;
-            }
-            previous = relative;
-        }
-    }
-
-    private static double normalizeAngle(double angle) {
-        double full = Math.PI * 2.0;
-        angle %= full;
-        return angle < 0.0 ? angle + full : angle;
     }
 
     private static void requireInside(CircularPlayArea area, PositionRegion region, String path, List<ValidationIssue> issues) {

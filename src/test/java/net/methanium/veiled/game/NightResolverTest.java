@@ -1,6 +1,7 @@
 package net.methanium.veiled.game;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -50,7 +51,7 @@ class NightResolverTest {
     }
 
     @Test
-    void terminalControlStopsLaterSteps() {
+    void terminalCheckWaitsUntilMechanicalStepsFinish() {
         GameSession session = session();
         session.players().get(0).setRole(new RoleInstance(badRole()));
         session.players().get(1).setRole(new RoleInstance(goodRole()));
@@ -59,9 +60,14 @@ class NightResolverTest {
         NightResolver resolver = new NightResolver(
             session, new AbilityExecutor(session), new EffectResolver(session));
         resolver.begin(Map.of());
-        resolver.tick(0);
+        boolean informationStarted = false;
+        for (int tick = 0; tick < 20 && !resolver.complete(); tick++) {
+            resolver.tick(tick);
+            informationStarted |= resolver.state() == NightResolutionState.INFORMATION;
+        }
 
         assertTrue(resolver.complete());
+        assertFalse(informationStarted);
         assertEquals(NightResolutionState.COMPLETE, resolver.state());
         assertEquals(Team.BAD, session.outcome().winningTeam());
     }
@@ -83,7 +89,7 @@ class NightResolverTest {
     private static GameSession session() {
         List<UUID> ids = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
         var preset = new ArchetypePreset("test", Map.of(3, new RosterCounts(2, 0, 0, 1)), Set.of());
-        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
             1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(2, 0, 0, 1));
         var map = new MapDefinition(1, "test", "test", "minecraft:overworld", null, null, null,
@@ -94,7 +100,7 @@ class NightResolverTest {
     private static GameSession sessionWithoutWinCondition() {
         List<UUID> ids = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
         var preset = new ArchetypePreset("test", Map.of(4, new RosterCounts(4, 0, 0, 0)), Set.of());
-        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
             1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(4, 0, 0, 0));
         var map = new MapDefinition(1, "test", "test", "minecraft:overworld", null, null, null,

@@ -18,6 +18,7 @@ import net.methanium.veiled.game.role.RoleModifierBinding;
 import net.methanium.veiled.game.action.NominationPlacementEffect;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.map.PositionKind;
+import net.methanium.veiled.map.MapCapacity;
 import net.methanium.veiled.position.PositionAssignment;
 import net.methanium.veiled.position.PositionTiming;
 import net.methanium.veiled.server.GameRuleException;
@@ -48,9 +49,7 @@ public final class MeetingController {
 
     public MeetingController(GameSession session) {
         this.session = session;
-        executionBoard = new ExecutionBoard(Math.min(
-            session.config().configuredExecutionSlots(),
-            session.map().executionPositions().size()));
+        executionBoard = new ExecutionBoard(MapCapacity.executionSlots(session.map(), session.config()));
     }
 
     public void begin(long tick) {
@@ -221,7 +220,7 @@ public final class MeetingController {
         VoteProgress previous = currentVote.progress();
         VoteProgress next = new VoteResolver().resolveProgress(session, currentVote);
         if (!next.equals(previous)) {
-            if (previous.livingCount() > 0 && next.livingCount() < previous.livingCount()) {
+            if (previous.livingCount() > 0 && previous.livingCount() != next.livingCount()) {
                 currentVote.markWinCheckPending();
             }
             currentVote.setProgress(next);
