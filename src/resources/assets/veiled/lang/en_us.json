@@ -175,6 +175,10 @@
   "role.veiled.dreamer.description": "Learn whether a chosen player is a Villager or an Evil role.",
   "role.veiled.coroner.name": "Coroner",
   "role.veiled.coroner.description": "Learn the role of a player who died during the night.",
+  "role.veiled.advocate.name": "Advocate",
+  "role.veiled.advocate.description": "Each night choose another living player. Tomorrow they cannot qualify for the execution board from a vote unless you cast a valid YES vote in that vote.",
+  "role.veiled.agitator.name": "Agitator",
+  "role.veiled.agitator.description": "Each night choose another living player. The first valid nomination or base YES vote on them tomorrow bypasses the ordinary threshold and gives that nomination a placement score of at least one above the threshold.",
   "role.veiled.butler.name": "Butler",
   "role.veiled.butler.description": "Choose a master and vote with them.",
   "role.veiled.drunk.name": "Drunk",
@@ -301,5 +305,15 @@
   "ability.veiled.vote_curse_choose.name": "Choose a vote curse",
   "ability.veiled.vote_curse_choose.description": "Choose a player to die if they effectively vote for a passing nomination tomorrow.",
   "ability.veiled.vote_curse_trigger.name": "Vote curse trigger",
-  "ability.veiled.vote_curse_trigger.description": "Resolve a curse when its target effectively votes for a passing nomination."
+  "ability.veiled.vote_curse_trigger.description": "Resolve a curse when its target effectively votes for a passing nomination.",
+  "ability.veiled.advocate_choose.name": "Choose protection",
+  "ability.veiled.advocate_choose.description": "Choose another living player. Tomorrow, they need your valid YES vote to qualify for the execution board from a vote.",
+  "ability.veiled.agitator_choose.name": "Choose a mark",
+  "ability.veiled.agitator_choose.description": "Choose another living player to mark for tomorrow.",
+  "ability.veiled.agitator_nomination_trigger.name": "Agitator nomination",
+  "ability.veiled.agitator_nomination_trigger.description": "Consume your mark when you nominate its target.",
+  "ability.veiled.agitator_vote_trigger.name": "Agitator vote",
+  "ability.veiled.agitator_vote_trigger.description": "Consume your mark when you cast a valid YES vote on its target.",
+  "status.veiled.advocate_protection": "Advocate protection",
+  "status.veiled.agitator_mark": "Agitator mark"
 }

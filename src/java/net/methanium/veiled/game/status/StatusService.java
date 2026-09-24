@@ -16,7 +16,8 @@ public final class StatusService {
 
     public void apply(StatusApplication application) {
         GamePlayer target = session.player(application.target());
-        target.statuses().removeIf(status -> status.definition().equals(application.status()));
+        target.statuses().removeIf(status -> status.definition().equals(application.status())
+            && java.util.Objects.equals(status.source(), application.source()));
         target.statuses().add(new StatusInstance(application.status(), application.source(), session.round(), application.duration()));
         session.audit("status_applied", application.target() + ":" + application.status().id());
     }
@@ -25,8 +26,18 @@ public final class StatusService {
         return player.statuses().stream().filter(status -> status.definition().equals(definition)).findFirst();
     }
 
+    public Optional<StatusInstance> find(GamePlayer player, StatusDefinition definition, java.util.UUID source) {
+        return player.statuses().stream().filter(status -> status.definition().equals(definition)
+            && java.util.Objects.equals(status.source(), source)).findFirst();
+    }
+
     public void remove(GamePlayer player, StatusDefinition definition) {
         player.statuses().removeIf(status -> status.definition().equals(definition));
+    }
+
+    public void remove(GamePlayer player, StatusDefinition definition, java.util.UUID source) {
+        player.statuses().removeIf(status -> status.definition().equals(definition)
+            && java.util.Objects.equals(status.source(), source));
     }
 
     public boolean hasFlag(GamePlayer player, StatusFlag flag) {

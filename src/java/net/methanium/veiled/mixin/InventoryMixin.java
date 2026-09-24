@@ -26,8 +26,8 @@ public abstract class InventoryMixin {
     private void veiled$getFreeHotbarSlot(CallbackInfoReturnable<Integer> callback) {
         if (!veiled$isRestricted()) return;
         Inventory inventory = (Inventory) (Object) this;
-        for (int slot = VeiledInventoryPolicy.HOTBAR_START;
-                slot < VeiledInventoryPolicy.HOTBAR_END; slot++) {
+        for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
+            if (!VeiledInventoryPolicy.isHotbarSlot(slot)) continue;
             if (inventory.getItem(slot).isEmpty()) {
                 callback.setReturnValue(slot);
                 return;
@@ -40,8 +40,8 @@ public abstract class InventoryMixin {
     private void veiled$getHotbarStack(ItemStack stack, CallbackInfoReturnable<Integer> callback) {
         if (!veiled$isRestricted()) return;
         Inventory inventory = (Inventory) (Object) this;
-        for (int slot = VeiledInventoryPolicy.HOTBAR_START;
-                slot < VeiledInventoryPolicy.HOTBAR_END; slot++) {
+        for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
+            if (!VeiledInventoryPolicy.isHotbarSlot(slot)) continue;
             ItemStack current = inventory.getItem(slot);
             if (!current.isEmpty() && ItemStack.isSameItemSameComponents(current, stack)
                     && current.getCount() < current.getMaxStackSize()) {

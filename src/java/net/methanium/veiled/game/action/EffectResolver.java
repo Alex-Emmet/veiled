@@ -36,6 +36,7 @@ public final class EffectResolver {
             }));
         removeStatuses(results);
         applyStatuses(results);
+        applyNominationPlacementEffects(results);
         applyTransforms(results, events);
         applyRevivals(results, events);
         applyRoleMemory(results);
@@ -49,7 +50,15 @@ public final class EffectResolver {
     private void removeStatuses(List<AbilityResolution> results) {
         for (AbilityResolution result : results) {
             for (StatusRemoval removal : result.effects().statusRemovals()) {
-                session.statuses().remove(session.player(removal.target()), removal.status());
+                session.statuses().remove(session.player(removal.target()), removal.status(), removal.source());
+            }
+        }
+    }
+
+    private void applyNominationPlacementEffects(List<AbilityResolution> results) {
+        for (AbilityResolution result : results) {
+            for (NominationPlacementEffect effect : result.effects().nominationPlacementEffects()) {
+                session.meeting().applyPlacementEffect(effect);
             }
         }
     }

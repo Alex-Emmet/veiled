@@ -28,6 +28,12 @@ public final class VeiledScreen
         int x = width / 2 - 100;
         var view = ClientGameState.view();
 
+        if (view == null) {
+            addRenderableWidget(Button.builder(Component.translatable("gui.veiled.close"), button -> onClose())
+                .bounds(x, 60, 200, 20).build());
+            return;
+        }
+
         addRenderableWidget(
             Button.builder(
                 Component.translatable(
@@ -50,7 +56,7 @@ public final class VeiledScreen
             .build()
         );
 
-        if (view != null && view.phase() == MatchPhase.NIGHT_SELECTION) {
+        if (view.phase() == MatchPhase.NIGHT_SELECTION) {
             Button ready = Button.builder(
                 Component.translatable(view.nightReady() ? "gui.veiled.ready_locked" : "gui.veiled.ready"),
                 button -> ClientPlayNetworking.send(new ReadyPayload())
@@ -63,14 +69,14 @@ public final class VeiledScreen
             minecraft.gui.setScreen(new KnowledgeScreen(this))
         ).bounds(x, 135, 200, 20).build());
 
-        if (view != null && view.phase() == MatchPhase.MEETING
+        if (view.phase() == MatchPhase.MEETING
                 && view.meeting().state() == MeetingState.DISCUSSION) {
             addRenderableWidget(Button.builder(Component.translatable("gui.veiled.nominate"), button ->
                 minecraft.gui.setScreen(new PlayerSelectScreen(this))
             ).bounds(x, 160, 200, 20).build());
         }
 
-        var hand = view == null ? HandState.DOWN : view.players().stream()
+        var hand = view.players().stream()
             .filter(player -> player.id().equals(view.selfId()))
             .map(net.methanium.veiled.network.view.PlayerPublicView::handState)
             .findFirst().orElse(HandState.DOWN);
@@ -80,18 +86,16 @@ public final class VeiledScreen
         ).bounds(x, 185, 200, 20).build());
 
         int promptY = 210;
-        if (view != null) {
-            for (var prompt : view.prompts().stream()
-                    .filter(net.methanium.veiled.network.view.PendingPromptView::canAnswer).toList()) {
-                Component promptLabel = prompt.abilityId() == null
-                    ? Component.translatable("screen.veiled.prompt")
-                    : Component.translatable("ability.veiled." + prompt.abilityId() + ".name");
-                addRenderableWidget(Button.builder(Component.translatable("gui.veiled.choose_ability",
-                    promptLabel), button ->
-                    minecraft.gui.setScreen(new PromptSelectScreen(this, prompt))
-                ).bounds(x, promptY, 200, 20).build());
-                promptY += 25;
-            }
+        for (var prompt : view.prompts().stream()
+                .filter(net.methanium.veiled.network.view.PendingPromptView::canAnswer).toList()) {
+            Component promptLabel = prompt.abilityId() == null
+                ? Component.translatable("screen.veiled.prompt")
+                : Component.translatable("ability.veiled." + prompt.abilityId() + ".name");
+            addRenderableWidget(Button.builder(Component.translatable("gui.veiled.choose_ability",
+                promptLabel), button ->
+                minecraft.gui.setScreen(new PromptSelectScreen(this, prompt))
+            ).bounds(x, promptY, 200, 20).build());
+            promptY += 25;
         }
 
         addRenderableWidget(
@@ -116,7 +120,7 @@ public final class VeiledScreen
             .build()
         );
 
-        if (view != null && view.abilities().stream().anyMatch(ability -> ability.manual())) {
+        if (view.abilities().stream().anyMatch(ability -> ability.manual())) {
             addRenderableWidget(
             Button.builder(
                 Component.translatable(

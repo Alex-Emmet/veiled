@@ -144,7 +144,6 @@ public final class GameManager {
     }
 
     public boolean inventoryRestricted(ServerPlayer player) {
-        if (session != null && session.findPlayer(player.getUUID()) != null) return true;
         return eligibleForMatch(player);
     }
 

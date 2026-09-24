@@ -27,6 +27,7 @@ public final class ResolutionAccumulator {
     private final List<RoleMemorySetEffect> roleMemorySets = new ArrayList<>();
     private final List<RoleMemoryRemoveEffect> roleMemoryRemovals = new ArrayList<>();
     private final List<AbilityMemoryEffect> abilityMemoryEffects = new ArrayList<>();
+    private final List<NominationPlacementEffect> nominationPlacementEffects = new ArrayList<>();
 
     public void lethal(
         LethalAttempt attempt
@@ -62,12 +63,13 @@ public final class ResolutionAccumulator {
     public void setRoleMemory(RoleMemorySetEffect effect) { roleMemorySets.add(effect); }
     public void removeRoleMemory(RoleMemoryRemoveEffect effect) { roleMemoryRemovals.add(effect); }
     public void abilityMemory(AbilityMemoryEffect effect) { abilityMemoryEffects.add(effect); }
+    public void nominationPlacement(NominationPlacementEffect effect) { nominationPlacementEffects.add(effect); }
     public void forceUnreliableInformation() { forceUnreliableInformation = true; }
     public boolean unreliableInformationForced() { return forceUnreliableInformation; }
     public boolean hasWorldEffects() {
         return !lethalAttempts.isEmpty() || !protections.isEmpty() || !statusApplications.isEmpty()
             || !knowledgeGrants.isEmpty() || !executions.isEmpty() || !transformations.isEmpty()
-            || !revivals.isEmpty() || !statusRemovals.isEmpty();
+            || !revivals.isEmpty() || !statusRemovals.isEmpty() || !nominationPlacementEffects.isEmpty();
     }
 
     public boolean hasUnsafeMechanicalEffects() { return hasWorldEffects(); }
@@ -88,6 +90,7 @@ public final class ResolutionAccumulator {
         roleMemorySets.addAll(other.roleMemorySets);
         roleMemoryRemovals.addAll(other.roleMemoryRemovals);
         abilityMemoryEffects.addAll(other.abilityMemoryEffects);
+        nominationPlacementEffects.addAll(other.nominationPlacementEffects);
         forceUnreliableInformation |= other.forceUnreliableInformation;
     }
 
@@ -122,4 +125,5 @@ public final class ResolutionAccumulator {
     public List<RoleMemorySetEffect> roleMemorySets() { return List.copyOf(roleMemorySets); }
     public List<RoleMemoryRemoveEffect> roleMemoryRemovals() { return List.copyOf(roleMemoryRemovals); }
     public List<AbilityMemoryEffect> abilityMemoryEffects() { return List.copyOf(abilityMemoryEffects); }
+    public List<NominationPlacementEffect> nominationPlacementEffects() { return List.copyOf(nominationPlacementEffects); }
 }

@@ -310,6 +310,20 @@ public final class CoreAbilities {
     }
 
     private static void nightActions() {
+        AbilityBuilders.nightAction("advocate_choose", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
+            AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.CONTROL,
+            (context, intent, effects) -> {
+                UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
+                effects.status(new StatusApplication(intent.actorId(), target, CoreStatuses.ADVOCATE_PROTECTION, 1));
+                return true;
+            });
+        AbilityBuilders.nightAction("agitator_choose", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
+            AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.CONTROL,
+            (context, intent, effects) -> {
+                UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
+                effects.status(new StatusApplication(intent.actorId(), target, CoreStatuses.AGITATOR_MARK, 1));
+                return true;
+            });
         AbilityBuilders.nightAction("fortune_teller_info", TargetRules.exactlyLivingPlayers(2, false),
             TargetSpec.exactlyPlayers(2, true, false),
             AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.INFORMATION,
@@ -600,8 +614,7 @@ public final class CoreAbilities {
         AbilityBuilders.eventTrigger("witch_trigger", AbilityTrigger.ON_NOMINATION,
             (session, owner, ability, event) -> event instanceof GameEvent.PlayerNominated nomination
                 && owner.alive() && session.players().stream().filter(value -> value.alive()).count() > 3
-                && session.statuses().find(session.player(nomination.nominator()), CoreStatuses.WITCH_CURSE)
-                    .map(status -> owner.id().equals(status.source())).orElse(false),
+                && session.statuses().find(session.player(nomination.nominator()), CoreStatuses.WITCH_CURSE, owner.id()).isPresent(),
             OwnerLifePolicy.ALIVE_ONLY, -1, UseResetPolicy.NEVER,
             (context, intent, effects) -> {
                 var nomination = (GameEvent.PlayerNominated) context.event();
@@ -625,12 +638,37 @@ public final class CoreAbilities {
                     AttackKind.ABILITY_KILL, LethalPolicy.NORMAL));
                 return true;
             });
+        AbilityBuilders.eventTrigger("agitator_nomination_trigger", AbilityTrigger.ON_NOMINATION,
+            (session, owner, ability, event) -> event instanceof GameEvent.PlayerNominated nomination
+                && nomination.nominator().equals(owner.id())
+                && session.statuses().find(session.player(nomination.nominee()), CoreStatuses.AGITATOR_MARK, owner.id()).isPresent(),
+            OwnerLifePolicy.ALIVE_OR_DEAD, -1, UseResetPolicy.NEVER, (context, intent, effects) -> {
+                var nomination = (GameEvent.PlayerNominated) context.event();
+                effects.removeStatus(new StatusRemoval(intent.actorId(), nomination.nominee(), CoreStatuses.AGITATOR_MARK));
+                effects.nominationPlacement(new net.methanium.veiled.game.action.NominationPlacementEffect(
+                    nomination.nominationSequence(), new net.methanium.veiled.game.meeting.BoardPlacementEffect(
+                        intent.actorId(), "agitator_nomination_trigger",
+                        net.methanium.veiled.game.meeting.BoardPlacementEffect.ActivationKind.NOMINATION, true, 1)));
+                return true;
+            });
+        AbilityBuilders.eventTrigger("agitator_vote_trigger", AbilityTrigger.ON_VOTE_LOCK,
+            (session, owner, ability, event) -> event instanceof GameEvent.VoteLocked vote
+                && vote.voter().equals(owner.id()) && vote.baseYes()
+                && session.statuses().find(session.player(vote.nominee()), CoreStatuses.AGITATOR_MARK, owner.id()).isPresent(),
+            OwnerLifePolicy.ALIVE_OR_DEAD, -1, UseResetPolicy.NEVER, (context, intent, effects) -> {
+                var vote = (GameEvent.VoteLocked) context.event();
+                effects.removeStatus(new StatusRemoval(intent.actorId(), vote.nominee(), CoreStatuses.AGITATOR_MARK));
+                effects.nominationPlacement(new net.methanium.veiled.game.action.NominationPlacementEffect(
+                    vote.nominationSequence(), new net.methanium.veiled.game.meeting.BoardPlacementEffect(
+                        intent.actorId(), "agitator_vote_trigger",
+                        net.methanium.veiled.game.meeting.BoardPlacementEffect.ActivationKind.BASE_YES, true, 1)));
+                return true;
+            });
     }
 
     private static java.util.Optional<UUID> voteCurseTarget(GameSession session, UUID owner) {
         return session.players().stream().filter(GamePlayer::alive)
-            .filter(player -> session.statuses().find(player, CoreStatuses.VOTE_CURSE)
-                .map(status -> owner.equals(status.source())).orElse(false))
+            .filter(player -> session.statuses().find(player, CoreStatuses.VOTE_CURSE, owner).isPresent())
             .map(GamePlayer::id).findFirst();
     }
 

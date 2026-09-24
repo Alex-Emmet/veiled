@@ -38,6 +38,8 @@ public final class PostGameNarrativeAnalyzer {
                 threads.add(new StoryThread(StoryThread.Kind.UNRELIABLE_INFORMATION,
                     StoryThread.Importance.NOTABLE, List.of(fact.sequence()), hint + "."));
             } else if (fact.value() instanceof VoteOutcomeRecord vote && vote.qualified()
+                    && !vote.thresholdBypassed() && vote.qualificationBlockSources().isEmpty()
+                    && vote.yesVotes() == vote.placementScore()
                     && vote.yesVotes() == vote.qualificationScore()) {
                 threads.add(new StoryThread(StoryThread.Kind.DECISIVE_VOTE,
                     StoryThread.Importance.TURNING_POINT, List.of(fact.sequence()),
