@@ -31,10 +31,26 @@ final class PlayerDiagramLayoutTest {
         assertEquals(10, large.executionSlots().size());
         assertTrue(large.scale() < normal.scale());
 
-        PlayerDiagramStyle style = new PlayerDiagramStyle(Math.toRadians(90), 20, 10, 5, 2, 40);
+        PlayerDiagramStyle style = new PlayerDiagramStyle(Math.toRadians(90), 20, 10, 5, 2, 40, 48, 2);
         DiagramLayout custom = PlayerDiagramLayout.calculate(0, 0, 1000, 1000, 4, 1, style);
         assertEquals(20, custom.nodeSize());
         assertEquals(10, custom.faceSize());
         assertEquals(4, custom.scaledSize(4));
+    }
+
+    @Test
+    void circleReservesSpaceForCenterIcon() {
+        PlayerDiagramStyle style = new PlayerDiagramStyle(Math.toRadians(100), 14, 8, 4, 3, 1, 48, 2);
+        DiagramLayout layout = PlayerDiagramLayout.calculate(0, 0, 1000, 1000, 4, 1, style);
+        assertTrue(layout.radius() >= style.clockwiseSize() / 2 + style.centerGap() + style.nodeSize() / 2);
+    }
+
+    @Test
+    void clockwiseIconUsesDiagramScale() {
+        DiagramLayout large = PlayerDiagramLayout.calculate(0, 0, 1000, 1000, 8, 2);
+        DiagramLayout small = PlayerDiagramLayout.calculate(0, 0, 120, 90, 20, 4);
+        assertEquals(48, large.clockwiseSize());
+        assertTrue(small.clockwiseSize() < large.clockwiseSize());
+        assertEquals(Math.max(1, (int) Math.round(PlayerDiagramStyle.DEFAULT.clockwiseSize() * small.scale())), small.clockwiseSize());
     }
 }

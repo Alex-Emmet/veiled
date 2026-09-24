@@ -17,7 +17,8 @@ final class PlayerDiagramLayout {
         double executionArc = style.executionArcRadians();
         double usableArc = Math.PI * 2.0 - executionArc;
         double nodePitch = style.nodeSize() + style.nodeGap();
-        double nativeRadius = style.minimumRadius();
+        double centerRequiredRadius = style.clockwiseSize() / 2.0 + style.centerGap() + style.nodeSize() / 2.0;
+        double nativeRadius = Math.max(style.minimumRadius(), centerRequiredRadius);
         if (seatCount > 1) {
             double separation = Math.min(usableArc / (seatCount - 1), executionArc);
             nativeRadius = Math.max(nativeRadius, nodePitch / (2.0 * Math.sin(separation / 2.0)));
@@ -34,6 +35,7 @@ final class PlayerDiagramLayout {
         double radius = nativeRadius * scale;
         int nodeSize = Math.max(1, (int) Math.round(style.nodeSize() * scale));
         int faceSize = Math.max(1, (int) Math.round(style.faceSize() * scale));
+        int clockwiseSize = Math.max(1, (int) Math.round(style.clockwiseSize() * scale));
         double centerX = (left + right) / 2.0;
         double centerY = (top + bottom) / 2.0;
         List<DiagramPoint> seats = new ArrayList<>(seatCount);
@@ -49,7 +51,7 @@ final class PlayerDiagramLayout {
             double offset = index - (executionSlotCount - 1) / 2.0;
             executions.add(new DiagramPoint(centerX + offset * executionPitch, centerY - radius));
         }
-        return new DiagramLayout(scale, radius, nodeSize, faceSize, centerX, centerY, List.copyOf(seats), List.copyOf(executions));
+        return new DiagramLayout(scale, radius, nodeSize, faceSize, clockwiseSize, centerX, centerY, List.copyOf(seats), List.copyOf(executions));
     }
 
     private static DiagramPoint point(double x, double y, double radius, double angle) {
@@ -59,7 +61,7 @@ final class PlayerDiagramLayout {
 
 record DiagramPoint(double centerX, double centerY) {}
 
-record DiagramLayout(double scale, double radius, int nodeSize, int faceSize, double centerX, double centerY,
+record DiagramLayout(double scale, double radius, int nodeSize, int faceSize, int clockwiseSize, double centerX, double centerY,
         List<DiagramPoint> seats, List<DiagramPoint> executionSlots) {
     int scaledSize(double nativeSize) {
         return Math.max(1, (int) Math.round(nativeSize * scale));

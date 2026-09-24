@@ -41,10 +41,31 @@ public final class KnowledgeTextFormatter {
     }
 
     public static Component timing(KnowledgeView entry) {
-        return entry.phase() == MatchPhase.STARTING
-            ? Component.translatable("knowledge.veiled.timing.starting")
-            : Component.translatable("knowledge.veiled.timing.night", entry.round() + 1);
+        int round = entry.round() + 1;
+        return switch (timingKind(entry.phase())) {
+            case STARTING -> Component.translatable("knowledge.veiled.timing.starting");
+            case MORNING -> Component.translatable("knowledge.veiled.timing.morning", round);
+            case DAY -> Component.translatable("knowledge.veiled.timing.day", round);
+            case MEETING -> Component.translatable("knowledge.veiled.timing.meeting", round);
+            case RETURN_HOME -> Component.translatable("knowledge.veiled.timing.return_home", round);
+            case NIGHT -> Component.translatable("knowledge.veiled.timing.night", round);
+            case GAME_END -> Component.translatable("knowledge.veiled.timing.game_end");
+        };
     }
+
+    static TimingKind timingKind(MatchPhase phase) {
+        return switch (phase) {
+            case STARTING -> TimingKind.STARTING;
+            case MORNING -> TimingKind.MORNING;
+            case FREE_DAY -> TimingKind.DAY;
+            case MEETING -> TimingKind.MEETING;
+            case RETURN_HOME -> TimingKind.RETURN_HOME;
+            case NIGHT_SELECTION, NIGHT_RESOLUTION -> TimingKind.NIGHT;
+            case GAME_END -> TimingKind.GAME_END;
+        };
+    }
+
+    enum TimingKind { STARTING, MORNING, DAY, MEETING, RETURN_HOME, NIGHT, GAME_END }
 
     private static Component player(PlayerGameView view, UUID id) {
         return view.players().stream().filter(value -> value.id().equals(id)).findFirst()

@@ -9,6 +9,7 @@ import net.methanium.veiled.game.ability.AbilityRegistry;
 import net.methanium.veiled.game.ability.ActionWindow;
 import net.methanium.veiled.game.core.CoreContent;
 import net.methanium.veiled.game.ability.TargetInputKind;
+import net.methanium.veiled.game.ability.TriggerInteraction;
 
 final class ActionPresentationRegistryTest {
     @BeforeAll
@@ -26,10 +27,12 @@ final class ActionPresentationRegistryTest {
     }
 
     @Test
-    void targetedManualCoreAbilitiesHavePresentation() {
+    void interactiveTargetedCoreAbilitiesHavePresentation() {
         var missing = AbilityRegistry.all().stream()
-            .filter(definition -> definition.actionWindow() != ActionWindow.NONE)
-            .filter(definition -> definition.targetSpec().kind() != TargetInputKind.NONE)
+            .filter(definition -> definition.actionWindow() != ActionWindow.NONE
+                || definition.triggerInteraction() == TriggerInteraction.PROMPTED)
+            .filter(definition -> definition.targetSpec().kind() != TargetInputKind.NONE
+                || definition.targetSpecResolver() != null)
             .filter(definition -> ActionPresentationRegistry.forAbility(definition.id()).equals(ActionPresentationRegistry.GENERIC))
             .map(definition -> definition.id())
             .toList();

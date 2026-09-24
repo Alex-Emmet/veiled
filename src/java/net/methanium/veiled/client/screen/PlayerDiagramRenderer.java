@@ -30,25 +30,21 @@ final class PlayerDiagramRenderer {
             view.tableLayout().seatCount(), view.tableLayout().executionSlotCount());
         PlayerDiagramModel model = PlayerDiagramModel.from(view);
         lastFrame = new PlayerDiagramFrame(layout, model);
-        extractNodes(graphics, minecraft, layout, model, layout.seats(), model.seats(), false);
-        extractNodes(graphics, minecraft, layout, model, layout.executionSlots(), model.executionSlots(), true);
-        graphics.blit(RenderPipelines.GUI_TEXTURED, CLOCKWISE_TEXTURE,
-            (int) Math.round(layout.centerX() - CLOCKWISE_TEXTURE_SIZE / 2.0),
-            (int) Math.round(layout.centerY() - CLOCKWISE_TEXTURE_SIZE / 2.0),
-            0, 0, CLOCKWISE_TEXTURE_SIZE, CLOCKWISE_TEXTURE_SIZE,
-            CLOCKWISE_TEXTURE_SIZE, CLOCKWISE_TEXTURE_SIZE);
+        extractNodes(graphics, minecraft, layout, layout.seats(), model.seats(), false);
+        extractNodes(graphics, minecraft, layout, layout.executionSlots(), model.executionSlots(), true);
+        extractClockwise(graphics, layout);
     }
 
     private void extractNodes(GuiGraphicsExtractor graphics, Minecraft minecraft, DiagramLayout layout,
-            PlayerDiagramModel model, List<DiagramPoint> points, Map<Integer, DiagramPlayer> occupants, boolean execution) {
+            List<DiagramPoint> points, Map<Integer, DiagramPlayer> occupants, boolean execution) {
         for (int index = 0; index < points.size(); index++) {
             DiagramPoint point = points.get(index);
             DiagramPlayer occupant = occupants.get(index);
             int x = left(point, layout.nodeSize());
             int y = top(point, layout.nodeSize());
             if (occupant != null) extractOwnActionBackdrops(graphics, x, y, layout.nodeSize(), occupant.ownActions());
-            graphics.blit(RenderPipelines.GUI_TEXTURED, execution ? EXECUTION_TEXTURE : SEAT_TEXTURE,
-                x, y, 0, 0, layout.nodeSize(), layout.nodeSize(), NODE_TEXTURE_SIZE, NODE_TEXTURE_SIZE);
+            blitScaledTexture(graphics, execution ? EXECUTION_TEXTURE : SEAT_TEXTURE, x, y,
+                layout.nodeSize(), layout.nodeSize(), NODE_TEXTURE_SIZE, NODE_TEXTURE_SIZE);
             if (occupant != null) {
                 int face = layout.faceSize();
                 PlayerFaceExtractor.extractRenderState(graphics, skins.skin(minecraft, occupant.player().id()),
@@ -58,9 +54,22 @@ final class PlayerDiagramRenderer {
         }
     }
 
+    private static void extractClockwise(GuiGraphicsExtractor graphics, DiagramLayout layout) {
+        int size = layout.clockwiseSize();
+        blitScaledTexture(graphics, CLOCKWISE_TEXTURE,
+            (int) Math.round(layout.centerX() - size / 2.0),
+            (int) Math.round(layout.centerY() - size / 2.0),
+            size, size, CLOCKWISE_TEXTURE_SIZE, CLOCKWISE_TEXTURE_SIZE);
+    }
+
+    private static void blitScaledTexture(GuiGraphicsExtractor graphics, Identifier texture, int x, int y,
+            int width, int height, int sourceWidth, int sourceHeight) {
+        graphics.blit(RenderPipelines.GUI_TEXTURED, texture, x, y, 0, 0,
+            width, height, sourceWidth, sourceHeight, sourceWidth, sourceHeight);
+    }
+
     private static void extractOwnActionBackdrops(GuiGraphicsExtractor graphics, int x, int y, int size, List<AbilityView> actions) {
         for (int index = 0; index < actions.size(); index++) {
-            AbilityView action = actions.get(index);
             int padding = index + 1;
             graphics.outline(x - padding, y - padding, size + padding * 2, size + padding * 2, 0xFFFFFFFF);
         }
