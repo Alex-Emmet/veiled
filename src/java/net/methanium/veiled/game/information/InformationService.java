@@ -52,6 +52,7 @@ public final class InformationService {
             recipient.knowledge().add(new KnowledgeEntry(
                 observation.type(), observation.target(), observation.deliveredValue(), source,
                 observation.sourceRound(), observation.sourcePhase()));
+            session.ledger().observation(observation);
             if (session.journal() != null) session.journal().informationDelivered(observation);
         }
     }

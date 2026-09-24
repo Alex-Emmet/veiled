@@ -62,7 +62,7 @@ public final class PlayerViewService {
                 entry.type(), entry.targetPlayer(), entry.value(), entry.source(), entry.round(), entry.phase()
             )).toList(),
             players,
-            session.history().publicActions().stream().map(record -> new PublicActionView(
+            session.ledger().publicActions().stream().map(record -> new PublicActionView(
                 record.round(), record.tick(), record.actor(),
                 net.methanium.veiled.network.view.PublicActionKind.PLAYER_ACTION,
                 AbilityTargetData.from(record.target())

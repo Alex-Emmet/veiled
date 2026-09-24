@@ -1,19 +1,31 @@
 package net.methanium.veiled.journal;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.stream.Stream;
+
+import net.methanium.veiled.game.history.MatchLedger;
+import net.methanium.veiled.game.history.ObservationLedgerRecord;
+import net.methanium.veiled.game.history.VoteOutcomeRecord;
 
 public final class PostGameNarrativeAnalyzer {
+    private record SequencedFact(long sequence, Object value) {}
+
     private final JournalFormatter format;
 
     public PostGameNarrativeAnalyzer(JournalFormatter format) {
         this.format = format;
     }
 
-    public List<StoryThread> analyze(NarrativeLedger ledger) {
+    public List<StoryThread> analyze(MatchLedger ledger) {
         List<StoryThread> threads = new ArrayList<>();
-        for (NarrativeFact fact : ledger.facts()) {
-            if (fact instanceof NarrativeFact.Information information
+        List<SequencedFact> facts = Stream.concat(
+            ledger.observations().stream().map(record -> new SequencedFact(record.sequence(), record)),
+            ledger.voteOutcomes().stream().map(record -> new SequencedFact(record.sequence(), record)))
+            .sorted(Comparator.comparingLong(SequencedFact::sequence)).toList();
+        for (SequencedFact fact : facts) {
+            if (fact.value() instanceof ObservationLedgerRecord information
                     && information.observation().unreliable()) {
                 var observation = information.observation();
                 String result = format.informationValue(observation.deliveredValue());
@@ -25,7 +37,7 @@ public final class PostGameNarrativeAnalyzer {
                 }
                 threads.add(new StoryThread(StoryThread.Kind.UNRELIABLE_INFORMATION,
                     StoryThread.Importance.NOTABLE, List.of(fact.sequence()), hint + "."));
-            } else if (fact instanceof NarrativeFact.Vote vote && vote.qualified()
+            } else if (fact.value() instanceof VoteOutcomeRecord vote && vote.qualified()
                     && vote.yesVotes() == vote.qualificationScore()) {
                 threads.add(new StoryThread(StoryThread.Kind.DECISIVE_VOTE,
                     StoryThread.Importance.TURNING_POINT, List.of(fact.sequence()),

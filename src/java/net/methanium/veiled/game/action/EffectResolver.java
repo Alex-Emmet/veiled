@@ -7,6 +7,10 @@ import java.util.stream.Collectors;
 
 import net.methanium.veiled.game.DeathCause;
 import net.methanium.veiled.game.GameSession;
+import net.methanium.veiled.game.MatchPhase;
+import net.methanium.veiled.game.history.NightLethalAttemptRecord;
+import net.methanium.veiled.game.history.NightProtectionRecord;
+import net.methanium.veiled.game.history.NightStatusApplicationRecord;
 import net.methanium.veiled.game.death.DeathRequest;
 import net.methanium.veiled.game.death.DeathSource;
 import net.methanium.veiled.game.death.LethalImmunityContext;
@@ -54,6 +58,12 @@ public final class EffectResolver {
         for (AbilityResolution result : results) {
             for (StatusApplication status : result.effects().statusApplications()) {
                 session.statuses().apply(status);
+                if (session.phase() == MatchPhase.NIGHT_RESOLUTION) {
+                    session.ledger().statusApplication(new NightStatusApplicationRecord(
+                        session.round(), session.currentTick(), result.intent().actorId(),
+                        result.ability().instanceId(), result.ability().definition().id(),
+                        status.target(), status.status().id()));
+                }
             }
         }
     }
@@ -139,13 +149,28 @@ public final class EffectResolver {
     private List<GameEvent> resolveLethalBatch(List<AbilityResolution> results, DeathCause cause,
             Map<java.util.UUID, LethalAttempt.SourceRole> sourceRoles) {
         List<GameEvent> events = new ArrayList<>();
-        List<ProtectionEffect> protections = results.stream()
-            .flatMap(result -> result.effects().protections().stream()).toList();
+        List<ProtectionEffect> protections = new ArrayList<>();
+        for (AbilityResolution result : results) {
+            for (ProtectionEffect protection : result.effects().protections()) {
+                protections.add(protection);
+                if (session.phase() == MatchPhase.NIGHT_RESOLUTION) {
+                    session.ledger().protection(new NightProtectionRecord(session.round(),
+                        session.currentTick(), result.intent().actorId(), result.ability().instanceId(),
+                        result.ability().definition().id(), protection.target(), protection.blockedKinds()));
+                }
+            }
+        }
         Map<java.util.UUID, List<LethalAttempt>> grouped = new java.util.LinkedHashMap<>();
         for (AbilityResolution result : results) {
             for (LethalAttempt emitted : result.effects().lethalAttempts()) {
                 LethalAttempt attempt = emitted.sourceRole() == null
                     ? emitted.withSourceRole(sourceRoles.get(emitted.source())) : emitted;
+                if (session.phase() == MatchPhase.NIGHT_RESOLUTION) {
+                    session.ledger().lethalAttempt(new NightLethalAttemptRecord(session.round(),
+                        session.currentTick(), attempt.source(), result.ability().instanceId(),
+                        attempt.abilityId(), attempt.target(), attempt.attackKind(),
+                        attempt.sourceRole().team(), attempt.sourceRole().archetype()));
+                }
                 session.audit("lethal_attempt", attempt.source() + ":" + attempt.target() + ":" + attempt.attackKind());
                 if (attempt.attackKind() == net.methanium.veiled.game.death.AttackKind.DEMON_NIGHT_KILL
                         && attempt.sourceRole().team()

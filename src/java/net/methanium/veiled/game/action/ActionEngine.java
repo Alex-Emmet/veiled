@@ -220,7 +220,7 @@ public final class ActionEngine {
 
     private void recordPublicAction(GamePlayer actor, AbilityInstance ability, AbilityTarget target) {
         if (ability.definition().actionVisibility() == net.methanium.veiled.game.ability.ActionVisibility.PUBLIC) {
-            session.history().publicAction(new PublicActionRecord(session.round(), session.currentTick(), actor.id(),
+            session.ledger().publicAction(new PublicActionRecord(session.round(), session.currentTick(), actor.id(),
                 ability.definition().id(), target));
         }
     }

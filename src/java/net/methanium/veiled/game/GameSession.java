@@ -44,7 +44,7 @@ import net.methanium.veiled.game.information.GrimoireService;
 import net.methanium.veiled.game.lifecycle.MatchLifecycleController;
 import net.methanium.veiled.game.information.registration.RegistrationService;
 import net.methanium.veiled.game.history.ExecutionRecord;
-import net.methanium.veiled.game.history.MatchHistory;
+import net.methanium.veiled.game.history.MatchLedger;
 import net.methanium.veiled.game.history.MeetingRecord;
 import net.methanium.veiled.game.meeting.MeetingController;
 import net.methanium.veiled.game.player.GamePlayer;
@@ -88,7 +88,7 @@ public final class GameSession {
     private final MatchAuditLog auditLog;
     private final MatchAuditStore auditStore;
     private MatchJournal journal;
-    private final MatchHistory history = new MatchHistory();
+    private final MatchLedger ledger = new MatchLedger();
     private final DeathService deathService;
     private final LifeService lifeService;
     private final ExecutionService executionService;
@@ -268,7 +268,7 @@ public final class GameSession {
 
     public InformationService information() { return information; }
 
-    public MatchHistory history() { return history; }
+    public MatchLedger ledger() { return ledger; }
     public MatchJournal journal() { return journal; }
 
     public DeathService deaths() { return deathService; }

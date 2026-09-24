@@ -184,7 +184,7 @@ public final class CoreAbilities {
             return true;
         });
         AbilityBuilders.nightlyInfo("undertaker_info", AbilityAvailability.NOT_FIRST_NIGHT, DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
-            var execution = context.session().history().executionToday(context.session().round());
+            var execution = context.session().ledger().executionToday(context.session().round());
             if (execution.isPresent()) {
                 UUID target = execution.get().player();
                 observe(effects, intent.actorId(), target, ObservationType.PLAYER_ROLE,
@@ -201,7 +201,7 @@ public final class CoreAbilities {
             return true;
         });
         AbilityBuilders.nightlyInfo("town_crier_info", AbilityAvailability.NOT_FIRST_NIGHT, DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
-            boolean value = context.session().history().nominationsToday(context.session().round()).stream()
+            boolean value = context.session().ledger().nominationsToday(context.session().round()).stream()
                 .anyMatch(record -> record.nominatorRegistration() != null
                     && record.nominatorRegistration().archetype() == RoleArchetype.ACCOMPLICE);
             observe(effects, intent.actorId(), null, ObservationType.BOOLEAN_RESULT, InformationValue.yesNo(value),
@@ -209,7 +209,7 @@ public final class CoreAbilities {
             return true;
         });
         AbilityBuilders.nightlyInfo("flowergirl_info", AbilityAvailability.NOT_FIRST_NIGHT, DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
-            boolean value = context.session().history().votesToday(context.session().round()).stream()
+            boolean value = context.session().ledger().votesToday(context.session().round()).stream()
                 .anyMatch(record -> record.lockedIntent() == VoteIntent.YES
                     && record.voterRegistration() != null
                     && record.voterRegistration().archetype() == RoleArchetype.INSTIGATOR);
@@ -218,7 +218,7 @@ public final class CoreAbilities {
             return true;
         });
         AbilityBuilders.nightlyInfo("coroner_info", AbilityAvailability.NOT_FIRST_NIGHT, DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
-            boolean value = context.session().history().deathsTonight(context.session().round()).stream()
+            boolean value = context.session().ledger().deathsTonight(context.session().round()).stream()
                 .anyMatch(record -> record.causedByGoodAbility());
             observe(effects, intent.actorId(), null, ObservationType.BOOLEAN_RESULT, InformationValue.yesNo(value),
                 InformationRecipientPolicy.ALIVE_ONLY, InformationDomains.booleanResult());
@@ -274,7 +274,7 @@ public final class CoreAbilities {
             });
         AbilityBuilders.nightlyInfo("shabaloth_revival", AbilityAvailability.NOT_FIRST_NIGHT, (context, intent, effects) -> {
             var owner = context.player(intent.actorId());
-            var eligible = context.session().history().deaths().stream()
+            var eligible = context.session().ledger().deaths().stream()
                 .filter(death -> death.round() < context.session().round())
                 .filter(death -> !context.session().player(death.victim()).alive())
                 .filter(death -> death.sources().stream().anyMatch(source -> owner.id().equals(source.actor())
@@ -357,7 +357,7 @@ public final class CoreAbilities {
                 return true;
             });
         AbilityBuilders.nightAction("godfather_kill", TargetRules.LIVING_PLAYER, TargetSpec.player(true, false),
-            context -> context.session().round() > 0 && context.session().history().deathsToday(context.session().round()).stream()
+            context -> context.session().round() > 0 && context.session().ledger().deathsToday(context.session().round()).stream()
                 .anyMatch(death -> death.victimRole() != null && death.victimRole().archetype() == RoleArchetype.BURDENER),
             1, UseResetPolicy.EACH_NIGHT, ResolutionStep.PROTECTION_AND_LETHAL,
             (context, intent, effects) -> {

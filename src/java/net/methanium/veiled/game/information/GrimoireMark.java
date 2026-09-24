@@ -5,6 +5,12 @@ import java.util.Objects;
 public record GrimoireMark(GrimoireMarkType type, String detailId) {
     public GrimoireMark {
         Objects.requireNonNull(type);
+        if (type == GrimoireMarkType.STATUS && detailId == null) {
+            throw new IllegalArgumentException("STATUS Grimoire mark requires detailId");
+        }
+        if (type != GrimoireMarkType.STATUS && detailId != null) {
+            throw new IllegalArgumentException(type + " Grimoire mark must not have detailId");
+        }
     }
 
     public static GrimoireMark status(String statusId) {

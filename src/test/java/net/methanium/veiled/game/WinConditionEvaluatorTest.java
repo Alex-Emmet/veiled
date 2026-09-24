@@ -83,7 +83,7 @@ class WinConditionEvaluatorTest {
         players.get(0).setRole(new RoleInstance(badRole("instigator")));
         players.get(1).setRole(new RoleInstance(mayorRole(true)));
         players.get(2).setRole(new RoleInstance(goodRole("good", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of())));
-        session.history().meeting(new MeetingRecord(session.round(), 0));
+        session.ledger().meeting(new MeetingRecord(session.round(), 0));
 
         var outcome = new WinConditionEvaluator(session).evaluate().orElseThrow();
 
@@ -99,7 +99,7 @@ class WinConditionEvaluatorTest {
         players.get(1).setRole(new RoleInstance(goodRole("good_a", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of())));
         players.get(2).setRole(new RoleInstance(goodRole("good_b", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of())));
         players.get(0).markDead();
-        session.history().execution(new ExecutionRecord(1, 0, players.get(0).id()));
+        session.ledger().execution(new ExecutionRecord(1, 0, players.get(0).id()));
 
         var outcome = new WinConditionEvaluator(session).evaluate().orElseThrow();
 

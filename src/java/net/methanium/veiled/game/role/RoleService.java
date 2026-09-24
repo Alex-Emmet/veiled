@@ -22,7 +22,7 @@ public final class RoleService {
         for (String abilityId : newRole.abilityIds()) player.abilities().add(
             session.newAbilityInstance(player, session.content().ability(abilityId)));
         newRole.setupHook().onTransformInto(session, player, player.role());
-        session.history().roleChanged(new RoleChangeRecord(session.round(), playerId, previous, newRole.id()));
+        session.ledger().roleChanged(new RoleChangeRecord(session.round(), playerId, previous, newRole.id()));
         return new net.methanium.veiled.game.event.GameEvent.RoleChanged(playerId, previous, newRole.id());
     }
 }

@@ -76,6 +76,7 @@ public final class MatchLifecycleController {
         session.resetAbilityUses(UseResetPolicy.EACH_NIGHT);
         session.actions().beginNight();
         phases.begin(MatchPhase.NIGHT_SELECTION, tick, session.config().nightMaximumTicks());
+        session.grimoire().captureNightOpportunities();
         nightMinimumEndTick = tick + session.config().nightMinimumTicks();
         nightMaximumEndTick = tick + session.config().nightMaximumTicks();
         session.views().publishAll();
@@ -105,6 +106,7 @@ public final class MatchLifecycleController {
             beginGameEnd();
             return;
         }
+        session.journal().nightResolutionFacts(session.ledger(), session.round());
         nightResolver.reset();
         advanceRound();
         startMorning();
@@ -112,7 +114,7 @@ public final class MatchLifecycleController {
 
     private void startMorning() {
         session.journal().beginMorning();
-        session.journal().morningDeaths(session.history().deathsTonight(round - 1));
+        session.journal().morningDeaths(session.ledger().deathsTonight(round - 1));
         session.host().setDaytime(true);
         session.resetAbilityUses(UseResetPolicy.EACH_DAY);
         phases.begin(MatchPhase.MORNING, currentTick, session.config().morningTicks());

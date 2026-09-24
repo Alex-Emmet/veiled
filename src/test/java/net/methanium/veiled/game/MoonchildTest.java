@@ -66,8 +66,8 @@ class MoonchildTest {
         session.prompts().answer(moonchild.id(), promptId, new AbilityTarget.PlayerTarget(target.id()));
         session.prompts().resolveCurrentBatch();
 
-        assertEquals(1, session.history().publicActions().size());
-        var selected = (AbilityTarget.PlayerTarget) session.history().publicActions().getFirst().target();
+        assertEquals(1, session.ledger().publicActions().size());
+        var selected = (AbilityTarget.PlayerTarget) session.ledger().publicActions().getFirst().target();
         assertEquals(target.id(), selected.playerId());
     }
 

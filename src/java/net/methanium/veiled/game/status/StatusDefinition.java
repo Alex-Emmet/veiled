@@ -6,9 +6,14 @@ public record StatusDefinition(
     String id,
     String displayTranslationKey,
     StatusExpiry expiry,
-    Set<StatusFlag> flags
+    Set<StatusFlag> flags,
+    boolean grimoireVisible
 ) {
+    public StatusDefinition(String id, String displayTranslationKey, StatusExpiry expiry, Set<StatusFlag> flags) {
+        this(id, displayTranslationKey, expiry, flags, false);
+    }
+
     public StatusDefinition(String id, String displayTranslationKey) {
-        this(id, displayTranslationKey, StatusExpiry.AFTER_ROUNDS, Set.of());
+        this(id, displayTranslationKey, StatusExpiry.AFTER_ROUNDS, Set.of(), false);
     }
 }

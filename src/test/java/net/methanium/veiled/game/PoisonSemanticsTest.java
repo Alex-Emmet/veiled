@@ -115,7 +115,7 @@ class PoisonSemanticsTest {
         session.players().get(2).setRole(new RoleInstance(RoleRegistry.get("empath")));
         session.statuses().apply(new StatusApplication(null, saint.id(), StatusRegistry.POISONED, 1));
         saint.markDead();
-        session.history().execution(new ExecutionRecord(1, 0, saint.id()));
+        session.ledger().execution(new ExecutionRecord(1, 0, saint.id()));
 
         var outcome = new WinConditionEvaluator(session).evaluate().orElseThrow();
 

@@ -33,17 +33,17 @@ public final class StandardWinRules {
     public static final WinSuppressionRule MAYOR_FINAL_THREE_HOLD = new WinSuppressionRule(
         "mayor_final_three_hold", Set.of(BAD_FINAL_THREE_ID), context -> context.owner().alive()
             && context.livingPlayers() == 3
-            && !context.session().history().hasMeetingRecord(context.session().round()));
+            && !context.session().ledger().hasMeetingRecord(context.session().round()));
 
     public static final RoleWinRule MAYOR_NO_EXECUTION = new RoleWinRule(
         "mayor_no_execution", "win.veiled.mayor.no_execution", WinPriority.ROLE_OVERRIDE,
         WinRecipient.OWNER_TEAM, context -> context.owner().alive() && context.livingPlayers() == 3
-            && context.session().history().meetingInRound(context.session().round())
+            && context.session().ledger().meetingInRound(context.session().round())
                 .map(record -> record.executionCount() == 0).orElse(false));
 
     public static final RoleWinRule SAINT_EXECUTED = new RoleWinRule(
         "saint_executed", "win.veiled.saint.executed", WinPriority.ROLE_OVERRIDE,
-        WinRecipient.OPPOSING_TEAM, context -> context.session().history().executions().stream()
+        WinRecipient.OPPOSING_TEAM, context -> context.session().ledger().executions().stream()
             .anyMatch(record -> record.player().equals(context.owner().id())));
 
     private StandardWinRules() {}

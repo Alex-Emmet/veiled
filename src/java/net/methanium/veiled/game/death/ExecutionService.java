@@ -16,7 +16,7 @@ public final class ExecutionService {
         List<DeathRecord> deaths = session.deaths().resolve(List.of(
             new DeathRequest(effect.victim(), DeathCause.EXECUTION, List.of(), false)));
         if (deaths.isEmpty()) return List.of();
-        session.history().execution(new ExecutionRecord(session.round(), session.currentTick(), effect.victim(),
+        session.ledger().execution(new ExecutionRecord(session.round(), session.currentTick(), effect.victim(),
             deaths.getFirst().victimRole()));
         if (session.phase() == net.methanium.veiled.game.MatchPhase.MEETING
                 && effect.countsTowardMeetingLimit()) {

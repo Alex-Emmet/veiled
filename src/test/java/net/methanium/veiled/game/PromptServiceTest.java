@@ -81,8 +81,8 @@ class PromptServiceTest {
         prompts.answer(owner.id(), answered, new AbilityTarget.PlayerTarget(target.id()));
         prompts.resolveCurrentBatch();
 
-        assertEquals(1, session.history().publicActions().size());
-        var selected = (AbilityTarget.PlayerTarget) session.history().publicActions().getFirst().target();
+        assertEquals(1, session.ledger().publicActions().size());
+        var selected = (AbilityTarget.PlayerTarget) session.ledger().publicActions().getFirst().target();
         assertEquals(target.id(), selected.playerId());
     }
 
@@ -102,7 +102,7 @@ class PromptServiceTest {
         session.prompts().skip(owner.id(), promptId);
         session.prompts().resolveCurrentBatch();
 
-        assertEquals(0, session.history().publicActions().size());
+        assertEquals(0, session.ledger().publicActions().size());
     }
 
     @Test
@@ -119,7 +119,7 @@ class PromptServiceTest {
         session.prompts().answer(owner.id(), promptId, new AbilityTarget.PlayerTarget(target.id()));
         session.prompts().resolveCurrentBatch();
 
-        assertEquals(0, session.history().publicActions().size());
+        assertEquals(0, session.ledger().publicActions().size());
     }
 
     @Test

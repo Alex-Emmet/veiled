@@ -12,6 +12,7 @@ import net.methanium.veiled.game.information.InformationRecipientPolicy;
 import net.methanium.veiled.game.information.InformationValue;
 import net.methanium.veiled.game.information.Observation;
 import net.methanium.veiled.game.information.ObservationType;
+import net.methanium.veiled.game.history.MatchLedger;
 import org.junit.jupiter.api.Test;
 
 class NarratorNameRegistryTest {
@@ -29,8 +30,8 @@ class NarratorNameRegistryTest {
         Observation observation = new Observation(ObservationType.COUNT_RESULT, player, null,
             InformationValue.integer(1), InformationValue.integer(1), InformationRecipientPolicy.ALIVE_ONLY,
             1, MatchPhase.NIGHT_RESOLUTION, "oracle_info", true);
-        NarrativeLedger ledger = new NarrativeLedger();
-        ledger.add(sequence -> new NarrativeFact.Information(sequence, 1, observation));
+        MatchLedger ledger = new MatchLedger();
+        ledger.observation(observation);
 
         List<StoryThread> threads = new PostGameNarrativeAnalyzer(
             new JournalFormatter(Map.of(player, "Alice"))).analyze(ledger);
@@ -41,9 +42,9 @@ class NarratorNameRegistryTest {
     @Test
     void exactQualificationVoteBecomesTurningPoint() {
         UUID nominee = UUID.randomUUID();
-        NarrativeLedger ledger = new NarrativeLedger();
-        ledger.add(sequence -> new NarrativeFact.Vote(sequence, 2, nominee, 7, 4, 7,
-            List.of(UUID.randomUUID(), UUID.randomUUID()), true));
+        MatchLedger ledger = new MatchLedger();
+        ledger.voteOutcome(2, 0, nominee, List.of(), List.of(UUID.randomUUID(), UUID.randomUUID()),
+            7, 4, 7, true);
 
         List<StoryThread> threads = new PostGameNarrativeAnalyzer(
             new JournalFormatter(Map.of(nominee, "Bob"))).analyze(ledger);

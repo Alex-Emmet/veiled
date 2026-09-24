@@ -12,6 +12,7 @@ import net.methanium.veiled.game.history.MeetingRecord;
 import net.methanium.veiled.game.history.NominationRecord;
 import net.methanium.veiled.game.history.RegistrationSnapshot;
 import net.methanium.veiled.game.history.VoteRecord;
+import net.methanium.veiled.game.history.VoteOutcomeRecord;
 import net.methanium.veiled.game.history.RoleSnapshot;
 import net.methanium.veiled.game.role.RoleModifierBinding;
 import net.methanium.veiled.game.player.GamePlayer;
@@ -252,7 +253,7 @@ public final class MeetingController {
         for (LockedVote vote : currentVote.lockedVotes().values()) {
             UUID voter = vote.voter();
             boolean effectiveYes = resolution.effectiveVotes().get(voter) == EffectiveVoteState.YES;
-            session.history().vote(new VoteRecord(session.round(), nominee.id(), voter,
+            session.ledger().vote(new VoteRecord(session.round(), nominee.id(), voter,
                 vote.intent(), vote.aliveAtLock(), vote.consumedDeadYes(), vote.baseYes(), effectiveYes,
                 voteRoleSnapshots.get(voter),
                 voteRegistrationSnapshots.get(voter)));
@@ -260,12 +261,20 @@ public final class MeetingController {
         BoardUpdate update = nominee.alive()
             ? executionBoard.consider(new BoardEntry(nominee.id(), yesVotes, pendingNominationSequence), resolution.requiredCount())
             : new BoardUpdate.Rejected();
+        List<UUID> shownYes = currentVote.lockedIntents().entrySet().stream()
+            .filter(entry -> entry.getValue() == VoteIntent.YES).map(Map.Entry::getKey).toList();
+        List<UUID> countedYes = resolution.effectiveVotes().entrySet().stream()
+            .filter(entry -> entry.getValue() == EffectiveVoteState.YES).map(Map.Entry::getKey).toList();
+        int qualificationScore = switch (update) {
+            case BoardUpdate.Added ignored -> resolution.requiredCount();
+            case BoardUpdate.Replaced replaced -> Math.max(resolution.requiredCount(), replaced.removed().yesVotes() + 1);
+            case BoardUpdate.Rejected ignored -> Integer.MAX_VALUE;
+        };
+        VoteOutcomeRecord outcome = session.ledger().voteOutcome(session.round(), session.currentTick(),
+            nominee.id(), shownYes, countedYes, resolution.yesCount(), resolution.requiredCount(),
+            qualificationScore, !(update instanceof BoardUpdate.Rejected));
         if (session.journal() != null) {
-            session.journal().voteResolved(nominee.id(), currentVote.lockedIntents(),
-                new VoteResolution(currentVote.lockedVotes().values().stream().collect(java.util.stream.Collectors.toMap(
-                    LockedVote::voter, LockedVote::baseYes)), resolution.effectiveVotes().entrySet().stream().collect(
-                    java.util.stream.Collectors.toMap(Map.Entry::getKey, entry -> entry.getValue() == EffectiveVoteState.YES)),
-                    resolution.yesCount(), resolution.requiredCount()), update);
+            session.journal().voteResolved(outcome, update);
         }
 
         if (update instanceof BoardUpdate.Replaced replaced) {
@@ -355,7 +364,7 @@ public final class MeetingController {
         }
         session.executePlayer(next.nominee());
         if (session.checkWinConditions()) {
-            session.history().meeting(new MeetingRecord(session.round(), executionsPerformed));
+            session.ledger().meeting(new MeetingRecord(session.round(), executionsPerformed));
             session.resolveEvent(new GameEvent.MeetingEnded(session.round(), executionsPerformed));
             state = MeetingState.FINISHED;
             session.beginGameEnd();
@@ -407,7 +416,7 @@ public final class MeetingController {
         session.presentation().setNomineeGlow(nominee, true);
         session.presentation().splashAll("splash.veiled.nomination.title",
             "splash.veiled.nomination.subtitle", session.playerName(nominee));
-        session.history().nomination(new NominationRecord(session.round(), session.currentTick(),
+        session.ledger().nomination(new NominationRecord(session.round(), session.currentTick(),
             nominator, nominee, pendingNominationSequence, snapshot(nominator), registrationSnapshot(nominator)));
         session.resolveEvent(new GameEvent.PlayerNominated(nominator, nominee, session.round()));
         session.audit("nomination", nominator + ":" + nominee);
@@ -450,7 +459,7 @@ public final class MeetingController {
     }
 
     private void finishMeeting() {
-        session.history().meeting(new MeetingRecord(session.round(), executionsPerformed));
+        session.ledger().meeting(new MeetingRecord(session.round(), executionsPerformed));
         session.resolveEvent(new GameEvent.MeetingEnded(session.round(), executionsPerformed));
         state = MeetingState.FINISHED;
         if (session.checkWinConditions()) {

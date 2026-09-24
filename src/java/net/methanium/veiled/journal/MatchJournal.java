@@ -16,10 +16,13 @@ import net.methanium.veiled.game.GameOutcome;
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.death.DeathRecord;
 import net.methanium.veiled.game.information.Observation;
+import net.methanium.veiled.game.history.MatchLedger;
+import net.methanium.veiled.game.history.VoteOutcomeRecord;
+import net.methanium.veiled.game.history.NightLethalAttemptRecord;
+import net.methanium.veiled.game.history.NightProtectionRecord;
+import net.methanium.veiled.game.history.NightStatusApplicationRecord;
 import net.methanium.veiled.game.meeting.BoardEntry;
 import net.methanium.veiled.game.meeting.BoardUpdate;
-import net.methanium.veiled.game.meeting.VoteIntent;
-import net.methanium.veiled.game.meeting.VoteResolution;
 
 public final class MatchJournal implements AutoCloseable {
     private final Path path;
@@ -27,16 +30,17 @@ public final class MatchJournal implements AutoCloseable {
     private final JournalFormatter format;
     private final JournalInformationRenderer information;
     private final NarratorNameRegistry names;
-    private final NarrativeLedger ledger = new NarrativeLedger();
+    private final MatchLedger ledger;
     private boolean failed;
     private boolean closed;
     private int nightNumber;
     private int dayNumber;
 
-    private MatchJournal(Path path, BufferedWriter writer, NarratorNameRegistry names) {
+    private MatchJournal(Path path, BufferedWriter writer, NarratorNameRegistry names, MatchLedger ledger) {
         this.path = path;
         this.writer = writer;
         this.names = names;
+        this.ledger = ledger;
         this.format = new JournalFormatter(names);
         this.information = new JournalInformationRenderer(format);
     }
@@ -48,7 +52,7 @@ public final class MatchJournal implements AutoCloseable {
             BufferedWriter writer = Files.newBufferedWriter(path, StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
             NarratorNameRegistry names = NarratorNameRegistry.create(session);
-            return new MatchJournal(path, writer, names);
+            return new MatchJournal(path, writer, names, session.ledger());
         } catch (IOException exception) {
             throw new IllegalStateException("Could not create Veiled journal " + path, exception);
         }
@@ -150,7 +154,6 @@ public final class MatchJournal implements AutoCloseable {
     }
 
     public void informationDelivered(Observation observation) {
-        ledger.add(sequence -> new NarrativeFact.Information(sequence, observation.sourceRound(), observation));
         String recipient = format.player(observation.observer());
         String ability = observation.sourceAbilityId() == null ? "" : EnglishCatalog.abilityName(observation.sourceAbilityId()) + " information: ";
         line(recipient + (ability.isEmpty() ? " is told: " : "'s " + ability)
@@ -169,25 +172,15 @@ public final class MatchJournal implements AutoCloseable {
         line(format.player(nominator) + " nominates " + format.player(nominee) + ".");
     }
 
-    public void voteResolved(UUID nominee, Map<UUID, VoteIntent> intents, VoteResolution resolution,
-            BoardUpdate update) {
-        List<UUID> shownYes = intents.entrySet().stream().filter(entry -> entry.getValue() == VoteIntent.YES)
-            .map(Map.Entry::getKey).toList();
-        List<UUID> countedYes = resolution.effectiveVotes().entrySet().stream().filter(Map.Entry::getValue)
-            .map(Map.Entry::getKey).toList();
-        int qualificationScore = switch (update) {
-            case BoardUpdate.Added ignored -> resolution.requiredCount();
-            case BoardUpdate.Replaced replaced -> Math.max(resolution.requiredCount(), replaced.removed().yesVotes() + 1);
-            case BoardUpdate.Rejected ignored -> Integer.MAX_VALUE;
-        };
-        ledger.add(sequence -> new NarrativeFact.Vote(sequence, dayNumber, nominee, resolution.yesCount(),
-            resolution.requiredCount(), qualificationScore, countedYes, !(update instanceof BoardUpdate.Rejected)));
-        line(shownYes.isEmpty() ? "Nobody votes YES." : format.players(shownYes) + " vote YES.");
-        if (!shownYes.equals(countedYes)) line("Effective YES votes: " + format.players(countedYes) + ".");
-        line(resolution.yesCount() + " YES votes are counted. " + resolution.requiredCount() + " are required.");
+    public void voteResolved(VoteOutcomeRecord vote, BoardUpdate update) {
+        line(vote.shownYes().isEmpty() ? "Nobody votes YES." : format.players(vote.shownYes()) + " vote YES.");
+        if (!vote.shownYes().equals(vote.effectiveYes())) {
+            line("Effective YES votes: " + format.players(vote.effectiveYes()) + ".");
+        }
+        line(vote.yesVotes() + " YES votes are counted. " + vote.requiredVotes() + " are required.");
         switch (update) {
-            case BoardUpdate.Rejected ignored -> line(format.player(nominee) + " does not enter the execution board.");
-            case BoardUpdate.Added added -> line(format.player(nominee) + " is added to the execution board with "
+            case BoardUpdate.Rejected ignored -> line(format.player(vote.nominee()) + " does not enter the execution board.");
+            case BoardUpdate.Added added -> line(format.player(vote.nominee()) + " is added to the execution board with "
                 + added.entry().yesVotes() + " votes.");
             case BoardUpdate.Replaced replaced -> line(format.player(replaced.added().nominee()) + " replaces "
                 + format.player(replaced.removed().nominee()) + " on the execution board.");
@@ -203,6 +196,22 @@ public final class MatchJournal implements AutoCloseable {
         line(deaths.isEmpty() ? "No player died during the preceding night."
             : "Players dead after the night: "
                 + format.players(deaths.stream().map(DeathRecord::victim).toList()) + ".");
+    }
+
+    public void nightResolutionFacts(MatchLedger ledger, int round) {
+        section("Night resolution facts");
+        for (NightStatusApplicationRecord status : ledger.statusApplicationsTonight(round)) {
+            line(format.player(status.actor()) + "'s " + EnglishCatalog.abilityName(status.abilityId())
+                + " applies " + status.statusId() + " to " + format.player(status.target()) + ".");
+        }
+        for (NightProtectionRecord protection : ledger.protectionsTonight(round)) {
+            line(format.player(protection.target()) + " is protected by " + format.player(protection.actor())
+                + "'s " + EnglishCatalog.abilityName(protection.abilityId()) + ".");
+        }
+        for (NightLethalAttemptRecord lethal : ledger.lethalAttemptsTonight(round)) {
+            line(format.player(lethal.target()) + " is targeted by " + format.player(lethal.actor())
+                + "'s " + EnglishCatalog.abilityName(lethal.abilityId()) + ".");
+        }
     }
 
     public void death(DeathRecord death) {

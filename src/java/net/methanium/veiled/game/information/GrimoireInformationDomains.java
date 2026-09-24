@@ -1,11 +1,14 @@
 package net.methanium.veiled.game.information;
 
-import java.util.List;
-
 public final class GrimoireInformationDomains {
     private GrimoireInformationDomains() {}
 
     public static InformationDomain plausibleSnapshot() {
-        return (session, request) -> List.of(request.trueValue());
+        return (session, request) -> {
+            if (request.trueValue().type() != InformationValueType.GRIMOIRE) {
+                throw new IllegalArgumentException("Grimoire domain requires GRIMOIRE value");
+            }
+            return session.grimoire().plausibleSnapshots(request.trueValue());
+        };
     }
 }
