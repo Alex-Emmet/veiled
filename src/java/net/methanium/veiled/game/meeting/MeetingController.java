@@ -482,6 +482,7 @@ public final class MeetingController {
     public long discussionRemainingTicks() { return discussionRemainingTicks; }
     public long nominationEndTick() { return state == MeetingState.NOMINATION_PENDING ? nominationEndTick : 0; }
     public List<UUID> boardOccupants() { return executionBoard.executionOrder().stream().map(BoardEntry::nominee).toList(); }
+    public int executionSlotCount() { return executionBoard.capacity(); }
 
     public void clearPendingNomineePresentation() {
         UUID nominee = currentVote != null ? currentVote.nominee() : pendingNominee;

@@ -8,6 +8,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.methanium.veiled.network.view.KnowledgeView;
 import net.methanium.veiled.network.view.PlayerGameView;
+import net.methanium.veiled.game.MatchPhase;
 
 public final class KnowledgeTextFormatter {
     private KnowledgeTextFormatter() {}
@@ -33,6 +34,13 @@ public final class KnowledgeTextFormatter {
             case TEXT -> Component.literal(value.textValue());
             case GRIMOIRE -> Component.translatable("knowledge.veiled.grimoire");
         };
+    }
+
+    public static Component formatTimed(PlayerGameView view, KnowledgeView entry) {
+        Component timing = entry.phase() == MatchPhase.STARTING
+            ? Component.translatable("knowledge.veiled.timing.starting")
+            : Component.translatable("knowledge.veiled.timing.night", entry.round() + 1);
+        return Component.translatable("knowledge.veiled.entry", timing, format(view, entry));
     }
 
     private static Component player(PlayerGameView view, UUID id) {

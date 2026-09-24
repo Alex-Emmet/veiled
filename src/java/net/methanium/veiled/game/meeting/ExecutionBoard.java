@@ -16,6 +16,8 @@ public final class ExecutionBoard {
         this.capacity = capacity;
     }
 
+    public int capacity() { return capacity; }
+
     public boolean contains(UUID player) {
         return entries.stream().anyMatch(entry -> entry.nominee().equals(player));
     }

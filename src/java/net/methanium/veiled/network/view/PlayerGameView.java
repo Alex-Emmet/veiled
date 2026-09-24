@@ -40,6 +40,7 @@ public record PlayerGameView(
 
     PositionView requiredPosition,
 
+    TableLayoutView tableLayout,
     MeetingPublicView meeting,
     PrivateVoteView vote,
     GameResultView result

@@ -14,6 +14,7 @@ import net.methanium.veiled.network.payload.ToggleHandPayload;
 
 public final class VeiledScreen
         extends HotbarInventoryScreen implements LiveVeiledScreen {
+    private final PlayerDiagramRenderer diagram = new PlayerDiagramRenderer();
     public VeiledScreen(Player player) {
         super(
             player,
@@ -21,6 +22,17 @@ public final class VeiledScreen
                 "screen.veiled.main"
             )
         );
+    }
+
+    @Override
+    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+        var view = ClientGameState.view();
+        if (view != null) {
+            int margin = 8;
+            diagram.extract(graphics, minecraft, view,
+                new DiagramViewport(margin, 28, width - margin, HotbarLayout.y(height) - 4));
+        }
+        super.extractBackground(graphics, mouseX, mouseY, partialTick);
     }
 
     @Override
@@ -174,6 +186,8 @@ public final class VeiledScreen
         );
 
         renderSummary(graphics);
+        var view = ClientGameState.view();
+        if (view != null) diagram.extractTooltip(graphics, minecraft, view, mouseX, mouseY);
     }
 
     private void renderSummary(

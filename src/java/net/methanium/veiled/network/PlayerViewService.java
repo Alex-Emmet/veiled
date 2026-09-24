@@ -75,6 +75,10 @@ public final class PlayerViewService {
                     value.scores().stability(), value.scores().mimicry()))
                 .toList(),
             position(session, viewerId),
+            new net.methanium.veiled.network.view.TableLayoutView(
+                session.map().playerSlots().size(),
+                session.meeting().executionSlotCount()
+            ),
             new MeetingPublicView(
                 session.meeting().state(),
                 session.meeting().currentNominee(),

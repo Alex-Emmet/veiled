@@ -254,6 +254,15 @@ public final class PlayerGameViewCodec {
             buffer.readDouble(), buffer.readDouble(), buffer.readDouble(), buffer.readLong());
     }
 
+    private static void tableLayout(RegistryFriendlyByteBuf buffer, TableLayoutView value) {
+        buffer.writeVarInt(value.seatCount());
+        buffer.writeVarInt(value.executionSlotCount());
+    }
+
+    private static TableLayoutView tableLayout(RegistryFriendlyByteBuf buffer) {
+        return new TableLayoutView(buffer.readVarInt(), buffer.readVarInt());
+    }
+
     private static void meeting(RegistryFriendlyByteBuf buffer, MeetingPublicView value) {
         buffer.writeEnum(value.state());
         optional(buffer, value.currentNominee(), PlayerGameViewCodec::uuid);
@@ -325,6 +334,7 @@ public final class PlayerGameViewCodec {
         preset(buffer, view.publicPreset());
         list(buffer, view.possibleRoles(), PlayerGameViewCodec::role);
         optional(buffer, view.requiredPosition(), PlayerGameViewCodec::position);
+        tableLayout(buffer, view.tableLayout());
         meeting(buffer, view.meeting());
         vote(buffer, view.vote());
         optional(buffer, view.result(), PlayerGameViewCodec::result);
@@ -339,6 +349,6 @@ public final class PlayerGameViewCodec {
             list(buffer, PlayerGameViewCodec::knowledge), list(buffer, PlayerGameViewCodec::player),
             list(buffer, PlayerGameViewCodec::publicAction), preset(buffer),
             list(buffer, PlayerGameViewCodec::role), optional(buffer, PlayerGameViewCodec::position),
-            meeting(buffer), vote(buffer), optional(buffer, PlayerGameViewCodec::result));
+            tableLayout(buffer), meeting(buffer), vote(buffer), optional(buffer, PlayerGameViewCodec::result));
     }
 }
