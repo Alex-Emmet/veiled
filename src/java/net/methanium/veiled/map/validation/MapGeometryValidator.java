@@ -8,6 +8,8 @@ import net.methanium.veiled.map.PlayerSlot;
 import net.methanium.veiled.map.PositionRegion;
 
 public final class MapGeometryValidator {
+    private static final double ANGLE_EPSILON = 1.0e-6;
+
     public ValidationReport validate(MapDefinition map) {
         List<ValidationIssue> issues = new ArrayList<>();
         if (map == null || map.playArea() == null) return new ValidationReport(issues);
@@ -26,6 +28,7 @@ public final class MapGeometryValidator {
             requireInside(area, map.executionPositions().get(index), "executionPositions[" + index + "]", issues);
         }
         warnOverlaps(map.executionPositions(), "executionPositions", issues);
+        warnSeatExecutionOverlaps(map, issues);
         validateSeatOrder(map, issues);
         return new ValidationReport(issues);
     }
@@ -52,7 +55,13 @@ public final class MapGeometryValidator {
         for (int index = 0; index < seats.size(); index++) {
             PositionRegion seat = seats.get(index);
             double relative = normalizeAngle(Math.atan2(seat.x() - centerX, -(seat.z() - centerZ)) - blockHeading);
-            if (relative <= previous + 1.0e-6) {
+            double distanceFromExecutionDirection = Math.min(relative, Math.PI * 2.0 - relative);
+            if (distanceFromExecutionDirection <= ANGLE_EPSILON) {
+                issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.seat_order.on_execution_direction",
+                    "playerSlots[" + index + "].meetingSeat", "Meeting seat lies on the execution direction"));
+                return;
+            }
+            if (relative <= previous + ANGLE_EPSILON) {
                 issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.seat_order.not_clockwise",
                     "playerSlots[" + index + "].meetingSeat", "Player slots must be ordered clockwise from the execution area"));
                 return;
@@ -79,17 +88,34 @@ public final class MapGeometryValidator {
             if (a == null) continue;
             for (int second = first + 1; second < regions.size(); second++) {
                 PositionRegion b = regions.get(second);
-                if (b != null) {
-                    double dx = a.x() - b.x();
-                    double dy = a.y() - b.y();
-                    double dz = a.z() - b.z();
-                    double radii = a.radius() + b.radius();
-                    if (dx * dx + dy * dy + dz * dz < radii * radii) {
-                        issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.position.overlap", path,
-                            "Positions " + first + " and " + second + " have overlapping regions"));
-                    }
+                if (b != null && overlaps(a, b)) {
+                    issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.position.overlap", path,
+                        "Positions " + first + " and " + second + " have overlapping regions"));
                 }
             }
         }
+    }
+
+    private static void warnSeatExecutionOverlaps(MapDefinition map, List<ValidationIssue> issues) {
+        for (int seatIndex = 0; seatIndex < map.playerSlots().size(); seatIndex++) {
+            PlayerSlot slot = map.playerSlots().get(seatIndex);
+            if (slot == null || slot.meetingSeat() == null) continue;
+            for (int executionIndex = 0; executionIndex < map.executionPositions().size(); executionIndex++) {
+                PositionRegion execution = map.executionPositions().get(executionIndex);
+                if (execution != null && overlaps(slot.meetingSeat(), execution)) {
+                    issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.position.overlap",
+                        "playerSlots[" + seatIndex + "].meetingSeat", "Meeting seat " + seatIndex
+                            + " overlaps execution position " + executionIndex));
+                }
+            }
+        }
+    }
+
+    private static boolean overlaps(PositionRegion a, PositionRegion b) {
+        double dx = a.x() - b.x();
+        double dy = a.y() - b.y();
+        double dz = a.z() - b.z();
+        double radii = a.radius() + b.radius();
+        return dx * dx + dy * dy + dz * dz < radii * radii;
     }
 }

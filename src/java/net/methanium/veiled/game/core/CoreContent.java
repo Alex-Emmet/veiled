@@ -8,6 +8,7 @@ public final class CoreContent {
         if (initialized) return;
         initialized = true;
         CoreAbilities.initialize();
+        CoreActionPresentations.initialize();
         CoreRoles.initialize();
     }
 }

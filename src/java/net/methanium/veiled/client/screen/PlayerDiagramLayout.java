@@ -4,48 +4,50 @@ import java.util.ArrayList;
 import java.util.List;
 
 final class PlayerDiagramLayout {
-    static final double TOP_GAP = Math.toRadians(100.0);
-    static final double NATIVE_NODE_SIZE = 12.0;
-    static final double NATIVE_FACE_SIZE = 8.0;
-    static final double NATIVE_NODE_GAP = 4.0;
-    static final double NATIVE_EXECUTION_GAP = 3.0;
-
     private PlayerDiagramLayout() {}
 
     static DiagramLayout calculate(int left, int top, int right, int bottom, int seatCount, int executionSlotCount) {
+        return calculate(left, top, right, bottom, seatCount, executionSlotCount, PlayerDiagramStyle.DEFAULT);
+    }
+
+    static DiagramLayout calculate(int left, int top, int right, int bottom, int seatCount, int executionSlotCount,
+            PlayerDiagramStyle style) {
         int availableWidth = Math.max(1, right - left);
         int availableHeight = Math.max(1, bottom - top);
-        double usableArc = Math.PI * 2.0 - TOP_GAP;
-        double nodePitch = NATIVE_NODE_SIZE + NATIVE_NODE_GAP;
-        double nativeRadius = 30.0;
+        double executionArc = style.executionArcRadians();
+        double usableArc = Math.PI * 2.0 - executionArc;
+        double nodePitch = style.nodeSize() + style.nodeGap();
+        double nativeRadius = style.minimumRadius();
         if (seatCount > 1) {
-            double separation = Math.min(usableArc / (seatCount - 1), TOP_GAP);
+            double separation = Math.min(usableArc / (seatCount - 1), executionArc);
             nativeRadius = Math.max(nativeRadius, nodePitch / (2.0 * Math.sin(separation / 2.0)));
         }
         if (executionSlotCount > 0) {
-            double rowWidth = executionSlotCount * NATIVE_NODE_SIZE
-                + (executionSlotCount - 1) * NATIVE_EXECUTION_GAP;
-            nativeRadius = Math.max(nativeRadius, rowWidth / (2.0 * Math.sin(TOP_GAP / 2.0)));
-            nativeRadius = Math.max(nativeRadius, nodePitch / (1.0 - Math.cos(TOP_GAP / 2.0)));
+            double rowWidth = executionSlotCount * style.nodeSize()
+                + (executionSlotCount - 1) * style.executionSlotGap();
+            nativeRadius = Math.max(nativeRadius, rowWidth / (2.0 * Math.sin(executionArc / 2.0)));
+            nativeRadius = Math.max(nativeRadius, nodePitch / (1.0 - Math.cos(executionArc / 2.0)));
         }
-        double scale = Math.min(1.0, Math.min(availableWidth / (nativeRadius * 2 + NATIVE_NODE_SIZE),
-            availableHeight / (nativeRadius * 2 + NATIVE_NODE_SIZE)));
+        double requiredWidth = nativeRadius * 2.0 + style.nodeSize();
+        double requiredHeight = nativeRadius * 2.0 + style.nodeSize();
+        double scale = Math.min(1.0, Math.min(availableWidth / requiredWidth, availableHeight / requiredHeight));
         double radius = nativeRadius * scale;
-        int nodeSize = Math.max(1, (int) Math.round(NATIVE_NODE_SIZE * scale));
-        int faceSize = Math.max(1, (int) Math.round(NATIVE_FACE_SIZE * scale));
+        int nodeSize = Math.max(1, (int) Math.round(style.nodeSize() * scale));
+        int faceSize = Math.max(1, (int) Math.round(style.faceSize() * scale));
         double centerX = (left + right) / 2.0;
         double centerY = (top + bottom) / 2.0;
         List<DiagramPoint> seats = new ArrayList<>(seatCount);
-        double start = -Math.PI / 2.0 + TOP_GAP / 2.0;
+        double start = -Math.PI / 2.0 + executionArc / 2.0;
         if (seatCount == 1) seats.add(point(centerX, centerY, radius, Math.PI / 2.0));
         else if (seatCount > 1) {
             double step = usableArc / (seatCount - 1);
             for (int index = 0; index < seatCount; index++) seats.add(point(centerX, centerY, radius, start + step * index));
         }
         List<DiagramPoint> executions = new ArrayList<>(executionSlotCount);
-        double pitch = (NATIVE_NODE_SIZE + NATIVE_EXECUTION_GAP) * scale;
+        double executionPitch = (style.nodeSize() + style.executionSlotGap()) * scale;
         for (int index = 0; index < executionSlotCount; index++) {
-            executions.add(new DiagramPoint(centerX + (index - (executionSlotCount - 1) / 2.0) * pitch, centerY - radius));
+            double offset = index - (executionSlotCount - 1) / 2.0;
+            executions.add(new DiagramPoint(centerX + offset * executionPitch, centerY - radius));
         }
         return new DiagramLayout(scale, radius, nodeSize, faceSize, centerX, centerY, List.copyOf(seats), List.copyOf(executions));
     }
@@ -58,6 +60,10 @@ final class PlayerDiagramLayout {
 record DiagramPoint(double centerX, double centerY) {}
 
 record DiagramLayout(double scale, double radius, int nodeSize, int faceSize, double centerX, double centerY,
-        List<DiagramPoint> seats, List<DiagramPoint> executionSlots) {}
+        List<DiagramPoint> seats, List<DiagramPoint> executionSlots) {
+    int scaledSize(double nativeSize) {
+        return Math.max(1, (int) Math.round(nativeSize * scale));
+    }
+}
 
 record DiagramViewport(int left, int top, int right, int bottom) {}

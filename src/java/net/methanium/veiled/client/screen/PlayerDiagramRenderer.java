@@ -7,9 +7,21 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.PlayerFaceExtractor;
 import net.minecraft.network.chat.Component;
+import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.resources.Identifier;
 import net.methanium.veiled.network.view.PlayerGameView;
+import net.methanium.veiled.network.view.AbilityView;
 
 final class PlayerDiagramRenderer {
+    private static final Identifier SEAT_TEXTURE = Identifier.fromNamespaceAndPath(
+        "veiled", "textures/gui/sprites/ui/seat.png");
+    private static final Identifier EXECUTION_TEXTURE = Identifier.fromNamespaceAndPath(
+        "veiled", "textures/gui/sprites/ui/execution.png");
+    private static final Identifier CLOCKWISE_TEXTURE = Identifier.fromNamespaceAndPath(
+        "veiled", "textures/gui/sprites/ui/clockwise.png");
+    private static final int NODE_TEXTURE_SIZE = 14;
+    private static final int CLOCKWISE_TEXTURE_SIZE = 48;
+
     private final DiagramSkinCache skins = new DiagramSkinCache();
     private PlayerDiagramFrame lastFrame;
 
@@ -20,7 +32,11 @@ final class PlayerDiagramRenderer {
         lastFrame = new PlayerDiagramFrame(layout, model);
         extractNodes(graphics, minecraft, layout, model, layout.seats(), model.seats(), false);
         extractNodes(graphics, minecraft, layout, model, layout.executionSlots(), model.executionSlots(), true);
-        graphics.centeredText(minecraft.font, Component.literal("↻"), (int) layout.centerX(), (int) layout.centerY(), 0xFFFFFFFF);
+        graphics.blit(RenderPipelines.GUI_TEXTURED, CLOCKWISE_TEXTURE,
+            (int) Math.round(layout.centerX() - CLOCKWISE_TEXTURE_SIZE / 2.0),
+            (int) Math.round(layout.centerY() - CLOCKWISE_TEXTURE_SIZE / 2.0),
+            0, 0, CLOCKWISE_TEXTURE_SIZE, CLOCKWISE_TEXTURE_SIZE,
+            CLOCKWISE_TEXTURE_SIZE, CLOCKWISE_TEXTURE_SIZE);
     }
 
     private void extractNodes(GuiGraphicsExtractor graphics, Minecraft minecraft, DiagramLayout layout,
@@ -31,9 +47,8 @@ final class PlayerDiagramRenderer {
             int x = left(point, layout.nodeSize());
             int y = top(point, layout.nodeSize());
             if (occupant != null) extractOwnActionBackdrops(graphics, x, y, layout.nodeSize(), occupant.ownActions());
-            int fill = execution ? (occupant == null ? 0xCC401818 : 0xCC703030) : (occupant == null ? 0xCC303030 : 0xCC505050);
-            graphics.fill(x, y, x + layout.nodeSize(), y + layout.nodeSize(), fill);
-            graphics.outline(x, y, layout.nodeSize(), layout.nodeSize(), execution ? 0xFFC07070 : 0xFF909090);
+            graphics.blit(RenderPipelines.GUI_TEXTURED, execution ? EXECUTION_TEXTURE : SEAT_TEXTURE,
+                x, y, 0, 0, layout.nodeSize(), layout.nodeSize(), NODE_TEXTURE_SIZE, NODE_TEXTURE_SIZE);
             if (occupant != null) {
                 int face = layout.faceSize();
                 PlayerFaceExtractor.extractRenderState(graphics, skins.skin(minecraft, occupant.player().id()),
@@ -43,8 +58,9 @@ final class PlayerDiagramRenderer {
         }
     }
 
-    private static void extractOwnActionBackdrops(GuiGraphicsExtractor graphics, int x, int y, int size, List<?> actions) {
+    private static void extractOwnActionBackdrops(GuiGraphicsExtractor graphics, int x, int y, int size, List<AbilityView> actions) {
         for (int index = 0; index < actions.size(); index++) {
+            AbilityView action = actions.get(index);
             int padding = index + 1;
             graphics.outline(x - padding, y - padding, size + padding * 2, size + padding * 2, 0xFFFFFFFF);
         }

@@ -17,6 +17,7 @@ import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.meeting.MeetingState;
 import net.methanium.veiled.game.role.RoleDefinition;
 import net.methanium.veiled.game.status.StatusFlag;
+import net.methanium.veiled.game.presentation.ActionPresentationRegistry;
 import net.methanium.veiled.network.view.AbilityView;
 import net.methanium.veiled.network.view.AbilityTargetData;
 import net.methanium.veiled.network.view.ArchetypePresetView;
@@ -121,6 +122,7 @@ public final class PlayerViewService {
             ability.instanceId(), ability.definition().id(),
             ability.definition().nameTranslationKey(),
             ability.definition().descriptionTranslationKey(),
+            ActionPresentationRegistry.forAbility(ability.definition().id()),
             ability.usesRemaining(), targetSpec,
             selected == null ? null : AbilityTargetData.from(selected),
             session.actions().selectionLocked(viewer.id()), manual, available

@@ -9,6 +9,7 @@ public record AbilityView(
     String id,
     String name,
     String description,
+    String presentationId,
     int usesRemaining,
     TargetSpec targetSpec,
     AbilityTargetData selectedTarget,

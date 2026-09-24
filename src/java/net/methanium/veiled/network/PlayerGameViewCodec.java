@@ -80,6 +80,7 @@ public final class PlayerGameViewCodec {
         string(buffer, value.id());
         string(buffer, value.name());
         string(buffer, value.description());
+        string(buffer, value.presentationId());
         buffer.writeVarInt(value.usesRemaining());
         targetSpec(buffer, value.targetSpec());
         optional(buffer, value.selectedTarget(), (out, target) -> AbilityTargetCodec.CODEC.encode(out, target));
@@ -89,7 +90,7 @@ public final class PlayerGameViewCodec {
     }
 
     private static AbilityView ability(RegistryFriendlyByteBuf buffer) {
-        return new AbilityView(uuid(buffer), string(buffer), string(buffer), string(buffer), buffer.readVarInt(),
+        return new AbilityView(uuid(buffer), string(buffer), string(buffer), string(buffer), string(buffer), buffer.readVarInt(),
             targetSpec(buffer), optional(buffer, AbilityTargetCodec.CODEC::decode), buffer.readBoolean(),
             buffer.readBoolean(), buffer.readBoolean());
     }

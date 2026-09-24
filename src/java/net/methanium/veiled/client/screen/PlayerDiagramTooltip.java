@@ -13,29 +13,49 @@ final class PlayerDiagramTooltip {
     private PlayerDiagramTooltip() {}
 
     static List<Component> lines(PlayerGameView view, DiagramPlayer player) {
-        List<Component> lines = new ArrayList<>();
-        lines.add(Component.literal(player.player().name()));
-        lines.add(Component.translatable(player.player().alive() ? "status.veiled.alive" : "status.veiled.dead"));
-        for (var action : player.ownActions()) lines.add(Component.translatable("tooltip.veiled.your_action", Component.translatable(action.name())));
+        return model(view, player).flatten();
+    }
+
+    static PlayerTooltipModel model(PlayerGameView view, DiagramPlayer player) {
+        List<Component> ownActions = player.ownActions().stream()
+            .<Component>map(action -> Component.translatable("tooltip.veiled.your_action", Component.translatable(action.name())))
+            .toList();
+        List<PlayerTooltipSection> knowledge = new ArrayList<>();
         for (KnowledgeView entry : view.knowledge()) {
             if (!referencesPlayer(entry, player.player().id())) continue;
-            if (entry.value().type() == InformationValueType.GRIMOIRE) {
-                entry.value().grimoire().stream().filter(marked -> marked.player().equals(player.player().id())).findFirst().ifPresent(marked -> {
-                    Component role = view.possibleRoles().stream().filter(value -> value.id().equals(marked.roleId()))
-                        .<Component>map(value -> Component.translatable(value.name()))
-                        .findFirst().orElseGet(() -> Component.translatable("role.veiled." + marked.roleId() + ".name"));
-                    lines.add(role);
-                    for (var mark : marked.marks()) lines.add(switch (mark.type()) {
+            List<Component> entryLines = entry.value().type() == InformationValueType.GRIMOIRE
+                ? grimoireLines(view, entry, player.player().id())
+                : List.of(KnowledgeTextFormatter.format(view, entry));
+            if (!entryLines.isEmpty()) knowledge.add(new PlayerTooltipSection(KnowledgeTextFormatter.timing(entry), entryLines));
+        }
+        return new PlayerTooltipModel(
+            Component.literal(player.player().name()),
+            Component.translatable(player.player().alive() ? "status.veiled.alive" : "status.veiled.dead"),
+            ownActions,
+            knowledge
+        );
+    }
+
+    private static List<Component> grimoireLines(PlayerGameView view, KnowledgeView knowledge, UUID playerId) {
+        return knowledge.value().grimoire().stream().filter(entry -> entry.player().equals(playerId)).findFirst()
+            .map(entry -> {
+                List<Component> lines = new ArrayList<>();
+                lines.add(roleName(view, entry.roleId()));
+                for (var mark : entry.marks()) {
+                    lines.add(switch (mark.type()) {
                         case STATUS -> Component.translatable("status.veiled." + mark.detailId());
                         case PROTECTED -> Component.translatable("knowledge.veiled.grimoire.protected");
                         case MURDER_TARGET -> Component.translatable("knowledge.veiled.grimoire.murder_target");
                     });
-                });
-            } else {
-                lines.add(KnowledgeTextFormatter.formatTimed(view, entry));
-            }
-        }
-        return List.copyOf(lines);
+                }
+                return List.copyOf(lines);
+            }).orElseGet(List::of);
+    }
+
+    private static Component roleName(PlayerGameView view, String roleId) {
+        return view.possibleRoles().stream().filter(role -> role.id().equals(roleId))
+            .<Component>map(role -> Component.translatable(role.name()))
+            .findFirst().orElseGet(() -> Component.translatable("role.veiled." + roleId + ".name"));
     }
 
     private static boolean referencesPlayer(KnowledgeView entry, UUID playerId) {

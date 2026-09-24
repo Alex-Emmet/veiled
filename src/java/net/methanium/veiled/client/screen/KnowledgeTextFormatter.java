@@ -37,10 +37,13 @@ public final class KnowledgeTextFormatter {
     }
 
     public static Component formatTimed(PlayerGameView view, KnowledgeView entry) {
-        Component timing = entry.phase() == MatchPhase.STARTING
+        return Component.translatable("knowledge.veiled.entry", timing(entry), format(view, entry));
+    }
+
+    public static Component timing(KnowledgeView entry) {
+        return entry.phase() == MatchPhase.STARTING
             ? Component.translatable("knowledge.veiled.timing.starting")
             : Component.translatable("knowledge.veiled.timing.night", entry.round() + 1);
-        return Component.translatable("knowledge.veiled.entry", timing, format(view, entry));
     }
 
     private static Component player(PlayerGameView view, UUID id) {
