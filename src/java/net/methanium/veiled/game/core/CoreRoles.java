@@ -90,9 +90,9 @@ public final class CoreRoles {
         accomplice("witch", scores(2, 4, -1), "witch_curse", "witch_trigger");
 
         instigator("imp", scores(2, 4, -1), "imp_kill", "imp_succession");
-        instigator("shabaloth", scores(2, 3, -1), "shabaloth_kill", "shabaloth_revival");
-        instigator("po", scores(3, 3, -1), "po_kill", "po_charge_expiry");
-        instigator("greater_imp", scores(2, 4, -1), "greater_imp_kill", "greater_imp_succession");
+        instigator("shabaloth", scores(2, 1, -1), "shabaloth_kill", "shabaloth_revival");
+        instigator("po", scores(3, 1, -1), "po_kill", "po_charge_expiry");
+        instigator("greater_imp", scores(2, 2, -1), "greater_imp_kill", "greater_imp_succession");
     }
 
     private static RoleScores scores(int complexity, int stability, int mimicry) {
