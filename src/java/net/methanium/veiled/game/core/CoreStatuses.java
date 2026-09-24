@@ -16,4 +16,8 @@ public final class CoreStatuses {
         "witch_curse", "status.veiled.witch_curse", StatusExpiry.END_OF_DAY, Set.of(), true);
     public static final StatusDefinition VOTE_CURSE = new StatusDefinition(
         "vote_curse", "status.veiled.vote_curse", StatusExpiry.END_OF_DAY, Set.of(), true);
+    public static final StatusDefinition ADVOCATE_PROTECTION = new StatusDefinition(
+        "advocate_protection", "status.veiled.advocate_protection", StatusExpiry.END_OF_DAY, Set.of());
+    public static final StatusDefinition AGITATOR_MARK = new StatusDefinition(
+        "agitator_mark", "status.veiled.agitator_mark", StatusExpiry.END_OF_DAY, Set.of());
 }

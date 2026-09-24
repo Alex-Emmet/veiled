@@ -1,0 +1,24 @@
+package net.methanium.veiled.game.meeting;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+public final class NominationSession {
+    private final long sequence;
+    private final UUID nominator;
+    private final UUID nominee;
+    private final List<BoardPlacementEffect> placementEffects = new ArrayList<>();
+
+    public NominationSession(long sequence, UUID nominator, UUID nominee) {
+        this.sequence = sequence;
+        this.nominator = nominator;
+        this.nominee = nominee;
+    }
+
+    public long sequence() { return sequence; }
+    public UUID nominator() { return nominator; }
+    public UUID nominee() { return nominee; }
+    public void addPlacementEffect(BoardPlacementEffect effect) { placementEffects.add(effect); }
+    public List<BoardPlacementEffect> placementEffects() { return List.copyOf(placementEffects); }
+}

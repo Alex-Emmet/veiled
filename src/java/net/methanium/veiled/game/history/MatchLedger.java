@@ -44,8 +44,16 @@ public final class MatchLedger {
     public VoteOutcomeRecord voteOutcome(int round, long tick, UUID nominee, List<UUID> shownYes,
             List<UUID> effectiveYes, int yesVotes, int requiredVotes, int qualificationScore,
             boolean qualified) {
+        return voteOutcome(round, tick, nominee, shownYes, effectiveYes, yesVotes, requiredVotes,
+            qualificationScore, qualified, yesVotes, false, List.of());
+    }
+
+    public VoteOutcomeRecord voteOutcome(int round, long tick, UUID nominee, List<UUID> shownYes,
+            List<UUID> effectiveYes, int yesVotes, int requiredVotes, int qualificationScore,
+            boolean qualified, int placementScore, boolean thresholdBypassed, List<UUID> blockSources) {
         var record = new VoteOutcomeRecord(nextNarrativeSequence++, round, tick, nominee,
-            shownYes, effectiveYes, yesVotes, requiredVotes, qualificationScore, qualified);
+            shownYes, effectiveYes, yesVotes, requiredVotes, qualificationScore, qualified,
+            placementScore, thresholdBypassed, blockSources);
         voteOutcomes.add(record);
         return record;
     }

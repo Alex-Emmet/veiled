@@ -7,13 +7,19 @@ import net.minecraft.world.item.ItemStack;
 public final class VeiledInventoryPolicy {
     public static final int HOTBAR_START = 0;
     public static final int HOTBAR_END = 9;
-    public static final int DISABLED_STORAGE_START = 9;
-    public static final int DISABLED_STORAGE_END = 36;
 
     private VeiledInventoryPolicy() {}
 
     public static boolean removedSlot(int slot) {
-        return slot >= DISABLED_STORAGE_START && slot < DISABLED_STORAGE_END;
+        return !allowedSlot(slot);
+    }
+
+    public static boolean allowedSlot(int slot) {
+        return isHotbarSlot(slot) || slot == Inventory.SLOT_OFFHAND;
+    }
+
+    public static boolean isHotbarSlot(int slot) {
+        return slot >= HOTBAR_START && slot < HOTBAR_END;
     }
 
     public static void clearHotbar(ServerPlayer player) {
@@ -31,7 +37,8 @@ public final class VeiledInventoryPolicy {
     public static boolean enforceRestrictedStorage(ServerPlayer player) {
         Inventory inventory = player.getInventory();
         boolean changed = false;
-        for (int slot = DISABLED_STORAGE_START; slot < DISABLED_STORAGE_END; slot++) {
+        for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
+            if (allowedSlot(slot)) continue;
             if (!inventory.getItem(slot).isEmpty()) {
                 inventory.setItem(slot, ItemStack.EMPTY);
                 changed = true;

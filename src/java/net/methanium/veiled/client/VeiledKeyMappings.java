@@ -66,7 +66,7 @@ public final class VeiledKeyMappings {
                     if (ClientGameState.inGame()) ClientPlayNetworking.send(new ReadyPayload());
                 }
                 while (OPEN_VEILED.consumeClick()) {
-                    if (ClientGameState.inGame() && client.player != null) {
+                    if (client.player != null && !client.player.isCreative()) {
                         client.gui.setScreen(new VeiledScreen(client.player));
                     }
                 }

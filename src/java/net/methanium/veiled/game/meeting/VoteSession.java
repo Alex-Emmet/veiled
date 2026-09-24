@@ -6,7 +6,7 @@ import java.util.Map;
 import java.util.UUID;
 
 public final class VoteSession {
-    private final UUID nominee;
+    private final NominationSession nomination;
     private final List<UUID> order;
 
     private final Map<UUID, LockedVote> lockedVotes =
@@ -20,16 +20,22 @@ public final class VoteSession {
     private long currentTurnEndTick;
 
     public VoteSession(
-        UUID nominee,
+        NominationSession nomination,
         List<UUID> order
     ) {
-        this.nominee = nominee;
+        this.nomination = nomination;
         this.order = List.copyOf(order);
     }
 
-    public UUID nominee() {
-        return nominee;
+    public VoteSession(UUID nominee, List<UUID> order) {
+        this(new NominationSession(0, null, nominee), order);
     }
+
+    public UUID nominee() {
+        return nomination.nominee();
+    }
+
+    public NominationSession nomination() { return nomination; }
 
     public UUID currentVoter() {
         if (complete()) {

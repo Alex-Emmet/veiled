@@ -15,18 +15,13 @@ public final class VeiledScreenHooks {
                 width,
                 height
             ) -> {
-                if (!ClientGameState
-                        .inGame()) {
-                    return;
-                }
-
                 if (!(screen
                         instanceof InventoryScreen)) {
                     return;
                 }
 
                 var player = client.player;
-                if (player == null) {
+                if (player == null || player.isCreative()) {
                     return;
                 }
 

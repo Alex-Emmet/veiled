@@ -99,6 +99,7 @@ public final class MatchJournal implements AutoCloseable {
         }
     }
 
+
     private void writeTeamReference() {
         section("Teams and Archetypes");
         line("Good team: Villagers and Burdeners.");
@@ -125,8 +126,16 @@ public final class MatchJournal implements AutoCloseable {
         line("Each player begins with " + session.config().deadYesVoteLimit() + " available ghost votes after death.");
         line("The execution board has " + session.config().configuredExecutionSlots() + " slots.");
         line("A nominee already on the execution board cannot be nominated again.");
-        line("When the execution board is full, a later nominee must receive more effective YES votes than the weakest current board member to replace them.");
-        line("Execution order is highest vote total first. Equal vote totals are ordered by earlier nomination.");
+        line("When the execution board is full, a later nominee must have a higher placement score than the weakest current board member to replace them.");
+        line("Execution order uses highest placement score first. Equal scores are ordered by earlier nomination.");
+        line("Execution-board placement score can differ from actual effective YES votes.");
+        if (session.content().possibleRoleIds(session.publicPreset()).contains("advocate")) {
+            line("Advocate protection blocks board qualification unless its Advocate casts a valid base YES in that nomination's vote.");
+        }
+        if (session.content().possibleRoleIds(session.publicPreset()).contains("agitator")) {
+            line("An activated Agitator effect bypasses the ordinary threshold and sets placement score to at least the ordinary required YES count plus one.");
+        }
+        line("Qualification blocks still prevent board entry when another effect bypasses the ordinary vote threshold.");
         line("Victory is evaluated after every execution. If the match ends, remaining scheduled executions do not happen.");
         line("Actual role, apparent role, and registration identity are different concepts.");
         line("Unreliable information is not guaranteed to be false.");
@@ -178,13 +187,28 @@ public final class MatchJournal implements AutoCloseable {
             line("Effective YES votes: " + format.players(vote.effectiveYes()) + ".");
         }
         line(vote.yesVotes() + " YES votes are counted. " + vote.requiredVotes() + " are required.");
+        if (vote.thresholdBypassed()) line("The ordinary vote threshold is bypassed.");
+        if (vote.placementScore() != vote.yesVotes()) {
+            line("The nomination has " + vote.yesVotes() + " actual effective YES votes and a placement score of " + vote.placementScore() + ".");
+        }
+        for (UUID source : vote.qualificationBlockSources()) {
+            line(format.player(source) + " blocks this nominee from qualifying for the execution board.");
+        }
         switch (update) {
             case BoardUpdate.Rejected ignored -> line(format.player(vote.nominee()) + " does not enter the execution board.");
             case BoardUpdate.Added added -> line(format.player(vote.nominee()) + " is added to the execution board with "
-                + added.entry().yesVotes() + " votes.");
+                + added.entry().placementScore() + " placement score.");
             case BoardUpdate.Replaced replaced -> line(format.player(replaced.added().nominee()) + " replaces "
                 + format.player(replaced.removed().nominee()) + " on the execution board.");
         }
+    }
+
+    public void nominationPlacementEffectActivated(net.methanium.veiled.game.meeting.NominationSession nomination,
+            net.methanium.veiled.game.meeting.BoardPlacementEffect effect) {
+        String activation = effect.activation() == net.methanium.veiled.game.meeting.BoardPlacementEffect.ActivationKind.NOMINATION
+            ? "nominates" : "casts a valid YES vote on";
+        line(format.player(effect.source()) + "'s Agitator effect activates when they " + activation + " "
+            + format.player(nomination.nominee()) + ".");
     }
 
     public void executionOrder(java.util.List<BoardEntry> entries) {

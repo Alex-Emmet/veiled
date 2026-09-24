@@ -30,8 +30,8 @@ public final class ExecutionBoard {
         return entries.removeIf(entry -> entry.nominee().equals(player));
     }
 
-    public BoardUpdate consider(BoardEntry candidate, int requiredVotes) {
-        if (candidate.yesVotes() < requiredVotes || contains(candidate.nominee())) {
+    public BoardUpdate consider(BoardEntry candidate) {
+        if (contains(candidate.nominee())) {
             return new BoardUpdate.Rejected();
         }
         if (entries.size() < capacity) {
@@ -40,10 +40,10 @@ public final class ExecutionBoard {
         }
 
         BoardEntry weakest = entries.stream()
-            .min(Comparator.comparingInt(BoardEntry::yesVotes)
+            .min(Comparator.comparingInt(BoardEntry::placementScore)
                 .thenComparing(BoardEntry::nominationSequence, Comparator.reverseOrder()))
             .orElseThrow();
-        if (candidate.yesVotes() <= weakest.yesVotes()) return new BoardUpdate.Rejected();
+        if (candidate.placementScore() <= weakest.placementScore()) return new BoardUpdate.Rejected();
         entries.remove(weakest);
         entries.add(candidate);
         return new BoardUpdate.Replaced(weakest, candidate);
@@ -51,7 +51,7 @@ public final class ExecutionBoard {
 
     public List<BoardEntry> executionOrder() {
         return entries.stream()
-            .sorted(Comparator.comparingInt(BoardEntry::yesVotes).reversed()
+            .sorted(Comparator.comparingInt(BoardEntry::placementScore).reversed()
                 .thenComparingLong(BoardEntry::nominationSequence))
             .toList();
     }

@@ -16,6 +16,8 @@ import net.methanium.veiled.game.information.registration.RegistrationContext;
 import net.methanium.veiled.game.information.registration.RegistrationIdentity;
 import net.methanium.veiled.game.information.registration.RegistrationModifier;
 import net.methanium.veiled.game.meeting.VoteModifier;
+import net.methanium.veiled.game.meeting.BoardQualificationRule;
+import net.methanium.veiled.game.meeting.BoardQualificationBlock;
 import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.game.role.RoleDefinition;
 import net.methanium.veiled.game.role.RoleModifierBinding;
@@ -67,6 +69,10 @@ public final class CoreRoles {
         villager("flowergirl", scores(1, 2, 3), "flowergirl_info");
         villager("dreamer", scores(2, 2, 2), "dreamer_info");
         villager("coroner", scores(1, 4, 3), "coroner_info");
+        RoleRegistry.register(new RoleDefinition("advocate", "role.veiled.advocate.name", "role.veiled.advocate.description",
+            Team.GOOD, RoleArchetype.VILLAGER, List.of("advocate_choose"), RosterModifiers.NONE, List.of(),
+            List.of(RoleModifierBinding.persistsAfterDeath(advocateProtection())), List.of(), List.of(), List.of(),
+            scores(2, 2, 2), RoleSetupHooks.NONE, List.of(), List.of()));
 
         burdener("butler", scores(1, 4, 4), List.of("butler_choose", "butler_clear_master"), RosterModifiers.NONE,
             List.of(RoleModifierBinding.aliveOnly(butlerVote())), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
@@ -90,6 +96,7 @@ public final class CoreRoles {
         accomplice("assassin", scores(1, 4, -1), "assassin_kill");
         accomplice("witch", scores(2, 4, -1), "witch_curse", "witch_trigger");
         accomplice("harridan", scores(2, 4, -1), "vote_curse_choose", "vote_curse_trigger");
+        accomplice("agitator", scores(3, 2, -1), "agitator_choose", "agitator_nomination_trigger", "agitator_vote_trigger");
 
         instigator("imp", scores(2, 4, -1), "imp_kill", "imp_succession");
         instigator("shabaloth", scores(2, 1, -1), "shabaloth_kill", "shabaloth_revival");
@@ -99,6 +106,16 @@ public final class CoreRoles {
 
     private static RoleScores scores(int complexity, int stability, int mimicry) {
         return new RoleScores(complexity, stability, mimicry);
+    }
+
+    private static BoardQualificationRule advocateProtection() {
+        return context -> {
+            var nominee = context.session().player(context.nomination().nominee());
+            boolean protectedTarget = context.session().statuses()
+                .find(nominee, CoreStatuses.ADVOCATE_PROTECTION, context.owner().id()).isPresent();
+            if (!protectedTarget || context.baseYes(context.owner().id())) return java.util.Optional.empty();
+            return java.util.Optional.of(new BoardQualificationBlock(context.owner().id(), "advocate"));
+        };
     }
 
     private static LethalImmunityRule soldierImmunity() {

@@ -1,0 +1,72 @@
+package net.methanium.veiled.game;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.junit.jupiter.api.Test;
+
+import net.methanium.veiled.game.meeting.BoardPlacementEffect;
+import net.methanium.veiled.game.meeting.BoardPlacementResolver;
+import net.methanium.veiled.game.meeting.BoardQualificationBlock;
+import net.methanium.veiled.game.meeting.NominationSession;
+import net.methanium.veiled.game.meeting.VoteProgress;
+import net.methanium.veiled.game.meeting.VoteSession;
+import net.methanium.veiled.game.role.RoleArchetype;
+import net.methanium.veiled.game.role.RoleDefinition;
+import net.methanium.veiled.game.role.RoleInstance;
+import net.methanium.veiled.game.role.RoleModifierBinding;
+import net.methanium.veiled.game.role.RoleScores;
+import net.methanium.veiled.game.role.RoleSetupHooks;
+import net.methanium.veiled.game.role.RosterModifiers;
+import net.methanium.veiled.game.role.Team;
+
+class BoardPlacementResolverTest {
+    @Test
+    void agitatorFloorsScoreAtOneAboveRequiredThreshold() {
+        GameSession session = TestSessionFactory.create(5);
+        UUID nominee = session.players().getFirst().id();
+        var nomination = new NominationSession(1, session.players().get(1).id(), nominee);
+        nomination.addPlacementEffect(new BoardPlacementEffect(session.players().get(1).id(), "agitator",
+            BoardPlacementEffect.ActivationKind.NOMINATION, true, 1));
+        VoteSession vote = vote(nomination, 1);
+
+        var placement = new BoardPlacementResolver().resolve(session, vote);
+
+        assertTrue(placement.qualifies());
+        assertTrue(placement.thresholdBypassed());
+        assertEquals(4, placement.placementScore());
+    }
+
+    @Test
+    void advocateBlockOverridesAgitatorThresholdBypass() {
+        GameSession session = TestSessionFactory.create(5);
+        var advocate = session.players().getFirst();
+        UUID nominee = session.players().get(1).id();
+        advocate.setRole(new RoleInstance(new RoleDefinition("test_advocate", "", "", Team.GOOD,
+            RoleArchetype.VILLAGER, List.of(), RosterModifiers.NONE, List.of(),
+            List.of(RoleModifierBinding.persistsAfterDeath(context -> Optional.of(
+                new BoardQualificationBlock(advocate.id(), "advocate")))), List.of(), List.of(), List.of(),
+            RoleScores.UNSCORED, RoleSetupHooks.NONE, List.of(), List.of())));
+        var nomination = new NominationSession(1, session.players().get(2).id(), nominee);
+        nomination.addPlacementEffect(new BoardPlacementEffect(session.players().get(2).id(), "agitator",
+            BoardPlacementEffect.ActivationKind.NOMINATION, true, 1));
+
+        var placement = new BoardPlacementResolver().resolve(session, vote(nomination, 1));
+
+        assertTrue(placement.thresholdBypassed());
+        assertFalse(placement.qualifies());
+        assertEquals(4, placement.placementScore());
+    }
+
+    private static VoteSession vote(NominationSession nomination, int yesCount) {
+        VoteSession vote = new VoteSession(nomination, List.of());
+        vote.setProgress(new VoteProgress(Map.of(), yesCount, 5, 3, yesCount >= 3));
+        return vote;
+    }
+}

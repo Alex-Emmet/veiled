@@ -58,8 +58,8 @@ class EngineCoreTest {
         UUID first = UUID.randomUUID();
         UUID second = UUID.randomUUID();
 
-        assertTrue(board.consider(new BoardEntry(first, 2, 0), 1) instanceof BoardUpdate.Added);
-        assertTrue(board.consider(new BoardEntry(second, 2, 1), 1) instanceof BoardUpdate.Rejected);
+        assertTrue(board.consider(new BoardEntry(first, 2, 0)) instanceof BoardUpdate.Added);
+        assertTrue(board.consider(new BoardEntry(second, 2, 1)) instanceof BoardUpdate.Rejected);
         assertEquals(first, board.executionOrder().getFirst().nominee());
     }
 
@@ -69,10 +69,10 @@ class EngineCoreTest {
         UUID dead = UUID.randomUUID();
         UUID living = UUID.randomUUID();
 
-        board.consider(new BoardEntry(dead, 3, 0), 1);
+        board.consider(new BoardEntry(dead, 3, 0));
 
         assertTrue(board.remove(dead));
-        assertTrue(board.consider(new BoardEntry(living, 1, 1), 1) instanceof BoardUpdate.Added);
+        assertTrue(board.consider(new BoardEntry(living, 1, 1)) instanceof BoardUpdate.Added);
         assertEquals(living, board.executionOrder().getFirst().nominee());
     }
 }
