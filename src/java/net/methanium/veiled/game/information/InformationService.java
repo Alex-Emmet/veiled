@@ -12,6 +12,10 @@ public final class InformationService {
     }
 
     public void resolve(ObservationRequest request, DeliveryTiming delivery) {
+        resolve(request, delivery, null);
+    }
+
+    public void resolve(ObservationRequest request, DeliveryTiming delivery, String sourceAbilityId) {
         GamePlayer observer = session.player(request.observer());
         if (!canReceive(observer, request.recipientPolicy())) return;
 
@@ -19,7 +23,7 @@ public final class InformationService {
 
         Observation observation = new Observation(
             request.type(), request.observer(), request.target(), truth, truth,
-            request.recipientPolicy(), session.round(), session.phase());
+            request.recipientPolicy(), session.round(), session.phase(), sourceAbilityId, request.forceUnreliable());
         if (request.modificationPolicy() == InformationModificationPolicy.MODIFIABLE
                 && request.forceUnreliable()) {
             InformationValue delivered = request.domain().sample(session, request);

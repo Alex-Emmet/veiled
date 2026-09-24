@@ -6,16 +6,26 @@ import java.util.UUID;
 
 import net.methanium.veiled.game.ability.AbilityTarget;
 import net.methanium.veiled.game.information.InformationValue;
+import net.methanium.veiled.game.role.RoleArchetype;
+import net.methanium.veiled.game.role.RoleDefinition;
+import net.methanium.veiled.game.role.Team;
 
 public final class JournalFormatter {
     private final Map<UUID, String> names;
+    private final NarratorNameRegistry nameRegistry;
 
     public JournalFormatter(Map<UUID, String> names) {
         this.names = Map.copyOf(names);
+        this.nameRegistry = null;
+    }
+
+    public JournalFormatter(NarratorNameRegistry names) {
+        this.names = Map.of();
+        this.nameRegistry = names;
     }
 
     public String player(UUID id) {
-        return names.getOrDefault(id, id.toString());
+        return nameRegistry == null ? names.getOrDefault(id, id.toString()) : nameRegistry.display(id);
     }
 
     public String players(List<UUID> ids) {
@@ -24,6 +34,27 @@ public final class JournalFormatter {
 
     public String role(String id) {
         return EnglishCatalog.roleName(id);
+    }
+
+    public String team(Team team) {
+        return switch (team) {
+            case GOOD -> "Good";
+            case BAD -> "Bad";
+            case NEUTRAL -> "Neutral";
+        };
+    }
+
+    public String archetype(RoleArchetype archetype) {
+        return switch (archetype) {
+            case VILLAGER -> "Villager";
+            case BURDENER -> "Burdener";
+            case ACCOMPLICE -> "Accomplice";
+            case INSTIGATOR -> "Instigator";
+        };
+    }
+
+    public String roleIdentity(RoleDefinition role) {
+        return role(role.id()) + " [" + team(role.team()) + ", " + archetype(role.archetype()) + "]";
     }
 
     public String target(AbilityTarget target) {

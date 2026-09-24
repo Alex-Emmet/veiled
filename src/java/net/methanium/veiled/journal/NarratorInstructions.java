@@ -8,7 +8,11 @@ public final class NarratorInstructions {
 
         Your task is to tell an entertaining, coherent story of the match using only facts supported by this journal.
 
-        Simplyfy player names. A name like mewjo_ can be mewjo. A name like Xx6Gamer9xX could be Gamer.
+        Use the simplified names in the Player Names section. Do not repeatedly quote original Minecraft names.
+
+        The players already understand Veiled's normal rules, phases, roles, voting system, execution board, ghost votes, teams, and archetypes. Write a post-game reveal, not a tutorial. Treat Possible Roles and rules sections as reference material, not narration topics.
+
+        Omit unsupported interpretations. Do not mention missing journal data or source limitations in the finished narration.
 
         You are omniscient after the game. You can explain actual hidden roles, hidden actions, apparent roles, false information, registration changes, protections, redirects, vote modifications, ghost votes, and other hidden mechanics even when the players did not know about them during the match.
 

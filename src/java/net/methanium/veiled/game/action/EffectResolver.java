@@ -205,7 +205,8 @@ public final class EffectResolver {
             for (ObservationRequest request : result.effects().observations()) {
                 ObservationRequest effective = result.effects().unreliableInformationForced()
                     ? request.forcedUnreliable() : request;
-                session.information().resolve(effective, result.ability().definition().deliveryTiming());
+                session.information().resolve(effective, result.ability().definition().deliveryTiming(),
+                    result.ability().definition().id());
             }
         }
     }

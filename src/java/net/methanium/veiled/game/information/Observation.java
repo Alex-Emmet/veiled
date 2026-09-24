@@ -12,27 +12,43 @@ public record Observation(
     InformationValue deliveredValue,
     InformationRecipientPolicy recipientPolicy,
     int sourceRound,
-    MatchPhase sourcePhase
+    MatchPhase sourcePhase,
+    String sourceAbilityId,
+    boolean unreliable
 ) {
+    public Observation(ObservationType type, UUID observer, UUID target,
+            InformationValue trueValue, InformationValue deliveredValue,
+            InformationRecipientPolicy recipientPolicy, int sourceRound, MatchPhase sourcePhase) {
+        this(type, observer, target, trueValue, deliveredValue, recipientPolicy, sourceRound, sourcePhase, null,
+            !trueValue.equals(deliveredValue));
+    }
+
     public Observation(ObservationType type, UUID observer, UUID target,
             String trueValue, String deliveredValue) {
         this(type, observer, target, InformationValue.text(trueValue), InformationValue.text(deliveredValue),
-            InformationRecipientPolicy.ALIVE_ONLY, 0, MatchPhase.STARTING);
+            InformationRecipientPolicy.ALIVE_ONLY, 0, MatchPhase.STARTING, null, !trueValue.equals(deliveredValue));
     }
 
     public Observation(ObservationType type, UUID observer, UUID target,
             InformationValue trueValue, InformationValue deliveredValue) {
         this(type, observer, target, trueValue, deliveredValue,
-            InformationRecipientPolicy.ALIVE_ONLY, 0, MatchPhase.STARTING);
+            InformationRecipientPolicy.ALIVE_ONLY, 0, MatchPhase.STARTING, null, !trueValue.equals(deliveredValue));
     }
 
     public Observation(ObservationType type, UUID observer, UUID target,
             InformationValue trueValue, InformationValue deliveredValue,
             InformationRecipientPolicy recipientPolicy) {
-        this(type, observer, target, trueValue, deliveredValue, recipientPolicy, 0, MatchPhase.STARTING);
+        this(type, observer, target, trueValue, deliveredValue, recipientPolicy, 0, MatchPhase.STARTING, null,
+            !trueValue.equals(deliveredValue));
     }
 
     public Observation withDeliveredValue(InformationValue newValue) {
-        return new Observation(type, observer, target, trueValue, newValue, recipientPolicy, sourceRound, sourcePhase);
+        return new Observation(type, observer, target, trueValue, newValue, recipientPolicy, sourceRound, sourcePhase,
+            sourceAbilityId, unreliable);
+    }
+
+    public Observation withSourceAbility(String abilityId, boolean isUnreliable) {
+        return new Observation(type, observer, target, trueValue, deliveredValue, recipientPolicy, sourceRound,
+            sourcePhase, abilityId, isUnreliable);
     }
 }
