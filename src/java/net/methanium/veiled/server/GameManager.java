@@ -103,7 +103,7 @@ public final class GameManager {
             RoleRoster preparedRoster = new RosterAllocator(content).allocate(
                 participants, preset, rolePool, List.of(), new java.util.Random(matchSeed));
             List<String> rosterErrors = net.methanium.veiled.game.role.RosterPreflight.validate(
-                preset, preparedRoster, waitingConfig.gameConfig(), content, rolePool);
+                preset, preparedRoster, rolePool, content);
             if (!rosterErrors.isEmpty()) throw new VeiledOperationException(rosterErrors);
             candidate = sessions.create(matchId, waitingConfig, preset, participants, runtimeMap,
                 preparedRoster, matchSeed, rolePool);
@@ -239,29 +239,21 @@ public final class GameManager {
     public MapRepository maps() { return maps; }
     public MapAdministrationService mapAdmin() { return mapAdmin; }
 
-<<<<<<< HEAD
     public net.methanium.veiled.map.MapCompatibilityReport analyzeMap(MapDefinition map, int playerCount) {
         net.methanium.veiled.world.WorldState state;
         try {
-            worldManager.requireLoaded(map.worldTemplateId());
+            worldHost.templateState(map);
             state = net.methanium.veiled.world.WorldState.READY;
         } catch (RuntimeException failure) {
             state = net.methanium.veiled.world.WorldState.UNAVAILABLE;
         }
         return maps.analyzeCompatibility(map, playerCount, waitingConfig.gameConfig(), state);
     }
-=======
-    public void openMapEditor(ServerPlayer editor, String mapId) {
-        releaseMapPreview(editor.getUUID());
-        editorWorlds.open(editor, mapId);
-    }
-    public void createMapEditor(ServerPlayer editor, String mapId, double radius) {
-        releaseMapPreview(editor.getUUID());
-        editorWorlds.create(editor, mapId, radius);
-    }
+
+    public void openMapEditor(ServerPlayer editor, String mapId) { editorWorlds.open(editor, mapId); }
+    public void createMapEditor(ServerPlayer editor, String mapId, double radius) { editorWorlds.create(editor, mapId, radius); }
     public void saveMapEditor(ServerPlayer editor) { editorWorlds.save(editor); }
     public void cancelMapEditor(ServerPlayer editor) { editorWorlds.cancel(editor); }
->>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
 
     public boolean restrictedPlayer(ServerPlayer player) {
         if (player.isCreative() || player.isSpectator()) return false;
@@ -383,26 +375,7 @@ public final class GameManager {
         if (preset != null && preset.supports(playerCount) && preset.countsFor(playerCount).total() != playerCount) {
             issues.add(error("preset.player_count.mismatch", "presetId", "Preset role count does not match lobby players."));
         }
-<<<<<<< HEAD
         if (map != null) issues.addAll(analyzeMap(map, playerCount).validation().issues());
-=======
-        if (map != null) issues.addAll(maps.analyzeCompatibility(map, playerCount, waitingConfig.gameConfig(),
-            worldHost.templateState(map))
-            .validation().issues());
-        if (preset != null && preset.supports(playerCount)) {
-            java.util.Set<String> rolePool = content.possibleRoleIds(preset).stream()
-                .filter(waitingConfig.rolePool()::enabled)
-                .collect(java.util.stream.Collectors.toUnmodifiableSet());
-            try {
-                RoleRoster roster = new RosterAllocator(content).allocate(participants, preset, rolePool, List.of(),
-                    new java.util.Random(0));
-                net.methanium.veiled.game.role.RosterPreflight.validate(preset, roster, waitingConfig.gameConfig(),
-                    content, rolePool).forEach(message -> issues.add(error("role_pool.invalid", "rolePool", message)));
-            } catch (IllegalStateException exception) {
-                issues.add(error("role_pool.invalid", "rolePool", exception.getMessage()));
-            }
-        }
->>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
         return new GameStartCheck(participants, issues);
     }
 
@@ -483,18 +456,6 @@ public final class GameManager {
         if (session() == null) {
             player.setInvisible(false);
             player.setGlowingTag(false);
-<<<<<<< HEAD
-            return;
-        }
-        GamePlayer gamePlayer = session.findPlayer(player.getUUID());
-        if (gamePlayer == null) {
-            player.setGameMode(GameType.ADVENTURE);
-=======
-            if (eligibleForMatch(player)) {
-                WorldLocation lobby = worldHost.lobby();
-                MinecraftPlayerAdapter.teleport(player, lobby.level(), lobby.position());
-            }
->>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
             return;
         }
         GameSession active = session();

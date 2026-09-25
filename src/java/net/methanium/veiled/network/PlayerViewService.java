@@ -35,10 +35,7 @@ import net.methanium.veiled.network.view.RolePublicView;
 import net.methanium.veiled.network.view.RoleGuideEntryView;
 import net.methanium.veiled.network.view.RoleGuideCategory;
 import net.methanium.veiled.game.information.InformationValueType;
-<<<<<<< HEAD
-=======
 import net.methanium.veiled.game.information.ObservationType;
->>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
 
 public final class PlayerViewService {
     public PlayerGameView build(GameSession session, UUID viewerId) {
@@ -77,15 +74,6 @@ public final class PlayerViewService {
                 AbilityTargetData.from(record.target())
             )).toList(),
             preset(session.publicPreset(), session.players().size()),
-<<<<<<< HEAD
-            session.content().possibleRoleIds(session.publicPreset()).stream()
-                .map(session.content()::role)
-                .map(value -> new RolePublicView(value.id(), value.nameTranslationKey(),
-                    value.descriptionTranslationKey(), value.team().name(), value.archetype().name(), value.scores().complexity(),
-                    value.scores().stability(), value.scores().mimicry()))
-                .toList(),
-=======
->>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
             roleGuide(session, viewer, role.id()),
             position(session, viewerId),
             new net.methanium.veiled.network.view.TableLayoutView(
@@ -110,30 +98,6 @@ public final class PlayerViewService {
     }
 
     private List<RoleGuideEntryView> roleGuide(GameSession session, GamePlayer viewer, String ownRoleId) {
-<<<<<<< HEAD
-        java.util.Set<String> grimoire = latestGrimoireRoleIds(viewer);
-        java.util.Set<String> possible = session.content().possibleRoleIds(session.publicPreset());
-        return session.content().allRoles().stream().map(role -> {
-            RoleGuideCategory category = grimoire.contains(role.id())
-                ? RoleGuideCategory.GRIMOIRE
-                : possible.contains(role.id()) ? RoleGuideCategory.POSSIBLE : RoleGuideCategory.EXISTING;
-            RolePublicView roleView = new RolePublicView(role.id(), role.nameTranslationKey(),
-                role.descriptionTranslationKey(), role.team().name(), role.archetype().name(),
-                role.scores().complexity(), role.scores().stability(), role.scores().mimicry());
-            return new RoleGuideEntryView(roleView, category, role.id().equals(ownRoleId), possible.contains(role.id()));
-        }).toList();
-    }
-
-    private java.util.Set<String> latestGrimoireRoleIds(GamePlayer viewer) {
-        List<net.methanium.veiled.game.information.KnowledgeEntry> entries = viewer.knowledge().entries();
-        for (int index = entries.size() - 1; index >= 0; index--) {
-            var entry = entries.get(index);
-            if (entry.value().type() != InformationValueType.GRIMOIRE) continue;
-            return entry.value().grimoire().stream().map(value -> value.roleId())
-                .collect(java.util.stream.Collectors.toUnmodifiableSet());
-        }
-        return java.util.Set.of();
-=======
         java.util.Set<String> known = new java.util.HashSet<>();
         var entries = viewer.knowledge().entries();
         entries.stream().filter(entry -> entry.value().type() == InformationValueType.GRIMOIRE)
@@ -143,31 +107,26 @@ public final class PlayerViewService {
             .map(entry -> entry.value().roleId()).filter(java.util.Objects::nonNull).forEach(known::add);
         entries.stream().filter(entry -> entry.type() == ObservationType.PLAYER_ROLE)
             .map(entry -> entry.value().roleId()).filter(java.util.Objects::nonNull).forEach(known::add);
-        entries.stream().filter(entry -> entry.type() != ObservationType.ROLE_ABSENT)
-            .forEach(entry -> {
-                var value = entry.value();
-                if (value.type() == InformationValueType.ROLES) known.addAll(value.roleIds());
-                else if (value.type() == InformationValueType.PLAYER_ROLE_PAIRS) {
-                    value.playerRoles().forEach(pair -> known.add(pair.roleId()));
-                } else if (value.type() == InformationValueType.CANDIDATE_ROLE
-                        && !value.candidateRole().noneInPlay()) {
-                    known.add(value.candidateRole().roleId());
-                }
-            });
+        entries.stream().filter(entry -> entry.type() != ObservationType.ROLE_ABSENT).forEach(entry -> {
+            var value = entry.value();
+            if (value.type() == InformationValueType.ROLES) known.addAll(value.roleIds());
+            else if (value.type() == InformationValueType.PLAYER_ROLE_PAIRS) {
+                value.playerRoles().forEach(pair -> known.add(pair.roleId()));
+            } else if (value.type() == InformationValueType.CANDIDATE_ROLE && !value.candidateRole().noneInPlay()) {
+                known.add(value.candidateRole().roleId());
+            }
+        });
         java.util.Set<String> possible = session.possibleRoleIds();
         return session.content().allRoles().stream().map(role -> {
             RoleGuideCategory category = known.contains(role.id()) ? RoleGuideCategory.KNOWN
                 : possible.contains(role.id()) ? RoleGuideCategory.POSSIBLE : RoleGuideCategory.EXISTING;
-            return new RoleGuideEntryView(roleView(role), category, role.id().equals(ownRoleId), possible.contains(role.id()));
+            RolePublicView roleView = new RolePublicView(role.id(), role.nameTranslationKey(),
+                role.descriptionTranslationKey(), role.team().name(), role.archetype().name(),
+                role.scores().complexity(), role.scores().stability(), role.scores().mimicry());
+            return new RoleGuideEntryView(roleView, category, role.id().equals(ownRoleId), possible.contains(role.id()));
         }).toList();
     }
 
-    private RolePublicView roleView(RoleDefinition role) {
-        return new RolePublicView(role.id(), role.nameTranslationKey(), role.descriptionTranslationKey(),
-            role.team().name(), role.archetype().name(), role.scores().complexity(), role.scores().stability(),
-            role.scores().mimicry());
->>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
-    }
 
     private GameResultView result(GameSession session) {
         var outcome = session.outcome();
@@ -227,7 +186,7 @@ public final class PlayerViewService {
                     ownPrompt ? ability.definition().id() : null,
                     ownPrompt ? ability.definition().nameTranslationKey() : null,
                     ownPrompt ? ability.definition().descriptionTranslationKey() : null,
-                    ownPrompt ? ActionPresentationRegistry.forAbility(ability.definition().id()) : null,
+                    ownPrompt ? ActionPresentationRegistry.forAbility(ability.definition().id()).id() : null,
                     prompt.targetSpec(), prompt.visibility(), prompt.choiceRequirement(), prompt.deadlineTick(),
                     answerable);
             }).toList();

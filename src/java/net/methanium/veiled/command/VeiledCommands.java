@@ -72,15 +72,9 @@ public final class VeiledCommands {
                 send(context.getSource(), stopped ? "Veiled stopped." : "No Veiled game is running.");
             })))
             .then(Commands.literal("night").then(Commands.literal("force").executes(context -> execute(context,
-<<<<<<< HEAD
                 "Force night progress", () -> {
                     manager(context.getSource()).forceNightProgress();
                     send(context.getSource(), "Forced the current night input barrier to resolve.");
-=======
-                "Force night decisions", () -> {
-                    manager(context.getSource()).forceResolveNightDecisions();
-                    send(context.getSource(), "Unresolved night decisions were force-resolved.");
->>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
                 }))))
             );
     }

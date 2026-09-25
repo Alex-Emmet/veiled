@@ -95,17 +95,11 @@ public final class PlayerGameViewCodec {
     }
 
     private static AbilityView ability(RegistryFriendlyByteBuf buffer) {
-<<<<<<< HEAD
-        return new AbilityView(uuid(buffer), string(buffer), string(buffer), string(buffer), string(buffer),
-            buffer.readBoolean(), buffer.readBoolean(), buffer.readVarInt(),
-            targetSpec(buffer), optional(buffer, AbilityTargetCodec.CODEC::decode), buffer.readBoolean(),
-            buffer.readBoolean(), buffer.readBoolean());
-=======
-        return new AbilityView(uuid(buffer), string(buffer), string(buffer), string(buffer), string(buffer), buffer.readVarInt(),
+        return new AbilityView(uuid(buffer), string(buffer), string(buffer), string(buffer), string(buffer), buffer.readBoolean(),
+            buffer.readBoolean(), buffer.readVarInt(),
             targetSpec(buffer), optional(buffer, AbilityTargetCodec.CODEC::decode),
             buffer.readEnum(ChoiceRequirement.class), buffer.readEnum(NightDecisionState.class),
             buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean());
->>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
     }
 
     private static void prompt(RegistryFriendlyByteBuf buffer, PendingPromptView value) {
@@ -258,27 +252,16 @@ public final class PlayerGameViewCodec {
             buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt());
     }
 
-<<<<<<< HEAD
-    private static void roleGuide(RegistryFriendlyByteBuf buffer, net.methanium.veiled.network.view.RoleGuideEntryView value) {
-=======
     private static void roleGuide(RegistryFriendlyByteBuf buffer, RoleGuideEntryView value) {
->>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
         role(buffer, value.role());
         buffer.writeEnum(value.category());
         buffer.writeBoolean(value.ownRole());
         buffer.writeBoolean(value.guessable());
     }
 
-<<<<<<< HEAD
-    private static net.methanium.veiled.network.view.RoleGuideEntryView roleGuide(RegistryFriendlyByteBuf buffer) {
-        return new net.methanium.veiled.network.view.RoleGuideEntryView(
-            role(buffer), buffer.readEnum(net.methanium.veiled.network.view.RoleGuideCategory.class),
-            buffer.readBoolean(), buffer.readBoolean());
-=======
     private static RoleGuideEntryView roleGuide(RegistryFriendlyByteBuf buffer) {
         return new RoleGuideEntryView(role(buffer), buffer.readEnum(RoleGuideCategory.class), buffer.readBoolean(),
             buffer.readBoolean());
->>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
     }
 
     private static void position(RegistryFriendlyByteBuf buffer, PositionView value) {
@@ -375,10 +358,6 @@ public final class PlayerGameViewCodec {
         list(buffer, view.players(), PlayerGameViewCodec::player);
         list(buffer, view.publicActions(), PlayerGameViewCodec::publicAction);
         preset(buffer, view.publicPreset());
-<<<<<<< HEAD
-        list(buffer, view.possibleRoles(), PlayerGameViewCodec::role);
-=======
->>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
         list(buffer, view.roleGuide(), PlayerGameViewCodec::roleGuide);
         optional(buffer, view.requiredPosition(), PlayerGameViewCodec::position);
         tableLayout(buffer, view.tableLayout());
@@ -395,12 +374,7 @@ public final class PlayerGameViewCodec {
             list(buffer, PlayerGameViewCodec::ability), list(buffer, PlayerGameViewCodec::prompt),
             list(buffer, PlayerGameViewCodec::knowledge), list(buffer, PlayerGameViewCodec::player),
             list(buffer, PlayerGameViewCodec::publicAction), preset(buffer),
-<<<<<<< HEAD
-            list(buffer, PlayerGameViewCodec::role), list(buffer, PlayerGameViewCodec::roleGuide),
-            optional(buffer, PlayerGameViewCodec::position),
-=======
             list(buffer, PlayerGameViewCodec::roleGuide), optional(buffer, PlayerGameViewCodec::position),
->>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
             tableLayout(buffer), meeting(buffer), vote(buffer), optional(buffer, PlayerGameViewCodec::result));
     }
 }

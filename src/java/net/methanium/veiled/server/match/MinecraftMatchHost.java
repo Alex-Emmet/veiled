@@ -106,6 +106,7 @@ public final class MinecraftMatchHost implements MatchHost {
         if (player == null) return;
         PlayerSafetyPolicy.enforce(player);
         player.setGameMode(GameType.ADVENTURE);
+        MinecraftPlayerAdapter.teleport(player, lobby.level(), lobby.position());
         InventoryPolicy.clear(player);
         teleport(player, house);
     }
@@ -128,10 +129,6 @@ public final class MinecraftMatchHost implements MatchHost {
         PlayerSafetyPolicy.release(player);
         InventoryPolicy.clear(player);
         player.setGameMode(GameType.ADVENTURE);
-<<<<<<< HEAD
-=======
-        MinecraftPlayerAdapter.teleport(player, lobby.level(), lobby.position());
->>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
     }
 
     @Override

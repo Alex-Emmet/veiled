@@ -9,17 +9,11 @@ final class HotbarLayout {
     static final int SLOT_SIZE = 20;
     static final int SLOT_X = 3;
     static final int SLOT_Y = 3;
-    static final int OFFHAND_FRAME_WIDTH = 29;
-    static final int OFFHAND_FRAME_HEIGHT = 24;
-<<<<<<< HEAD
-    static final int CONTEXT_CONTROL_HEIGHT = 20;
-    static final int CONTEXT_CONTROL_GAP = 4;
-    static final int DIAGRAM_BOTTOM_GAP = 4;
-=======
     static final int ABILITY_SIZE = 18;
     static final int ABILITY_GAP = 2;
     static final int ABILITY_BAR_GAP = 4;
->>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
+    static final int OFFHAND_FRAME_WIDTH = 29;
+    static final int OFFHAND_FRAME_HEIGHT = 24;
 
     private static final int OFFHAND_FRAME_LEFT_X = -29;
     private static final int OFFHAND_FRAME_RIGHT_X = WIDTH;
@@ -37,24 +31,12 @@ final class HotbarLayout {
     }
 
     static int abilityY(int screenHeight) {
-<<<<<<< HEAD
-        return y(screenHeight) - 18 - 4;
-    }
-
-    static int contextY(int screenHeight) {
-        return abilityY(screenHeight) - CONTEXT_CONTROL_GAP - CONTEXT_CONTROL_HEIGHT;
-    }
-
-    static int diagramBottom(int screenHeight) {
-        return contextY(screenHeight) - DIAGRAM_BOTTOM_GAP;
-=======
         return y(screenHeight) - ABILITY_SIZE - ABILITY_BAR_GAP;
     }
 
     static int abilityX(int screenWidth, int count, int index) {
         int total = count * ABILITY_SIZE + Math.max(0, count - 1) * ABILITY_GAP;
         return screenWidth / 2 - total / 2 + index * (ABILITY_SIZE + ABILITY_GAP);
->>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
     }
 
     static int hotbarSlotX(int slot) {
