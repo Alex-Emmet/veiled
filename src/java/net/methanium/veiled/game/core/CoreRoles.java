@@ -155,7 +155,7 @@ public final class CoreRoles {
 
     private static RoleSetupHook drunkSetup() {
         return (session, player, role) -> {
-            List<RoleDefinition> possible = session.content().possibleRoleIds(session.publicPreset()).stream()
+            List<RoleDefinition> possible = session.possibleRoleIds().stream()
                 .map(session.content()::role)
                 .filter(candidate -> candidate.archetype() == RoleArchetype.VILLAGER)
                 .filter(candidate -> !session.roster().containsRole(candidate.id()))
@@ -177,7 +177,7 @@ public final class CoreRoles {
         return (context, current) -> {
             var possibilities = new LinkedHashSet<RegistrationIdentity>();
             possibilities.add(current);
-            context.session().content().possibleRoleIds(context.session().publicPreset()).stream()
+            context.session().possibleRoleIds().stream()
                 .map(context.session().content()::role)
                 .filter(role -> role.team() == Team.BAD)
                 .filter(role -> role.archetype() == RoleArchetype.ACCOMPLICE
@@ -192,7 +192,7 @@ public final class CoreRoles {
         return (context, current) -> {
             var possibilities = new LinkedHashSet<RegistrationIdentity>();
             possibilities.add(current);
-            context.session().content().possibleRoleIds(context.session().publicPreset()).stream()
+            context.session().possibleRoleIds().stream()
                 .map(context.session().content()::role)
                 .filter(role -> role.team() == Team.GOOD && role.archetype() == RoleArchetype.VILLAGER)
                 .map(role -> new RegistrationIdentity(role.id(), role.team(), role.archetype()))

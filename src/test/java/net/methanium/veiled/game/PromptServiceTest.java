@@ -2,6 +2,8 @@ package net.methanium.veiled.game;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Map;
@@ -136,6 +138,21 @@ class PromptServiceTest {
             owner.id(), promptId, new AbilityTarget.PlayerTarget(target.id())));
     }
 
+    @Test
+    void expiredRequiredPromptRemainsPendingAndCanBeAnswered() {
+        UUID promptId = UUID.randomUUID();
+        session.prompts().openBatch(List.of(new PendingAbilityPrompt(promptId, owner.id(), ability.instanceId(),
+            new GameEvent.GameStarted(), TargetSpec.player(true, false), PromptVisibility.PUBLIC,
+            ChoiceRequirement.REQUIRED, 0)));
+
+        session.prompts().tick(100);
+
+        assertTrue(session.prompts().hasPending());
+        assertFalse(session.prompts().hasAnswer(promptId));
+        session.prompts().answer(owner.id(), promptId, new AbilityTarget.PlayerTarget(target.id()));
+        assertFalse(session.prompts().hasPending());
+    }
+
     private PendingAbilityPrompt prompt(UUID id, ChoiceRequirement requirement) {
         return new PendingAbilityPrompt(id, owner.id(), ability.instanceId(), new GameEvent.GameStarted(),
             TargetSpec.player(true, false), PromptVisibility.PUBLIC, requirement, 100);
@@ -161,8 +178,13 @@ class PromptServiceTest {
         List<UUID> ids = List.of(UUID.randomUUID(), UUID.randomUUID());
         var preset = new ArchetypePreset("test", Map.of(2, new RosterCounts(2, 0, 0, 0)),
             Set.of("owner", "target"));
+<<<<<<< HEAD
         var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
             1.0, 1, 1, 1, 1, 1, 1, 1, 1);
+=======
+        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+            1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
+>>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(2, 0, 0, 0));
         var map = new MapDefinition(2, "test", "test", "minecraft:overworld", null, null,
             List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), 0);

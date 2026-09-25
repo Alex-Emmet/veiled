@@ -124,7 +124,7 @@ public final class InformationDomains {
     }
 
     private static List<String> publicRoleIds(GameSession session, Predicate<RoleDefinition> predicate) {
-        return session.content().possibleRoleIds(session.publicPreset()).stream().sorted().map(session.content()::role)
+        return session.possibleRoleIds().stream().sorted().map(session.content()::role)
             .filter(predicate)
             .map(RoleDefinition::id).toList();
     }

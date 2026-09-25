@@ -9,7 +9,7 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
-public record SelectAbilityPayload(UUID abilityInstance, AbilityTargetData target)
+public record SelectAbilityPayload(UUID matchId, UUID abilityInstance, AbilityTargetData target)
         implements CustomPacketPayload {
 
     public static final Type<SelectAbilityPayload>
@@ -23,6 +23,8 @@ public record SelectAbilityPayload(UUID abilityInstance, AbilityTargetData targe
         SelectAbilityPayload
     > CODEC =
         StreamCodec.composite(
+            net.minecraft.network.codec.ByteBufCodecs.STRING_UTF8.map(UUID::fromString, UUID::toString),
+            SelectAbilityPayload::matchId,
             net.minecraft.network.codec.ByteBufCodecs.STRING_UTF8.map(UUID::fromString, UUID::toString),
             SelectAbilityPayload::abilityInstance,
             AbilityTargetCodec.CODEC,

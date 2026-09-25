@@ -273,7 +273,8 @@ public final class CoreAbilities {
                 }
                 return true;
             });
-        AbilityBuilders.nightlyInfo("shabaloth_revival", AbilityAvailability.NOT_FIRST_NIGHT, (context, intent, effects) -> {
+        AbilityBuilders.nightlyEvent("shabaloth_revival", EventRules.ANY, ResolutionStep.POST_LETHAL,
+            OwnerLifePolicy.ALIVE_ONLY, AbilityAvailability.NOT_FIRST_NIGHT, (context, intent, effects) -> {
             var owner = context.player(intent.actorId());
             var eligible = context.session().ledger().deaths().stream()
                 .filter(death -> death.round() < context.session().round())
@@ -311,21 +312,21 @@ public final class CoreAbilities {
     }
 
     private static void nightActions() {
-        AbilityBuilders.nightAction("advocate_choose", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
+        AbilityBuilders.requiredNightAction("advocate_choose", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
             AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.CONTROL,
             (context, intent, effects) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
                 effects.status(new StatusApplication(intent.actorId(), target, CoreStatuses.ADVOCATE_PROTECTION, 1));
                 return true;
             });
-        AbilityBuilders.nightAction("agitator_choose", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
+        AbilityBuilders.requiredNightAction("agitator_choose", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
             AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.CONTROL,
             (context, intent, effects) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
                 effects.status(new StatusApplication(intent.actorId(), target, CoreStatuses.AGITATOR_MARK, 1));
                 return true;
             });
-        AbilityBuilders.nightAction("fortune_teller_info", TargetRules.exactlyLivingPlayers(2, false),
+        AbilityBuilders.requiredNightAction("fortune_teller_info", TargetRules.exactlyLivingPlayers(2, false),
             TargetSpec.exactlyPlayers(2, true, false),
             AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.INFORMATION,
             DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
@@ -339,7 +340,7 @@ public final class CoreAbilities {
                     InformationRecipientPolicy.ALIVE_ONLY, InformationDomains.booleanResult());
                 return true;
             });
-        AbilityBuilders.nightAction("monk_protect", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
+        AbilityBuilders.requiredNightAction("monk_protect", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
             AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.PROTECTION_AND_LETHAL,
             (context, intent, effects) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
@@ -347,7 +348,7 @@ public final class CoreAbilities {
                     java.util.Set.of(AttackKind.DEMON_NIGHT_KILL)));
                 return true;
             });
-        AbilityBuilders.nightAction("gambler_guess", TargetRules.playerRoleGuess(false),
+        AbilityBuilders.requiredNightAction("gambler_guess", TargetRules.playerRoleGuess(false),
             new TargetSpec(net.methanium.veiled.game.ability.TargetInputKind.PLAYER_ROLE_GUESS, 1, 1, true, false),
             AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.PROTECTION_AND_LETHAL,
             (context, intent, effects) -> {
@@ -357,21 +358,21 @@ public final class CoreAbilities {
                 }
                 return true;
             });
-        AbilityBuilders.nightAction("butler_choose", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
+        AbilityBuilders.requiredNightAction("butler_choose", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
             AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.CONTROL,
             (context, intent, effects) -> {
                 effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), CoreMemoryKeys.BUTLER_MASTER,
                     ((AbilityTarget.PlayerTarget) intent.target()).playerId()));
                 return true;
             });
-        AbilityBuilders.nightAction("poisoner_poison", TargetRules.LIVING_PLAYER, TargetSpec.player(true, false),
+        AbilityBuilders.requiredNightAction("poisoner_poison", TargetRules.LIVING_PLAYER, TargetSpec.player(true, false),
             AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.INFORMATION_MODIFIERS,
             (context, intent, effects) -> {
                 effects.status(new StatusApplication(intent.actorId(), ((AbilityTarget.PlayerTarget) intent.target()).playerId(),
                     CoreStatuses.POISONED, 1));
                 return true;
             });
-        AbilityBuilders.nightAction("godfather_kill", TargetRules.LIVING_PLAYER, TargetSpec.player(true, false),
+        AbilityBuilders.requiredNightAction("godfather_kill", TargetRules.LIVING_PLAYER, TargetSpec.player(true, false),
             context -> context.session().round() > 0 && context.session().ledger().deathsToday(context.session().round()).stream()
                 .anyMatch(death -> death.victimRole() != null && death.victimRole().archetype() == RoleArchetype.BURDENER),
             1, UseResetPolicy.EACH_NIGHT, ResolutionStep.PROTECTION_AND_LETHAL,
@@ -387,7 +388,7 @@ public final class CoreAbilities {
                     "assassin_kill", AttackKind.SPECIAL, LethalPolicy.UNSTOPPABLE));
                 return true;
             });
-        AbilityBuilders.nightAction("witch_curse", TargetRules.LIVING_PLAYER, TargetSpec.player(true, false),
+        AbilityBuilders.requiredNightAction("witch_curse", TargetRules.LIVING_PLAYER, TargetSpec.player(true, false),
             context -> context.session().players().stream().filter(GamePlayer::alive).count() > 3,
             1, UseResetPolicy.EACH_NIGHT, ResolutionStep.INFORMATION_MODIFIERS,
             (context, intent, effects) -> {
@@ -395,21 +396,21 @@ public final class CoreAbilities {
                     CoreStatuses.WITCH_CURSE, 1));
                 return true;
             });
-        AbilityBuilders.nightAction("vote_curse_choose", TargetRules.LIVING_PLAYER, TargetSpec.player(true, false),
+        AbilityBuilders.requiredNightAction("vote_curse_choose", TargetRules.LIVING_PLAYER, TargetSpec.player(true, false),
             AbilityAvailability.EVERY_SECOND_NIGHT, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.CONTROL,
             (context, intent, effects) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
                 effects.status(new StatusApplication(intent.actorId(), target, CoreStatuses.VOTE_CURSE, 1));
                 return true;
             });
-        AbilityBuilders.nightAction("imp_kill", TargetRules.LIVING_PLAYER, TargetSpec.player(true, true),
+        AbilityBuilders.requiredNightAction("imp_kill", TargetRules.LIVING_PLAYER, TargetSpec.player(true, true),
             AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.PROTECTION_AND_LETHAL,
             (context, intent, effects) -> {
                 effects.lethal(new LethalAttempt(intent.actorId(), ((AbilityTarget.PlayerTarget) intent.target()).playerId(),
                     "imp_kill", AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
                 return true;
             });
-        AbilityBuilders.nightAction("shabaloth_kill", TargetRules.exactlyLivingPlayers(2, true),
+        AbilityBuilders.requiredNightAction("shabaloth_kill", TargetRules.exactlyLivingPlayers(2, true),
             TargetSpec.exactlyPlayers(2, true, true),
             AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.PROTECTION_AND_LETHAL,
             (context, intent, effects) -> {
@@ -425,7 +426,7 @@ public final class CoreAbilities {
             int count = charged ? 3 : 1;
             return list.players().size() == count && TargetRules.exactlyLivingPlayers(count, true).valid(context, target);
         };
-        AbilityBuilders.nightAction("po_kill", poTargets,
+        AbilityBuilders.requiredNightAction("po_kill", poTargets,
             TargetSpec.playerList(0, 1, true, true),
             context -> isPoChargedForRound(context.session(), context.ability())
                 ? TargetSpec.exactlyPlayers(3, true, true) : TargetSpec.playerList(0, 1, true, true),
@@ -450,7 +451,7 @@ public final class CoreAbilities {
                 }
                 return true;
             });
-        AbilityBuilders.nightAction("greater_imp_kill", TargetRules.exactlyLivingPlayers(2, true),
+        AbilityBuilders.requiredNightAction("greater_imp_kill", TargetRules.exactlyLivingPlayers(2, true),
             TargetSpec.exactlyPlayers(2, true, true),
             AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.PROTECTION_AND_LETHAL,
             (context, intent, effects) -> {
@@ -462,15 +463,15 @@ public final class CoreAbilities {
                     "greater_imp_kill", AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
                 return true;
             });
-            AbilityBuilders.nightAction("dreamer_info", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
+            AbilityBuilders.requiredNightAction("dreamer_info", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
             AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.INFORMATION,
             DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
                 String actual = context.registration().resolve(target).roleId();
-                List<String> good = context.session().content().possibleRoleIds(context.session().publicPreset()).stream().sorted()
+                List<String> good = context.session().possibleRoleIds().stream().sorted()
                     .map(context.session().content()::role)
                     .filter(role -> role.team() == Team.GOOD).map(role -> role.id()).filter(role -> !role.equals(actual)).toList();
-                List<String> bad = context.session().content().possibleRoleIds(context.session().publicPreset()).stream().sorted()
+                List<String> bad = context.session().possibleRoleIds().stream().sorted()
                     .map(context.session().content()::role)
                     .filter(role -> role.team() == Team.BAD).map(role -> role.id()).filter(role -> !role.equals(actual)).toList();
                 List<String> pair = new ArrayList<>();
@@ -564,7 +565,10 @@ public final class CoreAbilities {
         AbilityBuilders.eventTrigger("moonchild_choice", AbilityTrigger.ON_DEATH, EventRules.OWNER_DEATH,
             TargetRules.OTHER_LIVING_PLAYER, TargetSpec.publicPlayer(true, false), OwnerLifePolicy.ON_DEATH_ONLY,
             TriggerInteraction.PROMPTED, PromptVisibility.PUBLIC, ActionVisibility.PUBLIC, ChoiceRequirement.REQUIRED,
+<<<<<<< HEAD
             PromptTimeoutPolicies.RANDOM_VALID_PLAYER,
+=======
+>>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
             DysfunctionPolicy.NO_EFFECT, (context, intent, effects) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
                 if (context.registration().resolve(target).team() != Team.GOOD) return true;

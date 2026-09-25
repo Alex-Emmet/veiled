@@ -23,10 +23,14 @@ public final class MapEditorService {
     }
 
     public synchronized MapDraft createMap(ServerPlayer admin, String id, double radius) {
+        return createMap(admin, id, id, radius);
+    }
+
+    public synchronized MapDraft createMap(ServerPlayer admin, String id, String templateId, double radius) {
         if (sessions.containsKey(admin.getUUID())) throw new IllegalStateException("You are already editing a map.");
         if (maps.get(id) != null) throw new IllegalArgumentException("Map already exists: " + id);
         refuseConcurrent(admin, id);
-        MapDraft draft = new MapDraft(id, id, admin.level().dimension().identifier().toString(),
+        MapDraft draft = new MapDraft(id, id, templateId,
             new CircularPlayArea(admin.getX(), admin.getZ(), radius));
         sessions.put(admin.getUUID(), new MapEditorSession(admin.getUUID(), draft));
         owners.put(id, admin.getUUID());

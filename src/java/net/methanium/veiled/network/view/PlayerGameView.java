@@ -8,6 +8,7 @@ import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.game.meeting.HandState;
 
 public record PlayerGameView(
+    UUID matchId,
     UUID selfId,
     MatchPhase phase,
 
@@ -25,7 +26,7 @@ public record PlayerGameView(
     List<String> ownWinConditions,
 
     boolean alive,
-    boolean nightReady,
+    boolean nightComplete,
 
     int deadYesVotesRemaining,
 
@@ -36,7 +37,10 @@ public record PlayerGameView(
     List<PublicActionView> publicActions,
 
     ArchetypePresetView publicPreset,
+<<<<<<< HEAD
     List<RolePublicView> possibleRoles,
+=======
+>>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
     List<RoleGuideEntryView> roleGuide,
 
     PositionView requiredPosition,

@@ -5,6 +5,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 
 import net.fabricmc.loader.api.FabricLoader;
+import net.methanium.veiled.game.MatchId;
 
 public final class JournalPaths {
     private static final DateTimeFormatter TIMESTAMP =
@@ -12,9 +13,9 @@ public final class JournalPaths {
 
     private JournalPaths() {}
 
-    public static Path newMatch(long seed) {
+    public static Path newMatch(MatchId matchId, long seed) {
         String filename = LocalDateTime.now().format(TIMESTAMP)
-            + "_seed-" + Long.toUnsignedString(seed) + ".md";
+            + "_" + matchId + "_seed-" + Long.toUnsignedString(seed) + ".md";
         return FabricLoader.getInstance().getGameDir()
             .resolve("journals").resolve(filename);
     }

@@ -3,7 +3,8 @@
   "package": "net.methanium.veiled.mixin",
   "mixins": [
     "InventoryMixin",
-    "SlotMixin"
+    "SlotMixin",
+    "MinecraftServerWorldAccess"
   ],
   "client": [
     "client.SlotPositionMixin"

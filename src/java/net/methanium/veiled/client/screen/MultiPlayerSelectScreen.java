@@ -12,7 +12,7 @@ import net.methanium.veiled.client.ClientAbilityLookup;
 import net.methanium.veiled.client.VeiledClientActions;
 import net.methanium.veiled.game.ability.AbilityTarget;
 import net.methanium.veiled.game.ability.TargetSpec;
-import net.methanium.veiled.network.payload.ClearAbilitySelectionPayload;
+import net.methanium.veiled.network.payload.ClearAbilityDecisionPayload;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 
 public final class MultiPlayerSelectScreen extends VeiledSubScreen {
@@ -108,7 +108,7 @@ public final class MultiPlayerSelectScreen extends VeiledSubScreen {
     }
 
     private void clear() {
-        ClientPlayNetworking.send(new ClearAbilitySelectionPayload(abilityInstance));
+        ClientPlayNetworking.send(new ClearAbilityDecisionPayload(ClientGameState.view().matchId(), abilityInstance));
         goBack();
     }
 

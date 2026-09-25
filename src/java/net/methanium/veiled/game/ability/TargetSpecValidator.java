@@ -48,7 +48,6 @@ public final class TargetSpecValidator {
     }
 
     private static boolean roleAllowed(TargetValidationContext context, String roleId) {
-        return roleId != null && context.session().content()
-            .possibleRoleIds(context.session().publicPreset()).contains(roleId);
+        return roleId != null && context.session().possibleRoleIds().contains(roleId);
     }
 }

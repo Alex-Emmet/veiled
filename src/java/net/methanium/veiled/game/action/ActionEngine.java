@@ -32,6 +32,7 @@ public final class ActionEngine {
     private final Map<UUID, AbilityIntent> nightIntents = new HashMap<>();
     private final Set<UUID> lockedPlayers = new HashSet<>();
     private final Set<UUID> selectionConsumption = new HashSet<>();
+    private final Set<UUID> passedNightAbilities = new HashSet<>();
 
     public ActionEngine(GameSession session, AbilityExecutor executor, EffectResolver effects) {
         this.session = session;
@@ -48,10 +49,8 @@ public final class ActionEngine {
         } catch (IllegalArgumentException exception) {
             throw new GameRuleException("Ability does not belong to player");
         }
-        if (session.phase() == MatchPhase.NIGHT_SELECTION && player.nightReady()) {
-            throw new GameRuleException("Night choices are already locked");
-        }
         validateUse(player, ability, target);
+        passedNightAbilities.remove(ability.instanceId());
 
         if (ability.definition().resolutionTiming() == ResolutionTiming.IMMEDIATE) {
             if (ability.definition().consumptionTiming() == ConsumptionTiming.ON_SELECTION) {
@@ -79,17 +78,6 @@ public final class ActionEngine {
         }
     }
 
-    public void markReady(UUID playerId) {
-        if (session.phase() != MatchPhase.NIGHT_SELECTION) return;
-        GamePlayer player = session.player(playerId);
-        var missing = missingRequiredNightChoices(player);
-        if (!missing.isEmpty()) {
-            throw new GameRuleException("Missing required night action: " + missing.stream()
-                .map(value -> value.definition().id()).sorted().collect(java.util.stream.Collectors.joining(", ")));
-        }
-        lockPlayer(player);
-    }
-
     private void lockPlayer(GamePlayer player) {
         if (!lockedPlayers.add(player.id())) return;
         for (AbilityIntent intent : nightIntents.values()) {
@@ -103,11 +91,13 @@ public final class ActionEngine {
             }
             recordPublicAction(player, ability, intent.target());
         }
-        player.setNightReady(true);
         session.audit("night_lock", player.id().toString());
     }
 
     public Map<UUID, AbilityIntent> lockAllAndSnapshot() {
+        if (!allNightDecisionsResolved()) {
+            throw new IllegalStateException("Cannot lock night with unresolved decisions");
+        }
         for (GamePlayer player : session.players()) lockPlayer(player);
         return Map.copyOf(nightIntents);
     }
@@ -120,8 +110,8 @@ public final class ActionEngine {
         nightIntents.clear();
         lockedPlayers.clear();
         selectionConsumption.clear();
+        passedNightAbilities.clear();
         session.audit("night_start", Long.toString(session.currentTick()));
-        for (GamePlayer player : session.players()) player.setNightReady(false);
     }
 
     public AbilityTarget selectedTarget(UUID actor, UUID abilityInstanceId) {
@@ -133,53 +123,75 @@ public final class ActionEngine {
         return lockedPlayers.contains(player);
     }
 
-    public boolean lockAllCompletePlayers() {
-        boolean complete = true;
-        for (GamePlayer player : session.players()) {
-            if (!missingRequiredNightChoices(player).isEmpty()) {
-                complete = false;
-                continue;
-            }
-            lockPlayer(player);
-        }
-        return complete;
+    public NightDecisionState nightDecisionState(GamePlayer player, AbilityInstance ability) {
+        if (!nightDecisionApplies(player, ability)) return NightDecisionState.NOT_APPLICABLE;
+
+        AbilityIntent selected = nightIntents.get(ability.instanceId());
+        if (selected != null && selected.actorId().equals(player.id())) return NightDecisionState.SELECTED;
+        if (passedNightAbilities.contains(ability.instanceId())) return NightDecisionState.PASSED;
+        return NightDecisionState.UNRESOLVED;
     }
 
-    public void lockAllPlayers() {
-        for (GamePlayer player : session.players()) forceLockPlayer(player.id());
-    }
-
-    public void forceLockPlayer(UUID playerId) {
-        GamePlayer player = session.player(playerId);
-        var missing = missingRequiredNightChoices(player);
-        if (!missing.isEmpty()) {
-            session.audit("night_force_skip", player.id() + ":" + missing.stream()
-                .map(value -> value.definition().id()).toList());
-        }
-        lockPlayer(player);
-    }
-
-    public java.util.List<AbilityInstance> missingRequiredNightChoices(GamePlayer player) {
+    public boolean nightComplete(GamePlayer player) {
         return player.abilities().stream()
-            .filter(AbilityInstance::hasUses)
-            .filter(ability -> ability.definition().actionWindow() == net.methanium.veiled.game.ability.ActionWindow.NIGHT)
-            .filter(ability -> ability.definition().choiceRequirement() == ChoiceRequirement.REQUIRED)
-            .filter(ability -> lifePolicyAllows(player, ability.definition().ownerLifePolicy()))
-            .filter(ability -> ability.definition().availabilityRule().available(
-                new AbilityAvailabilityContext(session, player, ability, null)))
-            .filter(ability -> !session.statuses().hasFlag(player, StatusFlag.BLOCK_ACTIVE_ABILITIES))
-            .filter(ability -> !nightIntents.containsKey(ability.instanceId()))
-            .toList();
+            .map(ability -> nightDecisionState(player, ability))
+            .noneMatch(state -> state == NightDecisionState.UNRESOLVED);
     }
 
-    public void clearSelection(UUID playerId, UUID abilityInstanceId) {
+    public boolean allNightDecisionsResolved() {
+        return session.players().stream().allMatch(this::nightComplete);
+    }
+
+    public void passNightAbility(UUID playerId, UUID abilityInstanceId) {
+        if (session.phase() != MatchPhase.NIGHT_SELECTION) {
+            throw new GameRuleException("Not during night selection");
+        }
         GamePlayer player = session.player(playerId);
-        if (player.nightReady()) throw new GameRuleException("Night choices are already locked");
-        AbilityIntent intent = nightIntents.get(abilityInstanceId);
-        if (intent == null) return;
-        if (!intent.actorId().equals(playerId)) throw new GameRuleException("Ability does not belong to player");
+        AbilityInstance ability = session.findAbility(player, abilityInstanceId);
+        if (!nightDecisionApplies(player, ability)) {
+            throw new GameRuleException("Ability does not require a night decision");
+        }
+        if (ability.definition().choiceRequirement() == ChoiceRequirement.REQUIRED) {
+            throw new GameRuleException("Ability requires a choice");
+        }
         nightIntents.remove(abilityInstanceId);
-        session.audit("ability_selection_clear", playerId + ":" + abilityInstanceId);
+        passedNightAbilities.add(abilityInstanceId);
+        session.audit("night_pass", playerId + ":" + ability.definition().id());
+    }
+
+    public void clearNightDecision(UUID playerId, UUID abilityInstanceId) {
+        if (session.phase() != MatchPhase.NIGHT_SELECTION) {
+            throw new GameRuleException("Not during night selection");
+        }
+        GamePlayer player = session.player(playerId);
+        session.findAbility(player, abilityInstanceId);
+        AbilityIntent intent = nightIntents.get(abilityInstanceId);
+        if (intent != null && !intent.actorId().equals(playerId)) {
+            throw new GameRuleException("Ability does not belong to player");
+        }
+        nightIntents.remove(abilityInstanceId);
+        passedNightAbilities.remove(abilityInstanceId);
+        session.audit("night_decision_clear", playerId + ":" + abilityInstanceId);
+    }
+
+    public void forceResolveNightDecisions() {
+        for (GamePlayer player : session.players()) {
+            for (AbilityInstance ability : player.abilities()) {
+                if (nightDecisionState(player, ability) != NightDecisionState.UNRESOLVED) continue;
+                passedNightAbilities.add(ability.instanceId());
+                session.audit("night_force_skip", player.id() + ":" + ability.definition().id());
+            }
+        }
+    }
+
+    private boolean nightDecisionApplies(GamePlayer player, AbilityInstance ability) {
+        if (session.phase() != MatchPhase.NIGHT_SELECTION) return false;
+        AbilityDefinition definition = ability.definition();
+        if (definition.actionWindow() != net.methanium.veiled.game.ability.ActionWindow.NIGHT) return false;
+        if (!ability.hasUses()) return false;
+        if (!lifePolicyAllows(player, definition.ownerLifePolicy())) return false;
+        if (session.statuses().hasFlag(player, StatusFlag.BLOCK_ACTIVE_ABILITIES)) return false;
+        return definition.availabilityRule().available(new AbilityAvailabilityContext(session, player, ability, null));
     }
 
     private boolean lifePolicyAllows(GamePlayer player, OwnerLifePolicy policy) {

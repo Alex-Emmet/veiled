@@ -29,8 +29,9 @@ public final class NightResolver {
         ResolutionStep.INFORMATION_MODIFIERS,
         ResolutionStep.CONTROL,
         ResolutionStep.PROTECTION_AND_LETHAL,
-        ResolutionStep.INFORMATION,
-        ResolutionStep.NIGHT_END
+        ResolutionStep.POST_LETHAL,
+        ResolutionStep.NIGHT_END,
+        ResolutionStep.INFORMATION
     );
 
     public NightResolver(GameSession session, AbilityExecutor executor, EffectResolver effects) {
@@ -63,8 +64,11 @@ public final class NightResolver {
         if (state == NightResolutionState.DEATH_EFFECTS) {
             session.resolution().pump();
             if (!session.resolution().stable()) return;
+            state = nextState();
+        }
+        if (beforeInformationBoundary()) {
+            if (!session.resolution().stable()) return;
             if (finishIfTerminal()) return;
-            state = NightResolutionState.INFORMATION;
         }
         if (stepIndex >= STEPS.size()) {
             state = NightResolutionState.COMPLETE;
@@ -80,10 +84,19 @@ public final class NightResolver {
             state = NightResolutionState.DEATH_EFFECTS;
             return;
         }
-        if (finishIfTerminal()) return;
         if (session.prompts().hasPending()) return;
         complete = stepIndex >= STEPS.size();
         if (complete) state = NightResolutionState.COMPLETE;
+    }
+
+    private boolean beforeInformationBoundary() {
+        return stepIndex < STEPS.size()
+            && STEPS.get(stepIndex) == ResolutionStep.INFORMATION;
+    }
+
+    private NightResolutionState nextState() {
+        if (stepIndex >= STEPS.size()) return NightResolutionState.COMPLETE;
+        return stateFor(STEPS.get(stepIndex));
     }
 
     private boolean finishIfTerminal() {
@@ -95,12 +108,13 @@ public final class NightResolver {
 
     private NightResolutionState stateFor(ResolutionStep step) {
         return switch (step) {
-            case CONTROL -> NightResolutionState.CONTROL;
             case INFORMATION_MODIFIERS -> NightResolutionState.INFORMATION_MODIFIERS;
+            case CONTROL -> NightResolutionState.CONTROL;
             case PROTECTION_AND_LETHAL -> NightResolutionState.LETHAL;
-            case INFORMATION -> NightResolutionState.INFORMATION;
-            case NIGHT_END -> NightResolutionState.NIGHT_END;
             case DEATH_EFFECTS -> NightResolutionState.DEATH_EFFECTS;
+            case POST_LETHAL -> NightResolutionState.POST_LETHAL;
+            case NIGHT_END -> NightResolutionState.NIGHT_END;
+            case INFORMATION -> NightResolutionState.INFORMATION;
         };
     }
 

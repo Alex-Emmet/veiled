@@ -4,9 +4,9 @@ import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.network.payload.GameViewPayload;
 import net.methanium.veiled.network.payload.NominatePayload;
-import net.methanium.veiled.network.payload.ReadyPayload;
 import net.methanium.veiled.network.payload.SelectAbilityPayload;
-import net.methanium.veiled.network.payload.ClearAbilitySelectionPayload;
+import net.methanium.veiled.network.payload.ClearAbilityDecisionPayload;
+import net.methanium.veiled.network.payload.PassAbilityPayload;
 import net.methanium.veiled.network.payload.ToggleHandPayload;
 import net.methanium.veiled.network.payload.SessionEndedPayload;
 import net.methanium.veiled.network.payload.ActionResultPayload;
@@ -25,13 +25,6 @@ public final class VeiledNetworking {
         PayloadTypeRegistry
             .serverboundPlay()
             .register(
-                ReadyPayload.TYPE,
-                ReadyPayload.CODEC
-            );
-
-        PayloadTypeRegistry
-            .serverboundPlay()
-            .register(
                 ToggleHandPayload.TYPE,
                 ToggleHandPayload.CODEC
             );
@@ -46,9 +39,11 @@ public final class VeiledNetworking {
         PayloadTypeRegistry
             .serverboundPlay()
             .register(
-                ClearAbilitySelectionPayload.TYPE,
-                ClearAbilitySelectionPayload.CODEC
+                ClearAbilityDecisionPayload.TYPE,
+                ClearAbilityDecisionPayload.CODEC
             );
+
+        PayloadTypeRegistry.serverboundPlay().register(PassAbilityPayload.TYPE, PassAbilityPayload.CODEC);
 
         PayloadTypeRegistry
             .serverboundPlay()
@@ -93,18 +88,6 @@ public final class VeiledNetworking {
     }
 
     public static void registerServerReceivers() {
-        ServerPlayNetworking.registerGlobalReceiver(
-            ReadyPayload.TYPE,
-            (payload, context) -> {
-                try {
-                    ServerRuntime.get(context.server()).ready(context.player().getUUID());
-                } catch (GameRuleException exception) {
-                    sendFailure(context.player(), "ready", exception);
-                    ServerRuntime.get(context.server()).resynchronize(context.player().getUUID());
-                }
-            }
-        );
-
         ServerPlayNetworking
             .registerGlobalReceiver(
                 ToggleHandPayload.TYPE,
@@ -115,7 +98,7 @@ public final class VeiledNetworking {
                         );
 
                     try {
-                        manager.toggleHand(context.player().getUUID());
+                        manager.toggleHand(payload.matchId(), context.player().getUUID());
                     } catch (GameRuleException exception) {
                         sendFailure(context.player(), "toggle_hand", exception);
                         manager.resynchronize(context.player().getUUID());
@@ -127,7 +110,7 @@ public final class VeiledNetworking {
             NominatePayload.TYPE,
             (payload, context) -> {
                 try {
-                    ServerRuntime.get(context.server()).nominate(context.player().getUUID(), payload.nominee());
+                    ServerRuntime.get(context.server()).nominate(payload.matchId(), context.player().getUUID(), payload.nominee());
                 } catch (GameRuleException exception) {
                     sendFailure(context.player(), "nominate", exception);
                     ServerRuntime.get(context.server()).resynchronize(context.player().getUUID());
@@ -141,7 +124,7 @@ public final class VeiledNetworking {
                 try {
                     AbilityTarget target = payload.target().toDomain();
                     ServerRuntime.get(context.server()).selectAbility(
-                        context.player().getUUID(), payload.abilityInstance(), target);
+                        payload.matchId(), context.player().getUUID(), payload.abilityInstance(), target);
                 } catch (GameRuleException exception) {
                     sendFailure(context.player(), "select_ability", exception);
                     ServerRuntime.get(context.server()).resynchronize(context.player().getUUID());
@@ -150,17 +133,27 @@ public final class VeiledNetworking {
         );
 
         ServerPlayNetworking.registerGlobalReceiver(
-            ClearAbilitySelectionPayload.TYPE,
+            ClearAbilityDecisionPayload.TYPE,
             (payload, context) -> {
                 try {
-                    ServerRuntime.get(context.server()).clearAbilitySelection(
-                        context.player().getUUID(), payload.abilityInstance());
+                    ServerRuntime.get(context.server()).clearAbilityDecision(
+                        payload.matchId(), context.player().getUUID(), payload.abilityInstance());
                 } catch (GameRuleException exception) {
-                    sendFailure(context.player(), "clear_ability", exception);
+                    sendFailure(context.player(), "clear_ability_decision", exception);
                     ServerRuntime.get(context.server()).resynchronize(context.player().getUUID());
                 }
             }
         );
+
+        ServerPlayNetworking.registerGlobalReceiver(PassAbilityPayload.TYPE, (payload, context) -> {
+            GameManager manager = ServerRuntime.get(context.server());
+            try {
+                manager.passAbility(payload.matchId(), context.player().getUUID(), payload.abilityInstance());
+            } catch (GameRuleException exception) {
+                sendFailure(context.player(), "pass_ability", exception);
+                manager.resynchronize(context.player().getUUID());
+            }
+        });
 
         ServerPlayNetworking.registerGlobalReceiver(
             AnswerPromptPayload.TYPE,
@@ -168,9 +161,9 @@ public final class VeiledNetworking {
                 GameManager manager = ServerRuntime.get(context.server());
                 try {
                     if (payload.skipped()) {
-                        manager.skipPrompt(context.player().getUUID(), payload.promptId());
+                        manager.skipPrompt(payload.matchId(), context.player().getUUID(), payload.promptId());
                     } else {
-                        manager.answerPrompt(context.player().getUUID(), payload.promptId(),
+                        manager.answerPrompt(payload.matchId(), context.player().getUUID(), payload.promptId(),
                             payload.target().toDomain());
                     }
                 } catch (GameRuleException exception) {

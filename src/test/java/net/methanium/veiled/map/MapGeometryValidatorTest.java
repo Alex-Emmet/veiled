@@ -13,16 +13,16 @@ final class MapGeometryValidatorTest {
     private final MapGeometryValidator validator = new MapGeometryValidator();
 
     @Test
-    void acceptsClockwiseOrderAndRejectsSwappedSeats() {
-        assertFalse(hasIssue(map(List.of(region(10, -10), region(10, 10), region(-10, 10), region(-10, -10)),
-            List.of(region(0, -15))), "map.seat_order.not_clockwise"));
-        assertTrue(hasIssue(map(List.of(region(10, -10), region(-10, 10), region(10, 10), region(-10, -10)),
-            List.of(region(0, -15))), "map.seat_order.not_clockwise"));
+    void explicitSlotOrderIsNotRejectedByCoordinates() {
+        MapDefinition irregular = map(List.of(region(10, -10), region(-10, 10), region(10, 10), region(-10, -10)),
+            List.of(region(0, -15)));
+        assertFalse(validator.validate(irregular).issues().stream()
+            .anyMatch(issue -> issue.code().startsWith("map.seat_order.")));
     }
 
     @Test
-    void rejectsSeatOnExecutionDirectionAndReportsCrossOverlap() {
-        assertTrue(hasIssue(map(List.of(region(0, -10), region(10, 0), region(0, 10), region(-10, 0)),
+    void seatOnExecutionDirectionIsAllowedAndCrossOverlapIsReported() {
+        assertFalse(hasIssue(map(List.of(region(0, -10), region(10, 0), region(0, 10), region(-10, 0)),
             List.of(region(0, -15))), "map.seat_order.on_execution_direction"));
         assertTrue(hasIssue(map(List.of(region(10, -10), region(10, 10), region(-10, 10), region(-10, -10)),
             List.of(region(10, -10))), "map.position.overlap"));

@@ -20,11 +20,16 @@ public final class RosterPreflight {
 
     public static List<String> validate(ArchetypePreset preset, RoleRoster roster,
             ContentCatalog content) {
+        return validate(preset, roster, config, content, content.possibleRoleIds(preset));
+    }
+
+    public static List<String> validate(ArchetypePreset preset, RoleRoster roster, GameConfig config,
+            ContentCatalog content, java.util.Set<String> rolePool) {
         List<String> errors = new ArrayList<>();
-        long absentVillagers = content.possibleRoleIds(preset).stream().map(content::role)
+        long absentVillagers = rolePool.stream().map(content::role)
             .filter(role -> role.team() == Team.GOOD && role.archetype() == RoleArchetype.VILLAGER)
             .filter(role -> !roster.containsRole(role.id())).count();
-        long absentBurdeners = content.possibleRoleIds(preset).stream().map(content::role)
+        long absentBurdeners = rolePool.stream().map(content::role)
             .filter(role -> role.team() == Team.GOOD && role.archetype() == RoleArchetype.BURDENER)
             .filter(role -> !role.id().equals("drunk"))
             .filter(role -> !roster.containsRole(role.id())).count();

@@ -46,7 +46,7 @@ public final class MatchJournal implements AutoCloseable {
     }
 
     public static MatchJournal open(GameSession session) {
-        Path path = JournalPaths.newMatch(session.seed());
+        Path path = JournalPaths.newMatch(session.matchId(), session.seed());
         try {
             Files.createDirectories(path.getParent());
             BufferedWriter writer = Files.newBufferedWriter(path, StandardCharsets.UTF_8,
@@ -72,7 +72,7 @@ public final class MatchJournal implements AutoCloseable {
         writePublicKnowledge(session);
         writeMatchRules(session);
         section("Possible Roles");
-        session.publicPreset().possibleRoleIds().stream()
+        session.possibleRoleIds().stream()
             .map(net.methanium.veiled.game.role.RoleRegistry::get)
             .sorted(Comparator.comparing(role -> EnglishCatalog.text(role.nameTranslationKey())))
             .forEach(role -> line(format.roleIdentity(role) + " - "
@@ -129,10 +129,10 @@ public final class MatchJournal implements AutoCloseable {
         line("When the execution board is full, a later nominee must have a higher placement score than the weakest current board member to replace them.");
         line("Execution order uses highest placement score first. Equal scores are ordered by earlier nomination.");
         line("Execution-board placement score can differ from actual effective YES votes.");
-        if (session.content().possibleRoleIds(session.publicPreset()).contains("advocate")) {
+        if (session.possibleRoleIds().contains("advocate")) {
             line("Advocate protection blocks board qualification unless its Advocate casts a valid base YES in that nomination's vote.");
         }
-        if (session.content().possibleRoleIds(session.publicPreset()).contains("agitator")) {
+        if (session.possibleRoleIds().contains("agitator")) {
             line("An activated Agitator effect bypasses the ordinary threshold and sets placement score to at least the ordinary required YES count plus one.");
         }
         line("Qualification blocks still prevent board entry when another effect bypasses the ordinary vote threshold.");

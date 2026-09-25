@@ -3,8 +3,12 @@ package net.methanium.veiled.game;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 import java.util.Set;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
@@ -13,6 +17,10 @@ import net.methanium.veiled.config.PresetRegistry;
 import net.methanium.veiled.game.ability.AbilityRegistry;
 import net.methanium.veiled.game.ability.ActionVisibility;
 import net.methanium.veiled.game.ability.OwnerLifePolicy;
+import net.methanium.veiled.game.ability.ChoiceRequirement;
+import net.methanium.veiled.game.ability.DeliveryTiming;
+import net.methanium.veiled.game.ability.TriggerInteraction;
+import net.methanium.veiled.game.ability.PromptVisibility;
 import net.methanium.veiled.game.ability.ResolutionStep;
 import net.methanium.veiled.game.role.RoleRegistry;
 import net.methanium.veiled.game.role.RosterCounts;
@@ -44,6 +52,46 @@ class CoreContentTest {
         assertEquals(ResolutionStep.PROTECTION_AND_LETHAL, moonchild.resolutionStep());
         assertEquals(ActionVisibility.PUBLIC, AbilityRegistry.get("moonchild_choice").actionVisibility());
         assertEquals(ActionVisibility.PRIVATE, AbilityRegistry.get("ravenkeeper_info").actionVisibility());
+    }
+
+    @Test
+    void shabalothRevivalIsPostLethalMechanicalEffect() {
+        AbilityRegistry.initialize();
+        var revival = AbilityRegistry.get("shabaloth_revival");
+        assertEquals(ResolutionStep.POST_LETHAL, revival.resolutionStep());
+        assertEquals(DeliveryTiming.IMMEDIATE, revival.deliveryTiming());
+    }
+
+    @Test
+    void moonchildChoiceIsRequiredAndPublic() {
+        AbilityRegistry.initialize();
+        var choice = AbilityRegistry.get("moonchild_choice");
+        assertEquals(ChoiceRequirement.REQUIRED, choice.choiceRequirement());
+        assertEquals(TriggerInteraction.PROMPTED, choice.triggerInteraction());
+        assertEquals(PromptVisibility.PUBLIC, choice.promptVisibility());
+        assertEquals(ActionVisibility.PUBLIC, choice.actionVisibility());
+    }
+
+    @Test
+    void runtimeAbilityIdsDifferBetweenMatches() {
+        AbilityRegistry.initialize();
+        UUID playerId = UUID.fromString("00000000-0000-0000-0000-000000000010");
+        var preset = new net.methanium.veiled.config.ArchetypePreset("test",
+            Map.of(1, new net.methanium.veiled.game.role.RosterCounts(1, 0, 0, 0)), Set.of());
+        var config = new net.methanium.veiled.config.GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+            1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
+        var waiting = new net.methanium.veiled.config.WaitingConfig(null, "test", config);
+        var map = new net.methanium.veiled.map.MapDefinition(1, "test", "test", "minecraft:overworld",
+            null, null, null, List.of(), List.of(new net.methanium.veiled.map.PositionRegion(0, 0, 0, 0, 0, 1)), 0);
+        var roster = new net.methanium.veiled.game.role.RoleRoster(Map.of(), List.of(),
+            new net.methanium.veiled.game.role.RosterCounts(1, 0, 0, 0));
+        var first = TestSessionFactory.create(MatchId.of(UUID.fromString("00000000-0000-0000-0000-000000000001")),
+            waiting, preset, List.of(playerId), map, roster);
+        var second = TestSessionFactory.create(MatchId.of(UUID.fromString("00000000-0000-0000-0000-000000000002")),
+            waiting, preset, List.of(playerId), map, roster);
+
+        assertNotEquals(first.newAbilityInstance(first.players().getFirst(), AbilityRegistry.get("chef_info")).instanceId(),
+            second.newAbilityInstance(second.players().getFirst(), AbilityRegistry.get("chef_info")).instanceId());
     }
 
     @Test

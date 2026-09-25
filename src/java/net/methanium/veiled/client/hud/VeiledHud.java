@@ -41,6 +41,10 @@ public final class VeiledHud {
         }
 
         long ticks = ClientUiState.remainingTicks();
+        if (view.ticksRemaining() < 0) {
+            renderLabel(graphics, timerLabel(view));
+            return;
+        }
         Component text = Component.empty().append(timerLabel(view)).append(
             Component.literal("  " + formatTicks(ticks)));
         renderText(graphics, text);

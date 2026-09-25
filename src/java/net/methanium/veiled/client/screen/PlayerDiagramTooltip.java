@@ -53,7 +53,7 @@ final class PlayerDiagramTooltip {
     }
 
     private static Component roleName(PlayerGameView view, String roleId) {
-        return view.possibleRoles().stream().filter(role -> role.id().equals(roleId))
+        return view.roleGuide().stream().map(net.methanium.veiled.network.view.RoleGuideEntryView::role).toList().stream().filter(role -> role.id().equals(roleId))
             .<Component>map(role -> Component.translatable(role.name()))
             .findFirst().orElseGet(() -> Component.translatable("role.veiled." + roleId + ".name"));
     }

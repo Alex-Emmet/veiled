@@ -60,8 +60,14 @@ public final class ConfigStore {
     private static WaitingConfig createDefaults() {
         return new WaitingConfig("development", "auto_standard", new GameConfig(
             40, minutesAndSeconds(6, 30), seconds(30), minutesAndSeconds(3, 30), seconds(10),
+<<<<<<< HEAD
             seconds(5), seconds(10), seconds(30), seconds(10), minutes(1), seconds(30),
             seconds(2), 0.15, 1, 2, seconds(2), seconds(30), seconds(5), seconds(5),
             seconds(5), seconds(3)));
+=======
+            seconds(5), seconds(10), seconds(30), seconds(10), seconds(30),
+            seconds(2), 0.15, 1, 2, 2, seconds(2), seconds(30), seconds(5), seconds(5),
+            seconds(5), seconds(3), 0.5, 0.5));
+>>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
     }
 }

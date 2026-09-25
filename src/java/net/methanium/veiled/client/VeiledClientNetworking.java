@@ -37,6 +37,8 @@ public final class VeiledClientNetworking {
         ClientPlayNetworking.registerGlobalReceiver(
             SessionEndedPayload.TYPE,
             (payload, context) -> context.client().execute(() -> {
+                if (ClientGameState.view() == null
+                        || !ClientGameState.view().matchId().equals(payload.matchId())) return;
                 ClientUiState.clear(context.client());
                 ClientGameState.clearLiveSession();
                 if (ClientGameState.lastResult() != null) context.client().gui.setScreen(new GameResultScreen());
