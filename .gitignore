@@ -1,6 +1,7 @@
 .*
 !.gitignore
 journals/
+logs/
 # gradle
 
 .gradle/
