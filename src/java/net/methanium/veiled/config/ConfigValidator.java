@@ -41,17 +41,8 @@ public final class ConfigValidator {
         if (!Double.isFinite(config.pullStrength()) || config.pullStrength() < 0) {
             errors.add("Position pull strength must be non-negative");
         }
-        if (!Double.isFinite(config.shabalothReviveChance())
-                || config.shabalothReviveChance() < 0 || config.shabalothReviveChance() > 1) {
-            errors.add("Shabaloth revive chance must be between 0 and 1");
-        }
-        if (!Double.isFinite(config.mayorRedirectChance())
-                || config.mayorRedirectChance() < 0 || config.mayorRedirectChance() > 1) {
-            errors.add("Mayor redirect chance must be between 0 and 1");
-        }
         if (config.configuredExecutionSlots() < 1) errors.add("Execution slots must be at least one");
         if (config.deadYesVoteLimit() < 0) errors.add("Dead YES vote limit must be non-negative");
-        if (config.instigatorSafeClaimCount() < 0) errors.add("Safe claim count must be non-negative");
         return List.copyOf(errors);
     }
 }

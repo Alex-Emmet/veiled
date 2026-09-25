@@ -16,13 +16,10 @@ public record GameConfig(
     double pullStrength,
     int configuredExecutionSlots,
     int deadYesVoteLimit,
-    int instigatorSafeClaimCount,
     long gameEndTicks,
     long nominationDelayTicks,
     long executionPositioningTicks,
     long executionIntervalTicks,
     long nightResolutionPromptTicks,
-    long eventSplashTicks,
-    double shabalothReviveChance,
-    double mayorRedirectChance
+    long eventSplashTicks
 ) {}

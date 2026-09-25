@@ -536,7 +536,7 @@ public final class GameSession {
         if (presentationStarted) presentation.endMatch();
         positions.clear();
         for (GamePlayer gamePlayer : players()) {
-            host.releaseParticipant(gamePlayer.id(), map.waitingSpawn());
+            host.releaseParticipant(gamePlayer.id());
             views.sessionEnded(gamePlayer.id());
         }
     }

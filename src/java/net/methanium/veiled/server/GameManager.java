@@ -191,6 +191,17 @@ public final class GameManager {
     public MapRepository maps() { return maps; }
     public MapAdministrationService mapAdmin() { return mapAdmin; }
 
+    public net.methanium.veiled.map.MapCompatibilityReport analyzeMap(MapDefinition map, int playerCount) {
+        net.methanium.veiled.world.WorldState state;
+        try {
+            worldManager.requireLoaded(map.worldTemplateId());
+            state = net.methanium.veiled.world.WorldState.READY;
+        } catch (RuntimeException failure) {
+            state = net.methanium.veiled.world.WorldState.UNAVAILABLE;
+        }
+        return maps.analyzeCompatibility(map, playerCount, waitingConfig.gameConfig(), state);
+    }
+
     public boolean restrictedPlayer(ServerPlayer player) {
         if (player.isCreative() || player.isSpectator()) return false;
         return session != null
@@ -225,6 +236,25 @@ public final class GameManager {
         requireSession().answerPrompt(player, prompt, target);
     }
     public void skipPrompt(UUID player, UUID prompt) { requireSession().skipPrompt(player, prompt); }
+
+    public void forceNightProgress() {
+        GameSession active = requireSession();
+        switch (active.phase()) {
+            case NIGHT_SELECTION -> {
+                active.actions().lockAllPlayers();
+                active.audit("admin_force_night_selection", "forced unresolved selections");
+            }
+            case NIGHT_RESOLUTION -> {
+                if (!active.prompts().hasPending()) {
+                    throw new VeiledOperationException("Night resolution is not waiting for a prompt.");
+                }
+                int forced = active.prompts().forceResolvePending();
+                active.audit("admin_force_night_prompts", Integer.toString(forced));
+            }
+            default -> throw new VeiledOperationException("The game is not waiting on night input.");
+        }
+        active.views().publishAll();
+    }
 
     private GameSession requireSession() {
         if (session == null) throw new GameRuleException("NO_ACTIVE_GAME");
@@ -263,8 +293,7 @@ public final class GameManager {
         if (preset != null && preset.supports(playerCount) && preset.countsFor(playerCount).total() != playerCount) {
             issues.add(error("preset.player_count.mismatch", "presetId", "Preset role count does not match lobby players."));
         }
-        if (map != null) issues.addAll(maps.analyzeCompatibility(map, playerCount, waitingConfig.gameConfig())
-            .validation().issues());
+        if (map != null) issues.addAll(analyzeMap(map, playerCount).validation().issues());
         return new GameStartCheck(participants, issues);
     }
 
@@ -300,10 +329,6 @@ public final class GameManager {
         GamePlayer gamePlayer = session.findPlayer(player.getUUID());
         if (gamePlayer == null) {
             player.setGameMode(GameType.ADVENTURE);
-            if (session.map().waitingSpawn() != null) {
-                MinecraftPlayerAdapter.teleport(player,
-                    worldManager.requireLoaded(session.map().worldTemplateId()), session.map().waitingSpawn());
-            }
             return;
         }
         gamePlayer.setConnected(true);

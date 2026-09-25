@@ -1,6 +1,7 @@
 package net.methanium.veiled.map;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.List;
 
@@ -11,26 +12,24 @@ import net.methanium.veiled.world.WorldState;
 
 final class MapValidationConsistencyTest {
     @Test
-    void definitionAndCompatibilityReportsShareGeometryIssueCodes() {
+    void compatibilityUsesAuthoritativeMatchValidation() {
         MapValidationService validation = new MapValidationService();
         MapDefinition map = malformedMap();
         GameConfig config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
+            1, 1, 1, 1, 1, 1, 1, 1, 1);
 
-        var definition = validation.validateDefinition(map);
+        var direct = validation.validateMatch(map, 1, config, WorldState.UNAVAILABLE);
         var compatibility = new MapCompatibilityAnalyzer(validation)
-            .analyze(map, 1, config, WorldState.READY).validation();
+            .analyze(map, 1, config, WorldState.UNAVAILABLE).validation();
 
-        assertTrue(definition.issues().stream().anyMatch(issue ->
-            issue.code().equals("map.position.outside_play_area")));
-        assertTrue(compatibility.issues().stream().anyMatch(issue ->
-            issue.code().equals("map.position.outside_play_area")));
+        assertEquals(direct.issues(), compatibility.issues());
+        assertTrue(compatibility.issues().stream().anyMatch(issue -> issue.code().equals("map.world.unavailable")));
     }
 
     private static MapDefinition malformedMap() {
         PlayerSlot slot = new PlayerSlot(region(9, 2), region(0, 1));
         return new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "Test", "minecraft:overworld",
-            new CircularPlayArea(0, 0, 10), region(0, 1), region(0, 1), List.of(slot),
+            new CircularPlayArea(0, 0, 10), region(0, 1), List.of(slot),
             List.of(region(0, 1)), 1);
     }
 

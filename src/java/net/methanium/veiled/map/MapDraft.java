@@ -8,7 +8,6 @@ public final class MapDraft {
     private String displayName;
     private String worldTemplateId;
     private CircularPlayArea playArea;
-    private PositionRegion waitingSpawn;
     private PositionRegion daySpawn;
     private final List<PlayerSlot> playerSlots = new ArrayList<>();
     private final List<PositionRegion> executionPositions = new ArrayList<>();
@@ -32,7 +31,6 @@ public final class MapDraft {
     public static MapDraft from(MapDefinition map) {
         MapDraft draft = new MapDraft(map.id(), map.displayName(), map.worldTemplateId(), map.playArea(),
             map.revision(), false);
-        draft.waitingSpawn = map.waitingSpawn();
         draft.daySpawn = map.daySpawn();
         draft.playerSlots.addAll(map.playerSlots());
         draft.executionPositions.addAll(map.executionPositions());
@@ -43,17 +41,15 @@ public final class MapDraft {
     public String displayName() { return displayName; }
     public String worldTemplateId() { return worldTemplateId; }
     public CircularPlayArea playArea() { return playArea; }
-    public PositionRegion waitingSpawn() { return waitingSpawn; }
     public PositionRegion daySpawn() { return daySpawn; }
     public List<PlayerSlot> playerSlots() { return List.copyOf(playerSlots); }
     public List<PositionRegion> executionPositions() { return List.copyOf(executionPositions); }
     public MapDraftState snapshot() {
-        return new MapDraftState(displayName, playArea, waitingSpawn, daySpawn, playerSlots, executionPositions);
+        return new MapDraftState(displayName, playArea, daySpawn, playerSlots, executionPositions);
     }
     public void restore(MapDraftState state) {
         displayName = state.displayName();
         playArea = state.playArea();
-        waitingSpawn = state.waitingSpawn();
         daySpawn = state.daySpawn();
         playerSlots.clear();
         playerSlots.addAll(state.playerSlots());
@@ -63,7 +59,6 @@ public final class MapDraft {
     public void setDisplayName(String value) { displayName = value; }
     public void setWorldTemplateId(String value) { worldTemplateId = value; }
     public void setPlayArea(CircularPlayArea value) { playArea = value; }
-    public void setWaitingSpawn(PositionRegion value) { waitingSpawn = value; }
     public void setDaySpawn(PositionRegion value) { daySpawn = value; }
     public void addPlayerSlot() { playerSlots.add(new PlayerSlot(null, null)); }
     public void removePlayerSlot(int index) { playerSlots.remove(requireIndex(playerSlots, index)); }
@@ -95,7 +90,7 @@ public final class MapDraft {
 
     public MapDefinition build(long revision) {
         return new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, displayName, worldTemplateId, playArea,
-            waitingSpawn, daySpawn, playerSlots, executionPositions, revision);
+            daySpawn, playerSlots, executionPositions, revision);
     }
 
     public MapDefinition build() { return build(newMap ? 0L : baseRevision); }

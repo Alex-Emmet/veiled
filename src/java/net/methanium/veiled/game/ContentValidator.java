@@ -8,6 +8,9 @@ import net.methanium.veiled.game.ability.AbilityDefinition;
 import net.methanium.veiled.game.ability.AbilityRegistry;
 import net.methanium.veiled.game.ability.ActionWindow;
 import net.methanium.veiled.game.ability.ConsumptionTiming;
+import net.methanium.veiled.game.ability.ResolutionTiming;
+import net.methanium.veiled.game.ability.TargetInputKind;
+import net.methanium.veiled.game.ability.UseResetPolicy;
 import net.methanium.veiled.game.ability.TriggerInteraction;
 import net.methanium.veiled.game.ability.AbilityTrigger;
 import net.methanium.veiled.game.role.RoleDefinition;
@@ -20,6 +23,7 @@ public final class ContentValidator {
     private ContentValidator() {}
 
     public static void validate() {
+        net.methanium.veiled.game.core.CoreRoleParameters.validate();
         for (RoleDefinition role : RoleRegistry.all()) {
             for (String abilityId : role.abilityIds()) AbilityRegistry.get(abilityId);
             if (role.scores() == null
@@ -50,33 +54,7 @@ public final class ContentValidator {
                 }
             }
         }
-        for (AbilityDefinition ability : AbilityRegistry.all()) {
-            if (ability.maximumUses() < -1) throw new IllegalArgumentException(
-                "Invalid maximum uses for " + ability.id());
-            if (ability.actionWindow() == ActionWindow.NONE
-                    && (ability.consumptionTiming() == ConsumptionTiming.ON_SELECTION
-                        || ability.consumptionTiming() == ConsumptionTiming.ON_LOCK)) {
-                throw new IllegalArgumentException("Triggered ability " + ability.id()
-                    + " uses invalid consumption timing");
-            }
-            if (ability.targetSpec().minimumPlayers() < 0
-                    || ability.targetSpec().maximumPlayers() < ability.targetSpec().minimumPlayers()) {
-                throw new IllegalArgumentException("Invalid target spec for " + ability.id());
-            }
-            if (ability.triggerInteraction() == TriggerInteraction.PROMPTED
-                    && ability.targetSpec().kind() == net.methanium.veiled.game.ability.TargetInputKind.NONE) {
-                throw new IllegalArgumentException("Prompted ability requires target input: " + ability.id());
-            }
-            if (ability.trigger() == AbilityTrigger.EACH_NIGHT && ability.actionWindow() != ActionWindow.NONE) {
-                throw new IllegalArgumentException("Automatic nightly ability must not have action window: " + ability.id());
-            }
-            if (ability.eventRule() == null || ability.targetRule() == null || ability.effect() == null) {
-                throw new IllegalArgumentException("Incomplete ability definition: " + ability.id());
-            }
-            if (ability.trigger() == AbilityTrigger.START_OF_GAME && ability.resetPolicy() != net.methanium.veiled.game.ability.UseResetPolicy.NEVER) {
-                throw new IllegalArgumentException("Starting information cannot reset: " + ability.id());
-            }
-        }
+        for (AbilityDefinition ability : AbilityRegistry.all()) validateAbility(ability);
         RoleRegistry.all().forEach(role -> {
             if (role.setupHook() == null || role.lethalImmunities() == null) {
                 throw new IllegalArgumentException("Incomplete role definition: " + role.id());
@@ -95,5 +73,53 @@ public final class ContentValidator {
                 }
             });
         });
+    }
+
+    static void validateAbility(AbilityDefinition ability) {
+            if (ability.maximumUses() < -1) throw invalid(ability, "maximumUses must be >= -1");
+            if (ability.actionWindow() == ActionWindow.NONE
+                    && (ability.consumptionTiming() == ConsumptionTiming.ON_SELECTION
+                        || ability.consumptionTiming() == ConsumptionTiming.ON_LOCK)) {
+                throw invalid(ability, "automatic/triggered abilities cannot consume on selection or lock");
+            }
+            if (ability.consumptionTiming() == ConsumptionTiming.ON_LOCK) {
+                if (ability.actionWindow() != ActionWindow.NIGHT) {
+                    throw invalid(ability, "ON_LOCK requires a NIGHT action window");
+                }
+                if (ability.resolutionTiming() != ResolutionTiming.NIGHT_END) {
+                    throw invalid(ability, "ON_LOCK requires NIGHT_END resolution");
+                }
+            }
+            if (ability.actionWindow() == ActionWindow.FREE_DAY
+                    && ability.resolutionTiming() == ResolutionTiming.NIGHT_END) {
+                throw invalid(ability, "FREE_DAY ability cannot resolve at NIGHT_END");
+            }
+            if (ability.targetSpec().minimumPlayers() < 0
+                    || ability.targetSpec().maximumPlayers() < ability.targetSpec().minimumPlayers()) {
+                throw invalid(ability, "invalid target player count");
+            }
+            if (ability.triggerInteraction() == TriggerInteraction.PROMPTED
+                    && ability.targetSpec().kind() == TargetInputKind.NONE) {
+                throw invalid(ability, "prompted ability requires target input");
+            }
+            if (ability.triggerInteraction() == TriggerInteraction.PROMPTED
+                    && ability.promptTimeoutPolicy() == null) {
+                throw invalid(ability, ability.choiceRequirement() == net.methanium.veiled.game.ability.ChoiceRequirement.REQUIRED
+                    ? "required prompted ability must define timeout behavior"
+                    : "prompted ability has no timeout policy");
+            }
+            if (ability.trigger() == AbilityTrigger.EACH_NIGHT && ability.actionWindow() != ActionWindow.NONE) {
+                throw invalid(ability, "automatic nightly ability must not have an action window");
+            }
+            if (ability.eventRule() == null || ability.targetRule() == null || ability.effect() == null) {
+                throw invalid(ability, "incomplete ability definition");
+            }
+            if (ability.trigger() == AbilityTrigger.START_OF_GAME && ability.resetPolicy() != UseResetPolicy.NEVER) {
+                throw invalid(ability, "starting information cannot reset");
+            }
+    }
+
+    private static IllegalArgumentException invalid(AbilityDefinition ability, String message) {
+        return new IllegalArgumentException("Invalid ability " + ability.id() + ": " + message);
     }
 }

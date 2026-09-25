@@ -90,7 +90,6 @@ public final class MapEditorService {
         if (owner != null && !owner.equals(admin.getUUID())) throw new IllegalStateException("Map is already being edited");
     }
 
-    public synchronized void setWaitingSpawn(ServerPlayer admin, double radius) { mutate(admin, draft -> draft.setWaitingSpawn(fromPlayer(admin, radius))); }
     public synchronized void setDaySpawn(ServerPlayer admin, double radius) { mutate(admin, draft -> draft.setDaySpawn(fromPlayer(admin, radius))); }
     public synchronized void setDisplayName(ServerPlayer admin, String name) { mutate(admin, draft -> draft.setDisplayName(name)); }
     public synchronized void setMapRadius(ServerPlayer admin, double radius) {

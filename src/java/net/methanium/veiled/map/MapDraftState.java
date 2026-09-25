@@ -5,7 +5,6 @@ import java.util.List;
 public record MapDraftState(
     String displayName,
     CircularPlayArea playArea,
-    PositionRegion waitingSpawn,
     PositionRegion daySpawn,
     List<PlayerSlot> playerSlots,
     List<PositionRegion> executionPositions

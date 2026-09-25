@@ -22,6 +22,7 @@ import net.methanium.veiled.game.ability.TriggerInteraction;
 import net.methanium.veiled.game.ability.UseResetPolicy;
 import net.methanium.veiled.game.ability.DysfunctionPolicy;
 import net.methanium.veiled.game.ability.ChoiceRequirement;
+import net.methanium.veiled.game.prompt.PromptTimeoutPolicies;
 import net.methanium.veiled.game.action.ExecutionEffect;
 import net.methanium.veiled.game.action.KnowledgeGrant;
 import net.methanium.veiled.game.action.LethalAttempt;
@@ -74,7 +75,7 @@ public final class CoreAbilities {
     private static void startInformation() {
         AbilityBuilders.startInfo("instigator_safe_claims", (context, intent, effects) -> {
             for (var role : context.session().roleKnowledge().randomSafeClaimRoles(
-                    context.session().config().instigatorSafeClaimCount(), context.session().random())) {
+                    CoreRoleParameters.INSTIGATOR_SAFE_CLAIM_COUNT, context.session().random())) {
                 effects.knowledge(new KnowledgeGrant(intent.actorId(), new KnowledgeEntry(
                     ObservationType.ROLE_ABSENT, null, InformationValue.role(role.id()), "instigator_safe_claim")));
             }
@@ -280,7 +281,7 @@ public final class CoreAbilities {
                 .filter(death -> death.sources().stream().anyMatch(source -> owner.id().equals(source.actor())
                     && "shabaloth_kill".equals(source.abilityId())))
                 .map(death -> death.victim()).distinct().toList();
-            if (!eligible.isEmpty() && context.session().random().chance(context.session().config().shabalothReviveChance())) {
+            if (!eligible.isEmpty() && context.session().random().chance(CoreRoleParameters.SHABALOTH_REVIVE_CHANCE)) {
                 effects.revive(new ReviveEffect(owner.id(), context.session().random().choose(eligible)));
             }
             return true;
@@ -503,7 +504,8 @@ public final class CoreAbilities {
                 && death.phase() == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION
                 && death.player().equals(owner.id()), TargetRules.OTHER_LIVING_PLAYER, TargetSpec.publicPlayer(true, false),
             OwnerLifePolicy.ON_DEATH_ONLY, TriggerInteraction.PROMPTED, PromptVisibility.PRIVATE,
-            ActionVisibility.PRIVATE, ChoiceRequirement.REQUIRED, DysfunctionPolicy.UNRELIABLE_INFORMATION,
+            ActionVisibility.PRIVATE, ChoiceRequirement.REQUIRED, PromptTimeoutPolicies.RANDOM_VALID_PLAYER,
+            DysfunctionPolicy.UNRELIABLE_INFORMATION,
             (context, intent, effects) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
                 observe(effects, intent.actorId(), target, ObservationType.PLAYER_ROLE,
@@ -561,7 +563,8 @@ public final class CoreAbilities {
             });
         AbilityBuilders.eventTrigger("moonchild_choice", AbilityTrigger.ON_DEATH, EventRules.OWNER_DEATH,
             TargetRules.OTHER_LIVING_PLAYER, TargetSpec.publicPlayer(true, false), OwnerLifePolicy.ON_DEATH_ONLY,
-            TriggerInteraction.PROMPTED, PromptVisibility.PUBLIC, ActionVisibility.PUBLIC, ChoiceRequirement.OPTIONAL,
+            TriggerInteraction.PROMPTED, PromptVisibility.PUBLIC, ActionVisibility.PUBLIC, ChoiceRequirement.REQUIRED,
+            PromptTimeoutPolicies.RANDOM_VALID_PLAYER,
             DysfunctionPolicy.NO_EFFECT, (context, intent, effects) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
                 if (context.registration().resolve(target).team() != Team.GOOD) return true;

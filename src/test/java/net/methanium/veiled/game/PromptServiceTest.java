@@ -79,9 +79,12 @@ class PromptServiceTest {
             target.id(), answered, new AbilityTarget.PlayerTarget(target.id())));
 
         prompts.answer(owner.id(), answered, new AbilityTarget.PlayerTarget(target.id()));
-        prompts.resolveCurrentBatch();
+        prompts.answer(owner.id(), prompts.pending().stream()
+            .filter(prompt -> !prompt.promptId().equals(answered)).findFirst().orElseThrow().promptId(),
+            new AbilityTarget.PlayerTarget(target.id()));
+        prompts.resolveCurrentBatchForTesting();
 
-        assertEquals(1, session.ledger().publicActions().size());
+        assertEquals(2, session.ledger().publicActions().size());
         var selected = (AbilityTarget.PlayerTarget) session.ledger().publicActions().getFirst().target();
         assertEquals(target.id(), selected.playerId());
     }
@@ -100,7 +103,7 @@ class PromptServiceTest {
         session.prompts().openBatch(List.of(prompt(promptId, ChoiceRequirement.OPTIONAL)));
 
         session.prompts().skip(owner.id(), promptId);
-        session.prompts().resolveCurrentBatch();
+        session.prompts().resolveCurrentBatchForTesting();
 
         assertEquals(0, session.ledger().publicActions().size());
     }
@@ -117,7 +120,7 @@ class PromptServiceTest {
         ));
 
         session.prompts().answer(owner.id(), promptId, new AbilityTarget.PlayerTarget(target.id()));
-        session.prompts().resolveCurrentBatch();
+        session.prompts().resolveCurrentBatchForTesting();
 
         assertEquals(0, session.ledger().publicActions().size());
     }
@@ -159,9 +162,9 @@ class PromptServiceTest {
         var preset = new ArchetypePreset("test", Map.of(2, new RosterCounts(2, 0, 0, 0)),
             Set.of("owner", "target"));
         var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
+            1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(2, 0, 0, 0));
-        var map = new MapDefinition(1, "test", "test", "minecraft:overworld", null, null, null,
+        var map = new MapDefinition(2, "test", "test", "minecraft:overworld", null, null,
             List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), 0);
         return TestSessionFactory.create(new WaitingConfig(null, "test", config), preset, ids, map, roster);
     }

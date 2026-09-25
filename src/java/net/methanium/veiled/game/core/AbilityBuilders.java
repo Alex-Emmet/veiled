@@ -25,6 +25,8 @@ import net.methanium.veiled.game.ability.TriggerInteraction;
 import net.methanium.veiled.game.ability.UseResetPolicy;
 import net.methanium.veiled.game.ability.DysfunctionPolicy;
 import net.methanium.veiled.game.ability.ChoiceRequirement;
+import net.methanium.veiled.game.prompt.PromptTimeoutPolicy;
+import net.methanium.veiled.game.prompt.PromptTimeoutPolicies;
 
 public final class AbilityBuilders {
     private AbilityBuilders() {}
@@ -99,7 +101,7 @@ public final class AbilityBuilders {
             DysfunctionPolicy policy, AbilityEffect effect) {
         ActionPolicy action = step == ResolutionStep.INFORMATION ? ActionPolicy.information() : ActionPolicy.deferred(step);
         register(id, AbilityTrigger.ACTIVE_NIGHT, ActionWindow.NIGHT, action.resolutionTiming(), action.resolutionStep(),
-            action.deliveryTiming(), action.consumptionTiming(), reset, OwnerLifePolicy.ALIVE_ONLY,
+            action.deliveryTiming(), action.consumptionTiming(), reset, action.ownerLifePolicy(),
             action.pendingDeathPolicy(), targetRule, availability, targetSpec, null, TriggerInteraction.AUTOMATIC,
             PromptVisibility.PRIVATE, ActionVisibility.PRIVATE, uses, effect, null, policy, ChoiceRequirement.OPTIONAL);
     }
@@ -109,9 +111,19 @@ public final class AbilityBuilders {
             AbilityEffect effect) {
         register(id, AbilityTrigger.ACTIVE_NIGHT, ActionWindow.NIGHT, policy.resolutionTiming(),
             policy.resolutionStep(), policy.deliveryTiming(), policy.consumptionTiming(), reset,
-            OwnerLifePolicy.ALIVE_ONLY, policy.pendingDeathPolicy(), targetRule, availability, targetSpec,
+            policy.ownerLifePolicy(), policy.pendingDeathPolicy(), targetRule, availability, targetSpec,
             null, TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, ActionVisibility.PRIVATE,
             uses, effect, null, DysfunctionPolicy.NO_EFFECT, ChoiceRequirement.OPTIONAL);
+    }
+
+    public static void requiredNightAction(String id, TargetRule targetRule, TargetSpec targetSpec,
+            AbilityAvailabilityRule availability, int uses, UseResetPolicy reset, ActionPolicy policy,
+            DysfunctionPolicy dysfunctionPolicy, AbilityEffect effect) {
+        register(id, AbilityTrigger.ACTIVE_NIGHT, ActionWindow.NIGHT, policy.resolutionTiming(),
+            policy.resolutionStep(), policy.deliveryTiming(), policy.consumptionTiming(), reset,
+            policy.ownerLifePolicy(), policy.pendingDeathPolicy(), targetRule, availability, targetSpec, null,
+            TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, ActionVisibility.PRIVATE, uses, effect,
+            null, dysfunctionPolicy, ChoiceRequirement.REQUIRED, PromptTimeoutPolicies.SKIP);
     }
 
     public static void nightAction(String id, TargetRule targetRule, TargetSpec targetSpec,
@@ -126,7 +138,7 @@ public final class AbilityBuilders {
             UseResetPolicy reset, ActionPolicy policy, AbilityEffect effect) {
         register(id, AbilityTrigger.ACTIVE_NIGHT, ActionWindow.NIGHT, policy.resolutionTiming(),
             policy.resolutionStep(), policy.deliveryTiming(), policy.consumptionTiming(), reset,
-            OwnerLifePolicy.ALIVE_ONLY, policy.pendingDeathPolicy(), targetRule, availability, targetSpec,
+            policy.ownerLifePolicy(), policy.pendingDeathPolicy(), targetRule, availability, targetSpec,
             targetSpecResolver, TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, ActionVisibility.PRIVATE,
             uses, effect, null, DysfunctionPolicy.NO_EFFECT, ChoiceRequirement.OPTIONAL);
     }
@@ -149,11 +161,30 @@ public final class AbilityBuilders {
             TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, visibility, uses, effect, null, policy);
     }
 
+    public static void dayAction(String id, TargetRule targetRule, TargetSpec targetSpec,
+            AbilityAvailabilityRule availability, int uses, UseResetPolicy reset, ActionVisibility visibility,
+            ActionPolicy policy, DysfunctionPolicy dysfunction, AbilityEffect effect) {
+        register(id, AbilityTrigger.ACTIVE_DAY, ActionWindow.FREE_DAY, policy.resolutionTiming(),
+            policy.resolutionStep(), policy.deliveryTiming(), policy.consumptionTiming(), reset,
+            policy.ownerLifePolicy(), policy.pendingDeathPolicy(), targetRule, availability, targetSpec, null,
+            TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, visibility, uses, effect, null, dysfunction);
+    }
+
     public static void eventTrigger(String id, AbilityTrigger trigger, EventRule eventRule,
             TargetRule targetRule, TargetSpec targetSpec, OwnerLifePolicy life, TriggerInteraction interaction,
             PromptVisibility promptVisibility, AbilityEffect effect) {
         eventTrigger(id, trigger, eventRule, targetRule, targetSpec, life, interaction,
             promptVisibility, ActionVisibility.PRIVATE, effect);
+    }
+
+    public static void eventTrigger(String id, AbilityTrigger trigger, EventRule eventRule,
+            TargetRule targetRule, TargetSpec targetSpec, ActionPolicy policy, TriggerInteraction interaction,
+            PromptVisibility promptVisibility, ActionVisibility actionVisibility, ChoiceRequirement choiceRequirement,
+            PromptTimeoutPolicy timeoutPolicy, DysfunctionPolicy dysfunctionPolicy, AbilityEffect effect) {
+        register(id, trigger, ActionWindow.NONE, policy.resolutionTiming(), policy.resolutionStep(),
+            policy.deliveryTiming(), policy.consumptionTiming(), UseResetPolicy.NEVER, policy.ownerLifePolicy(),
+            policy.pendingDeathPolicy(), targetRule, AbilityAvailability.ALWAYS, targetSpec, null, interaction,
+            promptVisibility, actionVisibility, 1, effect, eventRule, dysfunctionPolicy, choiceRequirement, timeoutPolicy);
     }
 
     public static void eventTrigger(String id, AbilityTrigger trigger, EventRule eventRule,
@@ -176,10 +207,18 @@ public final class AbilityBuilders {
             TargetRule targetRule, TargetSpec targetSpec, OwnerLifePolicy life, TriggerInteraction interaction,
             PromptVisibility promptVisibility, ActionVisibility actionVisibility, ChoiceRequirement choiceRequirement,
             DysfunctionPolicy policy, AbilityEffect effect) {
+        eventTrigger(id, trigger, eventRule, targetRule, targetSpec, life, interaction, promptVisibility,
+            actionVisibility, choiceRequirement, PromptTimeoutPolicies.SKIP, policy, effect);
+    }
+
+    public static void eventTrigger(String id, AbilityTrigger trigger, EventRule eventRule,
+            TargetRule targetRule, TargetSpec targetSpec, OwnerLifePolicy life, TriggerInteraction interaction,
+            PromptVisibility promptVisibility, ActionVisibility actionVisibility, ChoiceRequirement choiceRequirement,
+            PromptTimeoutPolicy timeoutPolicy, DysfunctionPolicy policy, AbilityEffect effect) {
         register(id, trigger, ActionWindow.NONE, ResolutionTiming.IMMEDIATE, ResolutionStep.DEATH_EFFECTS,
             DeliveryTiming.IMMEDIATE, ConsumptionTiming.ON_SUCCESS, UseResetPolicy.NEVER, life,
             PendingActionDeathPolicy.RESOLVE_AFTER_DEATH, targetRule, AbilityAvailability.ALWAYS, targetSpec, null,
-            interaction, promptVisibility, actionVisibility, 1, effect, eventRule, policy, choiceRequirement);
+            interaction, promptVisibility, actionVisibility, 1, effect, eventRule, policy, choiceRequirement, timeoutPolicy);
     }
 
     public static void eventTrigger(String id, AbilityTrigger trigger, EventRule eventRule,
@@ -218,11 +257,23 @@ public final class AbilityBuilders {
             TriggerInteraction interaction, PromptVisibility promptVisibility, ActionVisibility visibility, int uses,
             AbilityEffect effect, EventRule eventRule, DysfunctionPolicy dysfunctionPolicy,
             net.methanium.veiled.game.ability.ChoiceRequirement choiceRequirement) {
+        register(id, trigger, window, timing, step, delivery, consumption, reset, life, pendingDeath, rule,
+            availability, spec, targetSpecResolver, interaction, promptVisibility, visibility, uses, effect,
+            eventRule, dysfunctionPolicy, choiceRequirement, PromptTimeoutPolicies.SKIP);
+    }
+
+    private static void register(String id, AbilityTrigger trigger, ActionWindow window, ResolutionTiming timing,
+            ResolutionStep step, DeliveryTiming delivery, ConsumptionTiming consumption, UseResetPolicy reset,
+            OwnerLifePolicy life, PendingActionDeathPolicy pendingDeath, TargetRule rule,
+            AbilityAvailabilityRule availability, TargetSpec spec, TargetSpecResolver targetSpecResolver,
+            TriggerInteraction interaction, PromptVisibility promptVisibility, ActionVisibility visibility, int uses,
+            AbilityEffect effect, EventRule eventRule, DysfunctionPolicy dysfunctionPolicy,
+            net.methanium.veiled.game.ability.ChoiceRequirement choiceRequirement, PromptTimeoutPolicy timeoutPolicy) {
         AbilityRegistry.register(new AbilityDefinition(id, "ability.veiled." + id + ".name",
             "ability.veiled." + id + ".description", trigger, window, timing,
             step, delivery, consumption, reset, life, pendingDeath,
             TargetValidationPolicy.SELECTION_AND_RESOLUTION, uses, rule, effect, availability, spec,
             targetSpecResolver, interaction, promptVisibility, visibility, eventRule,
-            choiceRequirement, dysfunctionPolicy));
+            choiceRequirement, timeoutPolicy, dysfunctionPolicy));
     }
 }

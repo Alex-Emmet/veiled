@@ -30,6 +30,12 @@ public final class PromptService {
     public boolean hasAnswer(UUID promptId) { return answers.containsKey(promptId); }
     public void openBatch(Collection<PendingAbilityPrompt> batch) { batch.forEach(prompt -> prompts.put(prompt.promptId(), prompt)); }
 
+    public void resolveCurrentBatchForTesting() {
+        if (!prompts.isEmpty() && answers.keySet().containsAll(prompts.keySet())) {
+            session.resolution().completePromptLayer(resolveCurrentBatch());
+        }
+    }
+
     public void answer(UUID player, UUID promptId, AbilityTarget target) {
         PendingAbilityPrompt prompt = prompts.get(promptId);
         if (prompt == null) throw new GameRuleException("Unknown prompt");
@@ -59,17 +65,40 @@ public final class PromptService {
         if (prompts.isEmpty()) return false;
         boolean changed = false;
         for (PendingAbilityPrompt prompt : prompts.values()) {
-            if (prompt.deadlineTick() <= tick && !answers.containsKey(prompt.promptId())) {
-                answers.put(prompt.promptId(), new PromptAnswer.Skipped());
-                changed = true;
+            if (answers.containsKey(prompt.promptId()) || prompt.deadlineTick() > tick) continue;
+            PromptAnswer answer;
+            try {
+                answer = timeoutAnswer(prompt);
+            } catch (RuntimeException exception) {
+                session.audit("prompt_timeout_failure", prompt.promptId() + ":" + exception.getClass().getSimpleName());
+                answer = new PromptAnswer.Skipped();
             }
+            answers.put(prompt.promptId(), answer);
+            session.audit("prompt_timeout", prompt.promptId() + ":" + prompt.player() + ":" + answer);
+            changed = true;
         }
         if (changed) completeIfReady();
         return changed;
     }
 
-    public List<AbilityResolution> resolveCurrentBatch() {
+    private PromptAnswer timeoutAnswer(PendingAbilityPrompt prompt) {
+        var actor = session.player(prompt.player());
+        AbilityInstance ability = session.findAbility(actor, prompt.abilityInstance());
+        PromptAnswer answer = ability.definition().promptTimeoutPolicy().resolve(
+            new PromptTimeoutContext(session, prompt, actor, ability));
+        if (answer instanceof PromptAnswer.Target target
+                && !AbilityTargetValidator.valid(session, actor, ability, prompt.targetSpec(), target.value())) {
+            session.audit("prompt_timeout_invalid_target", prompt.promptId().toString());
+            return new PromptAnswer.Skipped();
+        }
+        return answer == null ? new PromptAnswer.Skipped() : answer;
+    }
+
+    private List<AbilityResolution> resolveCurrentBatch() {
         if (prompts.isEmpty()) return List.of();
+        if (!answers.keySet().containsAll(prompts.keySet())) {
+            throw new IllegalStateException("Cannot resolve incomplete prompt batch");
+        }
         List<AbilityResolution> results = new ArrayList<>();
         for (PendingAbilityPrompt prompt : prompts.values()) {
             PromptAnswer answer = answers.get(prompt.promptId());
@@ -88,6 +117,19 @@ public final class PromptService {
         prompts.clear();
         answers.clear();
         return List.copyOf(results);
+    }
+
+    public int forceResolvePending() {
+        if (prompts.isEmpty()) return 0;
+        int forced = 0;
+        for (PendingAbilityPrompt prompt : prompts.values()) {
+            if (answers.containsKey(prompt.promptId())) continue;
+            answers.put(prompt.promptId(), new PromptAnswer.Skipped());
+            session.audit("prompt_force_skip", prompt.player() + ":" + prompt.abilityInstance() + ":" + prompt.promptId());
+            forced++;
+        }
+        session.resolution().completePromptLayer(resolveCurrentBatch());
+        return forced;
     }
 
     private PendingAbilityPrompt requireOwnedPrompt(UUID player, UUID promptId) {

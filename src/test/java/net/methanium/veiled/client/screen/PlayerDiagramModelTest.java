@@ -40,7 +40,7 @@ final class PlayerDiagramModelTest {
         UUID alice = UUID.randomUUID();
         UUID bob = UUID.randomUUID();
         UUID carol = UUID.randomUUID();
-        AbilityView action = new AbilityView(UUID.randomUUID(), "shabaloth_kill", "name", "description", "kill", 1,
+        AbilityView action = new AbilityView(UUID.randomUUID(), "shabaloth_kill", "name", "description", "kill", true, false, 1,
             TargetSpec.exactlyPlayers(2, true, true), AbilityTargetData.players(List.of(bob, carol)), false, true, true);
         PlayerDiagramModel model = PlayerDiagramModel.from(view(
             List.of(player(alice, 0), player(bob, 1), player(carol, 2)), List.of(bob), List.of(action)));
@@ -59,7 +59,7 @@ final class PlayerDiagramModelTest {
     private static PlayerGameView view(List<PlayerPublicView> players, List<UUID> board, List<AbilityView> abilities) {
         return new PlayerGameView(players.getFirst().id(), MatchPhase.NIGHT_SELECTION, 0, 0L,
             "test", "test", "test", "GOOD", "VILLAGER", 0, 0, 0, List.of(), true, false, 0,
-            abilities, List.of(), List.of(), players, List.of(), null, List.of(), null,
+            abilities, List.of(), List.of(), players, List.of(), null, List.of(), List.of(), null,
             new TableLayoutView(players.size(), 2), new MeetingPublicView(MeetingState.VOTING, null, board, 0L, 0L),
             null, null);
     }

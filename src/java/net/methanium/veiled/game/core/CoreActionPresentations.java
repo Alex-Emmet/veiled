@@ -9,13 +9,17 @@ import static net.methanium.veiled.game.presentation.ActionPresentationRegistry.
 import static net.methanium.veiled.game.presentation.ActionPresentationRegistry.PROTECT;
 
 import net.methanium.veiled.game.presentation.ActionPresentationRegistry;
+import net.methanium.veiled.game.presentation.ActionPresentation;
+import net.methanium.veiled.game.presentation.InteractionBinding;
+import java.util.Set;
 
 final class CoreActionPresentations {
     private CoreActionPresentations() {}
 
     static void initialize() {
         register(KILL, "slayer_shot", "godfather_kill", "assassin_kill", "imp_kill", "shabaloth_kill", "po_kill", "greater_imp_kill");
-        register(PROTECT, "monk_protect");
+        ActionPresentationRegistry.register("monk_protect", new ActionPresentation(PROTECT,
+            Set.of(InteractionBinding.MENU, InteractionBinding.HOTBAR), 30));
         register(POISON, "poisoner_poison");
         register(CURSE, "witch_curse", "vote_curse_choose");
         register(INVESTIGATE, "fortune_teller_info", "dreamer_info", "ravenkeeper_info");

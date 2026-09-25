@@ -5,15 +5,20 @@ import java.util.List;
 import net.methanium.veiled.config.ArchetypePreset;
 import net.methanium.veiled.config.GameConfig;
 import net.methanium.veiled.game.ContentCatalog;
+import net.methanium.veiled.game.core.CoreRoleParameters;
 
 public final class RosterPreflight {
     private RosterPreflight() {}
 
     public static List<String> validate(ArchetypePreset preset, RoleRoster roster, GameConfig config) {
-        return validate(preset, roster, config, ContentCatalog.fromRegistries());
+        return validate(preset, roster, ContentCatalog.fromRegistries());
     }
 
-    public static List<String> validate(ArchetypePreset preset, RoleRoster roster, GameConfig config,
+    public static List<String> validate(ArchetypePreset preset, RoleRoster roster, GameConfig config, ContentCatalog content) {
+        return validate(preset, roster, content);
+    }
+
+    public static List<String> validate(ArchetypePreset preset, RoleRoster roster,
             ContentCatalog content) {
         List<String> errors = new ArrayList<>();
         long absentVillagers = content.possibleRoleIds(preset).stream().map(content::role)
@@ -28,7 +33,7 @@ public final class RosterPreflight {
             .count();
         long instigatorClaims = roster.assignments().values().stream()
             .anyMatch(role -> role.archetype() == RoleArchetype.INSTIGATOR)
-            ? config.instigatorSafeClaimCount()
+            ? CoreRoleParameters.INSTIGATOR_SAFE_CLAIM_COUNT
             : 0;
         long availableInstigatorClaims = absentVillagers - drunkClaims + absentBurdeners;
         if (availableInstigatorClaims < instigatorClaims) {

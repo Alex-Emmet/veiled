@@ -37,6 +37,7 @@ public record PlayerGameView(
 
     ArchetypePresetView publicPreset,
     List<RolePublicView> possibleRoles,
+    List<RoleGuideEntryView> roleGuide,
 
     PositionView requiredPosition,
 

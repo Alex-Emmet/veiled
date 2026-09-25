@@ -64,9 +64,12 @@ class MoonchildTest {
         ));
 
         session.prompts().answer(moonchild.id(), promptId, new AbilityTarget.PlayerTarget(target.id()));
-        session.prompts().resolveCurrentBatch();
+        var secondPrompt = session.prompts().pending().stream()
+            .filter(prompt -> !prompt.promptId().equals(promptId)).findFirst().orElseThrow();
+        session.prompts().answer(moonchild.id(), secondPrompt.promptId(), new AbilityTarget.PlayerTarget(target.id()));
+        session.prompts().resolveCurrentBatchForTesting();
 
-        assertEquals(1, session.ledger().publicActions().size());
+        assertEquals(2, session.ledger().publicActions().size());
         var selected = (AbilityTarget.PlayerTarget) session.ledger().publicActions().getFirst().target();
         assertEquals(target.id(), selected.playerId());
     }
@@ -81,9 +84,9 @@ class MoonchildTest {
         var preset = new ArchetypePreset("test", Map.of(2, new RosterCounts(2, 0, 0, 0)),
             Set.of("moonchild", "test_good"));
         var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
+            1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(2, 0, 0, 0));
-        var map = new MapDefinition(1, "test", "test", "minecraft:overworld", null, null, null,
+        var map = new MapDefinition(2, "test", "test", "minecraft:overworld", null, null,
             List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), 0);
         return TestSessionFactory.create(new WaitingConfig(null, "test", config), preset, ids, map, roster);
     }

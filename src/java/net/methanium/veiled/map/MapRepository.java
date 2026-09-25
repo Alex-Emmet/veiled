@@ -22,12 +22,12 @@ public final class MapRepository {
         reload();
     }
 
-    public ValidationReport validateMatch(MapDefinition map, int playerCount, GameConfig config) {
-        return validation.validateMatch(map, playerCount, config, WorldState.UNLOADED);
+    public ValidationReport validateMatch(MapDefinition map, int playerCount, GameConfig config, WorldState worldState) {
+        return validation.validateMatch(map, playerCount, config, worldState);
     }
 
-    public MapCompatibilityReport analyzeCompatibility(MapDefinition map, int playerCount, GameConfig config) {
-        return compatibility.analyze(map, playerCount, config, WorldState.UNLOADED);
+    public MapCompatibilityReport analyzeCompatibility(MapDefinition map, int playerCount, GameConfig config, WorldState worldState) {
+        return compatibility.analyze(map, playerCount, config, worldState);
     }
 
     public ValidationReport validateDefinition(MapDefinition map) {

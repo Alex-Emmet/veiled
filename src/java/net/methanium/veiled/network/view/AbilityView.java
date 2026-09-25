@@ -10,6 +10,8 @@ public record AbilityView(
     String name,
     String description,
     String presentationId,
+    boolean menuBinding,
+    boolean hotbarBinding,
     int usesRemaining,
     TargetSpec targetSpec,
     AbilityTargetData selectedTarget,

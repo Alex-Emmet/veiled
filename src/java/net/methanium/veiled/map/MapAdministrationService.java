@@ -29,7 +29,6 @@ public final class MapAdministrationService {
     public MapDraft edit(ServerPlayer admin, String id) { return editor().editMap(admin, id); }
     public void save(ServerPlayer admin) { editor().save(admin); }
     public void cancel(ServerPlayer admin) { editor().cancel(admin); }
-    public void setWaitingSpawn(ServerPlayer admin, double radius) { editor().setWaitingSpawn(admin, radius); }
     public void setDaySpawn(ServerPlayer admin, double radius) { editor().setDaySpawn(admin, radius); }
     public void setDisplayName(ServerPlayer admin, String name) { editor().setDisplayName(admin, name); }
     public void setMapRadius(ServerPlayer admin, double radius) { editor().setMapRadius(admin, radius); }

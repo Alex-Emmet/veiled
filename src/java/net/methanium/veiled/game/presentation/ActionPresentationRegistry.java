@@ -3,6 +3,7 @@ package net.methanium.veiled.game.presentation;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import net.methanium.veiled.game.ability.AbilityRegistry;
 
@@ -16,24 +17,34 @@ public final class ActionPresentationRegistry {
     public static final String GUESS = "guess";
     public static final String CHOOSE = "choose";
 
-    private static final Map<String, String> BY_ABILITY = new HashMap<>();
+    private static final ActionPresentation GENERIC_PRESENTATION =
+        new ActionPresentation(GENERIC, Set.of(InteractionBinding.MENU), 100);
+    private static final Map<String, ActionPresentation> BY_ABILITY = new HashMap<>();
 
     private ActionPresentationRegistry() {}
 
     public static void register(String abilityId, String presentationId) {
+        register(abilityId, new ActionPresentation(presentationId, Set.of(InteractionBinding.MENU), 100));
+    }
+
+    public static void register(String abilityId, ActionPresentation presentation) {
         Objects.requireNonNull(abilityId, "abilityId");
-        Objects.requireNonNull(presentationId, "presentationId");
+        Objects.requireNonNull(presentation, "presentation");
         AbilityRegistry.get(abilityId);
-        if (!presentationId.matches("[a-z0-9_./-]+")) {
-            throw new IllegalArgumentException("Invalid action presentation ID: " + presentationId);
+        if (!presentation.id().matches("[a-z0-9_./-]+")) {
+            throw new IllegalArgumentException("Invalid action presentation ID: " + presentation.id());
         }
-        String previous = BY_ABILITY.putIfAbsent(abilityId, presentationId);
-        if (previous != null && !previous.equals(presentationId)) {
-            throw new IllegalStateException("Ability " + abilityId + " already has presentation " + previous);
+        ActionPresentation previous = BY_ABILITY.putIfAbsent(abilityId, presentation);
+        if (previous != null && !previous.equals(presentation)) {
+            throw new IllegalStateException("Ability " + abilityId + " already has presentation " + previous.id());
         }
     }
 
-    public static String forAbility(String abilityId) {
-        return BY_ABILITY.getOrDefault(abilityId, GENERIC);
+    public static ActionPresentation forAbility(String abilityId) {
+        return BY_ABILITY.getOrDefault(abilityId, GENERIC_PRESENTATION);
+    }
+
+    public static String presentationIdForAbility(String abilityId) {
+        return forAbility(abilityId).id();
     }
 }

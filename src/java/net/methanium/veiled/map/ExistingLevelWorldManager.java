@@ -44,12 +44,11 @@ public final class ExistingLevelWorldManager implements WorldManager {
         PositionRegion workspaceOrigin = region(levelId, workspace.origin().getX(),
             workspace.origin().getY(), workspace.origin().getZ(), 3);
         allocatedWorkspaces.add(new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, displayName, levelId,
-            new CircularPlayArea(workspaceOrigin.x(), workspaceOrigin.z(), 32), workspaceOrigin, workspaceOrigin,
+            new CircularPlayArea(workspaceOrigin.x(), workspaceOrigin.z(), 32), workspaceOrigin,
             List.of(), List.of(), 0L));
         double x = workspace.origin().getX();
         double y = 64;
         double z = 0;
-        PositionRegion waiting = region(levelId, x, y, z, 3);
         PositionRegion day = region(levelId, x, y, z, 3);
         List<PlayerSlot> slots = new ArrayList<>();
         for (int index = 0; index < 8; index++) {
@@ -58,7 +57,7 @@ public final class ExistingLevelWorldManager implements WorldManager {
                 region(levelId, x + 6 * Math.cos(angle), y, z + 6 * Math.sin(angle), 2)));
         }
         return new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, displayName, levelId,
-            new CircularPlayArea(x, z, 32), waiting, day, slots,
+            new CircularPlayArea(x, z, 32), day, slots,
             List.of(region(levelId, x, y, z, 2)), 0L);
     }
 

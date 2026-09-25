@@ -26,9 +26,9 @@ final class TestSessionFactory {
             .toList();
         var preset = new ArchetypePreset("test", Map.of(count, new RosterCounts(count, 0, 0, 0)), Set.of());
         var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
+            1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(count, 0, 0, 0));
-        var map = new MapDefinition(1, "test", "test", "minecraft:overworld", null, null, null,
+        var map = new MapDefinition(2, "test", "test", "minecraft:overworld", null, null,
             List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), 0);
         return create(new WaitingConfig(null, "test", config), preset, ids, map, roster);
     }

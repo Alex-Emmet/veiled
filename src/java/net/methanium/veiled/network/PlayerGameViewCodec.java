@@ -81,6 +81,8 @@ public final class PlayerGameViewCodec {
         string(buffer, value.name());
         string(buffer, value.description());
         string(buffer, value.presentationId());
+        buffer.writeBoolean(value.menuBinding());
+        buffer.writeBoolean(value.hotbarBinding());
         buffer.writeVarInt(value.usesRemaining());
         targetSpec(buffer, value.targetSpec());
         optional(buffer, value.selectedTarget(), (out, target) -> AbilityTargetCodec.CODEC.encode(out, target));
@@ -90,7 +92,8 @@ public final class PlayerGameViewCodec {
     }
 
     private static AbilityView ability(RegistryFriendlyByteBuf buffer) {
-        return new AbilityView(uuid(buffer), string(buffer), string(buffer), string(buffer), string(buffer), buffer.readVarInt(),
+        return new AbilityView(uuid(buffer), string(buffer), string(buffer), string(buffer), string(buffer),
+            buffer.readBoolean(), buffer.readBoolean(), buffer.readVarInt(),
             targetSpec(buffer), optional(buffer, AbilityTargetCodec.CODEC::decode), buffer.readBoolean(),
             buffer.readBoolean(), buffer.readBoolean());
     }
@@ -240,6 +243,19 @@ public final class PlayerGameViewCodec {
             buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt());
     }
 
+    private static void roleGuide(RegistryFriendlyByteBuf buffer, net.methanium.veiled.network.view.RoleGuideEntryView value) {
+        role(buffer, value.role());
+        buffer.writeEnum(value.category());
+        buffer.writeBoolean(value.ownRole());
+        buffer.writeBoolean(value.guessable());
+    }
+
+    private static net.methanium.veiled.network.view.RoleGuideEntryView roleGuide(RegistryFriendlyByteBuf buffer) {
+        return new net.methanium.veiled.network.view.RoleGuideEntryView(
+            role(buffer), buffer.readEnum(net.methanium.veiled.network.view.RoleGuideCategory.class),
+            buffer.readBoolean(), buffer.readBoolean());
+    }
+
     private static void position(RegistryFriendlyByteBuf buffer, PositionView value) {
         buffer.writeEnum(value.kind());
         string(buffer, value.levelId());
@@ -334,6 +350,7 @@ public final class PlayerGameViewCodec {
         list(buffer, view.publicActions(), PlayerGameViewCodec::publicAction);
         preset(buffer, view.publicPreset());
         list(buffer, view.possibleRoles(), PlayerGameViewCodec::role);
+        list(buffer, view.roleGuide(), PlayerGameViewCodec::roleGuide);
         optional(buffer, view.requiredPosition(), PlayerGameViewCodec::position);
         tableLayout(buffer, view.tableLayout());
         meeting(buffer, view.meeting());
@@ -349,7 +366,8 @@ public final class PlayerGameViewCodec {
             list(buffer, PlayerGameViewCodec::ability), list(buffer, PlayerGameViewCodec::prompt),
             list(buffer, PlayerGameViewCodec::knowledge), list(buffer, PlayerGameViewCodec::player),
             list(buffer, PlayerGameViewCodec::publicAction), preset(buffer),
-            list(buffer, PlayerGameViewCodec::role), optional(buffer, PlayerGameViewCodec::position),
+            list(buffer, PlayerGameViewCodec::role), list(buffer, PlayerGameViewCodec::roleGuide),
+            optional(buffer, PlayerGameViewCodec::position),
             tableLayout(buffer), meeting(buffer), vote(buffer), optional(buffer, PlayerGameViewCodec::result));
     }
 }

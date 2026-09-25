@@ -14,7 +14,6 @@ public final class MapDefinitionValidator {
         if (map.displayName() == null || map.displayName().isBlank()) error(issues, "map.name.missing", "displayName", "Map display name is missing");
         if (map.worldTemplateId() == null || map.worldTemplateId().isBlank()) error(issues, "map.world.missing", "worldTemplateId", "World template is missing");
         if (map.playArea() == null) error(issues, "map.play_area.missing", "playArea", "Play area is missing");
-        if (map.waitingSpawn() == null) error(issues, "map.spawn.waiting_missing", "waitingSpawn", "Waiting spawn is missing");
         if (map.daySpawn() == null) error(issues, "map.spawn.day_missing", "daySpawn", "Day spawn is missing");
         if (map.playerSlots().isEmpty()) error(issues, "map.slots.empty", "playerSlots", "Map has no player slots");
         for (int index = 0; index < map.playerSlots().size(); index++) {

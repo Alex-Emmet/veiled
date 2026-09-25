@@ -14,7 +14,6 @@ public final class MapGeometryValidator {
         List<ValidationIssue> issues = new ArrayList<>();
         if (map == null || map.playArea() == null) return new ValidationReport(issues);
         CircularPlayArea area = map.playArea();
-        requireInside(area, map.waitingSpawn(), "waitingSpawn", issues);
         requireInside(area, map.daySpawn(), "daySpawn", issues);
         for (int index = 0; index < map.playerSlots().size(); index++) {
             PlayerSlot slot = map.playerSlots().get(index);

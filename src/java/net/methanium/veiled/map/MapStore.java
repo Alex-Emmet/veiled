@@ -36,9 +36,9 @@ public final class MapStore {
     private static MapDefinition migrate(MapDefinition map) {
         if (map == null) throw new IllegalArgumentException("Missing map definition");
         return switch (map.schemaVersion()) {
-            case 0 -> new MapDefinition(MapDefinition.CURRENT_SCHEMA, map.id(), map.displayName(),
-                map.worldTemplateId(), map.playArea(), map.waitingSpawn(), map.daySpawn(),
-                map.playerSlots(), map.executionPositions(), map.revision());
+            case 0, 1 -> new MapDefinition(MapDefinition.CURRENT_SCHEMA, map.id(), map.displayName(),
+                map.worldTemplateId(), map.playArea(), map.daySpawn(), map.playerSlots(),
+                map.executionPositions(), map.revision());
             case MapDefinition.CURRENT_SCHEMA -> map;
             default -> throw new IllegalArgumentException("Unsupported map schema " + map.schemaVersion());
         };

@@ -12,7 +12,7 @@ public interface MatchHost {
     void initializeParticipant(UUID playerId, PositionRegion house);
     void prepareReconnectedParticipant(UUID playerId);
     void enforceRestrictedInventory(UUID playerId);
-    void releaseParticipant(UUID playerId, PositionRegion waitingSpawn);
+    void releaseParticipant(UUID playerId);
     MatchPresentation presentation(GameSession session);
     MatchViews views(GameSession session);
 }

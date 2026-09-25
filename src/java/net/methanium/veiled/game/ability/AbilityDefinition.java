@@ -1,5 +1,8 @@
 package net.methanium.veiled.game.ability;
 
+import net.methanium.veiled.game.prompt.PromptTimeoutPolicies;
+import net.methanium.veiled.game.prompt.PromptTimeoutPolicy;
+
 public record AbilityDefinition(
     String id,
     String nameTranslationKey,
@@ -32,6 +35,7 @@ public record AbilityDefinition(
     ActionVisibility actionVisibility,
     EventRule eventRule,
     ChoiceRequirement choiceRequirement,
+    PromptTimeoutPolicy promptTimeoutPolicy,
     DysfunctionPolicy dysfunctionPolicy
 ) {
     public AbilityDefinition(
@@ -57,7 +61,7 @@ public record AbilityDefinition(
             maximumUses, targetRule, effect, AbilityAvailability.ALWAYS, TargetSpec.none(),
             null,
             TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, ActionVisibility.PRIVATE,
-            EventRules.defaultFor(trigger), ChoiceRequirement.OPTIONAL, DysfunctionPolicy.NO_EFFECT);
+            EventRules.defaultFor(trigger), ChoiceRequirement.OPTIONAL, PromptTimeoutPolicies.SKIP, DysfunctionPolicy.NO_EFFECT);
     }
 
     public AbilityDefinition(String id, String nameTranslationKey, String descriptionTranslationKey,
@@ -73,7 +77,7 @@ public record AbilityDefinition(
             targetValidationPolicy, maximumUses, targetRule, effect, availabilityRule, targetSpec,
             null,
             triggerInteraction, promptVisibility, actionVisibility, EventRules.defaultFor(trigger),
-            ChoiceRequirement.OPTIONAL, DysfunctionPolicy.NO_EFFECT);
+            ChoiceRequirement.OPTIONAL, PromptTimeoutPolicies.SKIP, DysfunctionPolicy.NO_EFFECT);
     }
 
     public AbilityDefinition(String id, String nameTranslationKey, String descriptionTranslationKey,
@@ -89,7 +93,7 @@ public record AbilityDefinition(
             resolutionStep, deliveryTiming, consumptionTiming, resetPolicy, ownerLifePolicy, pendingDeathPolicy,
             targetValidationPolicy, maximumUses, targetRule, effect, availabilityRule, targetSpec,
             targetSpecResolver, triggerInteraction, promptVisibility, actionVisibility, eventRule,
-            ChoiceRequirement.OPTIONAL, DysfunctionPolicy.NO_EFFECT);
+            ChoiceRequirement.OPTIONAL, PromptTimeoutPolicies.SKIP, DysfunctionPolicy.NO_EFFECT);
     }
 
     public AbilityDefinition(String id, String nameTranslationKey, String descriptionTranslationKey,
@@ -102,6 +106,24 @@ public record AbilityDefinition(
             TriggerInteraction triggerInteraction, PromptVisibility promptVisibility,
             ActionVisibility actionVisibility, EventRule eventRule,
             ChoiceRequirement choiceRequirement, DysfunctionPolicy dysfunctionPolicy) {
+        this(id, nameTranslationKey, descriptionTranslationKey, trigger, actionWindow, resolutionTiming,
+            resolutionStep, deliveryTiming, consumptionTiming, resetPolicy, ownerLifePolicy, pendingDeathPolicy,
+            targetValidationPolicy, maximumUses, targetRule, effect, availabilityRule, targetSpec,
+            targetSpecResolver, triggerInteraction, promptVisibility, actionVisibility, eventRule,
+            choiceRequirement, PromptTimeoutPolicies.SKIP, dysfunctionPolicy);
+    }
+
+    public AbilityDefinition(String id, String nameTranslationKey, String descriptionTranslationKey,
+            AbilityTrigger trigger, ActionWindow actionWindow, ResolutionTiming resolutionTiming,
+            ResolutionStep resolutionStep, DeliveryTiming deliveryTiming, ConsumptionTiming consumptionTiming,
+            UseResetPolicy resetPolicy, OwnerLifePolicy ownerLifePolicy,
+            PendingActionDeathPolicy pendingDeathPolicy, TargetValidationPolicy targetValidationPolicy,
+            int maximumUses, TargetRule targetRule, AbilityEffect effect, AbilityAvailabilityRule availabilityRule,
+            TargetSpec targetSpec, TargetSpecResolver targetSpecResolver,
+            TriggerInteraction triggerInteraction, PromptVisibility promptVisibility,
+            ActionVisibility actionVisibility, EventRule eventRule,
+            ChoiceRequirement choiceRequirement, PromptTimeoutPolicy promptTimeoutPolicy,
+            DysfunctionPolicy dysfunctionPolicy) {
         this.id = id;
         this.nameTranslationKey = nameTranslationKey;
         this.descriptionTranslationKey = descriptionTranslationKey;
@@ -126,6 +148,7 @@ public record AbilityDefinition(
         this.actionVisibility = actionVisibility;
         this.eventRule = eventRule == null ? EventRules.defaultFor(trigger) : eventRule;
         this.choiceRequirement = choiceRequirement;
+        this.promptTimeoutPolicy = promptTimeoutPolicy;
         this.dysfunctionPolicy = dysfunctionPolicy;
     }
 

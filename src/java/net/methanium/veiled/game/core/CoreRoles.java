@@ -130,7 +130,7 @@ public final class CoreRoles {
             }
             var replacement = context.session().players().stream()
                 .filter(player -> player.alive() && !player.id().equals(context.owner().id())).toList();
-            if (replacement.isEmpty() || !context.session().random().chance(context.session().config().mayorRedirectChance())) {
+            if (replacement.isEmpty() || !context.session().random().chance(CoreRoleParameters.MAYOR_REDIRECT_CHANCE)) {
                 return new DeathInterception.Unchanged(request);
             }
             return new DeathInterception.Redirected(new DeathRequest(context.session().random().choose(replacement).id(),

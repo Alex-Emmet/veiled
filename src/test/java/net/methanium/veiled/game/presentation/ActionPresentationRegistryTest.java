@@ -19,11 +19,11 @@ final class ActionPresentationRegistryTest {
 
     @Test
     void coreActionsHaveDataDrivenPresentationAndFallback() {
-        assertEquals("kill", ActionPresentationRegistry.forAbility("imp_kill"));
-        assertEquals("kill", ActionPresentationRegistry.forAbility("shabaloth_kill"));
-        assertEquals("protect", ActionPresentationRegistry.forAbility("monk_protect"));
-        assertEquals("poison", ActionPresentationRegistry.forAbility("poisoner_poison"));
-        assertEquals("generic", ActionPresentationRegistry.forAbility("chef_info"));
+        assertEquals("kill", ActionPresentationRegistry.presentationIdForAbility("imp_kill"));
+        assertEquals("kill", ActionPresentationRegistry.presentationIdForAbility("shabaloth_kill"));
+        assertEquals("protect", ActionPresentationRegistry.presentationIdForAbility("monk_protect"));
+        assertEquals("poison", ActionPresentationRegistry.presentationIdForAbility("poisoner_poison"));
+        assertEquals("generic", ActionPresentationRegistry.presentationIdForAbility("chef_info"));
     }
 
     @Test
@@ -33,7 +33,7 @@ final class ActionPresentationRegistryTest {
                 || definition.triggerInteraction() == TriggerInteraction.PROMPTED)
             .filter(definition -> definition.targetSpec().kind() != TargetInputKind.NONE
                 || definition.targetSpecResolver() != null)
-            .filter(definition -> ActionPresentationRegistry.forAbility(definition.id()).equals(ActionPresentationRegistry.GENERIC))
+            .filter(definition -> ActionPresentationRegistry.presentationIdForAbility(definition.id()).equals(ActionPresentationRegistry.GENERIC))
             .map(definition -> definition.id())
             .toList();
         org.junit.jupiter.api.Assertions.assertTrue(missing.isEmpty(), "Missing action presentations: " + missing);

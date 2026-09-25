@@ -70,6 +70,11 @@ public final class VeiledCommands {
                 boolean stopped = manager.stopGame();
                 send(context.getSource(), stopped ? "Veiled stopped." : "No Veiled game is running.");
             })))
+            .then(Commands.literal("night").then(Commands.literal("force").executes(context -> execute(context,
+                "Force night progress", () -> {
+                    manager(context.getSource()).forceNightProgress();
+                    send(context.getSource(), "Forced the current night input barrier to resolve.");
+                }))))
             );
     }
 
@@ -173,7 +178,6 @@ public final class VeiledCommands {
                                 StringArgumentType.getString(context, "name"));
                             send(source, "Map name updated.");
                         }))))
-                    .then(positionCommand("waiting", (admin, player, radius) -> admin.mapAdmin().setWaitingSpawn(player, radius)))
                     .then(positionCommand("day", (admin, player, radius) -> admin.mapAdmin().setDaySpawn(player, radius))))
                 .then(slotCommands())
                 .then(positionListCommand("execution", (manager, player, radius) -> manager.mapAdmin().addExecutionPosition(player, radius),
@@ -381,8 +385,7 @@ public final class VeiledCommands {
             if (map == null) throw new IllegalArgumentException("Unknown map '" + id + "'. Available maps: "
                 + manager.maps().all().stream().map(MapDefinition::id).sorted().toList());
             int playerCount = requestedPlayers == null ? 0 : requestedPlayers;
-            var report = manager.maps().analyzeCompatibility(map, playerCount,
-                manager.waitingConfig().gameConfig()).validation();
+            var report = manager.analyzeMap(map, playerCount).validation();
             if (report.valid()) {
                 send(context.getSource(), requestedPlayers == null
                     ? "Map '" + id + "' definition is valid. Capacity: " + mapCapacity(map) + "."
@@ -401,7 +404,6 @@ public final class VeiledCommands {
         send(source, List.of(
             "Draft: " + draft.id() + " (" + draft.displayName() + ")",
             "World: " + draft.worldTemplateId() + ", play area radius: " + (draft.playArea() == null ? "missing" : draft.playArea().radius()),
-            "Waiting: " + regionState(draft.waitingSpawn()),
             "Day: " + regionState(draft.daySpawn()),
             "Player slots: " + draft.playerSlots().size(),
             "Execution positions: " + draft.executionPositions().size()));
@@ -511,7 +513,6 @@ public final class VeiledCommands {
         lines.add("Display name: " + map.displayName());
         lines.add("World template: " + map.worldTemplateId());
         lines.add("Play area radius: " + (map.playArea() == null ? "missing" : map.playArea().radius()));
-        lines.add("Waiting spawn: " + regionState(map.waitingSpawn()));
         lines.add("Day spawn: " + regionState(map.daySpawn()));
         lines.add("Player slots: " + map.playerSlots().size());
         lines.add("Execution positions: " + size(map.executionPositions()));
@@ -534,11 +535,10 @@ public final class VeiledCommands {
                 + ", pullStrength=" + config.pullStrength(),
             "nightMinimumTicks=" + config.nightMinimumTicks() + ", nightMaximumTicks=" + config.nightMaximumTicks(),
             "configuredExecutionSlots=" + config.configuredExecutionSlots() + ", deadYesVoteLimit=" + config.deadYesVoteLimit(),
-            "instigatorSafeClaimCount=" + config.instigatorSafeClaimCount() + ", gameEndTicks=" + config.gameEndTicks(),
+            "gameEndTicks=" + config.gameEndTicks(),
             "nominationDelayTicks=" + config.nominationDelayTicks() + ", executionIntervalTicks=" + config.executionIntervalTicks(),
             "nightResolutionPromptTicks=" + config.nightResolutionPromptTicks(),
-            "shabalothReviveChance=" + config.shabalothReviveChance() + ", mayorRedirectChance="
-                + config.mayorRedirectChance()));
+            "eventSplashTicks=" + config.eventSplashTicks()));
         return 1;
     }
 

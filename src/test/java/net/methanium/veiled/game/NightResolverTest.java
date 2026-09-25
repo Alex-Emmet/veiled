@@ -84,9 +84,9 @@ class NightResolverTest {
         List<UUID> ids = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
         var preset = new ArchetypePreset("test", Map.of(3, new RosterCounts(2, 0, 0, 1)), Set.of());
         var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
+            1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(2, 0, 0, 1));
-        var map = new MapDefinition(1, "test", "test", "minecraft:overworld", null, null, null,
+        var map = new MapDefinition(2, "test", "test", "minecraft:overworld", null, null,
             List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), 0);
         return TestSessionFactory.create(new WaitingConfig(null, "test", config), preset, ids, map, roster);
     }
@@ -95,9 +95,9 @@ class NightResolverTest {
         List<UUID> ids = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
         var preset = new ArchetypePreset("test", Map.of(4, new RosterCounts(4, 0, 0, 0)), Set.of());
         var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
+            1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(4, 0, 0, 0));
-        var map = new MapDefinition(1, "test", "test", "minecraft:overworld", null, null, null,
+        var map = new MapDefinition(2, "test", "test", "minecraft:overworld", null, null,
             List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), 0);
         GameSession session = TestSessionFactory.create(new WaitingConfig(null, "test", config), preset, ids, map, roster);
         for (int index = 0; index < session.players().size(); index++) {

@@ -25,6 +25,12 @@ final class PlayerDiagramRenderer {
     private final DiagramSkinCache skins = new DiagramSkinCache();
     private PlayerDiagramFrame lastFrame;
 
+    DiagramPoint center() {
+        if (lastFrame == null) return null;
+        DiagramLayout layout = lastFrame.layout();
+        return new DiagramPoint(layout.centerX(), layout.centerY());
+    }
+
     void extract(GuiGraphicsExtractor graphics, Minecraft minecraft, PlayerGameView view, DiagramViewport viewport) {
         DiagramLayout layout = PlayerDiagramLayout.calculate(viewport.left(), viewport.top(), viewport.right(), viewport.bottom(),
             view.tableLayout().seatCount(), view.tableLayout().executionSlotCount());

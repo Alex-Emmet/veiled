@@ -98,12 +98,11 @@ public final class MinecraftMatchHost implements MatchHost {
         if (player != null) VeiledInventoryPolicy.enforceRestrictedStorage(player);
     }
 
-    public void releaseParticipant(UUID id, PositionRegion waitingSpawn) {
+    public void releaseParticipant(UUID id) {
         ServerPlayer player = player(id);
         if (player == null) return;
         PlayerSafetyPolicy.release(player);
         InventoryPolicy.clear(player);
         player.setGameMode(GameType.ADVENTURE);
-        if (waitingSpawn != null) teleport(player, waitingSpawn);
     }
 }

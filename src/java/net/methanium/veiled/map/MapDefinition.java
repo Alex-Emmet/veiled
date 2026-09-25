@@ -8,13 +8,12 @@ public record MapDefinition(
     String displayName,
     String worldTemplateId,
     CircularPlayArea playArea,
-    PositionRegion waitingSpawn,
     PositionRegion daySpawn,
     List<PlayerSlot> playerSlots,
     List<PositionRegion> executionPositions,
     long revision
 ) {
-    public static final int CURRENT_SCHEMA = 1;
+    public static final int CURRENT_SCHEMA = 2;
 
     public MapDefinition {
         playerSlots = List.copyOf(playerSlots == null ? List.of() : playerSlots);

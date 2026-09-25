@@ -32,6 +32,9 @@ import net.methanium.veiled.network.view.FinalPlayerView;
 import net.methanium.veiled.network.view.PositionView;
 import net.methanium.veiled.network.view.PublicActionView;
 import net.methanium.veiled.network.view.RolePublicView;
+import net.methanium.veiled.network.view.RoleGuideEntryView;
+import net.methanium.veiled.network.view.RoleGuideCategory;
+import net.methanium.veiled.game.information.InformationValueType;
 
 public final class PlayerViewService {
     public PlayerGameView build(GameSession session, UUID viewerId) {
@@ -75,6 +78,7 @@ public final class PlayerViewService {
                     value.descriptionTranslationKey(), value.team().name(), value.archetype().name(), value.scores().complexity(),
                     value.scores().stability(), value.scores().mimicry()))
                 .toList(),
+            roleGuide(session, viewer, role.id()),
             position(session, viewerId),
             new net.methanium.veiled.network.view.TableLayoutView(
                 session.map().playerSlots().size(),
@@ -95,6 +99,31 @@ public final class PlayerViewService {
                 : PrivateVoteView.inactive(),
             result(session)
         );
+    }
+
+    private List<RoleGuideEntryView> roleGuide(GameSession session, GamePlayer viewer, String ownRoleId) {
+        java.util.Set<String> grimoire = latestGrimoireRoleIds(viewer);
+        java.util.Set<String> possible = session.content().possibleRoleIds(session.publicPreset());
+        return session.content().allRoles().stream().map(role -> {
+            RoleGuideCategory category = grimoire.contains(role.id())
+                ? RoleGuideCategory.GRIMOIRE
+                : possible.contains(role.id()) ? RoleGuideCategory.POSSIBLE : RoleGuideCategory.EXISTING;
+            RolePublicView roleView = new RolePublicView(role.id(), role.nameTranslationKey(),
+                role.descriptionTranslationKey(), role.team().name(), role.archetype().name(),
+                role.scores().complexity(), role.scores().stability(), role.scores().mimicry());
+            return new RoleGuideEntryView(roleView, category, role.id().equals(ownRoleId), possible.contains(role.id()));
+        }).toList();
+    }
+
+    private java.util.Set<String> latestGrimoireRoleIds(GamePlayer viewer) {
+        List<net.methanium.veiled.game.information.KnowledgeEntry> entries = viewer.knowledge().entries();
+        for (int index = entries.size() - 1; index >= 0; index--) {
+            var entry = entries.get(index);
+            if (entry.value().type() != InformationValueType.GRIMOIRE) continue;
+            return entry.value().grimoire().stream().map(value -> value.roleId())
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+        }
+        return java.util.Set.of();
     }
 
     private GameResultView result(GameSession session) {
@@ -118,11 +147,12 @@ public final class PlayerViewService {
             && !session.statuses().hasFlag(viewer, StatusFlag.BLOCK_ACTIVE_ABILITIES)
             && ability.definition().availabilityRule().available(
                 new AbilityAvailabilityContext(session, viewer, ability, null));
+        var presentation = ActionPresentationRegistry.forAbility(ability.definition().id());
         return new AbilityView(
             ability.instanceId(), ability.definition().id(),
             ability.definition().nameTranslationKey(),
             ability.definition().descriptionTranslationKey(),
-            ActionPresentationRegistry.forAbility(ability.definition().id()),
+            presentation.id(), presentation.menu(), presentation.hotbar(),
             ability.usesRemaining(), targetSpec,
             selected == null ? null : AbilityTargetData.from(selected),
             session.actions().selectionLocked(viewer.id()), manual, available
