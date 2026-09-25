@@ -39,8 +39,11 @@ public final class MapEditorWorldController {
     }
 
     public void create(ServerPlayer editor, String mapId, double radius) {
-        RuntimeMap runtime = worlds.createNewEditorWorld(mapId, editor.getUUID(),
-            new net.methanium.veiled.world.WorldSource.ExistingLevel("minecraft:overworld"));
+        create(editor, mapId, radius, new net.methanium.veiled.world.WorldSource.ExistingLevel("minecraft:overworld"));
+    }
+
+    public void create(ServerPlayer editor, String mapId, double radius, net.methanium.veiled.world.WorldSource source) {
+        RuntimeMap runtime = worlds.createNewEditorWorld(mapId, editor.getUUID(), source);
         try {
             MinecraftPlayerAdapter.teleport(editor, runtime.level(), runtime.definition().daySpawn());
             maps.create(editor, mapId, mapId, radius);

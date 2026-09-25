@@ -70,12 +70,13 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
             requireServerThread();
             TemplateSource template = source instanceof WorldSource.Template managed
                 ? templateSource(managed.templateId(), managed.revision()) : null;
-            String sourceId = source instanceof WorldSource.Template managed
-                ? managed.templateId() : ((WorldSource.ExistingLevel) source).levelId();
+            String sourceId = source instanceof WorldSource.Template managed ? managed.templateId()
+                : source instanceof WorldSource.ExistingLevel existing ? existing.levelId() : "world directory";
             if (source instanceof WorldSource.Template && template == null) {
                 throw new IllegalStateException("Missing map template revision: " + sourceId);
             }
-            String stemSourceId = template == null ? sourceId : template.stemSourceId();
+            String stemSourceId = template != null ? template.stemSourceId()
+                : source instanceof WorldSource.Directory directory ? directory.stemSourceId() : sourceId;
             ResourceKey<Level> sourceKey = levelKey(stemSourceId);
             Identifier targetIdentifier = runtimeIdentifier(targetId);
             ResourceKey<Level> targetKey = ResourceKey.create(Registries.DIMENSION, targetIdentifier);
@@ -93,9 +94,10 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
             LevelStorageSource.LevelStorageAccess storage = runtimeStorage.createAccess(targetId);
             ServerLevel attached = null;
             try {
-                Path sourceDimension = template == null
-                    ? ((MinecraftServerWorldAccess) server).veiled$storageAccess().getDimensionPath(sourceKey)
-                    : template.dimensionData();
+                Path sourceDimension = template != null ? template.dimensionData()
+                    : source instanceof WorldSource.Directory directory
+                        ? validateWorldDirectory(directory.path()).resolve("region")
+                        : ((MinecraftServerWorldAccess) server).veiled$storageAccess().getDimensionPath(sourceKey);
                 Path targetDimension = storage.getDimensionPath(targetKey);
                 copyDirectory(sourceDimension, targetDimension);
 
@@ -234,6 +236,15 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         String encoded = java.util.Base64.getUrlEncoder().withoutPadding()
             .encodeToString(id.getBytes(java.nio.charset.StandardCharsets.UTF_8));
         return FabricLoader.getInstance().getConfigDir().resolve("veiled").resolve("map-templates").resolve(encoded);
+    }
+
+    private Path validateWorldDirectory(Path requested) throws IOException {
+        Path serverFolder = FabricLoader.getInstance().getGameDir().toRealPath();
+        Path world = requested.isAbsolute() ? requested.toRealPath() : serverFolder.resolve(requested).toRealPath();
+        if (!world.startsWith(serverFolder) || !Files.isDirectory(world.resolve("region"))) {
+            throw new IllegalArgumentException("World directory must be a world folder inside the server directory");
+        }
+        return world;
     }
 
     private void requireServerThread() {

@@ -188,6 +188,18 @@ public final class VeiledCommands {
                                     DoubleArgumentType.getDouble(context, "radius"));
                                 send(source, "Map edit started.");
                             })))))
+                .then(Commands.literal("import")
+                    .then(Commands.argument("id", StringArgumentType.word())
+                        .then(Commands.argument("directory", StringArgumentType.word())
+                            .then(Commands.argument("radius", DoubleArgumentType.doubleArg(0.1))
+                                .executes(context -> execute(context, "Import map world", () -> {
+                                    var source = context.getSource();
+                                    manager(source).importMapEditor(source.getPlayerOrException(),
+                                        StringArgumentType.getString(context, "id"),
+                                        StringArgumentType.getString(context, "directory"),
+                                        DoubleArgumentType.getDouble(context, "radius"));
+                                    send(source, "Map edit started from imported world.");
+                                }))))))
                 .then(Commands.literal("open")
                     .then(Commands.argument("id", StringArgumentType.word()).suggests(VeiledCommands::suggestMapIds)
                         .executes(context -> execute(context, "Edit map", () -> {

@@ -259,6 +259,14 @@ public final class GameManager {
 
     public void openMapEditor(ServerPlayer editor, String mapId) { editorWorlds.open(editor, mapId); }
     public void createMapEditor(ServerPlayer editor, String mapId, double radius) { editorWorlds.create(editor, mapId, radius); }
+    public void importMapEditor(ServerPlayer editor, String mapId, String directory, double radius) {
+        java.nio.file.Path path = java.nio.file.Path.of(directory);
+        if (path.isAbsolute() || path.normalize().startsWith("..")) {
+            throw new IllegalArgumentException("Use a world directory inside the server folder");
+        }
+        editorWorlds.create(editor, mapId, radius,
+            new net.methanium.veiled.world.WorldSource.Directory(path, "minecraft:overworld"));
+    }
     public void saveMapEditor(ServerPlayer editor) { editorWorlds.save(editor); }
     public void cancelMapEditor(ServerPlayer editor) { editorWorlds.cancel(editor); }
 
