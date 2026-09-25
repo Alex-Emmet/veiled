@@ -24,7 +24,7 @@ public final class WorldConfigStore {
                 block.getZ() + 0.5,
                 0, 0, 2);
             String level = values.getProperty("lobbyLevelId", fallback.dimension().identifier().toString());
-            String newMapStem = values.getProperty("newMapStemId", level);
+            String newMapStem = values.getProperty("newMapStemId", "minecraft:overworld");
             PositionRegion spawn = new PositionRegion(
                 Double.parseDouble(values.getProperty("lobbyX", Double.toString(defaultSpawn.x()))),
                 Double.parseDouble(values.getProperty("lobbyY", Double.toString(defaultSpawn.y()))),

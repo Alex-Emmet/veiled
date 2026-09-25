@@ -17,11 +17,19 @@ public final class DimensionSnapshotCopier {
         for (String name : DIMENSION_DIRECTORIES) {
             Path source = sourceDimension.resolve(name);
             if (!Files.exists(source)) continue;
-            try (var paths = Files.walk(source)) {
-                for (Path path : paths.toList()) {
-                    Path destination = targetDimension.resolve(source.relativize(path));
-                    if (Files.isDirectory(path)) Files.createDirectories(destination);
-                    else Files.copy(path, destination);
+            copyTree(source, targetDimension.resolve(name));
+        }
+    }
+
+    private static void copyTree(Path source, Path target) throws IOException {
+        try (var paths = Files.walk(source)) {
+            for (Path path : paths.toList()) {
+                Path destination = target.resolve(source.relativize(path));
+                if (Files.isDirectory(path)) {
+                    Files.createDirectories(destination);
+                } else {
+                    Files.createDirectories(destination.getParent());
+                    Files.copy(path, destination);
                 }
             }
         }

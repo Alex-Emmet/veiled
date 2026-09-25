@@ -18,6 +18,12 @@ public final class MapDraft {
         this(id, displayName, worldTemplateId, playArea, 0L, true);
     }
 
+    public MapDraft(String id, String displayName, String worldTemplateId, CircularPlayArea playArea,
+            PositionRegion daySpawn) {
+        this(id, displayName, worldTemplateId, playArea, 0L, true);
+        this.daySpawn = daySpawn;
+    }
+
     private MapDraft(String id, String displayName, String worldTemplateId, CircularPlayArea playArea,
             long baseRevision, boolean newMap) {
         this.id = id;

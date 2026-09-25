@@ -22,6 +22,7 @@ public final class MatchLifecycleController {
     private final List<Observation> queuedMorningObservations = new ArrayList<>();
     private long currentTick;
     private long nightMinimumEndTick;
+    private long nightMaximumEndTick;
     private long returnHomeArrivalDeadline;
     private int round;
     private boolean finished;
@@ -78,11 +79,18 @@ public final class MatchLifecycleController {
         phases.beginOpenEnded(MatchPhase.NIGHT_SELECTION, tick);
         session.grimoire().captureNightOpportunities();
         nightMinimumEndTick = tick + session.config().nightMinimumTicks();
+        nightMaximumEndTick = tick + session.config().nightMaximumTicks();
         session.views().publishAll();
     }
 
     private void tickNightSelection(long tick) {
-        if (tick < nightMinimumEndTick || !session.actions().allNightDecisionsResolved()) return;
+        if (tick >= nightMaximumEndTick) {
+            session.actions().forceResolveNightDecisions();
+            closeNight();
+            return;
+        }
+        if (tick < nightMinimumEndTick || !session.actions().allConnectedPlayersReady()) return;
+        session.actions().forceResolveNightDecisions(player -> !player.connected());
         closeNight();
     }
 

@@ -13,6 +13,7 @@ public interface WorldHost {
     RuntimeMap createPreviewWorld(MapDefinition map, UUID viewer);
     RuntimeMap createNewEditorWorld(String templateId, UUID editor, double initialRadius);
     RuntimeMap createNewEditorWorldFrom(String templateId, UUID editor, double initialRadius, WorldSource source);
+    RuntimeMap createMigrationWorld(MapDefinition legacyMap, UUID administrator);
     void publishEditorWorld(RuntimeMap editorWorld, MapDefinition definition);
     void discardPublishedRevision(MapDefinition definition);
     void release(RuntimeMap runtimeMap);

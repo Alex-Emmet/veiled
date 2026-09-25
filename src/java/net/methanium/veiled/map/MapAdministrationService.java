@@ -29,6 +29,10 @@ public final class MapAdministrationService {
     public MapDraft create(ServerPlayer admin, String id, String templateId, double radius) {
         return editor().createMap(admin, id, templateId, radius);
     }
+    public MapDraft create(ServerPlayer admin, String id, String templateId,
+            CircularPlayArea playArea, PositionRegion daySpawn) {
+        return editor().createMap(admin, id, templateId, playArea, daySpawn);
+    }
     public MapDraft edit(ServerPlayer admin, String id) { return editor().editMap(admin, id); }
     public void save(ServerPlayer admin) { editor().save(admin); }
     public MapDefinition prepareSave(ServerPlayer admin) { return editor().prepareSave(admin); }

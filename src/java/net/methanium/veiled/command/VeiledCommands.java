@@ -17,6 +17,7 @@ import net.methanium.veiled.map.PositionRegion;
 import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.GameStartCheck;
 import net.methanium.veiled.server.ServerRuntime;
+import net.methanium.veiled.server.VeiledPermissions;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.network.payload.RoleSetupPayload;
 import net.minecraft.commands.CommandSourceStack;
@@ -40,7 +41,7 @@ public final class VeiledCommands {
 
     private static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("veiled")
-            .requires(Commands.hasPermission(Commands.LEVEL_MODERATORS))
+            .requires(VeiledPermissions::canAdminister)
             .then(Commands.literal("status").executes(context -> execute(context, "Show status", () -> showGameInfo(context.getSource()))))
             .then(Commands.literal("players").executes(context -> execute(context, "Show players", () -> showPlayers(context.getSource()))))
             .then(Commands.literal("player").then(Commands.argument("player", EntityArgument.player())
@@ -164,6 +165,14 @@ public final class VeiledCommands {
                     .executes(context -> execute(context, "Show map", () -> showMapInfo(
                         context.getSource(), manager(context.getSource()).maps().get(
                             StringArgumentType.getString(context, "id")))))))
+            .then(Commands.literal("migrate-world")
+                .then(Commands.argument("id", StringArgumentType.word()).suggests(VeiledCommands::suggestMapIds)
+                    .executes(context -> execute(context, "Migrate map world", () -> {
+                        var source = context.getSource();
+                        String id = StringArgumentType.getString(context, "id");
+                        manager(source).migrateLegacyMap(source.getPlayerOrException(), id);
+                        send(source, "Migrated map '" + id + "' to a Veiled template.");
+                    }))))
             .then(Commands.literal("goto")
                 .then(Commands.argument("id", StringArgumentType.word()).suggests(VeiledCommands::suggestMapIds)
                     .executes(context -> execute(context, "Go to map", () -> {
@@ -602,7 +611,7 @@ public final class VeiledCommands {
             "returnHomeTicks=" + config.returnHomeTicks(),
             "positionGraceTicks=" + config.positionGraceTicks() + ", positionPullTicks=" + config.positionPullTicks()
                 + ", pullStrength=" + config.pullStrength(),
-            "nightMinimumTicks=" + config.nightMinimumTicks(),
+            "nightMinimumTicks=" + config.nightMinimumTicks() + ", nightMaximumTicks=" + config.nightMaximumTicks(),
             "configuredExecutionSlots=" + config.configuredExecutionSlots() + ", deadYesVoteLimit=" + config.deadYesVoteLimit(),
             "gameEndTicks=" + config.gameEndTicks(),
             "nominationDelayTicks=" + config.nominationDelayTicks() + ", executionIntervalTicks=" + config.executionIntervalTicks(),

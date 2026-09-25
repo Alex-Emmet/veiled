@@ -15,9 +15,11 @@ import net.methanium.veiled.network.payload.SplashPayload;
 import net.methanium.veiled.network.payload.AnswerPromptPayload;
 import net.methanium.veiled.network.payload.RoleSetupPayload;
 import net.methanium.veiled.network.payload.SetRoleEnabledPayload;
+import net.methanium.veiled.network.payload.ReadyNightPayload;
 import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.GameRuleException;
+import net.methanium.veiled.server.VeiledPermissions;
 import net.methanium.veiled.game.ability.AbilityTarget;
 
 public final class VeiledNetworking {
@@ -47,6 +49,7 @@ public final class VeiledNetworking {
 
         PayloadTypeRegistry.serverboundPlay().register(PassAbilityPayload.TYPE, PassAbilityPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(SetRoleEnabledPayload.TYPE, SetRoleEnabledPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(ReadyNightPayload.TYPE, ReadyNightPayload.CODEC);
 
         PayloadTypeRegistry
             .serverboundPlay()
@@ -92,9 +95,17 @@ public final class VeiledNetworking {
     }
 
     public static void registerServerReceivers() {
+        ServerPlayNetworking.registerGlobalReceiver(ReadyNightPayload.TYPE, (payload, context) -> {
+            GameManager manager = ServerRuntime.get(context.server());
+            try {
+                manager.readyNight(payload.matchId(), context.player().getUUID());
+            } catch (GameRuleException exception) {
+                sendFailure(context.player(), "ready_night", exception);
+                manager.resynchronize(context.player().getUUID());
+            }
+        });
         ServerPlayNetworking.registerGlobalReceiver(SetRoleEnabledPayload.TYPE, (payload, context) -> {
-            boolean permitted = net.minecraft.commands.Commands.hasPermission(net.minecraft.commands.Commands.LEVEL_MODERATORS)
-                .test(context.player().createCommandSourceStack());
+            boolean permitted = VeiledPermissions.canAdminister(context.player().createCommandSourceStack());
             if (!permitted) {
                 sendFailure(context.player(), "set_role_enabled", "PERMISSION_DENIED");
                 return;

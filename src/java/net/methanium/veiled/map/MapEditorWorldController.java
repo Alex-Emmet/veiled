@@ -24,6 +24,14 @@ public final class MapEditorWorldController {
 
     public void open(ServerPlayer editor, String mapId) {
         MapDefinition definition = repository.require(mapId);
+        if (MapDefinitionMigration.isLegacyWorldReference(definition)) {
+            throw new IllegalStateException("Map '" + mapId + "' still references the legacy Minecraft dimension '"
+                + definition.worldTemplateId() + "'. Migrate its world before editing it.");
+        }
+        if (worlds.templateState(definition) != net.methanium.veiled.world.WorldState.AVAILABLE) {
+            throw new IllegalStateException("Map '" + mapId + "' is missing template "
+                + definition.worldTemplateId() + "@" + definition.revision());
+        }
         RuntimeMap runtime = worlds.createEditorWorld(definition, editor.getUUID());
         try {
             maps.edit(editor, mapId);
@@ -38,19 +46,53 @@ public final class MapEditorWorldController {
         }
     }
 
+    public void migrateLegacy(ServerPlayer administrator, String mapId) {
+        MapDefinition legacy = repository.require(mapId);
+        if (!MapDefinitionMigration.isLegacyWorldReference(legacy)) {
+            throw new IllegalStateException("Map does not use a legacy world reference");
+        }
+        RuntimeMap runtime = worlds.createMigrationWorld(legacy, administrator.getUUID());
+        MapDefinition migrated = new MapDefinition(MapDefinition.CURRENT_SCHEMA, legacy.id(), legacy.displayName(),
+            legacy.id(), legacy.playArea(), legacy.daySpawn(), legacy.playerSlots(), legacy.executionPositions(),
+            Math.max(1L, legacy.revision() + 1L));
+        boolean published = false;
+        try {
+            worlds.publishEditorWorld(runtime, migrated);
+            published = true;
+            repository.save(migrated);
+        } catch (RuntimeException failure) {
+            if (published) {
+                try {
+                    worlds.discardPublishedRevision(migrated);
+                } catch (RuntimeException cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
+            }
+            throw failure;
+        } finally {
+            try {
+                worlds.release(runtime);
+            } catch (RuntimeException cleanup) {
+                net.methanium.veiled.Veiled.LOGGER.error(
+                    "Legacy map migration completed but runtime cleanup failed for {}", mapId, cleanup);
+            }
+        }
+    }
+
     public void create(ServerPlayer editor, String mapId, double radius) {
-        initializeNewEditor(editor, mapId, radius, worlds.createNewEditorWorld(mapId, editor.getUUID(), radius));
+        initializeNewEditor(editor, mapId, worlds.createNewEditorWorld(mapId, editor.getUUID(), radius));
     }
 
     public void create(ServerPlayer editor, String mapId, double radius, net.methanium.veiled.world.WorldSource source) {
-        initializeNewEditor(editor, mapId, radius, worlds.createNewEditorWorldFrom(mapId, editor.getUUID(), radius, source));
+        initializeNewEditor(editor, mapId, worlds.createNewEditorWorldFrom(mapId, editor.getUUID(), radius, source));
     }
 
-    private void initializeNewEditor(ServerPlayer editor, String mapId, double radius, RuntimeMap runtime) {
+    private void initializeNewEditor(ServerPlayer editor, String mapId, RuntimeMap runtime) {
         try {
             editor.setGameMode(GameType.CREATIVE);
             MinecraftPlayerAdapter.teleport(editor, runtime.level(), runtime.definition().daySpawn());
-            maps.create(editor, mapId, mapId, radius);
+            MapDefinition initial = runtime.definition();
+            maps.create(editor, mapId, initial.worldTemplateId(), initial.playArea(), initial.daySpawn());
             runtimes.put(editor.getUUID(), runtime);
         } catch (RuntimeException failure) {
             maps.abandon(editor.getUUID());

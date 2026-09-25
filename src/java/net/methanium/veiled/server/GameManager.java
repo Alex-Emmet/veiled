@@ -258,6 +258,11 @@ public final class GameManager {
     }
 
     public void openMapEditor(ServerPlayer editor, String mapId) { editorWorlds.open(editor, mapId); }
+    public void migrateLegacyMap(ServerPlayer administrator, String mapId) {
+        requireWaiting();
+        if (mapAdmin.hasActiveSessions()) throw new VeiledOperationException("Close active map editors before migrating a map.");
+        editorWorlds.migrateLegacy(administrator, mapId);
+    }
     public void createMapEditor(ServerPlayer editor, String mapId, double radius) { editorWorlds.create(editor, mapId, radius); }
     public void importMapEditor(ServerPlayer editor, String mapId, String directory, double radius) {
         java.nio.file.Path path = java.nio.file.Path.of(directory);
@@ -292,12 +297,24 @@ public final class GameManager {
         MapDefinition map = maps.get(id);
         ServerPlayer player = server.getPlayerList().getPlayer(playerId);
         if (map == null) throw new IllegalArgumentException("Unknown map: " + id);
+        requireUsableMapWorld(map);
         if (player == null) throw new IllegalArgumentException("Player is offline");
         releaseMapPreview(playerId);
         RuntimeMap preview = worldHost.createPreviewWorld(map, playerId);
         mapPreviews.put(playerId, preview);
         MinecraftPlayerAdapter.teleport(player, preview.level(), map.daySpawn());
         player.setGameMode(GameType.CREATIVE);
+    }
+
+    private void requireUsableMapWorld(MapDefinition map) {
+        if (net.methanium.veiled.map.MapDefinitionMigration.isLegacyWorldReference(map)) {
+            throw new VeiledOperationException("Map '" + map.id() + "' still uses legacy world '"
+                + map.worldTemplateId() + "'. Migrate it with /veiled map migrate-world " + map.id() + ".");
+        }
+        if (worldHost.templateState(map) != net.methanium.veiled.world.WorldState.AVAILABLE) {
+            throw new VeiledOperationException("Map '" + map.id() + "' is missing template "
+                + map.worldTemplateId() + "@" + map.revision() + ".");
+        }
     }
 
     public void nominate(UUID matchId, UUID nominator, UUID nominee) { requireSession(matchId).nominate(nominator, nominee); }
@@ -311,6 +328,7 @@ public final class GameManager {
     public void passAbility(UUID matchId, UUID actor, UUID abilityInstance) {
         requireSession(matchId).passAbility(actor, abilityInstance);
     }
+    public void readyNight(UUID matchId, UUID playerId) { requireSession(matchId).readyNight(playerId); }
     public void answerPrompt(UUID matchId, UUID player, UUID prompt, AbilityTarget target) {
         requireSession(matchId).answerPrompt(player, prompt, target);
     }
@@ -393,7 +411,16 @@ public final class GameManager {
         if (preset != null && preset.supports(playerCount) && preset.countsFor(playerCount).total() != playerCount) {
             issues.add(error("preset.player_count.mismatch", "presetId", "Preset role count does not match lobby players."));
         }
-        if (map != null) issues.addAll(analyzeMap(map, playerCount).validation().issues());
+        if (map != null) {
+            try {
+                requireUsableMapWorld(map);
+            } catch (VeiledOperationException exception) {
+                issues.add(error("map.world.unavailable", "worldTemplateId", exception.getMessage()));
+            }
+            if (!net.methanium.veiled.map.MapDefinitionMigration.isLegacyWorldReference(map)) {
+                issues.addAll(analyzeMap(map, playerCount).validation().issues());
+            }
+        }
         return new GameStartCheck(participants, issues);
     }
 

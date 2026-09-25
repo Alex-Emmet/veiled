@@ -48,8 +48,26 @@ class NightDecisionTest {
 
         assertEquals(NightDecisionState.SELECTED, session.actions().nightDecisionState(actor, ability));
         assertTrue(session.actions().nightComplete(actor));
+        assertFalse(session.actions().nightReady(actor));
+        session.actions().readyNight(actor.id());
+        session.actions().readyNight(target.id());
         session.tick(1);
         assertEquals(MatchPhase.NIGHT_RESOLUTION, session.phase());
+    }
+
+    @Test
+    void optionalAbilityCanBeSkippedByReadying() {
+        var ability = addAbility("assassin_kill");
+        assertEquals(NightDecisionState.UNRESOLVED, session.actions().nightDecisionState(actor, ability));
+        session.actions().readyNight(actor.id());
+        assertEquals(NightDecisionState.PASSED, session.actions().nightDecisionState(actor, ability));
+        assertTrue(session.actions().nightReady(actor));
+    }
+
+    @Test
+    void requiredAbilityBlocksReady() {
+        addAbility("advocate_choose");
+        assertThrows(GameRuleException.class, () -> session.actions().readyNight(actor.id()));
     }
 
     @Test
@@ -115,12 +133,30 @@ class NightDecisionTest {
     }
 
     @Test
-    void disconnectedPlayerStillBlocksNight() {
+    void disconnectedPlayerDoesNotBlockReadyPlayers() {
         var ability = addAbility("advocate_choose");
         actor.setConnected(false);
+        session.actions().readyNight(target.id());
         session.tick(1);
-        assertEquals(MatchPhase.NIGHT_SELECTION, session.phase());
-        assertEquals(NightDecisionState.UNRESOLVED, session.actions().nightDecisionState(actor, ability));
+        assertEquals(MatchPhase.NIGHT_RESOLUTION, session.phase());
+        assertTrue(session.actions().allNightDecisionsResolved());
+    }
+
+    @Test
+    void maximumNightDeadlineForcesUnresolvedChoices() throws ReflectiveOperationException {
+        var ability = addAbility("advocate_choose");
+        Field lifecycleField = GameSession.class.getDeclaredField("lifecycle");
+        lifecycleField.setAccessible(true);
+        Object lifecycle = lifecycleField.get(session);
+        Field maximumField = lifecycle.getClass().getDeclaredField("nightMaximumEndTick");
+        maximumField.setAccessible(true);
+        maximumField.setLong(lifecycle, 1L);
+
+        session.tick(1);
+
+        assertEquals(MatchPhase.NIGHT_RESOLUTION, session.phase());
+        assertTrue(session.actions().allNightDecisionsResolved());
+        assertEquals(NightDecisionState.NOT_APPLICABLE, session.actions().nightDecisionState(actor, ability));
     }
 
     @Test

@@ -58,6 +58,17 @@ public final class VeiledScreen
             minecraft.gui.setScreen(new KnowledgeScreen(this)))
             .bounds(8, 31, 90, 20).build());
 
+        if (view.phase() == MatchPhase.NIGHT_SELECTION && !view.nightReady()) {
+            Button ready = Button.builder(Component.translatable("gui.veiled.ready_night"), ignored -> {
+                net.methanium.veiled.client.VeiledClientActions.readyNight();
+                rebuildWidgets();
+            }).bounds(8, 54, 120, 20).build();
+            ready.active = view.canReadyNight();
+            if (!view.canReadyNight()) ready.setTooltip(Tooltip.create(
+                Component.translatable("gui.veiled.ready_requires_choices")));
+            addRenderableWidget(ready);
+        }
+
 
         List<ActionBarEntry> entries = actionBarEntries(view);
         for (int index = 0; index < entries.size(); index++) {
@@ -266,9 +277,10 @@ public final class VeiledScreen
         } else if (view != null
                 && (view.phase() == MatchPhase.NIGHT_SELECTION || view.phase() == MatchPhase.NIGHT_RESOLUTION)) {
             long unresolved = unresolvedOwnChoices(view);
-            Component center = unresolved > 0
-                ? Component.translatable("gui.veiled.choices_remaining", unresolved)
-                : Component.translatable("gui.veiled.night_complete");
+            Component center = view.phase() == MatchPhase.NIGHT_SELECTION && view.nightReady()
+                ? Component.translatable("gui.veiled.waiting_for_morning")
+                : unresolved > 0 ? Component.translatable("gui.veiled.choices_remaining", unresolved)
+                    : Component.translatable("gui.veiled.night_complete");
             graphics.text(font, center, (int) Math.round(centerX - font.width(center) / 2.0),
                 (int) Math.round(centerY - 5), 0xFFFFFFFF, true);
         }

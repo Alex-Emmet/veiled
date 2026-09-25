@@ -31,9 +31,9 @@ class ConfigValidatorTest {
         return new WaitingConfig("development", "auto_standard", new GameConfig(
             40, 1200,
             200, 1200, 200,
-            min, max,
-            40,
-            200,
+             min, max,
+             40,
+            200, 200,
             100, 40, 0.15,
             1, 2,
             40,

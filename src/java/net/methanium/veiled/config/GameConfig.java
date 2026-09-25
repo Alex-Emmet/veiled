@@ -10,6 +10,7 @@ public record GameConfig(
     long voterTurnMaxTicks,
     long returnHomeTicks,
     long nightMinimumTicks,
+    long nightMaximumTicks,
     long positionGraceTicks,
     long positionPullTicks,
     double pullStrength,

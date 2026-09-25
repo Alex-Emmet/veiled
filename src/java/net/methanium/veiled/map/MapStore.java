@@ -36,10 +36,7 @@ public final class MapStore {
     private static MapDefinition migrate(MapDefinition map) {
         if (map == null) throw new IllegalArgumentException("Missing map definition");
         return switch (map.schemaVersion()) {
-            case 0, 1 -> new MapDefinition(MapDefinition.CURRENT_SCHEMA, map.id(), map.displayName(),
-                map.worldTemplateId(), map.playArea(), map.daySpawn(), map.playerSlots(),
-                map.executionPositions(), map.revision());
-            case MapDefinition.CURRENT_SCHEMA -> map;
+            case 0, 1, MapDefinition.CURRENT_SCHEMA -> map;
             default -> throw new IllegalArgumentException("Unsupported map schema " + map.schemaVersion());
         };
     }
@@ -86,6 +83,10 @@ public final class MapStore {
                         Path mapFile = path.resolve("map.json");
                         MapDefinition map = migrate(GSON.fromJson(
                             Files.readString(mapFile, StandardCharsets.UTF_8), MapDefinition.class));
+                        if (map.schemaVersion() != MapDefinition.CURRENT_SCHEMA) {
+                            Veiled.LOGGER.warn("Map {} uses legacy schema {}; migrate its world with /veiled map migrate-world {}",
+                                path, map.schemaVersion(), map.id());
+                        }
                         var report = validation.validateDefinition(map);
                         if (!report.valid()) {
                             Veiled.LOGGER.warn("Rejected map {}: {}", path, report.issues());

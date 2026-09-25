@@ -108,10 +108,10 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public RuntimeMap createNewEditorWorldFrom(String templateId, UUID editor, double initialRadius, WorldSource source) {
-        if (templateEditors.containsKey(templateId) && !editor.equals(templateEditors.get(templateId))) {
+        UUID previous = templateEditors.putIfAbsent(templateId, editor);
+        if (previous != null && !editor.equals(previous)) {
             throw new IllegalStateException("Template is already being edited");
         }
-        templateEditors.put(templateId, editor);
         if (leases.values().stream().anyMatch(lease -> lease.purpose() == WorldPurpose.EDIT
                 && templateId.equals(lease.templateId()))) {
             templateEditors.remove(templateId, editor);
@@ -119,19 +119,63 @@ public final class MinecraftWorldHost implements WorldHost {
         }
         String runtimeId = "newmap_" + editor.toString().replace("-", "") + "_" + safeId(templateId)
             + "_" + UUID.randomUUID().toString().replace("-", "");
-        ServerLevel level;
+        ServerLevel level = null;
         try {
             level = backend.cloneWorld(source, runtimeId);
+            var editorSpawn = preparation.prepareNewEditor(level, config.lobbySpawn());
+            MapDefinition draft = new MapDefinition(MapDefinition.CURRENT_SCHEMA, templateId, templateId,
+                templateId, new CircularPlayArea(editorSpawn.x(), editorSpawn.z(), initialRadius),
+                editorSpawn, java.util.List.of(), java.util.List.of(), 0L);
+            leases.put(runtimeId, new WorldLease(runtimeId, WorldPurpose.EDIT, editor, templateId, level));
+            return new RuntimeMap(draft, runtimeId, level, WorldPurpose.EDIT);
         } catch (RuntimeException failure) {
+            if (level != null) {
+                try {
+                    backend.deleteWorld(runtimeId);
+                } catch (RuntimeException cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
+            }
+            leases.remove(runtimeId);
             templateEditors.remove(templateId, editor);
             throw failure;
         }
-        var editorSpawn = preparation.prepareNewEditor(level, config.lobbySpawn());
-        MapDefinition draft = new MapDefinition(MapDefinition.CURRENT_SCHEMA, templateId, templateId,
-            templateId, new CircularPlayArea(editorSpawn.x(), editorSpawn.z(), initialRadius),
-            editorSpawn, java.util.List.of(), java.util.List.of(), 0L);
-        leases.put(runtimeId, new WorldLease(runtimeId, WorldPurpose.EDIT, editor, templateId, level));
-        return new RuntimeMap(draft, runtimeId, level, WorldPurpose.EDIT);
+    }
+
+    @Override
+    public RuntimeMap createMigrationWorld(MapDefinition legacyMap, UUID administrator) {
+        String templateId = legacyMap.id();
+        UUID previous = templateEditors.putIfAbsent(templateId, administrator);
+        if (previous != null && !previous.equals(administrator)) {
+            throw new IllegalStateException("Template is already being edited");
+        }
+        if (leases.values().stream().anyMatch(lease -> lease.purpose() == WorldPurpose.EDIT
+                && templateId.equals(lease.templateId()))) {
+            templateEditors.remove(templateId, administrator);
+            throw new IllegalStateException("Template already has an editor world");
+        }
+        String runtimeId = "migration_" + administrator.toString().replace("-", "") + "_" + safeId(templateId)
+            + "_" + UUID.randomUUID().toString().replace("-", "");
+        ServerLevel level = null;
+        try {
+            level = backend.cloneWorld(new WorldSource.ExistingLevel(legacyMap.worldTemplateId()), runtimeId);
+            MapDefinition runtimeDefinition = new MapDefinition(MapDefinition.CURRENT_SCHEMA, legacyMap.id(),
+                legacyMap.displayName(), templateId, legacyMap.playArea(), legacyMap.daySpawn(),
+                legacyMap.playerSlots(), legacyMap.executionPositions(), legacyMap.revision());
+            leases.put(runtimeId, new WorldLease(runtimeId, WorldPurpose.EDIT, administrator, templateId, level));
+            return new RuntimeMap(runtimeDefinition, runtimeId, level, WorldPurpose.EDIT);
+        } catch (RuntimeException failure) {
+            if (level != null) {
+                try {
+                    backend.deleteWorld(runtimeId);
+                } catch (RuntimeException cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
+            }
+            leases.remove(runtimeId);
+            templateEditors.remove(templateId, administrator);
+            throw failure;
+        }
     }
 
     @Override
