@@ -412,7 +412,6 @@ public final class GameManager {
     public void passAbility(UUID matchId, UUID actor, UUID abilityInstance) {
         requireSession(matchId).passAbility(actor, abilityInstance);
     }
-    public void readyNight(UUID matchId, UUID playerId) { requireSession(matchId).readyNight(playerId); }
     public void answerPrompt(UUID matchId, UUID player, UUID prompt, AbilityTarget target) {
         requireSession(matchId).answerPrompt(player, prompt, target);
     }

@@ -41,10 +41,8 @@ class NightDecisionTest {
 
         assertEquals(NightDecisionState.SELECTED, session.actions().nightDecisionState(actor, ability));
         assertTrue(session.actions().nightComplete(actor));
-        assertFalse(session.actions().nightReady(actor));
-        session.actions().readyNight(actor.id());
-        session.actions().readyNight(target.id());
-        session.tick(5);
+        assertTrue(session.actions().nightComplete(target));
+        session.tick(1);
         assertEquals(MatchPhase.NIGHT_RESOLUTION, session.phase());
     }
 
@@ -61,18 +59,13 @@ class NightDecisionTest {
     }
 
     @Test
-    void optionalAbilityCanBeSkippedByReadying() {
+    void optionalAbilityRequiresSelectionOrPass() {
         var ability = addAbility("assassin_kill");
         assertEquals(NightDecisionState.UNRESOLVED, session.actions().nightDecisionState(actor, ability));
-        session.actions().readyNight(actor.id());
+        assertFalse(session.actions().nightComplete(actor));
+        session.actions().passNightAbility(actor.id(), ability.instanceId());
         assertEquals(NightDecisionState.PASSED, session.actions().nightDecisionState(actor, ability));
-        assertTrue(session.actions().nightReady(actor));
-    }
-
-    @Test
-    void requiredAbilityBlocksReady() {
-        addAbility("advocate_choose");
-        assertThrows(GameRuleException.class, () -> session.actions().readyNight(actor.id()));
+        assertTrue(session.actions().nightComplete(actor));
     }
 
     @Test
@@ -129,37 +122,25 @@ class NightDecisionTest {
     void playersWithoutDecisionsAreCompleteAutomatically() {
         assertTrue(session.actions().nightComplete(actor));
         assertTrue(session.actions().nightComplete(target));
+        assertTrue(session.actions().allNightDecisionsResolved());
     }
 
     @Test
-    void disconnectedPlayerDoesNotBlockReadyPlayers() {
+    void disconnectedPlayerStillBlocksNight() {
         var ability = addAbility("advocate_choose");
         actor.setConnected(false);
-        session.actions().readyNight(target.id());
-        assertEquals(NightDecisionState.UNRESOLVED, session.actions().nightDecisionState(actor, ability));
-        session.tick(5);
-        assertEquals(MatchPhase.NIGHT_RESOLUTION, session.phase());
-        assertTrue(session.actions().allNightDecisionsResolved());
-    }
-
-    @Test
-    void maximumNightDeadlineForcesUnresolvedChoices() {
-        session.beginLaterNightForTesting(0L);
-        var ability = addAbility("advocate_choose");
-        session.tick(19);
+        session.tick(1);
         assertEquals(MatchPhase.NIGHT_SELECTION, session.phase());
         assertEquals(NightDecisionState.UNRESOLVED, session.actions().nightDecisionState(actor, ability));
-        session.tick(20);
-
-        assertEquals(MatchPhase.NIGHT_RESOLUTION, session.phase());
-        assertTrue(session.actions().allNightDecisionsResolved());
     }
 
     @Test
     void administratorCanForceDisconnectedDecision() {
-        addAbility("advocate_choose");
+        var ability = addAbility("advocate_choose");
         actor.setConnected(false);
+        assertEquals(NightDecisionState.UNRESOLVED, session.actions().nightDecisionState(actor, ability));
         session.forceCloseNightSelection();
+        assertEquals(NightDecisionState.PASSED, session.actions().nightDecisionState(actor, ability));
         assertEquals(MatchPhase.NIGHT_RESOLUTION, session.phase());
     }
 

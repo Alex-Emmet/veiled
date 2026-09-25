@@ -22,7 +22,6 @@ public final class MatchLifecycleController {
     private final List<Observation> queuedMorningObservations = new ArrayList<>();
     private long currentTick;
     private long nightMinimumEndTick;
-    private long nightMaximumEndTick;
     private long returnHomeArrivalDeadline;
     private int round;
     private boolean finished;
@@ -79,18 +78,12 @@ public final class MatchLifecycleController {
         phases.beginOpenEnded(MatchPhase.NIGHT_SELECTION, tick);
         session.grimoire().captureNightOpportunities();
         nightMinimumEndTick = tick + session.config().nightMinimumTicks();
-        nightMaximumEndTick = tick + session.config().nightMaximumTicks();
         session.views().publishAll();
     }
 
     private void tickNightSelection(long tick) {
-        if (tick >= nightMaximumEndTick) {
-            session.actions().forceResolveNightDecisions();
-            closeNight();
-            return;
-        }
-        if (tick < nightMinimumEndTick || !session.actions().allConnectedPlayersReady()) return;
-        session.actions().forceResolveNightDecisions(player -> !player.connected());
+        if (tick < nightMinimumEndTick) return;
+        if (!session.actions().allNightDecisionsResolved()) return;
         closeNight();
     }
 
@@ -104,9 +97,9 @@ public final class MatchLifecycleController {
 
     public void forceCloseNightSelection() {
         if (phase() != MatchPhase.NIGHT_SELECTION) throw new IllegalStateException("Not during night selection");
-        session.actions().forceResolveNightDecisions();
+        int forced = session.actions().forceResolveNightDecisions();
         closeNight();
-        session.audit("admin_force_night_selection", "forced unresolved selections");
+        session.audit("admin_force_night_selection", Integer.toString(forced));
     }
 
     private void resolveNight() {

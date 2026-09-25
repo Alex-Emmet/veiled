@@ -618,7 +618,7 @@ public final class VeiledCommands {
             "returnHomeTicks=" + config.returnHomeTicks(),
             "positionGraceTicks=" + config.positionGraceTicks() + ", positionPullTicks=" + config.positionPullTicks()
                 + ", pullStrength=" + config.pullStrength(),
-            "nightMinimumTicks=" + config.nightMinimumTicks() + ", nightMaximumTicks=" + config.nightMaximumTicks(),
+            "nightMinimumTicks=" + config.nightMinimumTicks(),
             "configuredExecutionSlots=" + config.configuredExecutionSlots() + ", deadYesVoteLimit=" + config.deadYesVoteLimit(),
             "gameEndTicks=" + config.gameEndTicks(),
             "nominationDelayTicks=" + config.nominationDelayTicks() + ", executionIntervalTicks=" + config.executionIntervalTicks(),
