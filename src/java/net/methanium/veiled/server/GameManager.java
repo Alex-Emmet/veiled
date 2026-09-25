@@ -51,6 +51,7 @@ public final class GameManager {
     private final GameSessionFactory sessions;
     private final ContentCatalog content;
     private ActiveMatch activeMatch;
+    private long roleSetupRevision;
     private final java.util.Map<UUID, RuntimeMap> mapPreviews = new java.util.HashMap<>();
 
     private record ActiveMatch(GameSession session, RuntimeMap runtimeMap) {}
@@ -74,6 +75,15 @@ public final class GameManager {
                 new net.methanium.veiled.world.WorldTemplateStore(worldRoot.resolve("templates")),
                 worldRoot.resolve("runtime")), worldConfig);
         worldHost.lobby();
+        var playerStorage = ((net.methanium.veiled.mixin.PlayerListDataAccess) server.getPlayerList())
+            .veiled$playerDataStorage();
+        java.nio.file.Path playerDirectory = ((net.methanium.veiled.mixin.PlayerDataStorageAccess)
+            playerStorage).veiled$playerDirectory().toPath();
+        int repaired = PlayerDataSafety.repairDirectory(playerDirectory, worldHost.lobby());
+        if (repaired > 0) {
+            net.methanium.veiled.Veiled.LOGGER.warn(
+                "Repaired {} player data file(s) that referenced disposable Veiled runtime dimensions", repaired);
+        }
         sessions = new GameSessionFactory(server, hands, worldHost, MatchAuditStore.defaultStore(), content);
         mapAdmin = new MapAdministrationService(new MapEditorService(maps), () -> session() == null);
         editorWorlds = new MapEditorWorldController(mapAdmin, maps, worldHost);
@@ -95,21 +105,19 @@ public final class GameManager {
             .filter(issue -> issue.severity() == IssueSeverity.ERROR).map(ValidationIssue::message).toList());
         List<UUID> participants = List.copyOf(check.players());
         ArchetypePreset preset = content.preset(waitingConfig.presetId());
+        java.util.Set<String> rolePool = effectiveRolePool();
         long matchSeed = new java.util.SplittableRandom().nextLong();
+        RoleRoster preparedRoster = new RosterAllocator(content).allocate(
+            participants, preset, rolePool, List.of(), new java.util.Random(matchSeed));
+        List<String> rosterErrors = net.methanium.veiled.game.role.RosterPreflight.validate(
+            preset, preparedRoster, rolePool, content);
+        if (!rosterErrors.isEmpty()) throw new VeiledOperationException(rosterErrors);
         MatchId matchId = MatchId.create();
         MapDefinition map = maps.require(waitingConfig.mapId());
         RuntimeMap runtimeMap = null;
         GameSession candidate = null;
         try {
             runtimeMap = worldHost.createMatchWorld(map, matchId);
-            java.util.Set<String> rolePool = content.possibleRoleIds(preset).stream()
-                .filter(waitingConfig.rolePool()::enabled)
-                .collect(java.util.stream.Collectors.toUnmodifiableSet());
-            RoleRoster preparedRoster = new RosterAllocator(content).allocate(
-                participants, preset, rolePool, List.of(), new java.util.Random(matchSeed));
-            List<String> rosterErrors = net.methanium.veiled.game.role.RosterPreflight.validate(
-                preset, preparedRoster, rolePool, content);
-            if (!rosterErrors.isEmpty()) throw new VeiledOperationException(rosterErrors);
             candidate = sessions.create(matchId, waitingConfig, preset, participants, runtimeMap,
                 preparedRoster, matchSeed, rolePool);
             activeMatch = new ActiveMatch(candidate, runtimeMap);
@@ -140,25 +148,81 @@ public final class GameManager {
     public void setRoleEnabled(String roleId, boolean enabled) {
         requireWaiting();
         content.role(roleId);
+        if (!presetRolePool().contains(roleId)) {
+            throw new VeiledOperationException(List.of("Role '" + roleId
+                + "' is not available under preset '" + waitingConfig.presetId() + "'."));
+        }
         java.util.Set<String> disabled = new java.util.HashSet<>(waitingConfig.rolePool().disabledRoleIds());
         if (enabled) disabled.remove(roleId);
         else disabled.add(roleId);
         waitingConfig = waitingConfig.withRolePool(new net.methanium.veiled.config.RolePoolConfig(disabled));
         net.methanium.veiled.config.ConfigStore.saveWaitingConfig(waitingConfig);
+        roleSetupRevision++;
+        publishRoleSetup();
     }
 
     public net.methanium.veiled.network.view.RoleSetupView roleSetupView() {
         requireWaiting();
         String presetId = waitingConfig.presetId();
-        java.util.Set<String> presetRoles = presetId == null ? java.util.Set.of()
-            : content.possibleRoleIds(content.preset(presetId));
+        java.util.Set<String> presetRoles = presetRolePool();
+        java.util.Set<String> selectedRoles = effectiveRolePool();
+        int playerCount = waitingParticipants().size();
+        List<net.methanium.veiled.network.view.RoleSetupIssueView> issues = new ArrayList<>();
+        List<net.methanium.veiled.network.view.RoleSetupArchetypeView> summaries = new ArrayList<>();
+        if (presetId == null) {
+            issues.add(new net.methanium.veiled.network.view.RoleSetupIssueView(
+                net.methanium.veiled.network.view.RoleSetupIssueSeverity.ERROR,
+                "preset.missing", "No role preset selected."));
+        } else {
+            ArchetypePreset preset = content.preset(presetId);
+            if (!preset.supports(playerCount)) {
+                issues.add(new net.methanium.veiled.network.view.RoleSetupIssueView(
+                    net.methanium.veiled.network.view.RoleSetupIssueSeverity.ERROR,
+                    "role_pool.player_count", "Preset does not support " + playerCount + " players."));
+            } else {
+                var counts = preset.countsFor(playerCount);
+                for (var archetype : net.methanium.veiled.game.role.RoleArchetype.values()) {
+                    int selected = (int) selectedRoles.stream().map(content::role)
+                        .filter(role -> role.archetype() == archetype).count();
+                    summaries.add(new net.methanium.veiled.network.view.RoleSetupArchetypeView(
+                        archetype.name(), counts.get(archetype), selected));
+                }
+                new net.methanium.veiled.game.role.RolePoolValidator(content).validate(preset, playerCount, selectedRoles)
+                    .issues().forEach(issue -> issues.add(new net.methanium.veiled.network.view.RoleSetupIssueView(
+                        net.methanium.veiled.network.view.RoleSetupIssueSeverity.ERROR, issue.code(), issue.message())));
+            }
+        }
         List<net.methanium.veiled.network.view.RoleSetupEntryView> roles = content.allRoles().stream()
-            .sorted(java.util.Comparator.comparing(net.methanium.veiled.game.role.RoleDefinition::id))
+            .sorted(java.util.Comparator.comparing(net.methanium.veiled.game.role.RoleDefinition::archetype)
+                .thenComparing(net.methanium.veiled.game.role.RoleDefinition::id))
             .map(role -> new net.methanium.veiled.network.view.RoleSetupEntryView(
                 net.methanium.veiled.network.RoleViewProjector.project(role),
-                waitingConfig.rolePool().enabled(role.id()), presetRoles.contains(role.id())))
+                selectedRoles.contains(role.id()), presetRoles.contains(role.id())
+                    ? net.methanium.veiled.network.view.RoleSetupAvailability.AVAILABLE
+                    : net.methanium.veiled.network.view.RoleSetupAvailability.OUTSIDE_PRESET))
             .toList();
-        return new net.methanium.veiled.network.view.RoleSetupView(presetId, roles);
+        return new net.methanium.veiled.network.view.RoleSetupView(roleSetupRevision, presetId,
+            playerCount, summaries, roles, issues);
+    }
+
+    public java.util.Set<String> effectiveRolePool() {
+        if (waitingConfig.presetId() == null) return java.util.Set.of();
+        return presetRolePool().stream().filter(waitingConfig.rolePool()::enabled)
+            .collect(java.util.stream.Collectors.toUnmodifiableSet());
+    }
+
+    public java.util.Set<String> presetRolePool() {
+        if (waitingConfig.presetId() == null) return java.util.Set.of();
+        return content.possibleRoleIds(content.preset(waitingConfig.presetId()));
+    }
+
+    private void publishRoleSetup() {
+        var payload = new net.methanium.veiled.network.payload.RoleSetupPayload(roleSetupView(), false);
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (VeiledPermissions.canAdminister(player.createCommandSourceStack())) {
+                ServerPlayNetworking.send(player, payload);
+            }
+        }
     }
 
     public void toggleHand(UUID matchId, UUID playerId) {
@@ -232,6 +296,8 @@ public final class GameManager {
         content.preset(id);
         waitingConfig = waitingConfig.withPresetId(id);
         ConfigStore.saveWaitingConfig(waitingConfig);
+        roleSetupRevision++;
+        publishRoleSetup();
     }
 
     public void reloadConfig() {
@@ -241,6 +307,8 @@ public final class GameManager {
         content.preset(loaded.presetId());
         ConfigValidator.validate(loaded);
         waitingConfig = loaded;
+        roleSetupRevision++;
+        publishRoleSetup();
     }
 
     public void saveConfig() {
@@ -252,9 +320,25 @@ public final class GameManager {
     public MapRepository maps() { return maps; }
     public MapAdministrationService mapAdmin() { return mapAdmin; }
 
+    private net.methanium.veiled.world.WorldState mapWorldState(MapDefinition map) {
+        if (net.methanium.veiled.map.MapDefinitionMigration.isLegacyWorldReference(map)) {
+            return net.methanium.veiled.world.WorldState.UNAVAILABLE;
+        }
+        return worldHost.templateState(map);
+    }
+
     public net.methanium.veiled.map.MapCompatibilityReport analyzeMap(MapDefinition map, int playerCount) {
-        net.methanium.veiled.world.WorldState state = worldHost.templateState(map);
+        return analyzeMap(map, playerCount, mapWorldState(map));
+    }
+
+    private net.methanium.veiled.map.MapCompatibilityReport analyzeMap(
+            MapDefinition map, int playerCount, net.methanium.veiled.world.WorldState state) {
         return maps.analyzeCompatibility(map, playerCount, waitingConfig.gameConfig(), state);
+    }
+
+    public java.util.Optional<WorldLocation> persistenceAnchorFor(ServerPlayer player) {
+        if (!worldHost.isRuntimeLevel(player.level())) return java.util.Optional.empty();
+        return java.util.Optional.of(worldHost.lobby());
     }
 
     public void openMapEditor(ServerPlayer editor, String mapId) { editorWorlds.open(editor, mapId); }
@@ -411,14 +495,18 @@ public final class GameManager {
         if (preset != null && preset.supports(playerCount) && preset.countsFor(playerCount).total() != playerCount) {
             issues.add(error("preset.player_count.mismatch", "presetId", "Preset role count does not match lobby players."));
         }
+        if (preset != null && preset.supports(playerCount)) {
+            var validation = new net.methanium.veiled.game.role.RolePoolValidator(content)
+                .validate(preset, playerCount, effectiveRolePool());
+            validation.issues().forEach(issue -> issues.add(error(issue.code(), "rolePool", issue.message())));
+        }
         if (map != null) {
-            try {
-                requireUsableMapWorld(map);
-            } catch (VeiledOperationException exception) {
-                issues.add(error("map.world.unavailable", "worldTemplateId", exception.getMessage()));
-            }
-            if (!net.methanium.veiled.map.MapDefinitionMigration.isLegacyWorldReference(map)) {
-                issues.addAll(analyzeMap(map, playerCount).validation().issues());
+            net.methanium.veiled.world.WorldState state = mapWorldState(map);
+            if (net.methanium.veiled.map.MapDefinitionMigration.isLegacyWorldReference(map)) {
+                issues.add(error("map.world.legacy", "worldTemplateId", "Map '" + map.id()
+                    + "' still uses legacy world '" + map.worldTemplateId() + "'. Migrate it before starting."));
+            } else {
+                issues.addAll(analyzeMap(map, playerCount, state).validation().issues());
             }
         }
         return new GameStartCheck(participants, issues);
@@ -501,6 +589,9 @@ public final class GameManager {
         if (session() == null) {
             player.setInvisible(false);
             player.setGlowingTag(false);
+            player.setGameMode(GameType.ADVENTURE);
+            WorldLocation lobby = worldHost.lobby();
+            MinecraftPlayerAdapter.teleport(player, lobby.level(), lobby.position());
             return;
         }
         GameSession active = session();
@@ -516,18 +607,35 @@ public final class GameManager {
     }
 
     public void onDisconnect(ServerPlayer player) {
-        if (inventoryRestricted(player)) InventoryPolicy.clear(player);
         UUID playerId = player.getUUID();
-        HandState previous = hands.get(playerId);
-        hands.clear(playerId);
-        if (previous == HandState.UP) broadcastHandState(playerId, HandState.DOWN);
-        releaseMapPreview(playerId);
-        editorWorlds.abandon(player);
-        if (session() == null) {
-            mapAdmin.abandon(playerId);
-            return;
+        GameSession active = session();
+        if (active != null) {
+            GamePlayer gamePlayer = active.findPlayer(playerId);
+            if (gamePlayer != null) gamePlayer.setConnected(false);
         }
-        GamePlayer gamePlayer = session().findPlayer(playerId);
-        if (gamePlayer != null) gamePlayer.setConnected(false);
+        RuntimeException failure = null;
+        try { if (inventoryRestricted(player)) InventoryPolicy.clear(player); }
+        catch (RuntimeException exception) { failure = appendFailure(failure, exception); }
+        try {
+            HandState previous = hands.get(playerId);
+            hands.clear(playerId);
+            if (previous == HandState.UP) broadcastHandState(playerId, HandState.DOWN);
+        } catch (RuntimeException exception) { failure = appendFailure(failure, exception); }
+        try { releaseMapPreview(playerId); }
+        catch (RuntimeException exception) { failure = appendFailure(failure, exception); }
+        try { editorWorlds.abandon(player); }
+        catch (RuntimeException exception) { failure = appendFailure(failure, exception); }
+        if (active == null) {
+            try { mapAdmin.abandon(playerId); }
+            catch (RuntimeException exception) { failure = appendFailure(failure, exception); }
+        }
+        if (failure != null) net.methanium.veiled.Veiled.LOGGER.error(
+            "One or more Veiled disconnect cleanup operations failed for {}", player.getGameProfile().name(), failure);
+    }
+
+    private static RuntimeException appendFailure(RuntimeException current, RuntimeException next) {
+        if (current == null) return next;
+        current.addSuppressed(next);
+        return current;
     }
 }

@@ -47,8 +47,13 @@ public final class RosterAllocator {
         }
 
         RosterCounts actual = publicCounts;
+        List<RoleDefinition> baseSelection = new ArrayList<>(selected);
+        boolean modifiersSelected = false;
         for (RoleDefinition role : selected) {
-            if (role.rosterModifier().changesRoster()) actual = role.rosterModifier().modify(actual);
+            if (role.rosterModifier().changesRoster()) {
+                actual = role.rosterModifier().modify(actual);
+                modifiersSelected = true;
+            }
         }
         if (actual.villagers() < 0 || actual.burdeners() < 0
                 || actual.accomplices() < 0 || actual.instigators() < 0) {
@@ -58,7 +63,25 @@ public final class RosterAllocator {
             throw new IllegalStateException("Roster modifier changed total player count");
         }
 
-        reconcile(selected, selectedIds, rolePool, actual, random);
+        try {
+            if (modifiersSelected) {
+                reconcile(selected, selectedIds, rolePool, actual, random);
+                if (!RosterPreflight.validate(preset, new RoleRoster(Map.of(), List.copyOf(selected), actual),
+                        rolePool, content).isEmpty()) throw new IllegalStateException("Roster claims are invalid");
+            }
+        } catch (IllegalStateException failure) {
+            selected.clear();
+            selected.addAll(baseSelection);
+            selectedIds.clear();
+            selected.forEach(role -> selectedIds.add(role.id()));
+            for (RoleArchetype archetype : RoleArchetype.values()) {
+                int amount = publicCounts.get(archetype) - (int) selected.stream()
+                    .filter(role -> role.archetype() == archetype).count();
+                if (amount < 0) throw failure;
+                addCandidates(selected, selectedIds, rolePool, archetype, amount, random, false);
+            }
+            actual = publicCounts;
+        }
         if (selected.size() != playerIds.size()) throw new IllegalStateException("Role count does not match player count");
         Collections.shuffle(selected, random);
         List<UUID> shuffledPlayers = new ArrayList<>(playerIds);

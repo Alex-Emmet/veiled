@@ -110,10 +110,13 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
             } catch (Throwable failure) {
                 active.remove(targetId);
                 if (attached != null) {
-                    try { lifecycle.unregister(targetKey, attached); lifecycle.close(attached); }
+                    try { lifecycle.unregister(targetKey, attached); }
+                    catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
+                    try { lifecycle.close(attached); }
                     catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
                 }
-                storage.safeClose();
+                try { storage.safeClose(); }
+                catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
                 try {
                     deleteTree(root);
                 } catch (Throwable cleanup) {
@@ -144,32 +147,37 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
 
     @Override
     public void deleteWorld(String id) {
+        RuntimeLevel runtime = active.get(id);
+        if (runtime == null) return;
         try {
             requireServerThread();
-            RuntimeLevel runtime = active.get(id);
-            if (runtime == null) return;
-            if (!runtime.level().players().isEmpty()) {
-                throw new IllegalStateException("Cannot unload a dimension containing players: " + id);
-            }
-            if (runtime.releaseState == RuntimeReleaseState.ATTACHED) {
-                lifecycle.unregister(runtime.key(), runtime.level());
-                runtime.releaseState = RuntimeReleaseState.UNREGISTERED;
-            }
-            if (runtime.releaseState == RuntimeReleaseState.UNREGISTERED) {
-                lifecycle.close(runtime.level());
-                runtime.releaseState = RuntimeReleaseState.LEVEL_CLOSED;
-            }
-            if (runtime.releaseState == RuntimeReleaseState.LEVEL_CLOSED) {
-                runtime.storage().close();
-                runtime.releaseState = RuntimeReleaseState.STORAGE_CLOSED;
-            }
-            deleteTree(runtime.root());
-            active.remove(id, runtime);
+            releaseRuntime(id, runtime);
         } catch (Throwable failure) {
+            Veiled.LOGGER.error("Failed to release Veiled runtime {} while in state {}", id, runtime.releaseState, failure);
             if (failure instanceof RuntimeException runtimeFailure) throw runtimeFailure;
             if (failure instanceof Error error) throw error;
             throw new IllegalStateException(failure);
         }
+    }
+
+    private void releaseRuntime(String id, RuntimeLevel runtime) throws IOException {
+        if (!runtime.level().players().isEmpty()) {
+            throw new IllegalStateException("Cannot unload a dimension containing players: " + id);
+        }
+        if (runtime.releaseState == RuntimeReleaseState.ATTACHED) {
+            lifecycle.unregister(runtime.key(), runtime.level());
+            runtime.releaseState = RuntimeReleaseState.UNREGISTERED;
+        }
+        if (runtime.releaseState == RuntimeReleaseState.UNREGISTERED) {
+            lifecycle.close(runtime.level());
+            runtime.releaseState = RuntimeReleaseState.LEVEL_CLOSED;
+        }
+        if (runtime.releaseState == RuntimeReleaseState.LEVEL_CLOSED) {
+            runtime.storage().close();
+            runtime.releaseState = RuntimeReleaseState.STORAGE_CLOSED;
+        }
+        deleteTree(runtime.root());
+        active.remove(id, runtime);
     }
 
     @Override

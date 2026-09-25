@@ -20,11 +20,19 @@ final class TestSessionFactory {
     private TestSessionFactory() {}
 
     static GameSession create(int count) {
+        return create(count, 1, 1);
+    }
+
+    static GameSession createForNightTest(int count) {
+        return create(count, 5, 20);
+    }
+
+    private static GameSession create(int count, long nightMinimumTicks, long nightMaximumTicks) {
         List<UUID> ids = java.util.stream.IntStream.range(0, count)
             .mapToObj(ignored -> UUID.randomUUID())
             .toList();
         var preset = new ArchetypePreset("test", Map.of(count, new RosterCounts(count, 0, 0, 0)), Set.of());
-        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, nightMinimumTicks, nightMaximumTicks, 1,
             1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(count, 0, 0, 0));
         var map = new MapDefinition(2, "test", "test", "minecraft:overworld", null, null,

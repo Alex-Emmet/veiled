@@ -87,7 +87,7 @@ public final class VeiledCommands {
             .then(Commands.literal("setup").executes(context -> execute(context, "Open role setup", () -> {
                 ServerPlayer player = context.getSource().getPlayerOrException();
                 GameManager manager = manager(context.getSource());
-                ServerPlayNetworking.send(player, new RoleSetupPayload(manager.roleSetupView()));
+                ServerPlayNetworking.send(player, new RoleSetupPayload(manager.roleSetupView(), true));
             })))
             .then(Commands.literal("enable").then(Commands.argument("id", StringArgumentType.word())
                 .suggests(VeiledCommands::suggestRoleIds)
@@ -104,9 +104,11 @@ public final class VeiledCommands {
                     send(context.getSource(), "Disabled role '" + id + "'.");
                 }))))
             .then(Commands.literal("list").executes(context -> {
-                var waiting = manager(context.getSource()).waitingConfig();
+                GameManager manager = manager(context.getSource());
+                var presetRoles = manager.effectiveRolePool();
                 send(context.getSource(), net.methanium.veiled.game.role.RoleRegistry.all().stream()
-                    .map(role -> role.id() + "=" + (waiting.rolePool().enabled(role.id()) ? "enabled" : "disabled"))
+                    .map(role -> role.id() + "=" + (!manager.presetRolePool().contains(role.id())
+                        ? "outside-preset" : (presetRoles.contains(role.id()) ? "enabled" : "disabled")))
                     .sorted().toList());
                 return 1;
             }));
@@ -155,7 +157,12 @@ public final class VeiledCommands {
                         send(context.getSource(), "Selected map '" + id + "'.");
                     }))))
             .then(Commands.literal("list").executes(context -> {
-                send(context.getSource(), "Maps: " + manager(context.getSource()).maps().all().stream().map(MapDefinition::id).sorted().toList());
+                var maps = manager(context.getSource()).maps();
+                send(context.getSource(), "Maps: " + maps.all().stream().map(MapDefinition::id).sorted().toList());
+                if (!maps.legacyMaps().isEmpty()) {
+                    send(context.getSource(), "Legacy maps requiring migration: " + maps.legacyMaps().stream()
+                        .map(map -> map.id() + " -> " + map.worldTemplateId()).sorted().toList());
+                }
                 return 1;
             }))
             .then(Commands.literal("show").executes(context -> execute(context, "Show map", () -> showMapInfo(

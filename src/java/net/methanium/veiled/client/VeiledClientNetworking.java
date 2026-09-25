@@ -13,6 +13,8 @@ import net.methanium.veiled.network.payload.HandStatePayload;
 import net.methanium.veiled.network.payload.SplashPayload;
 import net.methanium.veiled.network.payload.RoleSetupPayload;
 import net.methanium.veiled.client.screen.RoleSetupScreen;
+import net.methanium.veiled.client.screen.RoleInfoScreen;
+import net.minecraft.client.gui.screens.Screen;
 
 public final class VeiledClientNetworking {
     private VeiledClientNetworking() {}
@@ -20,9 +22,11 @@ public final class VeiledClientNetworking {
     public static void register() {
         ClientPlayNetworking.registerGlobalReceiver(RoleSetupPayload.TYPE, (payload, context) ->
             context.client().execute(() -> {
-                ClientRoleSetupState.update(payload.view());
-                if (context.client().gui.screen() instanceof RoleSetupScreen screen) screen.refresh();
-                else context.client().gui.setScreen(new RoleSetupScreen());
+                if (!ClientRoleSetupState.update(payload.view())) return;
+                Screen current = context.client().gui.screen();
+                if (payload.open()) context.client().gui.setScreen(new RoleSetupScreen());
+                else if (current instanceof RoleSetupScreen screen) screen.refresh();
+                else if (current instanceof RoleInfoScreen info && info.roleSetupMode()) info.refreshFromView();
             }));
         ClientPlayNetworking.registerGlobalReceiver(
             HandStatePayload.TYPE,

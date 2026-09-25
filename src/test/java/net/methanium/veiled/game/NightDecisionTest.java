@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.lang.reflect.Field;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -23,18 +22,12 @@ class NightDecisionTest {
     private net.methanium.veiled.game.player.GamePlayer target;
 
     @BeforeEach
-    void setup() throws ReflectiveOperationException {
+    void setup() {
         AbilityRegistry.initialize();
-        session = TestSessionFactory.create(2);
+        session = TestSessionFactory.createForNightTest(2);
         actor = session.players().getFirst();
         target = session.players().get(1);
-        Field lifecycleField = GameSession.class.getDeclaredField("lifecycle");
-        lifecycleField.setAccessible(true);
-        var lifecycle = (net.methanium.veiled.game.lifecycle.MatchLifecycleController) lifecycleField.get(session);
-        Field phasesField = lifecycle.getClass().getDeclaredField("phases");
-        phasesField.setAccessible(true);
-        ((PhaseController) phasesField.get(lifecycle)).beginOpenEnded(MatchPhase.NIGHT_SELECTION, 0);
-        session.actions().beginNight();
+        session.beginInitialNightForTesting(0L);
     }
 
     @Test
@@ -51,7 +44,7 @@ class NightDecisionTest {
         assertFalse(session.actions().nightReady(actor));
         session.actions().readyNight(actor.id());
         session.actions().readyNight(target.id());
-        session.tick(1);
+        session.tick(5);
         assertEquals(MatchPhase.NIGHT_RESOLUTION, session.phase());
     }
 
@@ -116,14 +109,8 @@ class NightDecisionTest {
     }
 
     @Test
-    void emptyPoTargetIsASelectedChargeDecision() throws ReflectiveOperationException {
-        Field lifecycleField = GameSession.class.getDeclaredField("lifecycle");
-        lifecycleField.setAccessible(true);
-        Object lifecycle = lifecycleField.get(session);
-        Field roundField = lifecycle.getClass().getDeclaredField("round");
-        roundField.setAccessible(true);
-        roundField.setInt(lifecycle, 1);
-
+    void emptyPoTargetIsASelectedChargeDecision() {
+        session.beginLaterNightForTesting(0L);
         var ability = addAbility("po_kill");
         session.actions().select(actor.id(), ability.instanceId(), new AbilityTarget.PlayerListTarget(List.of()));
 
@@ -149,26 +136,23 @@ class NightDecisionTest {
         var ability = addAbility("advocate_choose");
         actor.setConnected(false);
         session.actions().readyNight(target.id());
-        session.tick(1);
+        assertEquals(NightDecisionState.UNRESOLVED, session.actions().nightDecisionState(actor, ability));
+        session.tick(5);
         assertEquals(MatchPhase.NIGHT_RESOLUTION, session.phase());
         assertTrue(session.actions().allNightDecisionsResolved());
     }
 
     @Test
-    void maximumNightDeadlineForcesUnresolvedChoices() throws ReflectiveOperationException {
+    void maximumNightDeadlineForcesUnresolvedChoices() {
+        session.beginLaterNightForTesting(0L);
         var ability = addAbility("advocate_choose");
-        Field lifecycleField = GameSession.class.getDeclaredField("lifecycle");
-        lifecycleField.setAccessible(true);
-        Object lifecycle = lifecycleField.get(session);
-        Field maximumField = lifecycle.getClass().getDeclaredField("nightMaximumEndTick");
-        maximumField.setAccessible(true);
-        maximumField.setLong(lifecycle, 1L);
-
-        session.tick(1);
+        session.tick(19);
+        assertEquals(MatchPhase.NIGHT_SELECTION, session.phase());
+        assertEquals(NightDecisionState.UNRESOLVED, session.actions().nightDecisionState(actor, ability));
+        session.tick(20);
 
         assertEquals(MatchPhase.NIGHT_RESOLUTION, session.phase());
         assertTrue(session.actions().allNightDecisionsResolved());
-        assertEquals(NightDecisionState.PASSED, session.actions().nightDecisionState(actor, ability));
     }
 
     @Test

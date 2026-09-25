@@ -40,14 +40,16 @@ public final class MapEditorWorldController {
             MinecraftPlayerAdapter.teleport(editor, runtime.level(), definition.daySpawn());
         } catch (RuntimeException failure) {
             runtimes.remove(editor.getUUID(), runtime);
-            maps.abandon(editor.getUUID());
-            discard(editor, runtime);
+            try { maps.abandon(editor.getUUID()); }
+            catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
+            try { discard(editor, runtime); }
+            catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
             throw failure;
         }
     }
 
     public void migrateLegacy(ServerPlayer administrator, String mapId) {
-        MapDefinition legacy = repository.require(mapId);
+        MapDefinition legacy = repository.requireForMigration(mapId);
         if (!MapDefinitionMigration.isLegacyWorldReference(legacy)) {
             throw new IllegalStateException("Map does not use a legacy world reference");
         }

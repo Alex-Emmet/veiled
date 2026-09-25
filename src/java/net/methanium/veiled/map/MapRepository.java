@@ -14,6 +14,7 @@ public final class MapRepository {
     private final MapCompatibilityAnalyzer compatibility;
     private final MapStore store;
     private final Map<String, MapDefinition> maps = new LinkedHashMap<>();
+    private final Map<String, MapDefinition> legacyMaps = new LinkedHashMap<>();
 
     public MapRepository(MapStore store, MapValidationService validation) {
         this.store = store;
@@ -43,6 +44,21 @@ public final class MapRepository {
     }
 
     public Collection<MapDefinition> all() { return List.copyOf(maps.values()); }
+    public MapDefinition getLegacy(String id) { return legacyMaps.get(id); }
+    public MapDefinition requireLegacy(String id) {
+        MapDefinition map = legacyMaps.get(id);
+        if (map == null) throw new IllegalArgumentException("Unknown legacy map: " + id);
+        return map;
+    }
+    public Collection<MapDefinition> legacyMaps() { return List.copyOf(legacyMaps.values()); }
+
+    public MapDefinition requireForMigration(String id) {
+        MapDefinition current = maps.get(id);
+        if (current != null && MapDefinitionMigration.isLegacyWorldReference(current)) return current;
+        MapDefinition legacy = legacyMaps.get(id);
+        if (legacy != null) return legacy;
+        throw new IllegalArgumentException("Map is not available for migration: " + id);
+    }
 
     public boolean templateUsedByOtherMap(String templateId, String mapId) {
         return maps.values().stream().anyMatch(map -> !map.id().equals(mapId)
@@ -51,8 +67,11 @@ public final class MapRepository {
 
     public void reload() {
         maps.clear();
+        legacyMaps.clear();
         try {
-            for (MapDefinition map : store.loadAll()) maps.put(map.id(), map);
+            MapStore.LoadedMaps loaded = store.loadAll();
+            for (MapDefinition map : loaded.current()) maps.put(map.id(), map);
+            for (MapDefinition map : loaded.legacy()) legacyMaps.put(map.id(), map);
         } catch (IOException exception) {
             throw new IllegalStateException("Unable to load Veiled maps", exception);
         }
@@ -62,6 +81,7 @@ public final class MapRepository {
         try {
             store.save(map);
             maps.put(map.id(), map);
+            legacyMaps.remove(map.id());
         } catch (IOException exception) {
             throw new IllegalStateException("Unable to save map " + map.id(), exception);
         }

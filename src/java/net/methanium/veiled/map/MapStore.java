@@ -17,6 +17,7 @@ import com.google.gson.GsonBuilder;
 import net.methanium.veiled.Veiled;
 
 public final class MapStore {
+    public record LoadedMaps(List<MapDefinition> current, List<MapDefinition> legacy) {}
     private static final Gson GSON =
         new GsonBuilder()
             .setPrettyPrinting()
@@ -70,11 +71,12 @@ public final class MapStore {
         }
     }
 
-    public List<MapDefinition> loadAll() throws IOException {
+    public LoadedMaps loadAll() throws IOException {
         Files.createDirectories(directory);
 
         try (var stream = Files.list(directory)) {
             List<MapDefinition> maps = new ArrayList<>();
+            List<MapDefinition> legacy = new ArrayList<>();
             Set<String> ids = new HashSet<>();
             stream
                 .filter(Files::isDirectory)
@@ -83,23 +85,21 @@ public final class MapStore {
                         Path mapFile = path.resolve("map.json");
                         MapDefinition map = migrate(GSON.fromJson(
                             Files.readString(mapFile, StandardCharsets.UTF_8), MapDefinition.class));
-                        if (map.schemaVersion() != MapDefinition.CURRENT_SCHEMA) {
-                            Veiled.LOGGER.warn("Map {} uses legacy schema {}; migrate its world with /veiled map migrate-world {}",
-                                path, map.schemaVersion(), map.id());
-                        }
-                        var report = validation.validateDefinition(map);
-                        if (!report.valid()) {
-                            Veiled.LOGGER.warn("Rejected map {}: {}", path, report.issues());
-                        } else if (!ids.add(map.id())) {
+                        if (!ids.add(map.id())) {
                             Veiled.LOGGER.warn("Rejected map {}: duplicate map ID '{}'", path, map.id());
+                        } else if (map.schemaVersion() != MapDefinition.CURRENT_SCHEMA) {
+                            legacy.add(map);
+                            Veiled.LOGGER.warn("Loaded legacy map {} schema {}; migration required", map.id(), map.schemaVersion());
                         } else {
-                            maps.add(map);
+                            var report = validation.validateDefinition(map);
+                            if (!report.valid()) Veiled.LOGGER.warn("Rejected map {}: {}", path, report.issues());
+                            else maps.add(map);
                         }
                     } catch (IOException | RuntimeException exception) {
                         Veiled.LOGGER.warn("Rejected map {}: {}", path, exception.getMessage());
                     }
                 });
-            return List.copyOf(maps);
+            return new LoadedMaps(List.copyOf(maps), List.copyOf(legacy));
         }
     }
 }

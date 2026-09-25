@@ -113,7 +113,6 @@ public final class VeiledNetworking {
             GameManager manager = ServerRuntime.get(context.server());
             try {
                 manager.setRoleEnabled(payload.roleId(), payload.enabled());
-                ServerPlayNetworking.send(context.player(), new RoleSetupPayload(manager.roleSetupView()));
             } catch (RuntimeException exception) {
                 sendFailure(context.player(), "set_role_enabled", exception.getMessage() == null
                     ? exception.getClass().getSimpleName() : exception.getMessage());

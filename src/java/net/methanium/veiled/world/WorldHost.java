@@ -4,9 +4,11 @@ import java.util.UUID;
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.RuntimeMap;
 import net.methanium.veiled.game.MatchId;
+import net.minecraft.server.level.ServerLevel;
 
 public interface WorldHost {
     WorldLocation lobby();
+    boolean isRuntimeLevel(ServerLevel level);
     WorldState templateState(MapDefinition map);
     RuntimeMap createMatchWorld(MapDefinition map, MatchId matchId);
     RuntimeMap createEditorWorld(MapDefinition map, UUID editor);

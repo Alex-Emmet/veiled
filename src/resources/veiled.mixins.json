@@ -4,7 +4,10 @@
   "mixins": [
     "InventoryMixin",
     "SlotMixin",
-    "MinecraftServerWorldAccess"
+    "MinecraftServerWorldAccess",
+    "PlayerListDataAccess",
+    "PlayerDataStorageAccess",
+    "PlayerDataStorageMixin"
   ],
   "client": [
     "client.SlotPositionMixin",
