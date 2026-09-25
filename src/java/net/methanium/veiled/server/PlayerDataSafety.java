@@ -9,12 +9,10 @@ import java.util.Optional;
 
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.map.PositionRegion;
-import net.methanium.veiled.world.WorldLocation;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtOps;
-import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
@@ -26,27 +24,25 @@ public final class PlayerDataSafety {
     private PlayerDataSafety() {}
 
     public static boolean pointsAtRuntime(CompoundTag tag) {
-        Optional<ServerPlayer.SavedPosition> saved = tag.read(ServerPlayer.SavedPosition.MAP_CODEC);
-        return saved.flatMap(ServerPlayer.SavedPosition::dimension)
-            .map(ResourceKey::identifier)
-            .map(identifier -> identifier.getNamespace().equals(RUNTIME_NAMESPACE)
-                && identifier.getPath().startsWith(RUNTIME_PREFIX))
+        // Read the raw field: a broken Pos or Rotation must not hide a stale dimension.
+        return tag.getString("Dimension").map(value -> value.startsWith(RUNTIME_NAMESPACE + ":" + RUNTIME_PREFIX))
             .orElse(false);
     }
 
-    public static void rewriteToAnchor(Path playerFile, WorldLocation anchor) {
+    public static void rewriteToAnchor(Path playerFile, PlayerPersistenceAnchor anchor) {
         try {
             CompoundTag tag = NbtIo.readCompressed(playerFile, NbtAccounter.unlimitedHeap());
             if (!pointsAtRuntime(tag)) return;
             logRepair(playerFile, tag, anchor);
             rewritePosition(tag, anchor);
+            backup(playerFile);
             writeAtomically(playerFile, tag);
         } catch (IOException exception) {
             throw new IllegalStateException("Could not repair player data " + playerFile, exception);
         }
     }
 
-    public static int repairDirectory(Path playerDirectory, WorldLocation anchor) {
+    public static int repairDirectory(Path playerDirectory, PlayerPersistenceAnchor anchor) {
         if (!Files.isDirectory(playerDirectory)) return 0;
         int repaired = 0;
         try (var files = Files.list(playerDirectory)) {
@@ -58,6 +54,7 @@ public final class PlayerDataSafety {
                     if (!pointsAtRuntime(tag)) continue;
                     logRepair(file, tag, anchor);
                     rewritePosition(tag, anchor);
+                    backup(file);
                     writeAtomically(file, tag);
                     repaired++;
                 } catch (RuntimeException | IOException failure) {
@@ -70,30 +67,40 @@ public final class PlayerDataSafety {
         return repaired;
     }
 
-    public static void rewritePosition(CompoundTag tag, WorldLocation anchor) {
+    public static void rewritePosition(CompoundTag tag, PlayerPersistenceAnchor anchor) {
         PositionRegion position = anchor.position();
+        tag.remove("Dimension");
+        tag.remove("Pos");
+        tag.remove("Rotation");
         var saved = new ServerPlayer.SavedPosition(
-            Optional.of(anchor.level().dimension()),
+            Optional.of(anchor.dimension()),
             Optional.of(new Vec3(position.x(), position.y(), position.z())),
             Optional.of(new Vec2(position.yaw(), position.pitch())));
         tag.store(ServerPlayer.SavedPosition.MAP_CODEC, NbtOps.INSTANCE, saved);
     }
 
-    private static void logRepair(Path file, CompoundTag tag, WorldLocation anchor) {
-        var oldPosition = tag.read(ServerPlayer.SavedPosition.MAP_CODEC);
+    private static void logRepair(Path file, CompoundTag tag, PlayerPersistenceAnchor anchor) {
         Veiled.LOGGER.warn("Repairing player {} from disposable dimension {} to permanent lobby {}",
-            file.getFileName(), oldPosition.flatMap(ServerPlayer.SavedPosition::dimension)
-                .map(key -> key.identifier().toString()).orElse("<unknown>"),
-            anchor.level().dimension().identifier());
+            file.getFileName(), tag.getString("Dimension").orElse("<unknown>"),
+            anchor.dimension().identifier());
+    }
+
+    private static void backup(Path target) throws IOException {
+        Path backup = target.resolveSibling(target.getFileName() + ".pre-veiled-repair");
+        if (!Files.exists(backup)) Files.copy(target, backup, StandardCopyOption.COPY_ATTRIBUTES);
     }
 
     private static void writeAtomically(Path target, CompoundTag tag) throws IOException {
-        Path temporary = target.resolveSibling(target.getFileName() + ".veiled.tmp");
-        NbtIo.writeCompressed(tag, temporary);
+        Path temporary = Files.createTempFile(target.getParent(), target.getFileName() + ".veiled-", ".tmp");
         try {
-            Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException ignored) {
-            Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+            NbtIo.writeCompressed(tag, temporary);
+            try {
+                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException ignored) {
+                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(temporary);
         }
     }
 }

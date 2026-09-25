@@ -47,6 +47,7 @@ import net.methanium.veiled.game.history.ExecutionRecord;
 import net.methanium.veiled.game.history.MatchLedger;
 import net.methanium.veiled.game.history.MeetingRecord;
 import net.methanium.veiled.game.meeting.MeetingController;
+import net.methanium.veiled.game.meeting.MeetingState;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.player.SeatService;
 import net.methanium.veiled.game.prompt.PromptService;
@@ -115,6 +116,13 @@ public final class GameSession {
     private GameOutcome outcome;
     private boolean closed;
     private boolean presentationStarted;
+    private boolean journalClosed;
+    private boolean auditSaved;
+    private boolean transientStateCleared;
+    private boolean presentationEnded;
+    private boolean positionsCleared;
+    private final Set<UUID> releasedParticipants = new java.util.HashSet<>();
+    private final Set<UUID> endedViews = new java.util.HashSet<>();
 
     public GameSession(
         MatchHost host,
@@ -465,14 +473,16 @@ public final class GameSession {
 
     void beginInitialNightForTesting(long tick) {
         lifecycle.initializeTick(tick);
-        journal = MatchJournal.open(this);
+        if (journal != null) journal.close();
+        journal = MatchJournal.inMemory(this);
         lifecycle.beginInitialNight();
     }
 
     void beginLaterNightForTesting(long tick) {
         lifecycle.initializeTick(tick);
         lifecycle.advanceRound();
-        journal = MatchJournal.open(this);
+        if (journal != null) journal.close();
+        journal = MatchJournal.inMemory(this);
         lifecycle.beginInitialNight();
     }
 
@@ -549,8 +559,14 @@ public final class GameSession {
     }
 
     public void onResolutionStable() {
+        if (phase() == MatchPhase.GAME_END) return;
         meeting.removeDeadExecutionBoardOccupants();
         meeting.onResolutionStable();
+        if (phase() == MatchPhase.FREE_DAY || phase() == MatchPhase.MEETING
+                && meeting.state() != MeetingState.EXECUTING
+                && meeting.state() != MeetingState.FINISHED) {
+            if (checkWinConditions()) beginGameEnd();
+        }
     }
     public boolean executePlayer(UUID playerId) {
         List<DeathRecord> records = executionService.execute(
@@ -565,29 +581,89 @@ public final class GameSession {
 
     public void shutdown() {
         if (closed) return;
-        closed = true;
-        if (journal != null) {
-            if (outcome == null) {
-                journal.section("Match End");
-                journal.line("The match ended without a resolved winner.");
-            }
-            journal.close();
-        }
-        try {
-            auditStore.save(matchId, seed, auditLog);
-        } catch (java.io.IOException exception) {
-            net.methanium.veiled.Veiled.LOGGER.error("Could not save audit log for match {}", seed, exception);
-        }
-        lifecycle.clearTransientState();
-        meeting.clearPendingNomineePresentation();
-        if (presentationStarted) presentation.endMatch();
-        positions.clear();
         RuntimeException failure = null;
-        for (GamePlayer gamePlayer : players()) {
-            host.releaseParticipant(gamePlayer.id());
-            views.sessionEnded(gamePlayer.id());
+        if (!journalClosed) {
+            try {
+                if (journal != null) {
+                    if (outcome == null) {
+                        journal.section("Match End");
+                        journal.line("The match ended without a resolved winner.");
+                    }
+                    journal.close();
+                }
+                journalClosed = true;
+            } catch (RuntimeException exception) {
+                failure = exception;
+            }
         }
+        if (!auditSaved) {
+            try {
+                auditStore.save(matchId, seed, auditLog);
+                auditSaved = true;
+            } catch (java.io.IOException exception) {
+                net.methanium.veiled.Veiled.LOGGER.error("Could not save audit log for match {}", seed, exception);
+                auditSaved = true;
+            } catch (RuntimeException exception) {
+                if (failure == null) failure = exception;
+                else failure.addSuppressed(exception);
+            }
+        }
+        if (!transientStateCleared) {
+            try {
+                lifecycle.clearTransientState();
+                meeting.clearPendingNomineePresentation();
+                transientStateCleared = true;
+            } catch (RuntimeException exception) {
+                if (failure == null) failure = exception;
+                else failure.addSuppressed(exception);
+            }
+        }
+        if (!presentationEnded) {
+            try {
+                if (presentationStarted) presentation.endMatch();
+                presentationEnded = true;
+            } catch (RuntimeException exception) {
+                if (failure == null) failure = exception;
+                else failure.addSuppressed(exception);
+            }
+        }
+        if (!positionsCleared) {
+            try {
+                positions.clear();
+                positionsCleared = true;
+            } catch (RuntimeException exception) {
+                if (failure == null) failure = exception;
+                else failure.addSuppressed(exception);
+            }
+        }
+        for (GamePlayer gamePlayer : players()) {
+            UUID id = gamePlayer.id();
+            if (!releasedParticipants.contains(id)) {
+                try {
+                    host.releaseParticipant(id);
+                    releasedParticipants.add(id);
+                } catch (RuntimeException exception) {
+                    if (failure == null) failure = exception;
+                    else failure.addSuppressed(exception);
+                    continue;
+                }
+            }
+            if (!endedViews.contains(id)) {
+                try {
+                    views.sessionEnded(id);
+                    endedViews.add(id);
+                } catch (RuntimeException exception) {
+                    net.methanium.veiled.Veiled.LOGGER.error("Could not send session-ended state to {}", id, exception);
+                }
+            }
+        }
+        closed = readyForWorldRelease() && failure == null;
         if (failure != null) throw failure;
+    }
+
+    public boolean readyForWorldRelease() {
+        return journalClosed && auditSaved && transientStateCleared && presentationEnded
+            && positionsCleared && releasedParticipants.size() == players().size();
     }
 
     public void abort() {

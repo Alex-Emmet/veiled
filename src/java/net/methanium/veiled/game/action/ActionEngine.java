@@ -51,7 +51,12 @@ public final class ActionEngine {
         } catch (IllegalArgumentException exception) {
             throw new GameRuleException("Ability does not belong to player");
         }
-        validateUse(player, ability, target);
+        AbilityIntent pending = nightIntents.get(abilityInstanceId);
+        boolean editing = pending != null && pending.actorId().equals(playerId)
+            && selectionConsumption.contains(abilityInstanceId)
+            && ability.definition().consumptionTiming() == ConsumptionTiming.ON_SELECTION
+            && ability.definition().actionWindow() == ActionWindow.NIGHT;
+        validateUse(player, ability, target, editing);
         passedNightAbilities.remove(ability.instanceId());
 
         if (ability.definition().resolutionTiming() == ResolutionTiming.IMMEDIATE) {
@@ -138,7 +143,8 @@ public final class ActionEngine {
         if (selected != null && selected.actorId().equals(player.id())) return NightDecisionState.SELECTED;
         if (completedImmediateNightSelections.containsKey(ability.instanceId())) return NightDecisionState.SELECTED;
         if (passedNightAbilities.contains(ability.instanceId())) return NightDecisionState.PASSED;
-        if (!nightDecisionApplies(player, ability)) return NightDecisionState.NOT_APPLICABLE;
+        if (!nightDecisionApplies(player, ability) && !selectionConsumption.contains(ability.instanceId()))
+            return NightDecisionState.NOT_APPLICABLE;
         return NightDecisionState.UNRESOLVED;
     }
 
@@ -159,7 +165,8 @@ public final class ActionEngine {
         GamePlayer player = session.player(playerId);
         if (selectionLocked(playerId)) throw new GameRuleException("Night choices are already locked");
         AbilityInstance ability = session.findAbility(player, abilityInstanceId);
-        if (!nightDecisionApplies(player, ability)) {
+        if (!nightDecisionApplies(player, ability) && !nightIntents.containsKey(abilityInstanceId)
+                && !selectionConsumption.contains(abilityInstanceId)) {
             throw new GameRuleException("Ability does not require a night decision");
         }
         if (ability.definition().choiceRequirement() == ChoiceRequirement.REQUIRED) {
@@ -221,9 +228,9 @@ public final class ActionEngine {
         };
     }
 
-    private void validateUse(GamePlayer player, AbilityInstance ability, AbilityTarget target) {
+    private void validateUse(GamePlayer player, AbilityInstance ability, AbilityTarget target, boolean editing) {
         AbilityDefinition definition = ability.definition();
-        if (!ability.hasUses()) throw new GameRuleException("No uses remaining");
+        if (!editing && !ability.hasUses()) throw new GameRuleException("No uses remaining");
         if (!lifePolicyAllows(player, definition.ownerLifePolicy())) {
             throw new GameRuleException("Owner life state disallows ability");
         }

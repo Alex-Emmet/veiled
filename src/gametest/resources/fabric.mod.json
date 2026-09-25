@@ -1,0 +1,15 @@
+{
+	"schemaVersion": 1,
+	"id": "veiled-gametest",
+	"version": "1.0.0",
+	"name": "Veiled server game tests",
+	"environment": "*",
+	"entrypoints": {
+		"fabric-gametest": [
+			"net.methanium.veiled.world.RuntimeWorldGameTests"
+		]
+	},
+	"depends": {
+		"veiled": "*"
+	}
+}

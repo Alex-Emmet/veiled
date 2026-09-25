@@ -26,8 +26,18 @@ public final class MinecraftServerLevelLifecycle implements ServerLevelLifecycle
         ServerLevel level = new ServerLevel(server, server, storage,
             new DerivedLevelData(server.getWorldData(), server.getWorldData().overworldData()), key, stem,
             server.getWorldData().isDebugWorld(), server.getWorldGenSettings().options().seed(), List.of(), false);
+        level.getWorldBorder();
         ((MinecraftServerWorldAccess) server).veiled$levels().put(key, level);
-        ServerLevelEvents.LOAD.invoker().onLevelLoad(server, level);
+        try {
+            verifyAttached(key, level);
+            server.getPlayerList().addWorldborderListener(level);
+            ServerLevelEvents.LOAD.invoker().onLevelLoad(server, level);
+        } catch (RuntimeException | Error failure) {
+            ((MinecraftServerWorldAccess) server).veiled$levels().remove(key, level);
+            try { close(level); }
+            catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
+            throw failure;
+        }
         return level;
     }
 
@@ -35,9 +45,14 @@ public final class MinecraftServerLevelLifecycle implements ServerLevelLifecycle
     public void unregister(ResourceKey<Level> key, ServerLevel level) {
         requireServerThread();
         if (!level.players().isEmpty()) throw new IllegalStateException("Cannot detach level containing players");
+        if (server.getLevel(key) != level) throw new IllegalStateException("Level was not registered: " + key.identifier());
         ServerLevelEvents.UNLOAD.invoker().onLevelUnload(server, level);
-        boolean removed = ((MinecraftServerWorldAccess) server).veiled$levels().remove(key, level);
-        if (!removed) throw new IllegalStateException("Level was not registered: " + key.identifier());
+        if (!((MinecraftServerWorldAccess) server).veiled$levels().remove(key, level)) {
+            throw new IllegalStateException("Level was not registered: " + key.identifier());
+        }
+        for (ServerLevel candidate : server.getAllLevels()) {
+            if (candidate == level) throw new IllegalStateException("Detached level remains registered: " + key.identifier());
+        }
     }
 
     @Override
@@ -52,5 +67,15 @@ public final class MinecraftServerLevelLifecycle implements ServerLevelLifecycle
 
     private void requireServerThread() {
         if (!server.isSameThread()) throw new IllegalStateException("Level lifecycle must run on the server thread");
+    }
+
+    private void verifyAttached(ResourceKey<Level> key, ServerLevel level) {
+        if (server.getLevel(key) != level || !server.levelKeys().contains(key)) {
+            throw new IllegalStateException("Runtime level was not registered: " + key.identifier());
+        }
+        for (ServerLevel candidate : server.getAllLevels()) {
+            if (candidate == level) return;
+        }
+        throw new IllegalStateException("Runtime level is absent from server iteration: " + key.identifier());
     }
 }

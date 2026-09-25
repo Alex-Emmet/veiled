@@ -74,6 +74,27 @@ class MoonchildTest {
         assertEquals(target.id(), selected.playerId());
     }
 
+    @Test
+    void disconnectedMoonchildChoosesAtTimeout() {
+        GameSession session = session();
+        GamePlayer moonchild = session.players().getFirst();
+        GamePlayer target = session.players().get(1);
+        moonchild.setRole(new RoleInstance(RoleRegistry.get("moonchild")));
+        target.setRole(new RoleInstance(goodRole()));
+        moonchild.abilities().add(new AbilityInstance(AbilityRegistry.get("moonchild_choice")));
+        moonchild.markDead();
+        moonchild.setConnected(false);
+        var death = new GameEvent.PlayerDied(new DeathRecord(
+            moonchild.id(), DeathCause.ABILITY, 1, MatchPhase.MORNING, List.of()));
+        session.resolveEvent(death);
+        long deadline = session.prompts().pending().iterator().next().timeoutTick();
+
+        session.prompts().tick(deadline);
+
+        assertFalse(session.prompts().hasPending());
+        assertEquals(target.id(), ((AbilityTarget.PlayerTarget) session.ledger().publicActions().getFirst().target()).playerId());
+    }
+
     private static RoleDefinition goodRole() {
         return new RoleDefinition("test_good", "", "", Team.GOOD, RoleArchetype.VILLAGER, List.of(),
             RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE, List.of(), List.of());

@@ -5,7 +5,7 @@ import java.nio.file.Path;
 import net.fabricmc.loader.api.FabricLoader;
 import net.methanium.veiled.game.MatchId;
 
-public final class MatchAuditStore {
+public class MatchAuditStore {
     private final Path directory;
 
     public MatchAuditStore(Path directory) { this.directory = directory; }

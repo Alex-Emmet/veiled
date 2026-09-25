@@ -3,10 +3,13 @@ package net.methanium.veiled.game;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.HashMap;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import net.methanium.veiled.debug.MatchAuditStore;
@@ -37,5 +40,43 @@ class MatchLifecycleOwnershipTest {
         session.shutdown();
 
         assertTrue(Files.exists(directory.resolve(session.matchId() + "-17.jsonl")));
+        assertTrue(session.readyForWorldRelease());
+    }
+
+    @Test
+    void shutdownRetriesFailedParticipantRelease(@TempDir Path directory) {
+        GameSession base = TestSessionFactory.create(2);
+        var attempts = new HashMap<UUID, Integer>();
+        var host = new MatchHost() {
+            private final FakeMatchHost delegate = new FakeMatchHost();
+            public net.methanium.veiled.position.PlayerMovementPort movement() { return delegate.movement(); }
+            public long currentTick() { return 0; }
+            public String playerName(UUID id) { return id.toString(); }
+            public void beginEvening() {}
+            public void freezeAtMidnight() {}
+            public void beginMorning() {}
+            public void initializeParticipant(UUID id, net.methanium.veiled.map.PositionRegion house) {}
+            public void prepareReconnectedParticipant(UUID id) {}
+            public void enforceRestrictedInventory(UUID id) {}
+            public void releaseParticipant(UUID id) {
+                int count = attempts.merge(id, 1, Integer::sum);
+                if (id.equals(base.players().getFirst().id()) && count == 1) throw new IllegalStateException("retry");
+            }
+            public String runtimeWorldId() { return delegate.runtimeWorldId(); }
+            public MatchPresentation presentation(GameSession session) { return delegate.presentation(session); }
+            public MatchViews views(GameSession session) { return delegate.views(session); }
+        };
+        var players = new java.util.LinkedHashMap<UUID, net.methanium.veiled.game.player.GamePlayer>();
+        base.players().forEach(player -> players.put(player.id(), player));
+        GameSession session = new GameSession(base.matchId(), host, base.config(), base.publicPreset(),
+            base.map(), players, base.roster(), 17L, new HandStateService(),
+            new MatchAuditStore(directory), ContentCatalog.fromRegistries());
+
+        assertThrows(IllegalStateException.class, session::shutdown);
+        assertFalse(session.readyForWorldRelease());
+        session.shutdown();
+        assertTrue(session.readyForWorldRelease());
+        assertEquals(2, attempts.get(base.players().getFirst().id()));
+        assertEquals(1, attempts.get(base.players().get(1).id()));
     }
 }

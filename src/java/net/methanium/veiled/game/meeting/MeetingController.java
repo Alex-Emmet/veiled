@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import net.methanium.veiled.game.GameSession;
+import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.game.event.GameEvent;
 import net.methanium.veiled.game.history.MeetingRecord;
 import net.methanium.veiled.game.history.NominationRecord;
@@ -88,7 +89,7 @@ public final class MeetingController {
             case POSITIONING, DISCUSSION, NOMINATION_PENDING, VOTING -> {
                 dead.forEach(player -> positionMeetingSeat(player, session.currentTick()));
                 positionExecutionBoard(executionBoard.executionOrder(), session.currentTick(),
-                    PositionTiming.generic(session.config()));
+                    boardTransitionTiming());
             }
             case EXECUTION_POSITIONING -> repositionLivingScheduledExecutions();
             case EXECUTING, FINISHED -> { }
@@ -281,7 +282,7 @@ public final class MeetingController {
         }
         if (!(update instanceof BoardUpdate.Rejected)) {
             positionExecutionBoard(executionBoard.executionOrder(), session.currentTick(),
-                PositionTiming.generic(session.config()));
+                boardTransitionTiming());
         }
         clearPendingNomineePresentation();
 
@@ -324,22 +325,33 @@ public final class MeetingController {
     private void positionExecutionBoard(List<BoardEntry> entries, long tick, PositionTiming timing) {
         for (int index = 0; index < entries.size(); index++) {
             BoardEntry entry = entries.get(index);
+            PositionAssignment current = session.positionFor(entry.nominee());
+            var region = session.map().executionPositions().get(index);
+            if (current != null && current.kind() == PositionKind.EXECUTION_SLOT
+                    && current.region().equals(region)) continue;
             session.positionController().assignAndTransition(
                 entry.nominee(),
-                new PositionAssignment(PositionKind.EXECUTION_SLOT,
-                    session.map().executionPositions().get(index), true),
+                new PositionAssignment(PositionKind.EXECUTION_SLOT, region, true),
                 tick, timing);
         }
     }
 
     private void positionMeetingSeat(UUID playerId, long tick) {
         GamePlayer player = session.player(playerId);
+        PositionAssignment current = session.positionFor(playerId);
+        if (current != null && current.kind() == PositionKind.MEETING_SEAT
+                && current.region().equals(session.slot(player).meetingSeat())) return;
         session.positionController().assignAndTransition(
             playerId,
             new PositionAssignment(PositionKind.MEETING_SEAT,
                 session.slot(player).meetingSeat(), true),
             tick,
-            PositionTiming.generic(session.config()));
+            boardTransitionTiming());
+    }
+
+    private PositionTiming boardTransitionTiming() {
+        return new PositionTiming(session.config().executionPositioningTicks(),
+            session.config().positionPullTicks());
     }
 
     private void tickExecutionPositioning(long tick) {
@@ -369,6 +381,7 @@ public final class MeetingController {
             return;
         }
         session.executePlayer(next.nominee());
+        if (session.phase() == MatchPhase.GAME_END) return;
         if (session.checkWinConditions()) {
             session.ledger().meeting(new MeetingRecord(session.round(), executionsPerformed));
             session.resolveEvent(new GameEvent.MeetingEnded(session.round(), executionsPerformed));
@@ -402,7 +415,7 @@ public final class MeetingController {
 
     private void repositionLivingScheduledExecutions() {
         positionExecutionBoard(livingPendingExecutions(), session.currentTick(),
-            PositionTiming.generic(session.config()));
+            boardTransitionTiming());
     }
 
     public void nominate(UUID nominator, UUID nominee) {
@@ -423,6 +436,7 @@ public final class MeetingController {
         session.ledger().nomination(new NominationRecord(session.round(), session.currentTick(),
             nominator, nominee, currentNomination.sequence(), snapshot(nominator), registrationSnapshot(nominator)));
         session.resolveEvent(new GameEvent.PlayerNominated(nominator, nominee, session.round(), currentNomination.sequence()));
+        if (session.phase() != MatchPhase.MEETING) return;
         session.audit("nomination", nominator + ":" + nominee);
         session.views().publishAll();
     }
@@ -466,6 +480,7 @@ public final class MeetingController {
         session.ledger().meeting(new MeetingRecord(session.round(), executionsPerformed));
         session.resolveEvent(new GameEvent.MeetingEnded(session.round(), executionsPerformed));
         state = MeetingState.FINISHED;
+        if (session.phase() == MatchPhase.GAME_END) return;
         if (session.checkWinConditions()) {
             session.beginGameEnd();
             return;

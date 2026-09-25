@@ -70,9 +70,13 @@ class CoreContentTest {
         assertEquals(ChoiceRequirement.REQUIRED, choice.choiceRequirement());
         assertEquals(TriggerInteraction.PROMPTED, choice.triggerInteraction());
         assertEquals(PromptVisibility.PUBLIC, choice.promptVisibility());
-        assertSame(net.methanium.veiled.game.prompt.PromptTimeoutPolicies.WAIT, choice.promptTimeoutPolicy());
-        assertSame(net.methanium.veiled.game.prompt.PromptTimeoutPolicies.WAIT,
+        assertSame(net.methanium.veiled.game.prompt.PromptTimeoutPolicies.DISCONNECTED_RANDOM_VALID_OR_SKIP, choice.promptTimeoutPolicy());
+        assertSame(net.methanium.veiled.game.prompt.PromptTimeoutPolicies.DISCONNECTED_RANDOM_VALID_OR_SKIP,
             AbilityRegistry.get("ravenkeeper_info").promptTimeoutPolicy());
+        assertEquals(net.methanium.veiled.game.ability.TargetValidationPolicy.SELECTION_ONLY,
+            choice.targetValidationPolicy());
+        assertEquals(net.methanium.veiled.game.ability.TargetValidationPolicy.SELECTION_ONLY,
+            AbilityRegistry.get("ravenkeeper_info").targetValidationPolicy());
         assertEquals(ActionVisibility.PUBLIC, choice.actionVisibility());
     }
 

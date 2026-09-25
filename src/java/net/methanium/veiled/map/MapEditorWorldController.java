@@ -5,6 +5,8 @@ import java.util.Map;
 import java.util.UUID;
 
 import net.methanium.veiled.server.MinecraftPlayerAdapter;
+import net.methanium.veiled.server.PlayerPersistenceAnchor;
+import net.methanium.veiled.mixin.PlayerListDataAccess;
 import net.methanium.veiled.world.WorldHost;
 import net.methanium.veiled.world.WorldLocation;
 import net.minecraft.server.level.ServerPlayer;
@@ -15,6 +17,7 @@ public final class MapEditorWorldController {
     private final MapRepository repository;
     private final WorldHost worlds;
     private final Map<UUID, RuntimeMap> runtimes = new HashMap<>();
+    private final Map<String, RuntimeMap> deferredCleanup = new HashMap<>();
 
     public MapEditorWorldController(MapAdministrationService maps, MapRepository repository, WorldHost worlds) {
         this.maps = maps;
@@ -35,15 +38,17 @@ public final class MapEditorWorldController {
         RuntimeMap runtime = worlds.createEditorWorld(definition, editor.getUUID());
         try {
             maps.edit(editor, mapId);
-            runtimes.put(editor.getUUID(), runtime);
             editor.setGameMode(GameType.CREATIVE);
             MinecraftPlayerAdapter.teleport(editor, runtime.level(), definition.daySpawn());
+            runtimes.put(editor.getUUID(), runtime);
         } catch (RuntimeException failure) {
-            runtimes.remove(editor.getUUID(), runtime);
             try { maps.abandon(editor.getUUID()); }
             catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
             try { discard(editor, runtime); }
-            catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
+            catch (RuntimeException cleanup) {
+                deferredCleanup.put(runtime.runtimeId(), runtime);
+                failure.addSuppressed(cleanup);
+            }
             throw failure;
         }
     }
@@ -58,27 +63,31 @@ public final class MapEditorWorldController {
             legacy.id(), legacy.playArea(), legacy.daySpawn(), legacy.playerSlots(), legacy.executionPositions(),
             Math.max(1L, legacy.revision() + 1L));
         boolean published = false;
+        RuntimeException failure = null;
         try {
             worlds.publishEditorWorld(runtime, migrated);
             published = true;
             repository.save(migrated);
-        } catch (RuntimeException failure) {
+        } catch (RuntimeException exception) {
+            failure = exception;
             if (published) {
                 try {
                     worlds.discardPublishedRevision(migrated);
                 } catch (RuntimeException cleanup) {
-                    failure.addSuppressed(cleanup);
+                    exception.addSuppressed(cleanup);
                 }
             }
-            throw failure;
-        } finally {
-            try {
-                worlds.release(runtime);
-            } catch (RuntimeException cleanup) {
-                net.methanium.veiled.Veiled.LOGGER.error(
-                    "Legacy map migration completed but runtime cleanup failed for {}", mapId, cleanup);
-            }
         }
+        try {
+            worlds.release(runtime);
+        } catch (RuntimeException cleanup) {
+            deferredCleanup.put(runtime.runtimeId(), runtime);
+            if (failure == null) failure = new IllegalStateException("Map migration " + mapId
+                + " was saved, but runtime " + runtime.runtimeId()
+                + " could not be released. Retry with /veiled map cleanup-runtimes.", cleanup);
+            else failure.addSuppressed(cleanup);
+        }
+        if (failure != null) throw failure;
     }
 
     public void create(ServerPlayer editor, String mapId, double radius) {
@@ -97,9 +106,13 @@ public final class MapEditorWorldController {
             maps.create(editor, mapId, initial.worldTemplateId(), initial.playArea(), initial.daySpawn());
             runtimes.put(editor.getUUID(), runtime);
         } catch (RuntimeException failure) {
-            maps.abandon(editor.getUUID());
-            try { discard(editor, runtime); }
+            try { maps.abandon(editor.getUUID()); }
             catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
+            try { discard(editor, runtime); }
+            catch (RuntimeException cleanup) {
+                deferredCleanup.put(runtime.runtimeId(), runtime);
+                failure.addSuppressed(cleanup);
+            }
             throw failure;
         }
     }
@@ -130,8 +143,8 @@ public final class MapEditorWorldController {
 
     public void cancel(ServerPlayer editor) {
         RuntimeMap runtime = runtimes.get(editor.getUUID());
-        maps.cancel(editor);
         if (runtime != null) release(editor, runtime);
+        maps.cancel(editor);
     }
 
     public void close(ServerPlayer editor) {
@@ -145,31 +158,60 @@ public final class MapEditorWorldController {
         if (runtime == null) return;
         discard(editor, runtime);
         runtimes.remove(editor.getUUID(), runtime);
+        maps.abandon(editor.getUUID());
     }
 
-    public void shutdown() {
+    public int retryDeferredCleanup() {
+        int released = 0;
         RuntimeException failure = null;
-        for (RuntimeMap runtime : java.util.List.copyOf(runtimes.values())) {
+        for (RuntimeMap runtime : java.util.List.copyOf(deferredCleanup.values())) {
             try {
-                WorldLocation lobby = worlds.lobby();
-                for (ServerPlayer player : java.util.List.copyOf(runtime.level().players())) {
-                    player.setGameMode(GameType.ADVENTURE);
-                    MinecraftPlayerAdapter.teleport(player, lobby.level(), lobby.position());
-                }
+                evacuateRuntime(runtime);
                 worlds.release(runtime);
+                deferredCleanup.remove(runtime.runtimeId(), runtime);
+                released++;
             } catch (RuntimeException exception) {
                 if (failure == null) failure = exception;
                 else failure.addSuppressed(exception);
             }
         }
-        runtimes.clear();
         if (failure != null) throw failure;
+        return released;
+    }
+
+    public void shutdown() {
+        RuntimeException failure = null;
+        try { retryDeferredCleanup(); }
+        catch (RuntimeException exception) { failure = exception; }
+        for (var entry : java.util.List.copyOf(runtimes.entrySet())) {
+            RuntimeMap runtime = entry.getValue();
+            try {
+                evacuateRuntime(runtime);
+                worlds.release(runtime);
+                runtimes.remove(entry.getKey(), runtime);
+                maps.abandon(entry.getKey());
+            } catch (RuntimeException exception) {
+                if (failure == null) failure = exception;
+                else failure.addSuppressed(exception);
+            }
+        }
+        if (failure != null) throw failure;
+    }
+
+    private void evacuateRuntime(RuntimeMap runtime) {
+        WorldLocation lobby = worlds.lobby();
+        for (ServerPlayer player : java.util.List.copyOf(runtime.level().players())) {
+            player.setGameMode(GameType.ADVENTURE);
+            PlayerPersistenceAnchor.evacuate(player, lobby);
+            saveLobbyPosition(player);
+        }
     }
 
     private void release(ServerPlayer editor, RuntimeMap runtime) {
         editor.setGameMode(GameType.ADVENTURE);
         WorldLocation lobby = worlds.lobby();
-        MinecraftPlayerAdapter.teleport(editor, lobby.level(), lobby.position());
+        PlayerPersistenceAnchor.evacuate(editor, lobby);
+        saveLobbyPosition(editor);
         worlds.release(runtime);
         runtimes.remove(editor.getUUID(), runtime);
     }
@@ -178,9 +220,17 @@ public final class MapEditorWorldController {
         if (editor.level() == runtime.level()) {
             editor.setGameMode(GameType.ADVENTURE);
             WorldLocation lobby = worlds.lobby();
-            MinecraftPlayerAdapter.teleport(editor, lobby.level(), lobby.position());
+            PlayerPersistenceAnchor.evacuate(editor, lobby);
+            saveLobbyPosition(editor);
         }
         worlds.release(runtime);
+    }
+
+    private void saveLobbyPosition(ServerPlayer player) {
+        if (player.connection != null) {
+            ((PlayerListDataAccess) worlds.lobby().level().getServer().getPlayerList())
+                .veiled$playerDataStorage().save(player);
+        }
     }
 
     private RuntimeMap requireRuntime(UUID editor) {

@@ -11,6 +11,7 @@ import net.methanium.veiled.world.WorldLocation;
 import net.methanium.veiled.position.PlayerMovementPort;
 import net.methanium.veiled.server.InventoryPolicy;
 import net.methanium.veiled.server.MinecraftPlayerAdapter;
+import net.methanium.veiled.server.PlayerPersistenceAnchor;
 import net.methanium.veiled.server.PlayerSafetyPolicy;
 import net.methanium.veiled.server.VeiledInventoryPolicy;
 import net.minecraft.server.MinecraftServer;
@@ -126,9 +127,15 @@ public final class MinecraftMatchHost implements MatchHost {
     public void releaseParticipant(UUID id) {
         ServerPlayer player = player(id);
         if (player == null) return;
-        PlayerSafetyPolicy.release(player);
+        PlayerSafetyPolicy.enforce(player);
         InventoryPolicy.clear(player);
         player.setGameMode(GameType.ADVENTURE);
+        PlayerPersistenceAnchor.evacuate(player, lobby);
+        PlayerSafetyPolicy.release(player);
+        if (player.connection != null) {
+            ((net.methanium.veiled.mixin.PlayerListDataAccess) server.getPlayerList())
+                .veiled$playerDataStorage().save(player);
+        }
     }
 
     @Override

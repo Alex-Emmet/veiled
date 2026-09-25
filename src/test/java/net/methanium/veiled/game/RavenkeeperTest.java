@@ -101,6 +101,42 @@ class RavenkeeperTest {
             ravenkeeper.id(), prompt.promptId(), new AbilityTarget.PlayerTarget(deadTarget.id())));
     }
 
+    @Test
+    void disconnectedOwnerGetsValidTargetAtTimeout() {
+        GameSession session = TestSessionFactory.create(2);
+        GamePlayer owner = session.players().getFirst();
+        GamePlayer target = session.players().get(1);
+        owner.setRole(new RoleInstance(RoleRegistry.get("ravenkeeper")));
+        target.setRole(new RoleInstance(role("target")));
+        owner.abilities().add(new AbilityInstance(AbilityRegistry.get("ravenkeeper_info")));
+        owner.markDead();
+        owner.setConnected(false);
+        session.resolveEvent(new GameEvent.PlayerDied(new DeathRecord(
+            owner.id(), DeathCause.NIGHT_KILL, 1, MatchPhase.NIGHT_RESOLUTION, List.of())));
+
+        long deadline = session.prompts().pending().iterator().next().timeoutTick();
+        session.prompts().tick(deadline);
+
+        assertFalse(session.prompts().hasPending());
+        assertFalse(owner.knowledge().entries().isEmpty());
+    }
+
+    @Test
+    void connectedOwnerKeepsRequiredPromptAfterTimeout() {
+        GameSession session = TestSessionFactory.create(2);
+        GamePlayer owner = session.players().getFirst();
+        session.players().get(1).setRole(new RoleInstance(role("target")));
+        owner.setRole(new RoleInstance(RoleRegistry.get("ravenkeeper")));
+        owner.abilities().add(new AbilityInstance(AbilityRegistry.get("ravenkeeper_info")));
+        owner.markDead();
+        session.resolveEvent(new GameEvent.PlayerDied(new DeathRecord(
+            owner.id(), DeathCause.NIGHT_KILL, 1, MatchPhase.NIGHT_RESOLUTION, List.of())));
+
+        session.prompts().tick(session.prompts().pending().iterator().next().timeoutTick());
+
+        assertTrue(session.prompts().hasPending());
+    }
+
     private static RoleDefinition role(String id) {
         return new RoleDefinition(id, "", "", Team.GOOD, RoleArchetype.VILLAGER, List.of(),
             RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE,

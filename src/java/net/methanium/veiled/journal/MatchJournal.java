@@ -2,6 +2,7 @@ package net.methanium.veiled.journal;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -27,6 +28,7 @@ import net.methanium.veiled.game.meeting.BoardUpdate;
 public final class MatchJournal implements AutoCloseable {
     private final Path path;
     private final BufferedWriter writer;
+    private final StringWriter memory;
     private final JournalFormatter format;
     private final JournalInformationRenderer information;
     private final NarratorNameRegistry names;
@@ -36,9 +38,10 @@ public final class MatchJournal implements AutoCloseable {
     private int nightNumber;
     private int dayNumber;
 
-    private MatchJournal(Path path, BufferedWriter writer, NarratorNameRegistry names, MatchLedger ledger) {
+    private MatchJournal(Path path, BufferedWriter writer, StringWriter memory, NarratorNameRegistry names, MatchLedger ledger) {
         this.path = path;
         this.writer = writer;
+        this.memory = memory;
         this.names = names;
         this.ledger = ledger;
         this.format = new JournalFormatter(names);
@@ -52,10 +55,21 @@ public final class MatchJournal implements AutoCloseable {
             BufferedWriter writer = Files.newBufferedWriter(path, StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
             NarratorNameRegistry names = NarratorNameRegistry.create(session);
-            return new MatchJournal(path, writer, names, session.ledger());
+            return new MatchJournal(path, writer, null, names, session.ledger());
         } catch (IOException exception) {
             throw new IllegalStateException("Could not create Veiled journal " + path, exception);
         }
+    }
+
+    public static MatchJournal inMemory(GameSession session) {
+        StringWriter memory = new StringWriter();
+        return new MatchJournal(null, new BufferedWriter(memory), memory,
+            NarratorNameRegistry.create(session), session.ledger());
+    }
+
+    public String text() {
+        if (memory == null) throw new IllegalStateException("Journal is file-backed");
+        return memory.toString();
     }
 
     public Path path() { return path; }

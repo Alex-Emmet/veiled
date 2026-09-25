@@ -63,6 +63,7 @@ public final class PromptService {
             if (prompt.timeoutTick() > tick || answers.containsKey(prompt.promptId())) continue;
             var actor = session.player(prompt.player());
             AbilityInstance ability = session.findAbility(actor, prompt.abilityInstance());
+            if (actor.connected() && ability.definition().choiceRequirement() == ChoiceRequirement.REQUIRED) continue;
             var timeoutAnswer = ability.definition().promptTimeoutPolicy().resolve(
                 new PromptTimeoutContext(session, prompt, actor, ability));
             if (timeoutAnswer.isEmpty()) continue;

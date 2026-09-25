@@ -19,6 +19,9 @@ import net.methanium.veiled.game.meeting.HandState;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.role.RoleRoster;
 import net.methanium.veiled.game.role.RosterAllocator;
+import net.methanium.veiled.game.role.RolePoolValidator;
+import net.methanium.veiled.game.role.RosterPlanner;
+import net.methanium.veiled.network.payload.RolePoolOperation;
 import net.methanium.veiled.server.match.MinecraftPresentation;
 import net.methanium.veiled.map.MapAdministrationService;
 import net.methanium.veiled.map.MapDefinition;
@@ -50,11 +53,17 @@ public final class GameManager {
     private final WorldHost worldHost;
     private final GameSessionFactory sessions;
     private final ContentCatalog content;
+    private final RosterPlanner rosterPlanner;
+    private final RosterAllocator rosterAllocator;
+    private final RolePoolValidator rolePoolValidator;
+    private final java.util.Map<ValidationKey, RolePoolValidator.Result> validationCache = new java.util.HashMap<>();
     private ActiveMatch activeMatch;
     private long roleSetupRevision;
+    private boolean roleSetupDirty;
     private final java.util.Map<UUID, RuntimeMap> mapPreviews = new java.util.HashMap<>();
 
     private record ActiveMatch(GameSession session, RuntimeMap runtimeMap) {}
+    private record ValidationKey(String presetId, int playerCount, List<String> roleIds) {}
 
     private static final int INVENTORY_SWEEP_INTERVAL = 20;
 
@@ -64,6 +73,9 @@ public final class GameManager {
         waitingConfig = ConfigStore.loadWaitingConfig();
         MapValidationService validation = new MapValidationService();
         content = ContentCatalog.fromRegistries();
+        rosterPlanner = new RosterPlanner(content);
+        rosterAllocator = new RosterAllocator(content, rosterPlanner);
+        rolePoolValidator = new RolePoolValidator(content, rosterPlanner);
         maps = new MapRepository(new MapStore(net.fabricmc.loader.api.FabricLoader.getInstance()
             .getConfigDir().resolve("veiled").resolve("maps"), validation), validation);
         var worldConfig = WorldConfigStore.load(net.fabricmc.loader.api.FabricLoader.getInstance()
@@ -79,7 +91,7 @@ public final class GameManager {
             .veiled$playerDataStorage();
         java.nio.file.Path playerDirectory = ((net.methanium.veiled.mixin.PlayerDataStorageAccess)
             playerStorage).veiled$playerDirectory().toPath();
-        int repaired = PlayerDataSafety.repairDirectory(playerDirectory, worldHost.lobby());
+        int repaired = PlayerDataSafety.repairDirectory(playerDirectory, PlayerPersistenceAnchor.from(worldHost.lobby()));
         if (repaired > 0) {
             net.methanium.veiled.Veiled.LOGGER.warn(
                 "Repaired {} player data file(s) that referenced disposable Veiled runtime dimensions", repaired);
@@ -93,7 +105,15 @@ public final class GameManager {
         long tick = server.getTickCount();
         if (tick % INVENTORY_SWEEP_INTERVAL == 0) enforceInventories();
         GameSession active = session();
-        if (active == null) return;
+        if (active == null) {
+            if (roleSetupDirty) {
+                roleSetupDirty = false;
+                roleSetupRevision++;
+                validationCache.clear();
+                publishRoleSetup();
+            }
+            return;
+        }
         active.tick(tick);
         if (active.finished()) finishSession(active);
     }
@@ -103,15 +123,16 @@ public final class GameManager {
         GameStartCheck check = checkStart();
         if (!check.ready()) throw new VeiledOperationException(check.issues().stream()
             .filter(issue -> issue.severity() == IssueSeverity.ERROR).map(ValidationIssue::message).toList());
+        resetHands();
         List<UUID> participants = List.copyOf(check.players());
         ArchetypePreset preset = content.preset(waitingConfig.presetId());
         java.util.Set<String> rolePool = effectiveRolePool();
         long matchSeed = new java.util.SplittableRandom().nextLong();
-        RoleRoster preparedRoster = new RosterAllocator(content).allocate(
+        RoleRoster preparedRoster = rosterAllocator.allocate(
             participants, preset, rolePool, List.of(), new java.util.Random(matchSeed));
         List<String> rosterErrors = net.methanium.veiled.game.role.RosterPreflight.validate(
             preset, preparedRoster, rolePool, content);
-        if (!rosterErrors.isEmpty()) throw new VeiledOperationException(rosterErrors);
+        if (!rosterErrors.isEmpty()) throw new IllegalStateException("RosterPlanner produced an invalid roster: " + rosterErrors);
         MatchId matchId = MatchId.create();
         MapDefinition map = maps.require(waitingConfig.mapId());
         RuntimeMap runtimeMap = null;
@@ -123,7 +144,6 @@ public final class GameManager {
             activeMatch = new ActiveMatch(candidate, runtimeMap);
             candidate.start();
         } catch (RuntimeException failure) {
-            activeMatch = null;
             RuntimeException cleanup = null;
             if (candidate != null) {
                 try {
@@ -132,15 +152,18 @@ public final class GameManager {
                     cleanup = exception;
                 }
             }
-            if (runtimeMap != null) {
+            if (runtimeMap != null && (candidate == null || candidate.readyForWorldRelease())) {
                 try {
                     worldHost.release(runtimeMap);
+                    activeMatch = null;
                 } catch (RuntimeException exception) {
                     if (cleanup == null) cleanup = exception;
                     else cleanup.addSuppressed(exception);
                 }
             }
             if (cleanup != null) failure.addSuppressed(cleanup);
+            if (activeMatch != null) net.methanium.veiled.Veiled.LOGGER.error(
+                "Match startup failed and runtime {} remains owned for cleanup retry", runtimeMap.runtimeId());
             throw failure;
         }
     }
@@ -158,7 +181,30 @@ public final class GameManager {
         waitingConfig = waitingConfig.withRolePool(new net.methanium.veiled.config.RolePoolConfig(disabled));
         net.methanium.veiled.config.ConfigStore.saveWaitingConfig(waitingConfig);
         roleSetupRevision++;
+        validationCache.clear();
         publishRoleSetup();
+    }
+
+    public void applyRolePoolOperation(RolePoolOperation operation) {
+        requireWaiting();
+        java.util.Set<String> disabled = new java.util.HashSet<>(waitingConfig.rolePool().disabledRoleIds());
+        java.util.Set<String> presetRoles = presetRolePool();
+        switch (operation) {
+            case ENABLE_ALL_PRESET, RESET -> disabled.removeAll(presetRoles);
+            case DISABLE_ALL_PRESET -> disabled.addAll(presetRoles);
+        }
+        waitingConfig = waitingConfig.withRolePool(new net.methanium.veiled.config.RolePoolConfig(disabled));
+        ConfigStore.saveWaitingConfig(waitingConfig);
+        roleSetupRevision++;
+        validationCache.clear();
+        publishRoleSetup();
+    }
+
+    private RolePoolValidator.Result validateRolePool(ArchetypePreset preset, int playerCount,
+            java.util.Set<String> rolePool) {
+        ValidationKey key = new ValidationKey(preset.id(), playerCount, rolePool.stream().sorted().toList());
+        return validationCache.computeIfAbsent(key,
+            ignored -> rolePoolValidator.validate(preset, playerCount, rolePool));
     }
 
     public net.methanium.veiled.network.view.RoleSetupView roleSetupView() {
@@ -187,7 +233,7 @@ public final class GameManager {
                     summaries.add(new net.methanium.veiled.network.view.RoleSetupArchetypeView(
                         archetype.name(), counts.get(archetype), selected));
                 }
-                new net.methanium.veiled.game.role.RolePoolValidator(content).validate(preset, playerCount, selectedRoles)
+                validateRolePool(preset, playerCount, selectedRoles)
                     .issues().forEach(issue -> issues.add(new net.methanium.veiled.network.view.RoleSetupIssueView(
                         net.methanium.veiled.network.view.RoleSetupIssueSeverity.ERROR, issue.code(), issue.message())));
             }
@@ -236,6 +282,10 @@ public final class GameManager {
     private void broadcastHandState(UUID playerId, HandState state) {
         HandStatePayload payload = new HandStatePayload(playerId, state);
         for (ServerPlayer player : server.getPlayerList().getPlayers()) ServerPlayNetworking.send(player, payload);
+    }
+
+    private void resetHands() {
+        for (UUID playerId : hands.clearAll().keySet()) broadcastHandState(playerId, HandState.DOWN);
     }
 
     private void synchronizeHands(ServerPlayer target) {
@@ -297,6 +347,7 @@ public final class GameManager {
         waitingConfig = waitingConfig.withPresetId(id);
         ConfigStore.saveWaitingConfig(waitingConfig);
         roleSetupRevision++;
+        validationCache.clear();
         publishRoleSetup();
     }
 
@@ -308,6 +359,7 @@ public final class GameManager {
         ConfigValidator.validate(loaded);
         waitingConfig = loaded;
         roleSetupRevision++;
+        validationCache.clear();
         publishRoleSetup();
     }
 
@@ -336,9 +388,9 @@ public final class GameManager {
         return maps.analyzeCompatibility(map, playerCount, waitingConfig.gameConfig(), state);
     }
 
-    public java.util.Optional<WorldLocation> persistenceAnchorFor(ServerPlayer player) {
+    public java.util.Optional<PlayerPersistenceAnchor> persistenceAnchorFor(ServerPlayer player) {
         if (!worldHost.isRuntimeLevel(player.level())) return java.util.Optional.empty();
-        return java.util.Optional.of(worldHost.lobby());
+        return java.util.Optional.of(PlayerPersistenceAnchor.from(worldHost.lobby()));
     }
 
     public void openMapEditor(ServerPlayer editor, String mapId) { editorWorlds.open(editor, mapId); }
@@ -362,6 +414,10 @@ public final class GameManager {
     public void saveMapEditor(ServerPlayer editor) { editorWorlds.save(editor); }
     public void cancelMapEditor(ServerPlayer editor) { editorWorlds.cancel(editor); }
     public void closeMapEditor(ServerPlayer editor) { editorWorlds.close(editor); }
+    public int cleanupMapRuntimes() {
+        requireWaiting();
+        return editorWorlds.retryDeferredCleanup();
+    }
 
     public boolean restrictedPlayer(ServerPlayer player) {
         if (player.isCreative() || player.isSpectator()) return false;
@@ -461,14 +517,19 @@ public final class GameManager {
             failure = exception;
         }
         boolean released = false;
-        try {
-            worldHost.release(active.runtimeMap());
-            released = true;
-        } catch (RuntimeException exception) {
-            if (failure == null) failure = exception;
-            else failure.addSuppressed(exception);
+        if (finished.readyForWorldRelease()) {
+            try {
+                worldHost.release(active.runtimeMap());
+                released = true;
+            } catch (RuntimeException exception) {
+                failure = appendFailure(failure, exception);
+            }
         }
-        if (released) activeMatch = null;
+        if (released) {
+            activeMatch = null;
+            try { resetHands(); }
+            catch (RuntimeException exception) { failure = appendFailure(failure, exception); }
+        }
         if (failure != null) throw failure;
     }
 
@@ -495,8 +556,7 @@ public final class GameManager {
             issues.add(error("preset.player_count.mismatch", "presetId", "Preset role count does not match lobby players."));
         }
         if (preset != null && preset.supports(playerCount)) {
-            var validation = new net.methanium.veiled.game.role.RolePoolValidator(content)
-                .validate(preset, playerCount, effectiveRolePool());
+            var validation = validateRolePool(preset, playerCount, effectiveRolePool());
             validation.issues().forEach(issue -> issues.add(error(issue.code(), "rolePool", issue.message())));
         }
         if (map != null) {
@@ -591,6 +651,7 @@ public final class GameManager {
             player.setGameMode(GameType.ADVENTURE);
             WorldLocation lobby = worldHost.lobby();
             MinecraftPlayerAdapter.teleport(player, lobby.level(), lobby.position());
+            markRoleSetupDirty();
             return;
         }
         GameSession active = session();
@@ -625,6 +686,7 @@ public final class GameManager {
         try { editorWorlds.abandon(player); }
         catch (RuntimeException exception) { failure = appendFailure(failure, exception); }
         if (active == null) {
+            markRoleSetupDirty();
             try { mapAdmin.abandon(playerId); }
             catch (RuntimeException exception) { failure = appendFailure(failure, exception); }
         }
@@ -636,5 +698,9 @@ public final class GameManager {
         if (current == null) return next;
         current.addSuppressed(next);
         return current;
+    }
+
+    private void markRoleSetupDirty() {
+        if (session() == null) roleSetupDirty = true;
     }
 }

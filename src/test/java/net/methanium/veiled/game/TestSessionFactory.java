@@ -61,6 +61,7 @@ final class TestSessionFactory {
         var players = new java.util.LinkedHashMap<UUID, GamePlayer>();
         for (UUID id : ids) players.put(id, new GamePlayer(id, waiting.gameConfig().deadYesVoteLimit()));
         return new GameSession(matchId, new FakeMatchHost(), waiting.gameConfig(), preset, map, players, roster,
-            0L, new HandStateService(), MatchAuditStore.defaultStore(), ContentCatalog.fromRegistries(), possibleRoleIds);
+            0L, new HandStateService(), new net.methanium.veiled.debug.InMemoryMatchAuditStore(),
+            ContentCatalog.fromRegistries(), possibleRoleIds);
     }
 }

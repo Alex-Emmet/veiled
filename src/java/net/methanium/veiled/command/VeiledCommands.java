@@ -173,13 +173,18 @@ public final class VeiledCommands {
                         context.getSource(), manager(context.getSource()).maps().get(
                             StringArgumentType.getString(context, "id")))))))
             .then(Commands.literal("migrate-world")
-                .then(Commands.argument("id", StringArgumentType.word()).suggests(VeiledCommands::suggestMapIds)
+                .then(Commands.argument("id", StringArgumentType.word()).suggests(VeiledCommands::suggestLegacyMapIds)
                     .executes(context -> execute(context, "Migrate map world", () -> {
                         var source = context.getSource();
                         String id = StringArgumentType.getString(context, "id");
                         manager(source).migrateLegacyMap(source.getPlayerOrException(), id);
                         send(source, "Migrated map '" + id + "' to a Veiled template.");
                     }))))
+            .then(Commands.literal("cleanup-runtimes")
+                .executes(context -> execute(context, "Clean up map runtimes", () -> {
+                    int released = manager(context.getSource()).cleanupMapRuntimes();
+                    send(context.getSource(), "Released " + released + " deferred map runtime(s).");
+                })))
             .then(Commands.literal("goto")
                 .then(Commands.argument("id", StringArgumentType.word()).suggests(VeiledCommands::suggestMapIds)
                     .executes(context -> execute(context, "Go to map", () -> {
@@ -454,6 +459,13 @@ public final class VeiledCommands {
     private static CompletableFuture<Suggestions> suggestMapIds(
         CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
         manager(context.getSource()).maps().all().stream().map(MapDefinition::id).forEach(builder::suggest);
+        return builder.buildFuture();
+    }
+
+    private static CompletableFuture<Suggestions> suggestLegacyMapIds(
+        CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
+        manager(context.getSource()).maps().legacyMaps().stream().map(MapDefinition::id)
+            .filter(id -> id.startsWith(builder.getRemaining())).forEach(builder::suggest);
         return builder.buildFuture();
     }
 

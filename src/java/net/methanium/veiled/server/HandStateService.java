@@ -23,4 +23,9 @@ public final class HandStateService {
     }
     public void clear(UUID player) { states.remove(player); }
     public Map<UUID, HandState> snapshot() { return Map.copyOf(states); }
+    public Map<UUID, HandState> clearAll() {
+        Map<UUID, HandState> previous = Map.copyOf(states);
+        states.clear();
+        return previous;
+    }
 }

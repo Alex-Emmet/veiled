@@ -87,7 +87,7 @@ public final class MapStore {
                             Files.readString(mapFile, StandardCharsets.UTF_8), MapDefinition.class));
                         if (!ids.add(map.id())) {
                             Veiled.LOGGER.warn("Rejected map {}: duplicate map ID '{}'", path, map.id());
-                        } else if (map.schemaVersion() != MapDefinition.CURRENT_SCHEMA) {
+                        } else if (MapDefinitionMigration.isLegacyWorldReference(map)) {
                             legacy.add(map);
                             Veiled.LOGGER.warn("Loaded legacy map {} schema {}; migration required", map.id(), map.schemaVersion());
                         } else {

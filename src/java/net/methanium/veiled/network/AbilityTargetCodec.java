@@ -22,6 +22,7 @@ public final class AbilityTargetCodec {
             case NONE -> { }
             case PLAYER -> buffer.writeUUID(target.players().getFirst());
             case PLAYER_LIST -> {
+                checkCount(target.players().size());
                 buffer.writeVarInt(target.players().size());
                 target.players().forEach(buffer::writeUUID);
             }
@@ -30,6 +31,7 @@ public final class AbilityTargetCodec {
                 buffer.writeUtf(target.roleId(), 128);
             }
             case GUESS_LIST -> {
+                checkCount(target.guesses().size());
                 buffer.writeVarInt(target.guesses().size());
                 for (PlayerRoleGuess guess : target.guesses()) {
                     buffer.writeUUID(guess.player());
@@ -68,7 +70,11 @@ public final class AbilityTargetCodec {
 
     private static int readCount(RegistryFriendlyByteBuf buffer) {
         int count = buffer.readVarInt();
-        if (count < 0 || count > 64) throw new IllegalArgumentException("Invalid target count: " + count);
+        checkCount(count);
         return count;
+    }
+
+    private static void checkCount(int count) {
+        if (count < 0 || count > 64) throw new IllegalArgumentException("Invalid target count: " + count);
     }
 }

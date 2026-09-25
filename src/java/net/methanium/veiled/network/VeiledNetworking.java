@@ -15,6 +15,7 @@ import net.methanium.veiled.network.payload.SplashPayload;
 import net.methanium.veiled.network.payload.AnswerPromptPayload;
 import net.methanium.veiled.network.payload.RoleSetupPayload;
 import net.methanium.veiled.network.payload.SetRoleEnabledPayload;
+import net.methanium.veiled.network.payload.RolePoolOperationPayload;
 import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.GameRuleException;
@@ -48,6 +49,7 @@ public final class VeiledNetworking {
 
         PayloadTypeRegistry.serverboundPlay().register(PassAbilityPayload.TYPE, PassAbilityPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(SetRoleEnabledPayload.TYPE, SetRoleEnabledPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(RolePoolOperationPayload.TYPE, RolePoolOperationPayload.CODEC);
 
         PayloadTypeRegistry
             .serverboundPlay()
@@ -93,6 +95,18 @@ public final class VeiledNetworking {
     }
 
     public static void registerServerReceivers() {
+        ServerPlayNetworking.registerGlobalReceiver(RolePoolOperationPayload.TYPE, (payload, context) -> {
+            if (!VeiledPermissions.canAdminister(context.player().createCommandSourceStack())) {
+                sendFailure(context.player(), "role_pool_operation", "PERMISSION_DENIED");
+                return;
+            }
+            try {
+                ServerRuntime.get(context.server()).applyRolePoolOperation(payload.operation());
+            } catch (RuntimeException exception) {
+                sendFailure(context.player(), "role_pool_operation", exception.getMessage() == null
+                    ? exception.getClass().getSimpleName() : exception.getMessage());
+            }
+        });
         ServerPlayNetworking.registerGlobalReceiver(SetRoleEnabledPayload.TYPE, (payload, context) -> {
             boolean permitted = VeiledPermissions.canAdminister(context.player().createCommandSourceStack());
             if (!permitted) {

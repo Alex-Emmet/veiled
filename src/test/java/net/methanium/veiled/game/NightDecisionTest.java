@@ -11,6 +11,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import net.methanium.veiled.game.action.NightDecisionState;
+import net.methanium.veiled.game.ability.AbilityDefinition;
+import net.methanium.veiled.game.ability.AbilityInstance;
+import net.methanium.veiled.game.ability.ConsumptionTiming;
+import net.methanium.veiled.game.ability.ResolutionTiming;
 import net.methanium.veiled.game.ability.AbilityRegistry;
 import net.methanium.veiled.game.ability.AbilityTarget;
 import net.methanium.veiled.server.GameRuleException;
@@ -42,7 +46,7 @@ class NightDecisionTest {
         assertEquals(NightDecisionState.SELECTED, session.actions().nightDecisionState(actor, ability));
         assertTrue(session.actions().nightComplete(actor));
         assertTrue(session.actions().nightComplete(target));
-        session.tick(1);
+        session.tick(5);
         assertEquals(MatchPhase.NIGHT_RESOLUTION, session.phase());
     }
 
@@ -142,6 +146,27 @@ class NightDecisionTest {
         session.forceCloseNightSelection();
         assertEquals(NightDecisionState.PASSED, session.actions().nightDecisionState(actor, ability));
         assertEquals(MatchPhase.NIGHT_RESOLUTION, session.phase());
+    }
+
+    @Test
+    void paidSelectionCanBeEditedAndClearedWithoutRefund() {
+        var base = AbilityRegistry.get("assassin_kill");
+        var paid = new AbilityDefinition("paid_selection", "paid_selection", "", base.trigger(), base.actionWindow(),
+            ResolutionTiming.NIGHT_END, base.resolutionStep(), base.deliveryTiming(), ConsumptionTiming.ON_SELECTION,
+            base.resetPolicy(), base.ownerLifePolicy(), base.pendingDeathPolicy(), base.targetValidationPolicy(),
+            1, base.targetRule(), base.effect(), base.availabilityRule(), base.targetSpec(),
+            base.triggerInteraction(), base.promptVisibility(), base.actionVisibility());
+        var ability = new AbilityInstance(paid);
+        actor.abilities().add(ability);
+        session.actions().select(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id()));
+        assertEquals(0, ability.usesRemaining());
+        session.actions().clearNightDecision(actor.id(), ability.instanceId());
+        assertEquals(NightDecisionState.UNRESOLVED, session.actions().nightDecisionState(actor, ability));
+        assertThrows(GameRuleException.class, () -> session.actions().select(actor.id(), ability.instanceId(),
+            new AbilityTarget.PlayerTarget(target.id())));
+        session.actions().passNightAbility(actor.id(), ability.instanceId());
+        assertEquals(NightDecisionState.PASSED, session.actions().nightDecisionState(actor, ability));
+        assertEquals(0, ability.usesRemaining());
     }
 
     private net.methanium.veiled.game.ability.AbilityInstance addAbility(String id) {
