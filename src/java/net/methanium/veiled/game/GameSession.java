@@ -425,12 +425,6 @@ public final class GameSession {
         views.publishAll();
     }
 
-    public void readyNight(UUID playerId) {
-        requireParticipant(playerId);
-        actions.readyNight(playerId);
-        views.publishAll();
-    }
-
     public void forceCloseNightSelection() {
         lifecycle.forceCloseNightSelection();
         views.publishAll();

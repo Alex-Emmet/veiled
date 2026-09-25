@@ -44,7 +44,7 @@ final class PlayerDiagramTooltipTest {
 
     private static PlayerGameView view(PlayerPublicView player, List<KnowledgeView> knowledge) {
         return new PlayerGameView(UUID.randomUUID(), player.id(), MatchPhase.NIGHT_SELECTION, 0, 0L,
-            "test", "test", "test", "GOOD", "VILLAGER", 0, 0, 0, List.of(), true, false, false, false, 0,
+            "test", "test", "test", "GOOD", "VILLAGER", 0, 0, 0, List.of(), true, false, 0,
             List.of(), List.of(), knowledge, List.of(player), List.of(), null, List.of(), null,
             new TableLayoutView(1, 0), new MeetingPublicView(MeetingState.VOTING, null, List.of(), 0L, 0L), null, null);
     }

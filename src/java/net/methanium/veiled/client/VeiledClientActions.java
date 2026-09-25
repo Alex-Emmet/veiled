@@ -11,7 +11,6 @@ import net.methanium.veiled.network.payload.SelectAbilityPayload;
 import net.methanium.veiled.network.payload.ClearAbilityDecisionPayload;
 import net.methanium.veiled.network.payload.PassAbilityPayload;
 import net.methanium.veiled.network.payload.NominatePayload;
-import net.methanium.veiled.network.payload.ReadyNightPayload;
 
 public final class VeiledClientActions {
     private VeiledClientActions() {}
@@ -30,10 +29,6 @@ public final class VeiledClientActions {
 
     public static void nominate(UUID player) {
         ClientPlayNetworking.send(new NominatePayload(matchId(), player));
-    }
-
-    public static void readyNight() {
-        ClientPlayNetworking.send(new ReadyNightPayload(matchId()));
     }
 
     public static void selectRoleGuess(UUID abilityInstance, UUID player, String roleId) {

@@ -33,10 +33,8 @@ public final class ConfigStore {
             var json = JsonParser.parseString(
                 Files.readString(WAITING, StandardCharsets.UTF_8)
             ).getAsJsonObject();
-            boolean migrated = migrateConfigJson(json);
             WaitingConfig config = GSON.fromJson(json, WaitingConfig.class);
             ConfigValidator.validate(config);
-            if (migrated) saveWaitingConfig(config);
             return config;
         } catch (IOException | RuntimeException exception) {
             throw new IllegalStateException("Unable to load Veiled configuration", exception);
@@ -62,15 +60,8 @@ public final class ConfigStore {
     private static WaitingConfig createDefaults() {
         return new WaitingConfig("development", "auto_standard", new GameConfig(
             40, minutesAndSeconds(6, 30), seconds(30), minutesAndSeconds(3, 30), seconds(10),
-            seconds(5), seconds(10), seconds(30), seconds(10), minutes(1), minutes(6), seconds(2),
+            seconds(5), seconds(10), seconds(30), seconds(10), minutes(6), seconds(2),
             0.15, 1, 2, seconds(2), seconds(30), seconds(5), seconds(5), seconds(5), seconds(3)));
     }
 
-    private static boolean migrateConfigJson(com.google.gson.JsonObject root) {
-        if (!root.has("gameConfig") || !root.get("gameConfig").isJsonObject()) return false;
-        var game = root.getAsJsonObject("gameConfig");
-        if (game.has("nightMaximumTicks")) return false;
-        game.addProperty("nightMaximumTicks", minutes(1));
-        return true;
-    }
 }

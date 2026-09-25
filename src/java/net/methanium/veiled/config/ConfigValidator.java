@@ -21,15 +21,12 @@ public final class ConfigValidator {
                 || config.meetingTicks() < 0 || config.postNominationMinimumTicks() < 0
                 || config.voterTurnMinTicks() < 0 || config.voterTurnMaxTicks() < 0
                 || config.returnHomeTicks() < 0
-                || config.nightMinimumTicks() < 0 || config.nightMaximumTicks() < 0
+                || config.nightMinimumTicks() < 0
                 || config.positionGraceTicks() < 0 || config.positionPullTicks() < 0
                 || config.gameEndTicks() < 0 || config.nominationDelayTicks() < 0
                 || config.executionPositioningTicks() < 0 || config.executionIntervalTicks() < 0
                 || config.nightResolutionPromptTicks() < 0 || config.eventSplashTicks() < 0) {
             errors.add("Tick durations must be non-negative");
-        }
-        if (config.nightMaximumTicks() < config.nightMinimumTicks()) {
-            errors.add("Night maximum must not be shorter than night minimum");
         }
         if (config.voterTurnMinTicks() > config.voterTurnMaxTicks()) {
             errors.add("Voter turn minimum exceeds maximum");
