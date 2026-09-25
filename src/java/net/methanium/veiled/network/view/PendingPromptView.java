@@ -16,6 +16,6 @@ public record PendingPromptView(
     TargetSpec targetSpec,
     PromptVisibility visibility,
     ChoiceRequirement choiceRequirement,
-    long deadlineTick,
+    long timeoutTick,
     boolean canAnswer
 ) {}

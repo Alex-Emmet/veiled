@@ -66,7 +66,7 @@ public final class GameEventBus {
                     prompts.add(new PendingAbilityPrompt(promptId, player.id(), ability.instanceId(), event,
                         ability.definition().effectiveTargetSpec(
                             new net.methanium.veiled.game.ability.TargetSpecContext(session, player, ability)),
-                        ability.definition().promptVisibility(), ability.definition().choiceRequirement(),
+                        ability.definition().promptVisibility(),
                         session.currentTick() + session.config().nightResolutionPromptTicks()));
                 }
             }

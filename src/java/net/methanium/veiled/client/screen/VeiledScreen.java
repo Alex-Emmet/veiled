@@ -77,6 +77,7 @@ public final class VeiledScreen
             int y = HotbarLayout.abilityY(height);
             Button button = Button.builder(Component.literal(entry.shortLabel()), ignored -> activate(entry))
                 .bounds(x, y, HotbarLayout.ABILITY_SIZE, HotbarLayout.ABILITY_SIZE).build();
+            button.active = entry.interactive();
             button.setTooltip(Tooltip.create(actionTooltip(entry)));
             addRenderableWidget(button);
             actionBarSlots.add(new ActionBarSlot(entry, x, y));
@@ -154,6 +155,7 @@ public final class VeiledScreen
     }
 
     private void activate(ActionBarEntry entry) {
+        if (!entry.interactive()) return;
         switch (entry) {
             case AbilityActionBarEntry ability -> interaction.activate(ability.ability());
             case PromptActionBarEntry prompt -> interaction.activate(prompt.prompt());

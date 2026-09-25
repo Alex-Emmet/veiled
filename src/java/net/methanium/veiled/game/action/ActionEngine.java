@@ -12,6 +12,7 @@ import net.methanium.veiled.game.ability.AbilityDefinition;
 import net.methanium.veiled.game.ability.AbilityInstance;
 import net.methanium.veiled.game.ability.AbilityIntent;
 import net.methanium.veiled.game.ability.AbilityTarget;
+import net.methanium.veiled.game.ability.ActionWindow;
 import net.methanium.veiled.game.ability.ConsumptionTiming;
 import net.methanium.veiled.game.ability.OwnerLifePolicy;
 import net.methanium.veiled.game.ability.AbilityAvailabilityContext;
@@ -30,6 +31,7 @@ public final class ActionEngine {
     private final AbilityExecutor executor;
     private final EffectResolver effects;
     private final Map<UUID, AbilityIntent> nightIntents = new HashMap<>();
+    private final Map<UUID, AbilityTarget> completedImmediateNightSelections = new HashMap<>();
     private final Set<UUID> lockedPlayers = new HashSet<>();
     private final Set<UUID> selectionConsumption = new HashSet<>();
     private final Set<UUID> passedNightAbilities = new HashSet<>();
@@ -67,7 +69,11 @@ public final class ActionEngine {
                     == net.methanium.veiled.game.ability.ActionVisibility.PUBLIC) {
                 recordPublicAction(player, ability, target);
             }
-        session.views().publishAll();
+            if (ability.definition().actionWindow() == ActionWindow.NIGHT) {
+                completedImmediateNightSelections.put(ability.instanceId(), target);
+                session.audit("immediate_night_selection", playerId + ":" + ability.definition().id() + ":" + target);
+            }
+            session.views().publishAll();
             return;
         }
 
@@ -105,6 +111,7 @@ public final class ActionEngine {
 
     public void beginNight() {
         nightIntents.clear();
+        completedImmediateNightSelections.clear();
         lockedPlayers.clear();
         selectionConsumption.clear();
         passedNightAbilities.clear();
@@ -114,7 +121,14 @@ public final class ActionEngine {
 
     public AbilityTarget selectedTarget(UUID actor, UUID abilityInstanceId) {
         AbilityIntent intent = nightIntents.get(abilityInstanceId);
-        return intent != null && intent.actorId().equals(actor) ? intent.target() : null;
+        if (intent != null && intent.actorId().equals(actor)) return intent.target();
+        GamePlayer player = session.findPlayer(actor);
+        if (player == null || !ownsAbility(player, abilityInstanceId)) return null;
+        return completedImmediateNightSelections.get(abilityInstanceId);
+    }
+
+    private boolean ownsAbility(GamePlayer player, UUID abilityInstanceId) {
+        return player.abilities().stream().anyMatch(ability -> ability.instanceId().equals(abilityInstanceId));
     }
 
     public boolean selectionLocked(UUID player) {
@@ -122,11 +136,11 @@ public final class ActionEngine {
     }
 
     public NightDecisionState nightDecisionState(GamePlayer player, AbilityInstance ability) {
-        if (!nightDecisionApplies(player, ability)) return NightDecisionState.NOT_APPLICABLE;
-
         AbilityIntent selected = nightIntents.get(ability.instanceId());
         if (selected != null && selected.actorId().equals(player.id())) return NightDecisionState.SELECTED;
+        if (completedImmediateNightSelections.containsKey(ability.instanceId())) return NightDecisionState.SELECTED;
         if (passedNightAbilities.contains(ability.instanceId())) return NightDecisionState.PASSED;
+        if (!nightDecisionApplies(player, ability)) return NightDecisionState.NOT_APPLICABLE;
         return NightDecisionState.UNRESOLVED;
     }
 
@@ -195,6 +209,9 @@ public final class ActionEngine {
         GamePlayer player = session.player(playerId);
         if (selectionLocked(playerId)) throw new GameRuleException("Night choices are already locked");
         session.findAbility(player, abilityInstanceId);
+        if (completedImmediateNightSelections.containsKey(abilityInstanceId)) {
+            throw new GameRuleException("Immediate night action has already resolved");
+        }
         AbilityIntent intent = nightIntents.get(abilityInstanceId);
         if (intent != null && !intent.actorId().equals(playerId)) {
             throw new GameRuleException("Ability does not belong to player");

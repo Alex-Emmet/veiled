@@ -16,6 +16,7 @@ sealed interface ActionBarEntry permits AbilityActionBarEntry, PromptActionBarEn
     TargetSpec targetSpec();
     ActionBarVisualState visualState();
     String shortLabel();
+    boolean interactive();
 }
 
 enum ActionBarVisualState { AVAILABLE, UNRESOLVED, SELECTED, PASSED, BLOCKING_PROMPT }
@@ -34,6 +35,7 @@ record AbilityActionBarEntry(AbilityView ability) implements ActionBarEntry {
         };
     }
     @Override public String shortLabel() { return shortLabel(ability.id()); }
+    @Override public boolean interactive() { return ability.availableNow(); }
     private static String shortLabel(String id) { return id.substring(0, Math.min(2, id.length())).toUpperCase(Locale.ROOT); }
 }
 
@@ -54,6 +56,7 @@ record PromptActionBarEntry(PendingPromptView prompt) implements ActionBarEntry 
         String id = prompt.abilityId();
         return id == null ? "?" : id.substring(0, Math.min(2, id.length())).toUpperCase(Locale.ROOT);
     }
+    @Override public boolean interactive() { return prompt.canAnswer(); }
 }
 
 record NominationActionBarEntry(TargetSpec targetSpec) implements ActionBarEntry {
@@ -62,6 +65,7 @@ record NominationActionBarEntry(TargetSpec targetSpec) implements ActionBarEntry
     @Override public String presentationId() { return "nominate"; }
     @Override public ActionBarVisualState visualState() { return ActionBarVisualState.AVAILABLE; }
     @Override public String shortLabel() { return "N"; }
+    @Override public boolean interactive() { return true; }
 }
 
 record ActionBarSlot(ActionBarEntry entry, int x, int y) {}

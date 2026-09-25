@@ -94,6 +94,10 @@ class PromptServiceTest {
 
     @Test
     void requiredPromptRejectsSkip() {
+        owner.abilities().clear();
+        ability = new AbilityInstance(ability(ActionVisibility.PUBLIC, ChoiceRequirement.REQUIRED,
+            PromptTimeoutPolicies.WAIT));
+        owner.abilities().add(ability);
         UUID promptId = UUID.randomUUID();
         session.prompts().openBatch(List.of(prompt(promptId, ChoiceRequirement.REQUIRED)));
 
@@ -156,7 +160,7 @@ class PromptServiceTest {
         UUID promptId = UUID.randomUUID();
         session.prompts().openBatch(List.of(new PendingAbilityPrompt(promptId, owner.id(), ability.instanceId(),
             new GameEvent.GameStarted(), TargetSpec.player(true, false), PromptVisibility.PUBLIC,
-            ChoiceRequirement.OPTIONAL, 0)));
+            0)));
 
         session.prompts().tick(100);
         assertFalse(session.prompts().hasPending());
@@ -171,7 +175,7 @@ class PromptServiceTest {
         UUID promptId = UUID.randomUUID();
         session.prompts().openBatch(List.of(new PendingAbilityPrompt(promptId, owner.id(), ability.instanceId(),
             new GameEvent.GameStarted(), TargetSpec.player(true, false), PromptVisibility.PUBLIC,
-            ChoiceRequirement.REQUIRED, 0)));
+            0)));
 
         session.prompts().tick(100);
 
@@ -183,7 +187,7 @@ class PromptServiceTest {
 
     private PendingAbilityPrompt prompt(UUID id, ChoiceRequirement requirement) {
         return new PendingAbilityPrompt(id, owner.id(), ability.instanceId(), new GameEvent.GameStarted(),
-            TargetSpec.player(true, false), PromptVisibility.PUBLIC, requirement, 100);
+            TargetSpec.player(true, false), PromptVisibility.PUBLIC, 100);
     }
 
     private static AbilityDefinition ability(ActionVisibility visibility) {

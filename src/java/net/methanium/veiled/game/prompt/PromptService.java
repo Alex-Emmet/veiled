@@ -47,7 +47,9 @@ public final class PromptService {
     public void skip(UUID player, UUID promptId) {
         PendingAbilityPrompt prompt = requireOwnedPrompt(player, promptId);
         if (answers.containsKey(promptId)) throw new GameRuleException("Prompt already answered");
-        if (prompt.choiceRequirement() == ChoiceRequirement.REQUIRED) {
+        var actor = session.player(player);
+        AbilityInstance ability = session.findAbility(actor, prompt.abilityInstance());
+        if (ability.definition().choiceRequirement() == ChoiceRequirement.REQUIRED) {
             throw new GameRuleException("Prompt requires a choice");
         }
         answers.put(prompt.promptId(), new PromptAnswer.Skipped());
@@ -58,7 +60,7 @@ public final class PromptService {
         if (prompts.isEmpty()) return false;
         boolean changed = false;
         for (PendingAbilityPrompt prompt : prompts.values()) {
-            if (prompt.deadlineTick() > tick || answers.containsKey(prompt.promptId())) continue;
+            if (prompt.timeoutTick() > tick || answers.containsKey(prompt.promptId())) continue;
             var actor = session.player(prompt.player());
             AbilityInstance ability = session.findAbility(actor, prompt.abilityInstance());
             var timeoutAnswer = ability.definition().promptTimeoutPolicy().resolve(

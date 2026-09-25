@@ -140,7 +140,7 @@ final class DiagramInteractionController {
         if (source instanceof InteractionSource.Ability activeAbility) {
             AbilityView ability = view.abilities().stream()
                 .filter(value -> value.instanceId().equals(activeAbility.abilityInstance())).findFirst().orElse(null);
-            if (ability == null || (!ability.availableNow() && ability.selectedTarget() == null)) reset();
+            if (ability == null || !ability.availableNow()) reset();
         } else if (source instanceof InteractionSource.Prompt activePrompt
                 && view.prompts().stream().noneMatch(prompt -> prompt.promptId().equals(activePrompt.promptId()) && prompt.canAnswer())) {
             reset();

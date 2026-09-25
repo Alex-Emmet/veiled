@@ -13,7 +13,6 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 public final class RoleGuideScreen extends VeiledSubScreen {
-    private static final int PAGE_SIZE = 9;
     private final int page;
     private final List<RenderedHeading> headings = new ArrayList<>();
 
@@ -30,10 +29,15 @@ public final class RoleGuideScreen extends VeiledSubScreen {
         if (view == null) return;
         headings.clear();
         List<RoleGuideRow> rows = rows(view);
-        List<List<RoleGuideRow>> pages = pages(rows);
+        int listTop = 38;
+        int navigationY = height - 68;
+        int backY = height - 44;
+        int listBottom = navigationY - 6;
+        int pageSize = Math.max(2, (listBottom - listTop) / 22);
+        List<List<RoleGuideRow>> pages = pages(rows, pageSize);
         int pageCount = pages.size();
         int safePage = Math.max(0, Math.min(page, pageCount - 1));
-        int y = 38;
+        int y = listTop;
         for (RoleGuideRow row : pages.get(safePage)) {
             if (row instanceof RoleGuideHeader header) {
                 headings.add(new RenderedHeading(header.title(), y + 4));
@@ -48,21 +52,20 @@ public final class RoleGuideScreen extends VeiledSubScreen {
         }
         if (safePage > 0) addRenderableWidget(Button.builder(Component.translatable("gui.veiled.previous"), ignored ->
             minecraft.gui.setScreen(new RoleGuideScreen(backScreen(), safePage - 1)))
-            .bounds(width / 2 - 145, y, 140, 20).build());
+            .bounds(width / 2 - 145, navigationY, 140, 20).build());
         if (safePage + 1 < pageCount) addRenderableWidget(Button.builder(Component.translatable("gui.veiled.next"), ignored ->
             minecraft.gui.setScreen(new RoleGuideScreen(backScreen(), safePage + 1)))
-            .bounds(width / 2 + 5, y, 140, 20).build());
-        y += 24;
+            .bounds(width / 2 + 5, navigationY, 140, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), ignored -> goBack())
-            .bounds(width / 2 - 100, y, 200, 20).build());
+            .bounds(width / 2 - 100, backY, 200, 20).build());
     }
 
-    private List<List<RoleGuideRow>> pages(List<RoleGuideRow> rows) {
+    private List<List<RoleGuideRow>> pages(List<RoleGuideRow> rows, int pageSize) {
         List<List<RoleGuideRow>> result = new ArrayList<>();
         List<RoleGuideRow> current = new ArrayList<>();
         for (RoleGuideRow row : rows) {
-            boolean orphanHeader = row instanceof RoleGuideHeader && current.size() == PAGE_SIZE - 1;
-            if (current.size() >= PAGE_SIZE || orphanHeader) {
+            boolean orphanHeader = row instanceof RoleGuideHeader && current.size() == pageSize - 1;
+            if (current.size() >= pageSize || orphanHeader) {
                 result.add(List.copyOf(current));
                 current.clear();
             }

@@ -80,5 +80,25 @@ public final class PresetRegistry {
                 Map.entry(12, new RosterCounts(7, 2, 2, 1))),
             Set.of(), 3
         ));
+        register(new ArchetypePreset(
+            "simple_standard",
+            PresetMode.EXPLICIT,
+            Map.ofEntries(
+                Map.entry(7, new RosterCounts(4, 1, 1, 1)),
+                Map.entry(8, new RosterCounts(4, 1, 2, 1)),
+                Map.entry(9, new RosterCounts(4, 2, 2, 1)),
+                Map.entry(10, new RosterCounts(5, 2, 2, 1)),
+                Map.entry(11, new RosterCounts(5, 2, 3, 1)),
+                Map.entry(12, new RosterCounts(5, 3, 3, 1)),
+                Map.entry(13, new RosterCounts(6, 3, 3, 1)),
+                Map.entry(14, new RosterCounts(7, 3, 3, 1)),
+                Map.entry(15, new RosterCounts(8, 3, 3, 1))),
+            Set.of(
+                "washerwoman", "librarian", "investigator", "chef", "empath", "fortune_teller",
+                "undertaker", "monk", "ravenkeeper", "soldier", "mayor", "advocate", "butler",
+                "drunk", "recluse", "poisoner", "spy", "scarlet_woman", "baron", "godfather",
+                "harridan", "imp"),
+            0
+        ));
     }
 }

@@ -17,7 +17,6 @@ import net.methanium.veiled.config.WaitingConfig;
 import net.methanium.veiled.game.ability.AbilityInstance;
 import net.methanium.veiled.game.ability.AbilityRegistry;
 import net.methanium.veiled.game.ability.AbilityTarget;
-import net.methanium.veiled.game.ability.ChoiceRequirement;
 import net.methanium.veiled.game.ability.PromptVisibility;
 import net.methanium.veiled.game.ability.TargetSpec;
 import net.methanium.veiled.game.DeathCause;
@@ -59,9 +58,9 @@ class MoonchildTest {
         UUID promptId = UUID.randomUUID();
         session.prompts().openBatch(List.of(
             new PendingAbilityPrompt(promptId, moonchild.id(), ability.instanceId(), death,
-                TargetSpec.player(true, false), PromptVisibility.PUBLIC, ChoiceRequirement.REQUIRED, 100),
+                TargetSpec.player(true, false), PromptVisibility.PUBLIC, 100),
             new PendingAbilityPrompt(UUID.randomUUID(), moonchild.id(), ability.instanceId(), death,
-                TargetSpec.player(true, false), PromptVisibility.PUBLIC, ChoiceRequirement.REQUIRED, 100)
+                TargetSpec.player(true, false), PromptVisibility.PUBLIC, 100)
         ));
 
         session.prompts().answer(moonchild.id(), promptId, new AbilityTarget.PlayerTarget(target.id()));

@@ -109,7 +109,7 @@ public final class PlayerGameViewCodec {
         targetSpec(buffer, value.targetSpec());
         buffer.writeEnum(value.visibility());
         buffer.writeEnum(value.choiceRequirement());
-        buffer.writeLong(value.deadlineTick());
+        buffer.writeLong(value.timeoutTick());
         buffer.writeBoolean(value.canAnswer());
     }
 

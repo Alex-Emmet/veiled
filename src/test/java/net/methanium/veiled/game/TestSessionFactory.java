@@ -37,11 +37,22 @@ final class TestSessionFactory {
         return create(MatchId.create(), waiting, preset, ids, map, roster);
     }
 
+    static GameSession create(WaitingConfig waiting, ArchetypePreset preset, List<UUID> ids,
+            MapDefinition map, RoleRoster roster, Set<String> possibleRoleIds) {
+        return create(MatchId.create(), waiting, preset, ids, map, roster, possibleRoleIds);
+    }
+
     static GameSession create(MatchId matchId, WaitingConfig waiting, ArchetypePreset preset, List<UUID> ids,
             MapDefinition map, RoleRoster roster) {
+        return create(matchId, waiting, preset, ids, map, roster,
+            ContentCatalog.fromRegistries().possibleRoleIds(preset));
+    }
+
+    static GameSession create(MatchId matchId, WaitingConfig waiting, ArchetypePreset preset, List<UUID> ids,
+            MapDefinition map, RoleRoster roster, Set<String> possibleRoleIds) {
         var players = new java.util.LinkedHashMap<UUID, GamePlayer>();
         for (UUID id : ids) players.put(id, new GamePlayer(id, waiting.gameConfig().deadYesVoteLimit()));
         return new GameSession(matchId, new FakeMatchHost(), waiting.gameConfig(), preset, map, players, roster,
-            0L, new HandStateService(), MatchAuditStore.defaultStore(), ContentCatalog.fromRegistries());
+            0L, new HandStateService(), MatchAuditStore.defaultStore(), ContentCatalog.fromRegistries(), possibleRoleIds);
     }
 }

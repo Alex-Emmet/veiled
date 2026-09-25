@@ -2,6 +2,7 @@ package net.methanium.veiled.game;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import java.util.List;
 import java.util.Map;
@@ -106,6 +107,18 @@ class RosterAllocatorTest {
                 }
             }
         }
+    }
+
+    @Test
+    void allocatorNeverUsesRoleOutsideEffectivePool() {
+        ArchetypePreset preset = testPreset();
+        var pool = RoleRegistry.all().stream().map(role -> role.id())
+            .filter(id -> !id.equals("monk"))
+            .collect(java.util.stream.Collectors.toSet());
+
+        var roster = new RosterAllocator().allocate(players(8), preset, pool, List.of(), new Random(1));
+
+        assertFalse(roster.selectedRoles().stream().anyMatch(role -> role.id().equals("monk")));
     }
 
     private static List<UUID> players(int count) {

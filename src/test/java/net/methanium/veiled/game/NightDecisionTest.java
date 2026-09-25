@@ -56,6 +56,18 @@ class NightDecisionTest {
     }
 
     @Test
+    void selectedDecisionRemainsSelectedAfterNightCloses() {
+        var ability = addAbility("advocate_choose");
+        session.actions().select(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id()));
+
+        session.forceCloseNightSelection();
+
+        assertEquals(NightDecisionState.SELECTED, session.actions().nightDecisionState(actor, ability));
+        assertEquals(new AbilityTarget.PlayerTarget(target.id()),
+            session.actions().selectedTarget(actor.id(), ability.instanceId()));
+    }
+
+    @Test
     void optionalAbilityCanBeSkippedByReadying() {
         var ability = addAbility("assassin_kill");
         assertEquals(NightDecisionState.UNRESOLVED, session.actions().nightDecisionState(actor, ability));
@@ -156,7 +168,7 @@ class NightDecisionTest {
 
         assertEquals(MatchPhase.NIGHT_RESOLUTION, session.phase());
         assertTrue(session.actions().allNightDecisionsResolved());
-        assertEquals(NightDecisionState.NOT_APPLICABLE, session.actions().nightDecisionState(actor, ability));
+        assertEquals(NightDecisionState.PASSED, session.actions().nightDecisionState(actor, ability));
     }
 
     @Test

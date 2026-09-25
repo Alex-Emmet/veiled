@@ -157,7 +157,7 @@ public final class PlayerViewService {
                     ownPrompt ? ability.definition().nameTranslationKey() : null,
                     ownPrompt ? ability.definition().descriptionTranslationKey() : null,
                     ownPrompt ? ActionPresentationRegistry.forAbility(ability.definition().id()).id() : null,
-                    prompt.targetSpec(), prompt.visibility(), prompt.choiceRequirement(), prompt.deadlineTick(),
+                    prompt.targetSpec(), prompt.visibility(), ability.definition().choiceRequirement(), prompt.timeoutTick(),
                     answerable);
             }).toList();
     }
