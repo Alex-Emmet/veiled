@@ -82,8 +82,6 @@ public final class PlayerGameViewCodec {
         string(buffer, value.name());
         string(buffer, value.description());
         string(buffer, value.presentationId());
-        buffer.writeBoolean(value.menuBinding());
-        buffer.writeBoolean(value.hotbarBinding());
         buffer.writeVarInt(value.usesRemaining());
         targetSpec(buffer, value.targetSpec());
         optional(buffer, value.selectedTarget(), (out, target) -> AbilityTargetCodec.CODEC.encode(out, target));
@@ -95,8 +93,7 @@ public final class PlayerGameViewCodec {
     }
 
     private static AbilityView ability(RegistryFriendlyByteBuf buffer) {
-        return new AbilityView(uuid(buffer), string(buffer), string(buffer), string(buffer), string(buffer), buffer.readBoolean(),
-            buffer.readBoolean(), buffer.readVarInt(),
+        return new AbilityView(uuid(buffer), string(buffer), string(buffer), string(buffer), string(buffer), buffer.readVarInt(),
             targetSpec(buffer), optional(buffer, AbilityTargetCodec.CODEC::decode),
             buffer.readEnum(ChoiceRequirement.class), buffer.readEnum(NightDecisionState.class),
             buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean());
@@ -237,19 +234,11 @@ public final class PlayerGameViewCodec {
     }
 
     private static void role(RegistryFriendlyByteBuf buffer, RolePublicView value) {
-        string(buffer, value.id());
-        string(buffer, value.name());
-        string(buffer, value.description());
-        string(buffer, value.team());
-        string(buffer, value.archetype());
-        buffer.writeVarInt(value.complexity());
-        buffer.writeVarInt(value.stability());
-        buffer.writeVarInt(value.mimicry());
+        RolePublicViewCodec.write(buffer, value);
     }
 
     private static RolePublicView role(RegistryFriendlyByteBuf buffer) {
-        return new RolePublicView(string(buffer), string(buffer), string(buffer), string(buffer), string(buffer),
-            buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt());
+        return RolePublicViewCodec.read(buffer);
     }
 
     private static void roleGuide(RegistryFriendlyByteBuf buffer, RoleGuideEntryView value) {
@@ -351,6 +340,8 @@ public final class PlayerGameViewCodec {
         list(buffer, view.ownWinConditions(), PlayerGameViewCodec::string);
         buffer.writeBoolean(view.alive());
         buffer.writeBoolean(view.nightComplete());
+        buffer.writeBoolean(view.nightReady());
+        buffer.writeBoolean(view.canReadyNight());
         buffer.writeVarInt(view.deadYesVotesRemaining());
         list(buffer, view.abilities(), PlayerGameViewCodec::ability);
         list(buffer, view.prompts(), PlayerGameViewCodec::prompt);
@@ -370,7 +361,7 @@ public final class PlayerGameViewCodec {
         return new PlayerGameView(uuid(buffer), uuid(buffer), buffer.readEnum(MatchPhase.class), buffer.readVarInt(), buffer.readLong(),
             string(buffer), string(buffer), string(buffer), string(buffer), string(buffer),
             buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt(), list(buffer, PlayerGameViewCodec::string),
-            buffer.readBoolean(), buffer.readBoolean(), buffer.readVarInt(),
+            buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean(), buffer.readVarInt(),
             list(buffer, PlayerGameViewCodec::ability), list(buffer, PlayerGameViewCodec::prompt),
             list(buffer, PlayerGameViewCodec::knowledge), list(buffer, PlayerGameViewCodec::player),
             list(buffer, PlayerGameViewCodec::publicAction), preset(buffer),

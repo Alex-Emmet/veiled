@@ -160,7 +160,7 @@ class WinConditionEvaluatorTest {
         for (int i = 0; i < count; i++) ids.add(UUID.randomUUID());
 
         var preset = new ArchetypePreset("test", Map.of(count, new RosterCounts(count, 0, 0, 0)), Set.of());
-        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 7200, 1, 1,
             1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(count, 0, 0, 0));
         var map = new MapDefinition(2, "test", "test", "minecraft:overworld", null, null,

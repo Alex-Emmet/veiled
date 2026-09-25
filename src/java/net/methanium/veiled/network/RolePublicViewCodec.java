@@ -1,0 +1,24 @@
+package net.methanium.veiled.network;
+
+import net.methanium.veiled.network.view.RolePublicView;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+
+public final class RolePublicViewCodec {
+    private RolePublicViewCodec() {}
+
+    public static void write(RegistryFriendlyByteBuf buffer, RolePublicView value) {
+        buffer.writeUtf(value.id());
+        buffer.writeUtf(value.name());
+        buffer.writeUtf(value.description());
+        buffer.writeUtf(value.team());
+        buffer.writeUtf(value.archetype());
+        buffer.writeVarInt(value.complexity());
+        buffer.writeVarInt(value.stability());
+        buffer.writeVarInt(value.mimicry());
+    }
+
+    public static RolePublicView read(RegistryFriendlyByteBuf buffer) {
+        return new RolePublicView(buffer.readUtf(), buffer.readUtf(), buffer.readUtf(), buffer.readUtf(), buffer.readUtf(),
+            buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt());
+    }
+}

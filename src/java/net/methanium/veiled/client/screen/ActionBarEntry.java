@@ -1,0 +1,67 @@
+package net.methanium.veiled.client.screen;
+
+import java.util.Locale;
+
+import net.minecraft.network.chat.Component;
+import net.methanium.veiled.game.ability.ChoiceRequirement;
+import net.methanium.veiled.game.ability.TargetSpec;
+import net.methanium.veiled.game.action.NightDecisionState;
+import net.methanium.veiled.network.view.AbilityView;
+import net.methanium.veiled.network.view.PendingPromptView;
+
+sealed interface ActionBarEntry permits AbilityActionBarEntry, PromptActionBarEntry, NominationActionBarEntry {
+    Component name();
+    Component description();
+    String presentationId();
+    TargetSpec targetSpec();
+    ActionBarVisualState visualState();
+    String shortLabel();
+}
+
+enum ActionBarVisualState { AVAILABLE, UNRESOLVED, SELECTED, PASSED, BLOCKING_PROMPT }
+
+record AbilityActionBarEntry(AbilityView ability) implements ActionBarEntry {
+    @Override public Component name() { return Component.translatable(ability.name()); }
+    @Override public Component description() { return Component.translatable(ability.description()); }
+    @Override public String presentationId() { return ability.presentationId(); }
+    @Override public TargetSpec targetSpec() { return ability.targetSpec(); }
+    @Override public ActionBarVisualState visualState() {
+        return switch (ability.nightDecisionState()) {
+            case UNRESOLVED -> ActionBarVisualState.UNRESOLVED;
+            case SELECTED -> ActionBarVisualState.SELECTED;
+            case PASSED -> ActionBarVisualState.PASSED;
+            case NOT_APPLICABLE -> ActionBarVisualState.AVAILABLE;
+        };
+    }
+    @Override public String shortLabel() { return shortLabel(ability.id()); }
+    private static String shortLabel(String id) { return id.substring(0, Math.min(2, id.length())).toUpperCase(Locale.ROOT); }
+}
+
+record PromptActionBarEntry(PendingPromptView prompt) implements ActionBarEntry {
+    @Override public Component name() {
+        return prompt.abilityName() == null ? Component.literal("?") : Component.translatable(prompt.abilityName());
+    }
+    @Override public Component description() {
+        return prompt.abilityDescription() == null ? Component.empty() : Component.translatable(prompt.abilityDescription());
+    }
+    @Override public String presentationId() { return prompt.presentationId(); }
+    @Override public TargetSpec targetSpec() { return prompt.targetSpec(); }
+    @Override public ActionBarVisualState visualState() {
+        return prompt.choiceRequirement() == ChoiceRequirement.REQUIRED
+            ? ActionBarVisualState.BLOCKING_PROMPT : ActionBarVisualState.AVAILABLE;
+    }
+    @Override public String shortLabel() {
+        String id = prompt.abilityId();
+        return id == null ? "?" : id.substring(0, Math.min(2, id.length())).toUpperCase(Locale.ROOT);
+    }
+}
+
+record NominationActionBarEntry(TargetSpec targetSpec) implements ActionBarEntry {
+    @Override public Component name() { return Component.translatable("gui.veiled.nominate"); }
+    @Override public Component description() { return Component.translatable("gui.veiled.nominate.description"); }
+    @Override public String presentationId() { return "nominate"; }
+    @Override public ActionBarVisualState visualState() { return ActionBarVisualState.AVAILABLE; }
+    @Override public String shortLabel() { return "N"; }
+}
+
+record ActionBarSlot(ActionBarEntry entry, int x, int y) {}

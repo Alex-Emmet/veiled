@@ -30,12 +30,6 @@ public final class PromptService {
     public boolean hasAnswer(UUID promptId) { return answers.containsKey(promptId); }
     public void openBatch(Collection<PendingAbilityPrompt> batch) { batch.forEach(prompt -> prompts.put(prompt.promptId(), prompt)); }
 
-    public void resolveCurrentBatchForTesting() {
-        if (!prompts.isEmpty() && answers.keySet().containsAll(prompts.keySet())) {
-            session.resolution().completePromptLayer(resolveCurrentBatch());
-        }
-    }
-
     public void answer(UUID player, UUID promptId, AbilityTarget target) {
         PendingAbilityPrompt prompt = prompts.get(promptId);
         if (prompt == null) throw new GameRuleException("Unknown prompt");

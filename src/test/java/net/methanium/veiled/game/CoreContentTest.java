@@ -78,7 +78,7 @@ class CoreContentTest {
         UUID playerId = UUID.fromString("00000000-0000-0000-0000-000000000010");
         var preset = new net.methanium.veiled.config.ArchetypePreset("test",
             Map.of(1, new net.methanium.veiled.game.role.RosterCounts(1, 0, 0, 0)), Set.of());
-        var config = new net.methanium.veiled.config.GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        var config = new net.methanium.veiled.config.GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 7200, 1, 1,
             1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var waiting = new net.methanium.veiled.config.WaitingConfig(null, "test", config);
         var map = new net.methanium.veiled.map.MapDefinition(1, "test", "test", "minecraft:overworld",

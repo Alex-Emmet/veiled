@@ -3,8 +3,7 @@ package net.methanium.veiled.world;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
-
+import java.util.Set;
 import net.methanium.veiled.game.MatchId;
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.CircularPlayArea;
@@ -20,12 +19,20 @@ public final class MinecraftWorldHost implements WorldHost {
     private final MinecraftServer server;
     private final DynamicDimensionBackend backend;
     private final VeiledWorldConfig config;
+    private final WorldPreparationService preparation;
     private final Map<String, WorldLease> leases = new HashMap<>();
+    private final Map<String, UUID> templateEditors = new HashMap<>();
 
     public MinecraftWorldHost(MinecraftServer server, DynamicDimensionBackend backend, VeiledWorldConfig config) {
+        this(server, backend, config, new WorldPreparationService());
+    }
+
+    public MinecraftWorldHost(MinecraftServer server, DynamicDimensionBackend backend, VeiledWorldConfig config,
+            WorldPreparationService preparation) {
         this.server = server;
         this.backend = backend;
         this.config = config;
+        this.preparation = preparation;
     }
 
     @Override
@@ -38,70 +45,130 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public WorldState templateState(MapDefinition map) {
-        return backend.state(map.worldTemplateId());
+        return backend.state(map.worldTemplateId(), map.revision());
     }
 
     @Override
-    public CompletableFuture<RuntimeMap> createMatchWorld(MapDefinition map, MatchId matchId) {
+    public RuntimeMap createMatchWorld(MapDefinition map, MatchId matchId) {
         String runtimeId = "match_" + matchId.value().toString().replace("-", "") + "_" + safeId(map.id());
-        return acquire(runtimeId, WorldPurpose.MATCH, map)
-            .thenApply(level -> new RuntimeMap(map, runtimeId, level));
+        ServerLevel level = acquire(runtimeId, WorldPurpose.MATCH, null, map,
+            new WorldSource.Template(map.worldTemplateId(), map.revision()));
+        try {
+            preparation.prepareMatch(level, map);
+        } catch (RuntimeException failure) {
+            try { release(new RuntimeMap(map, runtimeId, level, WorldPurpose.MATCH)); }
+            catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
+            throw failure;
+        }
+        return new RuntimeMap(map, runtimeId, level, WorldPurpose.MATCH);
     }
 
     @Override
-    public CompletableFuture<RuntimeMap> createEditorWorld(MapDefinition map, UUID editor) {
+    public RuntimeMap createEditorWorld(MapDefinition map, UUID editor) {
+        UUID previous = templateEditors.putIfAbsent(map.worldTemplateId(), editor);
+        if (previous != null && !previous.equals(editor)) {
+            throw new IllegalStateException("Template is already being edited");
+        }
         String runtimeId = "editor_" + editor.toString().replace("-", "") + "_" + safeId(map.id())
             + "_" + UUID.randomUUID().toString().replace("-", "");
-        return acquire(runtimeId, WorldPurpose.EDIT, map)
-            .thenApply(level -> new RuntimeMap(map, runtimeId, level));
+        try {
+            if (leases.values().stream().anyMatch(lease -> lease.purpose() == WorldPurpose.EDIT
+                    && map.worldTemplateId().equals(lease.templateId()))) {
+                throw new IllegalStateException("Template already has an editor world");
+            }
+            ServerLevel level = acquire(runtimeId, WorldPurpose.EDIT, editor, map,
+                new WorldSource.Template(map.worldTemplateId(), map.revision()));
+            return new RuntimeMap(map, runtimeId, level, WorldPurpose.EDIT);
+        } catch (RuntimeException failure) {
+            templateEditors.remove(map.worldTemplateId(), editor);
+            throw failure;
+        }
     }
 
     @Override
-    public CompletableFuture<RuntimeMap> createNewEditorWorld(String templateId, UUID editor) {
+    public RuntimeMap createPreviewWorld(MapDefinition map, UUID viewer) {
+        String runtimeId = "preview_" + viewer.toString().replace("-", "") + "_" + safeId(map.id())
+            + "_" + UUID.randomUUID().toString().replace("-", "");
+        ServerLevel level = acquire(runtimeId, WorldPurpose.PREVIEW, viewer, map,
+            new WorldSource.Template(map.worldTemplateId(), map.revision()));
+        try {
+            preparation.preparePreview(level, map);
+        } catch (RuntimeException failure) {
+            try { release(new RuntimeMap(map, runtimeId, level, WorldPurpose.PREVIEW)); }
+            catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
+            throw failure;
+        }
+        return new RuntimeMap(map, runtimeId, level, WorldPurpose.PREVIEW);
+    }
+
+    @Override
+    public RuntimeMap createNewEditorWorld(String templateId, UUID editor, WorldSource source) {
+        if (templateEditors.containsKey(templateId) && !editor.equals(templateEditors.get(templateId))) {
+            throw new IllegalStateException("Template is already being edited");
+        }
+        templateEditors.put(templateId, editor);
+        if (leases.values().stream().anyMatch(lease -> lease.purpose() == WorldPurpose.EDIT
+                && templateId.equals(lease.templateId()))) {
+            templateEditors.remove(templateId, editor);
+            throw new IllegalStateException("Template already has an editor world");
+        }
         String runtimeId = "newmap_" + editor.toString().replace("-", "") + "_" + safeId(templateId)
             + "_" + UUID.randomUUID().toString().replace("-", "");
         MapDefinition draft = new MapDefinition(MapDefinition.CURRENT_SCHEMA, templateId, templateId,
             templateId, new CircularPlayArea(config.lobbySpawn().x(), config.lobbySpawn().z(), 32),
             config.lobbySpawn(), java.util.List.of(), java.util.List.of(), 0L);
-        return backend.cloneWorld(config.lobbyLevelId(), runtimeId).thenApply(level -> {
-            leases.put(runtimeId, new WorldLease(runtimeId, WorldPurpose.EDIT, level));
-            return new RuntimeMap(draft, runtimeId, level);
-        });
-    }
-
-    @Override
-    public CompletableFuture<Void> publishEditorWorld(RuntimeMap editorWorld, MapDefinition definition) {
-        requireLease(editorWorld.runtimeId());
-        if (definition.worldTemplateId().equals(config.lobbyLevelId())) return CompletableFuture.failedFuture(
-            new IllegalStateException("The permanent lobby dimension cannot be a map template"));
-        return backend.saveWorld(editorWorld.runtimeId())
-            .thenCompose(ignored -> backend.replaceWorld(definition.worldTemplateId(), editorWorld.runtimeId()));
-    }
-
-    @Override
-    public CompletableFuture<Void> release(RuntimeMap runtimeMap) {
-        WorldLease lease = requireLease(runtimeMap.runtimeId());
-        if (!lease.level().players().isEmpty()) {
-            return CompletableFuture.failedFuture(new IllegalStateException(
-                "Runtime world still has players: " + runtimeMap.runtimeId()));
+        ServerLevel level;
+        try {
+            level = backend.cloneWorld(source, runtimeId);
+        } catch (RuntimeException failure) {
+            templateEditors.remove(templateId, editor);
+            throw failure;
         }
-        return backend.saveWorld(lease.id())
-            .thenCompose(ignored -> backend.deleteWorld(lease.id()))
-            .thenRun(() -> leases.remove(lease.id(), lease));
+        leases.put(runtimeId, new WorldLease(runtimeId, WorldPurpose.EDIT, editor, templateId, level));
+        return new RuntimeMap(draft, runtimeId, level, WorldPurpose.EDIT);
     }
 
-    private CompletableFuture<ServerLevel> acquire(String id, WorldPurpose purpose, MapDefinition map) {
-        if (leases.containsKey(id)) return CompletableFuture.failedFuture(
-            new IllegalStateException("World already leased: " + id));
-        return backend.cloneWorld(map.worldTemplateId(), id).thenApply(level -> {
-            leases.put(id, new WorldLease(id, purpose, level));
-            return level;
-        });
+    @Override
+    public void publishEditorWorld(RuntimeMap editorWorld, MapDefinition definition) {
+        WorldLease lease = requireLease(editorWorld, WorldPurpose.EDIT);
+        if (!definition.worldTemplateId().equals(lease.templateId())) {
+            throw new IllegalStateException("Editor lease does not own template " + definition.worldTemplateId());
+        }
+        if (definition.worldTemplateId().equals(config.lobbyLevelId())) throw
+            new IllegalStateException("The permanent lobby dimension cannot be a map template");
+        backend.saveWorld(editorWorld.runtimeId());
+        backend.publishTemplateRevision(definition.worldTemplateId(), definition.revision(), editorWorld.runtimeId());
     }
 
-    private WorldLease requireLease(String id) {
-        WorldLease lease = leases.get(id);
-        if (lease == null) throw new IllegalStateException("No world lease: " + id);
+    @Override
+    public void discardPublishedRevision(MapDefinition definition) {
+        backend.deleteTemplateRevision(definition.worldTemplateId(), definition.revision());
+    }
+
+    @Override
+    public void release(RuntimeMap runtimeMap) {
+        WorldLease lease = requireLease(runtimeMap, runtimeMap.purpose());
+        if (!lease.level().players().isEmpty()) {
+            throw new IllegalStateException("Runtime world still has players: " + runtimeMap.runtimeId());
+        }
+        backend.saveWorld(lease.id());
+        backend.deleteWorld(lease.id());
+        leases.remove(lease.id(), lease);
+        if (lease.purpose() == WorldPurpose.EDIT) templateEditors.remove(lease.templateId(), lease.owner());
+    }
+
+    private ServerLevel acquire(String id, WorldPurpose purpose, UUID owner, MapDefinition map, WorldSource source) {
+        if (leases.containsKey(id)) throw new IllegalStateException("World already leased: " + id);
+        ServerLevel level = backend.cloneWorld(source, id);
+        leases.put(id, new WorldLease(id, purpose, owner, map.worldTemplateId(), level));
+        return level;
+    }
+
+    private WorldLease requireLease(RuntimeMap runtime, WorldPurpose expected) {
+        WorldLease lease = leases.get(runtime.runtimeId());
+        if (lease == null) throw new IllegalStateException("No world lease: " + runtime.runtimeId());
+        if (lease.purpose() != expected) throw new IllegalStateException("World lease purpose mismatch: " + lease.purpose());
+        if (lease.level() != runtime.level()) throw new IllegalStateException("Runtime level does not match lease");
         return lease;
     }
 

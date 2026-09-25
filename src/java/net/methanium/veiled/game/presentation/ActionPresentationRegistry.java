@@ -3,7 +3,6 @@ package net.methanium.veiled.game.presentation;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 
 import net.methanium.veiled.game.ability.AbilityRegistry;
 
@@ -18,13 +17,13 @@ public final class ActionPresentationRegistry {
     public static final String CHOOSE = "choose";
 
     private static final ActionPresentation GENERIC_PRESENTATION =
-        new ActionPresentation(GENERIC, Set.of(InteractionBinding.MENU), 100);
+        new ActionPresentation(GENERIC);
     private static final Map<String, ActionPresentation> BY_ABILITY = new HashMap<>();
 
     private ActionPresentationRegistry() {}
 
     public static void register(String abilityId, String presentationId) {
-        register(abilityId, new ActionPresentation(presentationId, Set.of(InteractionBinding.MENU), 100));
+        register(abilityId, new ActionPresentation(presentationId));
     }
 
     public static void register(String abilityId, ActionPresentation presentation) {

@@ -31,6 +31,8 @@ public final class MapAdministrationService {
     }
     public MapDraft edit(ServerPlayer admin, String id) { return editor().editMap(admin, id); }
     public void save(ServerPlayer admin) { editor().save(admin); }
+    public MapDefinition prepareSave(ServerPlayer admin) { return editor().prepareSave(admin); }
+    public void commitSave(ServerPlayer admin, MapDefinition definition) { editor().commitSave(admin, definition); }
     public void cancel(ServerPlayer admin) { editor().cancel(admin); }
     public void setDaySpawn(ServerPlayer admin, double radius) { editor().setDaySpawn(admin, radius); }
     public void setDisplayName(ServerPlayer admin, String name) { editor().setDisplayName(admin, name); }

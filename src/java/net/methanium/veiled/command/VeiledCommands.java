@@ -17,6 +17,8 @@ import net.methanium.veiled.map.PositionRegion;
 import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.GameStartCheck;
 import net.methanium.veiled.server.ServerRuntime;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.methanium.veiled.network.payload.RoleSetupPayload;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.EntityArgument;
@@ -81,6 +83,11 @@ public final class VeiledCommands {
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> roleCommands() {
         return Commands.literal("role")
+            .then(Commands.literal("setup").executes(context -> execute(context, "Open role setup", () -> {
+                ServerPlayer player = context.getSource().getPlayerOrException();
+                GameManager manager = manager(context.getSource());
+                ServerPlayNetworking.send(player, new RoleSetupPayload(manager.roleSetupView()));
+            })))
             .then(Commands.literal("enable").then(Commands.argument("id", StringArgumentType.word())
                 .suggests(VeiledCommands::suggestRoleIds)
                 .executes(context -> execute(context, "Enable role", () -> {
@@ -566,7 +573,8 @@ public final class VeiledCommands {
             "returnHomeTicks=" + config.returnHomeTicks(),
             "positionGraceTicks=" + config.positionGraceTicks() + ", positionPullTicks=" + config.positionPullTicks()
                 + ", pullStrength=" + config.pullStrength(),
-            "nightMinimumTicks=" + config.nightMinimumTicks(),
+            "nightMinimumTicks=" + config.nightMinimumTicks()
+                + ", nightMaximumTicks=" + config.nightMaximumTicks(),
             "configuredExecutionSlots=" + config.configuredExecutionSlots() + ", deadYesVoteLimit=" + config.deadYesVoteLimit(),
             "gameEndTicks=" + config.gameEndTicks(),
             "nominationDelayTicks=" + config.nominationDelayTicks() + ", executionIntervalTicks=" + config.executionIntervalTicks(),

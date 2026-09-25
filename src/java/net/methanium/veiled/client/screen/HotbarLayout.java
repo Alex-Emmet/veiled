@@ -12,6 +12,9 @@ final class HotbarLayout {
     static final int ABILITY_SIZE = 18;
     static final int ABILITY_GAP = 2;
     static final int ABILITY_BAR_GAP = 4;
+    static final int CONTEXT_CONTROL_HEIGHT = 20;
+    static final int CONTEXT_CONTROL_GAP = 4;
+    static final int DIAGRAM_BOTTOM_GAP = 4;
     static final int OFFHAND_FRAME_WIDTH = 29;
     static final int OFFHAND_FRAME_HEIGHT = 24;
 
@@ -32,6 +35,14 @@ final class HotbarLayout {
 
     static int abilityY(int screenHeight) {
         return y(screenHeight) - ABILITY_SIZE - ABILITY_BAR_GAP;
+    }
+
+    static int contextY(int screenHeight) {
+        return abilityY(screenHeight) - CONTEXT_CONTROL_HEIGHT - CONTEXT_CONTROL_GAP;
+    }
+
+    static int diagramBottom(int screenHeight) {
+        return contextY(screenHeight) - DIAGRAM_BOTTOM_GAP;
     }
 
     static int abilityX(int screenWidth, int count, int index) {

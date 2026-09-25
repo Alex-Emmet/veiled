@@ -67,7 +67,12 @@ public final class GameManager {
             .getConfigDir().resolve("veiled").resolve("maps"), validation), validation);
         var worldConfig = WorldConfigStore.load(net.fabricmc.loader.api.FabricLoader.getInstance()
             .getConfigDir().resolve("veiled").resolve("world.properties"), server.overworld());
-        worldHost = new MinecraftWorldHost(server, new MinecraftDynamicDimensionBackend(server), worldConfig);
+        var worldRoot = net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("veiled-worlds");
+        var levelLifecycle = new net.methanium.veiled.world.MinecraftServerLevelLifecycle(server);
+        worldHost = new MinecraftWorldHost(server,
+            new MinecraftDynamicDimensionBackend(server, levelLifecycle,
+                new net.methanium.veiled.world.WorldTemplateStore(worldRoot.resolve("templates")),
+                worldRoot.resolve("runtime")), worldConfig);
         worldHost.lobby();
         sessions = new GameSessionFactory(server, hands, worldHost, MatchAuditStore.defaultStore(), content);
         mapAdmin = new MapAdministrationService(new MapEditorService(maps), () -> session() == null);
@@ -96,7 +101,7 @@ public final class GameManager {
         RuntimeMap runtimeMap = null;
         GameSession candidate = null;
         try {
-            runtimeMap = worldHost.createMatchWorld(map, matchId).join();
+            runtimeMap = worldHost.createMatchWorld(map, matchId);
             java.util.Set<String> rolePool = content.possibleRoleIds(preset).stream()
                 .filter(waitingConfig.rolePool()::enabled)
                 .collect(java.util.stream.Collectors.toUnmodifiableSet());
@@ -121,7 +126,7 @@ public final class GameManager {
             }
             if (runtimeMap != null) {
                 try {
-                    worldHost.release(runtimeMap).join();
+                    worldHost.release(runtimeMap);
                 } catch (RuntimeException exception) {
                     if (cleanup == null) cleanup = exception;
                     else cleanup.addSuppressed(exception);
@@ -142,10 +147,18 @@ public final class GameManager {
         net.methanium.veiled.config.ConfigStore.saveWaitingConfig(waitingConfig);
     }
 
-    public void forceResolveNightDecisions() {
-        GameSession session = requireSession();
-        session.actions().forceResolveNightDecisions();
-        session.views().publishAll();
+    public net.methanium.veiled.network.view.RoleSetupView roleSetupView() {
+        requireWaiting();
+        String presetId = waitingConfig.presetId();
+        java.util.Set<String> presetRoles = presetId == null ? java.util.Set.of()
+            : content.possibleRoleIds(content.preset(presetId));
+        List<net.methanium.veiled.network.view.RoleSetupEntryView> roles = content.allRoles().stream()
+            .sorted(java.util.Comparator.comparing(net.methanium.veiled.game.role.RoleDefinition::id))
+            .map(role -> new net.methanium.veiled.network.view.RoleSetupEntryView(
+                net.methanium.veiled.network.RoleViewProjector.project(role),
+                waitingConfig.rolePool().enabled(role.id()), presetRoles.contains(role.id())))
+            .toList();
+        return new net.methanium.veiled.network.view.RoleSetupView(presetId, roles);
     }
 
     public void toggleHand(UUID matchId, UUID playerId) {
@@ -240,13 +253,7 @@ public final class GameManager {
     public MapAdministrationService mapAdmin() { return mapAdmin; }
 
     public net.methanium.veiled.map.MapCompatibilityReport analyzeMap(MapDefinition map, int playerCount) {
-        net.methanium.veiled.world.WorldState state;
-        try {
-            worldHost.templateState(map);
-            state = net.methanium.veiled.world.WorldState.READY;
-        } catch (RuntimeException failure) {
-            state = net.methanium.veiled.world.WorldState.UNAVAILABLE;
-        }
+        net.methanium.veiled.world.WorldState state = worldHost.templateState(map);
         return maps.analyzeCompatibility(map, playerCount, waitingConfig.gameConfig(), state);
     }
 
@@ -275,7 +282,7 @@ public final class GameManager {
         if (map == null) throw new IllegalArgumentException("Unknown map: " + id);
         if (player == null) throw new IllegalArgumentException("Player is offline");
         releaseMapPreview(playerId);
-        RuntimeMap preview = worldHost.createEditorWorld(map, playerId).join();
+        RuntimeMap preview = worldHost.createPreviewWorld(map, playerId);
         mapPreviews.put(playerId, preview);
         MinecraftPlayerAdapter.teleport(player, preview.level(), map.daySpawn());
         player.setGameMode(GameType.CREATIVE);
@@ -301,8 +308,7 @@ public final class GameManager {
         GameSession active = requireSession();
         switch (active.phase()) {
             case NIGHT_SELECTION -> {
-                active.actions().lockAllPlayers();
-                active.audit("admin_force_night_selection", "forced unresolved selections");
+                active.forceCloseNightSelection();
             }
             case NIGHT_RESOLUTION -> {
                 if (!active.prompts().hasPending()) {
@@ -314,6 +320,10 @@ public final class GameManager {
             default -> throw new VeiledOperationException("The game is not waiting on night input.");
         }
         active.views().publishAll();
+    }
+
+    public void readyNight(UUID matchId, UUID playerId) {
+        requireSession(matchId).readyNight(playerId);
     }
 
     private GameSession requireSession() {
@@ -343,7 +353,7 @@ public final class GameManager {
         }
         boolean released = false;
         try {
-            worldHost.release(active.runtimeMap()).join();
+            worldHost.release(active.runtimeMap());
             released = true;
         } catch (RuntimeException exception) {
             if (failure == null) failure = exception;
@@ -430,7 +440,7 @@ public final class GameManager {
                 WorldLocation lobby = worldHost.lobby();
                 MinecraftPlayerAdapter.teleport(player, lobby.level(), lobby.position());
             }
-            worldHost.release(preview).join();
+            worldHost.release(preview);
         } catch (RuntimeException failure) {
             mapPreviews.putIfAbsent(playerId, preview);
             throw failure;

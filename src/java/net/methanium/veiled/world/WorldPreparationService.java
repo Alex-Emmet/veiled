@@ -1,0 +1,37 @@
+package net.methanium.veiled.world;
+
+import java.util.HashSet;
+import java.util.Set;
+
+import net.methanium.veiled.map.MapDefinition;
+import net.methanium.veiled.map.PositionRegion;
+import net.minecraft.core.SectionPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.util.Mth;
+
+public final class WorldPreparationService {
+    public void prepareMatch(ServerLevel level, MapDefinition map) {
+        Set<Long> chunks = new HashSet<>();
+        add(chunks, map.daySpawn());
+        for (var slot : map.playerSlots()) {
+            add(chunks, slot.house());
+            add(chunks, slot.meetingSeat());
+        }
+        for (PositionRegion region : map.executionPositions()) add(chunks, region);
+        for (long packed : chunks) level.getChunk(ChunkPos.getX(packed), ChunkPos.getZ(packed));
+    }
+
+    public void preparePreview(ServerLevel level, MapDefinition map) {
+        Set<Long> chunks = new HashSet<>();
+        add(chunks, map.daySpawn());
+        for (long packed : chunks) level.getChunk(ChunkPos.getX(packed), ChunkPos.getZ(packed));
+    }
+
+    private static void add(Set<Long> chunks, PositionRegion region) {
+        if (region == null) return;
+        int x = SectionPos.blockToSectionCoord(Mth.floor(region.x()));
+        int z = SectionPos.blockToSectionCoord(Mth.floor(region.z()));
+        chunks.add(ChunkPos.pack(x, z));
+    }
+}

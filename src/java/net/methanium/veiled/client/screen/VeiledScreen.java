@@ -1,5 +1,7 @@
 package net.methanium.veiled.client.screen;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -11,16 +13,18 @@ import net.minecraft.world.entity.player.Player;
 import net.methanium.veiled.client.ClientGameState;
 import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.game.meeting.MeetingState;
+import net.methanium.veiled.game.action.NightDecisionState;
+import net.methanium.veiled.game.ability.TargetInputKind;
+import net.methanium.veiled.network.view.AbilityView;
+import net.methanium.veiled.network.view.PendingPromptView;
 
 public final class VeiledScreen
         extends HotbarInventoryScreen implements LiveVeiledScreen {
     private final PlayerDiagramRenderer diagram = new PlayerDiagramRenderer();
     private final DiagramInteractionController interaction = new DiagramInteractionController();
+    private final List<ActionBarSlot> actionBarSlots = new ArrayList<>();
     private int rolePickerPage;
     public VeiledScreen(Player player) {
-        this(player, null);
-    }
-    public VeiledScreen(Player player, java.util.UUID initialAbility) {
         super(
             player,
             Component.translatable(
@@ -35,7 +39,7 @@ public final class VeiledScreen
         if (view != null) {
             int margin = 8;
             diagram.extract(graphics, minecraft, view,
-                new DiagramViewport(margin, 28, width - margin, HotbarLayout.abilityY(height) - 4));
+                new DiagramViewport(margin, 28, width - margin, HotbarLayout.diagramBottom(height)));
         }
         super.extractBackground(graphics, mouseX, mouseY, partialTick);
     }
@@ -43,6 +47,7 @@ public final class VeiledScreen
     @Override
     protected void initVeiledWidgets() {
         var view = ClientGameState.view();
+        actionBarSlots.clear();
 
         if (view == null) return;
 
@@ -53,49 +58,36 @@ public final class VeiledScreen
             minecraft.gui.setScreen(new KnowledgeScreen(this)))
             .bounds(8, 31, 90, 20).build());
 
-        var abilities = view.abilities().stream().filter(ability -> ability.manual())
-            .filter(ability -> ability.availableNow() || ability.selectedTarget() != null
-                || ability.nightDecisionState() == net.methanium.veiled.game.action.NightDecisionState.PASSED)
-            .toList();
-        var prompts = view.prompts().stream().filter(net.methanium.veiled.network.view.PendingPromptView::canAnswer).toList();
-        boolean canNominate = view.phase() == MatchPhase.MEETING
-            && view.meeting().state() == MeetingState.DISCUSSION;
-        int count = abilities.size() + prompts.size() + (canNominate ? 1 : 0);
-        int index = 0;
-        for (var ability : abilities) {
-            String label = ability.id().substring(0, Math.min(2, ability.id().length())).toUpperCase(java.util.Locale.ROOT);
-            Button icon = Button.builder(Component.literal(label), ignored -> {
-                interaction.activate(ability);
+        if (view.phase() == MatchPhase.NIGHT_SELECTION && !view.nightReady()) {
+            Button ready = Button.builder(Component.translatable("gui.veiled.ready_night"), ignored -> {
+                net.methanium.veiled.client.VeiledClientActions.readyNight();
                 rebuildWidgets();
-            }).bounds(HotbarLayout.abilityX(width, count, index++), HotbarLayout.abilityY(height),
-                HotbarLayout.ABILITY_SIZE, HotbarLayout.ABILITY_SIZE).build();
-            icon.setTooltip(Tooltip.create(abilityTooltip(ability)));
-            addRenderableWidget(icon);
+            }).bounds(8, 54, 120, 20).build();
+            ready.active = view.canReadyNight();
+            if (!view.canReadyNight()) ready.setTooltip(Tooltip.create(
+                Component.translatable("gui.veiled.ready_requires_choices")));
+            addRenderableWidget(ready);
         }
-        for (var prompt : prompts) {
-            String label = prompt.abilityId() == null ? "?"
-                : prompt.abilityId().substring(0, Math.min(2, prompt.abilityId().length())).toUpperCase(java.util.Locale.ROOT);
-            addRenderableWidget(Button.builder(Component.literal(label), ignored -> {
-                interaction.activate(prompt);
-                rebuildWidgets();
-            }).bounds(HotbarLayout.abilityX(width, count, index++), HotbarLayout.abilityY(height),
-                HotbarLayout.ABILITY_SIZE, HotbarLayout.ABILITY_SIZE).build());
-        }
-        if (canNominate) {
-            addRenderableWidget(Button.builder(Component.translatable("gui.veiled.nominate"), ignored -> {
-                interaction.activateNomination();
-                rebuildWidgets();
-            }).bounds(HotbarLayout.abilityX(width, count, index), HotbarLayout.abilityY(height), 34,
-                HotbarLayout.ABILITY_SIZE).build());
+
+        List<ActionBarEntry> entries = actionBarEntries(view);
+        for (int index = 0; index < entries.size(); index++) {
+            ActionBarEntry entry = entries.get(index);
+            int x = HotbarLayout.abilityX(width, entries.size(), index);
+            int y = HotbarLayout.abilityY(height);
+            Button button = Button.builder(Component.literal(entry.shortLabel()), ignored -> activate(entry))
+                .bounds(x, y, HotbarLayout.ABILITY_SIZE, HotbarLayout.ABILITY_SIZE).build();
+            button.setTooltip(Tooltip.create(actionTooltip(entry)));
+            addRenderableWidget(button);
+            actionBarSlots.add(new ActionBarSlot(entry, x, y));
         }
 
         if (interaction.active()) {
-            int y = HotbarLayout.abilityY(height) - 24;
+            int y = HotbarLayout.contextY(height);
             int x = width / 2 - 104;
-            if (interaction.targetSpec() != null && interaction.targetSpec().kind() ==
-                    net.methanium.veiled.game.ability.TargetInputKind.PLAYER_LIST
-                    || interaction.targetSpec() != null && interaction.targetSpec().kind() ==
-                    net.methanium.veiled.game.ability.TargetInputKind.GUESS_LIST) {
+            var spec = interaction.targetSpec();
+            boolean needsSubmit = spec != null && (spec.kind() == TargetInputKind.PLAYER_LIST
+                || spec.kind() == TargetInputKind.GUESS_LIST);
+            if (needsSubmit) {
                 Button submit = Button.builder(Component.translatable("gui.veiled.submit_count", interaction.selectedCount()),
                     ignored -> { interaction.submitDraft(); rebuildWidgets(); })
                     .bounds(x + 154, y, 68, 20).build();
@@ -146,26 +138,56 @@ public final class VeiledScreen
         }
     }
 
-    private Component abilityTooltip(net.methanium.veiled.network.view.AbilityView ability) {
-        var text = Component.translatable(ability.name()).copy()
-            .append(Component.literal("\n"))
-            .append(Component.translatable(ability.description()))
-            .append(Component.literal("\n"))
-            .append(Component.translatable("gui.veiled.uses_remaining", ability.usesRemaining()))
-            .append(Component.literal("\n"))
-            .append(Component.translatable(ability.choiceRequirement() ==
-                net.methanium.veiled.game.ability.ChoiceRequirement.REQUIRED
+    private List<ActionBarEntry> actionBarEntries(net.methanium.veiled.network.view.PlayerGameView view) {
+        List<ActionBarEntry> result = new ArrayList<>();
+        view.abilities().stream().filter(AbilityView::manual)
+            .filter(ability -> ability.availableNow() || ability.selectedTarget() != null
+                || ability.nightDecisionState() == NightDecisionState.PASSED)
+            .map(AbilityActionBarEntry::new).forEach(result::add);
+        view.prompts().stream().filter(PendingPromptView::canAnswer)
+            .map(PromptActionBarEntry::new).forEach(result::add);
+        if (view.phase() == MatchPhase.MEETING && view.meeting().state() == MeetingState.DISCUSSION) {
+            result.add(new NominationActionBarEntry(net.methanium.veiled.game.ability.TargetSpec.player(true, true)));
+        }
+        return List.copyOf(result);
+    }
+
+    private void activate(ActionBarEntry entry) {
+        switch (entry) {
+            case AbilityActionBarEntry ability -> interaction.activate(ability.ability());
+            case PromptActionBarEntry prompt -> interaction.activate(prompt.prompt());
+            case NominationActionBarEntry ignored -> interaction.activateNomination();
+        }
+        rebuildWidgets();
+    }
+
+    private Component actionTooltip(ActionBarEntry entry) {
+        var text = entry.name().copy().append(Component.literal("\n")).append(entry.description());
+        switch (entry) {
+            case AbilityActionBarEntry abilityEntry -> {
+                AbilityView ability = abilityEntry.ability();
+                text.append(Component.literal("\n")).append(Component.translatable("gui.veiled.uses_remaining", ability.usesRemaining()));
+                text.append(Component.literal("\n")).append(Component.translatable(ability.choiceRequirement()
+                    == net.methanium.veiled.game.ability.ChoiceRequirement.REQUIRED ? "gui.veiled.required" : "gui.veiled.optional"));
+                if (ability.nightDecisionState() != NightDecisionState.NOT_APPLICABLE) {
+                    text.append(Component.literal("\n")).append(Component.translatable(decisionTranslationKey(ability.nightDecisionState())));
+                }
+            }
+            case PromptActionBarEntry promptEntry -> text.append(Component.literal("\n")).append(Component.translatable(
+                promptEntry.prompt().choiceRequirement() == net.methanium.veiled.game.ability.ChoiceRequirement.REQUIRED
                     ? "gui.veiled.required" : "gui.veiled.optional"));
-        if (ability.nightDecisionState() != net.methanium.veiled.game.action.NightDecisionState.NOT_APPLICABLE) {
-            String stateKey = switch (ability.nightDecisionState()) {
-                case UNRESOLVED -> "gui.veiled.decision.unresolved";
-                case SELECTED -> "gui.veiled.decision.selected";
-                case PASSED -> "gui.veiled.decision.passed";
-                case NOT_APPLICABLE -> throw new IllegalStateException();
-            };
-            text.append(Component.literal("\n")).append(Component.translatable(stateKey));
+            case NominationActionBarEntry ignored -> { }
         }
         return text;
+    }
+
+    private static String decisionTranslationKey(NightDecisionState state) {
+        return switch (state) {
+            case UNRESOLVED -> "gui.veiled.decision.unresolved";
+            case SELECTED -> "gui.veiled.decision.selected";
+            case PASSED -> "gui.veiled.decision.passed";
+            case NOT_APPLICABLE -> throw new IllegalArgumentException("No visible decision state");
+        };
     }
 
     @Override
@@ -206,6 +228,12 @@ public final class VeiledScreen
             mouseY,
             delta
         );
+        renderActionStates(graphics);
+        var currentView = ClientGameState.view();
+        if (currentView != null && currentView.nightReady() && currentView.phase() == MatchPhase.NIGHT_SELECTION) {
+            Component center = Component.translatable("gui.veiled.waiting_for_morning");
+            graphics.text(font, center, width / 2 - font.width(center) / 2, height / 2 - 5, 0xFFFFFFFF, true);
+        }
 
         graphics.text(
             font,
@@ -219,6 +247,9 @@ public final class VeiledScreen
 
         renderSummary(graphics);
         var view = ClientGameState.view();
+        DiagramPoint diagramCenter = diagram.center();
+        double centerX = diagramCenter == null ? width / 2.0 : diagramCenter.centerX();
+        double centerY = diagramCenter == null ? height / 2.0 : diagramCenter.centerY();
         if (interaction.active()) {
             Component titleText = Component.translatable("gui.veiled.nominate");
             if (view != null && interaction.activeAbilityId() != null) {
@@ -242,16 +273,41 @@ public final class VeiledScreen
             else if (interaction.selectedCount() > 0) subtitle = Component.translatable("gui.veiled.selection_progress",
                 interaction.selectedCount(), interaction.targetSpec().maximumPlayers());
             else subtitle = Component.translatable("gui.veiled.select_player");
-            graphics.text(font, titleText, width / 2 - font.width(titleText) / 2, height / 2 - 11,
+            graphics.text(font, titleText, (int) Math.round(centerX - font.width(titleText) / 2.0), (int) Math.round(centerY - 11),
                 0xFFFFFFFF, true);
-            graphics.text(font, subtitle, width / 2 - font.width(subtitle) / 2, height / 2 + 2,
+            graphics.text(font, subtitle, (int) Math.round(centerX - font.width(subtitle) / 2.0), (int) Math.round(centerY + 2),
                 0xFFFFFFFF, true);
-        } else if (view != null && view.nightComplete()
+        } else if (view != null
                 && (view.phase() == MatchPhase.NIGHT_SELECTION || view.phase() == MatchPhase.NIGHT_RESOLUTION)) {
-            Component center = Component.translatable("gui.veiled.night_complete");
-            graphics.text(font, center, width / 2 - font.width(center) / 2, height / 2 - 5, 0xFFFFFFFF, true);
+            long unresolved = unresolvedOwnChoices(view);
+            Component center = unresolved > 0
+                ? Component.translatable("gui.veiled.choices_remaining", unresolved)
+                : Component.translatable("gui.veiled.night_complete");
+            graphics.text(font, center, (int) Math.round(centerX - font.width(center) / 2.0),
+                (int) Math.round(centerY - 5), 0xFFFFFFFF, true);
         }
         if (view != null) diagram.extractTooltip(graphics, minecraft, view, mouseX, mouseY);
+    }
+
+    private void renderActionStates(GuiGraphicsExtractor graphics) {
+        for (ActionBarSlot slot : actionBarSlots) {
+            Component marker = switch (slot.entry().visualState()) {
+                case AVAILABLE -> Component.empty();
+                case UNRESOLVED, BLOCKING_PROMPT -> Component.literal("!");
+                case SELECTED -> Component.literal("✓");
+                case PASSED -> Component.literal("-");
+            };
+            if (marker.getString().isEmpty()) continue;
+            graphics.text(font, marker, slot.x() + HotbarLayout.ABILITY_SIZE - font.width(marker) - 1,
+                slot.y() - 2, 0xFFFFFFFF, true);
+        }
+    }
+
+    private long unresolvedOwnChoices(net.methanium.veiled.network.view.PlayerGameView view) {
+        long abilityChoices = view.abilities().stream()
+            .filter(ability -> ability.nightDecisionState() == NightDecisionState.UNRESOLVED).count();
+        long prompts = view.prompts().stream().filter(PendingPromptView::canAnswer).count();
+        return abilityChoices + prompts;
     }
 
     private void renderSummary(

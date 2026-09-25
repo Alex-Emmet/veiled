@@ -53,7 +53,7 @@ public final class MapEditorService {
         if (session != null) owners.remove(session.draft().id(), admin.getUUID());
     }
 
-    public synchronized void save(ServerPlayer admin) {
+    public synchronized MapDefinition prepareSave(ServerPlayer admin) {
         MapDraft draft = editing(admin.getUUID());
         if (draft == null) throw new IllegalStateException("No map edit in progress");
         MapDefinition map = draft.build();
@@ -62,12 +62,27 @@ public final class MapEditorService {
             throw new IllegalStateException("Map changed since editing began");
         }
         map = draft.build(draft.newMap() ? 1L : draft.baseRevision() + 1L);
+        if (maps.templateUsedByOtherMap(map.worldTemplateId(), map.id())) {
+            throw new IllegalArgumentException("Template is already used by another map");
+        }
         var report = maps.validateDefinition(map);
         if (!report.valid()) throw new IllegalArgumentException(
             "Cannot save map: " + report.issues().stream().map(issue -> issue.message()).toList());
+        return map;
+    }
+
+    public synchronized void commitSave(ServerPlayer admin, MapDefinition map) {
+        MapEditorSession session = sessions.get(admin.getUUID());
+        if (session == null || !session.draft().id().equals(map.id())) {
+            throw new IllegalStateException("Definition does not belong to editor session");
+        }
         maps.save(map);
         sessions.remove(admin.getUUID());
-        owners.remove(draft.id(), admin.getUUID());
+        owners.remove(map.id(), admin.getUUID());
+    }
+
+    public synchronized void save(ServerPlayer admin) {
+        commitSave(admin, prepareSave(admin));
     }
 
     public synchronized boolean hasActiveSessions() { return !sessions.isEmpty(); }

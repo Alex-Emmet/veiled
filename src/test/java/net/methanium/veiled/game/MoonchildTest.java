@@ -1,6 +1,7 @@
 package net.methanium.veiled.game;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import java.util.List;
 import java.util.Map;
@@ -67,7 +68,7 @@ class MoonchildTest {
         var secondPrompt = session.prompts().pending().stream()
             .filter(prompt -> !prompt.promptId().equals(promptId)).findFirst().orElseThrow();
         session.prompts().answer(moonchild.id(), secondPrompt.promptId(), new AbilityTarget.PlayerTarget(target.id()));
-        session.prompts().resolveCurrentBatchForTesting();
+        assertFalse(session.prompts().hasPending());
 
         assertEquals(2, session.ledger().publicActions().size());
         var selected = (AbilityTarget.PlayerTarget) session.ledger().publicActions().getFirst().target();
@@ -83,7 +84,7 @@ class MoonchildTest {
         List<UUID> ids = List.of(UUID.randomUUID(), UUID.randomUUID());
         var preset = new ArchetypePreset("test", Map.of(2, new RosterCounts(2, 0, 0, 0)),
             Set.of("moonchild", "test_good"));
-        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 7200, 1, 1,
             1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(2, 0, 0, 0));
         var map = new MapDefinition(2, "test", "test", "minecraft:overworld", null, null,

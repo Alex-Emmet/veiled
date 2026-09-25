@@ -24,7 +24,7 @@ public final class MapEditorWorldController {
 
     public void open(ServerPlayer editor, String mapId) {
         MapDefinition definition = repository.require(mapId);
-        RuntimeMap runtime = worlds.createEditorWorld(definition, editor.getUUID()).join();
+        RuntimeMap runtime = worlds.createEditorWorld(definition, editor.getUUID());
         try {
             maps.edit(editor, mapId);
             runtimes.put(editor.getUUID(), runtime);
@@ -39,7 +39,8 @@ public final class MapEditorWorldController {
     }
 
     public void create(ServerPlayer editor, String mapId, double radius) {
-        RuntimeMap runtime = worlds.createNewEditorWorld(mapId, editor.getUUID()).join();
+        RuntimeMap runtime = worlds.createNewEditorWorld(mapId, editor.getUUID(),
+            new net.methanium.veiled.world.WorldSource.ExistingLevel("minecraft:overworld"));
         try {
             MinecraftPlayerAdapter.teleport(editor, runtime.level(), runtime.definition().daySpawn());
             maps.create(editor, mapId, mapId, radius);
@@ -54,13 +55,19 @@ public final class MapEditorWorldController {
 
     public void save(ServerPlayer editor) {
         RuntimeMap runtime = requireRuntime(editor.getUUID());
-        MapDraft draft = maps.draft(editor.getUUID());
-        var report = maps.validateDraftReport(editor);
-        if (!report.valid()) throw new IllegalArgumentException("Cannot save map: "
-            + report.issues().stream().map(issue -> issue.message()).toList());
-        MapDefinition definition = draft.build(draft.newMap() ? 1L : draft.baseRevision() + 1L);
-        worlds.publishEditorWorld(runtime, definition).join();
-        maps.save(editor);
+        MapDefinition definition = maps.prepareSave(editor);
+        boolean published = false;
+        try {
+            worlds.publishEditorWorld(runtime, definition);
+            published = true;
+            maps.commitSave(editor, definition);
+        } catch (RuntimeException failure) {
+            if (published) {
+                try { worlds.discardPublishedRevision(definition); }
+                catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
+            }
+            throw failure;
+        }
         release(editor, runtime);
     }
 
@@ -86,7 +93,7 @@ public final class MapEditorWorldController {
                     player.setGameMode(GameType.ADVENTURE);
                     MinecraftPlayerAdapter.teleport(player, lobby.level(), lobby.position());
                 }
-                worlds.release(runtime).join();
+                worlds.release(runtime);
             } catch (RuntimeException exception) {
                 if (failure == null) failure = exception;
                 else failure.addSuppressed(exception);
@@ -100,7 +107,7 @@ public final class MapEditorWorldController {
         editor.setGameMode(GameType.ADVENTURE);
         WorldLocation lobby = worlds.lobby();
         MinecraftPlayerAdapter.teleport(editor, lobby.level(), lobby.position());
-        worlds.release(runtime).join();
+        worlds.release(runtime);
         runtimes.remove(editor.getUUID(), runtime);
     }
 
@@ -110,7 +117,7 @@ public final class MapEditorWorldController {
             WorldLocation lobby = worlds.lobby();
             MinecraftPlayerAdapter.teleport(editor, lobby.level(), lobby.position());
         }
-        worlds.release(runtime).join();
+        worlds.release(runtime);
     }
 
     private RuntimeMap requireRuntime(UUID editor) {

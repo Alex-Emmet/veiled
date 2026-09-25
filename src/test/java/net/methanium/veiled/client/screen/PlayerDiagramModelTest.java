@@ -40,7 +40,7 @@ final class PlayerDiagramModelTest {
         UUID alice = UUID.randomUUID();
         UUID bob = UUID.randomUUID();
         UUID carol = UUID.randomUUID();
-        AbilityView action = new AbilityView(UUID.randomUUID(), "shabaloth_kill", "name", "description", "kill", true, false, 1,
+        AbilityView action = new AbilityView(UUID.randomUUID(), "shabaloth_kill", "name", "description", "kill", 1,
             TargetSpec.exactlyPlayers(2, true, true), AbilityTargetData.players(List.of(bob, carol)),
             net.methanium.veiled.game.ability.ChoiceRequirement.REQUIRED,
             net.methanium.veiled.game.action.NightDecisionState.SELECTED, false, true, true);
@@ -60,7 +60,7 @@ final class PlayerDiagramModelTest {
 
     private static PlayerGameView view(List<PlayerPublicView> players, List<UUID> board, List<AbilityView> abilities) {
         return new PlayerGameView(UUID.randomUUID(), players.getFirst().id(), MatchPhase.NIGHT_SELECTION, 0, 0L,
-            "test", "test", "test", "GOOD", "VILLAGER", 0, 0, 0, List.of(), true, false, 0,
+            "test", "test", "test", "GOOD", "VILLAGER", 0, 0, 0, List.of(), true, false, false, false, 0,
             abilities, List.of(), List.of(), players, List.of(), null, List.of(), null,
             new TableLayoutView(players.size(), 2), new MeetingPublicView(MeetingState.VOTING, null, board, 0L, 0L),
             null, null);

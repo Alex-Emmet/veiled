@@ -34,8 +34,6 @@ import net.methanium.veiled.network.view.PublicActionView;
 import net.methanium.veiled.network.view.RolePublicView;
 import net.methanium.veiled.network.view.RoleGuideEntryView;
 import net.methanium.veiled.network.view.RoleGuideCategory;
-import net.methanium.veiled.game.information.InformationValueType;
-import net.methanium.veiled.game.information.ObservationType;
 
 public final class PlayerViewService {
     public PlayerGameView build(GameSession session, UUID viewerId) {
@@ -61,7 +59,8 @@ public final class PlayerViewService {
             role.id(), role.nameTranslationKey(), role.descriptionTranslationKey(), role.team().name(),
             role.archetype().name(), role.scores().complexity(), role.scores().stability(),
             role.scores().mimicry(), role.winRules().stream().map(value -> value.descriptionTranslationKey()).toList(),
-            viewer.alive(), session.actions().nightComplete(viewer), viewer.voting().deadYesVotesRemaining(),
+            viewer.alive(), session.actions().nightComplete(viewer), session.actions().nightReady(viewer),
+            session.actions().canReadyNight(viewer), viewer.voting().deadYesVotesRemaining(),
             viewer.abilities().stream().map(ability -> ability(session, viewer, ability)).toList(),
             prompts(session, viewer),
             viewer.knowledge().entries().stream().map(entry -> new KnowledgeView(
@@ -98,33 +97,7 @@ public final class PlayerViewService {
     }
 
     private List<RoleGuideEntryView> roleGuide(GameSession session, GamePlayer viewer, String ownRoleId) {
-        java.util.Set<String> known = new java.util.HashSet<>();
-        var entries = viewer.knowledge().entries();
-        entries.stream().filter(entry -> entry.value().type() == InformationValueType.GRIMOIRE)
-            .reduce((first, second) -> second)
-            .ifPresent(entry -> entry.value().grimoire().forEach(value -> known.add(value.roleId())));
-        entries.stream().filter(entry -> entry.type() == ObservationType.ROLE_PRESENT)
-            .map(entry -> entry.value().roleId()).filter(java.util.Objects::nonNull).forEach(known::add);
-        entries.stream().filter(entry -> entry.type() == ObservationType.PLAYER_ROLE)
-            .map(entry -> entry.value().roleId()).filter(java.util.Objects::nonNull).forEach(known::add);
-        entries.stream().filter(entry -> entry.type() != ObservationType.ROLE_ABSENT).forEach(entry -> {
-            var value = entry.value();
-            if (value.type() == InformationValueType.ROLES) known.addAll(value.roleIds());
-            else if (value.type() == InformationValueType.PLAYER_ROLE_PAIRS) {
-                value.playerRoles().forEach(pair -> known.add(pair.roleId()));
-            } else if (value.type() == InformationValueType.CANDIDATE_ROLE && !value.candidateRole().noneInPlay()) {
-                known.add(value.candidateRole().roleId());
-            }
-        });
-        java.util.Set<String> possible = session.possibleRoleIds();
-        return session.content().allRoles().stream().map(role -> {
-            RoleGuideCategory category = known.contains(role.id()) ? RoleGuideCategory.KNOWN
-                : possible.contains(role.id()) ? RoleGuideCategory.POSSIBLE : RoleGuideCategory.EXISTING;
-            RolePublicView roleView = new RolePublicView(role.id(), role.nameTranslationKey(),
-                role.descriptionTranslationKey(), role.team().name(), role.archetype().name(),
-                role.scores().complexity(), role.scores().stability(), role.scores().mimicry());
-            return new RoleGuideEntryView(roleView, category, role.id().equals(ownRoleId), possible.contains(role.id()));
-        }).toList();
+        return RoleGuideProjector.project(session, viewer, ownRoleId);
     }
 
 
@@ -154,8 +127,7 @@ public final class PlayerViewService {
             ability.instanceId(), ability.definition().id(),
             ability.definition().nameTranslationKey(),
             ability.definition().descriptionTranslationKey(),
-            presentation.id(), presentation.menu(), presentation.hotbar(),
-            ability.usesRemaining(), targetSpec,
+            presentation.id(), ability.usesRemaining(), targetSpec,
             selected == null ? null : AbilityTargetData.from(selected),
             ability.definition().choiceRequirement(),
             session.actions().nightDecisionState(viewer, ability),

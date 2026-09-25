@@ -84,7 +84,7 @@ class PromptServiceTest {
         prompts.answer(owner.id(), prompts.pending().stream()
             .filter(prompt -> !prompt.promptId().equals(answered)).findFirst().orElseThrow().promptId(),
             new AbilityTarget.PlayerTarget(target.id()));
-        prompts.resolveCurrentBatchForTesting();
+        assertFalse(prompts.hasPending());
 
         assertEquals(2, session.ledger().publicActions().size());
         var selected = (AbilityTarget.PlayerTarget) session.ledger().publicActions().getFirst().target();
@@ -105,7 +105,7 @@ class PromptServiceTest {
         session.prompts().openBatch(List.of(prompt(promptId, ChoiceRequirement.OPTIONAL)));
 
         session.prompts().skip(owner.id(), promptId);
-        session.prompts().resolveCurrentBatchForTesting();
+        assertFalse(session.prompts().hasPending());
 
         assertEquals(0, session.ledger().publicActions().size());
     }
@@ -116,15 +116,38 @@ class PromptServiceTest {
         ability = new AbilityInstance(ability(ActionVisibility.PRIVATE));
         owner.abilities().add(ability);
         UUID promptId = UUID.randomUUID();
-        session.prompts().openBatch(List.of(
-            prompt(promptId, ChoiceRequirement.REQUIRED),
-            prompt(UUID.randomUUID(), ChoiceRequirement.REQUIRED)
-        ));
+        session.prompts().openBatch(List.of(prompt(promptId, ChoiceRequirement.REQUIRED)));
 
         session.prompts().answer(owner.id(), promptId, new AbilityTarget.PlayerTarget(target.id()));
-        session.prompts().resolveCurrentBatchForTesting();
+        assertFalse(session.prompts().hasPending());
 
         assertEquals(0, session.ledger().publicActions().size());
+    }
+
+    @Test
+    void batchWaitsForEveryPrompt() {
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        session.prompts().openBatch(List.of(
+            prompt(first, ChoiceRequirement.REQUIRED),
+            prompt(second, ChoiceRequirement.REQUIRED)));
+
+        session.prompts().answer(owner.id(), first, new AbilityTarget.PlayerTarget(target.id()));
+
+        assertTrue(session.prompts().hasPending());
+        assertTrue(session.prompts().hasAnswer(first));
+        assertFalse(session.prompts().hasAnswer(second));
+    }
+
+    @Test
+    void forceResolvesRequiredPrompt() {
+        session.prompts().openBatch(List.of(prompt(UUID.randomUUID(), ChoiceRequirement.REQUIRED)));
+        assertTrue(session.prompts().hasPending());
+
+        int forced = session.prompts().forceResolvePending();
+
+        assertEquals(1, forced);
+        assertFalse(session.prompts().hasPending());
     }
 
     @Test
@@ -178,7 +201,7 @@ class PromptServiceTest {
         List<UUID> ids = List.of(UUID.randomUUID(), UUID.randomUUID());
         var preset = new ArchetypePreset("test", Map.of(2, new RosterCounts(2, 0, 0, 0)),
             Set.of("owner", "target"));
-        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 7200, 1, 1,
             1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(2, 0, 0, 0));
         var map = new MapDefinition(2, "test", "test", "minecraft:overworld", null, null,

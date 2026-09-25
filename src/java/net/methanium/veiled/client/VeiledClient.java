@@ -24,6 +24,7 @@ public final class VeiledClient
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             ClientUiState.clear(client);
             ClientGameState.clear();
+            ClientRoleSetupState.clear();
             ClientHandState.clear();
             VeiledHandAnimations.clear();
         });

@@ -13,6 +13,9 @@ import net.methanium.veiled.network.payload.ActionResultPayload;
 import net.methanium.veiled.network.payload.HandStatePayload;
 import net.methanium.veiled.network.payload.SplashPayload;
 import net.methanium.veiled.network.payload.AnswerPromptPayload;
+import net.methanium.veiled.network.payload.RoleSetupPayload;
+import net.methanium.veiled.network.payload.SetRoleEnabledPayload;
+import net.methanium.veiled.network.payload.ReadyNightPayload;
 import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.GameRuleException;
@@ -44,6 +47,8 @@ public final class VeiledNetworking {
             );
 
         PayloadTypeRegistry.serverboundPlay().register(PassAbilityPayload.TYPE, PassAbilityPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(SetRoleEnabledPayload.TYPE, SetRoleEnabledPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(ReadyNightPayload.TYPE, ReadyNightPayload.CODEC);
 
         PayloadTypeRegistry
             .serverboundPlay()
@@ -85,9 +90,31 @@ public final class VeiledNetworking {
                 HandStatePayload.CODEC
             );
         PayloadTypeRegistry.clientboundPlay().register(SplashPayload.TYPE, SplashPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(RoleSetupPayload.TYPE, RoleSetupPayload.CODEC);
     }
 
     public static void registerServerReceivers() {
+        ServerPlayNetworking.registerGlobalReceiver(ReadyNightPayload.TYPE, (payload, context) -> {
+            GameManager manager = ServerRuntime.get(context.server());
+            try {
+                manager.readyNight(payload.matchId(), context.player().getUUID());
+            } catch (GameRuleException exception) {
+                sendFailure(context.player(), "ready_night", exception);
+                manager.resynchronize(context.player().getUUID());
+            }
+        });
+        ServerPlayNetworking.registerGlobalReceiver(SetRoleEnabledPayload.TYPE, (payload, context) -> {
+            boolean permitted = net.minecraft.commands.Commands.hasPermission(net.minecraft.commands.Commands.LEVEL_MODERATORS)
+                .test(context.player().createCommandSourceStack());
+            if (!permitted) return;
+            GameManager manager = ServerRuntime.get(context.server());
+            try {
+                manager.setRoleEnabled(payload.roleId(), payload.enabled());
+                ServerPlayNetworking.send(context.player(), new RoleSetupPayload(manager.roleSetupView()));
+            } catch (RuntimeException ignored) {
+                // Invalid setup mutations are rejected without changing the waiting configuration.
+            }
+        });
         ServerPlayNetworking
             .registerGlobalReceiver(
                 ToggleHandPayload.TYPE,

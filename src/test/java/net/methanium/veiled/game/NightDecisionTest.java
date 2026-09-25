@@ -24,6 +24,7 @@ class NightDecisionTest {
 
     @BeforeEach
     void setup() throws ReflectiveOperationException {
+        AbilityRegistry.initialize();
         session = TestSessionFactory.create(2);
         actor = session.players().getFirst();
         target = session.players().get(1);
@@ -39,17 +40,19 @@ class NightDecisionTest {
     @Test
     void requiredActionBlocksNightUntilSelected() {
         var ability = addAbility("advocate_choose");
-        actor.setConnected(false);
+        actor.setConnected(true);
+        target.setConnected(true);
         assertFalse(session.actions().nightComplete(actor));
         assertFalse(session.actions().allNightDecisionsResolved());
         assertEquals(NightDecisionState.UNRESOLVED, session.actions().nightDecisionState(actor, ability));
-        session.tick(1);
-        assertEquals(MatchPhase.NIGHT_SELECTION, session.phase());
+        assertFalse(session.actions().canReadyNight(actor));
 
         session.actions().select(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id()));
 
         assertEquals(NightDecisionState.SELECTED, session.actions().nightDecisionState(actor, ability));
         assertTrue(session.actions().nightComplete(actor));
+        session.actions().readyNight(actor.id());
+        session.actions().readyNight(target.id());
         session.tick(1);
         assertEquals(MatchPhase.NIGHT_RESOLUTION, session.phase());
     }
@@ -76,6 +79,18 @@ class NightDecisionTest {
     }
 
     @Test
+    void forceResolvesUnresolvedNightDecision() {
+        var ability = addAbility("advocate_choose");
+        assertFalse(session.actions().allNightDecisionsResolved());
+
+        int forced = session.actions().forceResolveNightDecisions();
+
+        assertEquals(1, forced);
+        assertEquals(NightDecisionState.PASSED, session.actions().nightDecisionState(actor, ability));
+        assertTrue(session.actions().allNightDecisionsResolved());
+    }
+
+    @Test
     void emptyPoTargetIsASelectedChargeDecision() throws ReflectiveOperationException {
         Field lifecycleField = GameSession.class.getDeclaredField("lifecycle");
         lifecycleField.setAccessible(true);
@@ -99,9 +114,34 @@ class NightDecisionTest {
     }
 
     @Test
-    void noApplicableDecisionsCloseAutomaticallyAfterMinimum() {
+    void readyClosesAfterMinimum() {
+        session.actions().readyNight(actor.id());
+        session.actions().readyNight(target.id());
         session.tick(1);
 
+        assertEquals(MatchPhase.NIGHT_RESOLUTION, session.phase());
+    }
+
+    @Test
+    void readyPassesUnusedOptionalAbilities() {
+        var ability = addAbility("assassin_kill");
+        session.actions().readyNight(actor.id());
+        assertEquals(NightDecisionState.PASSED, session.actions().nightDecisionState(actor, ability));
+        assertTrue(session.actions().nightReady(actor));
+    }
+
+    @Test
+    void cannotReadyWithUnresolvedRequiredAbility() {
+        addAbility("advocate_choose");
+        assertThrows(GameRuleException.class, () -> session.actions().readyNight(actor.id()));
+    }
+
+    @Test
+    void disconnectedPlayerDoesNotBlockEarlyNightEnd() {
+        actor.setConnected(false);
+        target.setConnected(true);
+        session.actions().readyNight(target.id());
+        session.tick(1);
         assertEquals(MatchPhase.NIGHT_RESOLUTION, session.phase());
     }
 

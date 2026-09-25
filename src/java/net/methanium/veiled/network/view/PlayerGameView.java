@@ -27,6 +27,8 @@ public record PlayerGameView(
 
     boolean alive,
     boolean nightComplete,
+    boolean nightReady,
+    boolean canReadyNight,
 
     int deadYesVotesRemaining,
 

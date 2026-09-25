@@ -11,11 +11,19 @@ import net.minecraft.network.chat.Component;
 import net.methanium.veiled.network.view.PlayerGameView;
 import net.methanium.veiled.network.payload.HandStatePayload;
 import net.methanium.veiled.network.payload.SplashPayload;
+import net.methanium.veiled.network.payload.RoleSetupPayload;
+import net.methanium.veiled.client.screen.RoleSetupScreen;
 
 public final class VeiledClientNetworking {
     private VeiledClientNetworking() {}
 
     public static void register() {
+        ClientPlayNetworking.registerGlobalReceiver(RoleSetupPayload.TYPE, (payload, context) ->
+            context.client().execute(() -> {
+                ClientRoleSetupState.update(payload.view());
+                if (context.client().gui.screen() instanceof RoleSetupScreen screen) screen.refresh();
+                else context.client().gui.setScreen(new RoleSetupScreen());
+            }));
         ClientPlayNetworking.registerGlobalReceiver(
             HandStatePayload.TYPE,
             (payload, context) -> context.client().execute(() ->

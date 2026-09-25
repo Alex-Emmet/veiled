@@ -44,6 +44,11 @@ public final class MapRepository {
 
     public Collection<MapDefinition> all() { return List.copyOf(maps.values()); }
 
+    public boolean templateUsedByOtherMap(String templateId, String mapId) {
+        return maps.values().stream().anyMatch(map -> !map.id().equals(mapId)
+            && map.worldTemplateId().equals(templateId));
+    }
+
     public void reload() {
         maps.clear();
         try {

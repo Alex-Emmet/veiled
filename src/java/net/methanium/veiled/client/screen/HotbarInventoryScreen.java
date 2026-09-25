@@ -8,9 +8,6 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.inventory.Slot;
-import net.methanium.veiled.client.ClientGameState;
-import net.methanium.veiled.client.VeiledInteractionLauncher;
-import net.methanium.veiled.client.hotbar.HotbarActionResolver;
 
 abstract class HotbarInventoryScreen extends AbstractContainerScreen<InventoryMenu> {
     protected final Player player;
@@ -54,16 +51,6 @@ abstract class HotbarInventoryScreen extends AbstractContainerScreen<InventoryMe
 
     @Override
     protected void slotClicked(Slot slot, int slotId, int buttonNum, ContainerInput input) {
-        if (buttonNum == 0 && slot != null && slotId >= InventoryMenu.USE_ROW_SLOT_START
-                && slotId < InventoryMenu.USE_ROW_SLOT_END) {
-            int hotbarIndex = slotId - InventoryMenu.USE_ROW_SLOT_START;
-            var binding = HotbarActionResolver.resolve(ClientGameState.view()).stream()
-                .filter(value -> value.slot() == hotbarIndex).findFirst().orElse(null);
-            if (binding != null) {
-                VeiledInteractionLauncher.activate(binding.action());
-                return;
-            }
-        }
         if (input == ContainerInput.QUICK_MOVE) {
             return;
         }
