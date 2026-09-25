@@ -9,7 +9,7 @@
   "client": [
     "client.SlotPositionMixin",
     "client.InventoryScreenMixin",
-    "AbstractContainerScreenAccessor"
+    "client.AbstractContainerScreenAccessor"
   ],
   "injectors": {
     "defaultRequire": 1

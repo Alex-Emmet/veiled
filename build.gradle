@@ -27,6 +27,7 @@ sourceSets {
 		java {
 			setSrcDirs(["src/java"])
 			exclude "net/methanium/veiled/client/**"
+			exclude "net/methanium/veiled/mixin/client/**"
 		}
 
 		resources {
@@ -38,9 +39,12 @@ sourceSets {
 		java {
 			setSrcDirs(["src/java"])
 			include "net/methanium/veiled/client/**"
+			include "net/methanium/veiled/mixin/client/**"
 		}
 	}
 }
+
+sourceSets.test.runtimeClasspath += sourceSets.client.output
 
 dependencies {
 	// To change the versions see the gradle.properties file
