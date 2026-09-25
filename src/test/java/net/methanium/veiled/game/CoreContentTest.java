@@ -79,10 +79,10 @@ class CoreContentTest {
         var preset = new net.methanium.veiled.config.ArchetypePreset("test",
             Map.of(1, new net.methanium.veiled.game.role.RosterCounts(1, 0, 0, 0)), Set.of());
         var config = new net.methanium.veiled.config.GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
+            1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var waiting = new net.methanium.veiled.config.WaitingConfig(null, "test", config);
         var map = new net.methanium.veiled.map.MapDefinition(1, "test", "test", "minecraft:overworld",
-            null, null, null, List.of(), List.of(new net.methanium.veiled.map.PositionRegion(0, 0, 0, 0, 0, 1)), 0);
+            null, null, List.of(), List.of(new net.methanium.veiled.map.PositionRegion(0, 0, 0, 0, 0, 1)), 0);
         var roster = new net.methanium.veiled.game.role.RoleRoster(Map.of(), List.of(),
             new net.methanium.veiled.game.role.RosterCounts(1, 0, 0, 0));
         var first = TestSessionFactory.create(MatchId.of(UUID.fromString("00000000-0000-0000-0000-000000000001")),

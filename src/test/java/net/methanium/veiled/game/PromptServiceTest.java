@@ -178,13 +178,8 @@ class PromptServiceTest {
         List<UUID> ids = List.of(UUID.randomUUID(), UUID.randomUUID());
         var preset = new ArchetypePreset("test", Map.of(2, new RosterCounts(2, 0, 0, 0)),
             Set.of("owner", "target"));
-<<<<<<< HEAD
-        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            1.0, 1, 1, 1, 1, 1, 1, 1, 1);
-=======
         var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
->>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
+            1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(2, 0, 0, 0));
         var map = new MapDefinition(2, "test", "test", "minecraft:overworld", null, null,
             List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), 0);

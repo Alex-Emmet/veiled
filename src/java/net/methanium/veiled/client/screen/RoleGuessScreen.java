@@ -42,13 +42,9 @@ public final class RoleGuessScreen extends VeiledSubScreen {
                 minecraft.gui.setScreen(new RoleGuessScreen(backScreen(), ability))
             ).bounds(width / 2 - 100, y, 200, 20).build());
             y += 24;
-<<<<<<< HEAD
             for (var role : view.roleGuide().stream()
                     .filter(net.methanium.veiled.network.view.RoleGuideEntryView::guessable)
                     .map(net.methanium.veiled.network.view.RoleGuideEntryView::role).toList()) {
-=======
-            for (var role : view.roleGuide().stream().filter(entry -> entry.category() != net.methanium.veiled.network.view.RoleGuideCategory.EXISTING).map(net.methanium.veiled.network.view.RoleGuideEntryView::role).toList()) {
->>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
                 addRenderableWidget(Button.builder(ClientText.role(role.id()), ignored -> {
                     VeiledClientActions.selectRoleGuess(ability.instanceId(), player, role.id());
                     goBack();

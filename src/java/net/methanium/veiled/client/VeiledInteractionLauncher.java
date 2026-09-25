@@ -15,7 +15,7 @@ public final class VeiledInteractionLauncher {
 
     public static void activate(HotbarAction action) {
         if (action instanceof HotbarAction.ToggleHand) {
-            if (ClientGameState.view() != null) ClientPlayNetworking.send(new ToggleHandPayload());
+            if (ClientGameState.view() != null) ClientPlayNetworking.send(new ToggleHandPayload(ClientGameState.view().matchId()));
             return;
         }
         UUID instanceId = ((HotbarAction.Ability) action).instanceId();

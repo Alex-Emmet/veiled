@@ -15,12 +15,8 @@ import net.methanium.veiled.game.meeting.MeetingState;
 public final class VeiledScreen
         extends HotbarInventoryScreen implements LiveVeiledScreen {
     private final PlayerDiagramRenderer diagram = new PlayerDiagramRenderer();
-<<<<<<< HEAD
-    private final java.util.UUID initialAbility;
-=======
     private final DiagramInteractionController interaction = new DiagramInteractionController();
     private int rolePickerPage;
->>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
     public VeiledScreen(Player player) {
         this(player, null);
     }
@@ -31,7 +27,6 @@ public final class VeiledScreen
                 "screen.veiled.main"
             )
         );
-        this.initialAbility = initialAbility;
     }
 
     @Override
@@ -40,7 +35,7 @@ public final class VeiledScreen
         if (view != null) {
             int margin = 8;
             diagram.extract(graphics, minecraft, view,
-                new DiagramViewport(margin, 28, width - margin, HotbarLayout.diagramBottom(height)));
+                new DiagramViewport(margin, 28, width - margin, HotbarLayout.abilityY(height) - 4));
         }
         super.extractBackground(graphics, mouseX, mouseY, partialTick);
     }

@@ -68,40 +68,13 @@ public final class PromptService {
         if (prompts.isEmpty()) return false;
         boolean changed = false;
         for (PendingAbilityPrompt prompt : prompts.values()) {
-<<<<<<< HEAD
-            if (answers.containsKey(prompt.promptId()) || prompt.deadlineTick() > tick) continue;
-            PromptAnswer answer;
-            try {
-                answer = timeoutAnswer(prompt);
-            } catch (RuntimeException exception) {
-                session.audit("prompt_timeout_failure", prompt.promptId() + ":" + exception.getClass().getSimpleName());
-                answer = new PromptAnswer.Skipped();
-=======
-            if (prompt.choiceRequirement() == ChoiceRequirement.OPTIONAL
-                    && prompt.deadlineTick() <= tick && !answers.containsKey(prompt.promptId())) {
-                answers.put(prompt.promptId(), new PromptAnswer.Skipped());
-                changed = true;
->>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
-            }
-            answers.put(prompt.promptId(), answer);
-            session.audit("prompt_timeout", prompt.promptId() + ":" + prompt.player() + ":" + answer);
+            if (prompt.choiceRequirement() != ChoiceRequirement.OPTIONAL
+                    || prompt.deadlineTick() > tick || answers.containsKey(prompt.promptId())) continue;
+            answers.put(prompt.promptId(), new PromptAnswer.Skipped());
             changed = true;
         }
         if (changed) completeIfReady();
         return changed;
-    }
-
-    private PromptAnswer timeoutAnswer(PendingAbilityPrompt prompt) {
-        var actor = session.player(prompt.player());
-        AbilityInstance ability = session.findAbility(actor, prompt.abilityInstance());
-        PromptAnswer answer = ability.definition().promptTimeoutPolicy().resolve(
-            new PromptTimeoutContext(session, prompt, actor, ability));
-        if (answer instanceof PromptAnswer.Target target
-                && !AbilityTargetValidator.valid(session, actor, ability, prompt.targetSpec(), target.value())) {
-            session.audit("prompt_timeout_invalid_target", prompt.promptId().toString());
-            return new PromptAnswer.Skipped();
-        }
-        return answer == null ? new PromptAnswer.Skipped() : answer;
     }
 
     private List<AbilityResolution> resolveCurrentBatch() {

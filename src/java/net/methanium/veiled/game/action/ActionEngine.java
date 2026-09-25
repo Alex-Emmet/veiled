@@ -102,6 +102,10 @@ public final class ActionEngine {
         return Map.copyOf(nightIntents);
     }
 
+    public void lockAllPlayers() {
+        for (GamePlayer player : session.players()) lockPlayer(player);
+    }
+
     public Map<UUID, AbilityIntent> lockedNightSnapshot() {
         return lockAllAndSnapshot();
     }

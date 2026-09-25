@@ -566,23 +566,8 @@ public final class GameSession {
         positions.clear();
         RuntimeException failure = null;
         for (GamePlayer gamePlayer : players()) {
-<<<<<<< HEAD
             host.releaseParticipant(gamePlayer.id());
             views.sessionEnded(gamePlayer.id());
-=======
-            try {
-                host.releaseParticipant(gamePlayer.id());
-            } catch (RuntimeException exception) {
-                if (failure == null) failure = exception;
-                else failure.addSuppressed(exception);
-            }
-            try {
-                views.sessionEnded(gamePlayer.id());
-            } catch (RuntimeException exception) {
-                if (failure == null) failure = exception;
-                else failure.addSuppressed(exception);
-            }
->>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
         }
         if (failure != null) throw failure;
     }

@@ -26,16 +26,7 @@ public final class MapRepository {
         return validation.validateMatch(map, playerCount, config, worldState);
     }
 
-<<<<<<< HEAD
     public MapCompatibilityReport analyzeCompatibility(MapDefinition map, int playerCount, GameConfig config, WorldState worldState) {
-=======
-    public MapCompatibilityReport analyzeCompatibility(MapDefinition map, int playerCount, GameConfig config) {
-        return analyzeCompatibility(map, playerCount, config, WorldState.UNLOADED);
-    }
-
-    public MapCompatibilityReport analyzeCompatibility(MapDefinition map, int playerCount, GameConfig config,
-            WorldState worldState) {
->>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
         return compatibility.analyze(map, playerCount, config, worldState);
     }
 

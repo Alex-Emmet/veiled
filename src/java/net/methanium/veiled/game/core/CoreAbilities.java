@@ -505,7 +505,7 @@ public final class CoreAbilities {
                 && death.phase() == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION
                 && death.player().equals(owner.id()), TargetRules.OTHER_LIVING_PLAYER, TargetSpec.publicPlayer(true, false),
             OwnerLifePolicy.ON_DEATH_ONLY, TriggerInteraction.PROMPTED, PromptVisibility.PRIVATE,
-            ActionVisibility.PRIVATE, ChoiceRequirement.REQUIRED, PromptTimeoutPolicies.RANDOM_VALID_PLAYER,
+            ActionVisibility.PRIVATE, ChoiceRequirement.REQUIRED,
             DysfunctionPolicy.UNRELIABLE_INFORMATION,
             (context, intent, effects) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
@@ -565,10 +565,6 @@ public final class CoreAbilities {
         AbilityBuilders.eventTrigger("moonchild_choice", AbilityTrigger.ON_DEATH, EventRules.OWNER_DEATH,
             TargetRules.OTHER_LIVING_PLAYER, TargetSpec.publicPlayer(true, false), OwnerLifePolicy.ON_DEATH_ONLY,
             TriggerInteraction.PROMPTED, PromptVisibility.PUBLIC, ActionVisibility.PUBLIC, ChoiceRequirement.REQUIRED,
-<<<<<<< HEAD
-            PromptTimeoutPolicies.RANDOM_VALID_PLAYER,
-=======
->>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
             DysfunctionPolicy.NO_EFFECT, (context, intent, effects) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
                 if (context.registration().resolve(target).team() != Team.GOOD) return true;

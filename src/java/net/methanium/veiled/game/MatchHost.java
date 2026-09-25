@@ -15,10 +15,7 @@ public interface MatchHost {
     void prepareReconnectedParticipant(UUID playerId);
     void enforceRestrictedInventory(UUID playerId);
     void releaseParticipant(UUID playerId);
-<<<<<<< HEAD
-=======
     String runtimeWorldId();
->>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
     MatchPresentation presentation(GameSession session);
     MatchViews views(GameSession session);
 }

@@ -20,11 +20,11 @@ public final class RosterPreflight {
 
     public static List<String> validate(ArchetypePreset preset, RoleRoster roster,
             ContentCatalog content) {
-        return validate(preset, roster, config, content, content.possibleRoleIds(preset));
+        return validate(preset, roster, content.possibleRoleIds(preset), content);
     }
 
-    public static List<String> validate(ArchetypePreset preset, RoleRoster roster, GameConfig config,
-            ContentCatalog content, java.util.Set<String> rolePool) {
+    public static List<String> validate(ArchetypePreset preset, RoleRoster roster,
+            java.util.Set<String> rolePool, ContentCatalog content) {
         List<String> errors = new ArrayList<>();
         long absentVillagers = rolePool.stream().map(content::role)
             .filter(role -> role.team() == Team.GOOD && role.archetype() == RoleArchetype.VILLAGER)
@@ -46,5 +46,10 @@ public final class RosterPreflight {
                 + availableInstigatorClaims + " available, " + instigatorClaims + " required.");
         }
         return List.copyOf(errors);
+    }
+
+    public static List<String> validate(ArchetypePreset preset, RoleRoster roster, GameConfig config,
+            ContentCatalog content, java.util.Set<String> rolePool) {
+        return validate(preset, roster, rolePool, content);
     }
 }

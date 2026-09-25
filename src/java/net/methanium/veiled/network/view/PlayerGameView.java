@@ -37,10 +37,6 @@ public record PlayerGameView(
     List<PublicActionView> publicActions,
 
     ArchetypePresetView publicPreset,
-<<<<<<< HEAD
-    List<RolePublicView> possibleRoles,
-=======
->>>>>>> 74996015f896eff36e5c3dc0d71f9f6f9a01ffac
     List<RoleGuideEntryView> roleGuide,
 
     PositionView requiredPosition,

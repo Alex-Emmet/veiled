@@ -62,7 +62,7 @@ public final class MinecraftWorldHost implements WorldHost {
             + "_" + UUID.randomUUID().toString().replace("-", "");
         MapDefinition draft = new MapDefinition(MapDefinition.CURRENT_SCHEMA, templateId, templateId,
             templateId, new CircularPlayArea(config.lobbySpawn().x(), config.lobbySpawn().z(), 32),
-            config.lobbySpawn(), config.lobbySpawn(), java.util.List.of(), java.util.List.of(), 0L);
+            config.lobbySpawn(), java.util.List.of(), java.util.List.of(), 0L);
         return backend.cloneWorld(config.lobbyLevelId(), runtimeId).thenApply(level -> {
             leases.put(runtimeId, new WorldLease(runtimeId, WorldPurpose.EDIT, level));
             return new RuntimeMap(draft, runtimeId, level);
