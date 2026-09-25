@@ -7,7 +7,9 @@
     "MinecraftServerWorldAccess"
   ],
   "client": [
-    "client.SlotPositionMixin"
+    "client.SlotPositionMixin",
+    "client.InventoryScreenMixin",
+    "AbstractContainerScreenAccessor"
   ],
   "injectors": {
     "defaultRequire": 1
