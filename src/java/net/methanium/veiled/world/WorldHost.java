@@ -11,10 +11,9 @@ public interface WorldHost {
     RuntimeMap createMatchWorld(MapDefinition map, MatchId matchId);
     RuntimeMap createEditorWorld(MapDefinition map, UUID editor);
     RuntimeMap createPreviewWorld(MapDefinition map, UUID viewer);
-    RuntimeMap createNewEditorWorld(String templateId, UUID editor, WorldSource source);
+    RuntimeMap createNewEditorWorld(String templateId, UUID editor, double initialRadius);
+    RuntimeMap createNewEditorWorldFrom(String templateId, UUID editor, double initialRadius, WorldSource source);
     void publishEditorWorld(RuntimeMap editorWorld, MapDefinition definition);
-    default void discardPublishedRevision(MapDefinition definition) {
-        throw new UnsupportedOperationException("Template revision rollback is not implemented");
-    }
+    void discardPublishedRevision(MapDefinition definition);
     void release(RuntimeMap runtimeMap);
 }

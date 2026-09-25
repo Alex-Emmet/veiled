@@ -34,7 +34,6 @@ class ConfigValidatorTest {
             min, max,
             40,
             200,
-            7200,
             100, 40, 0.15,
             1, 2,
             40,

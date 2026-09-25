@@ -199,6 +199,18 @@ public final class VeiledCommands {
                                         StringArgumentType.getString(context, "directory"),
                                         DoubleArgumentType.getDouble(context, "radius"));
                                     send(source, "Map edit started from imported world.");
+                                 }))))))
+                .then(Commands.literal("clone")
+                    .then(Commands.argument("id", StringArgumentType.word())
+                        .then(Commands.argument("dimension", StringArgumentType.word())
+                            .then(Commands.argument("radius", DoubleArgumentType.doubleArg(0.1))
+                                .executes(context -> execute(context, "Clone map dimension", () -> {
+                                    var source = context.getSource();
+                                    manager(source).cloneMapEditor(source.getPlayerOrException(),
+                                        StringArgumentType.getString(context, "id"),
+                                        StringArgumentType.getString(context, "dimension"),
+                                        DoubleArgumentType.getDouble(context, "radius"));
+                                    send(source, "Map edit started from loaded dimension.");
                                 }))))))
                 .then(Commands.literal("open")
                     .then(Commands.argument("id", StringArgumentType.word()).suggests(VeiledCommands::suggestMapIds)
@@ -244,6 +256,11 @@ public final class VeiledCommands {
                     var source = context.getSource();
                     manager(source).cancelMapEditor(source.getPlayerOrException());
                     send(source, "Map edit cancelled.");
+                })))
+                .then(Commands.literal("close").executes(context -> execute(context, "Close editor world", () -> {
+                    var source = context.getSource();
+                    manager(source).closeMapEditor(source.getPlayerOrException());
+                    send(source, "Editor world closed.");
                 }))))
             ;
     }
@@ -585,8 +602,7 @@ public final class VeiledCommands {
             "returnHomeTicks=" + config.returnHomeTicks(),
             "positionGraceTicks=" + config.positionGraceTicks() + ", positionPullTicks=" + config.positionPullTicks()
                 + ", pullStrength=" + config.pullStrength(),
-            "nightMinimumTicks=" + config.nightMinimumTicks()
-                + ", nightMaximumTicks=" + config.nightMaximumTicks(),
+            "nightMinimumTicks=" + config.nightMinimumTicks(),
             "configuredExecutionSlots=" + config.configuredExecutionSlots() + ", deadYesVoteLimit=" + config.deadYesVoteLimit(),
             "gameEndTicks=" + config.gameEndTicks(),
             "nominationDelayTicks=" + config.nominationDelayTicks() + ", executionIntervalTicks=" + config.executionIntervalTicks(),

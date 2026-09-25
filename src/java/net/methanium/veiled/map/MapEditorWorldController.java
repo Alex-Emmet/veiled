@@ -39,19 +39,23 @@ public final class MapEditorWorldController {
     }
 
     public void create(ServerPlayer editor, String mapId, double radius) {
-        create(editor, mapId, radius, new net.methanium.veiled.world.WorldSource.ExistingLevel("minecraft:overworld"));
+        initializeNewEditor(editor, mapId, radius, worlds.createNewEditorWorld(mapId, editor.getUUID(), radius));
     }
 
     public void create(ServerPlayer editor, String mapId, double radius, net.methanium.veiled.world.WorldSource source) {
-        RuntimeMap runtime = worlds.createNewEditorWorld(mapId, editor.getUUID(), source);
+        initializeNewEditor(editor, mapId, radius, worlds.createNewEditorWorldFrom(mapId, editor.getUUID(), radius, source));
+    }
+
+    private void initializeNewEditor(ServerPlayer editor, String mapId, double radius, RuntimeMap runtime) {
         try {
+            editor.setGameMode(GameType.CREATIVE);
             MinecraftPlayerAdapter.teleport(editor, runtime.level(), runtime.definition().daySpawn());
             maps.create(editor, mapId, mapId, radius);
             runtimes.put(editor.getUUID(), runtime);
-            editor.setGameMode(GameType.CREATIVE);
         } catch (RuntimeException failure) {
             maps.abandon(editor.getUUID());
-            discard(editor, runtime);
+            try { discard(editor, runtime); }
+            catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
             throw failure;
         }
     }
@@ -71,13 +75,25 @@ public final class MapEditorWorldController {
             }
             throw failure;
         }
-        release(editor, runtime);
+        try {
+            release(editor, runtime);
+        } catch (RuntimeException cleanup) {
+            net.methanium.veiled.Veiled.LOGGER.error("Map {} was saved, but editor runtime {} could not be released",
+                definition.id(), runtime.runtimeId(), cleanup);
+            throw new IllegalStateException("Map was saved successfully, but its editor world could not be closed. Retry editor cleanup or restart the server.", cleanup);
+        }
     }
 
     public void cancel(ServerPlayer editor) {
         RuntimeMap runtime = runtimes.get(editor.getUUID());
         maps.cancel(editor);
         if (runtime != null) release(editor, runtime);
+    }
+
+    public void close(ServerPlayer editor) {
+        RuntimeMap runtime = runtimes.get(editor.getUUID());
+        if (runtime == null) throw new IllegalStateException("No editor world is open");
+        release(editor, runtime);
     }
 
     public void abandon(ServerPlayer editor) {

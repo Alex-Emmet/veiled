@@ -9,8 +9,26 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.levelgen.Heightmap;
 
 public final class WorldPreparationService {
+    public PositionRegion prepareNewEditor(ServerLevel level, PositionRegion preferredOrigin) {
+        int x = Mth.floor(preferredOrigin.x());
+        int z = Mth.floor(preferredOrigin.z());
+        level.getChunk(SectionPos.blockToSectionCoord(x), SectionPos.blockToSectionCoord(z));
+        int surfaceY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+        double y = surfaceY > level.getMinY() ? surfaceY + 1.0 : preferredOrigin.y();
+        if (surfaceY <= level.getMinY()) {
+            BlockPos floor = BlockPos.containing(x, preferredOrigin.y() - 1, z);
+            level.setBlockAndUpdate(floor, Blocks.STONE.defaultBlockState());
+            y = floor.getY() + 1;
+        }
+        return new PositionRegion(x + 0.5, y, z + 0.5, preferredOrigin.yaw(), preferredOrigin.pitch(),
+            preferredOrigin.radius());
+    }
+
     public void prepareMatch(ServerLevel level, MapDefinition map) {
         Set<Long> chunks = new HashSet<>();
         add(chunks, map.daySpawn());

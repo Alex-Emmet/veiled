@@ -35,14 +35,24 @@ public final class WorldTemplateStore {
         Path staging = target.resolveSibling(target.getFileName() + ".staging-" + java.util.UUID.randomUUID());
         if (Files.exists(target)) throw new IllegalStateException("Template revision already exists: " + id + "@" + revision);
         try {
+            if (!Files.isDirectory(sourceDimension.resolve("region"))) {
+                throw new IllegalArgumentException("Runtime contains no region data");
+            }
             Files.createDirectories(staging);
             copyTree(sourceDimension, staging.resolve("dimension"));
             Files.writeString(staging.resolve("stem"), stemSourceId);
             Files.createDirectories(target.getParent());
-            Files.move(staging, target, StandardCopyOption.ATOMIC_MOVE);
+            try {
+                Files.move(staging, target, StandardCopyOption.ATOMIC_MOVE);
+            } catch (java.nio.file.AtomicMoveNotSupportedException ignored) {
+                Files.move(staging, target);
+            }
         } catch (IOException failure) {
             try { deleteTree(staging); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
             throw new IllegalStateException("Could not publish template revision " + id + "@" + revision, failure);
+        } catch (RuntimeException failure) {
+            try { deleteTree(staging); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
+            throw failure;
         }
     }
 

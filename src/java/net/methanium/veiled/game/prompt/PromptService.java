@@ -35,10 +35,6 @@ public final class PromptService {
         if (prompt == null) throw new GameRuleException("Unknown prompt");
         if (!prompt.player().equals(player)) throw new GameRuleException("Prompt does not belong to player");
         if (answers.containsKey(promptId)) throw new GameRuleException("Prompt already answered");
-        if (prompt.choiceRequirement() == ChoiceRequirement.OPTIONAL
-                && prompt.deadlineTick() <= session.currentTick()) {
-            throw new GameRuleException("Prompt expired");
-        }
         var actor = session.player(player);
         AbilityInstance ability = session.findAbility(actor, prompt.abilityInstance());
         if (!AbilityTargetValidator.valid(session, actor, ability, prompt.targetSpec(), target)) {
@@ -62,9 +58,14 @@ public final class PromptService {
         if (prompts.isEmpty()) return false;
         boolean changed = false;
         for (PendingAbilityPrompt prompt : prompts.values()) {
-            if (prompt.choiceRequirement() != ChoiceRequirement.OPTIONAL
-                    || prompt.deadlineTick() > tick || answers.containsKey(prompt.promptId())) continue;
-            answers.put(prompt.promptId(), new PromptAnswer.Skipped());
+            if (prompt.deadlineTick() > tick || answers.containsKey(prompt.promptId())) continue;
+            var actor = session.player(prompt.player());
+            AbilityInstance ability = session.findAbility(actor, prompt.abilityInstance());
+            var timeoutAnswer = ability.definition().promptTimeoutPolicy().resolve(
+                new PromptTimeoutContext(session, prompt, actor, ability));
+            if (timeoutAnswer.isEmpty()) continue;
+            answers.put(prompt.promptId(), timeoutAnswer.get());
+            session.audit("prompt_timeout", prompt.player() + ":" + ability.definition().id() + ":" + prompt.promptId());
             changed = true;
         }
         if (changed) completeIfReady();

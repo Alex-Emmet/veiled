@@ -8,5 +8,6 @@ import net.minecraft.world.level.storage.LevelStorageSource;
 
 public interface ServerLevelLifecycle {
     ServerLevel attach(LevelStorageSource.LevelStorageAccess storage, ResourceKey<Level> key, LevelStem stem);
-    void detach(ResourceKey<Level> key, ServerLevel level);
+    void unregister(ResourceKey<Level> key, ServerLevel level);
+    void close(ServerLevel level);
 }

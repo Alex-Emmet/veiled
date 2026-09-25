@@ -84,7 +84,7 @@ class MoonchildTest {
         List<UUID> ids = List.of(UUID.randomUUID(), UUID.randomUUID());
         var preset = new ArchetypePreset("test", Map.of(2, new RosterCounts(2, 0, 0, 0)),
             Set.of("moonchild", "test_good"));
-        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 7200, 1, 1,
+        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
             1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(2, 0, 0, 0));
         var map = new MapDefinition(2, "test", "test", "minecraft:overworld", null, null,

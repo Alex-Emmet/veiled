@@ -39,6 +39,7 @@ import net.methanium.veiled.game.event.GameEvent;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.prompt.PendingAbilityPrompt;
 import net.methanium.veiled.game.prompt.PromptService;
+import net.methanium.veiled.game.prompt.PromptTimeoutPolicies;
 import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.game.role.RoleDefinition;
 import net.methanium.veiled.game.role.RoleInstance;
@@ -151,18 +152,22 @@ class PromptServiceTest {
     }
 
     @Test
-    void expiredOptionalPromptRejectsAnswer() {
+    void expiredOptionalSkipPromptTimesOut() {
         UUID promptId = UUID.randomUUID();
         session.prompts().openBatch(List.of(new PendingAbilityPrompt(promptId, owner.id(), ability.instanceId(),
             new GameEvent.GameStarted(), TargetSpec.player(true, false), PromptVisibility.PUBLIC,
             ChoiceRequirement.OPTIONAL, 0)));
 
-        assertThrows(GameRuleException.class, () -> session.prompts().answer(
-            owner.id(), promptId, new AbilityTarget.PlayerTarget(target.id())));
+        session.prompts().tick(100);
+        assertFalse(session.prompts().hasPending());
     }
 
     @Test
     void expiredRequiredPromptRemainsPendingAndCanBeAnswered() {
+        owner.abilities().clear();
+        ability = new AbilityInstance(ability(ActionVisibility.PUBLIC, ChoiceRequirement.REQUIRED,
+            PromptTimeoutPolicies.WAIT));
+        owner.abilities().add(ability);
         UUID promptId = UUID.randomUUID();
         session.prompts().openBatch(List.of(new PendingAbilityPrompt(promptId, owner.id(), ability.instanceId(),
             new GameEvent.GameStarted(), TargetSpec.player(true, false), PromptVisibility.PUBLIC,
@@ -192,6 +197,19 @@ class PromptServiceTest {
         );
     }
 
+    private static AbilityDefinition ability(ActionVisibility visibility, ChoiceRequirement requirement,
+            net.methanium.veiled.game.prompt.PromptTimeoutPolicy timeoutPolicy) {
+        return new AbilityDefinition(
+            "test_prompt", "ability.test_prompt", "", AbilityTrigger.ACTIVE_NIGHT, ActionWindow.NIGHT,
+            ResolutionTiming.NIGHT_END, ResolutionStep.INFORMATION, DeliveryTiming.IMMEDIATE,
+            ConsumptionTiming.ON_SUCCESS, UseResetPolicy.NEVER, OwnerLifePolicy.ALIVE_ONLY,
+            PendingActionDeathPolicy.RESOLVE_AFTER_DEATH, net.methanium.veiled.game.ability.TargetValidationPolicy.SELECTION_AND_RESOLUTION,
+            1, TargetRules.OTHER_LIVING_PLAYER, (context, intent, effects) -> true, AbilityAvailability.ALWAYS,
+            TargetSpec.player(true, false), null, TriggerInteraction.PROMPTED, PromptVisibility.PUBLIC, visibility,
+            null, requirement, timeoutPolicy, net.methanium.veiled.game.ability.DysfunctionPolicy.NO_EFFECT
+        );
+    }
+
     private static RoleDefinition role(String id) {
         return new RoleDefinition(id, "", "", Team.GOOD, RoleArchetype.VILLAGER, List.of(), RosterModifiers.NONE,
             List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE, List.of(), List.of());
@@ -201,7 +219,7 @@ class PromptServiceTest {
         List<UUID> ids = List.of(UUID.randomUUID(), UUID.randomUUID());
         var preset = new ArchetypePreset("test", Map.of(2, new RosterCounts(2, 0, 0, 0)),
             Set.of("owner", "target"));
-        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 7200, 1, 1,
+        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
             1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(2, 0, 0, 0));
         var map = new MapDefinition(2, "test", "test", "minecraft:overworld", null, null,

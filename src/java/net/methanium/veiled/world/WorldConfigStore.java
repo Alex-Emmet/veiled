@@ -24,6 +24,7 @@ public final class WorldConfigStore {
                 block.getZ() + 0.5,
                 0, 0, 2);
             String level = values.getProperty("lobbyLevelId", fallback.dimension().identifier().toString());
+            String newMapStem = values.getProperty("newMapStemId", level);
             PositionRegion spawn = new PositionRegion(
                 Double.parseDouble(values.getProperty("lobbyX", Double.toString(defaultSpawn.x()))),
                 Double.parseDouble(values.getProperty("lobbyY", Double.toString(defaultSpawn.y()))),
@@ -32,6 +33,7 @@ public final class WorldConfigStore {
             if (!Files.exists(path)) {
                 Files.createDirectories(path.getParent());
                 values.setProperty("lobbyLevelId", level);
+                values.setProperty("newMapStemId", newMapStem);
                 values.setProperty("lobbyX", Double.toString(spawn.x()));
                 values.setProperty("lobbyY", Double.toString(spawn.y()));
                 values.setProperty("lobbyZ", Double.toString(spawn.z()));
@@ -39,7 +41,7 @@ public final class WorldConfigStore {
                     values.store(writer, "Veiled permanent lobby");
                 }
             }
-            return new VeiledWorldConfig(level, spawn);
+            return new VeiledWorldConfig(level, spawn, newMapStem);
         } catch (IOException | NumberFormatException exception) {
             throw new IllegalStateException("Could not load Veiled world configuration at " + path, exception);
         }

@@ -1,6 +1,8 @@
 package net.methanium.veiled.game.prompt;
 
+import java.util.Optional;
+
 @FunctionalInterface
 public interface PromptTimeoutPolicy {
-    PromptAnswer resolve(PromptTimeoutContext context);
+    Optional<PromptAnswer> resolve(PromptTimeoutContext context);
 }

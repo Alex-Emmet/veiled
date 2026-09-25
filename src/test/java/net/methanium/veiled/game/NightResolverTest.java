@@ -89,7 +89,7 @@ class NightResolverTest {
     private static GameSession session() {
         List<UUID> ids = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
         var preset = new ArchetypePreset("test", Map.of(3, new RosterCounts(2, 0, 0, 1)), Set.of());
-        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 7200, 1, 1,
+        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
             1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(2, 0, 0, 1));
         var map = new MapDefinition(2, "test", "test", "minecraft:overworld", null, null,
@@ -100,7 +100,7 @@ class NightResolverTest {
     private static GameSession sessionWithoutWinCondition() {
         List<UUID> ids = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
         var preset = new ArchetypePreset("test", Map.of(4, new RosterCounts(4, 0, 0, 0)), Set.of());
-        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 7200, 1, 1,
+        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
             1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(4, 0, 0, 0));
         var map = new MapDefinition(2, "test", "test", "minecraft:overworld", null, null,

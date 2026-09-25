@@ -15,7 +15,6 @@ import net.methanium.veiled.network.payload.SplashPayload;
 import net.methanium.veiled.network.payload.AnswerPromptPayload;
 import net.methanium.veiled.network.payload.RoleSetupPayload;
 import net.methanium.veiled.network.payload.SetRoleEnabledPayload;
-import net.methanium.veiled.network.payload.ReadyNightPayload;
 import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.GameRuleException;
@@ -48,7 +47,6 @@ public final class VeiledNetworking {
 
         PayloadTypeRegistry.serverboundPlay().register(PassAbilityPayload.TYPE, PassAbilityPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(SetRoleEnabledPayload.TYPE, SetRoleEnabledPayload.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(ReadyNightPayload.TYPE, ReadyNightPayload.CODEC);
 
         PayloadTypeRegistry
             .serverboundPlay()
@@ -94,25 +92,20 @@ public final class VeiledNetworking {
     }
 
     public static void registerServerReceivers() {
-        ServerPlayNetworking.registerGlobalReceiver(ReadyNightPayload.TYPE, (payload, context) -> {
-            GameManager manager = ServerRuntime.get(context.server());
-            try {
-                manager.readyNight(payload.matchId(), context.player().getUUID());
-            } catch (GameRuleException exception) {
-                sendFailure(context.player(), "ready_night", exception);
-                manager.resynchronize(context.player().getUUID());
-            }
-        });
         ServerPlayNetworking.registerGlobalReceiver(SetRoleEnabledPayload.TYPE, (payload, context) -> {
             boolean permitted = net.minecraft.commands.Commands.hasPermission(net.minecraft.commands.Commands.LEVEL_MODERATORS)
                 .test(context.player().createCommandSourceStack());
-            if (!permitted) return;
+            if (!permitted) {
+                sendFailure(context.player(), "set_role_enabled", "PERMISSION_DENIED");
+                return;
+            }
             GameManager manager = ServerRuntime.get(context.server());
             try {
                 manager.setRoleEnabled(payload.roleId(), payload.enabled());
                 ServerPlayNetworking.send(context.player(), new RoleSetupPayload(manager.roleSetupView()));
-            } catch (RuntimeException ignored) {
-                // Invalid setup mutations are rejected without changing the waiting configuration.
+            } catch (RuntimeException exception) {
+                sendFailure(context.player(), "set_role_enabled", exception.getMessage() == null
+                    ? exception.getClass().getSimpleName() : exception.getMessage());
             }
         });
         ServerPlayNetworking
@@ -203,6 +196,10 @@ public final class VeiledNetworking {
 
     private static void sendFailure(net.minecraft.server.level.ServerPlayer player,
             String action, GameRuleException exception) {
-        ServerPlayNetworking.send(player, new ActionResultPayload(action, false, exception.getMessage()));
+        sendFailure(player, action, exception.getMessage());
+    }
+
+    private static void sendFailure(net.minecraft.server.level.ServerPlayer player, String action, String reason) {
+        ServerPlayNetworking.send(player, new ActionResultPayload(action, false, reason));
     }
 }

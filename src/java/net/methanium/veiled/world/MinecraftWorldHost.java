@@ -45,7 +45,7 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public WorldState templateState(MapDefinition map) {
-        return backend.state(map.worldTemplateId(), map.revision());
+        return backend.templateState(map.worldTemplateId(), map.revision());
     }
 
     @Override
@@ -102,7 +102,12 @@ public final class MinecraftWorldHost implements WorldHost {
     }
 
     @Override
-    public RuntimeMap createNewEditorWorld(String templateId, UUID editor, WorldSource source) {
+    public RuntimeMap createNewEditorWorld(String templateId, UUID editor, double initialRadius) {
+        return createNewEditorWorldFrom(templateId, editor, initialRadius, new WorldSource.Generated(config.newMapStemId()));
+    }
+
+    @Override
+    public RuntimeMap createNewEditorWorldFrom(String templateId, UUID editor, double initialRadius, WorldSource source) {
         if (templateEditors.containsKey(templateId) && !editor.equals(templateEditors.get(templateId))) {
             throw new IllegalStateException("Template is already being edited");
         }
@@ -114,9 +119,6 @@ public final class MinecraftWorldHost implements WorldHost {
         }
         String runtimeId = "newmap_" + editor.toString().replace("-", "") + "_" + safeId(templateId)
             + "_" + UUID.randomUUID().toString().replace("-", "");
-        MapDefinition draft = new MapDefinition(MapDefinition.CURRENT_SCHEMA, templateId, templateId,
-            templateId, new CircularPlayArea(config.lobbySpawn().x(), config.lobbySpawn().z(), 32),
-            config.lobbySpawn(), java.util.List.of(), java.util.List.of(), 0L);
         ServerLevel level;
         try {
             level = backend.cloneWorld(source, runtimeId);
@@ -124,6 +126,10 @@ public final class MinecraftWorldHost implements WorldHost {
             templateEditors.remove(templateId, editor);
             throw failure;
         }
+        var editorSpawn = preparation.prepareNewEditor(level, config.lobbySpawn());
+        MapDefinition draft = new MapDefinition(MapDefinition.CURRENT_SCHEMA, templateId, templateId,
+            templateId, new CircularPlayArea(editorSpawn.x(), editorSpawn.z(), initialRadius),
+            editorSpawn, java.util.List.of(), java.util.List.of(), 0L);
         leases.put(runtimeId, new WorldLease(runtimeId, WorldPurpose.EDIT, editor, templateId, level));
         return new RuntimeMap(draft, runtimeId, level, WorldPurpose.EDIT);
     }
@@ -151,7 +157,6 @@ public final class MinecraftWorldHost implements WorldHost {
         if (!lease.level().players().isEmpty()) {
             throw new IllegalStateException("Runtime world still has players: " + runtimeMap.runtimeId());
         }
-        backend.saveWorld(lease.id());
         backend.deleteWorld(lease.id());
         leases.remove(lease.id(), lease);
         if (lease.purpose() == WorldPurpose.EDIT) templateEditors.remove(lease.templateId(), lease.owner());

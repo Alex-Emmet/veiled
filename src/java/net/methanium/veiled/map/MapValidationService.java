@@ -26,7 +26,7 @@ public final class MapValidationService {
         if (map != null && map.playerSlots().size() < playerCount) {
             error(issues, "map.capacity.players", "playerSlots", "Map has fewer player slots than required");
         }
-        if (worldState != WorldState.READY && worldState != WorldState.UNLOADED) {
+        if (worldState != WorldState.AVAILABLE) {
             error(issues, "map.world.unavailable", "worldTemplateId", "Map world is unavailable");
         }
         return new ValidationReport(issues);

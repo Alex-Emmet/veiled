@@ -152,7 +152,7 @@ public final class AbilityBuilders {
             policy.resolutionStep(), policy.deliveryTiming(), policy.consumptionTiming(), reset,
             policy.ownerLifePolicy(), policy.pendingDeathPolicy(), targetRule, availability, targetSpec, null,
             TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, ActionVisibility.PRIVATE, uses, effect,
-            null, dysfunctionPolicy, ChoiceRequirement.REQUIRED, PromptTimeoutPolicies.SKIP);
+            null, dysfunctionPolicy, ChoiceRequirement.REQUIRED, PromptTimeoutPolicies.WAIT);
     }
 
     public static void nightAction(String id, TargetRule targetRule, TargetSpec targetSpec,
@@ -237,7 +237,9 @@ public final class AbilityBuilders {
             PromptVisibility promptVisibility, ActionVisibility actionVisibility, ChoiceRequirement choiceRequirement,
             DysfunctionPolicy policy, AbilityEffect effect) {
         eventTrigger(id, trigger, eventRule, targetRule, targetSpec, life, interaction, promptVisibility,
-            actionVisibility, choiceRequirement, PromptTimeoutPolicies.SKIP, policy, effect);
+            actionVisibility, choiceRequirement,
+            choiceRequirement == ChoiceRequirement.REQUIRED ? PromptTimeoutPolicies.WAIT : PromptTimeoutPolicies.SKIP,
+            policy, effect);
     }
 
     public static void eventTrigger(String id, AbilityTrigger trigger, EventRule eventRule,
@@ -288,7 +290,8 @@ public final class AbilityBuilders {
             net.methanium.veiled.game.ability.ChoiceRequirement choiceRequirement) {
         register(id, trigger, window, timing, step, delivery, consumption, reset, life, pendingDeath, rule,
             availability, spec, targetSpecResolver, interaction, promptVisibility, visibility, uses, effect,
-            eventRule, dysfunctionPolicy, choiceRequirement, PromptTimeoutPolicies.SKIP);
+            eventRule, dysfunctionPolicy, choiceRequirement,
+            choiceRequirement == ChoiceRequirement.REQUIRED ? PromptTimeoutPolicies.WAIT : PromptTimeoutPolicies.SKIP);
     }
 
     private static void register(String id, AbilityTrigger trigger, ActionWindow window, ResolutionTiming timing,

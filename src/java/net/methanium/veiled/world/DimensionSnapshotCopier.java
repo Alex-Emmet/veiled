@@ -1,0 +1,29 @@
+package net.methanium.veiled.world;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+public final class DimensionSnapshotCopier {
+    private static final List<String> DIMENSION_DIRECTORIES = List.of("region", "entities", "poi");
+
+    public void copyDimension(Path sourceDimension, Path targetDimension) throws IOException {
+        Path sourceRegion = sourceDimension.resolve("region");
+        if (!Files.isDirectory(sourceRegion)) {
+            throw new IllegalArgumentException("Dimension has no region directory: " + sourceDimension);
+        }
+        Files.createDirectories(targetDimension);
+        for (String name : DIMENSION_DIRECTORIES) {
+            Path source = sourceDimension.resolve(name);
+            if (!Files.exists(source)) continue;
+            try (var paths = Files.walk(source)) {
+                for (Path path : paths.toList()) {
+                    Path destination = targetDimension.resolve(source.relativize(path));
+                    if (Files.isDirectory(path)) Files.createDirectories(destination);
+                    else Files.copy(path, destination);
+                }
+            }
+        }
+    }
+}

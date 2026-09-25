@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 import java.util.Set;
 import java.util.List;
@@ -69,6 +70,9 @@ class CoreContentTest {
         assertEquals(ChoiceRequirement.REQUIRED, choice.choiceRequirement());
         assertEquals(TriggerInteraction.PROMPTED, choice.triggerInteraction());
         assertEquals(PromptVisibility.PUBLIC, choice.promptVisibility());
+        assertSame(net.methanium.veiled.game.prompt.PromptTimeoutPolicies.WAIT, choice.promptTimeoutPolicy());
+        assertSame(net.methanium.veiled.game.prompt.PromptTimeoutPolicies.WAIT,
+            AbilityRegistry.get("ravenkeeper_info").promptTimeoutPolicy());
         assertEquals(ActionVisibility.PUBLIC, choice.actionVisibility());
     }
 
@@ -78,7 +82,7 @@ class CoreContentTest {
         UUID playerId = UUID.fromString("00000000-0000-0000-0000-000000000010");
         var preset = new net.methanium.veiled.config.ArchetypePreset("test",
             Map.of(1, new net.methanium.veiled.game.role.RosterCounts(1, 0, 0, 0)), Set.of());
-        var config = new net.methanium.veiled.config.GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 7200, 1, 1,
+        var config = new net.methanium.veiled.config.GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
             1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var waiting = new net.methanium.veiled.config.WaitingConfig(null, "test", config);
         var map = new net.methanium.veiled.map.MapDefinition(1, "test", "test", "minecraft:overworld",

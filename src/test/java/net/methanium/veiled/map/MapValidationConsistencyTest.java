@@ -15,8 +15,8 @@ final class MapValidationConsistencyTest {
     void compatibilityUsesAuthoritativeMatchValidation() {
         MapValidationService validation = new MapValidationService();
         MapDefinition map = malformedMap();
-        GameConfig config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 7200, 1, 1,
-            1, 1, 1, 1, 1, 1, 1, 1, 1);
+        GameConfig config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+            1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
 
         var direct = validation.validateMatch(map, 1, config, WorldState.UNAVAILABLE);
         var compatibility = new MapCompatibilityAnalyzer(validation)

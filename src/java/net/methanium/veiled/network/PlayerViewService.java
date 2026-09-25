@@ -59,8 +59,7 @@ public final class PlayerViewService {
             role.id(), role.nameTranslationKey(), role.descriptionTranslationKey(), role.team().name(),
             role.archetype().name(), role.scores().complexity(), role.scores().stability(),
             role.scores().mimicry(), role.winRules().stream().map(value -> value.descriptionTranslationKey()).toList(),
-            viewer.alive(), session.actions().nightComplete(viewer), session.actions().nightReady(viewer),
-            session.actions().canReadyNight(viewer), viewer.voting().deadYesVotesRemaining(),
+            viewer.alive(), session.actions().nightComplete(viewer), viewer.voting().deadYesVotesRemaining(),
             viewer.abilities().stream().map(ability -> ability(session, viewer, ability)).toList(),
             prompts(session, viewer),
             viewer.knowledge().entries().stream().map(entry -> new KnowledgeView(
@@ -151,9 +150,7 @@ public final class PlayerViewService {
                 AbilityInstance ability = session.findAbility(session.player(prompt.player()), prompt.abilityInstance());
                 boolean ownPrompt = prompt.player().equals(viewer.id());
                 boolean answerable = ownPrompt
-                    && !session.prompts().hasAnswer(prompt.promptId())
-                    && (prompt.choiceRequirement() == net.methanium.veiled.game.ability.ChoiceRequirement.REQUIRED
-                        || prompt.deadlineTick() > session.currentTick());
+                    && !session.prompts().hasAnswer(prompt.promptId());
                 return new PendingPromptView(prompt.promptId(), prompt.player(),
                     ownPrompt ? ability.definition().id() : null,
                     ownPrompt ? ability.definition().nameTranslationKey() : null,

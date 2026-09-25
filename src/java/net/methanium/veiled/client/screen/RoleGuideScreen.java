@@ -15,6 +15,9 @@ import net.minecraft.network.chat.Component;
 public final class RoleGuideScreen extends VeiledSubScreen {
     private static final int PAGE_SIZE = 9;
     private final int page;
+    private final List<RenderedHeading> headings = new ArrayList<>();
+
+    private record RenderedHeading(Component text, int y) {}
 
     public RoleGuideScreen(Screen back, int page) {
         super(back, Component.translatable("screen.veiled.role_guide"));
@@ -25,15 +28,15 @@ public final class RoleGuideScreen extends VeiledSubScreen {
     protected void init() {
         var view = ClientGameState.view();
         if (view == null) return;
+        headings.clear();
         List<RoleGuideRow> rows = rows(view);
-        int pages = Math.max(1, (rows.size() + PAGE_SIZE - 1) / PAGE_SIZE);
-        int safePage = Math.max(0, Math.min(page, pages - 1));
+        List<List<RoleGuideRow>> pages = pages(rows);
+        int pageCount = pages.size();
+        int safePage = Math.max(0, Math.min(page, pageCount - 1));
         int y = 38;
-        for (int index = safePage * PAGE_SIZE; index < Math.min(rows.size(), (safePage + 1) * PAGE_SIZE); index++) {
-            RoleGuideRow row = rows.get(index);
+        for (RoleGuideRow row : pages.get(safePage)) {
             if (row instanceof RoleGuideHeader header) {
-                addRenderableWidget(Button.builder(header.title(), ignored -> {})
-                    .bounds(width / 2 - 145, y, 290, 18).build());
+                headings.add(new RenderedHeading(header.title(), y + 4));
             } else if (row instanceof RoleGuideRoleRow roleRow) {
                 RoleGuideEntryView entry = roleRow.entry();
                 Component label = Component.translatable(entry.role().name());
@@ -46,12 +49,37 @@ public final class RoleGuideScreen extends VeiledSubScreen {
         if (safePage > 0) addRenderableWidget(Button.builder(Component.translatable("gui.veiled.previous"), ignored ->
             minecraft.gui.setScreen(new RoleGuideScreen(backScreen(), safePage - 1)))
             .bounds(width / 2 - 145, y, 140, 20).build());
-        if (safePage + 1 < pages) addRenderableWidget(Button.builder(Component.translatable("gui.veiled.next"), ignored ->
+        if (safePage + 1 < pageCount) addRenderableWidget(Button.builder(Component.translatable("gui.veiled.next"), ignored ->
             minecraft.gui.setScreen(new RoleGuideScreen(backScreen(), safePage + 1)))
             .bounds(width / 2 + 5, y, 140, 20).build());
         y += 24;
         addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), ignored -> goBack())
             .bounds(width / 2 - 100, y, 200, 20).build());
+    }
+
+    private List<List<RoleGuideRow>> pages(List<RoleGuideRow> rows) {
+        List<List<RoleGuideRow>> result = new ArrayList<>();
+        List<RoleGuideRow> current = new ArrayList<>();
+        for (RoleGuideRow row : rows) {
+            boolean orphanHeader = row instanceof RoleGuideHeader && current.size() == PAGE_SIZE - 1;
+            if (current.size() >= PAGE_SIZE || orphanHeader) {
+                result.add(List.copyOf(current));
+                current.clear();
+            }
+            current.add(row);
+        }
+        if (!current.isEmpty()) result.add(List.copyOf(current));
+        if (result.isEmpty()) result.add(List.of());
+        return List.copyOf(result);
+    }
+
+    @Override
+    public void extractRenderState(net.minecraft.client.gui.GuiGraphicsExtractor graphics, int mouseX,
+            int mouseY, float delta) {
+        super.extractRenderState(graphics, mouseX, mouseY, delta);
+        for (RenderedHeading heading : headings) {
+            graphics.text(font, heading.text(), width / 2 - 145, heading.y(), 0xFFFFFFFF, true);
+        }
     }
 
     private List<RoleGuideRow> rows(net.methanium.veiled.network.view.PlayerGameView view) {

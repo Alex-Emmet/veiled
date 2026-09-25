@@ -267,8 +267,12 @@ public final class GameManager {
         editorWorlds.create(editor, mapId, radius,
             new net.methanium.veiled.world.WorldSource.Directory(path, "minecraft:overworld"));
     }
+    public void cloneMapEditor(ServerPlayer editor, String mapId, String dimension, double radius) {
+        editorWorlds.create(editor, mapId, radius, new net.methanium.veiled.world.WorldSource.ExistingLevel(dimension));
+    }
     public void saveMapEditor(ServerPlayer editor) { editorWorlds.save(editor); }
     public void cancelMapEditor(ServerPlayer editor) { editorWorlds.cancel(editor); }
+    public void closeMapEditor(ServerPlayer editor) { editorWorlds.close(editor); }
 
     public boolean restrictedPlayer(ServerPlayer player) {
         if (player.isCreative() || player.isSpectator()) return false;
@@ -328,10 +332,6 @@ public final class GameManager {
             default -> throw new VeiledOperationException("The game is not waiting on night input.");
         }
         active.views().publishAll();
-    }
-
-    public void readyNight(UUID matchId, UUID playerId) {
-        requireSession(matchId).readyNight(playerId);
     }
 
     private GameSession requireSession() {

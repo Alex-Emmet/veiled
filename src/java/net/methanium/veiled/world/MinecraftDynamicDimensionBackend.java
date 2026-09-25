@@ -8,6 +8,7 @@ import java.util.Map;
 
 import net.fabricmc.loader.api.FabricLoader;
 import net.methanium.veiled.mixin.MinecraftServerWorldAccess;
+import net.methanium.veiled.Veiled;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
@@ -19,13 +20,25 @@ import net.minecraft.world.level.storage.LevelStorageSource;
 
 /** Owns the version-specific creation and attachment of disposable runtime levels. */
 public final class MinecraftDynamicDimensionBackend implements DynamicDimensionBackend {
-    private record RuntimeLevel(
-        ServerLevel level,
-        LevelStorageSource.LevelStorageAccess storage,
-        ResourceKey<Level> key,
-        Path root,
-        String stemSourceId
-    ) {}
+    private static final class RuntimeLevel {
+        private final ServerLevel level;
+        private final LevelStorageSource.LevelStorageAccess storage;
+        private final ResourceKey<Level> key;
+        private final Path root;
+        private final String stemSourceId;
+        private RuntimeReleaseState releaseState = RuntimeReleaseState.ATTACHED;
+        private RuntimeLevel(ServerLevel level, LevelStorageSource.LevelStorageAccess storage,
+                ResourceKey<Level> key, Path root, String stemSourceId) {
+            this.level = level; this.storage = storage; this.key = key; this.root = root; this.stemSourceId = stemSourceId;
+        }
+        ServerLevel level() { return level; }
+        LevelStorageSource.LevelStorageAccess storage() { return storage; }
+        ResourceKey<Level> key() { return key; }
+        Path root() { return root; }
+        String stemSourceId() { return stemSourceId; }
+    }
+
+    private enum RuntimeReleaseState { ATTACHED, UNREGISTERED, LEVEL_CLOSED, STORAGE_CLOSED }
 
     private record TemplateSource(Path dimensionData, String stemSourceId) {}
 
@@ -35,6 +48,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     private final WorldTemplateStore templates;
     private final ServerLevelLifecycle lifecycle;
     private final Map<String, RuntimeLevel> active = new java.util.HashMap<>();
+    private final DimensionSnapshotCopier dimensionCopier = new DimensionSnapshotCopier();
 
     public MinecraftDynamicDimensionBackend(MinecraftServer server) {
         this(server, new MinecraftServerLevelLifecycle(server), new WorldTemplateStore(FabricLoader.getInstance().getGameDir()
@@ -60,23 +74,15 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     }
 
     @Override
-    public ServerLevel cloneWorld(String sourceId, String targetId) {
-        return cloneWorld(new WorldSource.ExistingLevel(sourceId), targetId);
-    }
-
-    @Override
     public ServerLevel cloneWorld(WorldSource source, String targetId) {
         try {
             requireServerThread();
+            Veiled.LOGGER.info("Creating runtime {} from {}", targetId, describe(source));
             TemplateSource template = source instanceof WorldSource.Template managed
                 ? templateSource(managed.templateId(), managed.revision()) : null;
-            String sourceId = source instanceof WorldSource.Template managed ? managed.templateId()
-                : source instanceof WorldSource.ExistingLevel existing ? existing.levelId() : "world directory";
-            if (source instanceof WorldSource.Template && template == null) {
-                throw new IllegalStateException("Missing map template revision: " + sourceId);
-            }
-            String stemSourceId = template != null ? template.stemSourceId()
-                : source instanceof WorldSource.Directory directory ? directory.stemSourceId() : sourceId;
+            if (source instanceof WorldSource.Template managed && template == null)
+                throw new IllegalStateException("Missing map template revision: " + managed.templateId());
+            String stemSourceId = stemSourceId(source);
             ResourceKey<Level> sourceKey = levelKey(stemSourceId);
             Identifier targetIdentifier = runtimeIdentifier(targetId);
             ResourceKey<Level> targetKey = ResourceKey.create(Registries.DIMENSION, targetIdentifier);
@@ -87,21 +93,15 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
             ResourceKey<LevelStem> stemKey = ResourceKey.create(Registries.LEVEL_STEM, sourceKey.identifier());
             LevelStem stem = server.registryAccess().lookupOrThrow(Registries.LEVEL_STEM)
                 .getValue(stemKey);
-            if (stem == null) throw new IllegalStateException("Unknown map dimension template: " + sourceId);
+            if (stem == null) throw new IllegalStateException("Unknown map dimension template: " + stemSourceId);
 
             Path root = runtimeRoot.resolve(targetId);
             Files.createDirectories(root);
             LevelStorageSource.LevelStorageAccess storage = runtimeStorage.createAccess(targetId);
             ServerLevel attached = null;
             try {
-                Path sourceDimension = template != null ? template.dimensionData()
-                    : source instanceof WorldSource.Directory directory
-                        ? validateWorldDirectory(directory.path()).resolve("region")
-                        : ((MinecraftServerWorldAccess) server).veiled$storageAccess().getDimensionPath(sourceKey);
                 Path targetDimension = storage.getDimensionPath(targetKey);
-                copyDirectory(sourceDimension, targetDimension);
-
-                long seed = server.getWorldGenSettings().options().seed();
+                populateRuntimeStorage(source, sourceKey, targetDimension, template);
                 ServerLevel level = lifecycle.attach(storage, targetKey, stem);
                 attached = level;
                 active.put(targetId, new RuntimeLevel(level, storage, targetKey, root, stemSourceId));
@@ -110,7 +110,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
             } catch (Throwable failure) {
                 active.remove(targetId);
                 if (attached != null) {
-                    try { lifecycle.detach(targetKey, attached); }
+                    try { lifecycle.unregister(targetKey, attached); lifecycle.close(attached); }
                     catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
                 }
                 storage.safeClose();
@@ -151,10 +151,20 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
             if (!runtime.level().players().isEmpty()) {
                 throw new IllegalStateException("Cannot unload a dimension containing players: " + id);
             }
-            active.remove(id, runtime);
-            lifecycle.detach(runtime.key(), runtime.level());
-            runtime.storage().close();
+            if (runtime.releaseState == RuntimeReleaseState.ATTACHED) {
+                lifecycle.unregister(runtime.key(), runtime.level());
+                runtime.releaseState = RuntimeReleaseState.UNREGISTERED;
+            }
+            if (runtime.releaseState == RuntimeReleaseState.UNREGISTERED) {
+                lifecycle.close(runtime.level());
+                runtime.releaseState = RuntimeReleaseState.LEVEL_CLOSED;
+            }
+            if (runtime.releaseState == RuntimeReleaseState.LEVEL_CLOSED) {
+                runtime.storage().close();
+                runtime.releaseState = RuntimeReleaseState.STORAGE_CLOSED;
+            }
             deleteTree(runtime.root());
+            active.remove(id, runtime);
         } catch (Throwable failure) {
             if (failure instanceof RuntimeException runtimeFailure) throw runtimeFailure;
             if (failure instanceof Error error) throw error;
@@ -183,20 +193,14 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     }
 
     @Override
-    public WorldState state(String id) {
-        return state(id, 0L);
-    }
-
-    @Override
-    public WorldState state(String id, long revision) {
+    public WorldState templateState(String id, long revision) {
         try {
             TemplateSource template = templateSource(id, revision);
-            if (template != null) return hasStem(template.stemSourceId()) ? WorldState.READY : WorldState.UNAVAILABLE;
-            ResourceKey<Level> key = levelKey(id);
-            if (!hasStem(key.identifier().toString())) return WorldState.UNAVAILABLE;
-            return server.getLevel(key) == null ? WorldState.UNLOADED : WorldState.READY;
+            if (template == null) return WorldState.UNAVAILABLE;
+            return hasStem(template.stemSourceId()) ? WorldState.AVAILABLE : WorldState.UNAVAILABLE;
         } catch (RuntimeException exception) {
-            return WorldState.UNAVAILABLE;
+            Veiled.LOGGER.error("Failed to inspect template {}@{}", id, revision, exception);
+            return WorldState.FAILED;
         }
     }
 
@@ -207,19 +211,55 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     }
 
     private TemplateSource templateSource(String id, long revision) {
-        if (templates.exists(id, revision)) {
-            var descriptor = templates.require(id, revision);
-            return new TemplateSource(descriptor.dimension(), descriptor.stemSourceId());
+        if (!templates.exists(id, revision)) return null;
+        var descriptor = templates.require(id, revision);
+        return new TemplateSource(descriptor.dimension(), descriptor.stemSourceId());
+    }
+
+    private String stemSourceId(WorldSource source) {
+        return switch (source) {
+            case WorldSource.Template template -> templates.require(template.templateId(), template.revision()).stemSourceId();
+            case WorldSource.ExistingLevel existing -> existing.levelId();
+            case WorldSource.Directory directory -> directory.stemSourceId();
+            case WorldSource.Generated generated -> generated.stemSourceId();
+        };
+    }
+
+    private void populateRuntimeStorage(WorldSource source, ResourceKey<Level> sourceKey, Path targetDimension,
+            TemplateSource template) throws IOException {
+        switch (source) {
+            case WorldSource.Template ignored -> dimensionCopier.copyDimension(template.dimensionData(), targetDimension);
+            case WorldSource.ExistingLevel ignored -> {
+                ServerLevel level = server.getLevel(sourceKey);
+                if (level == null) throw new IllegalArgumentException("Level is not loaded: " + sourceKey.identifier());
+                level.save(null, true, false);
+                Path sourceDimension = ((MinecraftServerWorldAccess) server).veiled$storageAccess().getDimensionPath(sourceKey);
+                dimensionCopier.copyDimension(sourceDimension, targetDimension);
+            }
+            case WorldSource.Directory directory -> dimensionCopier.copyDimension(
+                validateWorldDirectory(directory.path()), targetDimension);
+            case WorldSource.Generated ignored -> { }
         }
-        Path template = templatePath(id);
-        Path stem = template.resolve("stem");
-        Path data = template.resolve("dimension");
-        if (!Files.isRegularFile(stem) || !Files.isDirectory(data)) return null;
-        try {
-            return new TemplateSource(data, Files.readString(stem).trim());
-        } catch (IOException exception) {
-            throw new IllegalStateException("Could not read map template " + id, exception);
-        }
+    }
+
+    private Path validateWorldDirectory(Path requested) throws IOException {
+        Path serverFolder = FabricLoader.getInstance().getGameDir().toRealPath();
+        Path world = requested.isAbsolute() ? requested.toRealPath() : serverFolder.resolve(requested).toRealPath();
+        if (!world.startsWith(serverFolder)) throw new IllegalArgumentException("Imported world must be inside the server directory");
+        if (!Files.isRegularFile(world.resolve("level.dat")))
+            throw new IllegalArgumentException("Imported directory is not a Minecraft world: " + world);
+        if (!Files.isDirectory(world.resolve("region")))
+            throw new IllegalArgumentException("Imported world contains no Overworld region data");
+        return world;
+    }
+
+    private static String describe(WorldSource source) {
+        return switch (source) {
+            case WorldSource.Template template -> "template " + template.templateId() + "@" + template.revision();
+            case WorldSource.ExistingLevel level -> "loaded level " + level.levelId();
+            case WorldSource.Directory directory -> "world directory " + directory.path();
+            case WorldSource.Generated generated -> "generated stem " + generated.stemSourceId();
+        };
     }
 
     private boolean hasStem(String id) {
@@ -229,22 +269,6 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         } catch (RuntimeException exception) {
             return false;
         }
-    }
-
-    private Path templatePath(String id) {
-        // Legacy unversioned development template fallback.
-        String encoded = java.util.Base64.getUrlEncoder().withoutPadding()
-            .encodeToString(id.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        return FabricLoader.getInstance().getConfigDir().resolve("veiled").resolve("map-templates").resolve(encoded);
-    }
-
-    private Path validateWorldDirectory(Path requested) throws IOException {
-        Path serverFolder = FabricLoader.getInstance().getGameDir().toRealPath();
-        Path world = requested.isAbsolute() ? requested.toRealPath() : serverFolder.resolve(requested).toRealPath();
-        if (!world.startsWith(serverFolder) || !Files.isDirectory(world.resolve("region"))) {
-            throw new IllegalArgumentException("World directory must be a world folder inside the server directory");
-        }
-        return world;
     }
 
     private void requireServerThread() {
@@ -257,23 +281,6 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
 
     private static Identifier runtimeIdentifier(String id) {
         return Identifier.fromNamespaceAndPath("veiled", "runtime/" + id.replace(':', '/'));
-    }
-
-    private static void copyDirectory(Path source, Path target) throws IOException {
-        if (!Files.exists(source)) throw new IOException("World template data is missing: " + source);
-        try (var paths = Files.walk(source)) {
-            paths.forEach(path -> {
-                try {
-                    Path destination = target.resolve(source.relativize(path));
-                    if (Files.isDirectory(path)) Files.createDirectories(destination);
-                    else Files.copy(path, destination);
-                } catch (IOException exception) {
-                    throw new java.io.UncheckedIOException(exception);
-                }
-            });
-        } catch (java.io.UncheckedIOException exception) {
-            throw exception.getCause();
-        }
     }
 
     private static void deleteTree(Path root) throws IOException {

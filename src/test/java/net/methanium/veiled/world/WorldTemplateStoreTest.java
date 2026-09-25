@@ -22,8 +22,8 @@ class WorldTemplateStoreTest {
 
         assertTrue(store.exists("village", 1));
         assertTrue(store.exists("village", 2));
-        assertTrue(Files.exists(store.require("village", 1).dimension().resolve("region.txt")));
-        assertTrue(Files.exists(store.require("village", 2).dimension().resolve("region.txt")));
+        assertTrue(Files.exists(store.require("village", 1).dimension().resolve("region/region.txt")));
+        assertTrue(Files.exists(store.require("village", 2).dimension().resolve("region/region.txt")));
     }
 
     @Test
@@ -38,7 +38,8 @@ class WorldTemplateStoreTest {
 
     private static Path createDimension(Path root, String contents) throws Exception {
         Files.createDirectories(root);
-        Files.writeString(root.resolve("region.txt"), contents);
+        Files.createDirectories(root.resolve("region"));
+        Files.writeString(root.resolve("region/region.txt"), contents);
         return root;
     }
 }

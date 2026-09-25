@@ -110,7 +110,8 @@ public record AbilityDefinition(
             resolutionStep, deliveryTiming, consumptionTiming, resetPolicy, ownerLifePolicy, pendingDeathPolicy,
             targetValidationPolicy, maximumUses, targetRule, effect, availabilityRule, targetSpec,
             targetSpecResolver, triggerInteraction, promptVisibility, actionVisibility, eventRule,
-            choiceRequirement, PromptTimeoutPolicies.SKIP, dysfunctionPolicy);
+            choiceRequirement, choiceRequirement == ChoiceRequirement.REQUIRED
+                ? PromptTimeoutPolicies.WAIT : PromptTimeoutPolicies.SKIP, dysfunctionPolicy);
     }
 
     public AbilityDefinition(String id, String nameTranslationKey, String descriptionTranslationKey,

@@ -32,16 +32,21 @@ public final class MinecraftServerLevelLifecycle implements ServerLevelLifecycle
     }
 
     @Override
-    public void detach(ResourceKey<Level> key, ServerLevel level) {
+    public void unregister(ResourceKey<Level> key, ServerLevel level) {
         requireServerThread();
         if (!level.players().isEmpty()) throw new IllegalStateException("Cannot detach level containing players");
         ServerLevelEvents.UNLOAD.invoker().onLevelUnload(server, level);
         boolean removed = ((MinecraftServerWorldAccess) server).veiled$levels().remove(key, level);
         if (!removed) throw new IllegalStateException("Level was not registered: " + key.identifier());
+    }
+
+    @Override
+    public void close(ServerLevel level) {
+        requireServerThread();
         try {
             level.close();
         } catch (java.io.IOException exception) {
-            throw new IllegalStateException("Could not close level " + key.identifier(), exception);
+            throw new IllegalStateException("Could not close dynamic level", exception);
         }
     }
 
