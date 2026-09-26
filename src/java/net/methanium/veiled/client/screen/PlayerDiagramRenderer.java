@@ -23,7 +23,7 @@ final class PlayerDiagramRenderer {
     private static final Identifier CLOCKWISE_TEXTURE = Identifier.fromNamespaceAndPath(
         "veiled", "textures/gui/sprites/ui/clockwise.png");
     private static final Identifier KILL_MARKER_TEXTURE = Identifier.fromNamespaceAndPath(
-        "veiled", "textures/gui/sprites/ui/kill_maker.png");
+        "veiled", "textures/gui/sprites/ui/kill_marker.png");
     private static final Identifier PROTECTED_MARKER_TEXTURE = Identifier.fromNamespaceAndPath(
         "veiled", "textures/gui/sprites/ui/protected_marker.png");
     private static final Identifier GENERIC_MARKER_TEXTURE = Identifier.fromNamespaceAndPath(
