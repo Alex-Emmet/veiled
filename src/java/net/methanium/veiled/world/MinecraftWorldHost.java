@@ -4,6 +4,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.game.MatchId;
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.CircularPlayArea;
@@ -53,13 +54,6 @@ public final class MinecraftWorldHost implements WorldHost {
         String runtimeId = "match_" + matchId.value().toString().replace("-", "") + "_" + safeId(map.id());
         ServerLevel level = acquire(runtimeId, WorldPurpose.MATCH, null, map,
             new WorldSource.Template(map.worldTemplateId(), map.revision()));
-        try {
-            preparation.prepareMatch(level, map);
-        } catch (RuntimeException failure) {
-            try { release(new RuntimeMap(map, runtimeId, level, WorldPurpose.MATCH)); }
-            catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
-            throw failure;
-        }
         return new RuntimeMap(map, runtimeId, level, WorldPurpose.MATCH);
     }
 
@@ -91,13 +85,6 @@ public final class MinecraftWorldHost implements WorldHost {
             + "_" + UUID.randomUUID().toString().replace("-", "");
         ServerLevel level = acquire(runtimeId, WorldPurpose.PREVIEW, viewer, map,
             new WorldSource.Template(map.worldTemplateId(), map.revision()));
-        try {
-            preparation.preparePreview(level, map);
-        } catch (RuntimeException failure) {
-            try { release(new RuntimeMap(map, runtimeId, level, WorldPurpose.PREVIEW)); }
-            catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
-            throw failure;
-        }
         return new RuntimeMap(map, runtimeId, level, WorldPurpose.PREVIEW);
     }
 
@@ -122,7 +109,7 @@ public final class MinecraftWorldHost implements WorldHost {
         ServerLevel level = null;
         try {
             level = backend.cloneWorld(source, runtimeId);
-            var editorSpawn = preparation.prepareNewEditor(level, config.lobbySpawn());
+            var editorSpawn = config.lobbySpawn();
             MapDefinition draft = new MapDefinition(MapDefinition.CURRENT_SCHEMA, templateId, templateId,
                 templateId, new CircularPlayArea(editorSpawn.x(), editorSpawn.z(), initialRadius),
                 editorSpawn, java.util.List.of(), java.util.List.of(), 0L);
@@ -140,6 +127,30 @@ public final class MinecraftWorldHost implements WorldHost {
             templateEditors.remove(templateId, editor);
             throw failure;
         }
+    }
+
+    @Override
+    public CompletableFuture<Void> prepareEditorWorld(RuntimeMap runtime) {
+        requireLease(runtime, WorldPurpose.EDIT);
+        return preparation.prepareNewEditorAsync(runtime.level(), runtime.definition().daySpawn());
+    }
+
+    @Override
+    public net.methanium.veiled.map.PositionRegion finishNewEditorWorld(RuntimeMap runtime) {
+        requireLease(runtime, WorldPurpose.EDIT);
+        return preparation.prepareNewEditor(runtime.level(), runtime.definition().daySpawn());
+    }
+
+    @Override
+    public CompletableFuture<Void> prepareMatchWorld(RuntimeMap runtime) {
+        requireLease(runtime, WorldPurpose.MATCH);
+        return preparation.prepareMatchAsync(runtime.level(), runtime.definition());
+    }
+
+    @Override
+    public CompletableFuture<Void> preparePreviewWorld(RuntimeMap runtime) {
+        requireLease(runtime, WorldPurpose.PREVIEW);
+        return preparation.preparePreviewAsync(runtime.level(), runtime.definition());
     }
 
     @Override

@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.config.ArchetypePreset;
@@ -70,9 +71,13 @@ public final class GameManager {
     private final java.util.Map<ValidationKey, RolePoolValidator.Result> validationCache = new java.util.HashMap<>();
     private ActiveMatch activeMatch;
     private PendingFailedStartCleanup pendingFailedStartCleanup;
+    private PendingMatchStart pendingMatchStart;
+    private boolean cancelPendingMatchStart;
     private long roleSetupRevision;
     private boolean roleSetupDirty;
     private final java.util.Map<UUID, RuntimeMap> mapPreviews = new java.util.HashMap<>();
+    private final Map<UUID, PendingPreview> pendingPreviews = new HashMap<>();
+    private final Set<UUID> cancelledPreviews = new HashSet<>();
     private final Map<String, RuntimeMap> deferredPreviewCleanup = new HashMap<>();
     private final Map<UUID, Long> pendingConnections = new HashMap<>();
     private final Set<UUID> pendingHandDownBroadcasts = new HashSet<>();
@@ -129,6 +134,9 @@ public final class GameManager {
             long nextRetryTicks, List<String> pendingSteps, String lastFailure) {}
 
     private record ActiveMatch(GameSession session, RuntimeMap runtimeMap) {}
+    private record PendingMatchStart(MatchId matchId, GameSession session, RuntimeMap runtime,
+            CompletableFuture<Void> ready) {}
+    private record PendingPreview(RuntimeMap runtime, CompletableFuture<Void> ready) {}
     private record ValidationKey(String presetId, int playerCount, List<String> roleIds) {}
 
     private static final int INVENTORY_SWEEP_INTERVAL = 20;
@@ -168,13 +176,17 @@ public final class GameManager {
         }
         sessions = new GameSessionFactory(server, hands, worldHost, MatchAuditStore.defaultStore(), content);
         var editorRegistry = new EditorRuntimeRegistry();
-        mapAdmin = new MapAdministrationService(new MapEditorService(maps, editorRegistry), () -> session() == null);
+        mapAdmin = new MapAdministrationService(new MapEditorService(maps, editorRegistry),
+            () -> session() == null && pendingMatchStart == null);
         editorWorlds = new MapEditorWorldController(mapAdmin, maps, worldHost,
             new MapRevisionCommitter(worldHost, transactionStore), editorRegistry);
     }
 
     public void tick() {
         long tick = server.getTickCount();
+        editorWorlds.tick();
+        finishPendingMatchStart(tick);
+        finishPendingPreviews();
         processPendingHandCleanup();
         releaseEmptyDeferredPreviews();
         editorWorlds.releaseEmptyDeferredCleanup();
@@ -219,10 +231,8 @@ public final class GameManager {
             runtimeMap = worldHost.createMatchWorld(map, matchId);
             candidate = sessions.create(matchId, waitingConfig, preset, participants, runtimeMap,
                 preparedRoster, matchSeed, rolePool);
-            finishRetryFailures = 0;
-            finishRetryNotBeforeTick = 0;
-            activeMatch = new ActiveMatch(candidate, runtimeMap);
-            candidate.start();
+            pendingMatchStart = new PendingMatchStart(matchId, candidate, runtimeMap,
+                worldHost.prepareMatchWorld(runtimeMap));
         } catch (RuntimeException failure) {
             activeMatch = null;
             RuntimeException cleanupFailure = null;
@@ -249,6 +259,37 @@ public final class GameManager {
             }
             if (cleanupFailure != null) failure.addSuppressed(cleanupFailure);
             throw failure;
+        }
+    }
+
+    private void finishPendingMatchStart(long tick) {
+        PendingMatchStart pending = pendingMatchStart;
+        if (pending == null || !pending.ready().isDone()) return;
+        pendingMatchStart = null;
+        try {
+            pending.ready().join();
+            if (cancelPendingMatchStart) {
+                cancelPendingMatchStart = false;
+                worldHost.release(pending.runtime());
+                return;
+            }
+            finishRetryFailures = 0;
+            finishRetryNotBeforeTick = 0;
+            activeMatch = new ActiveMatch(pending.session(), pending.runtime());
+            pending.session().start();
+        } catch (RuntimeException failure) {
+            activeMatch = null;
+            PendingFailedStartCleanup cleanup = new PendingFailedStartCleanup(
+                pending.matchId(), pending.session(), pending.runtime(), tick);
+            FailedStartCleanupAttempt attempt = attemptFailedStartCleanup(cleanup);
+            if (!attempt.complete()) {
+                cleanup.failures = 1;
+                cleanup.nextAttemptTick = tick + failedStartRetryDelay(cleanup.failures);
+                pendingFailedStartCleanup = cleanup;
+            }
+            if (attempt.failure() != null) failure.addSuppressed(attempt.failure());
+            net.methanium.veiled.Veiled.LOGGER.error("Could not start match {} after map preparation",
+                pending.matchId(), failure);
         }
     }
 
@@ -479,7 +520,9 @@ public final class GameManager {
     public void openMapEditor(ServerPlayer editor, String mapId) { editorWorlds.open(editor, mapId); }
     public void migrateLegacyMap(ServerPlayer administrator, String mapId) {
         requireWaiting();
-        if (mapAdmin.hasActiveSessions()) throw new VeiledOperationException("Close active map editors before migrating a map.");
+        if (mapAdmin.hasActiveSessions() || editorWorlds.hasPendingPreparation()) {
+            throw new VeiledOperationException("Finish loading or close active map editors before migrating a map.");
+        }
         editorWorlds.migrateLegacy(administrator, mapId);
     }
     public void createMapEditor(ServerPlayer editor, String mapId, double radius) { editorWorlds.create(editor, mapId, radius); }
@@ -513,7 +556,9 @@ public final class GameManager {
 
     public void reloadMaps() {
         requireWaiting();
-        if (mapAdmin.hasActiveSessions()) throw new IllegalStateException("Cannot reload maps while a map is being edited");
+        if (mapAdmin.hasActiveSessions() || editorWorlds.hasPendingPreparation()) {
+            throw new IllegalStateException("Cannot reload maps while a map editor is loading or active");
+        }
         maps.reload();
     }
 
@@ -524,11 +569,47 @@ public final class GameManager {
         if (map == null) throw new IllegalArgumentException("Unknown map: " + id);
         requireUsableMapWorld(map);
         if (player == null) throw new IllegalArgumentException("Player is offline");
+        if (pendingPreviews.containsKey(playerId)) {
+            throw new IllegalStateException("A map preview is still loading");
+        }
         releaseMapPreview(playerId);
         RuntimeMap preview = worldHost.createPreviewWorld(map, playerId);
-        mapPreviews.put(playerId, preview);
-        MinecraftPlayerAdapter.teleport(player, preview.level(), map.daySpawn());
-        player.setGameMode(GameType.CREATIVE);
+        try {
+            pendingPreviews.put(playerId, new PendingPreview(preview, worldHost.preparePreviewWorld(preview)));
+        } catch (RuntimeException failure) {
+            try { worldHost.release(preview); }
+            catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
+            throw failure;
+        }
+    }
+
+    private void finishPendingPreviews() {
+        for (var entry : List.copyOf(pendingPreviews.entrySet())) {
+            UUID playerId = entry.getKey();
+            PendingPreview pending = entry.getValue();
+            if (!pending.ready().isDone()) continue;
+            pendingPreviews.remove(playerId, pending);
+            boolean cancelled = cancelledPreviews.remove(playerId);
+            try {
+                pending.ready().join();
+                ServerPlayer player = server.getPlayerList().getPlayer(playerId);
+                if (!cancelled && player != null) {
+                    MinecraftPlayerAdapter.teleport(player, pending.runtime().level(),
+                        pending.runtime().definition().daySpawn());
+                    player.setGameMode(GameType.CREATIVE);
+                    mapPreviews.put(playerId, pending.runtime());
+                    continue;
+                }
+            } catch (RuntimeException failure) {
+                net.methanium.veiled.Veiled.LOGGER.error("Could not prepare map preview for {}", playerId, failure);
+            }
+            try { worldHost.release(pending.runtime()); }
+            catch (RuntimeException failure) {
+                deferredPreviewCleanup.put(pending.runtime().runtimeId(), pending.runtime());
+                net.methanium.veiled.Veiled.LOGGER.error("Could not release unfinished preview {}",
+                    pending.runtime().runtimeId(), failure);
+            }
+        }
     }
 
     private void requireUsableMapWorld(MapDefinition map) {
@@ -760,6 +841,8 @@ public final class GameManager {
         List<ValidationIssue> issues = new ArrayList<>();
         if (pendingFailedStartCleanup != null) issues.add(error("game.cleanup.pending", "runtime",
             "A failed match startup is still being cleaned up: " + pendingFailedStartCleanup.runtimeMap.runtimeId()));
+        if (pendingMatchStart != null) issues.add(error("game.start.pending", "runtime", "A match map is still loading."));
+        if (!pendingPreviews.isEmpty()) issues.add(error("map.preview.pending", "runtime", "A map preview is still loading."));
         ConfigValidator.errors(waitingConfig).forEach(message -> issues.add(error("game.config.invalid", "config", message)));
         MapDefinition map = waitingConfig.mapId() == null ? null : maps.get(waitingConfig.mapId());
         if (map == null) issues.add(error("map.selection.missing", "mapId", "No map selected."));
@@ -768,6 +851,9 @@ public final class GameManager {
         }
         if (editorWorlds.hasDeferredCleanup()) {
             issues.add(error("map.cleanup.pending", "runtime", "A map editor runtime is still awaiting cleanup."));
+        }
+        if (editorWorlds.hasPendingPreparation()) {
+            issues.add(error("map.edit.pending", "runtime", "A map editor world is still loading."));
         }
 
         ArchetypePreset preset = null;
@@ -808,6 +894,7 @@ public final class GameManager {
 
     private void requireWaiting() {
         if (session() != null) throw new GameRuleException("WAITING_STATE_REQUIRED");
+        if (pendingMatchStart != null) throw new VeiledOperationException("A match map is still loading");
         if (pendingFailedStartCleanup != null) throw new VeiledOperationException(List.of(
             "A failed match startup is still being cleaned up. Runtime: "
                 + pendingFailedStartCleanup.runtimeMap.runtimeId()));
@@ -866,6 +953,10 @@ public final class GameManager {
     }
 
     public boolean stopGame() {
+        if (pendingMatchStart != null) {
+            cancelPendingMatchStart = true;
+            return true;
+        }
         GameSession active = session();
         if (active == null) return false;
         finishSession(active);
@@ -923,6 +1014,8 @@ public final class GameManager {
     }
 
     private void releaseMapPreview(UUID playerId) {
+        PendingPreview pending = pendingPreviews.get(playerId);
+        if (pending != null) throw new IllegalStateException("Map preview is still loading");
         RuntimeMap preview = mapPreviews.get(playerId);
         if (preview == null) return;
         try {
@@ -947,6 +1040,7 @@ public final class GameManager {
     }
 
     private void deferDisconnectedPreview(UUID playerId) {
+        if (pendingPreviews.containsKey(playerId)) cancelledPreviews.add(playerId);
         RuntimeMap preview = mapPreviews.remove(playerId);
         if (preview == null) return;
         RuntimeMap existing = deferredPreviewCleanup.putIfAbsent(preview.runtimeId(), preview);

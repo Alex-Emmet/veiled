@@ -68,7 +68,7 @@ public final class VeiledCommands {
             .then(Commands.literal("start").executes(context -> execute(context, "Start game", () -> {
                 GameManager manager = manager(context.getSource());
                 manager.startGame();
-                send(context.getSource(), "Veiled started with " + manager.session().players().size() + " players.");
+                send(context.getSource(), "Loading the match map. Veiled will start when it is ready.");
             })))
             .then(Commands.literal("stop").executes(context -> execute(context, "Stop game", () -> {
                 GameManager manager = manager(context.getSource());
@@ -194,7 +194,7 @@ public final class VeiledCommands {
                             manager(source).forkMap(source.getPlayerOrException(),
                                 StringArgumentType.getString(context, "source-map"),
                                 StringArgumentType.getString(context, "new-map"));
-                            send(source, "Map clone opened for editing.");
+                            send(source, "Loading the map clone for editing.");
                         })))))
             .then(Commands.literal("goto")
                 .then(Commands.argument("id", StringArgumentType.word()).suggests(VeiledCommands::suggestMapIds)
@@ -218,7 +218,7 @@ public final class VeiledCommands {
                                 manager(source).createMapEditor(source.getPlayerOrException(),
                                     StringArgumentType.getString(context, "id"),
                                     DoubleArgumentType.getDouble(context, "radius"));
-                                send(source, "Map edit started.");
+                                send(source, "Loading the editor world.");
                             })))))
                 .then(Commands.literal("import")
                     .then(Commands.argument("id", StringArgumentType.word())
@@ -230,7 +230,7 @@ public final class VeiledCommands {
                                         StringArgumentType.getString(context, "id"),
                                         StringArgumentType.getString(context, "directory"),
                                         DoubleArgumentType.getDouble(context, "radius"));
-                                    send(source, "Map edit started from imported world.");
+                                    send(source, "Loading the imported editor world.");
                                  }))))))
                 .then(Commands.literal("clone-level")
                     .then(Commands.argument("id", StringArgumentType.word())
@@ -242,7 +242,7 @@ public final class VeiledCommands {
                                         StringArgumentType.getString(context, "id"),
                                         StringArgumentType.getString(context, "dimension"),
                                         DoubleArgumentType.getDouble(context, "radius"));
-                                    send(source, "Map edit started from loaded dimension.");
+                                    send(source, "Loading the cloned editor world.");
                                 }))))))
                 .then(Commands.literal("open")
                     .then(Commands.argument("id", StringArgumentType.word()).suggests(VeiledCommands::suggestMapIds)
@@ -250,7 +250,7 @@ public final class VeiledCommands {
                             var source = context.getSource();
                             manager(source).openMapEditor(source.getPlayerOrException(),
                                 StringArgumentType.getString(context, "id"));
-                            send(source, "Map edit started.");
+                            send(source, "Loading the editor world.");
                         }))))
                 .then(Commands.literal("status")
                     .executes(context -> execute(context, "Show map draft", () ->

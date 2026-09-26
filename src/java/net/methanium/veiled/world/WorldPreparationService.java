@@ -2,12 +2,15 @@ package net.methanium.veiled.world;
 
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.CircularPlayArea;
 import net.methanium.veiled.map.PositionRegion;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.server.level.ChunkResult;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.Blocks;
@@ -30,8 +33,30 @@ public final class WorldPreparationService {
             preferredOrigin.radius());
     }
 
-    public void prepareMatch(ServerLevel level, MapDefinition map) {
-        for (long packed : matchChunks(map)) level.getChunk(ChunkPos.getX(packed), ChunkPos.getZ(packed));
+    public CompletableFuture<Void> prepareNewEditorAsync(ServerLevel level, PositionRegion origin) {
+        return loadChunks(level, Set.of(ChunkPos.pack(
+            SectionPos.blockToSectionCoord(Mth.floor(origin.x())),
+            SectionPos.blockToSectionCoord(Mth.floor(origin.z())))));
+    }
+
+    private CompletableFuture<Void> loadChunks(ServerLevel level, Set<Long> chunks) {
+        return CompletableFuture.allOf(chunks.stream().map(packed -> {
+            ChunkPos pos = new ChunkPos(ChunkPos.getX(packed), ChunkPos.getZ(packed));
+            return level.getChunkSource().addTicketAndLoadWithRadius(TicketType.PLAYER_LOADING, pos, 2)
+                .thenAccept(result -> {
+                    if (result instanceof ChunkResult<?> chunk && !chunk.isSuccess()) {
+                        throw new IllegalStateException("Could not prepare map chunk " + pos + ": " + chunk.getError());
+                    }
+                });
+        }).toArray(CompletableFuture[]::new));
+    }
+
+    public CompletableFuture<Void> prepareMatchAsync(ServerLevel level, MapDefinition map) {
+        return loadChunks(level, matchChunks(map));
+    }
+
+    public CompletableFuture<Void> preparePreviewAsync(ServerLevel level, MapDefinition map) {
+        return prepareNewEditorAsync(level, map.daySpawn());
     }
 
     Set<Long> matchChunks(MapDefinition map) {
@@ -44,12 +69,6 @@ public final class WorldPreparationService {
         }
         for (PositionRegion region : map.executionPositions()) add(chunks, region);
         return Set.copyOf(chunks);
-    }
-
-    public void preparePreview(ServerLevel level, MapDefinition map) {
-        Set<Long> chunks = new HashSet<>();
-        add(chunks, map.daySpawn());
-        for (long packed : chunks) level.getChunk(ChunkPos.getX(packed), ChunkPos.getZ(packed));
     }
 
     private static void add(Set<Long> chunks, PositionRegion region) {

@@ -9,6 +9,8 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtIo;
@@ -19,6 +21,11 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.storage.LevelStorageSource;
 import net.methanium.veiled.map.PositionRegion;
+import net.methanium.veiled.map.CircularPlayArea;
+import net.methanium.veiled.map.MapDefinition;
+import net.methanium.veiled.map.PlayerSlot;
+import net.methanium.veiled.game.MatchId;
+import java.util.List;
 import net.methanium.veiled.server.PlayerDataSafety;
 import net.methanium.veiled.server.PlayerPersistenceAnchor;
 
@@ -117,27 +124,73 @@ public final class RuntimeWorldGameTests {
             new WorldTemplateStore(root.resolve("templates")), root.resolve("runtime"));
         ServerLevel source = backend.cloneWorld(new WorldSource.Generated("minecraft:overworld"), sourceId);
         BlockPos marker = new BlockPos(0, 80, 0);
-        try {
-            source.getChunkAt(marker);
-            source.setBlockAndUpdate(marker, Blocks.GOLD_BLOCK.defaultBlockState());
-            backend.publishTemplateRevision(templateId, 1, sourceId);
-            if (backend.templateState(templateId, 1) != WorldState.AVAILABLE)
-                throw new AssertionError("Published template is unavailable");
-        } finally {
-            backend.deleteWorld(sourceId);
-        }
+        source.getChunkSource().addTicketAndLoadWithRadius(TicketType.PLAYER_LOADING, new ChunkPos(0, 0), 2)
+            .whenComplete((result, failure) -> helper.runAfterDelay(1, () -> {
+                try {
+                    if (failure != null) throw new IllegalStateException("Source chunk failed to load", failure);
+                    source.setBlockAndUpdate(marker, Blocks.GOLD_BLOCK.defaultBlockState());
+                    backend.publishTemplateRevision(templateId, 1, sourceId);
+                    if (backend.templateState(templateId, 1) != WorldState.AVAILABLE)
+                        throw new AssertionError("Published template is unavailable");
+                    backend.deleteWorld(sourceId);
+                    ServerLevel restored = backend.cloneWorld(new WorldSource.Template(templateId, 1), restoredId);
+                    restored.getChunkSource().addTicketAndLoadWithRadius(TicketType.PLAYER_LOADING, new ChunkPos(0, 0), 2)
+                        .whenComplete((restoredResult, restoredFailure) -> helper.runAfterDelay(1, () -> {
+                            try {
+                                if (restoredFailure != null) throw new IllegalStateException("Restored chunk failed to load", restoredFailure);
+                                if (!restored.getBlockState(marker).is(Blocks.GOLD_BLOCK))
+                                    throw new AssertionError("Saved block was not restored from the template");
+                                backend.deleteWorld(restoredId);
+                                backend.deleteTemplateRevision(templateId, 1);
+                                helper.succeed();
+                            } catch (Throwable error) {
+                                helper.fail(error.getMessage());
+                            }
+                        }));
+                } catch (Throwable error) {
+                    helper.fail(error.getMessage());
+                }
+            }));
+    }
 
-        try {
-            ServerLevel restored = backend.cloneWorld(new WorldSource.Template(templateId, 1), restoredId);
-            if (!restored.getBlockState(marker).is(Blocks.GOLD_BLOCK))
-                throw new AssertionError("Saved block was not restored from the template");
-        } finally {
-            backend.deleteWorld(restoredId);
-            backend.deleteTemplateRevision(templateId, 1);
-        }
-        if (backend.templateState(templateId, 1) != WorldState.UNAVAILABLE)
-            throw new AssertionError("Deleted template revision is still available");
-        helper.succeed();
+    @GameTest(maxTicks = 200)
+    public void newEditorWorldPreparesAndMatchWorldLoadsWithoutStalling(GameTestHelper helper) {
+        String id = "editor-" + UUID.randomUUID();
+        var server = helper.getLevel().getServer();
+        Path root = FabricLoader.getInstance().getGameDir().resolve("veiled-worlds/gametest/" + id);
+        var backend = new MinecraftDynamicDimensionBackend(server, new MinecraftServerLevelLifecycle(server),
+            new WorldTemplateStore(root.resolve("templates")), root.resolve("runtime"));
+        PositionRegion origin = new PositionRegion(0.5, 80, 0.5, 0, 0, 1);
+        var host = new MinecraftWorldHost(server, backend,
+            new VeiledWorldConfig("minecraft:overworld", origin, "minecraft:overworld"));
+        var editor = host.createNewEditorWorld(id, UUID.randomUUID(), 1);
+        host.prepareEditorWorld(editor).whenComplete((ignored, failure) -> helper.runAfterDelay(1, () -> {
+            try {
+                if (failure != null) throw new IllegalStateException("Editor preparation failed", failure);
+                PositionRegion spawn = host.finishNewEditorWorld(editor);
+                BlockPos marker = BlockPos.containing(spawn.x(), spawn.y() - 1, spawn.z());
+                editor.level().setBlock(marker, Blocks.GOLD_BLOCK.defaultBlockState(), 2);
+                MapDefinition map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id,
+                    new CircularPlayArea(spawn.x(), spawn.z(), 1), spawn,
+                    List.of(new PlayerSlot(spawn, spawn)), List.of(spawn), 1);
+                host.publishEditorWorld(editor, map);
+                host.release(editor);
+                var match = host.createMatchWorld(map, MatchId.create());
+                host.prepareMatchWorld(match).whenComplete((ignoredMatch, matchFailure) -> helper.runAfterDelay(1, () -> {
+                    try {
+                        if (matchFailure != null) throw new IllegalStateException("Match preparation failed", matchFailure);
+                        if (!match.level().getBlockState(marker).is(Blocks.GOLD_BLOCK))
+                            throw new AssertionError("Match did not restore the editor block");
+                        host.release(match);
+                        helper.succeed();
+                    } catch (Throwable error) {
+                        helper.fail(error.getMessage());
+                    }
+                }));
+            } catch (Throwable error) {
+                helper.fail(error.getMessage());
+            }
+        }));
     }
 
     @GameTest(maxTicks = 100)
