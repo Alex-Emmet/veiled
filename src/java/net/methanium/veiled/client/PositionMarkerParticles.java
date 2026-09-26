@@ -21,11 +21,7 @@ public final class PositionMarkerParticles {
                 || view.requiredPosition().kind() == PositionKind.FREE) return;
         var target = view.requiredPosition();
         if (!minecraft.level.dimension().identifier().toString().equals(target.levelId())) return;
-        for (int index = 0; index < 32; index++) {
-            double angle = Math.PI * 2.0 * index / 32;
-            minecraft.level.addParticle(ParticleTypes.END_ROD,
-                target.x() + Math.cos(angle) * target.radius(), target.y() + 0.1,
-                target.z() + Math.sin(angle) * target.radius(), 0, 0, 0);
-        }
+        CircleMarkerParticles.emit(minecraft.level, target.x(), target.y() + 0.1,
+            target.z(), target.radius(), ParticleTypes.END_ROD);
     }
 }

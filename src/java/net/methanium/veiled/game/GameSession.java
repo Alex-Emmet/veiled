@@ -69,17 +69,6 @@ import net.methanium.veiled.server.GameRuleException;
 import net.methanium.veiled.server.HandStateService;
 
 public final class GameSession {
-    public record ShutdownProgress(
-        boolean worldReleaseReady,
-        boolean ancillaryComplete,
-        RuntimeException worldFailure,
-        RuntimeException ancillaryFailure
-    ) {
-        public boolean complete() {
-            return worldReleaseReady && ancillaryComplete;
-        }
-    }
-
     private final MatchId matchId;
     private final ContentCatalog content;
     private final EffectiveRolePool rolePool;

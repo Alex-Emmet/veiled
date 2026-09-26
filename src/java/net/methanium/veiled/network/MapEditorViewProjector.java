@@ -1,0 +1,41 @@
+package net.methanium.veiled.network;
+
+import java.util.List;
+import java.util.stream.IntStream;
+
+import net.methanium.veiled.map.CircularPlayArea;
+import net.methanium.veiled.map.MapDefinition;
+import net.methanium.veiled.map.MapEditorStatus;
+import net.methanium.veiled.map.PlayerSlot;
+import net.methanium.veiled.map.PositionRegion;
+import net.methanium.veiled.network.view.MapEditorAreaView;
+import net.methanium.veiled.network.view.MapEditorRegionView;
+import net.methanium.veiled.network.view.MapEditorSlotView;
+import net.methanium.veiled.network.view.MapEditorView;
+
+public final class MapEditorViewProjector {
+    private MapEditorViewProjector() {}
+
+    public static MapEditorView project(MapEditorStatus status, String levelId) {
+        MapDefinition map = status.definition();
+        List<MapEditorSlotView> slots = IntStream.range(0, map.playerSlots().size())
+            .mapToObj(index -> {
+                PlayerSlot slot = map.playerSlots().get(index);
+                return new MapEditorSlotView(index, region(slot.house()), region(slot.meetingSeat()));
+            }).toList();
+
+        return new MapEditorView(status.sessionId(), status.editorRevision(), map.id(), levelId,
+            area(map.playArea()), region(map.daySpawn()), slots,
+            map.executionPositions().stream().map(MapEditorViewProjector::region).toList());
+    }
+
+    private static MapEditorRegionView region(PositionRegion value) {
+        if (value == null) return null;
+        return new MapEditorRegionView(value.x(), value.y(), value.z(), value.radius());
+    }
+
+    private static MapEditorAreaView area(CircularPlayArea value) {
+        if (value == null) return null;
+        return new MapEditorAreaView(value.centerX(), value.centerZ(), value.radius());
+    }
+}

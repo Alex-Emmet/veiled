@@ -117,7 +117,7 @@ class MatchLifecycleOwnershipTest {
             players, base.roster(), 17L, new HandStateService(), new MatchAuditStore(directory),
             ContentCatalog.fromRegistries());
 
-        GameSession.ShutdownProgress progress = session.attemptShutdown();
+        ShutdownProgress progress = session.attemptShutdown();
 
         assertTrue(progress.worldReleaseReady());
         assertFalse(progress.ancillaryComplete());

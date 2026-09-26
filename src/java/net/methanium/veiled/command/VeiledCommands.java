@@ -44,17 +44,17 @@ public final class VeiledCommands {
 
     private static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("veiled")
-            .then(Commands.literal("join").executes(context -> execute(context, "Join Veiled roster", () -> {
+            .then(Commands.literal("join").requires(CommandAvailability::playerCanConfigure).executes(context -> execute(context, "Join Veiled roster", () -> {
                 ServerPlayer player = context.getSource().getPlayerOrException();
                 manager(context.getSource()).explicitlyJoin(player.getUUID(), player.getGameProfile().name());
                 send(context.getSource(), "You will join the next Veiled match even if you are offline.");
             })))
-            .then(Commands.literal("leave").executes(context -> execute(context, "Leave Veiled roster", () -> {
+            .then(Commands.literal("leave").requires(CommandAvailability::playerCanConfigure).executes(context -> execute(context, "Leave Veiled roster", () -> {
                 ServerPlayer player = context.getSource().getPlayerOrException();
                 manager(context.getSource()).explicitlyLeave(player.getUUID(), player.getGameProfile().name());
                 send(context.getSource(), "You will not join Veiled matches until you change your participation state.");
             })))
-            .then(Commands.literal("auto").executes(context -> execute(context, "Reset Veiled participation", () -> {
+            .then(Commands.literal("auto").requires(CommandAvailability::playerCanConfigure).executes(context -> execute(context, "Reset Veiled participation", () -> {
                 ServerPlayer player = context.getSource().getPlayerOrException();
                 manager(context.getSource()).resetJoinState(player.getUUID(), player.getGameProfile().name());
                 send(context.getSource(), "Veiled participation now follows whether you are online when the match starts.");
@@ -90,12 +90,12 @@ public final class VeiledCommands {
                         .map(net.methanium.veiled.map.validation.ValidationIssue::message).toList());
                 }
             })))
-            .then(adminLiteral("start").executes(context -> execute(context, "Start game", () -> {
+            .then(adminLiteral("start").requires(CommandAvailability::adminCanStart).executes(context -> execute(context, "Start game", () -> {
                 GameManager manager = manager(context.getSource());
                 manager.startGame();
                 send(context.getSource(), "Loading the match map. Veiled will start when it is ready.");
             })))
-            .then(adminLiteral("stop").executes(context -> execute(context, "Stop game", () -> {
+            .then(adminLiteral("stop").requires(CommandAvailability::adminCanStop).executes(context -> execute(context, "Stop game", () -> {
                 GameManager manager = manager(context.getSource());
                 boolean stopped = manager.stopGame();
                 send(context.getSource(), stopped ? "Veiled stopped." : "No Veiled game is running.");
@@ -111,8 +111,9 @@ public final class VeiledCommands {
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack>
             rosterAdminCommand(String literal, JoinState state) {
-        return Commands.literal(literal).then(Commands.argument("player", StringArgumentType.word())
-            .suggests(VeiledCommands::suggestRosterPlayers)
+        return Commands.literal(literal).requires(CommandAvailability::adminCanConfigure)
+            .then(Commands.argument("player", StringArgumentType.word())
+            .suggests((context, builder) -> suggestRosterPlayers(context, builder, state))
             .executes(context -> execute(context, "Set roster player", () -> {
                 GameManager manager = manager(context.getSource());
                 UUID id = manager.resolveKnownPlayer(StringArgumentType.getString(context, "player"));
@@ -123,15 +124,12 @@ public final class VeiledCommands {
     }
 
     private static CompletableFuture<Suggestions> suggestRosterPlayers(
-            CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
-        GameManager manager = manager(context.getSource());
-        for (var entry : manager.waitingRosterEntries()) {
-            builder.suggest(entry.lastKnownName());
-            builder.suggest(entry.playerId().toString());
-        }
-        for (ServerPlayer player : context.getSource().getServer().getPlayerList().getPlayers())
-            builder.suggest(player.getGameProfile().name());
-        return builder.buildFuture();
+            CommandContext<CommandSourceStack> context, SuggestionsBuilder builder,
+            JoinState target) {
+        return CommandSuggestions.suggest(builder, manager(context.getSource())
+            .waitingPlayerStatuses().stream()
+            .filter(status -> status.state() != target)
+            .flatMap(status -> java.util.stream.Stream.of(status.name(), status.playerId().toString())));
     }
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> adminLiteral(String name) {
@@ -140,20 +138,20 @@ public final class VeiledCommands {
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> roleCommands() {
         return adminLiteral("role")
-            .then(Commands.literal("setup").executes(context -> execute(context, "Open role setup", () -> {
+            .then(Commands.literal("setup").requires(CommandAvailability::adminCanConfigure).executes(context -> execute(context, "Open role setup", () -> {
                 ServerPlayer player = context.getSource().getPlayerOrException();
                 GameManager manager = manager(context.getSource());
                 ServerPlayNetworking.send(player, new RoleSetupPayload(manager.roleSetupView(), true));
             })))
-            .then(Commands.literal("enable").then(Commands.argument("id", StringArgumentType.word())
-                .suggests(VeiledCommands::suggestRoleIds)
+            .then(Commands.literal("enable").requires(CommandAvailability::adminCanConfigure).then(Commands.argument("id", StringArgumentType.word())
+                .suggests(VeiledCommands::suggestRolesToEnable)
                 .executes(context -> execute(context, "Enable role", () -> {
                     String id = StringArgumentType.getString(context, "id");
                     manager(context.getSource()).setRoleEnabled(id, true);
                     send(context.getSource(), "Enabled role '" + id + "'.");
                 }))))
-            .then(Commands.literal("disable").then(Commands.argument("id", StringArgumentType.word())
-                .suggests(VeiledCommands::suggestRoleIds)
+            .then(Commands.literal("disable").requires(CommandAvailability::adminCanConfigure).then(Commands.argument("id", StringArgumentType.word())
+                .suggests(VeiledCommands::suggestRolesToDisable)
                 .executes(context -> execute(context, "Disable role", () -> {
                     String id = StringArgumentType.getString(context, "id");
                     manager(context.getSource()).setRoleEnabled(id, false);
@@ -170,11 +168,18 @@ public final class VeiledCommands {
             }));
     }
 
-    private static CompletableFuture<Suggestions> suggestRoleIds(CommandContext<CommandSourceStack> context,
-            SuggestionsBuilder builder) {
-        net.methanium.veiled.game.role.RoleRegistry.all().stream().map(net.methanium.veiled.game.role.RoleDefinition::id)
-            .filter(id -> id.startsWith(builder.getRemaining())).forEach(builder::suggest);
-        return builder.buildFuture();
+    private static CompletableFuture<Suggestions> suggestRolesToEnable(
+            CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
+        GameManager manager = manager(context.getSource());
+        var enabled = manager.effectiveRolePool();
+        return CommandSuggestions.suggest(builder, manager.presetRolePool().stream()
+            .filter(id -> !enabled.contains(id)));
+    }
+
+    private static CompletableFuture<Suggestions> suggestRolesToDisable(
+            CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
+        return CommandSuggestions.suggest(builder,
+            manager(context.getSource()).effectiveRolePool().stream());
     }
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> presetCommands() {
@@ -185,8 +190,8 @@ public final class VeiledCommands {
                 .then(Commands.argument("id", StringArgumentType.word()).suggests(VeiledCommands::suggestPresetIds)
                     .executes(context -> execute(context, "Show preset", () -> showPresetInfo(
                         context.getSource(), StringArgumentType.getString(context, "id"))))))
-            .then(Commands.literal("select")
-                .then(Commands.argument("id", StringArgumentType.word()).suggests(VeiledCommands::suggestPresetIds)
+            .then(Commands.literal("select").requires(CommandAvailability::adminCanConfigure)
+                .then(Commands.argument("id", StringArgumentType.word()).suggests(VeiledCommands::suggestPresetsToSelect)
                     .executes(context -> execute(context, "Select preset", () -> {
                         String id = StringArgumentType.getString(context, "id");
                         manager(context.getSource()).selectPreset(id);
@@ -201,12 +206,12 @@ public final class VeiledCommands {
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> mapCommands() {
         return adminLiteral("map")
-            .then(Commands.literal("reload").executes(context -> execute(context, "Reload maps", () -> {
+            .then(Commands.literal("reload").requires(CommandAvailability::adminCanConfigure).executes(context -> execute(context, "Reload maps", () -> {
                 manager(context.getSource()).reloadMaps();
                 send(context.getSource(), "Maps reloaded.");
             })))
-            .then(Commands.literal("select")
-                .then(Commands.argument("id", StringArgumentType.word()).suggests(VeiledCommands::suggestMapIds)
+            .then(Commands.literal("select").requires(CommandAvailability::adminCanConfigure)
+                .then(Commands.argument("id", StringArgumentType.word()).suggests(VeiledCommands::suggestMapsToSelect)
                     .executes(context -> execute(context, "Select map", () -> {
                         String id = StringArgumentType.getString(context, "id");
                         manager(context.getSource()).selectMap(id);
@@ -241,7 +246,7 @@ public final class VeiledCommands {
                     int released = manager(context.getSource()).cleanupMapRuntimes();
                     send(context.getSource(), "Released " + released + " deferred map runtime(s).");
                 })))
-            .then(Commands.literal("clone")
+            .then(Commands.literal("clone").requires(CommandAvailability::adminCanOpenEditor)
                 .then(Commands.argument("source-map", StringArgumentType.word()).suggests(VeiledCommands::suggestMapIds)
                     .then(Commands.argument("new-map", StringArgumentType.word())
                         .executes(context -> execute(context, "Clone map", () -> {
@@ -265,7 +270,7 @@ public final class VeiledCommands {
                         .executes(context -> validateMap(context,
                             IntegerArgumentType.getInteger(context, "players"))))))
             .then(Commands.literal("edit")
-                .then(Commands.literal("create")
+                .then(Commands.literal("create").requires(CommandAvailability::adminCanOpenEditor)
                     .then(Commands.argument("id", StringArgumentType.word())
                         .then(Commands.argument("radius", DoubleArgumentType.doubleArg(0.1))
                             .executes(context -> execute(context, "Create map", () -> {
@@ -275,9 +280,10 @@ public final class VeiledCommands {
                                     DoubleArgumentType.getDouble(context, "radius"));
                                 send(source, "Loading the editor world.");
                             })))))
-                .then(Commands.literal("import")
+                .then(Commands.literal("import").requires(CommandAvailability::adminCanOpenEditor)
                     .then(Commands.argument("id", StringArgumentType.word())
                         .then(Commands.argument("directory", StringArgumentType.string())
+                            .suggests(VeiledCommands::suggestImportDirectories)
                             .then(Commands.argument("radius", DoubleArgumentType.doubleArg(0.1))
                                 .executes(context -> execute(context, "Import map world", () -> {
                                     var source = context.getSource();
@@ -287,9 +293,10 @@ public final class VeiledCommands {
                                         DoubleArgumentType.getDouble(context, "radius"));
                                     send(source, "Loading the imported editor world.");
                                  }))))))
-                .then(Commands.literal("clone-level")
+                .then(Commands.literal("clone-level").requires(CommandAvailability::adminCanOpenEditor)
                     .then(Commands.argument("id", StringArgumentType.word())
                         .then(Commands.argument("dimension", StringArgumentType.word())
+                            .suggests(VeiledCommands::suggestLoadedDimensions)
                             .then(Commands.argument("radius", DoubleArgumentType.doubleArg(0.1))
                                 .executes(context -> execute(context, "Clone map dimension", () -> {
                                     var source = context.getSource();
@@ -299,7 +306,7 @@ public final class VeiledCommands {
                                         DoubleArgumentType.getDouble(context, "radius"));
                                     send(source, "Loading the cloned editor world.");
                                 }))))))
-                .then(Commands.literal("open")
+                .then(Commands.literal("open").requires(CommandAvailability::adminCanOpenEditor)
                     .then(Commands.argument("id", StringArgumentType.word()).suggests(VeiledCommands::suggestMapIds)
                         .executes(context -> execute(context, "Edit map", () -> {
                             var source = context.getSource();
@@ -307,22 +314,25 @@ public final class VeiledCommands {
                                 StringArgumentType.getString(context, "id"));
                             send(source, "Loading the editor world.");
                         }))))
-                .then(Commands.literal("status")
+                .then(Commands.literal("status").requires(CommandAvailability::adminCanUseEditor)
                     .executes(context -> execute(context, "Show map draft", () ->
                         showDraft(context.getSource(), context.getSource().getPlayerOrException()))))
-                .then(mapSettingsCommands())
-                .then(Commands.literal("undo").executes(context -> execute(context, "Undo map edit", () -> {
+                .then(Commands.literal("validate").requires(CommandAvailability::adminCanUseEditor)
+                    .executes(context -> execute(context, "Validate map draft", () ->
+                        validateDraft(context.getSource(), context.getSource().getPlayerOrException()))))
+                .then(mapSettingsCommands().requires(CommandAvailability::adminCanUseEditor))
+                .then(Commands.literal("undo").requires(CommandAvailability::adminCanUseEditor).executes(context -> execute(context, "Undo map edit", () -> {
                     var source = context.getSource();
                     manager(source).mapAdmin().undo(source.getPlayerOrException());
                     send(source, "Map edit undone.");
                 })))
-                .then(Commands.literal("redo").executes(context -> execute(context, "Redo map edit", () -> {
+                .then(Commands.literal("redo").requires(CommandAvailability::adminCanUseEditor).executes(context -> execute(context, "Redo map edit", () -> {
                     var source = context.getSource();
                     manager(source).mapAdmin().redo(source.getPlayerOrException());
                     send(source, "Map edit redone.");
                 })))
-                .then(mapAreaCommands())
-                .then(Commands.literal("set")
+                .then(mapAreaCommands().requires(CommandAvailability::adminCanUseEditor))
+                .then(Commands.literal("set").requires(CommandAvailability::adminCanUseEditor)
                     .then(Commands.literal("name").then(Commands.argument("name", StringArgumentType.greedyString())
                         .executes(context -> execute(context, "Set map name", () -> {
                             var source = context.getSource();
@@ -331,16 +341,17 @@ public final class VeiledCommands {
                             send(source, "Map name updated.");
                         }))))
                     .then(positionCommand("day", (admin, player, radius) -> admin.mapAdmin().setDaySpawn(player, radius))))
-                .then(slotCommands())
+                .then(slotCommands().requires(CommandAvailability::adminCanUseEditor))
                 .then(positionListCommand("execution", (manager, player, radius) -> manager.mapAdmin().addExecutionPosition(player, radius),
                     (manager, player) -> manager.mapAdmin().clearExecutionPositions(player),
                     (manager, player, index, radius) -> manager.mapAdmin().setExecutionPosition(player, index, radius),
-                    (manager, player, index) -> manager.mapAdmin().removeExecutionPosition(player, index)))
-                .then(Commands.literal("save").executes(context -> execute(context, "Save map", () -> {
+                    (manager, player, index) -> manager.mapAdmin().removeExecutionPosition(player, index))
+                    .requires(CommandAvailability::adminCanUseEditor))
+                .then(Commands.literal("save").requires(CommandAvailability::adminCanUseEditor).executes(context -> execute(context, "Save map", () -> {
                     manager(context.getSource()).saveMapEditor(context.getSource().getPlayerOrException());
                     send(context.getSource(), "Map saved.");
                 })))
-                .then(Commands.literal("cancel").executes(context -> execute(context, "Cancel map edit", () -> {
+                .then(Commands.literal("cancel").requires(CommandAvailability::adminCanCancelEditor).executes(context -> execute(context, "Cancel map edit", () -> {
                     var source = context.getSource();
                     manager(source).cancelMapEditor(source.getPlayerOrException());
                     send(source, "Map edit cancelled.");
@@ -349,7 +360,7 @@ public final class VeiledCommands {
     }
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> mapAreaCommands() {
-        return Commands.literal("area")
+        return Commands.literal("area").requires(CommandAvailability::adminCanUseEditor)
             .then(Commands.literal("center").executes(context -> execute(context, "Set map area center", () -> {
                 var source = context.getSource();
                 manager(source).mapAdmin().setPlayAreaCenter(source.getPlayerOrException());
@@ -376,9 +387,10 @@ public final class VeiledCommands {
             var source = context.getSource();
             var draft = manager(source).mapAdmin().draft(source.getPlayerOrException().getUUID());
             if (draft == null) throw new IllegalArgumentException("No map edit in progress");
-            send(source, draft.playerSlots().toString());
+            showSlots(source, draft.build());
         })));
         root.then(Commands.literal("remove").then(Commands.argument("index", IntegerArgumentType.integer(0))
+            .suggests(VeiledCommands::slotIndices)
             .executes(context -> execute(context, "Remove player slot", () -> {
                 var source = context.getSource();
                 manager(source).mapAdmin().removeSlot(source.getPlayerOrException(),
@@ -386,7 +398,9 @@ public final class VeiledCommands {
                 send(source, "Player slot removed.");
             }))));
         root.then(Commands.literal("move").then(Commands.argument("from", IntegerArgumentType.integer(0))
-            .then(Commands.argument("to", IntegerArgumentType.integer(0)).executes(context -> execute(context,
+            .suggests(VeiledCommands::slotIndices)
+            .then(Commands.argument("to", IntegerArgumentType.integer(0))
+                .suggests(VeiledCommands::slotMoveTargets).executes(context -> execute(context,
                 "Move player slot", () -> {
                     var source = context.getSource();
                     manager(source).mapAdmin().moveSlot(source.getPlayerOrException(),
@@ -404,7 +418,7 @@ public final class VeiledCommands {
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> slotPositionCommand(
         String name, boolean house) {
         var root = Commands.literal(name);
-        root.then(Commands.argument("index", IntegerArgumentType.integer(0))
+        root.then(Commands.argument("index", IntegerArgumentType.integer(0)).suggests(VeiledCommands::slotIndices)
             .then(Commands.argument("radius", DoubleArgumentType.doubleArg(0.1)).executes(context -> execute(context,
                 "Set slot " + name, () -> {
                     var source = context.getSource();
@@ -422,6 +436,7 @@ public final class VeiledCommands {
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> slotPositionClearCommand(
         String name, boolean house) {
         return Commands.literal(name).then(Commands.argument("index", IntegerArgumentType.integer(0))
+            .suggests(house ? VeiledCommands::slotsWithHouse : VeiledCommands::slotsWithSeat)
             .executes(context -> execute(context, "Clear slot position", () -> {
                 var source = context.getSource();
                 var admin = manager(source).mapAdmin();
@@ -457,6 +472,7 @@ public final class VeiledCommands {
         root.then(Commands.literal("list").executes(context -> execute(context, "List " + name + " positions", () ->
             showDraftPositions(context.getSource(), context.getSource().getPlayerOrException(), name))));
         root.then(Commands.literal("set").then(Commands.argument("index", IntegerArgumentType.integer(0))
+            .suggests(VeiledCommands::executionIndices)
             .then(Commands.argument("radius", DoubleArgumentType.doubleArg(0.1))
                 .executes(context -> execute(context, "Set " + name + " position", () -> {
                     var source = context.getSource();
@@ -467,6 +483,7 @@ public final class VeiledCommands {
                         + IntegerArgumentType.getInteger(context, "index") + ".");
                 })))));
         root.then(Commands.literal("remove").then(Commands.argument("index", IntegerArgumentType.integer(0))
+            .suggests(VeiledCommands::executionIndices)
             .executes(context -> execute(context, "Remove " + name + " position", () -> {
                 var source = context.getSource();
                 remove.run(manager(source), source.getPlayerOrException(),
@@ -482,25 +499,77 @@ public final class VeiledCommands {
         return root;
     }
 
+    private static net.methanium.veiled.map.MapDraft suggestionDraft(
+            CommandContext<CommandSourceStack> context) {
+        if (!(context.getSource().getEntity() instanceof ServerPlayer player)) return null;
+        return manager(context.getSource()).mapAdmin().findDraft(player.getUUID());
+    }
+
+    private static CompletableFuture<Suggestions> slotIndices(
+            CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
+        var draft = suggestionDraft(context);
+        if (draft == null) return builder.buildFuture();
+        return CommandSuggestions.suggest(builder,
+            java.util.stream.IntStream.range(0, draft.playerSlots().size()).mapToObj(Integer::toString));
+    }
+
+    private static CompletableFuture<Suggestions> slotsWithHouse(
+            CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
+        var draft = suggestionDraft(context);
+        if (draft == null) return builder.buildFuture();
+        return CommandSuggestions.suggest(builder,
+            java.util.stream.IntStream.range(0, draft.playerSlots().size())
+                .filter(index -> draft.playerSlots().get(index).house() != null)
+                .mapToObj(Integer::toString));
+    }
+
+    private static CompletableFuture<Suggestions> slotsWithSeat(
+            CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
+        var draft = suggestionDraft(context);
+        if (draft == null) return builder.buildFuture();
+        return CommandSuggestions.suggest(builder,
+            java.util.stream.IntStream.range(0, draft.playerSlots().size())
+                .filter(index -> draft.playerSlots().get(index).meetingSeat() != null)
+                .mapToObj(Integer::toString));
+    }
+
+    private static CompletableFuture<Suggestions> slotMoveTargets(
+            CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
+        var draft = suggestionDraft(context);
+        if (draft == null) return builder.buildFuture();
+        int from = IntegerArgumentType.getInteger(context, "from");
+        return CommandSuggestions.suggest(builder,
+            java.util.stream.IntStream.range(0, draft.playerSlots().size())
+                .filter(index -> index != from).mapToObj(Integer::toString));
+    }
+
+    private static CompletableFuture<Suggestions> executionIndices(
+            CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
+        var draft = suggestionDraft(context);
+        if (draft == null) return builder.buildFuture();
+        return CommandSuggestions.suggest(builder,
+            java.util.stream.IntStream.range(0, draft.executionPositions().size()).mapToObj(Integer::toString));
+    }
+
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> configCommands() {
         return adminLiteral("config")
-            .then(Commands.literal("reload").executes(context -> execute(context, "Reload config", () -> {
+            .then(Commands.literal("reload").requires(CommandAvailability::adminCanConfigure).executes(context -> execute(context, "Reload config", () -> {
                 manager(context.getSource()).reloadConfig();
                 send(context.getSource(), "Configuration reloaded.");
             })))
-            .then(Commands.literal("save").executes(context -> execute(context, "Save config", () -> {
+            .then(Commands.literal("save").requires(CommandAvailability::adminCanConfigure).executes(context -> execute(context, "Save config", () -> {
                 manager(context.getSource()).saveConfig();
                 send(context.getSource(), "Configuration saved.");
             })))
             .then(Commands.literal("show").executes(context -> execute(context, "Show config info", () ->
                 showConfigInfo(context.getSource()))))
-            .then(Commands.literal("setup").executes(context -> execute(context, "Open game settings", () -> {
+            .then(Commands.literal("setup").requires(CommandAvailability::adminCanConfigure).executes(context -> execute(context, "Open game settings", () -> {
                 ServerPlayer player = context.getSource().getPlayerOrException();
                 GameManager manager = manager(context.getSource());
                 ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.GameSettingsPayload(
                     manager.gameSettingsView(), true));
             })))
-            .then(Commands.literal("set").then(Commands.argument("setting", StringArgumentType.word())
+            .then(Commands.literal("set").requires(CommandAvailability::adminCanConfigure).then(Commands.argument("setting", StringArgumentType.word())
                 .suggests(VeiledCommands::suggestGameSettings)
                 .then(Commands.argument("value", StringArgumentType.word()).executes(context -> execute(context,
                     "Set game override", () -> {
@@ -509,22 +578,22 @@ public final class VeiledCommands {
                         manager(source).setGameOverride(key, StringArgumentType.getString(context, "value"));
                         send(source, "Set game override '" + key.id() + "'.");
                     })))))
-            .then(Commands.literal("clear").then(Commands.argument("setting", StringArgumentType.word())
-                .suggests(VeiledCommands::suggestGameSettings).executes(context -> execute(context,
+            .then(Commands.literal("clear").requires(CommandAvailability::adminCanConfigure).then(Commands.argument("setting", StringArgumentType.word())
+                .suggests(VeiledCommands::suggestOverriddenSettings).executes(context -> execute(context,
                     "Clear game override", () -> {
                         var source = context.getSource();
                         GameSettingKey key = GameSettingKey.require(StringArgumentType.getString(context, "setting"));
                         manager(source).clearGameOverride(key);
                         send(source, "Cleared game override '" + key.id() + "'.");
                     }))))
-            .then(Commands.literal("clear-all").executes(context -> execute(context, "Clear game overrides", () -> {
+            .then(Commands.literal("clear-all").requires(CommandAvailability::adminCanConfigure).executes(context -> execute(context, "Clear game overrides", () -> {
                 manager(context.getSource()).clearGameOverrides();
                 send(context.getSource(), "Cleared all game overrides.");
             })));
     }
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> mapSettingsCommands() {
-        return Commands.literal("settings")
+        return Commands.literal("settings").requires(CommandAvailability::adminCanUseEditor)
             .then(Commands.literal("show").executes(context -> execute(context, "Show map settings", () -> {
                 var source = context.getSource();
                 var draft = manager(source).mapAdmin().draft(source.getPlayerOrException().getUUID());
@@ -545,10 +614,15 @@ public final class VeiledCommands {
 
     private static CompletableFuture<Suggestions> suggestGameSettings(
             CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
-        for (GameSettingKey key : GameSettingKey.values()) {
-            if (key.id().startsWith(builder.getRemaining())) builder.suggest(key.id());
-        }
-        return builder.buildFuture();
+        return CommandSuggestions.suggest(builder,
+            java.util.Arrays.stream(GameSettingKey.values()).map(GameSettingKey::id));
+    }
+
+    private static CompletableFuture<Suggestions> suggestOverriddenSettings(
+            CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
+        var overrides = manager(context.getSource()).waitingConfig().gameOverrides();
+        return CommandSuggestions.suggest(builder, java.util.Arrays.stream(GameSettingKey.values())
+            .filter(key -> key.overrideValue(overrides) != null).map(GameSettingKey::id));
     }
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> auditCommands() {
@@ -575,21 +649,57 @@ public final class VeiledCommands {
 
     private static CompletableFuture<Suggestions> suggestMapIds(
         CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
-        manager(context.getSource()).maps().all().stream().map(MapDefinition::id).forEach(builder::suggest);
-        return builder.buildFuture();
+        return CommandSuggestions.suggest(builder,
+            manager(context.getSource()).maps().all().stream().map(MapDefinition::id));
+    }
+
+    private static CompletableFuture<Suggestions> suggestMapsToSelect(
+            CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
+        GameManager manager = manager(context.getSource());
+        String current = manager.waitingConfig().mapId();
+        return CommandSuggestions.suggest(builder, manager.maps().all().stream()
+            .map(MapDefinition::id).filter(id -> !id.equals(current)));
+    }
+
+    private static CompletableFuture<Suggestions> suggestLoadedDimensions(
+            CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
+        return CommandSuggestions.suggest(builder,
+            java.util.stream.StreamSupport.stream(
+                context.getSource().getServer().getAllLevels().spliterator(), false)
+                .map(level -> level.dimension().identifier().toString()));
+    }
+
+    private static CompletableFuture<Suggestions> suggestImportDirectories(
+            CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
+        var gameDir = net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir();
+        try (var entries = java.nio.file.Files.list(gameDir)) {
+            return CommandSuggestions.suggest(builder, entries
+                .filter(java.nio.file.Files::isDirectory)
+                .filter(path -> java.nio.file.Files.exists(path.resolve("level.dat")))
+                .map(gameDir::relativize)
+                .map(java.nio.file.Path::toString).toList().stream());
+        } catch (java.io.IOException exception) {
+            return builder.buildFuture();
+        }
     }
 
     private static CompletableFuture<Suggestions> suggestLegacyMapIds(
         CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
-        manager(context.getSource()).maps().legacyMaps().stream().map(MapDefinition::id)
-            .filter(id -> id.startsWith(builder.getRemaining())).forEach(builder::suggest);
-        return builder.buildFuture();
+        return CommandSuggestions.suggest(builder,
+            manager(context.getSource()).maps().legacyMaps().stream().map(MapDefinition::id));
     }
 
     private static CompletableFuture<Suggestions> suggestPresetIds(
         CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
-        PresetRegistry.all().stream().map(ArchetypePreset::id).forEach(builder::suggest);
-        return builder.buildFuture();
+        return CommandSuggestions.suggest(builder,
+            PresetRegistry.all().stream().map(ArchetypePreset::id));
+    }
+
+    private static CompletableFuture<Suggestions> suggestPresetsToSelect(
+            CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
+        String current = manager(context.getSource()).waitingConfig().presetId();
+        return CommandSuggestions.suggest(builder, PresetRegistry.all().stream()
+            .map(ArchetypePreset::id).filter(id -> !id.equals(current)));
     }
 
     private static int validateMap(CommandContext<CommandSourceStack> context, Integer requestedPlayers) {
@@ -614,16 +724,55 @@ public final class VeiledCommands {
     }
 
     private static int showDraft(CommandSourceStack source, ServerPlayer player) {
-        var draft = manager(source).mapAdmin().draft(player.getUUID());
-        if (draft == null) throw new IllegalArgumentException("No map edit in progress");
+        var status = manager(source).mapAdmin().status(player.getUUID());
+        if (status == null) throw new net.methanium.veiled.server.VeiledOperationException("No map edit in progress.");
+        MapDefinition draft = status.definition();
+        long errors = status.validation().issues().stream()
+            .filter(issue -> issue.severity() == net.methanium.veiled.map.validation.IssueSeverity.ERROR).count();
+        long warnings = status.validation().issues().stream()
+            .filter(issue -> issue.severity() == net.methanium.veiled.map.validation.IssueSeverity.WARNING).count();
         send(source, List.of(
             "Draft: " + draft.id() + " (" + draft.displayName() + ")",
-            "World: " + draft.worldTemplateId() + ", play area radius: " + (draft.playArea() == null ? "missing" : draft.playArea().radius()),
+            "Template: " + draft.worldTemplateId(),
+            "Editor revision: " + status.editorRevision(),
+            "Dirty: " + status.dirty(),
+            "Undo: " + status.canUndo() + ", redo: " + status.canRedo(),
+            "Play area: " + (draft.playArea() == null ? "missing" : draft.playArea().radius()),
             "Day: " + regionState(draft.daySpawn()),
             "Player slots: " + draft.playerSlots().size(),
             "Execution positions: " + draft.executionPositions().size(),
-            "Game defaults: " + draft.gameDefaults()));
+            "Validation: " + errors + " error(s), " + warnings + " warning(s)"));
         return 1;
+    }
+
+    private static void validateDraft(CommandSourceStack source, ServerPlayer player) {
+        var report = manager(source).mapAdmin().status(player.getUUID()).validation();
+        if (report.issues().isEmpty()) {
+            send(source, "Map draft has no validation issues.");
+            return;
+        }
+        for (var issue : report.issues()) {
+            send(source, issue.severity() + " " + issue.path() + ": " + issue.message());
+        }
+    }
+
+    private static void showSlots(CommandSourceStack source, MapDefinition definition) {
+        List<PlayerSlot> slots = definition.playerSlots();
+        if (slots.isEmpty()) {
+            send(source, "No player slots have been defined.");
+            return;
+        }
+        for (int index = 0; index < slots.size(); index++) {
+            PlayerSlot slot = slots.get(index);
+            send(source, "Slot " + index + " | house: " + formatRegion(slot.house())
+                + " | seat: " + formatRegion(slot.meetingSeat()));
+        }
+    }
+
+    private static String formatRegion(PositionRegion region) {
+        if (region == null) return "missing";
+        return String.format(java.util.Locale.ROOT, "%.1f %.1f %.1f r=%.1f",
+            region.x(), region.y(), region.z(), region.radius());
     }
 
     private static int showDraftPositions(CommandSourceStack source, ServerPlayer player, String kind) {

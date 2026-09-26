@@ -36,7 +36,7 @@ public final class VeiledScreen
     public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         var view = ClientGameState.view();
         if (view != null) {
-            diagram.extract(graphics, minecraft, view, screenLayout().diagram(), interaction.snapshot());
+            diagram.extract(graphics, minecraft, view, screenLayout().diagram(), interaction.snapshot(), mouseX, mouseY);
         }
         super.extractBackground(graphics, mouseX, mouseY, partialTick);
     }

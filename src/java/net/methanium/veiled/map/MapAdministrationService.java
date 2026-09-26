@@ -62,8 +62,19 @@ public final class MapAdministrationService {
     public void removeExecutionPosition(ServerPlayer admin, int index) { editor().removeExecutionPosition(admin, index); }
 
     public MapDraft draft(UUID administrator) {
-        requireWaiting();
+        return findDraft(administrator);
+    }
+
+    public MapDraft findDraft(UUID administrator) {
         return editor.editing(administrator);
+    }
+
+    public boolean hasActiveSession(UUID administrator) {
+        return editor.hasActiveSession(administrator);
+    }
+
+    public MapEditorStatus status(UUID administrator) {
+        return editor.status(administrator);
     }
 
     public List<String> validateDraft(ServerPlayer admin) {

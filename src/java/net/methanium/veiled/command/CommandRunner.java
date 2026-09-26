@@ -17,6 +17,11 @@ public final class CommandRunner {
         } catch (VeiledOperationException exception) {
             exception.errors().forEach(error -> context.getSource().sendFailure(Component.literal(error)));
             return 0;
+        } catch (IllegalArgumentException exception) {
+            String message = exception.getMessage();
+            context.getSource().sendFailure(Component.literal(
+                message == null || message.isBlank() ? operation + " failed." : message));
+            return 0;
         } catch (RuntimeException exception) {
             Veiled.LOGGER.error("Veiled command '{}' failed", operation, exception);
             String detail = exception.getMessage();
@@ -26,7 +31,7 @@ public final class CommandRunner {
             return 0;
         } catch (Exception exception) {
             Veiled.LOGGER.error("Veiled command '{}' failed", operation, exception);
-            context.getSource().sendFailure(Component.literal(operation + " failed: " + exception.getMessage()));
+            context.getSource().sendFailure(Component.literal(operation + " failed. See the server log."));
             return 0;
         }
     }

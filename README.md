@@ -44,11 +44,11 @@ For each lethal attempt, protection is checked before role or status immunity, t
 
 ## Maps
 
-A map defines its runtime world template, play area, waiting and day positions, player slots and execution positions. Each player slot has a house and meeting seat. Slot order defines clockwise meeting and voting order. Supported player count is limited by the map's slots. Executions per meeting are limited by both match configuration and map execution positions.
+A map defines its runtime world template, play area, day position, player slots and execution positions. Each player slot has a house and meeting seat. Slot order defines clockwise meeting and voting order. Supported player count is limited by the map's slots. Executions per meeting are limited by both match configuration and map execution positions.
 
 ## Map editing
 
-Create a fresh editing world with `/veiled map edit create <id> <radius>`. Veiled generates terrain using the configured `newMapStemId` in `config/veiled/world.properties`. Use `/veiled map edit clone <id> <dimension> <radius>` to copy a currently loaded server dimension. Use `/veiled map edit import <id> <world-directory> <radius>` to import the Overworld data from a stopped Minecraft save inside the server directory. Imported single-player worlds must not be open in another Minecraft instance while importing. The original world is not edited. Set the map's display name with `/veiled map edit set name <name>`. Set the play area with `/veiled map edit area center` and `/veiled map edit area radius <radius>`. Set waiting and day positions with `/veiled map edit set waiting <radius>` and `/veiled map edit set day <radius>`. Add one slot per supported player with `/veiled map edit slot add`, then set each house and seat using `/veiled map edit slot house <index> <radius>` and `/veiled map edit slot seat <index> <radius>`. Slot index is clockwise order. Add execution positions with `/veiled map edit execution add <radius>`. Inspect with `/veiled map edit status`, undo or redo changes, then save with `/veiled map edit save` or discard with `/veiled map edit cancel`. Open an existing map with `/veiled map edit open <id>`.
+Create a fresh editing world with `/veiled map edit create <id> <radius>`. Veiled generates terrain using the configured `newMapStemId` in `config/veiled/world.properties`. Use `/veiled map edit clone-level <id> <dimension> <radius>` to copy a currently loaded server dimension. Use `/veiled map edit import <id> <world-directory> <radius>` to import the Overworld data from a stopped Minecraft save inside the server directory. Imported single-player worlds must not be open in another Minecraft instance while importing. The original world is not edited. Set the map's display name with `/veiled map edit set name <name>`. Set the play area with `/veiled map edit area center` and `/veiled map edit area radius <radius>`. Set the day position with `/veiled map edit set day <radius>`. Add one slot per supported player with `/veiled map edit slot add`, then set each house and seat using `/veiled map edit slot house <index> <radius>` and `/veiled map edit slot seat <index> <radius>`. Slot index is zero-based and defines clockwise order. Add execution positions with `/veiled map edit execution add <radius>`. Inspect with `/veiled map edit status` or `/veiled map edit validate`, undo or redo changes, then save with `/veiled map edit save` or discard with `/veiled map edit cancel`. Open an existing map with `/veiled map edit open <id>`.
 
 ## Starting a match
 
@@ -75,7 +75,7 @@ All `/veiled` commands require moderator-level permissions.
 | `/veiled preset list/show/select <id>` | Inspect and select archetype presets |
 | `/veiled role list/enable/disable <id>` | Inspect and configure available roles |
 | `/veiled map list/show/select/goto/reload/validate` | Inspect and administer maps |
-| `/veiled map edit create <id> <radius>`, `/veiled map edit clone <id> <dimension> <radius>`, `/veiled map edit import <id> <world-directory> <radius>` | Generate, clone a loaded dimension, or import a stopped world |
+| `/veiled map edit create <id> <radius>`, `/veiled map edit clone-level <id> <dimension> <radius>`, `/veiled map edit import <id> <world-directory> <radius>` | Generate, clone a loaded dimension, or import a stopped world |
 | `/veiled config show/reload/save` | Inspect or manage match settings |
 | `/veiled audit tail [count]`, `/veiled audit save` | Inspect or save the match audit |
 

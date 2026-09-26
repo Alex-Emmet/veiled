@@ -28,6 +28,18 @@ final class PlayerDiagramRenderer {
         "veiled", "textures/gui/sprites/ui/protected_marker.png");
     private static final Identifier GENERIC_MARKER_TEXTURE = Identifier.fromNamespaceAndPath(
         "veiled", "textures/gui/sprites/ui/generic_marker.png");
+    private static final Identifier POISON_MARKER_TEXTURE = Identifier.fromNamespaceAndPath(
+        "veiled", "textures/gui/sprites/ui/poison_marker.png");
+    private static final Identifier CURSE_MARKER_TEXTURE = Identifier.fromNamespaceAndPath(
+        "veiled", "textures/gui/sprites/ui/curse_marker.png");
+    private static final Identifier INVESTIGATE_MARKER_TEXTURE = Identifier.fromNamespaceAndPath(
+        "veiled", "textures/gui/sprites/ui/investigate_marker.png");
+    private static final Identifier GUESS_MARKER_TEXTURE = Identifier.fromNamespaceAndPath(
+        "veiled", "textures/gui/sprites/ui/guess_marker.png");
+    private static final Identifier CHOOSE_MARKER_TEXTURE = Identifier.fromNamespaceAndPath(
+        "veiled", "textures/gui/sprites/ui/choose_marker.png");
+    private static final Identifier NOMINATED_MARKER_TEXTURE = Identifier.fromNamespaceAndPath(
+        "veiled", "textures/gui/sprites/ui/nominated_marker.png");
     private static final Identifier BAD_SEAT_TEXTURE = Identifier.fromNamespaceAndPath(
         "veiled", "textures/gui/sprites/ui/bad_seat.png");
     private static final Identifier THRONE_TEXTURE = Identifier.fromNamespaceAndPath(
@@ -46,23 +58,25 @@ final class PlayerDiagramRenderer {
     }
 
     void extract(GuiGraphicsExtractor graphics, Minecraft minecraft, PlayerGameView view, DiagramViewport viewport,
-            DiagramInteractionSnapshot interaction) {
+            DiagramInteractionSnapshot interaction, double mouseX, double mouseY) {
         DiagramLayout layout = PlayerDiagramLayout.calculate(viewport.left(), viewport.top(), viewport.right(), viewport.bottom(),
             view.tableLayout().seatCount(), view.tableLayout().executionSlotCount());
         PlayerDiagramModel model = PlayerDiagramModel.from(view);
         lastFrame = new PlayerDiagramFrame(layout, model);
+        DiagramPlayer hovered = playerAt(mouseX, mouseY);
+        hoveredPlayer = hovered == null ? null : hovered.player().id();
         Map<UUID, RoleArchetype> badTeamMembers = view.badTeamMembers().stream()
             .collect(java.util.stream.Collectors.toUnmodifiableMap(
                 member -> member.playerId(),
                 member -> member.archetype()
             ));
-        extractNodes(graphics, minecraft, layout, layout.seats(), model.seats(), false, interaction, badTeamMembers);
-        extractNodes(graphics, minecraft, layout, layout.executionSlots(), model.executionSlots(), true, interaction,
+        extractNodes(graphics, minecraft, view, layout, layout.seats(), model.seats(), false, interaction, badTeamMembers);
+        extractNodes(graphics, minecraft, view, layout, layout.executionSlots(), model.executionSlots(), true, interaction,
             badTeamMembers);
         extractClockwise(graphics, layout);
     }
 
-    private void extractNodes(GuiGraphicsExtractor graphics, Minecraft minecraft, DiagramLayout layout,
+    private void extractNodes(GuiGraphicsExtractor graphics, Minecraft minecraft, PlayerGameView view, DiagramLayout layout,
             List<DiagramPoint> points, Map<Integer, DiagramPlayer> occupants, boolean execution,
             DiagramInteractionSnapshot interaction, Map<UUID, RoleArchetype> badTeamMembers) {
         for (int index = 0; index < points.size(); index++) {
@@ -72,7 +86,6 @@ final class PlayerDiagramRenderer {
             int y = top(point, layout.nodeSize());
             if (occupant != null) {
                 extractInteractionBackdrop(graphics, x, y, layout.nodeSize(), occupant, interaction);
-                extractOwnActionBackdrops(graphics, x, y, layout.nodeSize(), occupant.ownActions());
             }
             Identifier relationship = badTeamTexture(occupant, badTeamMembers);
             if (execution && relationship != null) {
@@ -90,12 +103,22 @@ final class PlayerDiagramRenderer {
                 layout.nodeSize(), layout.nodeSize(), NODE_TEXTURE_SIZE, NODE_TEXTURE_SIZE);
             if (occupant != null) {
                 Identifier marker = targetMarker(occupant.player().id(), interaction);
+                boolean preview = false;
+                if (marker == null && interaction.active()) {
+                    var publicPlayer = view.players().stream()
+                        .filter(player -> player.id().equals(occupant.player().id())).findFirst().orElse(null);
+                    preview = publicPlayer != null && ClientTargetEligibility.evaluate(view, interaction, publicPlayer).selectable()
+                        && occupant.player().id().equals(hoveredPlayer);
+                    if (preview) marker = interaction.nomination() ? NOMINATED_MARKER_TEXTURE
+                        : markerForPresentation(interaction.abilityId());
+                }
+                if (marker == null) marker = historicMarker(occupant.ownActions(), occupant.player().id());
                 if (marker != null) {
                     int markerSize = (int) Math.round(MARKER_TEXTURE_SIZE * layout.scale());
                     blitScaledTexture(graphics, marker,
                         (int) Math.round(point.centerX() - markerSize / 2.0),
                         (int) Math.round(point.centerY() - markerSize / 2.0),
-                        markerSize, markerSize, MARKER_TEXTURE_SIZE, MARKER_TEXTURE_SIZE);
+                        markerSize, markerSize, MARKER_TEXTURE_SIZE, MARKER_TEXTURE_SIZE, preview ? 0x80FFFFFF : 0xFFFFFFFF);
                 }
                 int face = layout.faceSize();
                 PlayerFaceExtractor.extractRenderState(graphics, skins.skin(minecraft, occupant.player().id()),
@@ -105,12 +128,42 @@ final class PlayerDiagramRenderer {
         }
     }
 
+    private UUID hoveredPlayer;
+
     private static Identifier targetMarker(UUID player, DiagramInteractionSnapshot interaction) {
-        if (!interaction.active() || interaction.nomination() || !interaction.selected(player)) return null;
-        String ability = interaction.abilityId();
-        if (ability != null && ability.endsWith("_kill")) return KILL_MARKER_TEXTURE;
-        if ("monk_protect".equals(ability)) return PROTECTED_MARKER_TEXTURE;
-        return GENERIC_MARKER_TEXTURE;
+        if (!interaction.active() || !interaction.selected(player)) return null;
+        if (interaction.nomination()) return NOMINATED_MARKER_TEXTURE;
+        return markerForPresentation(interaction.abilityId());
+    }
+
+    private static Identifier markerForPresentation(String presentation) {
+        if (presentation == null) return GENERIC_MARKER_TEXTURE;
+        if (presentation.endsWith("_kill") || "slayer_shot".equals(presentation)) presentation = "kill";
+        else if ("monk_protect".equals(presentation)) presentation = "protect";
+        else if ("poisoner_poison".equals(presentation)) presentation = "poison";
+        else if (presentation.endsWith("_curse")) presentation = "curse";
+        else if (presentation.endsWith("_info")) presentation = "investigate";
+        else if (presentation.endsWith("_guess") || "juggler_guesses".equals(presentation)) presentation = "guess";
+        else if (presentation.endsWith("_choose") || "moonchild_choice".equals(presentation)) presentation = "choose";
+        return switch (presentation) {
+            case "kill" -> KILL_MARKER_TEXTURE;
+            case "protect" -> PROTECTED_MARKER_TEXTURE;
+            case "poison" -> POISON_MARKER_TEXTURE;
+            case "curse" -> CURSE_MARKER_TEXTURE;
+            case "investigate" -> INVESTIGATE_MARKER_TEXTURE;
+            case "guess" -> GUESS_MARKER_TEXTURE;
+            case "choose" -> CHOOSE_MARKER_TEXTURE;
+            case "nominate" -> NOMINATED_MARKER_TEXTURE;
+            default -> GENERIC_MARKER_TEXTURE;
+        };
+    }
+
+    private static Identifier historicMarker(List<AbilityView> actions, UUID player) {
+        for (AbilityView action : actions) {
+            var target = action.selectedTarget();
+            if (target != null && target.players().contains(player)) return markerForPresentation(action.presentationId());
+        }
+        return null;
     }
 
     private static Identifier badTeamTexture(DiagramPlayer player,
@@ -147,15 +200,13 @@ final class PlayerDiagramRenderer {
 
     private static void blitScaledTexture(GuiGraphicsExtractor graphics, Identifier texture, int x, int y,
             int width, int height, int sourceWidth, int sourceHeight) {
-        graphics.blit(RenderPipelines.GUI_TEXTURED, texture, x, y, 0, 0,
-            width, height, sourceWidth, sourceHeight, sourceWidth, sourceHeight);
+        blitScaledTexture(graphics, texture, x, y, width, height, sourceWidth, sourceHeight, 0xFFFFFFFF);
     }
 
-    private static void extractOwnActionBackdrops(GuiGraphicsExtractor graphics, int x, int y, int size, List<AbilityView> actions) {
-        for (int index = 0; index < actions.size(); index++) {
-            int padding = index + 1;
-            graphics.outline(x - padding, y - padding, size + padding * 2, size + padding * 2, 0xFFFFFFFF);
-        }
+    private static void blitScaledTexture(GuiGraphicsExtractor graphics, Identifier texture, int x, int y,
+            int width, int height, int sourceWidth, int sourceHeight, int color) {
+        graphics.blit(RenderPipelines.GUI_TEXTURED, texture, x, y, 0, 0,
+            width, height, sourceWidth, sourceHeight, sourceWidth, sourceHeight, color);
     }
 
     void extractTooltip(GuiGraphicsExtractor graphics, Minecraft minecraft, PlayerGameView view,

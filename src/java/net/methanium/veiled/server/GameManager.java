@@ -23,6 +23,7 @@ import net.methanium.veiled.config.GameSettingKey;
 import net.methanium.veiled.config.WaitingConfig;
 import net.methanium.veiled.debug.MatchAuditStore;
 import net.methanium.veiled.game.GameSession;
+import net.methanium.veiled.game.ShutdownProgress;
 import net.methanium.veiled.game.MatchId;
 import net.methanium.veiled.game.ContentCatalog;
 import net.methanium.veiled.game.GameState;
@@ -35,6 +36,7 @@ import net.methanium.veiled.game.role.RolePoolValidator;
 import net.methanium.veiled.game.role.RosterPlanner;
 import net.methanium.veiled.network.payload.RolePoolOperation;
 import net.methanium.veiled.server.match.MinecraftPresentation;
+import net.methanium.veiled.command.CommandTreeSync;
 import net.methanium.veiled.map.MapAdministrationService;
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.MapEditorService;
@@ -63,6 +65,7 @@ import net.minecraft.world.level.GameType;
 
 public final class GameManager {
     private final MinecraftServer server;
+    private final CommandTreeSync commandTreeSync;
     private WaitingConfig waitingConfig;
     private final HandStateService hands = new HandStateService();
     private final WaitingRosterStore waitingRosterStore;
@@ -93,13 +96,6 @@ public final class GameManager {
     private final java.util.Map<GameSession, AncillaryShutdownRetry> pendingAncillaryShutdowns =
         new IdentityHashMap<>();
 
-    private static final long ANCILLARY_RETRY_INITIAL_TICKS = 20L;
-    private static final long ANCILLARY_RETRY_MAX_TICKS = 20L * 30L;
-    private static final long FAILED_START_RETRY_INITIAL_TICKS = 20L;
-    private static final long FAILED_START_RETRY_MAX_TICKS = 20L * 10L;
-    private static final long RETRY_WARNING_INTERVAL_TICKS = 20L * 60L * 10L;
-    private static final long FINISH_RETRY_INITIAL_TICKS = 20L;
-    private static final long FINISH_RETRY_MAX_TICKS = 20L * 10L;
     private int finishRetryFailures;
     private long finishRetryNotBeforeTick;
 
@@ -112,7 +108,7 @@ public final class GameManager {
 
         private AncillaryShutdownRetry(long queuedAtTick) {
             this.queuedAtTick = queuedAtTick;
-            this.nextAttemptTick = queuedAtTick + ANCILLARY_RETRY_INITIAL_TICKS;
+            this.nextAttemptTick = queuedAtTick + RetryPolicy.ANCILLARY_INITIAL_TICKS;
         }
     }
 
@@ -132,7 +128,7 @@ public final class GameManager {
             this.session = session;
             this.runtimeMap = runtimeMap;
             this.queuedAtTick = queuedAtTick;
-            this.nextAttemptTick = queuedAtTick + FAILED_START_RETRY_INITIAL_TICKS;
+            this.nextAttemptTick = queuedAtTick + RetryPolicy.FAILED_START_INITIAL_TICKS;
         }
     }
 
@@ -152,6 +148,7 @@ public final class GameManager {
 
     public GameManager(MinecraftServer server, ServerNextTickQueue nextTick) {
         this.server = server;
+        commandTreeSync = new CommandTreeSync(server);
         waitingRosterStore = WaitingRosterStore.defaultStore();
         waitingRoster = waitingRosterStore.load();
         MinecraftPresentation.clearStaleMatchTeam(server);
@@ -191,9 +188,10 @@ public final class GameManager {
         sessions = new GameSessionFactory(server, hands, worldHost, MatchAuditStore.defaultStore(), content);
         var editorRegistry = new EditorRuntimeRegistry();
         mapAdmin = new MapAdministrationService(new MapEditorService(maps, editorRegistry),
-            () -> session() == null && pendingMatchStart == null);
+            this::isWaitingOperational);
         editorWorlds = new MapEditorWorldController(server, nextTick, mapAdmin, maps, worldHost,
-            new MapRevisionCommitter(worldHost, transactionStore), editorRegistry);
+            new MapRevisionCommitter(worldHost, transactionStore), editorRegistry,
+            commandTreeSync::refreshAdministrators);
     }
 
     public void tick() {
@@ -251,6 +249,7 @@ public final class GameManager {
                 preparedRoster, matchSeed, rolePool);
             pendingMatchStart = new PendingMatchStart(matchId, candidate, runtimeMap,
                 worldHost.prepareMatchWorld(runtimeMap));
+            commandTreeSync.refreshAll();
         } catch (RuntimeException failure) {
             activeMatch = null;
             RuntimeException cleanupFailure = null;
@@ -265,12 +264,13 @@ public final class GameManager {
                     pending.lastFailure = summarizeFailure(attempt.failure());
                     pending.lastLogTick = tick;
                     pendingFailedStartCleanup = pending;
+                    commandTreeSync.refreshAll();
                     net.methanium.veiled.Veiled.LOGGER.error(
                         "Match {} failed to start; runtime {} remains owned by the failed-start cleanup queue",
                         matchId, runtimeMap.runtimeId(), attempt.failure());
                 }
             } else if (candidate != null) {
-                GameSession.ShutdownProgress shutdown = candidate.attemptShutdown();
+                ShutdownProgress shutdown = candidate.attemptShutdown();
                 cleanupFailure = appendFailure(cleanupFailure, shutdown.worldFailure());
                 cleanupFailure = appendFailure(cleanupFailure, shutdown.ancillaryFailure());
                 if (!shutdown.ancillaryComplete()) queueAncillaryShutdown(candidate, tick);
@@ -284,6 +284,7 @@ public final class GameManager {
         PendingMatchStart pending = pendingMatchStart;
         if (pending == null || !pending.ready().isDone()) return;
         pendingMatchStart = null;
+        commandTreeSync.refreshAll();
         try {
             pending.ready().join();
             if (cancelPendingMatchStart) {
@@ -295,6 +296,7 @@ public final class GameManager {
             finishRetryNotBeforeTick = 0;
             activeMatch = new ActiveMatch(pending.session(), pending.runtime());
             pending.session().start();
+            commandTreeSync.refreshAll();
         } catch (RuntimeException failure) {
             activeMatch = null;
             PendingFailedStartCleanup cleanup = new PendingFailedStartCleanup(
@@ -304,6 +306,7 @@ public final class GameManager {
                 cleanup.failures = 1;
                 cleanup.nextAttemptTick = tick + failedStartRetryDelay(cleanup.failures);
                 pendingFailedStartCleanup = cleanup;
+                commandTreeSync.refreshAll();
             }
             if (attempt.failure() != null) failure.addSuppressed(attempt.failure());
             net.methanium.veiled.Veiled.LOGGER.error("Could not start match {} after map preparation",
@@ -445,6 +448,38 @@ public final class GameManager {
         return session() == null ? List.of() : session().auditEntries();
     }
     public WaitingConfig waitingConfig() { return waitingConfig; }
+
+    private boolean isWaitingOperational() {
+        return session() == null
+            && pendingMatchStart == null
+            && pendingFailedStartCleanup == null;
+    }
+
+    public AdministrationAvailability administrationAvailability(UUID administrator) {
+        boolean active = session() != null;
+        boolean starting = pendingMatchStart != null;
+        boolean failedCleanup = pendingFailedStartCleanup != null;
+        boolean editorOpen = administrator != null && mapAdmin.hasActiveSession(administrator);
+        boolean editorLoading = administrator != null && editorWorlds.hasPendingPreparation(administrator);
+        boolean operational = isWaitingOperational();
+        boolean canStart = operational
+            && !mapAdmin.hasActiveSessions()
+            && !editorWorlds.hasPendingPreparation()
+            && !editorWorlds.hasDeferredCleanup()
+            && pendingPreviews.isEmpty();
+
+        return new AdministrationAvailability(
+            operational,
+            active,
+            starting,
+            failedCleanup,
+            editorOpen,
+            editorLoading,
+            editorWorlds.hasDeferredCleanup(),
+            canStart,
+            hasPendingCleanup()
+        );
+    }
 
     public List<UUID> lobbyPlayers() {
         return session() == null ? waitingParticipants() : session().players().stream().map(GamePlayer::id).toList();
@@ -876,7 +911,7 @@ public final class GameManager {
     public void finishSession(GameSession finished) {
         ActiveMatch active = activeMatch;
         if (active == null || active.session() != finished) return;
-        GameSession.ShutdownProgress progress = finished.attemptShutdown();
+        ShutdownProgress progress = finished.attemptShutdown();
         if (!progress.worldReleaseReady()) {
             RuntimeException failure = progress.worldFailure();
             if (failure == null) failure = new IllegalStateException("Match is not ready for world release");
@@ -885,6 +920,7 @@ public final class GameManager {
         }
         worldHost.release(active.runtimeMap());
         activeMatch = null;
+        commandTreeSync.refreshAll();
         try {
             resetHands();
         } catch (RuntimeException exception) {
@@ -906,18 +942,16 @@ public final class GameManager {
     }
 
     private static long ancillaryRetryDelay(int failures) {
-        int shift = Math.min(failures, 4);
-        return Math.min(ANCILLARY_RETRY_INITIAL_TICKS << shift, ANCILLARY_RETRY_MAX_TICKS);
+        return RetryPolicy.ancillaryDelay(failures);
     }
 
     private static long failedStartRetryDelay(int failures) {
-        int shift = Math.min(Math.max(failures - 1, 0), 3);
-        return Math.min(FAILED_START_RETRY_INITIAL_TICKS << shift, FAILED_START_RETRY_MAX_TICKS);
+        return RetryPolicy.failedStartDelay(failures);
     }
 
     private FailedStartCleanupAttempt attemptFailedStartCleanup(PendingFailedStartCleanup pending) {
         RuntimeException failure = null;
-        GameSession.ShutdownProgress shutdown = null;
+        ShutdownProgress shutdown = null;
         if (pending.session != null) {
             shutdown = pending.session.attemptShutdown();
             failure = appendFailure(failure, shutdown.worldFailure());
@@ -946,6 +980,7 @@ public final class GameManager {
         FailedStartCleanupAttempt attempt = attemptFailedStartCleanup(pending);
         if (attempt.complete()) {
             pendingFailedStartCleanup = null;
+            commandTreeSync.refreshAll();
             net.methanium.veiled.Veiled.LOGGER.info(
                 "Completed cleanup of failed match startup {} runtime {} after {} retry failure(s)",
                 pending.matchId, pending.runtimeMap.runtimeId(), pending.failures);
@@ -974,9 +1009,7 @@ public final class GameManager {
     }
 
     private static boolean shouldLogRetryFailure(int failures, long tick, long lastLogTick) {
-        if (failures <= 3) return true;
-        if ((failures & (failures - 1)) == 0) return true;
-        return tick - lastLogTick >= RETRY_WARNING_INTERVAL_TICKS;
+        return RetryPolicy.shouldLog(failures, tick, lastLogTick);
     }
 
     private void retryAncillaryShutdowns(long tick) {
@@ -986,7 +1019,7 @@ public final class GameManager {
             GameSession session = entry.getKey();
             AncillaryShutdownRetry retry = entry.getValue();
             if (tick < retry.nextAttemptTick) continue;
-            GameSession.ShutdownProgress progress = session.attemptShutdown();
+            ShutdownProgress progress = session.attemptShutdown();
             if (progress.ancillaryComplete()) {
                 iterator.remove();
                 net.methanium.veiled.Veiled.LOGGER.info(
@@ -1008,8 +1041,7 @@ public final class GameManager {
     }
 
     static long finishRetryDelay(int failures) {
-        int shift = Math.min(Math.max(failures - 1, 0), 4);
-        return Math.min(FINISH_RETRY_INITIAL_TICKS << shift, FINISH_RETRY_MAX_TICKS);
+        return RetryPolicy.finishDelay(failures);
     }
 
     private void tryFinishAutomatically(GameSession active, long tick) {
@@ -1100,9 +1132,10 @@ public final class GameManager {
     }
 
     private void requireWaiting() {
+        if (isWaitingOperational()) return;
         if (session() != null) throw new GameRuleException("WAITING_STATE_REQUIRED");
         if (pendingMatchStart != null) throw new VeiledOperationException("A match map is still loading");
-        if (pendingFailedStartCleanup != null) throw new VeiledOperationException(List.of(
+        throw new VeiledOperationException(List.of(
             "A failed match startup is still being cleaned up. Runtime: "
                 + pendingFailedStartCleanup.runtimeMap.runtimeId()));
     }

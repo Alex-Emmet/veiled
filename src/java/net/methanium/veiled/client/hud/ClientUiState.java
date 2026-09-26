@@ -112,7 +112,7 @@ public final class ClientUiState {
             case HOUSE -> Component.translatable("hud.veiled.position.house");
             case MEETING_SEAT -> Component.translatable("hud.veiled.position.meeting_seat");
             case EXECUTION_SLOT -> Component.translatable("hud.veiled.position.execution_slot");
-            case FREE, WAITING -> Component.empty();
+            case FREE -> Component.empty();
         };
     }
 

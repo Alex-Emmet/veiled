@@ -9,6 +9,7 @@ import java.util.function.Consumer;
 import net.minecraft.server.level.ServerPlayer;
 import net.methanium.veiled.config.GameConfig;
 import net.methanium.veiled.config.GameConfigValidator;
+import net.methanium.veiled.server.VeiledOperationException;
 
 public final class MapEditorService {
     private final Map<UUID, MapEditorSession> sessions = new HashMap<>();
@@ -22,7 +23,7 @@ public final class MapEditorService {
     }
 
     public synchronized void requireCanCreate(ServerPlayer admin, String id) {
-        if (sessions.containsKey(admin.getUUID())) throw new IllegalStateException("You are already editing a map.");
+        if (sessions.containsKey(admin.getUUID())) throw new VeiledOperationException("You are already editing a map.");
         if (maps.get(id) != null || maps.getLegacy(id) != null) {
             throw new IllegalArgumentException("Map already exists: " + id);
         }
@@ -30,7 +31,7 @@ public final class MapEditorService {
     }
 
     public synchronized void requireCanEdit(ServerPlayer admin, String id) {
-        if (sessions.containsKey(admin.getUUID())) throw new IllegalStateException("You are already editing a map.");
+        if (sessions.containsKey(admin.getUUID())) throw new VeiledOperationException("You are already editing a map.");
         if (maps.get(id) == null) throw new IllegalArgumentException("Unknown map: " + id);
         refuseConcurrent(admin, id);
     }
@@ -38,6 +39,10 @@ public final class MapEditorService {
     public synchronized MapDraft editing(UUID administrator) {
         MapEditorSession session = sessions.get(administrator);
         return session == null ? null : session.draft();
+    }
+
+    public synchronized boolean hasActiveSession(UUID administrator) {
+        return sessions.containsKey(administrator);
     }
 
     public synchronized MapDraft createMap(ServerPlayer admin, String id, double radius) {
@@ -79,7 +84,7 @@ public final class MapEditorService {
 
     public synchronized MapDefinition prepareSave(ServerPlayer admin) {
         MapDraft draft = editing(admin.getUUID());
-        if (draft == null) throw new IllegalStateException("No map edit in progress");
+        if (draft == null) throw new VeiledOperationException("No map edit in progress.");
         MapDefinition map = draft.build();
         MapDefinition current = maps.get(draft.id());
         if (!draft.newMap() && (current == null || current.revision() != draft.baseRevision())) {
@@ -113,9 +118,22 @@ public final class MapEditorService {
 
     public synchronized boolean hasActiveSessionFor(String mapId) { return owners.containsKey(mapId); }
 
-    public synchronized void undo(ServerPlayer admin) { session(admin).undo(); }
+    public synchronized void undo(ServerPlayer admin) {
+        if (!session(admin).undo()) throw new VeiledOperationException("Nothing to undo.");
+    }
 
-    public synchronized void redo(ServerPlayer admin) { session(admin).redo(); }
+    public synchronized void redo(ServerPlayer admin) {
+        if (!session(admin).redo()) throw new VeiledOperationException("Nothing to redo.");
+    }
+
+    public synchronized MapEditorStatus status(UUID administrator) {
+        MapEditorSession session = sessions.get(administrator);
+        if (session == null) return null;
+        MapDefinition definition = session.draft().build();
+        return new MapEditorStatus(administrator, session.sessionId(), session.editorRevision(),
+            session.dirty(), session.canUndo(), session.canRedo(), definition,
+            maps.validateDefinition(definition));
+    }
 
     public synchronized net.methanium.veiled.map.validation.ValidationReport validationReport(ServerPlayer admin) {
         MapDraft draft = editing(admin.getUUID());
@@ -130,7 +148,7 @@ public final class MapEditorService {
 
     private void refuseConcurrent(ServerPlayer admin, String id) {
         UUID owner = owners.get(id);
-        if (owner != null && !owner.equals(admin.getUUID())) throw new IllegalStateException("Map is already being edited");
+        if (owner != null && !owner.equals(admin.getUUID())) throw new VeiledOperationException("Map is already being edited.");
     }
 
     public synchronized void setDaySpawn(ServerPlayer admin, double radius) { mutate(admin, draft -> draft.setDaySpawn(fromPlayer(admin, radius))); }
@@ -180,13 +198,13 @@ public final class MapEditorService {
 
     private MapEditorSession session(ServerPlayer admin) {
         MapEditorSession session = sessions.get(admin.getUUID());
-        if (session == null) throw new IllegalStateException("No map edit in progress");
+        if (session == null) throw new VeiledOperationException("No map edit in progress.");
         return session;
     }
 
     private MapDraft draft(ServerPlayer admin) {
         MapDraft draft = editing(admin.getUUID());
-        if (draft == null) throw new IllegalStateException("No map edit in progress");
+        if (draft == null) throw new VeiledOperationException("No map edit in progress.");
         return draft;
     }
 

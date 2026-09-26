@@ -24,6 +24,7 @@ public final class MapEditorWorldController {
     private final WorldHost worlds;
     private final MapRevisionCommitter revisionCommitter;
     private final EditorRuntimeRegistry runtimes;
+    private final Runnable availabilityChanged;
     private final Map<String, RuntimeMap> deferredCleanup = new HashMap<>();
     private final Map<UUID, PendingEditor> pending = new HashMap<>();
 
@@ -45,7 +46,8 @@ public final class MapEditorWorldController {
 
     public MapEditorWorldController(MinecraftServer server, ServerNextTickQueue nextTick,
             MapAdministrationService maps, MapRepository repository, WorldHost worlds,
-            MapRevisionCommitter revisionCommitter, EditorRuntimeRegistry runtimes) {
+            MapRevisionCommitter revisionCommitter, EditorRuntimeRegistry runtimes,
+            Runnable availabilityChanged) {
         this.server = server;
         this.nextTick = nextTick;
         this.maps = maps;
@@ -53,6 +55,7 @@ public final class MapEditorWorldController {
         this.worlds = worlds;
         this.revisionCommitter = revisionCommitter;
         this.runtimes = runtimes;
+        this.availabilityChanged = availabilityChanged;
     }
 
     public void open(ServerPlayer editor, String mapId) {
@@ -156,6 +159,7 @@ public final class MapEditorWorldController {
         try {
             PendingEditor work = new PendingEditor(editor, mapId, runtime, open);
             pending.put(editor.getUUID(), work);
+            availabilityChanged.run();
             nextTick.schedule(server, () -> {
                 if (pending.get(editor.getUUID()) != work) return;
                 if (work.cancelled) {
@@ -183,11 +187,13 @@ public final class MapEditorWorldController {
             if (work.ready == null) continue;
             if (!work.ready.isDone()) continue;
             pending.remove(work.editor.getUUID(), work);
+            availabilityChanged.run();
             try {
                 work.ready.getNow(null);
                 if (!work.cancelled && work.editor.level().getServer().getPlayerList()
                         .getPlayer(work.editor.getUUID()) == work.editor) {
                     work.open.run();
+                    availabilityChanged.run();
                     continue;
                 }
             } catch (RuntimeException failure) {
@@ -196,6 +202,7 @@ public final class MapEditorWorldController {
             }
             runtimes.remove(work.editor.getUUID(), work.runtime);
             maps.abandonStaleSession(work.editor.getUUID());
+            availabilityChanged.run();
             try { discard(work.editor, work.runtime); }
             catch (RuntimeException cleanup) {
                 deferredCleanup.put(work.runtime.runtimeId(), work.runtime);
@@ -207,6 +214,10 @@ public final class MapEditorWorldController {
 
     public boolean hasPendingPreparation() { return !pending.isEmpty(); }
 
+    public boolean hasPendingPreparation(UUID administrator) {
+        return pending.containsKey(administrator);
+    }
+
     public void save(ServerPlayer editor) {
         savePrepared(editor, maps.prepareSave(editor));
     }
@@ -214,6 +225,7 @@ public final class MapEditorWorldController {
     public void savePrepared(ServerPlayer editor, MapDefinition definition) {
         RuntimeMap runtime = runtimes.require(editor.getUUID());
         revisionCommitter.commit(runtime, definition, () -> maps.commitSave(editor, definition));
+        availabilityChanged.run();
         try {
             release(editor, runtime);
         } catch (RuntimeException cleanup) {
@@ -234,6 +246,7 @@ public final class MapEditorWorldController {
         RuntimeMap runtime = runtimes.get(editor.getUUID());
         if (runtime != null) release(editor, runtime);
         maps.cancel(editor);
+        availabilityChanged.run();
     }
 
     public void deferDisconnected(UUID editorId) {
