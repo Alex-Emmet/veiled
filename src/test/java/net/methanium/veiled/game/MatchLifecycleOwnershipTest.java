@@ -123,5 +123,7 @@ class MatchLifecycleOwnershipTest {
         assertFalse(progress.ancillaryComplete());
         org.junit.jupiter.api.Assertions.assertEquals(null, progress.worldFailure());
         org.junit.jupiter.api.Assertions.assertTrue(progress.ancillaryFailure() != null);
+        assertTrue(session.pendingAncillaryShutdownSteps().stream()
+            .anyMatch(step -> step.startsWith("session-ended-views:")));
     }
 }

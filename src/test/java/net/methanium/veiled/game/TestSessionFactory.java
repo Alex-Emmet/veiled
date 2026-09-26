@@ -28,16 +28,21 @@ final class TestSessionFactory {
     }
 
     private static GameSession create(int count, long nightMinimumTicks) {
+        net.methanium.veiled.game.ability.AbilityRegistry.initialize();
+        net.methanium.veiled.game.role.RoleRegistry.initialize();
+        Set<String> rolePool = net.methanium.veiled.game.role.RoleRegistry.all().stream()
+            .map(net.methanium.veiled.game.role.RoleDefinition::id)
+            .collect(java.util.stream.Collectors.toUnmodifiableSet());
         List<UUID> ids = java.util.stream.IntStream.range(0, count)
             .mapToObj(ignored -> UUID.randomUUID())
             .toList();
-        var preset = new ArchetypePreset("test", Map.of(count, new RosterCounts(count, 0, 0, 0)), Set.of());
+        var preset = new ArchetypePreset("test", Map.of(count, new RosterCounts(count, 0, 0, 0)), rolePool);
         var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, nightMinimumTicks,
             1, 1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(count, 0, 0, 0));
         var map = new MapDefinition(2, "test", "test", "minecraft:overworld", null, null,
             List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), 0);
-        return create(new WaitingConfig(null, "test", config), preset, ids, map, roster);
+        return create(new WaitingConfig(null, "test", config), preset, ids, map, roster, rolePool);
     }
 
     static GameSession create(WaitingConfig waiting, ArchetypePreset preset, List<UUID> ids,
@@ -52,8 +57,14 @@ final class TestSessionFactory {
 
     static GameSession create(MatchId matchId, WaitingConfig waiting, ArchetypePreset preset, List<UUID> ids,
             MapDefinition map, RoleRoster roster) {
-        return create(matchId, waiting, preset, ids, map, roster,
-            ContentCatalog.fromRegistries().possibleRoleIds(preset));
+        ContentCatalog content = ContentCatalog.fromRegistries();
+        Set<String> rolePool = content.possibleRoleIds(preset);
+        if (new net.methanium.veiled.game.role.RosterPlanner(content)
+                .publicScenarios(preset, ids.size(), rolePool).isEmpty()) {
+            rolePool = content.allRoles().stream().map(net.methanium.veiled.game.role.RoleDefinition::id)
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+        }
+        return create(matchId, waiting, preset, ids, map, roster, rolePool);
     }
 
     static GameSession create(MatchId matchId, WaitingConfig waiting, ArchetypePreset preset, List<UUID> ids,

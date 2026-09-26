@@ -52,6 +52,7 @@ public final class VeiledCommands {
             .then(mapCommands())
             .then(configCommands())
             .then(auditCommands())
+            .then(cleanupCommands())
             .then(Commands.literal("check").executes(context -> execute(context, "Check game", () -> {
                 GameManager manager = manager(context.getSource());
                 GameStartCheck check = manager.checkStart();
@@ -538,6 +539,9 @@ public final class VeiledCommands {
         lines.add("State: " + manager.state());
         lines.add("Lobby players: " + manager.lobbyPlayers().size());
         lines.add("Online players: " + source.getServer().getPlayerList().getPlayers().size());
+        var failedStart = manager.failedStartCleanupStatus();
+        lines.add("Failed-start cleanup: " + (failedStart.isPresent() ? failedStart.get().runtimeId() : "none"));
+        lines.add("Pending ancillary cleanup: " + manager.ancillaryCleanupStatuses().size());
         lines.add("Preset: " + valueOrNone(manager.waitingConfig().presetId()));
         MapDefinition selected = manager.waitingConfig().mapId() == null ? null : manager.maps().get(manager.waitingConfig().mapId());
         lines.add("Map: " + (selected == null ? "none" : selected.id()));
@@ -554,6 +558,39 @@ public final class VeiledCommands {
         }
         send(source, lines);
         return 1;
+    }
+
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> cleanupCommands() {
+        return Commands.literal("cleanup")
+            .then(Commands.literal("status").executes(context -> execute(context, "Show cleanup status",
+                () -> showCleanupStatus(context.getSource()))))
+            .then(Commands.literal("retry").executes(context -> execute(context, "Retry cleanup", () -> {
+                int attempted = manager(context.getSource()).retryCleanupNow();
+                send(context.getSource(), "Retried " + attempted + " pending cleanup operation(s).");
+            })));
+    }
+
+    private static void showCleanupStatus(CommandSourceStack source) {
+        GameManager manager = manager(source);
+        List<String> lines = new ArrayList<>();
+        var failedStart = manager.failedStartCleanupStatus();
+        if (failedStart.isPresent()) {
+            var status = failedStart.get();
+            lines.add("Failed-start cleanup:");
+            lines.add("- match=" + status.matchId() + ", runtime=" + status.runtimeId()
+                + ", failures=" + status.failures() + ", queued=" + status.queuedTicks() + " ticks"
+                + ", retry-in=" + status.nextRetryTicks() + " ticks, last=" + valueOrNone(status.lastFailure()));
+        } else lines.add("Failed-start cleanup: none");
+        List<GameManager.AncillaryCleanupStatus> ancillary = manager.ancillaryCleanupStatuses();
+        if (ancillary.isEmpty()) lines.add("Ancillary cleanup: none");
+        else {
+            lines.add("Ancillary cleanup (" + ancillary.size() + "):");
+            for (var status : ancillary) lines.add("- match=" + status.matchId()
+                + ", failures=" + status.failures() + ", pending=" + status.pendingSteps()
+                + ", queued=" + status.queuedTicks() + " ticks, retry-in=" + status.nextRetryTicks()
+                + " ticks, last=" + valueOrNone(status.lastFailure()));
+        }
+        send(source, lines);
     }
 
     private static int showPlayers(CommandSourceStack source) {

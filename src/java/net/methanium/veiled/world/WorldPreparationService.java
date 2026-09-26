@@ -4,6 +4,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 import net.methanium.veiled.map.MapDefinition;
+import net.methanium.veiled.map.CircularPlayArea;
 import net.methanium.veiled.map.PositionRegion;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
@@ -30,14 +31,19 @@ public final class WorldPreparationService {
     }
 
     public void prepareMatch(ServerLevel level, MapDefinition map) {
+        for (long packed : matchChunks(map)) level.getChunk(ChunkPos.getX(packed), ChunkPos.getZ(packed));
+    }
+
+    Set<Long> matchChunks(MapDefinition map) {
         Set<Long> chunks = new HashSet<>();
+        addPlayArea(chunks, map.playArea());
         add(chunks, map.daySpawn());
         for (var slot : map.playerSlots()) {
             add(chunks, slot.house());
             add(chunks, slot.meetingSeat());
         }
         for (PositionRegion region : map.executionPositions()) add(chunks, region);
-        for (long packed : chunks) level.getChunk(ChunkPos.getX(packed), ChunkPos.getZ(packed));
+        return Set.copyOf(chunks);
     }
 
     public void preparePreview(ServerLevel level, MapDefinition map) {
@@ -51,5 +57,18 @@ public final class WorldPreparationService {
         int x = SectionPos.blockToSectionCoord(Mth.floor(region.x()));
         int z = SectionPos.blockToSectionCoord(Mth.floor(region.z()));
         chunks.add(ChunkPos.pack(x, z));
+    }
+
+    private static void addPlayArea(Set<Long> chunks, CircularPlayArea area) {
+        if (area == null) return;
+        int minChunkX = SectionPos.blockToSectionCoord(Mth.floor(area.centerX() - area.radius()));
+        int maxChunkX = SectionPos.blockToSectionCoord(Mth.floor(area.centerX() + area.radius()));
+        int minChunkZ = SectionPos.blockToSectionCoord(Mth.floor(area.centerZ() - area.radius()));
+        int maxChunkZ = SectionPos.blockToSectionCoord(Mth.floor(area.centerZ() + area.radius()));
+        for (int chunkX = minChunkX; chunkX <= maxChunkX; chunkX++) {
+            for (int chunkZ = minChunkZ; chunkZ <= maxChunkZ; chunkZ++) {
+                chunks.add(ChunkPos.pack(chunkX, chunkZ));
+            }
+        }
     }
 }

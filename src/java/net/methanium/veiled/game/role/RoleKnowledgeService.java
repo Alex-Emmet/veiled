@@ -4,7 +4,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-import net.methanium.veiled.config.ArchetypePreset;
 import net.methanium.veiled.game.GameRandom;
 import net.methanium.veiled.game.GameSession;
 
@@ -16,14 +15,9 @@ public final class RoleKnowledgeService {
     }
 
     public List<RoleDefinition> randomSafeClaimRoles(int amount, GameRandom random) {
-        ArchetypePreset preset = session.publicPreset();
-        Set<String> unavailable = new LinkedHashSet<>();
-        session.roster().selectedRoles().stream().map(RoleDefinition::id).forEach(unavailable::add);
-        for (var player : session.players()) {
-            if (player.role() == null) continue;
-            RoleDefinition apparent = player.role().apparentDefinition();
-            if (apparent != null) unavailable.add(apparent.id());
-        }
+        Set<String> unavailable = session.roster().selectedRoles().stream()
+            .map(RoleDefinition::id)
+            .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
 
         List<RoleDefinition> candidates = session.possibleRoleIds().stream()
             .map(session.content()::role)

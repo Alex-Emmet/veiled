@@ -5,6 +5,7 @@ import java.util.Deque;
 import java.util.List;
 
 import net.methanium.veiled.game.GameSession;
+import net.methanium.veiled.game.DeathCause;
 import net.methanium.veiled.game.action.AbilityResolution;
 import net.methanium.veiled.game.event.GameEvent;
 import net.methanium.veiled.game.prompt.PendingAbilityPrompt;
@@ -43,7 +44,7 @@ public final class RuleResolutionCoordinator {
                 List<PendingAbilityPrompt> prompts = session.events().collectPrompts(candidates);
                 if (!prompts.isEmpty()) {
                     session.prompts().openBatch(prompts);
-        session.views().publishAll();
+                    session.views().publishAll();
                     return;
                 }
             }
@@ -59,7 +60,7 @@ public final class RuleResolutionCoordinator {
     }
 
     public void apply(List<AbilityResolution> results) {
-        var applied = session.effects().apply(results, net.methanium.veiled.game.DeathCause.ABILITY);
+        var applied = session.effects().apply(results, DeathCause.ABILITY);
         enqueueBatch(applied.producedEvents());
     }
 }

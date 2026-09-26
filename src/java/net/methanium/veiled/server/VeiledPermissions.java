@@ -14,7 +14,7 @@ public final class VeiledPermissions {
         if (Commands.hasPermission(Commands.LEVEL_MODERATORS).test(source)) return true;
 
         MinecraftServer server = source.getServer();
-        if (!server.isSingleplayer()) return false;
+        if (server == null || !server.isSingleplayer()) return false;
 
         ServerPlayer player = source.getPlayer();
         if (player == null) return false;

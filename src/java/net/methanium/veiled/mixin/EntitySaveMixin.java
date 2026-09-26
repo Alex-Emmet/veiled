@@ -1,8 +1,9 @@
 package net.methanium.veiled.mixin;
 
+import net.methanium.veiled.Veiled;
 import net.methanium.veiled.server.GameManager;
-import net.methanium.veiled.server.PlayerPersistenceAnchor;
 import net.methanium.veiled.server.ServerRuntime;
+import net.methanium.veiled.world.RuntimeDimensionIds;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.storage.ValueOutput;
@@ -17,9 +18,17 @@ public abstract class EntitySaveMixin {
     private void veiled$replaceDisposablePlayerPosition(ValueOutput output, CallbackInfo ci) {
         Object self = this;
         if (!(self instanceof ServerPlayer player)) return;
+        // Runtime identity does not depend on a lease or an active session.
+        if (!RuntimeDimensionIds.isRuntime(player.level())) return;
         GameManager manager = ServerRuntime.find(player.level().getServer());
-        if (manager == null) return;
-        java.util.Optional<PlayerPersistenceAnchor> anchor = manager.persistenceAnchorFor(player);
-        anchor.ifPresent(value -> value.writeTo(output));
+        if (manager == null) {
+            throw new IllegalStateException("Attempted to persist player " + player.getUUID()
+                + " from disposable runtime " + player.level().dimension().identifier()
+                + " without an initialized Veiled GameManager");
+        }
+        var anchor = manager.permanentPersistenceAnchor();
+        Veiled.LOGGER.debug("Serializing runtime player {} from {} using permanent anchor {}",
+            player.getGameProfile().name(), player.level().dimension().identifier(), anchor.dimension().identifier());
+        anchor.writeTo(output);
     }
 }

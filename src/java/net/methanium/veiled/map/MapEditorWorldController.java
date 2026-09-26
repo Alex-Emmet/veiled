@@ -182,6 +182,10 @@ public final class MapEditorWorldController {
         return released;
     }
 
+    public boolean hasDeferredCleanup() {
+        return !deferredCleanup.isEmpty();
+    }
+
     public int retryDeferredCleanup() {
         int released = 0;
         RuntimeException failure = null;

@@ -68,9 +68,13 @@ public final class RosterPreflight {
             .anyMatch(role -> role.archetype() == RoleArchetype.INSTIGATOR)
             ? CoreRoleParameters.INSTIGATOR_SAFE_CLAIM_COUNT
             : 0;
-        long availableInstigatorClaims = absentVillagers - drunkClaims + absentBurdeners;
+        if (absentVillagers < drunkClaims) {
+            errors.add("Not enough absent Villager roles for Drunk apparent identities: "
+                + absentVillagers + " available, " + drunkClaims + " required.");
+        }
+        long availableInstigatorClaims = absentVillagers + absentBurdeners;
         if (availableInstigatorClaims < instigatorClaims) {
-            errors.add("Not enough absent Villager or Burdener roles for Instigator safe claims: "
+            errors.add("Not enough absent Good roles for Instigator safe claims: "
                 + availableInstigatorClaims + " available, " + instigatorClaims + " required.");
         }
         return List.copyOf(errors);

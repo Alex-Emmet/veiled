@@ -2,6 +2,7 @@ package net.methanium.veiled.client.screen;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.ClientRoleSetupState;
@@ -32,9 +33,9 @@ public final class RoleSetupScreen extends Screen {
         RoleSetupView view = ClientRoleSetupState.view();
         if (view == null) return;
         int listTop = listTop(view);
-        int navigationY = height - 94;
-        int backY = height - 46;
-        int listBottom = navigationY - 6;
+        int navigationY = navigationY();
+        int backY = backY();
+        int listBottom = validationTop() - 6;
         int pageSize = Math.max(1, (listBottom - listTop) / 22);
         List<SetupRow> rows = rows(view);
         int pages = Math.max(1, (rows.size() + pageSize - 1) / pageSize);
@@ -68,7 +69,7 @@ public final class RoleSetupScreen extends Screen {
                 page++; refresh();
             }).bounds(width / 2 + 80, navigationY, 70, 20).build());
         }
-        int controlsY = height - 70;
+        int controlsY = controlsY();
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.role_setup.enable_all"),
             ignored -> sendOperation(RolePoolOperation.ENABLE_ALL_PRESET))
             .bounds(width / 2 - 150, controlsY, 96, 20).build());
@@ -88,6 +89,24 @@ public final class RoleSetupScreen extends Screen {
 
     private int listTop(RoleSetupView view) {
         return 48 + view.archetypes().size() * (font.lineHeight + 2) + 8;
+    }
+
+    private int validationTop() { return height - 128; }
+    private int navigationY() { return height - 94; }
+    private int controlsY() { return height - 70; }
+    private int backY() { return height - 46; }
+
+    private static Component archetypeName(String archetype) {
+        return Component.translatable("archetype.veiled." + archetype.toLowerCase(Locale.ROOT));
+    }
+
+    private Component validationIssue(String message) {
+        if (font.width(message) <= 300) return Component.literal(message);
+        String shortened = message;
+        while (!shortened.isEmpty() && font.width(shortened + "...") > 300) {
+            shortened = shortened.substring(0, shortened.length() - 1);
+        }
+        return Component.literal(shortened + "...");
     }
 
     private List<SetupRow> rows(RoleSetupView view) {
@@ -114,28 +133,30 @@ public final class RoleSetupScreen extends Screen {
             graphics.text(font, players, width / 2 - font.width(players) / 2, 34, 0xFFFFFFFF, false);
             int summaryY = 48;
             for (var summary : view.archetypes()) {
-                Component line = Component.literal(summary.archetype() + "  preset " + summary.presetCount()
-                    + "  enabled " + summary.selectedCandidates());
+                Component line = archetypeName(summary.archetype()).copy().append(
+                    Component.literal("  preset " + summary.presetCount()
+                        + "  enabled " + summary.selectedCandidates()));
                 graphics.text(font, line, width / 2 - 150, summaryY, 0xFFFFFFFF, false);
                 summaryY += font.lineHeight + 2;
             }
             int listTop = listTop(view);
-            int pageSize = Math.max(1, (height - 100 - listTop) / 22);
+            int pageSize = Math.max(1, (validationTop() - 6 - listTop) / 22);
             List<SetupRow> rows = rows(view);
             for (int index = page * pageSize; index < Math.min(rows.size(), (page + 1) * pageSize); index++) {
                 if (rows.get(index) instanceof SetupRow.Header header) {
-                    graphics.text(font, Component.literal(header.archetype()), width / 2 - 150,
+                    graphics.text(font, archetypeName(header.archetype()), width / 2 - 150,
                         listTop + (index - page * pageSize) * 22 + 6, 0xFFFFCC66, false);
                 }
             }
             Component status = view.valid()
                 ? Component.translatable("screen.veiled.role_setup.valid")
                 : Component.translatable("screen.veiled.role_setup.invalid");
-            graphics.text(font, status, width / 2 - 150, height - 28,
+            int validationY = validationTop();
+            graphics.text(font, status, width / 2 - 150, validationY,
                 view.valid() ? 0xFF55FF55 : 0xFFFF5555, false);
             if (!view.valid() && !view.issues().isEmpty()) {
-                graphics.text(font, Component.literal(view.issues().get(0).message()), width / 2 - 150,
-                    height - 16, 0xFFFF5555, false);
+                graphics.text(font, validationIssue(view.issues().get(0).message()), width / 2 - 150,
+                    validationY + font.lineHeight + 2, 0xFFFF5555, false);
             }
         }
     }

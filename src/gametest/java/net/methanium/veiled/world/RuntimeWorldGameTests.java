@@ -14,11 +14,52 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.dimension.LevelStem;
+import net.minecraft.world.level.storage.LevelStorageSource;
 import net.methanium.veiled.map.PositionRegion;
 import net.methanium.veiled.server.PlayerDataSafety;
 import net.methanium.veiled.server.PlayerPersistenceAnchor;
 
 public final class RuntimeWorldGameTests {
+    private enum FailureStage { UNREGISTER, CLOSE }
+
+    private static final class FailOnceLifecycle implements ServerLevelLifecycle {
+        private final ServerLevelLifecycle delegate;
+        private final FailureStage stage;
+        private boolean failed;
+
+        private FailOnceLifecycle(ServerLevelLifecycle delegate, FailureStage stage) {
+            this.delegate = delegate;
+            this.stage = stage;
+        }
+
+        @Override
+        public ServerLevel attach(LevelStorageSource.LevelStorageAccess storage, ResourceKey<Level> key,
+                LevelStem stem) {
+            return delegate.attach(storage, key, stem);
+        }
+
+        @Override
+        public void unregister(ResourceKey<Level> key, ServerLevel level) {
+            if (stage == FailureStage.UNREGISTER && !failed) {
+                failed = true;
+                throw new IllegalStateException("synthetic unregister failure");
+            }
+            delegate.unregister(key, level);
+        }
+
+        @Override
+        public void close(ServerLevel level) {
+            if (stage == FailureStage.CLOSE && !failed) {
+                failed = true;
+                throw new IllegalStateException("synthetic close failure");
+            }
+            delegate.close(level);
+        }
+    }
+
     @GameTest(maxTicks = 100)
     public void runtimeTicksAndUnloads(GameTestHelper helper) {
         String id = "tick-" + UUID.randomUUID();
@@ -136,5 +177,49 @@ public final class RuntimeWorldGameTests {
         Files.deleteIfExists(playerFile);
         Files.deleteIfExists(playerDirectory.resolve(id + ".dat.pre-veiled-repair"));
         helper.succeed();
+    }
+
+    @GameTest(maxTicks = 100)
+    public void runtimeReleaseRetriesAfterUnregisterFailure(GameTestHelper helper) {
+        assertReleaseRetry(helper, FailureStage.UNREGISTER);
+    }
+
+    @GameTest(maxTicks = 100)
+    public void runtimeReleaseRetriesAfterCloseFailure(GameTestHelper helper) {
+        assertReleaseRetry(helper, FailureStage.CLOSE);
+    }
+
+    private static void assertReleaseRetry(GameTestHelper helper, FailureStage stage) {
+        String id = "retry-" + stage.name().toLowerCase() + "-" + UUID.randomUUID();
+        var server = helper.getLevel().getServer();
+        Path root = FabricLoader.getInstance().getGameDir().resolve("veiled-worlds/gametest/" + id);
+        var backend = new MinecraftDynamicDimensionBackend(server,
+            new FailOnceLifecycle(new MinecraftServerLevelLifecycle(server), stage),
+            new WorldTemplateStore(root.resolve("templates")), root.resolve("runtime"));
+        ServerLevel runtime = backend.cloneWorld(new WorldSource.Generated("minecraft:overworld"), id);
+        try {
+            try {
+                backend.deleteWorld(id);
+                throw new AssertionError("Expected first release to fail at " + stage);
+            } catch (IllegalStateException expected) {
+                if (!expected.getMessage().contains("synthetic")) throw expected;
+            }
+            boolean attached = server.getLevel(runtime.dimension()) == runtime;
+            if (attached != (stage == FailureStage.UNREGISTER)) {
+                throw new AssertionError("Unexpected registration state after " + stage + " failure");
+            }
+            backend.deleteWorld(id);
+            if (server.getLevel(runtime.dimension()) != null) {
+                throw new AssertionError("Runtime remained attached after release retry");
+            }
+            if (Files.exists(root.resolve("runtime").resolve(id))) {
+                throw new AssertionError("Runtime storage remained after release retry");
+            }
+            helper.succeed();
+        } catch (Throwable failure) {
+            try { backend.deleteWorld(id); }
+            catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
+            throw failure;
+        }
     }
 }

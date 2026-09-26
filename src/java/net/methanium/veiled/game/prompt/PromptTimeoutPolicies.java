@@ -24,6 +24,11 @@ public final class PromptTimeoutPolicies {
         return Optional.of(new PromptAnswer.Target(context.session().random().choose(candidates)));
     };
 
+    /**
+     * Required-choice policy. If a legal player target exists, the prompt remains pending
+     * indefinitely after its timeout tick. If none exists, it skips the impossible choice.
+     * Disconnect state deliberately does not affect this policy.
+     */
     public static final PromptTimeoutPolicy WAIT_FOR_VALID_PLAYER_OR_SKIP_IF_NONE = context -> {
         if (validPlayerCandidates(context).isEmpty()) return Optional.of(new PromptAnswer.Skipped());
         return Optional.empty();

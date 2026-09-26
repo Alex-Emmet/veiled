@@ -28,6 +28,8 @@ fabricApi {
 		modId = "veiled-gametest"
 		enableGameTests = true
 		enableClientGameTests = true
+		clearRunDirectory = true
+		username = "VeiledTest"
 		eula = true
 	}
 }

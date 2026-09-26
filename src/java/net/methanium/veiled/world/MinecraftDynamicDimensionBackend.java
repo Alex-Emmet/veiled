@@ -19,6 +19,7 @@ import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.storage.LevelStorageSource;
 
 /** Owns the version-specific creation and attachment of disposable runtime levels. */
+/** Owns runtime storage, dimension snapshots, lifecycle coordination, and cleanup retry state. */
 public final class MinecraftDynamicDimensionBackend implements DynamicDimensionBackend {
     private static final class RuntimeLevel {
         private final ServerLevel level;
@@ -84,7 +85,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
                 throw new IllegalStateException("Missing map template revision: " + managed.templateId());
             String stemSourceId = stemSourceId(source);
             ResourceKey<Level> sourceKey = levelKey(stemSourceId);
-            Identifier targetIdentifier = runtimeIdentifier(targetId);
+            Identifier targetIdentifier = RuntimeDimensionIds.create(targetId);
             ResourceKey<Level> targetKey = ResourceKey.create(Registries.DIMENSION, targetIdentifier);
             if (server.getLevel(targetKey) != null || active.containsKey(targetId)) {
                 throw new IllegalStateException("Runtime dimension already exists: " + targetId);
@@ -162,7 +163,10 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
 
     private void releaseRuntime(String id, RuntimeLevel runtime) throws IOException {
         if (!runtime.level().players().isEmpty()) {
-            throw new IllegalStateException("Cannot unload a dimension containing players: " + id);
+            String occupants = runtime.level().players().stream()
+                .map(player -> player.getGameProfile().name() + "/" + player.getUUID())
+                .collect(java.util.stream.Collectors.joining(", "));
+            throw new IllegalStateException("Cannot unload runtime " + id + " while occupied by [" + occupants + "]");
         }
         if (runtime.releaseState == RuntimeReleaseState.ATTACHED) {
             lifecycle.unregister(runtime.key(), runtime.level());
@@ -285,10 +289,6 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
 
     private static ResourceKey<Level> levelKey(String id) {
         return ResourceKey.create(Registries.DIMENSION, Identifier.parse(id));
-    }
-
-    private static Identifier runtimeIdentifier(String id) {
-        return Identifier.fromNamespaceAndPath("veiled", "runtime/" + id.replace(':', '/'));
     }
 
     private static void deleteTree(Path root) throws IOException {

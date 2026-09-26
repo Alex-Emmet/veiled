@@ -1,0 +1,36 @@
+package net.methanium.veiled.world;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+import net.methanium.veiled.map.CircularPlayArea;
+import net.methanium.veiled.map.MapDefinition;
+import net.methanium.veiled.map.PositionRegion;
+import net.minecraft.world.level.ChunkPos;
+
+class WorldPreparationServiceTest {
+    @Test
+    void matchPreparationIncludesEntirePlayAreaBounds() {
+        MapDefinition map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "Test", "test",
+            new CircularPlayArea(0, 0, 20), new PositionRegion(0, 64, 0, 0, 0, 1), List.of(), List.of(), 1);
+
+        var chunks = new WorldPreparationService().matchChunks(map);
+
+        for (int x = -2; x <= 1; x++) {
+            for (int z = -2; z <= 1; z++) assertTrue(chunks.contains(ChunkPos.pack(x, z)));
+        }
+        assertFalse(chunks.contains(ChunkPos.pack(2, 2)));
+    }
+
+    @Test
+    void matchPreparationIncludesLandmarksOutsideMalformedPlayArea() {
+        MapDefinition map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "Test", "test",
+            new CircularPlayArea(0, 0, 1), new PositionRegion(-33, 64, -33, 0, 0, 1), List.of(), List.of(), 1);
+
+        assertTrue(new WorldPreparationService().matchChunks(map).contains(ChunkPos.pack(-3, -3)));
+    }
+}

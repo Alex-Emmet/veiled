@@ -78,7 +78,7 @@ The inventory key opens the Veiled information screen. It contains the hotbar, r
 
 ## Triggered choices
 
-Some roles receive choices after events such as death. A required choice cannot be skipped manually. Every prompt has a server deadline. If its owner does not respond, the ability's timeout policy resolves it automatically so inactive or disconnected players cannot stop match progress.
+Some roles receive choices after events such as death. A required choice cannot be skipped manually. Prompts have a timeout-policy evaluation point, but the policy does not always resolve the prompt. Required choices such as Ravenkeeper and Moonchild remain pending indefinitely while at least one valid target exists, including when their owner disconnects. Resolution stays blocked until the player answers or an administrator resolves the situation. If no valid target exists, the configured policy may skip the prompt automatically.
 
 ## Debugging and audit logs
 

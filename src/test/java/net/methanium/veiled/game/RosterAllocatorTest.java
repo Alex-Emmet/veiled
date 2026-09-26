@@ -173,6 +173,19 @@ class RosterAllocatorTest {
     }
 
     @Test
+    void drunkApparentRoleMayOverlapInstigatorClaim() {
+        var preset = new ArchetypePreset("claim-overlap", Map.of(4, new RosterCounts(2, 1, 0, 1)),
+            Set.of("washerwoman", "chef", "monk", "drunk", "butler", "imp"));
+        var roster = new RoleRoster(Map.of(), List.of(
+            RoleRegistry.get("washerwoman"), RoleRegistry.get("chef"),
+            RoleRegistry.get("drunk"), RoleRegistry.get("imp")
+        ), new RosterCounts(2, 1, 0, 1));
+
+        assertTrue(RosterPreflight.validate(preset, roster, preset.explicitRoleIds(),
+            ContentCatalog.fromRegistries()).isEmpty());
+    }
+
+    @Test
     void validatorAndAllocatorRejectImpossibleModifierPool() {
         var preset = new ArchetypePreset("modifier", Map.of(4, new RosterCounts(1, 1, 1, 1)),
             Set.of("chef", "butler", "baron", "imp"));
@@ -252,7 +265,7 @@ class RosterAllocatorTest {
 
         var result = validator.validate(preset, 4, pool);
         assertFalse(result.valid());
-        assertEquals(Set.of("baron"), result.impossibleRoles());
+        assertEquals(Set.of("baron", "drunk"), result.impossibleRoles());
         assertEquals(Set.of("chef", "imp", "washerwoman"), result.guaranteedRoles());
         assertEquals(result, validator.validate(preset, 4, pool));
     }
@@ -260,11 +273,13 @@ class RosterAllocatorTest {
     @Test
     void modifierCanCreateSlotsBeyondPublicCounts() {
         var preset = new ArchetypePreset("modifiers", Map.of(5, new RosterCounts(3, 0, 1, 1)),
-            Set.of("chef", "washerwoman", "butler", "saint", "recluse", "baron", "imp"));
+            Set.of("chef", "washerwoman", "monk", "butler", "saint", "recluse",
+                "baron", "godfather", "imp", "po"));
         var pool = preset.explicitRoleIds();
         var content = ContentCatalog.fromRegistries();
 
-        assertTrue(new RolePoolValidator(content).validate(preset, 5, pool).valid());
+        var validation = new RolePoolValidator(content).validate(preset, 5, pool);
+        assertTrue(validation.valid(), validation.issues().toString());
         var plan = new RosterPlanner(content).findAny(preset, 5, pool).orElseThrow();
         assertEquals(new RosterCounts(1, 2, 1, 1), plan.actualCounts());
         assertTrue(plan.selectedRoles().stream().anyMatch(role -> role.id().equals("baron")));

@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.world.RuntimeDimensionIds;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
@@ -14,14 +15,11 @@ import net.minecraft.nbt.NbtOps;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class PlayerDataSafety {
-    private static final String RUNTIME_NAMESPACE = "veiled";
-    private static final String RUNTIME_PREFIX = "runtime/";
-
     private PlayerDataSafety() {}
 
     public static boolean pointsAtRuntime(CompoundTag tag) {
         // Read the raw field: a broken Pos or Rotation must not hide a stale dimension.
-        return tag.getString("Dimension").map(value -> value.startsWith(RUNTIME_NAMESPACE + ":" + RUNTIME_PREFIX))
+        return tag.getString("Dimension").map(RuntimeDimensionIds::isRuntime)
             .orElse(false);
     }
 
@@ -71,7 +69,7 @@ public final class PlayerDataSafety {
     }
 
     private static void logRepair(Path file, CompoundTag tag, PlayerPersistenceAnchor anchor) {
-        Veiled.LOGGER.warn("Repairing player {} from disposable dimension {} to permanent lobby {}",
+        Veiled.LOGGER.warn("Repairing persisted player file {} from disposable dimension {} to permanent lobby {}",
             file.getFileName(), tag.getString("Dimension").orElse("<unknown>"),
             anchor.dimension().identifier());
     }

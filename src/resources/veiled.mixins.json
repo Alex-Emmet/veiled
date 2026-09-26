@@ -7,7 +7,11 @@
     "MinecraftServerWorldAccess",
     "PlayerListDataAccess",
     "PlayerDataStorageAccess",
-    "EntitySaveMixin"
+    "EntitySaveMixin",
+    "PlayerListPlayerDataMixin",
+    "PlayerListLoginTraceMixin",
+    "PlayerDataStorageTraceMixin",
+    "PrepareSpawnTaskTraceMixin"
   ],
   "client": [
     "client.SlotPositionMixin",

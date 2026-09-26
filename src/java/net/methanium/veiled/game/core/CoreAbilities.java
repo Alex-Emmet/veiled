@@ -506,7 +506,7 @@ public final class CoreAbilities {
                 && death.player().equals(owner.id()), TargetRules.OTHER_LIVING_PLAYER, TargetSpec.publicPlayer(true, false),
             OwnerLifePolicy.ON_DEATH_ONLY, TriggerInteraction.PROMPTED, PromptVisibility.PRIVATE,
             ActionVisibility.PRIVATE, ChoiceRequirement.REQUIRED,
-            net.methanium.veiled.game.prompt.PromptTimeoutPolicies.WAIT_FOR_VALID_PLAYER_OR_SKIP_IF_NONE,
+            PromptTimeoutPolicies.WAIT_FOR_VALID_PLAYER_OR_SKIP_IF_NONE,
             net.methanium.veiled.game.ability.TargetValidationPolicy.SELECTION_ONLY,
             DysfunctionPolicy.UNRELIABLE_INFORMATION,
             (context, intent, effects) -> {
@@ -567,7 +567,7 @@ public final class CoreAbilities {
         AbilityBuilders.eventTrigger("moonchild_choice", AbilityTrigger.ON_DEATH, EventRules.OWNER_DEATH,
             TargetRules.OTHER_LIVING_PLAYER, TargetSpec.publicPlayer(true, false), OwnerLifePolicy.ON_DEATH_ONLY,
             TriggerInteraction.PROMPTED, PromptVisibility.PUBLIC, ActionVisibility.PUBLIC, ChoiceRequirement.REQUIRED,
-            net.methanium.veiled.game.prompt.PromptTimeoutPolicies.WAIT_FOR_VALID_PLAYER_OR_SKIP_IF_NONE,
+            PromptTimeoutPolicies.WAIT_FOR_VALID_PLAYER_OR_SKIP_IF_NONE,
             net.methanium.veiled.game.ability.TargetValidationPolicy.SELECTION_ONLY,
             DysfunctionPolicy.NO_EFFECT, (context, intent, effects) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
@@ -596,8 +596,7 @@ public final class CoreAbilities {
         AbilityBuilders.eventTrigger("imp_succession", AbilityTrigger.ON_DEATH,
             (session, owner, ability, event) -> event instanceof GameEvent.PlayerDied death
                 && death.player().equals(owner.id()) && death.sources().stream().anyMatch(source ->
-                    source.actor().equals(owner.id()) && "imp_kill".equals(source.abilityId()))
-                && !InstigatorSuccessionRules.scarletClaimsThisDeath(session, death.death()), TargetRules.NONE,
+                    source.actor().equals(owner.id()) && "imp_kill".equals(source.abilityId())), TargetRules.NONE,
             TargetSpec.none(), OwnerLifePolicy.ON_DEATH_ONLY, TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE,
             (context, intent, effects) -> {
                 var death = (GameEvent.PlayerDied) context.event();
@@ -612,8 +611,7 @@ public final class CoreAbilities {
         AbilityBuilders.eventTrigger("greater_imp_succession", AbilityTrigger.ON_DEATH,
             (session, owner, ability, event) -> event instanceof GameEvent.PlayerDied death
                 && death.player().equals(owner.id()) && death.sources().stream().anyMatch(source ->
-                    source.actor().equals(owner.id()) && "greater_imp_kill".equals(source.abilityId()))
-                && !InstigatorSuccessionRules.scarletClaimsThisDeath(session, death.death()), TargetRules.NONE,
+                    source.actor().equals(owner.id()) && "greater_imp_kill".equals(source.abilityId())), TargetRules.NONE,
             TargetSpec.none(), OwnerLifePolicy.ON_DEATH_ONLY, TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE,
             (context, intent, effects) -> {
                 var death = (GameEvent.PlayerDied) context.event();

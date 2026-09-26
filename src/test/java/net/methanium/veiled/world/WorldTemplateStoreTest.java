@@ -2,6 +2,7 @@ package net.methanium.veiled.world;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -34,6 +35,22 @@ class WorldTemplateStoreTest {
 
         assertThrows(IllegalStateException.class,
             () -> store.publish("village", 1, source, "minecraft:overworld"));
+    }
+
+    @Test
+    void failedPublicationLeavesNoRevisionOrStagingDirectory() throws Exception {
+        WorldTemplateStore store = new WorldTemplateStore(temp.resolve("templates"));
+        Files.createDirectories(temp.resolve("templates"));
+        Path invalidSource = temp.resolve("invalid");
+        Files.createDirectories(invalidSource);
+
+        assertThrows(IllegalArgumentException.class,
+            () -> store.publish("village", 1, invalidSource, "minecraft:overworld"));
+
+        assertFalse(store.exists("village", 1));
+        try (var paths = Files.walk(temp.resolve("templates"))) {
+            assertTrue(paths.noneMatch(path -> path.getFileName().toString().contains(".staging-")));
+        }
     }
 
     private static Path createDimension(Path root, String contents) throws Exception {

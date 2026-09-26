@@ -45,7 +45,7 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public boolean isRuntimeLevel(ServerLevel level) {
-        return leases.values().stream().map(WorldLease::level).anyMatch(runtime -> runtime == level);
+        return RuntimeDimensionIds.isRuntime(level);
     }
 
     @Override

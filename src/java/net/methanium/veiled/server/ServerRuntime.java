@@ -28,10 +28,7 @@ public final class ServerRuntime {
             );
 
             PlayerSafetyPolicy.enforce(newPlayer);
-            var session = manager.session();
-            if (session != null && session.findPlayer(newPlayer.getUUID()) != null) {
-                session.restoreMatchState(newPlayer.getUUID());
-            }
+            manager.queuePlayerInitialization(newPlayer);
         });
 
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
@@ -51,7 +48,7 @@ public final class ServerRuntime {
                 GameManager manager = MANAGERS.get(server);
 
                 if (manager != null) {
-                    manager.queueConnect(handler.getPlayer());
+                    manager.queuePlayerInitialization(handler.getPlayer());
                 }
             }
         );

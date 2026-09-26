@@ -719,6 +719,18 @@ public final class GameSession {
             && positionsCleared && endedViews.size() == players().size();
     }
 
+    public List<String> pendingAncillaryShutdownSteps() {
+        List<String> pending = new java.util.ArrayList<>();
+        if (!journalClosed) pending.add("journal");
+        if (!auditSaved) pending.add("audit");
+        if (!transientStateCleared) pending.add("transient-state");
+        if (!presentationEnded) pending.add("presentation");
+        if (!positionsCleared) pending.add("positions");
+        int missingViews = players().size() - endedViews.size();
+        if (missingViews > 0) pending.add("session-ended-views:" + missingViews);
+        return List.copyOf(pending);
+    }
+
     public boolean shutdownComplete() {
         return readyForWorldRelease() && ancillaryShutdownComplete();
     }

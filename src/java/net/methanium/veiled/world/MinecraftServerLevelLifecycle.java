@@ -12,6 +12,11 @@ import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.storage.DerivedLevelData;
 import net.minecraft.world.level.storage.LevelStorageSource;
 
+/**
+ * Minecraft-version-sensitive adapter for attaching and removing runtime ServerLevel instances.
+ * No game, map, or role code should mutate MinecraftServer's level registry directly.
+ * Changes to ServerLevel construction or MinecraftServer level registration belong here.
+ */
 public final class MinecraftServerLevelLifecycle implements ServerLevelLifecycle {
     private final MinecraftServer server;
 
@@ -29,6 +34,11 @@ public final class MinecraftServerLevelLifecycle implements ServerLevelLifecycle
             server.getWorldData().isDebugWorld(), server.getWorldGenSettings().options().seed(), List.of(), false);
         level.getWorldBorder();
         ((MinecraftServerWorldAccess) server).veiled$levels().put(key, level);
+        net.methanium.veiled.Veiled.LOGGER.debug(
+            "[WORLD] Attached runtime {}. server.getLevel={} levelKeys={} allLevels={}",
+            key.identifier(), server.getLevel(key) == level, server.levelKeys().contains(key),
+            java.util.stream.StreamSupport.stream(server.getAllLevels().spliterator(), false)
+                .anyMatch(candidate -> candidate == level));
         try {
             verifyAttached(key, level);
             server.getPlayerList().addWorldborderListener(level);
@@ -49,6 +59,8 @@ public final class MinecraftServerLevelLifecycle implements ServerLevelLifecycle
         if (!level.players().isEmpty()) throw new IllegalStateException("Cannot detach level containing players");
         if (server.getLevel(key) != level) throw new IllegalStateException("Level was not registered: " + key.identifier());
         net.methanium.veiled.Veiled.LOGGER.info("Unregistering Veiled runtime level {}", key.identifier());
+        net.methanium.veiled.Veiled.LOGGER.debug("[WORLD] Detaching runtime {} occupants={}",
+            key.identifier(), level.players().stream().map(player -> player.getUUID().toString()).toList());
         ServerLevelEvents.UNLOAD.invoker().onLevelUnload(server, level);
         if (!((MinecraftServerWorldAccess) server).veiled$levels().remove(key, level)) {
             throw new IllegalStateException("Level was not registered: " + key.identifier());
