@@ -5,20 +5,21 @@ import java.util.Map;
 import java.util.UUID;
 
 import net.minecraft.server.level.ServerPlayer;
+import net.methanium.veiled.server.VeiledOperationException;
 
 public final class EditorRuntimeRegistry {
     private final Map<UUID, RuntimeMap> runtimes = new HashMap<>();
 
     public RuntimeMap require(UUID editor) {
         RuntimeMap runtime = runtimes.get(editor);
-        if (runtime == null) throw new IllegalStateException("No editor world is open");
+        if (runtime == null) throw new VeiledOperationException("No map edit in progress.");
         return runtime;
     }
 
     public RuntimeMap requireCurrent(ServerPlayer editor) {
         RuntimeMap runtime = require(editor.getUUID());
         if (editor.level() != runtime.level()) {
-            throw new IllegalStateException("Spatial map editing requires standing in the active editor world");
+            throw new VeiledOperationException("Stand in the active editor world to set map positions.");
         }
         return runtime;
     }

@@ -20,6 +20,10 @@ public final class VeiledClientNetworking {
     private VeiledClientNetworking() {}
 
     public static void register() {
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.MapEditorViewPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> ClientMapEditorState.update(payload.view())));
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.MapEditorClosedPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> ClientMapEditorState.close(payload.sessionId())));
         ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.GameSettingsPayload.TYPE, (payload, context) ->
             context.client().execute(() -> {
                 if (!ClientGameSettingsState.update(payload.view())) return;

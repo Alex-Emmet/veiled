@@ -187,7 +187,8 @@ public final class GameManager {
         }
         sessions = new GameSessionFactory(server, hands, worldHost, MatchAuditStore.defaultStore(), content);
         var editorRegistry = new EditorRuntimeRegistry();
-        mapAdmin = new MapAdministrationService(new MapEditorService(maps, editorRegistry),
+        var editorPublisher = new net.methanium.veiled.network.MapEditorViewPublisher(server, editorRegistry);
+        mapAdmin = new MapAdministrationService(new MapEditorService(maps, editorRegistry, editorPublisher),
             this::isWaitingOperational);
         editorWorlds = new MapEditorWorldController(server, nextTick, mapAdmin, maps, worldHost,
             new MapRevisionCommitter(worldHost, transactionStore), editorRegistry,
@@ -569,7 +570,7 @@ public final class GameManager {
 
     public void selectMap(String id) {
         requireWaiting();
-        if (mapAdmin.hasActiveSessionFor(id)) throw new IllegalStateException("Cannot select a map while it is being edited.");
+        if (mapAdmin.hasActiveSessionFor(id)) throw new VeiledOperationException("Cannot select a map while it is being edited.");
         MapDefinition map = maps.require(id);
         resolveGameConfig(map, waitingConfig.gameOverrides());
         WaitingConfig candidate = waitingConfig.withMapId(id);
@@ -608,6 +609,11 @@ public final class GameManager {
 
     public MapRepository maps() { return maps; }
     public MapAdministrationService mapAdmin() { return mapAdmin; }
+
+    public boolean hasUsableMapWorld(MapDefinition map) {
+        return !net.methanium.veiled.map.MapDefinitionMigration.isLegacyWorldReference(map)
+            && worldHost.templateState(map) == net.methanium.veiled.world.WorldState.AVAILABLE;
+    }
 
     private net.methanium.veiled.world.WorldState mapWorldState(MapDefinition map) {
         if (net.methanium.veiled.map.MapDefinitionMigration.isLegacyWorldReference(map)) {
@@ -669,7 +675,7 @@ public final class GameManager {
     private void requireSelectedMapDefaultsStable() {
         String mapId = waitingConfig.mapId();
         if (mapId != null && mapAdmin.hasActiveSessionFor(mapId)) {
-            throw new IllegalStateException("Finish or cancel editing the selected map before changing game overrides.");
+            throw new VeiledOperationException("Finish or cancel editing the selected map before changing game overrides.");
         }
     }
 

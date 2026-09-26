@@ -16,10 +16,17 @@ public final class MapEditorService {
     private final Map<String, UUID> owners = new HashMap<>();
     private final MapRepository maps;
     private final EditorRuntimeRegistry editorWorlds;
+    private final MapEditorListener listener;
 
     public MapEditorService(MapRepository maps, EditorRuntimeRegistry editorWorlds) {
+        this(maps, editorWorlds, MapEditorListener.NO_OP);
+    }
+
+    public MapEditorService(MapRepository maps, EditorRuntimeRegistry editorWorlds,
+            MapEditorListener listener) {
         this.maps = maps;
         this.editorWorlds = editorWorlds;
+        this.listener = listener;
     }
 
     public synchronized void requireCanCreate(ServerPlayer admin, String id) {
@@ -65,6 +72,7 @@ public final class MapEditorService {
         String id = draft.id();
         sessions.put(admin.getUUID(), new MapEditorSession(admin.getUUID(), draft));
         owners.put(id, admin.getUUID());
+        listener.opened(admin.getUUID(), status(admin.getUUID()));
         return draft;
     }
 
@@ -74,12 +82,16 @@ public final class MapEditorService {
         MapDraft draft = MapDraft.from(map);
         sessions.put(admin.getUUID(), new MapEditorSession(admin.getUUID(), draft));
         owners.put(id, admin.getUUID());
+        listener.opened(admin.getUUID(), status(admin.getUUID()));
         return draft;
     }
 
     public synchronized void cancel(ServerPlayer admin) {
         MapEditorSession session = sessions.remove(admin.getUUID());
-        if (session != null) owners.remove(session.draft().id(), admin.getUUID());
+        if (session != null) {
+            owners.remove(session.draft().id(), admin.getUUID());
+            listener.closed(admin.getUUID(), session.sessionId());
+        }
     }
 
     public synchronized MapDefinition prepareSave(ServerPlayer admin) {
@@ -88,7 +100,7 @@ public final class MapEditorService {
         MapDefinition map = draft.build();
         MapDefinition current = maps.get(draft.id());
         if (!draft.newMap() && (current == null || current.revision() != draft.baseRevision())) {
-            throw new IllegalStateException("Map changed since editing began");
+            throw new VeiledOperationException("Map changed since editing began. Close the editor and reopen the map.");
         }
         map = draft.build(draft.newMap() ? 1L : draft.baseRevision() + 1L);
         if (maps.templateUsedByOtherMap(map.worldTemplateId(), map.id())) {
@@ -108,6 +120,7 @@ public final class MapEditorService {
         maps.save(map);
         sessions.remove(admin.getUUID());
         owners.remove(map.id(), admin.getUUID());
+        listener.closed(admin.getUUID(), session.sessionId());
     }
 
     public synchronized void save(ServerPlayer admin) {
@@ -120,10 +133,12 @@ public final class MapEditorService {
 
     public synchronized void undo(ServerPlayer admin) {
         if (!session(admin).undo()) throw new VeiledOperationException("Nothing to undo.");
+        publishChanged(admin.getUUID());
     }
 
     public synchronized void redo(ServerPlayer admin) {
         if (!session(admin).redo()) throw new VeiledOperationException("Nothing to redo.");
+        publishChanged(admin.getUUID());
     }
 
     public synchronized MapEditorStatus status(UUID administrator) {
@@ -143,7 +158,10 @@ public final class MapEditorService {
 
     public synchronized void abandon(UUID administrator) {
         MapEditorSession session = sessions.remove(administrator);
-        if (session != null) owners.remove(session.draft().id(), administrator);
+        if (session != null) {
+            owners.remove(session.draft().id(), administrator);
+            listener.closed(administrator, session.sessionId());
+        }
     }
 
     private void refuseConcurrent(ServerPlayer admin, String id) {
@@ -169,12 +187,13 @@ public final class MapEditorService {
         editorWorlds.requireCurrent(admin);
         MapDraft draft = draft(admin);
         CircularPlayArea area = draft.playArea();
-        if (area == null) throw new IllegalStateException("Play area has no radius");
+        if (area == null) throw new VeiledOperationException("Set the play-area radius before moving its center.");
         mutate(admin, value -> value.setPlayArea(new CircularPlayArea(admin.getX(), admin.getZ(), area.radius())));
     }
     public synchronized int addSlot(ServerPlayer admin) {
         MapDraft draft = draft(admin);
         session(admin).mutate(MapDraft::addPlayerSlot);
+        publishChanged(admin.getUUID());
         return draft.playerSlots().size() - 1;
     }
     public synchronized void removeSlot(ServerPlayer admin, int index) { mutate(admin, draft -> draft.removePlayerSlot(index)); }
@@ -194,7 +213,14 @@ public final class MapEditorService {
     }
     public synchronized void removeExecutionPosition(ServerPlayer admin, int index) { mutate(admin, draft -> draft.removeExecutionPosition(index)); }
 
-    private void mutate(ServerPlayer admin, Consumer<MapDraft> mutation) { session(admin).mutate(mutation); }
+    private void mutate(ServerPlayer admin, Consumer<MapDraft> mutation) {
+        session(admin).mutate(mutation);
+        publishChanged(admin.getUUID());
+    }
+
+    private void publishChanged(UUID administrator) {
+        listener.changed(administrator, status(administrator));
+    }
 
     private MapEditorSession session(ServerPlayer admin) {
         MapEditorSession session = sessions.get(admin.getUUID());

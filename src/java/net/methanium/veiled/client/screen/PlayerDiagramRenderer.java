@@ -14,6 +14,7 @@ import net.minecraft.resources.Identifier;
 import net.methanium.veiled.network.view.PlayerGameView;
 import net.methanium.veiled.network.view.AbilityView;
 import net.methanium.veiled.game.role.RoleArchetype;
+import net.methanium.veiled.game.meeting.MeetingState;
 
 final class PlayerDiagramRenderer {
     private static final Identifier SEAT_TEXTURE = Identifier.fromNamespaceAndPath(
@@ -102,7 +103,9 @@ final class PlayerDiagramRenderer {
             blitScaledTexture(graphics, baseTexture, x, y,
                 layout.nodeSize(), layout.nodeSize(), NODE_TEXTURE_SIZE, NODE_TEXTURE_SIZE);
             if (occupant != null) {
-                Identifier marker = targetMarker(occupant.player().id(), interaction);
+                Identifier marker = nominatedMarker(view, occupant.player().id());
+                boolean publicNomination = marker != null;
+                if (!publicNomination) marker = targetMarker(occupant.player().id(), interaction);
                 boolean preview = false;
                 if (marker == null && interaction.active()) {
                     var publicPlayer = view.players().stream()
@@ -118,7 +121,8 @@ final class PlayerDiagramRenderer {
                     blitScaledTexture(graphics, marker,
                         (int) Math.round(point.centerX() - markerSize / 2.0),
                         (int) Math.round(point.centerY() - markerSize / 2.0),
-                        markerSize, markerSize, MARKER_TEXTURE_SIZE, MARKER_TEXTURE_SIZE, preview ? 0x80FFFFFF : 0xFFFFFFFF);
+                        markerSize, markerSize, MARKER_TEXTURE_SIZE, MARKER_TEXTURE_SIZE,
+                        preview && !publicNomination ? 0x80FFFFFF : 0xFFFFFFFF);
                 }
                 int face = layout.faceSize();
                 PlayerFaceExtractor.extractRenderState(graphics, skins.skin(minecraft, occupant.player().id()),
@@ -129,6 +133,13 @@ final class PlayerDiagramRenderer {
     }
 
     private UUID hoveredPlayer;
+
+    private static Identifier nominatedMarker(PlayerGameView view, UUID player) {
+        var meeting = view.meeting();
+        if ((meeting.state() == MeetingState.NOMINATION_PENDING || meeting.state() == MeetingState.VOTING)
+                && player.equals(meeting.currentNominee())) return NOMINATED_MARKER_TEXTURE;
+        return null;
+    }
 
     private static Identifier targetMarker(UUID player, DiagramInteractionSnapshot interaction) {
         if (!interaction.active() || !interaction.selected(player)) return null;

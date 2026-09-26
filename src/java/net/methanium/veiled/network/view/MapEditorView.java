@@ -11,10 +11,12 @@ public record MapEditorView(
         MapEditorAreaView playArea,
         MapEditorRegionView daySpawn,
         List<MapEditorSlotView> slots,
-        List<MapEditorRegionView> executionPositions) {
+        List<MapEditorRegionView> executionPositions,
+        List<MapEditorIssueView> issues) {
 
     public MapEditorView {
         slots = List.copyOf(slots);
         executionPositions = List.copyOf(executionPositions);
+        issues = List.copyOf(issues);
     }
 }

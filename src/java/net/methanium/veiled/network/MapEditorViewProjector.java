@@ -12,6 +12,7 @@ import net.methanium.veiled.network.view.MapEditorAreaView;
 import net.methanium.veiled.network.view.MapEditorRegionView;
 import net.methanium.veiled.network.view.MapEditorSlotView;
 import net.methanium.veiled.network.view.MapEditorView;
+import net.methanium.veiled.network.view.MapEditorIssueView;
 
 public final class MapEditorViewProjector {
     private MapEditorViewProjector() {}
@@ -26,7 +27,9 @@ public final class MapEditorViewProjector {
 
         return new MapEditorView(status.sessionId(), status.editorRevision(), map.id(), levelId,
             area(map.playArea()), region(map.daySpawn()), slots,
-            map.executionPositions().stream().map(MapEditorViewProjector::region).toList());
+            map.executionPositions().stream().map(MapEditorViewProjector::region).toList(),
+            status.validation().issues().stream().map(issue ->
+                new MapEditorIssueView(issue.severity(), issue.path(), issue.message())).toList());
     }
 
     private static MapEditorRegionView region(PositionRegion value) {

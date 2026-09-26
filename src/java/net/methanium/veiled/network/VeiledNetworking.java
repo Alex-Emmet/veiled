@@ -104,6 +104,10 @@ public final class VeiledNetworking {
         PayloadTypeRegistry.clientboundPlay().register(RoleSetupPayload.TYPE, RoleSetupPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.GameSettingsPayload.TYPE,
             net.methanium.veiled.network.payload.GameSettingsPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.MapEditorViewPayload.TYPE,
+            net.methanium.veiled.network.payload.MapEditorViewPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.MapEditorClosedPayload.TYPE,
+            net.methanium.veiled.network.payload.MapEditorClosedPayload.CODEC);
     }
 
     public static void registerServerReceivers() {

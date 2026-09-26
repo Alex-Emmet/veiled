@@ -19,6 +19,8 @@ public final class VeiledClient
         PauseMenuTweaks.init();
         VeiledHud.register();
         PositionMarkerParticles.register();
+        MapEditorMarkerParticles.register();
+        MapEditorLabelRenderer.register();
         ClientTickEvents.END_CLIENT_TICK.register(ClientUiState::tick);
         VeiledHandAnimations.register();
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
@@ -26,6 +28,7 @@ public final class VeiledClient
             ClientGameState.clear();
             ClientRoleSetupState.clear();
             ClientGameSettingsState.clear();
+            ClientMapEditorState.clear();
             ClientHandState.clear();
             VeiledHandAnimations.clear();
         });

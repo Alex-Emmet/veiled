@@ -49,6 +49,10 @@ public final class RoleGuideScreen extends VeiledSubScreen {
             } else if (row instanceof RoleGuideRoleRow roleRow) {
                 RoleGuideEntryView entry = roleRow.entry();
                 Component label = net.methanium.veiled.client.VeiledRoleText.roleName(entry.role());
+                if (entry.category() == RoleGuideCategory.POSSIBLE && entry.role().id().equals("drunk")) {
+                    label = Component.literal("! ").withStyle(ChatFormatting.RED, ChatFormatting.BOLD)
+                        .append(label);
+                }
                 if (entry.ownRole()) label = label.copy().withStyle(ChatFormatting.BOLD);
                 addRenderableWidget(Button.builder(label, ignored -> minecraft.gui.setScreen(new RoleInfoScreen(this, entry.role())))
                     .bounds(width / 2 - 145, y, 290, 20).build());
@@ -106,8 +110,10 @@ public final class RoleGuideScreen extends VeiledSubScreen {
             RoleGuideCategory category, String headingKey) {
         List<RoleGuideEntryView> section = entries.stream().filter(entry -> !entry.ownRole())
             .filter(entry -> entry.category() == category)
-            .sorted(Comparator.comparing(entry -> Component.translatable(entry.role().name()).getString(),
-                String.CASE_INSENSITIVE_ORDER)).toList();
+            .sorted(Comparator.comparing((RoleGuideEntryView entry) -> category == RoleGuideCategory.POSSIBLE
+                    && entry.role().id().equals("drunk") ? 0 : 1)
+                .thenComparing(entry -> Component.translatable(entry.role().name()).getString(),
+                    String.CASE_INSENSITIVE_ORDER)).toList();
         if (section.isEmpty()) return;
         rows.add(new RoleGuideHeader(Component.translatable(headingKey)));
         section.stream().map(RoleGuideRoleRow::new).forEach(rows::add);

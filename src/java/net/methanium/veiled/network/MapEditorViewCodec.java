@@ -1,0 +1,100 @@
+package net.methanium.veiled.network;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import net.methanium.veiled.network.view.MapEditorAreaView;
+import net.methanium.veiled.network.view.MapEditorRegionView;
+import net.methanium.veiled.network.view.MapEditorSlotView;
+import net.methanium.veiled.network.view.MapEditorView;
+import net.methanium.veiled.network.view.MapEditorIssueView;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+
+public final class MapEditorViewCodec {
+    public static final StreamCodec<RegistryFriendlyByteBuf, MapEditorView> CODEC =
+        StreamCodec.of(MapEditorViewCodec::write, MapEditorViewCodec::read);
+
+    private MapEditorViewCodec() {}
+
+    private static void write(RegistryFriendlyByteBuf buffer, MapEditorView view) {
+        buffer.writeUUID(view.sessionId());
+        buffer.writeVarLong(view.revision());
+        buffer.writeUtf(view.mapId());
+        buffer.writeUtf(view.levelId());
+        writeArea(buffer, view.playArea());
+        writeRegion(buffer, view.daySpawn());
+        buffer.writeVarInt(view.slots().size());
+        for (MapEditorSlotView slot : view.slots()) {
+            buffer.writeVarInt(slot.index());
+            writeRegion(buffer, slot.house());
+            writeRegion(buffer, slot.seat());
+        }
+        buffer.writeVarInt(view.executionPositions().size());
+        view.executionPositions().forEach(region -> writeRegion(buffer, region));
+        buffer.writeVarInt(view.issues().size());
+        for (MapEditorIssueView issue : view.issues()) {
+            buffer.writeUtf(issue.severity().name());
+            buffer.writeUtf(issue.path());
+            buffer.writeUtf(issue.message());
+        }
+    }
+
+    private static MapEditorView read(RegistryFriendlyByteBuf buffer) {
+        var sessionId = buffer.readUUID();
+        long revision = buffer.readVarLong();
+        String mapId = buffer.readUtf();
+        String levelId = buffer.readUtf();
+        MapEditorAreaView area = readArea(buffer);
+        MapEditorRegionView day = readRegion(buffer);
+        int slotCount = readSize(buffer);
+        List<MapEditorSlotView> slots = new ArrayList<>(slotCount);
+        for (int index = 0; index < slotCount; index++) {
+            slots.add(new MapEditorSlotView(buffer.readVarInt(), readRegion(buffer), readRegion(buffer)));
+        }
+        int executionCount = readSize(buffer);
+        List<MapEditorRegionView> executions = new ArrayList<>(executionCount);
+        for (int index = 0; index < executionCount; index++) executions.add(readRegion(buffer));
+        int issueCount = readSize(buffer);
+        List<MapEditorIssueView> issues = new ArrayList<>(issueCount);
+        for (int index = 0; index < issueCount; index++) {
+            issues.add(new MapEditorIssueView(net.methanium.veiled.map.validation.IssueSeverity.valueOf(
+                buffer.readUtf()), buffer.readUtf(), buffer.readUtf()));
+        }
+        return new MapEditorView(sessionId, revision, mapId, levelId, area, day, slots, executions, issues);
+    }
+
+    private static void writeRegion(RegistryFriendlyByteBuf buffer, MapEditorRegionView region) {
+        buffer.writeBoolean(region != null);
+        if (region == null) return;
+        buffer.writeDouble(region.x());
+        buffer.writeDouble(region.y());
+        buffer.writeDouble(region.z());
+        buffer.writeDouble(region.radius());
+    }
+
+    private static MapEditorRegionView readRegion(RegistryFriendlyByteBuf buffer) {
+        if (!buffer.readBoolean()) return null;
+        return new MapEditorRegionView(buffer.readDouble(), buffer.readDouble(),
+            buffer.readDouble(), buffer.readDouble());
+    }
+
+    private static void writeArea(RegistryFriendlyByteBuf buffer, MapEditorAreaView area) {
+        buffer.writeBoolean(area != null);
+        if (area == null) return;
+        buffer.writeDouble(area.centerX());
+        buffer.writeDouble(area.centerZ());
+        buffer.writeDouble(area.radius());
+    }
+
+    private static MapEditorAreaView readArea(RegistryFriendlyByteBuf buffer) {
+        if (!buffer.readBoolean()) return null;
+        return new MapEditorAreaView(buffer.readDouble(), buffer.readDouble(), buffer.readDouble());
+    }
+
+    private static int readSize(RegistryFriendlyByteBuf buffer) {
+        int size = buffer.readVarInt();
+        if (size < 0 || size > 256) throw new IllegalArgumentException("Invalid editor view list size");
+        return size;
+    }
+}
