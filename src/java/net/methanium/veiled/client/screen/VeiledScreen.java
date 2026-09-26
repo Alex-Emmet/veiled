@@ -3,7 +3,7 @@ package net.methanium.veiled.client.screen;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
-
+import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
@@ -221,18 +221,72 @@ public final class VeiledScreen
         return super.mouseClicked(event, doubleClick);
     }
 
-    private boolean handleDiagramClick(MouseButtonEvent event) {
-        if (event.button() != 0 || !interaction.active() || interaction.pendingSubmission()) return false;
-        if (!screenLayout().diagram().contains(event.x(), event.y())) return false;
-        DiagramPlayer target = diagram.playerAt(event.x(), event.y());
-        if (target == null) return true;
+    private boolean handleDiagramClick(
+        MouseButtonEvent event
+    ) {
+        if (event.button()
+                != InputConstants.MOUSE_BUTTON_LEFT
+                || !interaction.active()
+                || interaction.pendingSubmission()) {
+            return false;
+        }
+
+        DiagramViewport viewport =
+            screenLayout().diagram();
+
+        if (!viewport.contains(
+                event.x(),
+                event.y()
+        )) {
+            return false;
+        }
+
+        DiagramPlayer target =
+            diagram.playerAt(
+                event.x(),
+                event.y()
+            );
+
+        if (target == null) {
+            return true;
+        }
+
         var view = ClientGameState.view();
-        if (view == null) return true;
-        var player = view.players().stream()
-            .filter(value -> value.id().equals(target.player().id())).findFirst().orElse(null);
-        if (player == null || !ClientTargetEligibility.evaluate(view, interaction.snapshot(), player).selectable()) return true;
-        interaction.clickPlayer(target.player().id());
-        if (interaction.rolePickerOpen()) rolePickerPage = 0;
+
+        if (view == null) {
+            return true;
+        }
+
+        var player = view.players()
+            .stream()
+            .filter(value ->
+                value.id().equals(
+                    target.player().id()
+                )
+            )
+            .findFirst()
+            .orElse(null);
+
+        if (player == null) {
+            return true;
+        }
+
+        if (!ClientTargetEligibility.evaluate(
+                view,
+                interaction.snapshot(),
+                player
+            ).selectable()) {
+            return true;
+        }
+
+        interaction.clickPlayer(
+            target.player().id()
+        );
+
+        if (interaction.rolePickerOpen()) {
+            rolePickerPage = 0;
+        }
+
         rebuildWidgets();
         return true;
     }
