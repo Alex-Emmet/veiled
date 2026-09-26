@@ -20,21 +20,37 @@ public final class ConfigStore {
     private static final Path DIRECTORY = FabricLoader.getInstance().getConfigDir().resolve("veiled");
     private static final Path WAITING = DIRECTORY.resolve("waiting.json");
 
+    private record LegacyGameConfig(long morningTicks, long freeDayTicks, long meetingPositioningTicks,
+            long meetingTicks, long postNominationMinimumTicks, long voterTurnMinTicks, long voterTurnMaxTicks,
+            long returnHomeTicks, long nightMinimumTicks, long positionGraceTicks, long positionPullTicks,
+            double pullStrength, int configuredExecutionSlots, int deadYesVoteLimit, long gameEndTicks,
+            long nominationDelayTicks, long executionPositioningTicks, long executionIntervalTicks,
+            long nightResolutionPromptTicks, long eventSplashTicks) {}
+
     private ConfigStore() {}
+
+    public static boolean waitingConfigExists() { return Files.isRegularFile(WAITING); }
 
     public static WaitingConfig loadWaitingConfig() {
         try {
             Files.createDirectories(DIRECTORY);
             if (!Files.exists(WAITING)) {
-                WaitingConfig defaults = createDefaults();
-                saveWaitingConfig(defaults);
-                return defaults;
+                return createDefaults();
             }
             var json = JsonParser.parseString(
                 Files.readString(WAITING, StandardCharsets.UTF_8)
             ).getAsJsonObject();
+            if (json.has("gameOverrides") && json.get("gameOverrides").isJsonObject()) {
+                var overrides = json.getAsJsonObject("gameOverrides");
+                if (!overrides.has("triggeredPromptTimeoutTicks")
+                        && overrides.has("nightResolutionPromptTicks")) {
+                    overrides.add("triggeredPromptTimeoutTicks", overrides.get("nightResolutionPromptTicks"));
+                }
+                overrides.remove("nightResolutionPromptTicks");
+                overrides.remove("positionGraceTicks");
+            }
             if (json.has("gameConfig") && !json.has("gameOverrides")) {
-                GameConfig old = GSON.fromJson(json.get("gameConfig"), GameConfig.class);
+                GameConfig old = migrateLegacyGameConfig(json.getAsJsonObject("gameConfig"));
                 WaitingConfig migrated = new WaitingConfig(
                     json.has("mapId") ? json.get("mapId").getAsString() : null,
                     json.has("presetId") ? json.get("presetId").getAsString() : null,
@@ -51,6 +67,17 @@ public final class ConfigStore {
         } catch (IOException | RuntimeException exception) {
             throw new IllegalStateException("Unable to load Veiled configuration", exception);
         }
+    }
+
+    private static GameConfig migrateLegacyGameConfig(com.google.gson.JsonObject json) {
+        if (json.has("voterTurnStepTicks")) return GSON.fromJson(json, GameConfig.class);
+        LegacyGameConfig old = GSON.fromJson(json, LegacyGameConfig.class);
+        return new GameConfig(old.morningTicks(), old.freeDayTicks(), old.meetingPositioningTicks(),
+            old.meetingTicks(), old.postNominationMinimumTicks(), old.voterTurnMinTicks(), old.voterTurnMaxTicks(),
+            5, old.returnHomeTicks(), old.nightMinimumTicks(), 0, old.positionPullTicks(), old.pullStrength(),
+            old.configuredExecutionSlots(), old.deadYesVoteLimit(), old.gameEndTicks(), old.nominationDelayTicks(),
+            old.executionPositioningTicks(), old.executionIntervalTicks(), old.nightResolutionPromptTicks(),
+            old.eventSplashTicks(), seconds(1), seconds(2));
     }
 
     public static void saveWaitingConfig(WaitingConfig config) {
@@ -70,7 +97,7 @@ public final class ConfigStore {
     }
 
     private static WaitingConfig createDefaults() {
-        return new WaitingConfig("development", "auto_standard", RolePoolConfig.allEnabled(),
+        return new WaitingConfig(null, "auto_standard", RolePoolConfig.allEnabled(),
             GameConfigOverrides.none());
     }
 

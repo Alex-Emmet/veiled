@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.MatchPhase;
+import net.methanium.veiled.game.TickMath;
 import net.methanium.veiled.game.PhaseController;
 import net.methanium.veiled.game.ability.UseResetPolicy;
 import net.methanium.veiled.game.action.NightResolver;
@@ -23,6 +24,7 @@ public final class MatchLifecycleController {
     private long currentTick;
     private long nightMinimumEndTick;
     private long returnHomeArrivalDeadline;
+    private long returnHomeForceDeadline;
     private int round;
     private boolean finished;
 
@@ -91,7 +93,7 @@ public final class MatchLifecycleController {
         session.host().freezeAtMidnight();
         phases.beginOpenEnded(MatchPhase.NIGHT_SELECTION, tick);
         session.grimoire().captureNightOpportunities();
-        nightMinimumEndTick = tick + session.config().nightMinimumTicks();
+        nightMinimumEndTick = TickMath.deadline(tick, session.config().nightMinimumTicks());
         session.views().publishAll();
     }
 
@@ -199,7 +201,8 @@ public final class MatchLifecycleController {
         long tick = currentTick;
         session.host().beginEvening();
         phases.begin(MatchPhase.RETURN_HOME, tick, session.config().returnHomeTicks());
-        returnHomeArrivalDeadline = tick + session.config().returnHomeTicks();
+        returnHomeArrivalDeadline = TickMath.deadline(tick, session.config().returnHomeTicks());
+        returnHomeForceDeadline = TickMath.deadline(returnHomeArrivalDeadline, session.config().positionPullTicks());
         PositionTiming timing = new PositionTiming(session.config().returnHomeTicks(), session.config().positionPullTicks());
         for (GamePlayer player : session.players()) {
             session.positionController().assignAndTransition(player.id(),
@@ -213,7 +216,7 @@ public final class MatchLifecycleController {
         if (session.positionController().allConnectedPlayersInside(session.players())) {
             session.positionController().lockAllCurrentAssignments();
             startNight(tick);
-        } else if (tick >= returnHomeArrivalDeadline + session.config().positionPullTicks()) {
+        } else if (tick >= returnHomeForceDeadline) {
             session.positionController().forceAllIntoPosition();
             startNight(tick);
         }

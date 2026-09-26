@@ -41,8 +41,8 @@ class RoleGuideProjectorTest {
         List<UUID> ids = List.of(UUID.randomUUID());
         var preset = new ArchetypePreset("test", Map.of(1, new RosterCounts(1, 0, 0, 0)), Set.of("chef", "monk"));
         var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1);
-        var map = new MapDefinition(2, "test", "test", "minecraft:overworld", null, null,
-            List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), 0);
+        var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "test", "minecraft:overworld", null, null,
+            List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), net.methanium.veiled.config.GameConfigs.standard(), 0);
         var players = new java.util.LinkedHashMap<UUID, GamePlayer>();
         ids.forEach(id -> players.put(id, new GamePlayer(id, 1)));
         session = new GameSession(net.methanium.veiled.game.MatchId.create(), new FakeMatchHost(), config, preset,

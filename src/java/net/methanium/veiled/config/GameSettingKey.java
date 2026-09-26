@@ -3,20 +3,53 @@ package net.methanium.veiled.config;
 import java.util.Arrays;
 
 public enum GameSettingKey {
-    MORNING_TICKS("morningTicks"), FREE_DAY_TICKS("freeDayTicks"),
-    MEETING_POSITIONING_TICKS("meetingPositioningTicks"), MEETING_TICKS("meetingTicks"),
-    POST_NOMINATION_MINIMUM_TICKS("postNominationMinimumTicks"), VOTER_TURN_MIN_TICKS("voterTurnMinTicks"),
-    VOTER_TURN_MAX_TICKS("voterTurnMaxTicks"), RETURN_HOME_TICKS("returnHomeTicks"),
-    NIGHT_MINIMUM_TICKS("nightMinimumTicks"), POSITION_GRACE_TICKS("positionGraceTicks"),
-    POSITION_PULL_TICKS("positionPullTicks"), PULL_STRENGTH("pullStrength"),
-    CONFIGURED_EXECUTION_SLOTS("configuredExecutionSlots"), DEAD_YES_VOTE_LIMIT("deadYesVoteLimit"),
-    GAME_END_TICKS("gameEndTicks"), NOMINATION_DELAY_TICKS("nominationDelayTicks"),
-    EXECUTION_POSITIONING_TICKS("executionPositioningTicks"), EXECUTION_INTERVAL_TICKS("executionIntervalTicks"),
-    NIGHT_RESOLUTION_PROMPT_TICKS("nightResolutionPromptTicks"), EVENT_SPLASH_TICKS("eventSplashTicks");
+    MORNING_TICKS("morningTicks", SettingType.TICKS, GameConfig::morningTicks, GameConfigOverrides::morningTicks) { public void set(GameConfigBuilder b, String raw) { b.morningTicks = ticks(raw); } },
+    FREE_DAY_TICKS("freeDayTicks", SettingType.TICKS, GameConfig::freeDayTicks, GameConfigOverrides::freeDayTicks) { public void set(GameConfigBuilder b, String raw) { b.freeDayTicks = ticks(raw); } },
+    MEETING_POSITIONING_TICKS("meetingPositioningTicks", SettingType.TICKS, GameConfig::meetingPositioningTicks, GameConfigOverrides::meetingPositioningTicks) { public void set(GameConfigBuilder b, String raw) { b.meetingPositioningTicks = ticks(raw); } },
+    MEETING_TICKS("meetingTicks", SettingType.TICKS, GameConfig::meetingTicks, GameConfigOverrides::meetingTicks) { public void set(GameConfigBuilder b, String raw) { b.meetingTicks = ticks(raw); } },
+    POST_NOMINATION_MINIMUM_TICKS("postNominationMinimumTicks", SettingType.TICKS, GameConfig::postNominationMinimumTicks, GameConfigOverrides::postNominationMinimumTicks) { public void set(GameConfigBuilder b, String raw) { b.postNominationMinimumTicks = ticks(raw); } },
+    VOTER_TURN_MIN_TICKS("voterTurnMinTicks", SettingType.TICKS, GameConfig::voterTurnMinTicks, GameConfigOverrides::voterTurnMinTicks) { public void set(GameConfigBuilder b, String raw) { b.voterTurnMinTicks = ticks(raw); } },
+    VOTER_TURN_MAX_TICKS("voterTurnMaxTicks", SettingType.TICKS, GameConfig::voterTurnMaxTicks, GameConfigOverrides::voterTurnMaxTicks) { public void set(GameConfigBuilder b, String raw) { b.voterTurnMaxTicks = ticks(raw); } },
+    VOTER_TURN_STEP_TICKS("voterTurnStepTicks", SettingType.TICKS, GameConfig::voterTurnStepTicks, GameConfigOverrides::voterTurnStepTicks) { public void set(GameConfigBuilder b, String raw) { b.voterTurnStepTicks = ticks(raw); } },
+    RETURN_HOME_TICKS("returnHomeTicks", SettingType.TICKS, GameConfig::returnHomeTicks, GameConfigOverrides::returnHomeTicks) { public void set(GameConfigBuilder b, String raw) { b.returnHomeTicks = ticks(raw); } },
+    NIGHT_MINIMUM_TICKS("nightMinimumTicks", SettingType.TICKS, GameConfig::nightMinimumTicks, GameConfigOverrides::nightMinimumTicks) { public void set(GameConfigBuilder b, String raw) { b.nightMinimumTicks = ticks(raw); } },
+    POSITION_CORRECTION_GRACE_TICKS("positionCorrectionGraceTicks", SettingType.TICKS, GameConfig::positionCorrectionGraceTicks, GameConfigOverrides::positionCorrectionGraceTicks) { public void set(GameConfigBuilder b, String raw) { b.positionCorrectionGraceTicks = ticks(raw); } },
+    POSITION_PULL_TICKS("positionPullTicks", SettingType.TICKS, GameConfig::positionPullTicks, GameConfigOverrides::positionPullTicks) { public void set(GameConfigBuilder b, String raw) { b.positionPullTicks = ticks(raw); } },
+    PULL_STRENGTH("pullStrength", SettingType.DECIMAL, GameConfig::pullStrength, GameConfigOverrides::pullStrength) { public void set(GameConfigBuilder b, String raw) { b.pullStrength = Double.parseDouble(raw); } },
+    CONFIGURED_EXECUTION_SLOTS("configuredExecutionSlots", SettingType.INTEGER, GameConfig::configuredExecutionSlots, GameConfigOverrides::configuredExecutionSlots) { public void set(GameConfigBuilder b, String raw) { b.configuredExecutionSlots = Integer.parseInt(raw); } },
+    DEAD_YES_VOTE_LIMIT("deadYesVoteLimit", SettingType.INTEGER, GameConfig::deadYesVoteLimit, GameConfigOverrides::deadYesVoteLimit) { public void set(GameConfigBuilder b, String raw) { b.deadYesVoteLimit = Integer.parseInt(raw); } },
+    GAME_END_TICKS("gameEndTicks", SettingType.TICKS, GameConfig::gameEndTicks, GameConfigOverrides::gameEndTicks) { public void set(GameConfigBuilder b, String raw) { b.gameEndTicks = ticks(raw); } },
+    NOMINATION_DELAY_TICKS("nominationDelayTicks", SettingType.TICKS, GameConfig::nominationDelayTicks, GameConfigOverrides::nominationDelayTicks) { public void set(GameConfigBuilder b, String raw) { b.nominationDelayTicks = ticks(raw); } },
+    EXECUTION_POSITIONING_TICKS("executionPositioningTicks", SettingType.TICKS, GameConfig::executionPositioningTicks, GameConfigOverrides::executionPositioningTicks) { public void set(GameConfigBuilder b, String raw) { b.executionPositioningTicks = ticks(raw); } },
+    EXECUTION_INTERVAL_TICKS("executionIntervalTicks", SettingType.TICKS, GameConfig::executionIntervalTicks, GameConfigOverrides::executionIntervalTicks) { public void set(GameConfigBuilder b, String raw) { b.executionIntervalTicks = ticks(raw); } },
+    TRIGGERED_PROMPT_TIMEOUT_TICKS("triggeredPromptTimeoutTicks", SettingType.TICKS, GameConfig::triggeredPromptTimeoutTicks, GameConfigOverrides::triggeredPromptTimeoutTicks) { public void set(GameConfigBuilder b, String raw) { b.triggeredPromptTimeoutTicks = ticks(raw); } },
+    EVENT_SPLASH_TICKS("eventSplashTicks", SettingType.TICKS, GameConfig::eventSplashTicks, GameConfigOverrides::eventSplashTicks) { public void set(GameConfigBuilder b, String raw) { b.eventSplashTicks = ticks(raw); } },
+    VOTING_POPUP_TICKS("votingPopupTicks", SettingType.TICKS, GameConfig::votingPopupTicks, GameConfigOverrides::votingPopupTicks) { public void set(GameConfigBuilder b, String raw) { b.votingPopupTicks = ticks(raw); } },
+    ACTION_REJECTED_POPUP_TICKS("actionRejectedPopupTicks", SettingType.TICKS, GameConfig::actionRejectedPopupTicks, GameConfigOverrides::actionRejectedPopupTicks) { public void set(GameConfigBuilder b, String raw) { b.actionRejectedPopupTicks = ticks(raw); } };
 
+    public enum SettingType { TICKS, INTEGER, DECIMAL }
     private final String id;
-    GameSettingKey(String id) { this.id = id; }
+    private final SettingType type;
+    private final java.util.function.Function<GameConfig, Object> getter;
+    private final java.util.function.Function<GameConfigOverrides, Object> overrideGetter;
+
+    GameSettingKey(String id, SettingType type, java.util.function.Function<GameConfig, Object> getter,
+            java.util.function.Function<GameConfigOverrides, Object> overrideGetter) {
+        this.id = id; this.type = type; this.getter = getter; this.overrideGetter = overrideGetter;
+    }
+    private static long ticks(String raw) { return SettingParser.ticks(raw); }
     public String id() { return id; }
+    public SettingType type() { return type; }
+    public Object value(GameConfig config) { return getter.apply(config); }
+    public Object overrideValue(GameConfigOverrides overrides) { return overrides == null ? null : overrideGetter.apply(overrides); }
+    public abstract void set(GameConfigBuilder builder, String raw);
+    public String format(Object value) {
+        if (value == null) return "";
+        if (type != SettingType.TICKS) return value.toString();
+        long ticks = (Long) value;
+        long seconds = ticks / VeiledTicks.SECOND;
+        return ticks % VeiledTicks.SECOND == 0 ? seconds + "s (" + ticks + " ticks)" : ticks + " ticks";
+    }
     public static GameSettingKey require(String id) {
         return Arrays.stream(values()).filter(key -> key.id.equals(id)).findFirst()
             .orElseThrow(() -> new IllegalArgumentException("Unknown game setting: " + id));

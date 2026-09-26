@@ -3,13 +3,13 @@ package net.methanium.veiled.game.history;
 import java.util.List;
 import java.util.UUID;
 
-public record VoteOutcomeRecord(long sequence, int round, long tick, UUID nominee,
+public record VoteOutcomeRecord(int round, long nominationId, long tick, UUID nominee,
         List<UUID> shownYes, List<UUID> effectiveYes, int yesVotes, int requiredVotes,
         int qualificationScore, boolean qualified, int placementScore, boolean thresholdBypassed,
         List<UUID> qualificationBlockSources) {
-    public VoteOutcomeRecord(long sequence, int round, long tick, UUID nominee, List<UUID> shownYes,
+    public VoteOutcomeRecord(int round, long tick, UUID nominee, List<UUID> shownYes,
             List<UUID> effectiveYes, int yesVotes, int requiredVotes, int qualificationScore, boolean qualified) {
-        this(sequence, round, tick, nominee, shownYes, effectiveYes, yesVotes, requiredVotes,
+        this(round, 0, tick, nominee, shownYes, effectiveYes, yesVotes, requiredVotes,
             qualificationScore, qualified, yesVotes, false, List.of());
     }
     public VoteOutcomeRecord {

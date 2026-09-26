@@ -6,6 +6,7 @@ import java.util.UUID;
 
 import net.minecraft.network.chat.Component;
 import net.methanium.veiled.game.information.InformationValueType;
+import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.network.view.KnowledgeView;
 import net.methanium.veiled.network.view.PlayerGameView;
 
@@ -31,9 +32,27 @@ final class PlayerDiagramTooltip {
         return new PlayerTooltipModel(
             Component.literal(player.player().name()),
             Component.translatable(player.player().alive() ? "status.veiled.alive" : "status.veiled.dead"),
+            badTeamRelationship(view, player.player().id()),
             ownActions,
             knowledge
         );
+    }
+
+    private static Component badTeamRelationship(PlayerGameView view, UUID playerId) {
+        if (playerId.equals(view.selfId())) return null;
+
+        RoleArchetype archetype = view.badTeamMembers().stream()
+            .filter(member -> member.playerId().equals(playerId))
+            .map(member -> member.archetype())
+            .findFirst()
+            .orElse(null);
+
+        if (archetype == null) return null;
+        return switch (archetype) {
+            case INSTIGATOR -> Component.translatable("tooltip.veiled.bad_team.instigator");
+            case ACCOMPLICE -> Component.translatable("tooltip.veiled.bad_team.accomplice");
+            case VILLAGER, BURDENER -> null;
+        };
     }
 
     private static List<Component> grimoireLines(PlayerGameView view, KnowledgeView knowledge, UUID playerId) {

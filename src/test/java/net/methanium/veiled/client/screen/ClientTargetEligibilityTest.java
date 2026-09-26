@@ -44,7 +44,7 @@ final class ClientTargetEligibilityTest {
     }
 
     private static DiagramInteractionSnapshot snapshot(TargetSpec spec) {
-        return new DiagramInteractionSnapshot(true, false, false, spec, Set.of(), null);
+        return new DiagramInteractionSnapshot(true, false, false, spec, Set.of(), null, null);
     }
 
     private static PlayerPublicView player(UUID id, boolean alive) {
@@ -54,7 +54,7 @@ final class ClientTargetEligibilityTest {
     private static PlayerGameView view(UUID self, List<PlayerPublicView> players) {
         return new PlayerGameView(UUID.randomUUID(), self, MatchPhase.NIGHT_SELECTION, 0, 0,
             "test", "test", "test", "GOOD", "VILLAGER", 0, 0, 0, List.of(), true, false, false, 0,
-            List.of(), List.of(), List.of(), players, List.of(), null, List.of(), null,
+            List.of(), List.of(), List.of(), List.of(), players, List.of(), null, List.of(), null,
             new NominationView(false, TargetSpec.publicPlayer(true, true)),
             new TableLayoutView(players.size(), 0), new MeetingPublicView(MeetingState.DISCUSSION, null,
                 List.of(), 0, 0), null, null);

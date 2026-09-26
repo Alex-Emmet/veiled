@@ -33,6 +33,17 @@ public final class GameRandom {
         return minInclusive + random.nextInt(maxInclusive - minInclusive + 1);
     }
 
+    public long betweenInclusive(long minInclusive, long maxInclusive) {
+        if (minInclusive > maxInclusive) throw new IllegalArgumentException("Minimum exceeds maximum");
+        if (minInclusive == maxInclusive) return minInclusive;
+        long range = maxInclusive - minInclusive + 1;
+        if (range > 0) return minInclusive + random.nextLong(range);
+        while (true) {
+            long candidate = random.nextLong();
+            if (candidate >= minInclusive && candidate <= maxInclusive) return candidate;
+        }
+    }
+
     public <T> List<T> shuffled(Collection<T> input) {
         List<T> result = new ArrayList<>(input);
         Collections.shuffle(result, random);

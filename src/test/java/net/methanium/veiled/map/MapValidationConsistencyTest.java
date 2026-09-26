@@ -30,7 +30,7 @@ final class MapValidationConsistencyTest {
         PlayerSlot slot = new PlayerSlot(region(9, 2), region(0, 1));
         return new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "Test", "minecraft:overworld",
             new CircularPlayArea(0, 0, 10), region(0, 1), List.of(slot),
-            List.of(region(0, 1)), 1);
+            List.of(region(0, 1)), net.methanium.veiled.config.GameConfigs.standard(), 1);
     }
 
     private static PositionRegion region(double x, double radius) {

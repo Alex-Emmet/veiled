@@ -261,6 +261,10 @@ public final class GameSession {
         return lifecycle.currentTick();
     }
 
+    public net.methanium.veiled.game.history.FactContext factContext() {
+        return new net.methanium.veiled.game.history.FactContext(round(), phase(), currentTick());
+    }
+
     public GamePlayer player(UUID id) {
         GamePlayer player = players.get(id);
 
@@ -490,6 +494,7 @@ public final class GameSession {
     public void start() {
         lifecycle.initializeTick(host.currentTick());
         setup.initialize(roster);
+        captureInitialPlayerState();
         journal = MatchJournal.open(this);
         journal.writeIntroduction(this);
         initializeParticipants();
@@ -500,6 +505,17 @@ public final class GameSession {
         journal.beginInitialInformation();
         resolveEvent(new GameEvent.GameStarted());
         lifecycle.beginInitialNight();
+    }
+
+    private void captureInitialPlayerState() {
+        for (GamePlayer player : playersBySeat()) {
+            var actual = player.role().startingDefinition();
+            var apparent = player.role().apparentDefinition();
+            ledger.initialPlayer(factContext(), new net.methanium.veiled.game.history.PlayerInitialState(
+                player.id(), playerName(player.id()), player.seatIndex(),
+                new net.methanium.veiled.game.history.RoleSnapshot(actual.id(), actual.team(), actual.archetype()),
+                new net.methanium.veiled.game.history.RoleSnapshot(apparent.id(), apparent.team(), apparent.archetype())));
+        }
     }
 
     void beginInitialNightForTesting(long tick) {
@@ -593,6 +609,25 @@ public final class GameSession {
 
         if (result.isPresent()) {
             this.outcome = result.get();
+            long evaluatedAfter = ledger.latestFactId();
+            List<net.methanium.veiled.game.history.PlayerFinalState> finalPlayers = playersBySeat().stream()
+                .map(player -> {
+                    var role = player.role().definition();
+                    return new net.methanium.veiled.game.history.PlayerFinalState(player.id(), player.alive(),
+                        new net.methanium.veiled.game.history.RoleSnapshot(role.id(), role.team(), role.archetype()));
+                }).toList();
+            ledger.outcome(factContext(), new net.methanium.veiled.game.history.MatchOutcomeRecord(
+                outcome, evaluatedAfter, finalPlayers));
+            if (journal != null && journal.path() != null) {
+                try {
+                    java.nio.file.Files.writeString(
+                        net.methanium.veiled.journal.JournalPaths.narrativeBeside(journal.path()),
+                        new net.methanium.veiled.journal.NarrativeDossierRenderer().render(this),
+                        java.nio.charset.StandardCharsets.UTF_8);
+                } catch (java.io.IOException exception) {
+                    throw new IllegalStateException("Could not write narrative dossier", exception);
+                }
+            }
             if (journal != null) journal.gameEnded(outcome);
             audit("game_outcome", outcome.winningTeam() + ":" + outcome.ruleId());
             return true;

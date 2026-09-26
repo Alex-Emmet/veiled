@@ -658,7 +658,7 @@ public final class CoreAbilities {
                 var nomination = (GameEvent.PlayerNominated) context.event();
                 effects.removeStatus(new StatusRemoval(intent.actorId(), nomination.nominee(), CoreStatuses.AGITATOR_MARK));
                 effects.nominationPlacement(new net.methanium.veiled.game.action.NominationPlacementEffect(
-                    nomination.nominationSequence(), new net.methanium.veiled.game.meeting.BoardPlacementEffect(
+                    nomination.nominationId(), new net.methanium.veiled.game.meeting.BoardPlacementEffect(
                         intent.actorId(), "agitator_nomination_trigger",
                         net.methanium.veiled.game.meeting.BoardPlacementEffect.ActivationKind.NOMINATION, true, 1)));
                 return true;
@@ -671,7 +671,7 @@ public final class CoreAbilities {
                 var vote = (GameEvent.VoteLocked) context.event();
                 effects.removeStatus(new StatusRemoval(intent.actorId(), vote.nominee(), CoreStatuses.AGITATOR_MARK));
                 effects.nominationPlacement(new net.methanium.veiled.game.action.NominationPlacementEffect(
-                    vote.nominationSequence(), new net.methanium.veiled.game.meeting.BoardPlacementEffect(
+                    vote.nominationId(), new net.methanium.veiled.game.meeting.BoardPlacementEffect(
                         intent.actorId(), "agitator_vote_trigger",
                         net.methanium.veiled.game.meeting.BoardPlacementEffect.ActivationKind.BASE_YES, true, 1)));
                 return true;

@@ -35,7 +35,8 @@ final class MapGeometryValidatorTest {
     private static MapDefinition map(List<PositionRegion> seats, List<PositionRegion> executions) {
         List<PlayerSlot> slots = seats.stream().map(seat -> new PlayerSlot(seat, seat)).toList();
         return new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "Test", "minecraft:overworld",
-            new CircularPlayArea(0, 0, 50), region(0, 0), slots, executions, 1);
+            new CircularPlayArea(0, 0, 50), region(0, 0), slots, executions,
+            net.methanium.veiled.config.GameConfigs.standard(), 1);
     }
 
     private static PositionRegion region(double x, double z) {

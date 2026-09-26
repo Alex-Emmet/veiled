@@ -109,7 +109,7 @@ class RolePoolIntegrationTest {
             java.util.stream.IntStream.range(0, 5).mapToObj(index ->
                 new net.methanium.veiled.map.PlayerSlot(new PositionRegion(index, 0, 0, 0, 0, 1),
                     new PositionRegion(index, 0, 0, 0, 0, 1))).toList(),
-            List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), 1);
+            List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), net.methanium.veiled.config.GameConfigs.standard(), 1);
         var roster = new RoleRoster(assignments, selected, counts);
         GameSession session = new GameSession(MatchId.create(), new FakeMatchHost(), config, preset, map, players,
             roster, 0L, new HandStateService(), MatchAuditStore.defaultStore(), ContentCatalog.fromRegistries(), pool);
@@ -135,7 +135,8 @@ class RolePoolIntegrationTest {
         Map<UUID, GamePlayer> players = new LinkedHashMap<>();
         ids.forEach(id -> players.put(id, new GamePlayer(id, 1)));
         var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "integration", "Integration", "minecraft:overworld",
-            null, null, List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), 1);
+            null, null, List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)),
+            net.methanium.veiled.config.GameConfigs.standard(), 1);
         return new GameSession(MatchId.create(), new FakeMatchHost(), config, preset, map, players,
             new RoleRoster(Map.of(), List.of(), counts), 0L, new HandStateService(),
             MatchAuditStore.defaultStore(), ContentCatalog.fromRegistries(), pool);

@@ -17,11 +17,13 @@ import net.methanium.veiled.game.ability.TargetSpecContext;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.meeting.MeetingState;
 import net.methanium.veiled.game.role.RoleDefinition;
+import net.methanium.veiled.game.role.Team;
 import net.methanium.veiled.game.status.StatusFlag;
 import net.methanium.veiled.game.presentation.ActionPresentationRegistry;
 import net.methanium.veiled.network.view.AbilityView;
 import net.methanium.veiled.network.view.AbilityTargetData;
 import net.methanium.veiled.network.view.ArchetypePresetView;
+import net.methanium.veiled.network.view.BadTeamMemberView;
 import net.methanium.veiled.network.view.KnowledgeView;
 import net.methanium.veiled.network.view.MeetingPublicView;
 import net.methanium.veiled.network.view.PlayerGameView;
@@ -67,6 +69,7 @@ public final class PlayerViewService {
             viewer.knowledge().entries().stream().map(entry -> new KnowledgeView(
                 entry.type(), entry.targetPlayer(), entry.value(), entry.source(), entry.round(), entry.phase()
             )).toList(),
+            badTeamMembers(session, viewer),
             players,
             session.ledger().publicActions().stream().map(record -> new PublicActionView(
                 record.round(), record.tick(), record.actor(),
@@ -94,11 +97,29 @@ public final class PlayerViewService {
             yourVoteTurn
                 ? new PrivateVoteView(
                     true,
-                    session.meeting().remainingTicks(session.currentTick())
+                        session.meeting().remainingTicks(session.currentTick())
+                        , session.config().voterTurnStepTicks()
                 )
                 : PrivateVoteView.inactive(),
+            new net.methanium.veiled.network.view.ClientTimingView(
+                session.config().votingPopupTicks(), session.config().actionRejectedPopupTicks()),
             result(session)
         );
+    }
+
+    private List<BadTeamMemberView> badTeamMembers(GameSession session, GamePlayer viewer) {
+        if (viewer.role().definition().team() != Team.BAD) {
+            return List.of();
+        }
+
+        return session.playersBySeat().stream()
+            .filter(player -> player.role() != null)
+            .filter(player -> player.role().definition().team() == Team.BAD)
+            .map(player -> new BadTeamMemberView(
+                player.id(),
+                player.role().definition().archetype()
+            ))
+            .toList();
     }
 
     private List<RoleGuideEntryView> roleGuide(GameSession session, GamePlayer viewer, String ownRoleId) {

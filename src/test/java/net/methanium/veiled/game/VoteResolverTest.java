@@ -278,8 +278,9 @@ class VoteResolverTest {
             1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(count, 0, 0, 0));
         var map = new MapDefinition(
-            2, "test", "test", "minecraft:overworld", null, null,
-            List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), 0
+            MapDefinition.CURRENT_SCHEMA, "test", "test", "minecraft:overworld", null, null,
+            List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)),
+            net.methanium.veiled.config.GameConfigs.standard(), 0
         );
         return TestSessionFactory.create(config, preset, ids, map, roster);
     }

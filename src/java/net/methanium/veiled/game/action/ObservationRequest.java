@@ -13,14 +13,14 @@ public record ObservationRequest(
     UUID observer,
     UUID subject,
     ObservationType type,
-    InformationValue trueValue,
+    InformationValue mechanicalValue,
     InformationRecipientPolicy recipientPolicy,
     InformationModificationPolicy modificationPolicy,
     InformationDomain domain,
     boolean forceUnreliable
 ) {
     public ObservationRequest {
-        Objects.requireNonNull(observer); Objects.requireNonNull(type); Objects.requireNonNull(trueValue);
+        Objects.requireNonNull(observer); Objects.requireNonNull(type); Objects.requireNonNull(mechanicalValue);
         Objects.requireNonNull(recipientPolicy); Objects.requireNonNull(modificationPolicy);
         if (modificationPolicy == InformationModificationPolicy.MODIFIABLE && domain == null)
             throw new IllegalArgumentException("Modifiable observation requires an information domain");
@@ -44,7 +44,7 @@ public record ObservationRequest(
         if (modificationPolicy == InformationModificationPolicy.FIXED) {
             throw new IllegalStateException("Cannot force a FIXED observation to unreliable");
         }
-        return new ObservationRequest(observer, subject, type, trueValue, recipientPolicy, modificationPolicy,
+        return new ObservationRequest(observer, subject, type, mechanicalValue, recipientPolicy, modificationPolicy,
             domain, true);
     }
 }

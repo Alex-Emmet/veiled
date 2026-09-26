@@ -13,6 +13,9 @@ import net.methanium.veiled.network.view.RoleSetupEntryView;
 import net.methanium.veiled.network.view.RoleSetupIssueSeverity;
 import net.methanium.veiled.network.view.RoleSetupIssueView;
 import net.methanium.veiled.network.view.RoleSetupView;
+import net.methanium.veiled.game.role.RoleArchetype;
+import net.methanium.veiled.network.view.BadTeamMemberView;
+import net.methanium.veiled.network.view.PlayerGameView;
 
 public final class RoleSetupViewCodecGameTests {
     @GameTest
@@ -31,6 +34,33 @@ public final class RoleSetupViewCodecGameTests {
         RoleSetupView decoded = RoleSetupViewCodec.CODEC.decode(buffer);
 
         if (!original.equals(decoded)) throw new AssertionError("Role setup view codec changed fields");
+        helper.succeed();
+    }
+
+    @GameTest
+    public void roundTripsBadTeamMembers(GameTestHelper helper) {
+        var member = new BadTeamMemberView(java.util.UUID.randomUUID(), RoleArchetype.INSTIGATOR);
+        PlayerGameView original = new PlayerGameView(
+            java.util.UUID.randomUUID(), java.util.UUID.randomUUID(), net.methanium.veiled.game.MatchPhase.NIGHT_SELECTION,
+            0, 0L, "test", "test", "test", "BAD", "ACCOMPLICE", 0, 0, 0, List.of(),
+            true, false, false, 0, List.of(), List.of(), List.of(), List.of(member), List.of(), List.of(),
+            new net.methanium.veiled.network.view.ArchetypePresetView("test", 1, 10, 1, 1, 1, 1), List.of(), null,
+            new net.methanium.veiled.network.view.NominationView(false,
+                net.methanium.veiled.game.ability.TargetSpec.publicPlayer(true, true)),
+            new net.methanium.veiled.network.view.TableLayoutView(0, 0),
+            new net.methanium.veiled.network.view.MeetingPublicView(
+                net.methanium.veiled.game.meeting.MeetingState.VOTING, null, List.of(), 0L, 0L),
+            net.methanium.veiled.network.view.PrivateVoteView.inactive(), null
+        );
+        RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(),
+            helper.getLevel().registryAccess());
+
+        PlayerGameViewCodec.CODEC.encode(buffer, original);
+        PlayerGameView decoded = PlayerGameViewCodec.CODEC.decode(buffer);
+
+        if (!original.badTeamMembers().equals(decoded.badTeamMembers())) {
+            throw new AssertionError("Player game view codec changed bad-team members");
+        }
         helper.succeed();
     }
 }

@@ -83,8 +83,9 @@ class PromptTimeoutPoliciesTest {
         var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var players = new java.util.LinkedHashMap<UUID, GamePlayer>();
         ids.forEach(id -> players.put(id, new GamePlayer(id, 1)));
-        var map = new MapDefinition(2, "timeout-test", "Timeout test", "minecraft:overworld", null, null,
-            List.of(), List.of(new net.methanium.veiled.map.PositionRegion(0, 0, 0, 0, 0, 1)), 0);
+        var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "timeout-test", "Timeout test", "minecraft:overworld", null, null,
+            List.of(), List.of(new net.methanium.veiled.map.PositionRegion(0, 0, 0, 0, 0, 1)),
+            net.methanium.veiled.config.GameConfigs.standard(), 0);
         GameSession session = new GameSession(MatchId.create(), new FakeMatchHost(), config, preset, map, players,
             new RoleRoster(Map.of(), List.of(), counts), 0L, new HandStateService(),
             net.methanium.veiled.debug.MatchAuditStore.defaultStore(), ContentCatalog.fromRegistries(),

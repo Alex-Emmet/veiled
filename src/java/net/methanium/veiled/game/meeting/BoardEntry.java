@@ -5,5 +5,5 @@ import java.util.UUID;
 public record BoardEntry(
     UUID nominee,
     int placementScore,
-    long nominationSequence
+    long nominationId
 ) {}

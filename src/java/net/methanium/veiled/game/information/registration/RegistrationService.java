@@ -38,5 +38,10 @@ public final class RegistrationService {
         return identities;
     }
 
+    RegistrationIdentity actualIdentity(UUID subjectId) {
+        RoleDefinition role = session.player(subjectId).role().definition();
+        return new RegistrationIdentity(role.id(), role.team(), role.archetype());
+    }
+
     GameSession session() { return session; }
 }

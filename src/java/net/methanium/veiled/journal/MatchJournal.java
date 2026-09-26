@@ -7,8 +7,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.util.Comparator;
 import java.util.List;
+import java.util.Comparator;
 import java.util.Map;
 import java.util.UUID;
 
@@ -31,19 +31,15 @@ public final class MatchJournal implements AutoCloseable {
     private final StringWriter memory;
     private final JournalFormatter format;
     private final JournalInformationRenderer information;
-    private final NarratorNameRegistry names;
-    private final MatchLedger ledger;
     private boolean failed;
     private boolean closed;
     private int nightNumber;
     private int dayNumber;
 
-    private MatchJournal(Path path, BufferedWriter writer, StringWriter memory, NarratorNameRegistry names, MatchLedger ledger) {
+    private MatchJournal(Path path, BufferedWriter writer, StringWriter memory, Map<UUID, String> names) {
         this.path = path;
         this.writer = writer;
         this.memory = memory;
-        this.names = names;
-        this.ledger = ledger;
         this.format = new JournalFormatter(names);
         this.information = new JournalInformationRenderer(format);
     }
@@ -54,8 +50,7 @@ public final class MatchJournal implements AutoCloseable {
             Files.createDirectories(path.getParent());
             BufferedWriter writer = Files.newBufferedWriter(path, StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-            NarratorNameRegistry names = NarratorNameRegistry.create(session);
-            return new MatchJournal(path, writer, null, names, session.ledger());
+            return new MatchJournal(path, writer, null, playerNames(session));
         } catch (IOException exception) {
             throw new IllegalStateException("Could not create Veiled journal " + path, exception);
         }
@@ -64,7 +59,7 @@ public final class MatchJournal implements AutoCloseable {
     public static MatchJournal inMemory(GameSession session) {
         StringWriter memory = new StringWriter();
         return new MatchJournal(null, new BufferedWriter(memory), memory,
-            NarratorNameRegistry.create(session), session.ledger());
+            playerNames(session));
     }
 
     public String text() {
@@ -79,9 +74,6 @@ public final class MatchJournal implements AutoCloseable {
         blank();
         line("Veiled is: A werewolf like social-deduction game with hidden roles, unreliable information, nominations, voting, executions, night actions, and team-based victory conditions.");
         blank();
-        section("Narrator Instructions");
-        line(NarratorInstructions.POST_GAME);
-        writePlayerNames();
         writeTeamReference();
         writePublicKnowledge(session);
         writeMatchRules(session);
@@ -104,15 +96,11 @@ public final class MatchJournal implements AutoCloseable {
         writeSeating(session);
     }
 
-    private void writePlayerNames() {
-        section("Player Names");
-        line("Use simplified names throughout narration. Original Minecraft names appear only for identification.");
-        blank();
-        for (NarratorName name : names.all()) {
-            line(name.display().equals(name.original()) ? name.display() : name.display() + " = " + name.original());
-        }
+    private static Map<UUID, String> playerNames(GameSession session) {
+        Map<UUID, String> result = new java.util.LinkedHashMap<>();
+        for (var player : session.playersBySeat()) result.put(player.id(), session.playerName(player.id()));
+        return Map.copyOf(result);
     }
-
 
     private void writeTeamReference() {
         section("Teams and Archetypes");
@@ -182,10 +170,10 @@ public final class MatchJournal implements AutoCloseable {
         line(recipient + (ability.isEmpty() ? " is told: " : "'s " + ability)
             + information.render(observation, observation.deliveredValue()) + ".");
         if (observation.unreliable()) {
-            if (observation.trueValue().equals(observation.deliveredValue())) {
-                line("This information was generated unreliably, but the delivered result happened to match the true server result.");
+            if (observation.mechanicalValue().equals(observation.deliveredValue())) {
+                line("This information was generated unreliably, but the delivered result happened to match the undistorted mechanical result.");
             } else {
-            line("The true server result was: " + information.render(observation, observation.trueValue())
+            line("The undistorted mechanical result was: " + information.render(observation, observation.mechanicalValue())
                 + ". The delivered information was unreliable.");
             }
         }
@@ -267,7 +255,6 @@ public final class MatchJournal implements AutoCloseable {
     }
 
     public void gameEnded(GameOutcome outcome) {
-        writeSuggestedStoryThreads();
         section("Result");
         String team = switch (outcome.winningTeam()) {
             case GOOD -> "Good";
@@ -277,14 +264,6 @@ public final class MatchJournal implements AutoCloseable {
         line("The " + team + " team wins.");
         line("Winning rule: " + outcome.ruleId() + ".");
         if (outcome.reasonTranslationKey() != null) line("Reason: " + EnglishCatalog.text(outcome.reasonTranslationKey()) + ".");
-    }
-
-    private void writeSuggestedStoryThreads() {
-        List<StoryThread> threads = new PostGameNarrativeAnalyzer(format).analyze(ledger);
-        if (threads.isEmpty()) return;
-        section("Suggested Story Threads");
-        line("Deterministic connections from recorded facts. These are narration suggestions, not additional game events.");
-        for (StoryThread thread : threads) line("- " + thread.narratorHint());
     }
 
     public void section(String name) { blank(); line("## " + name); blank(); }

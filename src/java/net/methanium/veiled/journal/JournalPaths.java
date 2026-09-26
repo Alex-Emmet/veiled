@@ -19,4 +19,12 @@ public final class JournalPaths {
         return FabricLoader.getInstance().getGameDir()
             .resolve("journals").resolve(filename);
     }
+
+    public static Path narrativeBeside(Path journal) {
+        String name = journal.getFileName().toString();
+        String narrative = name.endsWith(".md")
+            ? name.substring(0, name.length() - 3) + ".narrative.md"
+            : name + ".narrative.md";
+        return journal.resolveSibling(narrative);
+    }
 }

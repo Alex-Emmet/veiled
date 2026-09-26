@@ -73,7 +73,7 @@ public final class EffectResolver {
             for (StatusApplication status : result.effects().statusApplications()) {
                 session.statuses().apply(status);
                 if (session.phase() == MatchPhase.NIGHT_RESOLUTION) {
-                    session.ledger().statusApplication(new NightStatusApplicationRecord(
+                    session.ledger().statusApplication(session.factContext(), new NightStatusApplicationRecord(
                         session.round(), session.currentTick(), result.intent().actorId(),
                         result.ability().instanceId(), result.ability().definition().id(),
                         status.target(), status.status().id()));
@@ -86,6 +86,8 @@ public final class EffectResolver {
         for (AbilityResolution result : results) {
             for (KnowledgeGrant grant : result.effects().knowledgeGrants()) {
                 session.player(grant.recipient()).knowledge().add(grant.entry());
+                session.ledger().knowledgeGrant(session.factContext(), new net.methanium.veiled.game.history.KnowledgeGrantRecord(
+                    grant.recipient(), result.ability().definition().id(), grant.entry()));
             }
         }
     }
@@ -168,7 +170,7 @@ public final class EffectResolver {
             for (ProtectionEffect protection : result.effects().protections()) {
                 protections.add(protection);
                 if (session.phase() == MatchPhase.NIGHT_RESOLUTION) {
-                    session.ledger().protection(new NightProtectionRecord(session.round(),
+                    session.ledger().protection(session.factContext(), new NightProtectionRecord(session.round(),
                         session.currentTick(), result.intent().actorId(), result.ability().instanceId(),
                         result.ability().definition().id(), protection.target(), protection.blockedKinds()));
                 }
@@ -180,7 +182,7 @@ public final class EffectResolver {
                 LethalAttempt attempt = emitted.sourceRole() == null
                     ? emitted.withSourceRole(sourceRoles.get(emitted.source())) : emitted;
                 if (session.phase() == MatchPhase.NIGHT_RESOLUTION) {
-                    session.ledger().lethalAttempt(new NightLethalAttemptRecord(session.round(),
+                    session.ledger().lethalAttempt(session.factContext(), new NightLethalAttemptRecord(session.round(),
                         session.currentTick(), attempt.source(), result.ability().instanceId(),
                         attempt.abilityId(), attempt.target(), attempt.attackKind(),
                         attempt.sourceRole().team(), attempt.sourceRole().archetype()));
@@ -279,11 +281,13 @@ public final class EffectResolver {
 
     private void deliverObservations(List<AbilityResolution> results) {
         for (AbilityResolution result : results) {
+            var provenance = new net.methanium.veiled.game.information.InformationProvenance(
+                result.effects().registrationTrace(), result.effects().unreliabilityCauses());
             for (ObservationRequest request : result.effects().observations()) {
                 ObservationRequest effective = result.effects().unreliableInformationForced()
                     ? request.forcedUnreliable() : request;
                 session.information().resolve(effective, result.ability().definition().deliveryTiming(),
-                    result.ability().definition().id());
+                    result.ability().definition().id(), provenance);
             }
         }
     }

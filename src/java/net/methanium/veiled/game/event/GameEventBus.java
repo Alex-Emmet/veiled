@@ -67,7 +67,7 @@ public final class GameEventBus {
                         ability.definition().effectiveTargetSpec(
                             new net.methanium.veiled.game.ability.TargetSpecContext(session, player, ability)),
                         ability.definition().promptVisibility(),
-                        session.currentTick() + session.config().nightResolutionPromptTicks()));
+                        net.methanium.veiled.game.TickMath.deadline(session.currentTick(), session.config().triggeredPromptTimeoutTicks())));
                 }
             }
         }

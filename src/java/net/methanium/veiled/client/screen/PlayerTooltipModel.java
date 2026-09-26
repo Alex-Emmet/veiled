@@ -5,8 +5,8 @@ import java.util.List;
 
 import net.minecraft.network.chat.Component;
 
-record PlayerTooltipModel(Component playerName, Component lifeState, List<Component> ownActions,
-        List<PlayerTooltipSection> knowledge) {
+record PlayerTooltipModel(Component playerName, Component lifeState, Component badTeamRelationship,
+        List<Component> ownActions, List<PlayerTooltipSection> knowledge) {
     PlayerTooltipModel {
         ownActions = List.copyOf(ownActions);
         knowledge = List.copyOf(knowledge);
@@ -16,6 +16,7 @@ record PlayerTooltipModel(Component playerName, Component lifeState, List<Compon
         List<Component> result = new ArrayList<>();
         result.add(playerName);
         result.add(lifeState);
+        if (badTeamRelationship != null) result.add(badTeamRelationship);
         result.addAll(ownActions);
         for (PlayerTooltipSection section : knowledge) {
             result.add(Component.empty());

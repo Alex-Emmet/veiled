@@ -45,4 +45,36 @@ class PositionControllerTest {
         assertTrue(positions.allConnectedPlayersInside(session.players()));
         assertTrue(positions.assignment(player.id()).locked());
     }
+
+    @Test
+    void lockedPositionCorrectionWaitsForConfiguredGrace() {
+        GameSession session = TestSessionFactory.create(1);
+        var player = session.players().getFirst();
+        player.setConnected(true);
+        var builder = net.methanium.veiled.config.GameConfigBuilder.from(session.config());
+        builder.voterTurnStepTicks = 1;
+        builder.positionCorrectionGraceTicks = 3;
+        builder.positionPullTicks = 2;
+        var config = builder.build();
+        PositionRegion region = new PositionRegion(1, 2, 3, 0, 0, 1);
+        int[] pulls = {0};
+        boolean[] teleported = {false};
+        PlayerMovementPort movement = new PlayerMovementPort() {
+            public boolean online(UUID id) { return true; }
+            public boolean inside(UUID id, PositionRegion target) { return teleported[0]; }
+            public void pullToward(UUID id, PositionRegion target, double strength) { pulls[0]++; }
+            public void teleport(UUID id, PositionRegion target) { teleported[0] = true; }
+        };
+        PositionController positions = new PositionController(config, movement, ignored -> {});
+        positions.assign(player.id(), new PositionAssignment(PositionKind.HOUSE, region, true));
+
+        positions.tick(100);
+        assertEquals(103, positions.transition(player.id()).graceEndTick());
+        positions.tick(102);
+        assertEquals(0, pulls[0]);
+        positions.tick(103);
+        assertEquals(1, pulls[0]);
+        positions.tick(105);
+        assertTrue(teleported[0]);
+    }
 }

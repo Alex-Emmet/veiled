@@ -16,7 +16,8 @@ class WorldPreparationServiceTest {
     @Test
     void matchPreparationIncludesEntirePlayAreaBounds() {
         MapDefinition map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "Test", "test",
-            new CircularPlayArea(0, 0, 20), new PositionRegion(0, 64, 0, 0, 0, 1), List.of(), List.of(), 1);
+            new CircularPlayArea(0, 0, 20), new PositionRegion(0, 64, 0, 0, 0, 1), List.of(), List.of(),
+            net.methanium.veiled.config.GameConfigs.standard(), 1);
 
         var chunks = new WorldPreparationService().matchChunks(map);
 
@@ -29,7 +30,8 @@ class WorldPreparationServiceTest {
     @Test
     void matchPreparationIncludesLandmarksOutsideMalformedPlayArea() {
         MapDefinition map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "Test", "test",
-            new CircularPlayArea(0, 0, 1), new PositionRegion(-33, 64, -33, 0, 0, 1), List.of(), List.of(), 1);
+            new CircularPlayArea(0, 0, 1), new PositionRegion(-33, 64, -33, 0, 0, 1), List.of(), List.of(),
+            net.methanium.veiled.config.GameConfigs.standard(), 1);
 
         assertTrue(new WorldPreparationService().matchChunks(map).contains(ChunkPos.pack(-3, -3)));
     }

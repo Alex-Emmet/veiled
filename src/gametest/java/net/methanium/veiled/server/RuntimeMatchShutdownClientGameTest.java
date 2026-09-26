@@ -43,7 +43,8 @@ public final class RuntimeMatchShutdownClientGameTest implements FabricClientGam
                 PositionRegion runtimePosition = new PositionRegion(0.5, 80, 0.5, 0, 0, 1);
                 var definition = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "shutdown-test", "Shutdown test",
                     "minecraft:overworld", null, null,
-                    List.of(new PlayerSlot(runtimePosition, runtimePosition)), List.of(runtimePosition), 1);
+                    List.of(new PlayerSlot(runtimePosition, runtimePosition)), List.of(runtimePosition),
+                    net.methanium.veiled.config.GameConfigs.standard(), 1);
                 RuntimeMap runtimeMap = new RuntimeMap(definition, id, runtime, WorldPurpose.MATCH);
                 MinecraftMatchHost matchHost = new MinecraftMatchHost(server, runtimeMap,
                     new WorldLocation(server.overworld(), lobbyPosition));

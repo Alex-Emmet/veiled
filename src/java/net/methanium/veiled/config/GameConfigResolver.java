@@ -16,9 +16,10 @@ public final class GameConfigResolver {
             value(overrides.postNominationMinimumTicks(), defaults.postNominationMinimumTicks()),
             value(overrides.voterTurnMinTicks(), defaults.voterTurnMinTicks()),
             value(overrides.voterTurnMaxTicks(), defaults.voterTurnMaxTicks()),
+            value(overrides.voterTurnStepTicks(), defaults.voterTurnStepTicks()),
             value(overrides.returnHomeTicks(), defaults.returnHomeTicks()),
             value(overrides.nightMinimumTicks(), defaults.nightMinimumTicks()),
-            value(overrides.positionGraceTicks(), defaults.positionGraceTicks()),
+            value(overrides.positionCorrectionGraceTicks(), defaults.positionCorrectionGraceTicks()),
             value(overrides.positionPullTicks(), defaults.positionPullTicks()),
             value(overrides.pullStrength(), defaults.pullStrength()),
             value(overrides.configuredExecutionSlots(), defaults.configuredExecutionSlots()),
@@ -27,8 +28,10 @@ public final class GameConfigResolver {
             value(overrides.nominationDelayTicks(), defaults.nominationDelayTicks()),
             value(overrides.executionPositioningTicks(), defaults.executionPositioningTicks()),
             value(overrides.executionIntervalTicks(), defaults.executionIntervalTicks()),
-            value(overrides.nightResolutionPromptTicks(), defaults.nightResolutionPromptTicks()),
-            value(overrides.eventSplashTicks(), defaults.eventSplashTicks()));
+            value(overrides.triggeredPromptTimeoutTicks(), defaults.triggeredPromptTimeoutTicks()),
+            value(overrides.eventSplashTicks(), defaults.eventSplashTicks()),
+            value(overrides.votingPopupTicks(), defaults.votingPopupTicks()),
+            value(overrides.actionRejectedPopupTicks(), defaults.actionRejectedPopupTicks()));
     }
 
     private static long value(Long override, long fallback) { return override == null ? fallback : override; }

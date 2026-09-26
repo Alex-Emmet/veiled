@@ -28,7 +28,7 @@ public final class InformationDomains {
     public static InformationDomain includingTruth(InformationDomain alternatives) {
         return (session, request) -> {
             java.util.LinkedHashSet<InformationValue> values = new java.util.LinkedHashSet<>();
-            values.add(request.trueValue());
+            values.add(request.mechanicalValue());
             values.addAll(alternatives.candidates(session, request));
             return List.copyOf(values);
         };

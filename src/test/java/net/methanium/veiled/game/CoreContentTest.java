@@ -89,7 +89,8 @@ class CoreContentTest {
         var config = new net.methanium.veiled.config.GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
             1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var map = new net.methanium.veiled.map.MapDefinition(1, "test", "test", "minecraft:overworld",
-            null, null, List.of(), List.of(new net.methanium.veiled.map.PositionRegion(0, 0, 0, 0, 0, 1)), 0);
+            null, null, List.of(), List.of(new net.methanium.veiled.map.PositionRegion(0, 0, 0, 0, 0, 1)),
+            net.methanium.veiled.config.GameConfigs.standard(), 0);
         var roster = new net.methanium.veiled.game.role.RoleRoster(Map.of(), List.of(),
             new net.methanium.veiled.game.role.RosterCounts(1, 0, 0, 0));
         var first = TestSessionFactory.create(MatchId.of(UUID.fromString("00000000-0000-0000-0000-000000000001")),

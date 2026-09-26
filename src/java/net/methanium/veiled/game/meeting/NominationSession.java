@@ -5,18 +5,18 @@ import java.util.List;
 import java.util.UUID;
 
 public final class NominationSession {
-    private final long sequence;
+    private final long nominationId;
     private final UUID nominator;
     private final UUID nominee;
     private final List<BoardPlacementEffect> placementEffects = new ArrayList<>();
 
-    public NominationSession(long sequence, UUID nominator, UUID nominee) {
-        this.sequence = sequence;
+    public NominationSession(long nominationId, UUID nominator, UUID nominee) {
+        this.nominationId = nominationId;
         this.nominator = nominator;
         this.nominee = nominee;
     }
 
-    public long sequence() { return sequence; }
+    public long nominationId() { return nominationId; }
     public UUID nominator() { return nominator; }
     public UUID nominee() { return nominee; }
     public void addPlacementEffect(BoardPlacementEffect effect) { placementEffects.add(effect); }

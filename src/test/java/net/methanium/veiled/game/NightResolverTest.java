@@ -92,8 +92,8 @@ class NightResolverTest {
         var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
             1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(2, 0, 0, 1));
-        var map = new MapDefinition(2, "test", "test", "minecraft:overworld", null, null,
-            List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), 0);
+        var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "test", "minecraft:overworld", null, null,
+            List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), net.methanium.veiled.config.GameConfigs.standard(), 0);
         return TestSessionFactory.create(config, preset, ids, map, roster);
     }
 
@@ -103,8 +103,8 @@ class NightResolverTest {
         var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
             1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(4, 0, 0, 0));
-        var map = new MapDefinition(2, "test", "test", "minecraft:overworld", null, null,
-            List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), 0);
+        var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "test", "minecraft:overworld", null, null,
+            List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), net.methanium.veiled.config.GameConfigs.standard(), 0);
         GameSession session = TestSessionFactory.create(config, preset, ids, map, roster);
         for (int index = 0; index < session.players().size(); index++) {
             var player = session.players().get(index);

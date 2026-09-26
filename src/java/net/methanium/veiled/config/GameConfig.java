@@ -8,9 +8,10 @@ public record GameConfig(
     long postNominationMinimumTicks,
     long voterTurnMinTicks,
     long voterTurnMaxTicks,
+    long voterTurnStepTicks,
     long returnHomeTicks,
     long nightMinimumTicks,
-    long positionGraceTicks,
+    long positionCorrectionGraceTicks,
     long positionPullTicks,
     double pullStrength,
     int configuredExecutionSlots,
@@ -19,6 +20,22 @@ public record GameConfig(
     long nominationDelayTicks,
     long executionPositioningTicks,
     long executionIntervalTicks,
-    long nightResolutionPromptTicks,
-    long eventSplashTicks
-) {}
+    long triggeredPromptTimeoutTicks,
+    long eventSplashTicks,
+    long votingPopupTicks,
+    long actionRejectedPopupTicks
+) {
+    @Deprecated
+    public GameConfig(long morningTicks, long freeDayTicks, long meetingPositioningTicks, long meetingTicks,
+            long postNominationMinimumTicks, long voterTurnMinTicks, long voterTurnMaxTicks,
+            long returnHomeTicks, long nightMinimumTicks, long oldGraceTicks, long positionPullTicks,
+            double pullStrength, int configuredExecutionSlots, int deadYesVoteLimit, long gameEndTicks,
+            long nominationDelayTicks, long executionPositioningTicks, long executionIntervalTicks,
+            long oldPromptTimeoutTicks, long eventSplashTicks) {
+        this(morningTicks, freeDayTicks, meetingPositioningTicks, meetingTicks, postNominationMinimumTicks,
+            voterTurnMinTicks, voterTurnMaxTicks, 5, returnHomeTicks, nightMinimumTicks, oldGraceTicks,
+            positionPullTicks, pullStrength, configuredExecutionSlots, deadYesVoteLimit, gameEndTicks,
+            nominationDelayTicks, executionPositioningTicks, executionIntervalTicks, oldPromptTimeoutTicks,
+            eventSplashTicks, VeiledTicks.seconds(1), VeiledTicks.seconds(2));
+    }
+}

@@ -11,6 +11,8 @@ import java.util.ArrayList;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 import net.methanium.veiled.Veiled;
 
@@ -32,16 +34,31 @@ public final class MapStore {
         this.validation = validation;
     }
 
-    private static MapDefinition migrate(MapDefinition map) {
-        if (map == null) throw new IllegalArgumentException("Missing map definition");
-        return switch (map.schemaVersion()) {
-            case 0, 1 -> map;
-            case 2 -> new MapDefinition(MapDefinition.CURRENT_SCHEMA, map.id(), map.displayName(),
-                map.worldTemplateId(), map.playArea(), map.daySpawn(), map.playerSlots(),
-                map.executionPositions(), net.methanium.veiled.config.GameConfigs.standard(), map.revision());
-            case MapDefinition.CURRENT_SCHEMA -> map;
-            default -> throw new IllegalArgumentException("Unsupported map schema " + map.schemaVersion());
-        };
+    private record GameConfigV3(long morningTicks, long freeDayTicks, long meetingPositioningTicks,
+            long meetingTicks, long postNominationMinimumTicks, long voterTurnMinTicks, long voterTurnMaxTicks,
+            long returnHomeTicks, long nightMinimumTicks, long positionGraceTicks, long positionPullTicks,
+            double pullStrength, int configuredExecutionSlots, int deadYesVoteLimit, long gameEndTicks,
+            long nominationDelayTicks, long executionPositioningTicks, long executionIntervalTicks,
+            long nightResolutionPromptTicks, long eventSplashTicks) {}
+
+    private static MapDefinition migrate(JsonObject json) {
+        int schema = json.get("schemaVersion").getAsInt();
+        if (schema == 3) {
+            GameConfigV3 old = GSON.fromJson(json.get("gameDefaults"), GameConfigV3.class);
+            var config = new net.methanium.veiled.config.GameConfig(old.morningTicks(), old.freeDayTicks(),
+                old.meetingPositioningTicks(), old.meetingTicks(), old.postNominationMinimumTicks(),
+                old.voterTurnMinTicks(), old.voterTurnMaxTicks(), 5, old.returnHomeTicks(), old.nightMinimumTicks(),
+                0, old.positionPullTicks(), old.pullStrength(), old.configuredExecutionSlots(), old.deadYesVoteLimit(),
+                old.gameEndTicks(), old.nominationDelayTicks(), old.executionPositioningTicks(), old.executionIntervalTicks(),
+                old.nightResolutionPromptTicks(), old.eventSplashTicks(), net.methanium.veiled.config.VeiledTicks.seconds(1),
+                net.methanium.veiled.config.VeiledTicks.seconds(2));
+            json.addProperty("schemaVersion", MapDefinition.CURRENT_SCHEMA);
+            json.add("gameDefaults", GSON.toJsonTree(config));
+        } else if (schema == 2) {
+            json.addProperty("schemaVersion", MapDefinition.CURRENT_SCHEMA);
+            json.add("gameDefaults", GSON.toJsonTree(net.methanium.veiled.config.GameConfigs.standard()));
+        }
+        return GSON.fromJson(json, MapDefinition.class);
     }
 
     public void save(
@@ -101,8 +118,8 @@ public final class MapStore {
     private MapDefinition readMap(Path mapDirectory) throws IOException {
         Path mapFile = mapDirectory.resolve("map.json");
         if (!Files.isRegularFile(mapFile)) throw new IllegalArgumentException("Missing map.json");
-        MapDefinition map = migrate(GSON.fromJson(
-            Files.readString(mapFile, StandardCharsets.UTF_8), MapDefinition.class));
+        MapDefinition map = migrate(JsonParser.parseString(
+            Files.readString(mapFile, StandardCharsets.UTF_8)).getAsJsonObject());
         String directoryId = mapDirectory.getFileName().toString();
         if (!directoryId.equals(map.id())) throw new IllegalArgumentException(
             "Map ID '" + map.id() + "' does not match directory '" + directoryId + "'");

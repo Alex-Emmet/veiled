@@ -10,6 +10,7 @@ import java.util.function.Function;
 import net.methanium.veiled.config.GameConfig;
 import net.methanium.veiled.map.PositionRegion;
 import net.methanium.veiled.game.player.GamePlayer;
+import net.methanium.veiled.game.TickMath;
 
 public final class PositionController {
     private final GameConfig config;
@@ -42,8 +43,8 @@ public final class PositionController {
     ) {
         assignments.put(player, assignment);
         transitions.put(player, new PositionTransition(
-            tick + timing.graceTicks(),
-            tick + timing.graceTicks() + timing.pullTicks()
+            TickMath.deadline(tick, timing.graceTicks()),
+            TickMath.deadline(TickMath.deadline(tick, timing.graceTicks()), timing.pullTicks())
         ));
         assignmentChanged.accept(player);
     }
@@ -112,9 +113,10 @@ public final class PositionController {
     }
 
     private void beginCorrection(UUID playerId, long tick) {
+        long graceEnd = TickMath.deadline(tick, config.positionCorrectionGraceTicks());
         transitions.put(playerId, new PositionTransition(
-            tick,
-            tick + config.positionPullTicks()
+            graceEnd,
+            TickMath.deadline(graceEnd, config.positionPullTicks())
         ));
     }
 

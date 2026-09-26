@@ -5,10 +5,10 @@ public final class GrimoireInformationDomains {
 
     public static InformationDomain plausibleSnapshot() {
         return (session, request) -> {
-            if (request.trueValue().type() != InformationValueType.GRIMOIRE) {
+            if (request.mechanicalValue().type() != InformationValueType.GRIMOIRE) {
                 throw new IllegalArgumentException("Grimoire domain requires GRIMOIRE value");
             }
-            return session.grimoire().plausibleSnapshots(request.trueValue());
+            return session.grimoire().plausibleSnapshots(request.mechanicalValue());
         };
     }
 }

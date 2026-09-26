@@ -467,6 +467,12 @@ public final class VeiledCommands {
             })))
             .then(Commands.literal("show").executes(context -> execute(context, "Show config info", () ->
                 showConfigInfo(context.getSource()))))
+            .then(Commands.literal("setup").executes(context -> execute(context, "Open game settings", () -> {
+                ServerPlayer player = context.getSource().getPlayerOrException();
+                GameManager manager = manager(context.getSource());
+                ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.GameSettingsPayload(
+                    manager.gameSettingsView(), true));
+            })))
             .then(Commands.literal("set").then(Commands.argument("setting", StringArgumentType.word())
                 .suggests(VeiledCommands::suggestGameSettings)
                 .then(Commands.argument("value", StringArgumentType.word()).executes(context -> execute(context,
@@ -496,7 +502,7 @@ public final class VeiledCommands {
                 var source = context.getSource();
                 var draft = manager(source).mapAdmin().draft(source.getPlayerOrException().getUUID());
                 if (draft == null) throw new IllegalArgumentException("No map edit in progress");
-                send(source, draft.gameDefaults().toString());
+                send(source, formattedGameConfig(draft.gameDefaults()));
             })))
             .then(Commands.literal("set").then(Commands.argument("setting", StringArgumentType.word())
                 .suggests(VeiledCommands::suggestGameSettings)
@@ -765,7 +771,8 @@ public final class VeiledCommands {
         lines.add("Player slots: " + map.playerSlots().size());
         lines.add("Execution positions: " + size(map.executionPositions()));
         lines.add("Player capacity: " + mapCapacity(map));
-        lines.add("Game defaults: " + map.gameDefaults());
+        lines.add("Game defaults:");
+        lines.addAll(formattedGameConfig(map.gameDefaults()));
         send(source, lines);
         return 1;
     }
@@ -779,22 +786,19 @@ public final class VeiledCommands {
         List<String> lines = new ArrayList<>();
         lines.add("Game configuration for map '" + map.id() + "':");
         for (GameSettingKey key : GameSettingKey.values()) {
-            Object defaultValue = recordValue(defaults, key.id());
-            Object overrideValue = recordValue(overrides, key.id());
-            Object effectiveValue = recordValue(effective, key.id());
-            lines.add(key.id() + "=" + effectiveValue + (overrideValue == null
-                ? " [map]" : " [override; map=" + defaultValue + "]"));
+            Object defaultValue = key.value(defaults);
+            Object overrideValue = key.overrideValue(overrides);
+            Object effectiveValue = key.value(effective);
+            lines.add(key.id() + "=" + key.format(effectiveValue) + (overrideValue == null
+                ? " [map]" : " [override; map=" + key.format(defaultValue) + "]"));
         }
         send(source, lines);
         return 1;
     }
 
-    private static Object recordValue(Object record, String name) {
-        try {
-            return record.getClass().getMethod(name).invoke(record);
-        } catch (ReflectiveOperationException exception) {
-            throw new IllegalStateException("Missing game setting accessor " + name, exception);
-        }
+    private static List<String> formattedGameConfig(net.methanium.veiled.config.GameConfig config) {
+        return java.util.Arrays.stream(GameSettingKey.values())
+            .map(key -> key.id() + "=" + key.format(key.value(config))).toList();
     }
 
     private static int execute(CommandContext<CommandSourceStack> context, String action, CommandAction command) {

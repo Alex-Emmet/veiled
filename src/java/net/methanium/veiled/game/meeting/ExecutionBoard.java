@@ -41,7 +41,7 @@ public final class ExecutionBoard {
 
         BoardEntry weakest = entries.stream()
             .min(Comparator.comparingInt(BoardEntry::placementScore)
-                .thenComparing(BoardEntry::nominationSequence, Comparator.reverseOrder()))
+                .thenComparing(BoardEntry::nominationId, Comparator.reverseOrder()))
             .orElseThrow();
         if (candidate.placementScore() <= weakest.placementScore()) return new BoardUpdate.Rejected();
         entries.remove(weakest);
@@ -52,7 +52,7 @@ public final class ExecutionBoard {
     public List<BoardEntry> executionOrder() {
         return entries.stream()
             .sorted(Comparator.comparingInt(BoardEntry::placementScore).reversed()
-                .thenComparingLong(BoardEntry::nominationSequence))
+                .thenComparingLong(BoardEntry::nominationId))
             .toList();
     }
 }

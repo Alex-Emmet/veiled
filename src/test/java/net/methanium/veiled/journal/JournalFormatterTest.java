@@ -15,13 +15,13 @@ import net.methanium.veiled.game.information.ObservationType;
 import net.methanium.veiled.game.history.MatchLedger;
 import org.junit.jupiter.api.Test;
 
-class NarratorNameRegistryTest {
+class JournalFormatterTest {
     @Test
-    void simplifiesDecorativeAndNumberedNames() {
-        assertEquals("Alice", NarratorNameRegistry.simplify("xX_Al1ce_27_Xx"));
-        assertEquals("Bob", NarratorNameRegistry.simplify("__B0b991"));
-        assertEquals("Charlie", NarratorNameRegistry.simplify("Charlie_17"));
-        assertEquals("R2d2", NarratorNameRegistry.simplify("R2D2"));
+    void formatterPreservesMinecraftUsername() {
+        UUID player = UUID.randomUUID();
+        JournalFormatter formatter = new JournalFormatter(Map.of(player, "VeiledDev3"));
+
+        assertEquals("VeiledDev3", formatter.player(player));
     }
 
     @Test
@@ -36,7 +36,7 @@ class NarratorNameRegistryTest {
         List<StoryThread> threads = new PostGameNarrativeAnalyzer(
             new JournalFormatter(Map.of(player, "Alice"))).analyze(ledger);
 
-        assertTrue(threads.getFirst().narratorHint().contains("happened to match the true server result"));
+        assertTrue(threads.getFirst().narratorHint().contains("Information dysfunction applied"));
     }
 
     @Test
@@ -49,7 +49,7 @@ class NarratorNameRegistryTest {
         List<StoryThread> threads = new PostGameNarrativeAnalyzer(
             new JournalFormatter(Map.of(nominee, "Bob"))).analyze(ledger);
 
-        assertEquals(StoryThread.Kind.DECISIVE_VOTE, threads.getFirst().kind());
-        assertTrue(threads.getFirst().narratorHint().contains("exactly 7 effective YES votes"));
+        assertEquals(StoryThread.Kind.VOTE_QUALIFICATION, threads.getFirst().kind());
+        assertTrue(threads.getFirst().narratorHint().contains("qualified with exactly 7 effective YES votes"));
     }
 }

@@ -20,6 +20,13 @@ public final class VeiledClientNetworking {
     private VeiledClientNetworking() {}
 
     public static void register() {
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.GameSettingsPayload.TYPE, (payload, context) ->
+            context.client().execute(() -> {
+                if (!ClientGameSettingsState.update(payload.view())) return;
+                Screen current = context.client().gui.screen();
+                if (payload.open()) context.client().gui.setScreen(new net.methanium.veiled.client.screen.GameSettingsScreen());
+                else if (current instanceof net.methanium.veiled.client.screen.GameSettingsScreen screen) screen.refresh();
+            }));
         ClientPlayNetworking.registerGlobalReceiver(RoleSetupPayload.TYPE, (payload, context) ->
             context.client().execute(() -> {
                 if (!ClientRoleSetupState.update(payload.view())) return;
@@ -62,7 +69,7 @@ public final class VeiledClientNetworking {
                 if (!payload.success()) {
                     ClientUiState.showPopup(
                         Component.translatable("hud.veiled.action_rejected", payload.action(), payload.reason()),
-                        40
+                        actionRejectedPopupTicks()
                     );
                     if (context.client().gui.screen() instanceof LiveVeiledScreen live) live.actionRejected(payload.action());
                 }
@@ -74,5 +81,12 @@ public final class VeiledClientNetworking {
                     : Component.translatable(payload.titleKey(), payload.argument()),
                 payload.subtitleKey().isBlank() ? Component.empty() : Component.translatable(payload.subtitleKey()),
                 payload.durationTicks())));
+    }
+
+    private static long actionRejectedPopupTicks() {
+        PlayerGameView view = ClientGameState.view();
+        return view == null || view.clientTiming() == null
+            ? net.methanium.veiled.config.VeiledTicks.seconds(2)
+            : view.clientTiming().actionRejectedPopupTicks();
     }
 }

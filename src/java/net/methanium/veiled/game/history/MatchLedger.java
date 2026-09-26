@@ -10,6 +10,8 @@ import net.methanium.veiled.game.death.DeathRecord;
 import net.methanium.veiled.game.information.Observation;
 
 public final class MatchLedger {
+    private final List<RecordedFact<?>> timeline = new ArrayList<>();
+    private long nextFactId = 1;
     private final List<NominationRecord> nominations = new ArrayList<>();
     private final List<VoteRecord> votes = new ArrayList<>();
     private final List<ExecutionRecord> executions = new ArrayList<>();
@@ -23,24 +25,61 @@ public final class MatchLedger {
     private final List<GrimoireOpportunityRecord> grimoireOpportunities = new ArrayList<>();
     private final List<ObservationLedgerRecord> observations = new ArrayList<>();
     private final List<VoteOutcomeRecord> voteOutcomes = new ArrayList<>();
-    private long nextNarrativeSequence;
+    private final List<KnowledgeGrantRecord> knowledgeGrants = new ArrayList<>();
+    private final List<AbilityDecisionRecord> abilityDecisions = new ArrayList<>();
+    private final List<PlayerInitialState> initialPlayers = new ArrayList<>();
+    private MatchOutcomeRecord outcome;
+    private <T> RecordedFact<T> append(FactContext context, T value) {
+        RecordedFact<T> fact = new RecordedFact<>(nextFactId++, context, value);
+        timeline.add(fact);
+        return fact;
+    }
 
-    public void nomination(NominationRecord record) { nominations.add(record); }
-    public void vote(VoteRecord record) { votes.add(record); }
-    public void execution(ExecutionRecord record) { executions.add(record); }
-    public void death(DeathRecord record) { deaths.add(record); }
-    public void meeting(MeetingRecord record) { meetings.add(record); }
-    public void roleChanged(RoleChangeRecord record) { roleChanges.add(record); }
-    public void publicAction(PublicActionRecord record) { publicActions.add(record); }
-    public void protection(NightProtectionRecord record) { protections.add(record); }
-    public void lethalAttempt(NightLethalAttemptRecord record) { lethalAttempts.add(record); }
-    public void statusApplication(NightStatusApplicationRecord record) { statusApplications.add(record); }
-    public void grimoireOpportunity(GrimoireOpportunityRecord record) { grimoireOpportunities.add(record); }
+    private static FactContext unspecified() { return new FactContext(0, MatchPhase.STARTING, 0); }
+
+    public List<RecordedFact<?>> timeline() { return List.copyOf(timeline); }
+    public long latestFactId() { return timeline.isEmpty() ? 0 : timeline.getLast().id(); }
+
+    public void nomination(FactContext context, NominationRecord record) { nominations.add(record); append(context, record); }
+    public void nomination(NominationRecord record) { nomination(unspecified(), record); }
+    public void vote(FactContext context, VoteRecord record) { votes.add(record); append(context, record); }
+    public void vote(VoteRecord record) { vote(unspecified(), record); }
+    public void execution(FactContext context, ExecutionRecord record) { executions.add(record); append(context, record); }
+    public void execution(ExecutionRecord record) { execution(unspecified(), record); }
+    public void death(FactContext context, DeathRecord record) { deaths.add(record); append(context, record); }
+    public void death(DeathRecord record) { death(new FactContext(record.round(), record.phase(), 0), record); }
+    public void meeting(FactContext context, MeetingRecord record) { meetings.add(record); append(context, record); }
+    public void meeting(MeetingRecord record) { meeting(unspecified(), record); }
+    public void roleChanged(FactContext context, RoleChangeRecord record) { roleChanges.add(record); append(context, record); }
+    public void roleChanged(RoleChangeRecord record) { roleChanged(unspecified(), record); }
+    public void publicAction(FactContext context, PublicActionRecord record) { publicActions.add(record); append(context, record); }
+    public void publicAction(PublicActionRecord record) { publicAction(unspecified(), record); }
+    public void protection(FactContext context, NightProtectionRecord record) { protections.add(record); append(context, record); }
+    public void protection(NightProtectionRecord record) { protection(unspecified(), record); }
+    public void lethalAttempt(FactContext context, NightLethalAttemptRecord record) { lethalAttempts.add(record); append(context, record); }
+    public void lethalAttempt(NightLethalAttemptRecord record) { lethalAttempt(unspecified(), record); }
+    public void statusApplication(FactContext context, NightStatusApplicationRecord record) { statusApplications.add(record); append(context, record); }
+    public void statusApplication(NightStatusApplicationRecord record) { statusApplication(unspecified(), record); }
+    public void grimoireOpportunity(FactContext context, GrimoireOpportunityRecord record) { grimoireOpportunities.add(record); append(context, record); }
+    public void grimoireOpportunity(GrimoireOpportunityRecord record) { grimoireOpportunity(unspecified(), record); }
     public ObservationLedgerRecord observation(Observation observation) {
-        var record = new ObservationLedgerRecord(nextNarrativeSequence++, observation);
+        return observation(new FactContext(observation.sourceRound(), observation.sourcePhase(), 0), observation);
+    }
+    public ObservationLedgerRecord observation(FactContext context, Observation observation) {
+        var record = new ObservationLedgerRecord(observation);
         observations.add(record);
+        append(context, observation);
         return record;
     }
+    public void knowledgeGrant(FactContext context, KnowledgeGrantRecord record) { knowledgeGrants.add(record); append(context, record); }
+    public void abilityDecision(FactContext context, AbilityDecisionRecord record) { abilityDecisions.add(record); append(context, record); }
+    public List<KnowledgeGrantRecord> knowledgeGrants() { return List.copyOf(knowledgeGrants); }
+    public List<AbilityDecisionRecord> abilityDecisions() { return List.copyOf(abilityDecisions); }
+    public void initialPlayer(FactContext context, PlayerInitialState player) { initialPlayers.add(player); append(context, player); }
+    public void initialPlayer(PlayerInitialState player) { initialPlayer(unspecified(), player); }
+    public List<PlayerInitialState> initialPlayers() { return List.copyOf(initialPlayers); }
+    public void outcome(FactContext context, MatchOutcomeRecord value) { outcome = value; append(context, value); }
+    public Optional<MatchOutcomeRecord> outcome() { return Optional.ofNullable(outcome); }
     public VoteOutcomeRecord voteOutcome(int round, long tick, UUID nominee, List<UUID> shownYes,
             List<UUID> effectiveYes, int yesVotes, int requiredVotes, int qualificationScore,
             boolean qualified) {
@@ -51,10 +90,19 @@ public final class MatchLedger {
     public VoteOutcomeRecord voteOutcome(int round, long tick, UUID nominee, List<UUID> shownYes,
             List<UUID> effectiveYes, int yesVotes, int requiredVotes, int qualificationScore,
             boolean qualified, int placementScore, boolean thresholdBypassed, List<UUID> blockSources) {
-        var record = new VoteOutcomeRecord(nextNarrativeSequence++, round, tick, nominee,
+        return voteOutcome(round, 0, tick, nominee, shownYes, effectiveYes, yesVotes, requiredVotes,
+            qualificationScore, qualified, placementScore, thresholdBypassed, blockSources);
+    }
+
+    public VoteOutcomeRecord voteOutcome(int round, long nominationId, long tick, UUID nominee,
+            List<UUID> shownYes, List<UUID> effectiveYes, int yesVotes, int requiredVotes,
+            int qualificationScore, boolean qualified, int placementScore, boolean thresholdBypassed,
+            List<UUID> blockSources) {
+        var record = new VoteOutcomeRecord(round, nominationId, tick, nominee,
             shownYes, effectiveYes, yesVotes, requiredVotes, qualificationScore, qualified,
             placementScore, thresholdBypassed, blockSources);
         voteOutcomes.add(record);
+        append(new FactContext(round, MatchPhase.MEETING, tick), record);
         return record;
     }
 

@@ -82,6 +82,7 @@ public final class GameManager {
     private PendingMatchStart pendingMatchStart;
     private boolean cancelPendingMatchStart;
     private long roleSetupRevision;
+    private long gameSettingsRevision;
     private boolean roleSetupDirty;
     private final java.util.Map<UUID, RuntimeMap> mapPreviews = new java.util.HashMap<>();
     private final Map<UUID, PendingPreview> pendingPreviews = new HashMap<>();
@@ -152,7 +153,8 @@ public final class GameManager {
     public GameManager(MinecraftServer server, ServerNextTickQueue nextTick) {
         this.server = server;
         MinecraftPresentation.clearStaleMatchTeam(server);
-        waitingConfig = ConfigStore.loadWaitingConfig();
+        boolean hasPersistedWaitingConfig = ConfigStore.waitingConfigExists();
+        WaitingConfig loadedWaiting = ConfigStore.loadWaitingConfig();
         MapValidationService validation = new MapValidationService();
         content = ContentCatalog.fromRegistries();
         rosterPlanner = new RosterPlanner(content);
@@ -160,6 +162,8 @@ public final class GameManager {
         rolePoolValidator = new RolePoolValidator(content, rosterPlanner);
         maps = new MapRepository(new MapStore(net.fabricmc.loader.api.FabricLoader.getInstance()
             .getConfigDir().resolve("veiled").resolve("maps"), validation), validation);
+        if (hasPersistedWaitingConfig) validateWaitingConfiguration(loadedWaiting);
+        waitingConfig = loadedWaiting;
         var worldConfig = WorldConfigStore.load(net.fabricmc.loader.api.FabricLoader.getInstance()
             .getConfigDir().resolve("veiled").resolve("world.properties"), server.overworld());
         var worldRoot = net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("veiled-worlds");
@@ -233,8 +237,7 @@ public final class GameManager {
         if (!rosterErrors.isEmpty()) throw new IllegalStateException("RosterPlanner produced an invalid roster: " + rosterErrors);
         MatchId matchId = MatchId.create();
             MapDefinition map = maps.require(waitingConfig.mapId());
-            GameConfig effectiveConfig = GameConfigResolver.resolve(map.gameDefaults(), waitingConfig.gameOverrides());
-            GameConfigValidator.validate(effectiveConfig);
+            GameConfig effectiveConfig = resolveGameConfig(map, waitingConfig.gameOverrides());
             RuntimeMap runtimeMap = null;
         GameSession candidate = null;
         try {
@@ -313,8 +316,9 @@ public final class GameManager {
         java.util.Set<String> disabled = new java.util.HashSet<>(waitingConfig.rolePool().disabledRoleIds());
         if (enabled) disabled.remove(roleId);
         else disabled.add(roleId);
-        waitingConfig = waitingConfig.withRolePool(new net.methanium.veiled.config.RolePoolConfig(disabled));
-        net.methanium.veiled.config.ConfigStore.saveWaitingConfig(waitingConfig);
+        WaitingConfig candidate = waitingConfig.withRolePool(new net.methanium.veiled.config.RolePoolConfig(disabled));
+        net.methanium.veiled.config.ConfigStore.saveWaitingConfig(candidate);
+        waitingConfig = candidate;
         roleSetupRevision++;
         validationCache.clear();
         publishRoleSetup();
@@ -328,8 +332,9 @@ public final class GameManager {
             case ENABLE_ALL_PRESET, RESET -> disabled.removeAll(presetRoles);
             case DISABLE_ALL_PRESET -> disabled.addAll(presetRoles);
         }
-        waitingConfig = waitingConfig.withRolePool(new net.methanium.veiled.config.RolePoolConfig(disabled));
-        ConfigStore.saveWaitingConfig(waitingConfig);
+        WaitingConfig candidate = waitingConfig.withRolePool(new net.methanium.veiled.config.RolePoolConfig(disabled));
+        ConfigStore.saveWaitingConfig(candidate);
+        waitingConfig = candidate;
         roleSetupRevision++;
         validationCache.clear();
         publishRoleSetup();
@@ -477,16 +482,20 @@ public final class GameManager {
 
     public void selectMap(String id) {
         requireWaiting();
-        maps.require(id);
-        waitingConfig = waitingConfig.withMapId(id);
-        ConfigStore.saveWaitingConfig(waitingConfig);
+        MapDefinition map = maps.require(id);
+        resolveGameConfig(map, waitingConfig.gameOverrides());
+        WaitingConfig candidate = waitingConfig.withMapId(id);
+        ConfigStore.saveWaitingConfig(candidate);
+        waitingConfig = candidate;
+        gameSettingsChanged();
     }
 
     public void selectPreset(String id) {
         requireWaiting();
         content.preset(id);
-        waitingConfig = waitingConfig.withPresetId(id);
-        ConfigStore.saveWaitingConfig(waitingConfig);
+        WaitingConfig candidate = waitingConfig.withPresetId(id);
+        ConfigStore.saveWaitingConfig(candidate);
+        waitingConfig = candidate;
         roleSetupRevision++;
         validationCache.clear();
         publishRoleSetup();
@@ -495,12 +504,9 @@ public final class GameManager {
     public void reloadConfig() {
         requireWaiting();
         WaitingConfig loaded = ConfigStore.loadWaitingConfig();
-        if (loaded.mapId() == null || maps.get(loaded.mapId()) == null) throw new IllegalArgumentException("Unknown configured map: " + loaded.mapId());
-        content.preset(loaded.presetId());
-        ConfigValidator.validate(loaded);
-        GameConfig effective = GameConfigResolver.resolve(maps.require(loaded.mapId()).gameDefaults(), loaded.gameOverrides());
-        GameConfigValidator.validate(effective);
+        validateWaitingConfiguration(loaded);
         waitingConfig = loaded;
+        gameSettingsChanged();
         roleSetupRevision++;
         validationCache.clear();
         publishRoleSetup();
@@ -508,7 +514,7 @@ public final class GameManager {
 
     public void saveConfig() {
         requireWaiting();
-        ConfigValidator.validate(waitingConfig);
+        validateWaitingConfiguration(waitingConfig);
         ConfigStore.saveWaitingConfig(waitingConfig);
     }
 
@@ -528,49 +534,91 @@ public final class GameManager {
 
     private net.methanium.veiled.map.MapCompatibilityReport analyzeMap(
             MapDefinition map, int playerCount, net.methanium.veiled.world.WorldState state) {
-        GameConfig config = GameConfigResolver.resolve(map.gameDefaults(), waitingConfig.gameOverrides());
+        GameConfig config = resolveGameConfig(map, waitingConfig.gameOverrides());
         return maps.analyzeCompatibility(map, playerCount, config, state);
     }
 
     public GameConfig effectiveGameConfig() {
         if (waitingConfig.mapId() == null) throw new IllegalStateException("No map selected");
-        GameConfig effective = GameConfigResolver.resolve(
-            maps.require(waitingConfig.mapId()).gameDefaults(), waitingConfig.gameOverrides());
-        GameConfigValidator.validate(effective);
-        return effective;
+        return resolveGameConfig(maps.require(waitingConfig.mapId()), waitingConfig.gameOverrides());
+    }
+
+    public net.methanium.veiled.network.view.GameSettingsView gameSettingsView() {
+        MapDefinition map = maps.require(waitingConfig.mapId());
+        GameConfig defaults = map.gameDefaults();
+        GameConfigOverrides overrides = waitingConfig.gameOverrides();
+        GameConfig effective = GameConfigResolver.resolve(defaults, overrides);
+        List<net.methanium.veiled.network.view.GameSettingEntryView> entries =
+            java.util.Arrays.stream(GameSettingKey.values()).map(key -> {
+                Object override = key.overrideValue(overrides);
+                return new net.methanium.veiled.network.view.GameSettingEntryView(key.id(),
+                    key.format(key.value(defaults)), override == null ? null : key.format(override),
+                    key.format(key.value(effective)), key.type().name());
+            }).toList();
+        return new net.methanium.veiled.network.view.GameSettingsView(gameSettingsRevision, map.id(), entries,
+            GameConfigValidator.errors(effective));
+    }
+
+    private void gameSettingsChanged() {
+        gameSettingsRevision++;
+        var payload = new net.methanium.veiled.network.payload.GameSettingsPayload(gameSettingsView(), false);
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (VeiledPermissions.canAdminister(player.createCommandSourceStack())) ServerPlayNetworking.send(player, payload);
+        }
+    }
+
+    private GameConfig resolveGameConfig(MapDefinition map, GameConfigOverrides overrides) {
+        GameConfig config = GameConfigResolver.resolve(map.gameDefaults(), overrides);
+        GameConfigValidator.validate(config);
+        return config;
+    }
+
+    private void validateWaitingConfiguration(WaitingConfig candidate) {
+        ConfigValidator.validate(candidate);
+        if (candidate.mapId() == null) throw new IllegalStateException("Configured map is missing");
+        MapDefinition map = maps.require(candidate.mapId());
+        if (candidate.presetId() != null) content.preset(candidate.presetId());
+        resolveGameConfig(map, candidate.gameOverrides());
     }
 
     public void setGameOverride(GameSettingKey key, String raw) {
         requireWaiting();
         GameConfigOverrides next = GameConfigOverridesEditor.set(waitingConfig.gameOverrides(), key, raw);
-        GameConfig effective = GameConfigResolver.resolve(maps.require(waitingConfig.mapId()).gameDefaults(), next);
-        GameConfigValidator.validate(effective);
-        waitingConfig = waitingConfig.withGameOverrides(next);
-        ConfigStore.saveWaitingConfig(waitingConfig);
+        resolveGameConfig(maps.require(waitingConfig.mapId()), next);
+        WaitingConfig candidate = waitingConfig.withGameOverrides(next);
+        ConfigStore.saveWaitingConfig(candidate);
+        waitingConfig = candidate;
+        gameSettingsChanged();
     }
 
     public void clearGameOverride(GameSettingKey key) {
         requireWaiting();
         GameConfigOverrides next = GameConfigOverridesEditor.clear(waitingConfig.gameOverrides(), key);
-        GameConfig effective = GameConfigResolver.resolve(maps.require(waitingConfig.mapId()).gameDefaults(), next);
-        GameConfigValidator.validate(effective);
-        waitingConfig = waitingConfig.withGameOverrides(next);
-        ConfigStore.saveWaitingConfig(waitingConfig);
+        resolveGameConfig(maps.require(waitingConfig.mapId()), next);
+        WaitingConfig candidate = waitingConfig.withGameOverrides(next);
+        ConfigStore.saveWaitingConfig(candidate);
+        waitingConfig = candidate;
+        gameSettingsChanged();
     }
 
     public void clearGameOverrides() {
         requireWaiting();
         GameConfigOverrides next = GameConfigOverrides.none();
-        GameConfigValidator.validate(GameConfigResolver.resolve(
-            maps.require(waitingConfig.mapId()).gameDefaults(), next));
-        waitingConfig = waitingConfig.withGameOverrides(next);
-        ConfigStore.saveWaitingConfig(waitingConfig);
+        resolveGameConfig(maps.require(waitingConfig.mapId()), next);
+        WaitingConfig candidate = waitingConfig.withGameOverrides(next);
+        ConfigStore.saveWaitingConfig(candidate);
+        waitingConfig = candidate;
+        gameSettingsChanged();
     }
 
     public void setMapGameDefault(ServerPlayer admin, GameSettingKey key, String raw) {
         var draft = mapAdmin.draft(admin.getUUID());
         if (draft == null) throw new IllegalStateException("No map edit in progress");
-        mapAdmin.setGameDefaults(admin, net.methanium.veiled.config.GameConfigEditor.set(draft.gameDefaults(), key, raw));
+        GameConfig updated = net.methanium.veiled.config.GameConfigEditor.set(draft.gameDefaults(), key, raw);
+        if (draft.id().equals(waitingConfig.mapId())) {
+            GameConfigValidator.validate(GameConfigResolver.resolve(updated, waitingConfig.gameOverrides()));
+        }
+        mapAdmin.setGameDefaults(admin, updated);
     }
 
     public PlayerPersistenceAnchor permanentPersistenceAnchor() {
@@ -600,7 +648,11 @@ public final class GameManager {
     public void forkMap(ServerPlayer editor, String sourceId, String targetId) {
         editorWorlds.cloneMap(editor, sourceId, targetId);
     }
-    public void saveMapEditor(ServerPlayer editor) { editorWorlds.save(editor); }
+    public void saveMapEditor(ServerPlayer editor) {
+        String mapId = mapAdmin.draft(editor.getUUID()).id();
+        editorWorlds.save(editor);
+        if (mapId.equals(waitingConfig.mapId())) gameSettingsChanged();
+    }
     public void cancelMapEditor(ServerPlayer editor) { editorWorlds.cancel(editor); }
     public int cleanupMapRuntimes() {
         requireWaiting();
@@ -620,6 +672,10 @@ public final class GameManager {
             throw new IllegalStateException("Cannot reload maps while a map editor is loading or active");
         }
         maps.reload();
+        if (waitingConfig.mapId() != null) {
+            resolveGameConfig(maps.require(waitingConfig.mapId()), waitingConfig.gameOverrides());
+            gameSettingsChanged();
+        }
     }
 
     public void gotoMap(UUID playerId, String id) {

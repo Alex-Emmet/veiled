@@ -40,7 +40,7 @@ public final class GrimoireService {
                         || session.statuses().hasFlag(actor, StatusFlag.BLOCK_ACTIVE_ABILITIES)) continue;
                 TargetSpec spec = definition.effectiveTargetSpec(new TargetSpecContext(session, actor, ability));
                 List<AbilityTarget> targets = PlausibleTargetEnumerator.enumerate(session, actor, ability, spec);
-                session.ledger().grimoireOpportunity(new GrimoireOpportunityRecord(session.round(),
+                session.ledger().grimoireOpportunity(session.factContext(), new GrimoireOpportunityRecord(session.round(),
                     session.currentTick(), actor.id(), ability.instanceId(), definition.id(), projections,
                     targets, definition.choiceRequirement() == ChoiceRequirement.OPTIONAL));
             }

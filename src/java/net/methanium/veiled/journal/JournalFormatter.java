@@ -12,20 +12,13 @@ import net.methanium.veiled.game.role.Team;
 
 public final class JournalFormatter {
     private final Map<UUID, String> names;
-    private final NarratorNameRegistry nameRegistry;
 
     public JournalFormatter(Map<UUID, String> names) {
         this.names = Map.copyOf(names);
-        this.nameRegistry = null;
-    }
-
-    public JournalFormatter(NarratorNameRegistry names) {
-        this.names = Map.of();
-        this.nameRegistry = names;
     }
 
     public String player(UUID id) {
-        return nameRegistry == null ? names.getOrDefault(id, id.toString()) : nameRegistry.display(id);
+        return names.getOrDefault(id, id.toString());
     }
 
     public String players(List<UUID> ids) {

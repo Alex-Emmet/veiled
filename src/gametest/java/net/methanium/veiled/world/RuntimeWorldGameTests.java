@@ -172,7 +172,8 @@ public final class RuntimeWorldGameTests {
                 editor.level().setBlock(marker, Blocks.GOLD_BLOCK.defaultBlockState(), 2);
                 MapDefinition map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id,
                     new CircularPlayArea(spawn.x(), spawn.z(), 1), spawn,
-                    List.of(new PlayerSlot(spawn, spawn)), List.of(spawn), 1);
+                    List.of(new PlayerSlot(spawn, spawn)), List.of(spawn),
+                    net.methanium.veiled.config.GameConfigs.standard(), 1);
                 host.publishEditorWorld(editor, map);
                 host.release(editor);
                 var match = host.createMatchWorld(map, MatchId.create());
