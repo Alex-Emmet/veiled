@@ -22,6 +22,7 @@ final class DiagramInteractionController {
     private final ClientActionSink actions;
     private InteractionSource source;
     private TargetSpec targetSpec;
+    private String abilityId;
     private final LinkedHashSet<UUID> selectedPlayers = new LinkedHashSet<>();
     private final List<PlayerRoleGuess> guesses = new ArrayList<>();
     private UUID rolePlayer;
@@ -64,12 +65,13 @@ final class DiagramInteractionController {
             pending.guesses().stream().map(PlayerRoleGuess::player).forEach(players::add);
         }
         return new DiagramInteractionSnapshot(true, source instanceof InteractionSource.Nomination,
-            pendingSubmission(), targetSpec, Set.copyOf(players), rolePlayer);
+            pendingSubmission(), targetSpec, Set.copyOf(players), rolePlayer, abilityId);
     }
 
     void activate(AbilityView ability) {
         reset();
         source = new InteractionSource.Ability(ability.instanceId());
+        abilityId = ability.id();
         targetSpec = ability.targetSpec();
         choiceRequirement = ability.choiceRequirement();
         if (ability.selectedTarget() != null) { existingDecision = true; loadExisting(ability.selectedTarget()); }
@@ -79,6 +81,7 @@ final class DiagramInteractionController {
     void activate(PendingPromptView prompt) {
         reset();
         source = new InteractionSource.Prompt(prompt.promptId());
+        abilityId = prompt.abilityId();
         targetSpec = prompt.targetSpec();
         choiceRequirement = prompt.choiceRequirement();
         beginImmediateInputIfNeeded();
@@ -195,7 +198,7 @@ final class DiagramInteractionController {
         }
     }
     private void reset() {
-        source = null; targetSpec = null; selectedPlayers.clear(); guesses.clear(); rolePlayer = null;
+        source = null; targetSpec = null; abilityId = null; selectedPlayers.clear(); guesses.clear(); rolePlayer = null;
         rolePickerOpen = false; existingDecision = false; pendingTarget = null;
     }
 }
