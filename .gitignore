@@ -2,6 +2,7 @@
 !.gitignore
 journals/
 logs/
+server.log
 # gradle
 
 .gradle/
