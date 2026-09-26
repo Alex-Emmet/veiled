@@ -506,7 +506,7 @@ public final class CoreAbilities {
                 && death.player().equals(owner.id()), TargetRules.OTHER_LIVING_PLAYER, TargetSpec.publicPlayer(true, false),
             OwnerLifePolicy.ON_DEATH_ONLY, TriggerInteraction.PROMPTED, PromptVisibility.PRIVATE,
             ActionVisibility.PRIVATE, ChoiceRequirement.REQUIRED,
-            PromptTimeoutPolicies.WAIT_FOR_VALID_PLAYER_OR_SKIP_IF_NONE,
+            PromptTimeoutPolicies.WAIT_CONNECTED_RANDOM_DISCONNECTED_OR_SKIP_IF_NONE,
             net.methanium.veiled.game.ability.TargetValidationPolicy.SELECTION_ONLY,
             DysfunctionPolicy.UNRELIABLE_INFORMATION,
             (context, intent, effects) -> {
@@ -567,7 +567,7 @@ public final class CoreAbilities {
         AbilityBuilders.eventTrigger("moonchild_choice", AbilityTrigger.ON_DEATH, EventRules.OWNER_DEATH,
             TargetRules.OTHER_LIVING_PLAYER, TargetSpec.publicPlayer(true, false), OwnerLifePolicy.ON_DEATH_ONLY,
             TriggerInteraction.PROMPTED, PromptVisibility.PUBLIC, ActionVisibility.PUBLIC, ChoiceRequirement.REQUIRED,
-            PromptTimeoutPolicies.WAIT_FOR_VALID_PLAYER_OR_SKIP_IF_NONE,
+            PromptTimeoutPolicies.WAIT_CONNECTED_RANDOM_DISCONNECTED_OR_SKIP_IF_NONE,
             net.methanium.veiled.game.ability.TargetValidationPolicy.SELECTION_ONLY,
             DysfunctionPolicy.NO_EFFECT, (context, intent, effects) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();

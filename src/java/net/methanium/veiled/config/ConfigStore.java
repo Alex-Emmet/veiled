@@ -33,6 +33,18 @@ public final class ConfigStore {
             var json = JsonParser.parseString(
                 Files.readString(WAITING, StandardCharsets.UTF_8)
             ).getAsJsonObject();
+            if (json.has("gameConfig") && !json.has("gameOverrides")) {
+                GameConfig old = GSON.fromJson(json.get("gameConfig"), GameConfig.class);
+                WaitingConfig migrated = new WaitingConfig(
+                    json.has("mapId") ? json.get("mapId").getAsString() : null,
+                    json.has("presetId") ? json.get("presetId").getAsString() : null,
+                    json.has("rolePool") ? GSON.fromJson(json.get("rolePool"), RolePoolConfig.class)
+                        : RolePoolConfig.allEnabled(),
+                    GameConfigOverrides.all(old));
+                ConfigValidator.validate(migrated);
+                saveWaitingConfig(migrated);
+                return migrated;
+            }
             WaitingConfig config = GSON.fromJson(json, WaitingConfig.class);
             ConfigValidator.validate(config);
             return config;
@@ -58,10 +70,8 @@ public final class ConfigStore {
     }
 
     private static WaitingConfig createDefaults() {
-        return new WaitingConfig("development", "auto_standard", new GameConfig(
-            40, minutesAndSeconds(6, 30), seconds(30), minutesAndSeconds(3, 30), seconds(10),
-            seconds(5), seconds(10), seconds(30), seconds(10), minutes(6), seconds(2),
-            0.15, 1, 2, seconds(2), seconds(30), seconds(5), seconds(5), seconds(5), seconds(3)));
+        return new WaitingConfig("development", "auto_standard", RolePoolConfig.allEnabled(),
+            GameConfigOverrides.none());
     }
 
 }

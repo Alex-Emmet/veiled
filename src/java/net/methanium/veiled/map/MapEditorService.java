@@ -7,6 +7,8 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 import net.minecraft.server.level.ServerPlayer;
+import net.methanium.veiled.config.GameConfig;
+import net.methanium.veiled.config.GameConfigValidator;
 
 public final class MapEditorService {
     private final Map<UUID, MapEditorSession> sessions = new HashMap<>();
@@ -133,6 +135,10 @@ public final class MapEditorService {
 
     public synchronized void setDaySpawn(ServerPlayer admin, double radius) { mutate(admin, draft -> draft.setDaySpawn(fromPlayer(admin, radius))); }
     public synchronized void setDisplayName(ServerPlayer admin, String name) { mutate(admin, draft -> draft.setDisplayName(name)); }
+    public synchronized void setGameDefaults(ServerPlayer admin, GameConfig config) {
+        GameConfigValidator.validate(config);
+        mutate(admin, draft -> draft.setGameDefaults(config));
+    }
     public synchronized void setMapRadius(ServerPlayer admin, double radius) {
         if (draft(admin).playArea() == null) editorWorlds.requireCurrent(admin);
         mutate(admin, draft -> {

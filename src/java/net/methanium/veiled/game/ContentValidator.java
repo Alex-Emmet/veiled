@@ -108,6 +108,11 @@ public final class ContentValidator {
                     ? "required prompted ability must define timeout behavior"
                     : "prompted ability has no timeout policy");
             }
+            if (ability.triggerInteraction() == TriggerInteraction.PROMPTED
+                    && ability.choiceRequirement() == net.methanium.veiled.game.ability.ChoiceRequirement.REQUIRED
+                    && !ability.promptTimeoutPolicy().guaranteesDisconnectedRecovery()) {
+                throw invalid(ability, "required prompted ability must define disconnect recovery");
+            }
             if (ability.trigger() == AbilityTrigger.EACH_NIGHT && ability.actionWindow() != ActionWindow.NONE) {
                 throw invalid(ability, "automatic nightly ability must not have an action window");
             }

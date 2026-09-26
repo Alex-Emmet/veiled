@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.PlayerSlot;
+import net.methanium.veiled.config.GameConfigValidator;
 
 public final class MapDefinitionValidator {
     public ValidationReport validate(MapDefinition map) {
@@ -24,6 +25,13 @@ public final class MapDefinitionValidator {
             if (slot.meetingSeat() == null) error(issues, "map.slot.seat.missing", path + ".meetingSeat", "Player slot has no meeting seat");
         }
         if (map.executionPositions().isEmpty()) error(issues, "map.executions.empty", "executionPositions", "Map has no execution positions");
+        if (map.gameDefaults() == null) {
+            error(issues, "map.game_defaults.missing", "gameDefaults", "Map game defaults are missing");
+        } else {
+            for (String message : GameConfigValidator.errors(map.gameDefaults())) {
+                error(issues, "map.game_defaults.invalid", "gameDefaults", message);
+            }
+        }
         return new ValidationReport(issues);
     }
 

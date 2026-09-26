@@ -64,6 +64,7 @@ public final class VeiledClientNetworking {
                         Component.translatable("hud.veiled.action_rejected", payload.action(), payload.reason()),
                         40
                     );
+                    if (context.client().gui.screen() instanceof LiveVeiledScreen live) live.actionRejected(payload.action());
                 }
             })
         );

@@ -84,6 +84,7 @@ public final class MapEditorWorldController {
         RuntimeMap runtime = worlds.createMigrationWorld(legacy, administrator.getUUID());
         MapDefinition migrated = new MapDefinition(MapDefinition.CURRENT_SCHEMA, legacy.id(), legacy.displayName(),
             legacy.id(), legacy.playArea(), legacy.daySpawn(), legacy.playerSlots(), legacy.executionPositions(),
+            legacy.gameDefaults() == null ? net.methanium.veiled.config.GameConfigs.standard() : legacy.gameDefaults(),
             Math.max(1L, legacy.revision() + 1L));
         RuntimeException failure = null;
         try {

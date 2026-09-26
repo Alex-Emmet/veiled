@@ -76,7 +76,7 @@ class MoonchildTest {
     }
 
     @Test
-    void disconnectedMoonchildStillWaitsAtTimeout() {
+    void disconnectedMoonchildRecoversAtTimeout() {
         GameSession session = session();
         GamePlayer moonchild = session.players().getFirst();
         GamePlayer target = session.players().get(1);
@@ -92,14 +92,12 @@ class MoonchildTest {
 
         session.prompts().tick(deadline);
 
-        var prompt = session.prompts().pending().iterator().next();
-        assertTrue(session.prompts().hasPending());
-        assertFalse(session.prompts().hasAnswer(prompt.promptId()));
-        assertTrue(session.ledger().publicActions().isEmpty());
+        assertFalse(session.prompts().hasPending());
+        assertEquals(1, session.ledger().publicActions().size());
     }
 
     @Test
-    void disconnectedMoonchildCanAnswerAfterReconnecting() {
+    void disconnectedMoonchildPromptIsResolvedBeforeReconnect() {
         GameSession session = session();
         GamePlayer moonchild = session.players().getFirst();
         GamePlayer target = session.players().get(1);
@@ -111,11 +109,8 @@ class MoonchildTest {
         session.resolveEvent(new GameEvent.PlayerDied(new DeathRecord(
             moonchild.id(), DeathCause.ABILITY, 1, MatchPhase.MORNING, List.of())));
         var prompt = session.prompts().pending().iterator().next();
-
         session.prompts().tick(prompt.timeoutTick());
         moonchild.setConnected(true);
-        session.prompts().answer(moonchild.id(), prompt.promptId(), new AbilityTarget.PlayerTarget(target.id()));
-
         assertFalse(session.prompts().hasPending());
     }
 
@@ -133,6 +128,6 @@ class MoonchildTest {
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(2, 0, 0, 0));
         var map = new MapDefinition(2, "test", "test", "minecraft:overworld", null, null,
             List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), 0);
-        return TestSessionFactory.create(new WaitingConfig(null, "test", config), preset, ids, map, roster);
+        return TestSessionFactory.create(config, preset, ids, map, roster);
     }
 }

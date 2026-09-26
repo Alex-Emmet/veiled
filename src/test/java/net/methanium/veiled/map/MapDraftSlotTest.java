@@ -5,6 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.junit.jupiter.api.Test;
+import net.methanium.veiled.config.GameConfig;
+import net.methanium.veiled.config.GameConfigEditor;
+import net.methanium.veiled.config.GameSettingKey;
 
 final class MapDraftSlotTest {
     @Test
@@ -88,6 +91,21 @@ final class MapDraftSlotTest {
 
         session.redo();
         assertEquals(1, draft.playerSlots().size());
+    }
+
+    @Test
+    void editorUndoAndRedoRestoreGameDefaults() {
+        MapDraft draft = draft();
+        GameConfig before = draft.gameDefaults();
+        GameConfig changed = GameConfigEditor.set(before, GameSettingKey.FREE_DAY_TICKS, "9000");
+        MapEditorSession session = new MapEditorSession(java.util.UUID.randomUUID(), draft);
+        session.mutate(value -> value.setGameDefaults(changed));
+
+        assertEquals(changed, draft.gameDefaults());
+        session.undo();
+        assertEquals(before, draft.gameDefaults());
+        session.redo();
+        assertEquals(changed, draft.gameDefaults());
     }
 
     private static MapDraft draft() {

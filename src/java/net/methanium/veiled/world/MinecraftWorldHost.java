@@ -112,7 +112,8 @@ public final class MinecraftWorldHost implements WorldHost {
             var editorSpawn = config.lobbySpawn();
             MapDefinition draft = new MapDefinition(MapDefinition.CURRENT_SCHEMA, templateId, templateId,
                 templateId, new CircularPlayArea(editorSpawn.x(), editorSpawn.z(), initialRadius),
-                editorSpawn, java.util.List.of(), java.util.List.of(), 0L);
+                editorSpawn, java.util.List.of(), java.util.List.of(),
+                net.methanium.veiled.config.GameConfigs.standard(), 0L);
             leases.put(runtimeId, new WorldLease(runtimeId, WorldPurpose.EDIT, editor, templateId, level));
             return new RuntimeMap(draft, runtimeId, level, WorldPurpose.EDIT);
         } catch (RuntimeException failure) {
@@ -162,7 +163,8 @@ public final class MinecraftWorldHost implements WorldHost {
             + "_" + UUID.randomUUID().toString().replace("-", "");
         try {
             MapDefinition definition = new MapDefinition(MapDefinition.CURRENT_SCHEMA, newId, source.displayName(),
-                newId, source.playArea(), source.daySpawn(), source.playerSlots(), source.executionPositions(), 0L);
+                newId, source.playArea(), source.daySpawn(), source.playerSlots(), source.executionPositions(),
+                source.gameDefaults(), 0L);
             ServerLevel level = acquire(runtimeId, WorldPurpose.EDIT, editor, definition,
                 new WorldSource.Template(source.worldTemplateId(), source.revision()));
             return new RuntimeMap(definition, runtimeId, level, WorldPurpose.EDIT);
@@ -191,7 +193,7 @@ public final class MinecraftWorldHost implements WorldHost {
             level = backend.cloneWorld(new WorldSource.ExistingLevel(legacyMap.worldTemplateId()), runtimeId);
             MapDefinition runtimeDefinition = new MapDefinition(MapDefinition.CURRENT_SCHEMA, legacyMap.id(),
                 legacyMap.displayName(), templateId, legacyMap.playArea(), legacyMap.daySpawn(),
-                legacyMap.playerSlots(), legacyMap.executionPositions(), legacyMap.revision());
+                legacyMap.playerSlots(), legacyMap.executionPositions(), legacyMap.gameDefaults(), legacyMap.revision());
             leases.put(runtimeId, new WorldLease(runtimeId, WorldPurpose.EDIT, administrator, templateId, level));
             return new RuntimeMap(runtimeDefinition, runtimeId, level, WorldPurpose.EDIT);
         } catch (RuntimeException failure) {

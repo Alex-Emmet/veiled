@@ -16,6 +16,7 @@ import net.methanium.veiled.game.meeting.MeetingState;
 import net.methanium.veiled.network.view.AbilityTargetData;
 import net.methanium.veiled.network.view.AbilityView;
 import net.methanium.veiled.network.view.MeetingPublicView;
+import net.methanium.veiled.network.view.NominationView;
 import net.methanium.veiled.network.view.PlayerGameView;
 import net.methanium.veiled.network.view.PlayerPublicView;
 import net.methanium.veiled.network.view.TableLayoutView;
@@ -60,9 +61,9 @@ final class PlayerDiagramModelTest {
 
     private static PlayerGameView view(List<PlayerPublicView> players, List<UUID> board, List<AbilityView> abilities) {
         return new PlayerGameView(UUID.randomUUID(), players.getFirst().id(), MatchPhase.NIGHT_SELECTION, 0, 0L,
-            "test", "test", "test", "GOOD", "VILLAGER", 0, 0, 0, List.of(), true, false, 0,
+            "test", "test", "test", "GOOD", "VILLAGER", 0, 0, 0, List.of(), true, false, false, 0,
             abilities, List.of(), List.of(), players, List.of(), null, List.of(), null,
-            new TableLayoutView(players.size(), 2), new MeetingPublicView(MeetingState.VOTING, null, board, 0L, 0L),
+            new NominationView(false, TargetSpec.publicPlayer(true, true)), new TableLayoutView(players.size(), 2), new MeetingPublicView(MeetingState.VOTING, null, board, 0L, 0L),
             null, null);
     }
 }

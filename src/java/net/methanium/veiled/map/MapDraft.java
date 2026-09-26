@@ -2,12 +2,15 @@ package net.methanium.veiled.map;
 
 import java.util.ArrayList;
 import java.util.List;
+import net.methanium.veiled.config.GameConfig;
+import net.methanium.veiled.config.GameConfigs;
 
 public final class MapDraft {
     private final String id;
     private String displayName;
     private String worldTemplateId;
     private CircularPlayArea playArea;
+    private GameConfig gameDefaults;
     private PositionRegion daySpawn;
     private final List<PlayerSlot> playerSlots = new ArrayList<>();
     private final List<PositionRegion> executionPositions = new ArrayList<>();
@@ -15,28 +18,29 @@ public final class MapDraft {
     private final boolean newMap;
 
     public MapDraft(String id, String displayName, String worldTemplateId, CircularPlayArea playArea) {
-        this(id, displayName, worldTemplateId, playArea, 0L, true);
+        this(id, displayName, worldTemplateId, playArea, GameConfigs.standard(), 0L, true);
     }
 
     public MapDraft(String id, String displayName, String worldTemplateId, CircularPlayArea playArea,
             PositionRegion daySpawn) {
-        this(id, displayName, worldTemplateId, playArea, 0L, true);
+        this(id, displayName, worldTemplateId, playArea, GameConfigs.standard(), 0L, true);
         this.daySpawn = daySpawn;
     }
 
     private MapDraft(String id, String displayName, String worldTemplateId, CircularPlayArea playArea,
-            long baseRevision, boolean newMap) {
+            GameConfig gameDefaults, long baseRevision, boolean newMap) {
         this.id = id;
         this.displayName = displayName;
         this.worldTemplateId = worldTemplateId;
         this.playArea = playArea;
+        this.gameDefaults = gameDefaults;
         this.baseRevision = baseRevision;
         this.newMap = newMap;
     }
 
     public static MapDraft from(MapDefinition map) {
         MapDraft draft = new MapDraft(map.id(), map.displayName(), map.worldTemplateId(), map.playArea(),
-            map.revision(), false);
+            map.gameDefaults(), map.revision(), false);
         draft.daySpawn = map.daySpawn();
         draft.playerSlots.addAll(map.playerSlots());
         draft.executionPositions.addAll(map.executionPositions());
@@ -44,7 +48,7 @@ public final class MapDraft {
     }
 
     public static MapDraft fork(String newId, MapDefinition source) {
-        MapDraft draft = new MapDraft(newId, source.displayName(), newId, source.playArea(), 0L, true);
+        MapDraft draft = new MapDraft(newId, source.displayName(), newId, source.playArea(), source.gameDefaults(), 0L, true);
         draft.daySpawn = source.daySpawn();
         draft.playerSlots.addAll(source.playerSlots());
         draft.executionPositions.addAll(source.executionPositions());
@@ -55,16 +59,19 @@ public final class MapDraft {
     public String displayName() { return displayName; }
     public String worldTemplateId() { return worldTemplateId; }
     public CircularPlayArea playArea() { return playArea; }
+    public GameConfig gameDefaults() { return gameDefaults; }
+    public void setGameDefaults(GameConfig value) { gameDefaults = value; }
     public PositionRegion daySpawn() { return daySpawn; }
     public List<PlayerSlot> playerSlots() { return List.copyOf(playerSlots); }
     public List<PositionRegion> executionPositions() { return List.copyOf(executionPositions); }
     public MapDraftState snapshot() {
-        return new MapDraftState(displayName, playArea, daySpawn, playerSlots, executionPositions);
+        return new MapDraftState(displayName, playArea, daySpawn, playerSlots, executionPositions, gameDefaults);
     }
     public void restore(MapDraftState state) {
         displayName = state.displayName();
         playArea = state.playArea();
         daySpawn = state.daySpawn();
+        gameDefaults = state.gameDefaults();
         playerSlots.clear();
         playerSlots.addAll(state.playerSlots());
         executionPositions.clear();
@@ -104,7 +111,7 @@ public final class MapDraft {
 
     public MapDefinition build(long revision) {
         return new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, displayName, worldTemplateId, playArea,
-            daySpawn, playerSlots, executionPositions, revision);
+            daySpawn, playerSlots, executionPositions, gameDefaults, revision);
     }
 
     public MapDefinition build() { return build(newMap ? 0L : baseRevision); }

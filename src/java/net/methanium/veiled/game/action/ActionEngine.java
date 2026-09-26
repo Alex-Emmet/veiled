@@ -2,6 +2,7 @@ package net.methanium.veiled.game.action;
 
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -27,12 +28,15 @@ import net.methanium.veiled.game.history.PublicActionRecord;
 import net.methanium.veiled.server.GameRuleException;
 
 public final class ActionEngine {
+    public record NightBlocker(UUID playerId, boolean connected, List<String> unresolvedRequired,
+            List<String> unresolvedOptional) {}
     private final GameSession session;
     private final AbilityExecutor executor;
     private final EffectResolver effects;
     private final Map<UUID, AbilityIntent> nightIntents = new HashMap<>();
     private final Map<UUID, AbilityTarget> completedImmediateNightSelections = new HashMap<>();
-    private final Set<UUID> lockedPlayers = new HashSet<>();
+    private final Set<UUID> readyPlayers = new HashSet<>();
+    private final Set<UUID> finalizedPlayers = new HashSet<>();
     private final Set<UUID> selectionConsumption = new HashSet<>();
     private final Set<UUID> passedNightAbilities = new HashSet<>();
 
@@ -89,8 +93,8 @@ public final class ActionEngine {
         }
     }
 
-    private void lockPlayer(GamePlayer player) {
-        if (!lockedPlayers.add(player.id())) return;
+    private void finalizePlayer(GamePlayer player) {
+        if (!finalizedPlayers.add(player.id())) return;
         for (AbilityIntent intent : nightIntents.values()) {
             if (!intent.actorId().equals(player.id())) continue;
             AbilityInstance ability = session.findAbility(player, intent.abilityInstanceId());
@@ -106,17 +110,21 @@ public final class ActionEngine {
     }
 
     public Map<UUID, AbilityIntent> lockAllAndSnapshot() {
+        if (!allNightReady()) {
+            throw new IllegalStateException("Cannot lock night before all players are ready");
+        }
         if (!allNightDecisionsResolved()) {
             throw new IllegalStateException("Cannot lock night with unresolved decisions");
         }
-        for (GamePlayer player : session.players()) lockPlayer(player);
+        for (GamePlayer player : session.players()) finalizePlayer(player);
         return Map.copyOf(nightIntents);
     }
 
     public void beginNight() {
         nightIntents.clear();
         completedImmediateNightSelections.clear();
-        lockedPlayers.clear();
+        readyPlayers.clear();
+        finalizedPlayers.clear();
         selectionConsumption.clear();
         passedNightAbilities.clear();
         session.audit("night_start", Long.toString(session.currentTick()));
@@ -135,7 +143,7 @@ public final class ActionEngine {
     }
 
     public boolean selectionLocked(UUID player) {
-        return lockedPlayers.contains(player);
+        return readyPlayers.contains(player);
     }
 
     public NightDecisionState nightDecisionState(GamePlayer player, AbilityInstance ability) {
@@ -156,6 +164,76 @@ public final class ActionEngine {
 
     public boolean allNightDecisionsResolved() {
         return session.players().stream().allMatch(this::nightComplete);
+    }
+
+    public boolean nightReady(UUID playerId) {
+        return readyPlayers.contains(playerId);
+    }
+
+    public boolean allNightReady() {
+        return session.players().stream().allMatch(player -> readyPlayers.contains(player.id()));
+    }
+
+    private List<AbilityInstance> unresolvedNightAbilities(GamePlayer player) {
+        return player.abilities().stream()
+            .filter(ability -> nightDecisionState(player, ability) == NightDecisionState.UNRESOLVED)
+            .toList();
+    }
+
+    public List<AbilityInstance> unresolvedRequiredNightAbilities(GamePlayer player) {
+        return unresolvedNightAbilities(player).stream()
+            .filter(ability -> ability.definition().choiceRequirement() == ChoiceRequirement.REQUIRED)
+            .toList();
+    }
+
+    public List<AbilityInstance> unresolvedOptionalNightAbilities(GamePlayer player) {
+        return unresolvedNightAbilities(player).stream()
+            .filter(ability -> ability.definition().choiceRequirement() == ChoiceRequirement.OPTIONAL)
+            .toList();
+    }
+
+    public boolean canBecomeNightReady(GamePlayer player) {
+        return session.phase() == MatchPhase.NIGHT_SELECTION
+            && !nightReady(player.id())
+            && unresolvedRequiredNightAbilities(player).isEmpty();
+    }
+
+    public void setNightReady(UUID playerId, boolean ready) {
+        if (session.phase() != MatchPhase.NIGHT_SELECTION) {
+            throw new GameRuleException("Not during night selection");
+        }
+        GamePlayer player = session.player(playerId);
+        if (!ready) {
+            if (readyPlayers.remove(playerId)) session.audit("night_unready", playerId.toString());
+            return;
+        }
+        if (readyPlayers.contains(playerId)) return;
+        List<AbilityInstance> unresolvedRequired = unresolvedRequiredNightAbilities(player);
+        if (!unresolvedRequired.isEmpty()) {
+            String abilities = unresolvedRequired.stream().map(ability -> ability.definition().id())
+                .sorted().collect(java.util.stream.Collectors.joining(", "));
+            throw new GameRuleException("Required night choices remain: " + abilities);
+        }
+        for (AbilityInstance ability : unresolvedOptionalNightAbilities(player)) {
+            passedNightAbilities.add(ability.instanceId());
+            session.audit("night_ready_auto_pass", playerId + ":" + ability.definition().id());
+        }
+        readyPlayers.add(playerId);
+        session.audit("night_ready", playerId.toString());
+    }
+
+    public int forceReadyAll() {
+        int changed = 0;
+        for (GamePlayer player : session.players()) if (readyPlayers.add(player.id())) changed++;
+        return changed;
+    }
+
+    public List<NightBlocker> nightBlockers() {
+        return session.players().stream().filter(player -> !nightReady(player.id())).map(player -> new NightBlocker(
+            player.id(), player.connected(),
+            unresolvedRequiredNightAbilities(player).stream().map(ability -> ability.definition().id()).sorted().toList(),
+            unresolvedOptionalNightAbilities(player).stream().map(ability -> ability.definition().id()).sorted().toList()
+        )).toList();
     }
 
     public void passNightAbility(UUID playerId, UUID abilityInstanceId) {

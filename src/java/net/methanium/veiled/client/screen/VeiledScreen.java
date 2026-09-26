@@ -12,7 +12,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Player;
 import net.methanium.veiled.client.ClientGameState;
 import net.methanium.veiled.game.MatchPhase;
-import net.methanium.veiled.game.meeting.MeetingState;
 import net.methanium.veiled.game.action.NightDecisionState;
 import net.methanium.veiled.game.ability.TargetInputKind;
 import net.methanium.veiled.network.view.AbilityView;
@@ -37,9 +36,7 @@ public final class VeiledScreen
     public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         var view = ClientGameState.view();
         if (view != null) {
-            int margin = 8;
-            diagram.extract(graphics, minecraft, view,
-                new DiagramViewport(margin, 28, width - margin, HotbarLayout.diagramBottom(height)));
+            diagram.extract(graphics, minecraft, view, screenLayout().diagram(), interaction.snapshot());
         }
         super.extractBackground(graphics, mouseX, mouseY, partialTick);
     }
@@ -51,12 +48,24 @@ public final class VeiledScreen
 
         if (view == null) return;
 
+        if (view.phase() == MatchPhase.NIGHT_SELECTION && !interaction.active()) {
+            boolean ready = view.nightReady();
+            Button readyButton = Button.builder(Component.translatable(ready ? "gui.veiled.unready" : "gui.veiled.ready"),
+                ignored -> net.methanium.veiled.client.VeiledClientActions.setNightReady(!ready))
+                .bounds(width / 2 - 45, HotbarLayout.contextY(height), 90, 20).build();
+            readyButton.active = ready || view.canNightReady();
+            addRenderableWidget(readyButton);
+        }
+
+        VeiledScreenLayout layout = screenLayout();
+        UiRect roles = layout.rolesButton();
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.roles"), ignored ->
             minecraft.gui.setScreen(new RoleGuideScreen(this, 0)))
-            .bounds(8, 8, 70, 20).build());
+            .bounds(roles.left(), roles.top(), roles.width(), roles.height()).build());
+        UiRect knowledge = layout.knowledgeButton();
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.knowledge"), ignored ->
             minecraft.gui.setScreen(new KnowledgeScreen(this)))
-            .bounds(8, 31, 90, 20).build());
+            .bounds(knowledge.left(), knowledge.top(), knowledge.width(), knowledge.height()).build());
 
         List<ActionBarEntry> entries = actionBarEntries(view);
         for (int index = 0; index < entries.size(); index++) {
@@ -81,23 +90,26 @@ public final class VeiledScreen
                 Button submit = Button.builder(Component.translatable("gui.veiled.submit_count", interaction.selectedCount()),
                     ignored -> { interaction.submitDraft(); rebuildWidgets(); })
                     .bounds(x + 154, y, 68, 20).build();
-                submit.active = interaction.canSubmit();
+                submit.active = !interaction.pendingSubmission() && interaction.canSubmit();
                 addRenderableWidget(submit);
             }
             if (interaction.optional() && (interaction.activePromptId() != null
                     || view.phase() == MatchPhase.NIGHT_SELECTION)) {
-                addRenderableWidget(Button.builder(Component.translatable("gui.veiled.pass"), ignored -> {
+                Button pass = Button.builder(Component.translatable("gui.veiled.pass"), ignored -> {
                     interaction.pass(); rebuildWidgets();
-                }).bounds(x + 76, y, 54, 20).build());
+                }).bounds(x + 76, y, 54, 20).build();
+                pass.active = !interaction.pendingSubmission(); addRenderableWidget(pass);
             }
             if (interaction.clearAvailable()) {
-                addRenderableWidget(Button.builder(Component.translatable("gui.veiled.clear"), ignored -> {
+                Button clear = Button.builder(Component.translatable("gui.veiled.clear"), ignored -> {
                     interaction.clear(); rebuildWidgets();
-                }).bounds(x, y, 54, 20).build());
+                }).bounds(x, y, 54, 20).build();
+                clear.active = !interaction.pendingSubmission(); addRenderableWidget(clear);
             }
-            addRenderableWidget(Button.builder(Component.translatable("gui.veiled.cancel"), ignored -> {
+            Button cancel = Button.builder(Component.translatable("gui.veiled.cancel"), ignored -> {
                 interaction.cancel(); rebuildWidgets();
-            }).bounds(x + 58, y, 54, 20).build());
+            }).bounds(x + 58, y, 54, 20).build();
+            cancel.active = !interaction.pendingSubmission(); addRenderableWidget(cancel);
         }
 
         if (interaction.rolePickerOpen()) {
@@ -106,25 +118,38 @@ public final class VeiledScreen
                 .map(net.methanium.veiled.network.view.RoleGuideEntryView::role)
                 .sorted(java.util.Comparator.comparing(role -> Component.translatable(role.name()).getString(),
                     String.CASE_INSENSITIVE_ORDER)).toList();
-            int pageSize = 8;
+            UiRect picker = screenLayout().rolePicker();
+            int rowHeight = 20;
+            int buttonHeight = 18;
+            int pageSize = Math.max(1, (picker.height() - 42) / rowHeight);
             int pages = Math.max(1, (candidates.size() + pageSize - 1) / pageSize);
             rolePickerPage = Math.max(0, Math.min(rolePickerPage, pages - 1));
             int start = rolePickerPage * pageSize;
-            int y = 58;
+            int y = picker.top();
             for (int roleIndex = start; roleIndex < Math.min(candidates.size(), start + pageSize); roleIndex++) {
                 var role = candidates.get(roleIndex);
                 int roleY = y;
-                addRenderableWidget(Button.builder(Component.translatable(role.name()), ignored -> {
+                UUID rolePlayer = interaction.rolePlayer();
+                String selectedRole = rolePlayer == null ? null : interaction.guessedRole(rolePlayer);
+                Component label = role.id().equals(selectedRole)
+                    ? Component.literal("✓ ").append(Component.translatable(role.name()))
+                    : Component.translatable(role.name());
+                addRenderableWidget(Button.builder(label, ignored -> {
                     interaction.chooseRole(role.id()); rebuildWidgets();
-                }).bounds(width - 132, roleY, 124, 18).build());
-                y += 20;
+                }).bounds(picker.left(), roleY, picker.width(), buttonHeight).build());
+                y += rowHeight;
             }
+            UUID rolePlayer = interaction.rolePlayer();
+            if (rolePlayer != null && interaction.hasGuess(rolePlayer)) addRenderableWidget(Button.builder(
+                Component.translatable("gui.veiled.remove_guess"), ignored -> { interaction.removeGuess(rolePlayer); rebuildWidgets(); })
+                .bounds(picker.left(), picker.bottom() - 40, picker.width(), 18).build());
+            int footerY = picker.bottom() - 20;
             if (rolePickerPage > 0) addRenderableWidget(Button.builder(Component.translatable("gui.veiled.previous"), ignored -> {
                 rolePickerPage--; rebuildWidgets();
-            }).bounds(width - 132, y, 60, 18).build());
+            }).bounds(picker.left(), footerY, 60, 18).build());
             if (rolePickerPage + 1 < pages) addRenderableWidget(Button.builder(Component.translatable("gui.veiled.next"), ignored -> {
                 rolePickerPage++; rebuildWidgets();
-            }).bounds(width - 68, y, 60, 18).build());
+            }).bounds(picker.right() - 60, footerY, 60, 18).build());
         }
     }
 
@@ -136,18 +161,16 @@ public final class VeiledScreen
             .map(AbilityActionBarEntry::new).forEach(result::add);
         view.prompts().stream().filter(PendingPromptView::canAnswer)
             .map(PromptActionBarEntry::new).forEach(result::add);
-        if (view.phase() == MatchPhase.MEETING && view.meeting().state() == MeetingState.DISCUSSION) {
-            result.add(new NominationActionBarEntry(net.methanium.veiled.game.ability.TargetSpec.player(true, true)));
-        }
+        if (view.nomination().available()) result.add(new NominationActionBarEntry(view.nomination().targetSpec()));
         return List.copyOf(result);
     }
 
     private void activate(ActionBarEntry entry) {
         if (!entry.interactive()) return;
         switch (entry) {
-            case AbilityActionBarEntry ability -> interaction.activate(ability.ability());
-            case PromptActionBarEntry prompt -> interaction.activate(prompt.prompt());
-            case NominationActionBarEntry ignored -> interaction.activateNomination();
+            case AbilityActionBarEntry ability -> { rolePickerPage = 0; interaction.activate(ability.ability()); }
+            case PromptActionBarEntry prompt -> { rolePickerPage = 0; interaction.activate(prompt.prompt()); }
+            case NominationActionBarEntry nomination -> { rolePickerPage = 0; interaction.activateNomination(nomination.targetSpec()); }
         }
         rebuildWidgets();
     }
@@ -188,20 +211,28 @@ public final class VeiledScreen
         rebuildWidgets();
     }
 
+    @Override public void actionRejected(String action) { interaction.actionRejected(action); rebuildWidgets(); }
+
+    private VeiledScreenLayout screenLayout() { return VeiledScreenLayout.calculate(width, height, interaction.rolePickerOpen()); }
+
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (super.mouseClicked(event, doubleClick)) return true;
-        if (event.button() != 0 || !interaction.active()) return false;
+        if (handleDiagramClick(event)) return true;
+        return super.mouseClicked(event, doubleClick);
+    }
+
+    private boolean handleDiagramClick(MouseButtonEvent event) {
+        if (event.button() != 0 || !interaction.active() || interaction.pendingSubmission()) return false;
+        if (!screenLayout().diagram().contains(event.x(), event.y())) return false;
         DiagramPlayer target = diagram.playerAt(event.x(), event.y());
-        if (target == null) return false;
-        var spec = interaction.targetSpec();
+        if (target == null) return true;
         var view = ClientGameState.view();
-        var player = view == null ? null : view.players().stream()
+        if (view == null) return true;
+        var player = view.players().stream()
             .filter(value -> value.id().equals(target.player().id())).findFirst().orElse(null);
-        if (player != null && spec != null
-                && (spec.livingOnly() && !player.alive()
-                    || !spec.allowSelf() && player.id().equals(view.selfId()))) return true;
+        if (player == null || !ClientTargetEligibility.evaluate(view, interaction.snapshot(), player).selectable()) return true;
         interaction.clickPlayer(target.player().id());
+        if (interaction.rolePickerOpen()) rolePickerPage = 0;
         rebuildWidgets();
         return true;
     }
@@ -256,7 +287,8 @@ public final class VeiledScreen
                     .findFirst().<Component>map(player -> Component.literal(player.name())).orElse(titleText);
             }
             Component subtitle;
-            if (interaction.rolePickerOpen()) subtitle = Component.translatable("gui.veiled.select_role");
+            if (interaction.pendingSubmission()) subtitle = Component.translatable("gui.veiled.submitting");
+            else if (interaction.rolePickerOpen()) subtitle = Component.translatable("gui.veiled.select_role");
             else if (interaction.selectedCount() > 0) subtitle = Component.translatable("gui.veiled.selection_progress",
                 interaction.selectedCount(), interaction.targetSpec().maximumPlayers());
             else subtitle = Component.translatable("gui.veiled.select_player");
@@ -267,12 +299,13 @@ public final class VeiledScreen
         } else if (view != null
                 && (view.phase() == MatchPhase.NIGHT_SELECTION || view.phase() == MatchPhase.NIGHT_RESOLUTION)) {
             long unresolved = unresolvedOwnChoices(view);
-            Component center = unresolved > 0 ? Component.translatable("gui.veiled.choices_remaining", unresolved)
-                    : Component.translatable("gui.veiled.night_complete");
+            Component center = view.nightReady() ? Component.translatable("gui.veiled.night_ready")
+                : unresolved > 0 ? Component.translatable("gui.veiled.choices_remaining", unresolved)
+                : Component.translatable("gui.veiled.ready_when_finished");
             graphics.text(font, center, (int) Math.round(centerX - font.width(center) / 2.0),
                 (int) Math.round(centerY - 5), 0xFFFFFFFF, true);
         }
-        if (view != null) diagram.extractTooltip(graphics, minecraft, view, mouseX, mouseY);
+        if (view != null) diagram.extractTooltip(graphics, minecraft, view, interaction.snapshot(), mouseX, mouseY);
     }
 
     private void renderActionStates(GuiGraphicsExtractor graphics) {

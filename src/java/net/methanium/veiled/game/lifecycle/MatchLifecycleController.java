@@ -44,6 +44,10 @@ public final class MatchLifecycleController {
             ? session.meeting().remainingTicks(currentTick) : phases.remaining(currentTick);
     }
 
+    public long nightMinimumTicksRemaining() {
+        return phase() != MatchPhase.NIGHT_SELECTION ? 0L : Math.max(0L, nightMinimumEndTick - currentTick);
+    }
+
     public void initializeTick(long tick) { currentTick = tick; }
     public void advanceRound() { round++; }
     public void queueMorningObservation(Observation observation) { queuedMorningObservations.add(observation); }
@@ -93,11 +97,14 @@ public final class MatchLifecycleController {
 
     private void tickNightSelection(long tick) {
         if (tick < nightMinimumEndTick) return;
-        if (!session.actions().allNightDecisionsResolved()) return;
+        if (!session.actions().allNightReady()) return;
         closeNight();
     }
 
     private void closeNight() {
+        if (!session.actions().allNightReady()) {
+            throw new IllegalStateException("Night closed before all players were ready");
+        }
         if (!session.actions().allNightDecisionsResolved()) {
             throw new IllegalStateException("Night closed with unresolved decisions");
         }
@@ -107,9 +114,10 @@ public final class MatchLifecycleController {
 
     public void forceCloseNightSelection() {
         if (phase() != MatchPhase.NIGHT_SELECTION) throw new IllegalStateException("Not during night selection");
-        int forced = session.actions().forceResolveNightDecisions();
+        int forcedDecisions = session.actions().forceResolveNightDecisions();
+        int forcedReady = session.actions().forceReadyAll();
         closeNight();
-        session.audit("admin_force_night_selection", Integer.toString(forced));
+        session.audit("admin_force_night_selection", "decisions=" + forcedDecisions + ",ready=" + forcedReady);
     }
 
     private void resolveNight() {

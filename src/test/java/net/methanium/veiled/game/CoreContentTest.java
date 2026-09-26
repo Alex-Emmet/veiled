@@ -70,8 +70,8 @@ class CoreContentTest {
         assertEquals(ChoiceRequirement.REQUIRED, choice.choiceRequirement());
         assertEquals(TriggerInteraction.PROMPTED, choice.triggerInteraction());
         assertEquals(PromptVisibility.PUBLIC, choice.promptVisibility());
-        assertSame(net.methanium.veiled.game.prompt.PromptTimeoutPolicies.WAIT_FOR_VALID_PLAYER_OR_SKIP_IF_NONE, choice.promptTimeoutPolicy());
-        assertSame(net.methanium.veiled.game.prompt.PromptTimeoutPolicies.WAIT_FOR_VALID_PLAYER_OR_SKIP_IF_NONE,
+        assertSame(net.methanium.veiled.game.prompt.PromptTimeoutPolicies.WAIT_CONNECTED_RANDOM_DISCONNECTED_OR_SKIP_IF_NONE, choice.promptTimeoutPolicy());
+        assertSame(net.methanium.veiled.game.prompt.PromptTimeoutPolicies.WAIT_CONNECTED_RANDOM_DISCONNECTED_OR_SKIP_IF_NONE,
             AbilityRegistry.get("ravenkeeper_info").promptTimeoutPolicy());
         assertEquals(net.methanium.veiled.game.ability.TargetValidationPolicy.SELECTION_ONLY,
             choice.targetValidationPolicy());
@@ -88,15 +88,14 @@ class CoreContentTest {
             Map.of(1, new net.methanium.veiled.game.role.RosterCounts(1, 0, 0, 0)), Set.of());
         var config = new net.methanium.veiled.config.GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
             1.0, 1, 1, 1, 1, 1, 1, 1, 1);
-        var waiting = new net.methanium.veiled.config.WaitingConfig(null, "test", config);
         var map = new net.methanium.veiled.map.MapDefinition(1, "test", "test", "minecraft:overworld",
             null, null, List.of(), List.of(new net.methanium.veiled.map.PositionRegion(0, 0, 0, 0, 0, 1)), 0);
         var roster = new net.methanium.veiled.game.role.RoleRoster(Map.of(), List.of(),
             new net.methanium.veiled.game.role.RosterCounts(1, 0, 0, 0));
         var first = TestSessionFactory.create(MatchId.of(UUID.fromString("00000000-0000-0000-0000-000000000001")),
-            waiting, preset, List.of(playerId), map, roster);
+            config, preset, List.of(playerId), map, roster);
         var second = TestSessionFactory.create(MatchId.of(UUID.fromString("00000000-0000-0000-0000-000000000002")),
-            waiting, preset, List.of(playerId), map, roster);
+            config, preset, List.of(playerId), map, roster);
 
         assertNotEquals(first.newAbilityInstance(first.players().getFirst(), AbilityRegistry.get("chef_info")).instanceId(),
             second.newAbilityInstance(second.players().getFirst(), AbilityRegistry.get("chef_info")).instanceId());

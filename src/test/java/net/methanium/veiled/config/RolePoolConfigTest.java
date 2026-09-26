@@ -20,7 +20,7 @@ class RolePoolConfigTest {
     @Test
     void waitingConfigPreservesRolePool() {
         RolePoolConfig pool = new RolePoolConfig(Set.of("monk"));
-        WaitingConfig waiting = new WaitingConfig(null, "base", (GameConfig) null).withRolePool(pool);
+        WaitingConfig waiting = new WaitingConfig(null, "base", GameConfigOverrides.none()).withRolePool(pool);
 
         assertEquals(pool, waiting.rolePool());
     }

@@ -8,27 +8,27 @@ import org.junit.jupiter.api.Test;
 class ConfigValidatorTest {
     @Test
     void validVoterTurnBoundsPass() {
-        assertDoesNotThrow(() -> ConfigValidator.validate(config(100, 200)));
-        assertDoesNotThrow(() -> ConfigValidator.validate(config(125, 175)));
+        assertDoesNotThrow(() -> GameConfigValidator.validate(config(100, 200)));
+        assertDoesNotThrow(() -> GameConfigValidator.validate(config(125, 175)));
     }
 
     @Test
     void reversedVoterTurnBoundsFail() {
-        assertThrows(IllegalArgumentException.class, () -> ConfigValidator.validate(config(200, 100)));
+        assertThrows(IllegalArgumentException.class, () -> GameConfigValidator.validate(config(200, 100)));
     }
 
     @Test
     void nonMultipleOfFiveVoterTurnBoundsFail() {
-        assertThrows(IllegalArgumentException.class, () -> ConfigValidator.validate(config(101, 200)));
+        assertThrows(IllegalArgumentException.class, () -> GameConfigValidator.validate(config(101, 200)));
     }
 
     @Test
     void voterTurnUpperBoundFail() {
-        assertThrows(IllegalArgumentException.class, () -> ConfigValidator.validate(config(100, 201)));
+        assertThrows(IllegalArgumentException.class, () -> GameConfigValidator.validate(config(100, 201)));
     }
 
-    private static WaitingConfig config(long min, long max) {
-        return new WaitingConfig("development", "auto_standard", new GameConfig(
+    private static GameConfig config(long min, long max) {
+        return new GameConfig(
             40, 1200,
             200, 1200, 200,
              min, max,
@@ -37,6 +37,6 @@ class ConfigValidatorTest {
             1, 2,
             40,
             20, 40, 100, 100, 60
-        ));
+        );
     }
 }

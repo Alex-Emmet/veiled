@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import net.methanium.veiled.config.GameConfig;
+import net.methanium.veiled.config.GameConfigValidator;
 import net.methanium.veiled.map.validation.IssueSeverity;
 import net.methanium.veiled.map.validation.MapDefinitionValidator;
 import net.methanium.veiled.map.validation.MapGeometryValidator;
@@ -23,6 +24,10 @@ public final class MapValidationService {
 
     public ValidationReport validateMatch(MapDefinition map, int playerCount, GameConfig config, WorldState worldState) {
         List<ValidationIssue> issues = new ArrayList<>(validateDefinition(map).issues());
+        if (config == null) error(issues, "game.config.missing", "gameConfig", "Effective game configuration is missing");
+        else for (String message : GameConfigValidator.errors(config)) {
+            error(issues, "game.config.invalid", "gameConfig", message);
+        }
         if (map != null && map.playerSlots().size() < playerCount) {
             error(issues, "map.capacity.players", "playerSlots", "Map has fewer player slots than required");
         }

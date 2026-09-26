@@ -281,6 +281,6 @@ class VoteResolverTest {
             2, "test", "test", "minecraft:overworld", null, null,
             List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), 0
         );
-        return TestSessionFactory.create(new WaitingConfig(null, "test", config), preset, ids, map, roster);
+        return TestSessionFactory.create(config, preset, ids, map, roster);
     }
 }

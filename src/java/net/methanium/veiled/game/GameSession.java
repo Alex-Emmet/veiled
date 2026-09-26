@@ -317,6 +317,8 @@ public final class GameSession {
         return lifecycle.phaseTicksRemaining();
     }
 
+    public long nightMinimumTicksRemaining() { return lifecycle.nightMinimumTicksRemaining(); }
+
     public int round() { return lifecycle.round(); }
 
     void advanceRound() { lifecycle.advanceRound(); }
@@ -459,6 +461,12 @@ public final class GameSession {
     public void forceCloseNightSelection() {
         lifecycle.forceCloseNightSelection();
         views.publishAll();
+    }
+
+    public void setNightReady(UUID playerId, boolean ready) {
+        requireParticipant(playerId);
+        actions.setNightReady(playerId, ready);
+        views.publish(playerId);
     }
 
     public void passAbility(UUID actor, UUID abilityInstance) {

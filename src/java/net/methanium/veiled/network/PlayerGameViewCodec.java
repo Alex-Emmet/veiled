@@ -215,6 +215,15 @@ public final class PlayerGameViewCodec {
         return new TableLayoutView(buffer.readVarInt(), buffer.readVarInt());
     }
 
+    private static void nomination(RegistryFriendlyByteBuf buffer, NominationView value) {
+        buffer.writeBoolean(value.available());
+        targetSpec(buffer, value.targetSpec());
+    }
+
+    private static NominationView nomination(RegistryFriendlyByteBuf buffer) {
+        return new NominationView(buffer.readBoolean(), targetSpec(buffer));
+    }
+
     private static void meeting(RegistryFriendlyByteBuf buffer, MeetingPublicView value) {
         buffer.writeEnum(value.state());
         optional(buffer, value.currentNominee(), PlayerGameViewCodec::uuid);
@@ -277,7 +286,8 @@ public final class PlayerGameViewCodec {
         buffer.writeVarInt(view.ownMimicry());
         list(buffer, view.ownWinConditions(), PlayerGameViewCodec::string);
         buffer.writeBoolean(view.alive());
-        buffer.writeBoolean(view.nightComplete());
+        buffer.writeBoolean(view.nightReady());
+        buffer.writeBoolean(view.canNightReady());
         buffer.writeVarInt(view.deadYesVotesRemaining());
         list(buffer, view.abilities(), PlayerGameViewCodec::ability);
         list(buffer, view.prompts(), PlayerGameViewCodec::prompt);
@@ -287,6 +297,7 @@ public final class PlayerGameViewCodec {
         preset(buffer, view.publicPreset());
         list(buffer, view.roleGuide(), PlayerGameViewCodec::roleGuide);
         optional(buffer, view.requiredPosition(), PlayerGameViewCodec::position);
+        nomination(buffer, view.nomination());
         tableLayout(buffer, view.tableLayout());
         meeting(buffer, view.meeting());
         vote(buffer, view.vote());
@@ -297,11 +308,11 @@ public final class PlayerGameViewCodec {
         return new PlayerGameView(uuid(buffer), uuid(buffer), buffer.readEnum(MatchPhase.class), buffer.readVarInt(), buffer.readLong(),
             string(buffer), string(buffer), string(buffer), string(buffer), string(buffer),
             buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt(), list(buffer, PlayerGameViewCodec::string),
-            buffer.readBoolean(), buffer.readBoolean(), buffer.readVarInt(),
+            buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean(), buffer.readVarInt(),
             list(buffer, PlayerGameViewCodec::ability), list(buffer, PlayerGameViewCodec::prompt),
             list(buffer, PlayerGameViewCodec::knowledge), list(buffer, PlayerGameViewCodec::player),
             list(buffer, PlayerGameViewCodec::publicAction), preset(buffer),
             list(buffer, PlayerGameViewCodec::roleGuide), optional(buffer, PlayerGameViewCodec::position),
-            tableLayout(buffer), meeting(buffer), vote(buffer), optional(buffer, PlayerGameViewCodec::result));
+            nomination(buffer), tableLayout(buffer), meeting(buffer), vote(buffer), optional(buffer, PlayerGameViewCodec::result));
     }
 }

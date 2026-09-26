@@ -10,13 +10,13 @@ public final class PromptTimeoutPolicies {
 
     public static final PromptTimeoutPolicy WAIT = context -> java.util.Optional.empty();
 
-    public static final PromptTimeoutPolicy SKIP = context -> java.util.Optional.of(new PromptAnswer.Skipped());
+    public static final PromptTimeoutPolicy SKIP = disconnectedSafe(context -> Optional.of(new PromptAnswer.Skipped()));
 
-    public static final PromptTimeoutPolicy RANDOM_VALID_PLAYER_OR_SKIP = context -> {
+    public static final PromptTimeoutPolicy RANDOM_VALID_PLAYER_OR_SKIP = disconnectedSafe(context -> {
         var candidates = validPlayerCandidates(context);
         if (candidates.isEmpty()) return Optional.of(new PromptAnswer.Skipped());
         return Optional.of(new PromptAnswer.Target(context.session().random().choose(candidates)));
-    };
+    });
 
     public static final PromptTimeoutPolicy RANDOM_VALID_PLAYER_OR_WAIT = context -> {
         var candidates = validPlayerCandidates(context);
@@ -33,6 +33,21 @@ public final class PromptTimeoutPolicies {
         if (validPlayerCandidates(context).isEmpty()) return Optional.of(new PromptAnswer.Skipped());
         return Optional.empty();
     };
+
+    public static final PromptTimeoutPolicy WAIT_CONNECTED_RANDOM_DISCONNECTED_OR_SKIP_IF_NONE = disconnectedSafe(context -> {
+        var candidates = validPlayerCandidates(context);
+        if (candidates.isEmpty()) return Optional.of(new PromptAnswer.Skipped());
+        if (context.actor().connected()) return Optional.empty();
+        return Optional.of(new PromptAnswer.Target(context.session().random().choose(candidates)));
+    });
+
+    private static PromptTimeoutPolicy disconnectedSafe(
+            java.util.function.Function<PromptTimeoutContext, Optional<PromptAnswer>> resolver) {
+        return new PromptTimeoutPolicy() {
+            @Override public Optional<PromptAnswer> resolve(PromptTimeoutContext context) { return resolver.apply(context); }
+            @Override public boolean guaranteesDisconnectedRecovery() { return true; }
+        };
+    }
 
     private static List<AbilityTarget.PlayerTarget> validPlayerCandidates(PromptTimeoutContext context) {
         return context.session().playersBySeat().stream()

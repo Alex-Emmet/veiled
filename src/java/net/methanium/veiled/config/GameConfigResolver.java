@@ -1,0 +1,37 @@
+package net.methanium.veiled.config;
+
+import java.util.Objects;
+
+public final class GameConfigResolver {
+    private GameConfigResolver() {}
+
+    public static GameConfig resolve(GameConfig defaults, GameConfigOverrides overrides) {
+        Objects.requireNonNull(defaults, "defaults");
+        if (overrides == null) overrides = GameConfigOverrides.none();
+        return new GameConfig(
+            value(overrides.morningTicks(), defaults.morningTicks()),
+            value(overrides.freeDayTicks(), defaults.freeDayTicks()),
+            value(overrides.meetingPositioningTicks(), defaults.meetingPositioningTicks()),
+            value(overrides.meetingTicks(), defaults.meetingTicks()),
+            value(overrides.postNominationMinimumTicks(), defaults.postNominationMinimumTicks()),
+            value(overrides.voterTurnMinTicks(), defaults.voterTurnMinTicks()),
+            value(overrides.voterTurnMaxTicks(), defaults.voterTurnMaxTicks()),
+            value(overrides.returnHomeTicks(), defaults.returnHomeTicks()),
+            value(overrides.nightMinimumTicks(), defaults.nightMinimumTicks()),
+            value(overrides.positionGraceTicks(), defaults.positionGraceTicks()),
+            value(overrides.positionPullTicks(), defaults.positionPullTicks()),
+            value(overrides.pullStrength(), defaults.pullStrength()),
+            value(overrides.configuredExecutionSlots(), defaults.configuredExecutionSlots()),
+            value(overrides.deadYesVoteLimit(), defaults.deadYesVoteLimit()),
+            value(overrides.gameEndTicks(), defaults.gameEndTicks()),
+            value(overrides.nominationDelayTicks(), defaults.nominationDelayTicks()),
+            value(overrides.executionPositioningTicks(), defaults.executionPositioningTicks()),
+            value(overrides.executionIntervalTicks(), defaults.executionIntervalTicks()),
+            value(overrides.nightResolutionPromptTicks(), defaults.nightResolutionPromptTicks()),
+            value(overrides.eventSplashTicks(), defaults.eventSplashTicks()));
+    }
+
+    private static long value(Long override, long fallback) { return override == null ? fallback : override; }
+    private static int value(Integer override, int fallback) { return override == null ? fallback : override; }
+    private static double value(Double override, double fallback) { return override == null ? fallback : override; }
+}

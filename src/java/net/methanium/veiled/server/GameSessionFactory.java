@@ -4,7 +4,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.UUID;
 import net.methanium.veiled.config.ArchetypePreset;
-import net.methanium.veiled.config.WaitingConfig;
+import net.methanium.veiled.config.GameConfig;
 import net.methanium.veiled.debug.MatchAuditStore;
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.MatchId;
@@ -36,11 +36,11 @@ public final class GameSessionFactory {
         this.content = content;
     }
 
-    public GameSession create(MatchId matchId, WaitingConfig waiting, ArchetypePreset preset, List<UUID> participants,
+    public GameSession create(MatchId matchId, GameConfig config, ArchetypePreset preset, List<UUID> participants,
             RuntimeMap runtimeMap, RoleRoster roster, long seed, java.util.Set<String> rolePool) {
         var players = new LinkedHashMap<UUID, GamePlayer>();
-        for (UUID id : participants) players.put(id, new GamePlayer(id, waiting.gameConfig().deadYesVoteLimit()));
-        return new GameSession(matchId, new MinecraftMatchHost(server, runtimeMap, worlds.lobby()), waiting.gameConfig(), preset,
+        for (UUID id : participants) players.put(id, new GamePlayer(id, config.deadYesVoteLimit()));
+        return new GameSession(matchId, new MinecraftMatchHost(server, runtimeMap, worlds.lobby()), config, preset,
             runtimeMap.definition(),
             players, roster, seed, hands, audits, content, rolePool);
     }

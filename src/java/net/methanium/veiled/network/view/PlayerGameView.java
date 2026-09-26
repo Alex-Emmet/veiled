@@ -26,7 +26,8 @@ public record PlayerGameView(
     List<String> ownWinConditions,
 
     boolean alive,
-    boolean nightComplete,
+    boolean nightReady,
+    boolean canNightReady,
 
     int deadYesVotesRemaining,
 
@@ -41,6 +42,7 @@ public record PlayerGameView(
 
     PositionView requiredPosition,
 
+    NominationView nomination,
     TableLayoutView tableLayout,
     MeetingPublicView meeting,
     PrivateVoteView vote,

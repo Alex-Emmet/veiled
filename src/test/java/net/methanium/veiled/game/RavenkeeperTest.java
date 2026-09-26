@@ -102,7 +102,7 @@ class RavenkeeperTest {
     }
 
     @Test
-    void disconnectedOwnerStillMustChooseAtTimeout() {
+    void disconnectedOwnerRecoversAtTimeout() {
         GameSession session = TestSessionFactory.create(2);
         GamePlayer owner = session.players().getFirst();
         GamePlayer target = session.players().get(1);
@@ -117,8 +117,8 @@ class RavenkeeperTest {
         long deadline = session.prompts().pending().iterator().next().timeoutTick();
         session.prompts().tick(deadline);
 
-        assertTrue(session.prompts().hasPending());
-        assertTrue(owner.knowledge().entries().isEmpty());
+        assertFalse(session.prompts().hasPending());
+        assertFalse(owner.knowledge().entries().isEmpty());
     }
 
     @Test

@@ -250,6 +250,6 @@ class PromptServiceTest {
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(2, 0, 0, 0));
         var map = new MapDefinition(2, "test", "test", "minecraft:overworld", null, null,
             List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), 0);
-        return TestSessionFactory.create(new WaitingConfig(null, "test", config), preset, ids, map, roster);
+        return TestSessionFactory.create(config, preset, ids, map, roster);
     }
 }

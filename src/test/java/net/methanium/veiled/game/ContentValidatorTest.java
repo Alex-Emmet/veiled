@@ -11,6 +11,8 @@ import net.methanium.veiled.game.ability.AbilityTrigger;
 import net.methanium.veiled.game.ability.ActionVisibility;
 import net.methanium.veiled.game.ability.ActionWindow;
 import net.methanium.veiled.game.ability.ConsumptionTiming;
+import net.methanium.veiled.game.ability.ChoiceRequirement;
+import net.methanium.veiled.game.prompt.PromptTimeoutPolicies;
 import net.methanium.veiled.game.ability.DeliveryTiming;
 import net.methanium.veiled.game.ability.OwnerLifePolicy;
 import net.methanium.veiled.game.ability.PendingActionDeathPolicy;
@@ -44,6 +46,20 @@ class ContentValidatorTest {
     void acceptsDeferredNightLock() {
         assertDoesNotThrow(() -> ContentValidator.validateAbility(definition(
             ActionWindow.NIGHT, ResolutionTiming.NIGHT_END, ConsumptionTiming.ON_LOCK)));
+    }
+
+    @Test
+    void rejectsRequiredPromptWithoutDisconnectRecovery() {
+        AbilityDefinition unsafe = new AbilityDefinition("unsafe_prompt", "", "", AbilityTrigger.ON_DEATH,
+            ActionWindow.NONE, ResolutionTiming.IMMEDIATE, ResolutionStep.CONTROL, DeliveryTiming.IMMEDIATE,
+            ConsumptionTiming.ON_SUCCESS, UseResetPolicy.NEVER, OwnerLifePolicy.ALIVE_OR_DEAD,
+            PendingActionDeathPolicy.RESOLVE_AFTER_DEATH, TargetValidationPolicy.SELECTION_ONLY, 1,
+            (context, target) -> true, (context, intent, effects) -> true, AbilityAvailability.ALWAYS,
+            TargetSpec.player(true, false), null, TriggerInteraction.PROMPTED, PromptVisibility.PRIVATE,
+            ActionVisibility.PRIVATE, null, ChoiceRequirement.REQUIRED, PromptTimeoutPolicies.WAIT,
+            net.methanium.veiled.game.ability.DysfunctionPolicy.NO_EFFECT);
+
+        assertThrows(IllegalArgumentException.class, () -> ContentValidator.validateAbility(unsafe));
     }
 
     private static void assertInvalid(ActionWindow window, ResolutionTiming timing, ConsumptionTiming consumption) {

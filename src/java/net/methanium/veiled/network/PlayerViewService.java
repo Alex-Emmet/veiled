@@ -60,7 +60,8 @@ public final class PlayerViewService {
             role.id(), role.nameTranslationKey(), role.descriptionTranslationKey(), role.team().name(),
             role.archetype().name(), role.scores().complexity(), role.scores().stability(),
             role.scores().mimicry(), role.winRules().stream().map(value -> value.descriptionTranslationKey()).toList(),
-            viewer.alive(), session.actions().nightComplete(viewer), viewer.voting().deadYesVotesRemaining(),
+            viewer.alive(), session.actions().nightReady(viewer.id()), session.actions().canBecomeNightReady(viewer),
+            viewer.voting().deadYesVotesRemaining(),
             viewer.abilities().stream().map(ability -> ability(session, viewer, ability)).toList(),
             prompts(session, viewer),
             viewer.knowledge().entries().stream().map(entry -> new KnowledgeView(
@@ -75,6 +76,10 @@ public final class PlayerViewService {
             preset(session.publicPreset(), session.players().size()),
             roleGuide(session, viewer, role.id()),
             position(session, viewerId),
+            new net.methanium.veiled.network.view.NominationView(
+                session.phase() == MatchPhase.MEETING && session.meeting().state() == MeetingState.DISCUSSION,
+                TargetSpec.publicPlayer(true, true)
+            ),
             new net.methanium.veiled.network.view.TableLayoutView(
                 session.map().playerSlots().size(),
                 session.meeting().executionSlotCount()

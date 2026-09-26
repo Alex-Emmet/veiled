@@ -6,6 +6,7 @@ import java.util.function.BooleanSupplier;
 
 import net.methanium.veiled.server.GameRuleException;
 import net.minecraft.server.level.ServerPlayer;
+import net.methanium.veiled.config.GameConfig;
 
 public final class MapAdministrationService {
     private final MapEditorService editor;
@@ -43,6 +44,7 @@ public final class MapAdministrationService {
     public void cancel(ServerPlayer admin) { editor().cancel(admin); }
     public void setDaySpawn(ServerPlayer admin, double radius) { editor().setDaySpawn(admin, radius); }
     public void setDisplayName(ServerPlayer admin, String name) { editor().setDisplayName(admin, name); }
+    public void setGameDefaults(ServerPlayer admin, GameConfig value) { editor().setGameDefaults(admin, value); }
     public void setMapRadius(ServerPlayer admin, double radius) { editor().setMapRadius(admin, radius); }
     public void setPlayAreaCenter(ServerPlayer admin) { editor().setPlayAreaCenter(admin); }
     public int addSlot(ServerPlayer admin) { return editor().addSlot(admin); }

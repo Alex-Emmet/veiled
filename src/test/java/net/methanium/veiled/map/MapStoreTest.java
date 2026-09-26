@@ -5,6 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import net.methanium.veiled.config.GameConfig;
+import net.methanium.veiled.config.GameConfigEditor;
+import net.methanium.veiled.config.GameConfigs;
+import net.methanium.veiled.config.GameSettingKey;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -26,10 +30,25 @@ class MapStoreTest {
         assertEquals(List.of("alpha", "zulu"), store.loadAll().current().stream().map(MapDefinition::id).toList());
     }
 
+    @Test
+    void gameDefaultsRoundTrip() throws Exception {
+        MapStore store = new MapStore(root);
+        GameConfig custom = GameConfigEditor.set(GameConfigs.standard(), GameSettingKey.FREE_DAY_TICKS, "9000");
+        MapDefinition original = withDefaults(map("custom", 1), custom);
+        store.save(original);
+        MapDefinition loaded = store.loadAll().current().getFirst();
+        assertEquals(custom, loaded.gameDefaults());
+    }
+
     static MapDefinition map(String id, long revision) {
         PositionRegion position = new PositionRegion(0, 64, 0, 0, 0, 1);
         return new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id,
             new CircularPlayArea(0, 0, 32), position,
-            List.of(new PlayerSlot(position, position)), List.of(position), revision);
+            List.of(new PlayerSlot(position, position)), List.of(position), GameConfigs.standard(), revision);
+    }
+
+    private static MapDefinition withDefaults(MapDefinition map, GameConfig defaults) {
+        return new MapDefinition(map.schemaVersion(), map.id(), map.displayName(), map.worldTemplateId(),
+            map.playArea(), map.daySpawn(), map.playerSlots(), map.executionPositions(), defaults, map.revision());
     }
 }
