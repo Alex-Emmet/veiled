@@ -13,7 +13,7 @@ import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.resources.Identifier;
 import net.methanium.veiled.network.view.PlayerGameView;
 import net.methanium.veiled.network.view.AbilityView;
-import net.methanium.veiled.game.information.ObservationType;
+import net.methanium.veiled.game.role.RoleArchetype;
 
 final class PlayerDiagramRenderer {
     private static final Identifier SEAT_TEXTURE = Identifier.fromNamespaceAndPath(
@@ -51,28 +51,20 @@ final class PlayerDiagramRenderer {
             view.tableLayout().seatCount(), view.tableLayout().executionSlotCount());
         PlayerDiagramModel model = PlayerDiagramModel.from(view);
         lastFrame = new PlayerDiagramFrame(layout, model);
-        boolean badTeam = "BAD".equals(view.ownTeam());
-        var knownBad = view.knowledge().stream()
-            .filter(entry -> entry.type() == ObservationType.PLAYER_TEAM && entry.targetPlayer() != null
-                && "BAD".equals(entry.value().roleId()))
-            .map(entry -> entry.targetPlayer()).collect(java.util.stream.Collectors.toSet());
-        var knownInstigators = view.knowledge().stream()
-            .filter(entry -> entry.type() == ObservationType.PLAYER_ARCHETYPE && entry.targetPlayer() != null
-                && "INSTIGATOR".equals(entry.value().roleId()))
-            .map(entry -> entry.targetPlayer()).collect(java.util.stream.Collectors.toSet());
-        if (badTeam) knownBad.add(view.selfId());
-        if ("INSTIGATOR".equals(view.ownArchetype())) knownInstigators.add(view.selfId());
-        extractNodes(graphics, minecraft, layout, layout.seats(), model.seats(), false, interaction,
-            badTeam, knownBad, knownInstigators);
+        Map<UUID, RoleArchetype> badTeamMembers = view.badTeamMembers().stream()
+            .collect(java.util.stream.Collectors.toUnmodifiableMap(
+                member -> member.playerId(),
+                member -> member.archetype()
+            ));
+        extractNodes(graphics, minecraft, layout, layout.seats(), model.seats(), false, interaction, badTeamMembers);
         extractNodes(graphics, minecraft, layout, layout.executionSlots(), model.executionSlots(), true, interaction,
-            badTeam, knownBad, knownInstigators);
+            badTeamMembers);
         extractClockwise(graphics, layout);
     }
 
     private void extractNodes(GuiGraphicsExtractor graphics, Minecraft minecraft, DiagramLayout layout,
             List<DiagramPoint> points, Map<Integer, DiagramPlayer> occupants, boolean execution,
-            DiagramInteractionSnapshot interaction, boolean badTeam, java.util.Set<UUID> knownBad,
-            java.util.Set<UUID> knownInstigators) {
+            DiagramInteractionSnapshot interaction, Map<UUID, RoleArchetype> badTeamMembers) {
         for (int index = 0; index < points.size(); index++) {
             DiagramPoint point = points.get(index);
             DiagramPlayer occupant = occupants.get(index);
@@ -82,8 +74,19 @@ final class PlayerDiagramRenderer {
                 extractInteractionBackdrop(graphics, x, y, layout.nodeSize(), occupant, interaction);
                 extractOwnActionBackdrops(graphics, x, y, layout.nodeSize(), occupant.ownActions());
             }
-            Identifier seat = execution ? EXECUTION_TEXTURE : seatTexture(occupant, badTeam, knownBad, knownInstigators);
-            blitScaledTexture(graphics, seat, x, y,
+            Identifier relationship = badTeamTexture(occupant, badTeamMembers);
+            if (execution && relationship != null) {
+                int framePadding = Math.max(2, (int) Math.round(2.0 * layout.scale()));
+                int frameSize = layout.nodeSize() + framePadding * 2;
+                blitScaledTexture(graphics, relationship,
+                    (int) Math.round(point.centerX() - frameSize / 2.0),
+                    (int) Math.round(point.centerY() - frameSize / 2.0),
+                    frameSize, frameSize, NODE_TEXTURE_SIZE, NODE_TEXTURE_SIZE);
+            }
+            Identifier baseTexture = execution
+                ? EXECUTION_TEXTURE
+                : relationship != null ? relationship : SEAT_TEXTURE;
+            blitScaledTexture(graphics, baseTexture, x, y,
                 layout.nodeSize(), layout.nodeSize(), NODE_TEXTURE_SIZE, NODE_TEXTURE_SIZE);
             if (occupant != null) {
                 Identifier marker = targetMarker(occupant.player().id(), interaction);
@@ -110,13 +113,16 @@ final class PlayerDiagramRenderer {
         return GENERIC_MARKER_TEXTURE;
     }
 
-    private static Identifier seatTexture(DiagramPlayer player, boolean badTeam,
-            java.util.Set<UUID> knownBad, java.util.Set<UUID> knownInstigators) {
-        if (player == null || !badTeam) return SEAT_TEXTURE;
-        UUID id = player.player().id();
-        if (knownInstigators.contains(id)) return THRONE_TEXTURE;
-        if (knownBad.contains(id)) return BAD_SEAT_TEXTURE;
-        return SEAT_TEXTURE;
+    private static Identifier badTeamTexture(DiagramPlayer player,
+            Map<UUID, RoleArchetype> badTeamMembers) {
+        if (player == null) return null;
+        RoleArchetype archetype = badTeamMembers.get(player.player().id());
+        if (archetype == null) return null;
+        return switch (archetype) {
+            case INSTIGATOR -> THRONE_TEXTURE;
+            case ACCOMPLICE -> BAD_SEAT_TEXTURE;
+            case VILLAGER, BURDENER -> null;
+        };
     }
 
     private static void extractInteractionBackdrop(GuiGraphicsExtractor graphics, int x, int y, int size,

@@ -16,7 +16,7 @@ class GameConfigResolverTest {
     void zeroIsAnOverrideAndOtherValuesInherit() {
         GameConfig defaults = GameConfigs.standard();
         GameConfigOverrides overrides = new GameConfigOverrides(0L, 9000L, null, null, null, null, null, null, null,
-            null, null, null, null, null, null, null, null, null, null, null);
+            null, null, null, null, null, null, null, null, null, null, null, null, null, null);
         GameConfig actual = GameConfigResolver.resolve(defaults, overrides);
         assertEquals(0L, actual.morningTicks());
         assertEquals(9000L, actual.freeDayTicks());
@@ -27,7 +27,7 @@ class GameConfigResolverTest {
     void validatesCrossFieldConstraintsAfterMerge() {
         GameConfig defaults = GameConfigEditor.set(GameConfigs.standard(), GameSettingKey.VOTER_TURN_MAX_TICKS, "150");
         GameConfigOverrides overrides = new GameConfigOverrides(null, null, null, null, null, 175L,
-            null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+            null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
         GameConfig effective = GameConfigResolver.resolve(defaults, overrides);
         assertThrows(IllegalArgumentException.class, () -> GameConfigValidator.validate(effective));
     }

@@ -7,7 +7,6 @@ import net.minecraft.network.chat.Component;
 import net.methanium.veiled.map.PositionKind;
 
 public final class ClientUiState {
-    private static final int VOTE_STEP_TICKS = 5;
     private static final int MAX_VOTE_DOTS = 40;
 
     private static long clientTick;
@@ -33,7 +32,7 @@ public final class ClientUiState {
         }
 
         if (isMyVoteTurn(current) && !isMyVoteTurn(previous)) {
-            showPopup(Component.translatable("hud.veiled.you_are_voting"), 20);
+            showPopup(Component.translatable("hud.veiled.you_are_voting"), current.clientTiming().votingPopupTicks());
         }
     }
 
@@ -57,11 +56,11 @@ public final class ClientUiState {
     }
 
     public static void showPopup(Component text, long durationTicks) {
-        popup = new Popup(text, clientTick + durationTicks);
+        popup = new Popup(text, net.methanium.veiled.game.TickMath.deadline(clientTick, durationTicks));
     }
 
     public static void showSplash(Component title, Component subtitle, long durationTicks) {
-        splash = new Splash(title, subtitle, clientTick + durationTicks);
+        splash = new Splash(title, subtitle, net.methanium.veiled.game.TickMath.deadline(clientTick, durationTicks));
     }
     public static Component splashTitle() { return splash == null ? null : splash.title(); }
     public static Component splashSubtitle() { return splash == null ? null : splash.subtitle(); }
@@ -90,10 +89,9 @@ public final class ClientUiState {
 
         lastPositionPrompt = null;
         long remaining = voteRemainingTicks();
-        int dots = (int) Math.min(
-            MAX_VOTE_DOTS,
-            (remaining + VOTE_STEP_TICKS - 1) / VOTE_STEP_TICKS
-        );
+        long step = Math.max(1, view.vote().stepTicks());
+        long dotsRequired = remaining / step + (remaining % step == 0 ? 0 : 1);
+        int dots = (int) Math.min(MAX_VOTE_DOTS, dotsRequired);
         if (dots <= 0) {
             clearVoteActionBar(minecraft);
             return;

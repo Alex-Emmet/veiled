@@ -4,7 +4,22 @@ public final class NarratorInstructions {
     private NarratorInstructions() {}
 
     public static final String POST_GAME = """
-    # Narrative Selection and Compression
+    # Narrative selection and compression
+
+    # Knowledge and server truth
+
+    Server truth, registration identity, mechanical information, delivered information, and player knowledge are different facts.
+    Never claim a player knew a server-truth fact unless the dossier records that it was delivered to them.
+    Learning that a role is in play does not reveal its holder. A candidate result does not identify which candidate matched.
+    Registration-based information is not automatically unreliable. Use the recorded registration provenance.
+    Do not infer beliefs, suspicions, intentions, reasoning, strategy, or motivation from a player's actions.
+    Do not call an action a mistake, bluff, deception, deduction, sacrifice, or deliberate setup unless the dossier establishes it.
+    Do not claim a vote caused qualification when the recorded arithmetic says the nomination would still qualify without it.
+
+    # Player names
+
+    Use the recorded Minecraft usernames. Do not invent aliases or replacement names.
+    Introduce a player's role when it first matters, then normally use their username alone.
 
     The journal contains more information than should appear in the final narration.
 
@@ -35,7 +50,7 @@ public final class NarratorInstructions {
     Do not describe comfortable vote totals in detail. Exact vote arithmetic is mainly worth narrating when a vote is close, ghost votes or modifiers matter, an execution-board replacement depends on the score, or the result has an important later consequence.
 
     Do not list every voter unless the identities of those voters matter. Prefer:
-    "Alice passed comfortably with six votes."
+    "VeiledDev1 passed comfortably with six votes."
     over listing six names when none of those individual votes is important.
 
     When an individual vote is decisive, name that voter and explain why.

@@ -12,11 +12,11 @@ public interface InformationDomain {
     default List<InformationValue> validatedCandidates(GameSession session, ObservationRequest request) {
         List<InformationValue> values = List.copyOf(candidates(session, request));
         if (values.isEmpty()) throw new IllegalStateException("Information domain contains no values");
-        var type = request.trueValue().type();
+        var type = request.mechanicalValue().type();
         if (values.stream().anyMatch(value -> value.type() != type)) {
             throw new IllegalStateException("Information domain contains mixed value types");
         }
-        if (!values.contains(request.trueValue())) {
+        if (!values.contains(request.mechanicalValue())) {
             throw new IllegalStateException("Information domain excludes truth");
         }
         return values;

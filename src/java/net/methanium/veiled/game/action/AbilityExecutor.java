@@ -78,10 +78,14 @@ public final class AbilityExecutor {
         }
         ResolutionAccumulator output = new ResolutionAccumulator();
         if (unreliableInformation) {
-            output.forceUnreliableInformation();
+            java.util.Set<net.methanium.veiled.game.information.InformationUnreliabilityCause> causes = new java.util.LinkedHashSet<>();
+            if (dud) causes.add(net.methanium.veiled.game.information.InformationUnreliabilityCause.DUD_ABILITY);
+            if (session.statuses().hasFlag(actor, StatusFlag.POISONED)) causes.add(net.methanium.veiled.game.information.InformationUnreliabilityCause.POISONED);
+            output.forceUnreliableInformation(causes);
         }
-        boolean success = definition.effect().resolve(
-            new ResolutionContext(session, ability, event, intent.actorId(), unreliableInformation), intent, output);
+        ResolutionContext context = new ResolutionContext(session, ability, event, intent.actorId(), unreliableInformation);
+        boolean success = definition.effect().resolve(context, intent, output);
+        output.registrationTrace(context.registration().trace());
 
         if (definition.dysfunctionPolicy() == DysfunctionPolicy.UNRELIABLE_INFORMATION) {
             if (output.hasUnsafeMechanicalEffects()) {

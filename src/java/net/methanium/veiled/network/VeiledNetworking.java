@@ -52,6 +52,12 @@ public final class VeiledNetworking {
         PayloadTypeRegistry.serverboundPlay().register(SetRoleEnabledPayload.TYPE, SetRoleEnabledPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(RolePoolOperationPayload.TYPE, RolePoolOperationPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(SetNightReadyPayload.TYPE, SetNightReadyPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.SetGameSettingOverridePayload.TYPE,
+            net.methanium.veiled.network.payload.SetGameSettingOverridePayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.ClearGameSettingOverridePayload.TYPE,
+            net.methanium.veiled.network.payload.ClearGameSettingOverridePayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.ClearAllGameSettingOverridesPayload.TYPE,
+            net.methanium.veiled.network.payload.ClearAllGameSettingOverridesPayload.CODEC);
 
         PayloadTypeRegistry
             .serverboundPlay()
@@ -94,9 +100,41 @@ public final class VeiledNetworking {
             );
         PayloadTypeRegistry.clientboundPlay().register(SplashPayload.TYPE, SplashPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(RoleSetupPayload.TYPE, RoleSetupPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.GameSettingsPayload.TYPE,
+            net.methanium.veiled.network.payload.GameSettingsPayload.CODEC);
     }
 
     public static void registerServerReceivers() {
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.SetGameSettingOverridePayload.TYPE,
+            (payload, context) -> {
+                if (!VeiledPermissions.canAdminister(context.player().createCommandSourceStack())) {
+                    sendFailure(context.player(), "set_game_setting", "PERMISSION_DENIED"); return;
+                }
+                try {
+                    ServerRuntime.get(context.server()).setGameOverride(
+                        net.methanium.veiled.config.GameSettingKey.require(payload.setting()), payload.value());
+                } catch (RuntimeException exception) {
+                    sendFailure(context.player(), "set_game_setting", exception.getMessage());
+                }
+            });
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.ClearGameSettingOverridePayload.TYPE,
+            (payload, context) -> {
+                if (!VeiledPermissions.canAdminister(context.player().createCommandSourceStack())) {
+                    sendFailure(context.player(), "clear_game_setting", "PERMISSION_DENIED"); return;
+                }
+                try {
+                    ServerRuntime.get(context.server()).clearGameOverride(
+                        net.methanium.veiled.config.GameSettingKey.require(payload.setting()));
+                } catch (RuntimeException exception) { sendFailure(context.player(), "clear_game_setting", exception.getMessage()); }
+            });
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.ClearAllGameSettingOverridesPayload.TYPE,
+            (payload, context) -> {
+                if (!VeiledPermissions.canAdminister(context.player().createCommandSourceStack())) {
+                    sendFailure(context.player(), "clear_game_settings", "PERMISSION_DENIED"); return;
+                }
+                try { ServerRuntime.get(context.server()).clearGameOverrides(); }
+                catch (RuntimeException exception) { sendFailure(context.player(), "clear_game_settings", exception.getMessage()); }
+            });
         ServerPlayNetworking.registerGlobalReceiver(RolePoolOperationPayload.TYPE, (payload, context) -> {
             if (!VeiledPermissions.canAdminister(context.player().createCommandSourceStack())) {
                 sendFailure(context.player(), "role_pool_operation", "PERMISSION_DENIED");

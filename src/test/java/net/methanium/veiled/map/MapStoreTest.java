@@ -16,6 +16,16 @@ import org.junit.jupiter.api.io.TempDir;
 class MapStoreTest {
     @TempDir Path root;
 
+    private record GameConfigV3(long morningTicks, long freeDayTicks, long meetingPositioningTicks,
+            long meetingTicks, long postNominationMinimumTicks, long voterTurnMinTicks, long voterTurnMaxTicks,
+            long returnHomeTicks, long nightMinimumTicks, long positionGraceTicks, long positionPullTicks,
+            double pullStrength, int configuredExecutionSlots, int deadYesVoteLimit, long gameEndTicks,
+            long nominationDelayTicks, long executionPositioningTicks, long executionIntervalTicks,
+            long nightResolutionPromptTicks, long eventSplashTicks) {}
+    private record MapV3(int schemaVersion, String id, String displayName, String worldTemplateId,
+            CircularPlayArea playArea, PositionRegion daySpawn, List<PlayerSlot> playerSlots,
+            List<PositionRegion> executionPositions, GameConfigV3 gameDefaults, long revision) {}
+
     @Test
     void rejectsMismatchedDirectoryAndBrokenNeighborsWithoutChangingOrder() throws Exception {
         MapStore store = new MapStore(root);
@@ -38,6 +48,32 @@ class MapStoreTest {
         store.save(original);
         MapDefinition loaded = store.loadAll().current().getFirst();
         assertEquals(custom, loaded.gameDefaults());
+    }
+
+    @Test
+    void schemaThreeMigrationDropsInertGraceAndKeepsFunctionalDurations() throws Exception {
+        MapDefinition current = map("migrated", 3);
+        GameConfig defaults = current.gameDefaults();
+        GameConfigV3 legacy = new GameConfigV3(defaults.morningTicks(), defaults.freeDayTicks(),
+            defaults.meetingPositioningTicks(), defaults.meetingTicks(), defaults.postNominationMinimumTicks(),
+            defaults.voterTurnMinTicks(), defaults.voterTurnMaxTicks(), defaults.returnHomeTicks(),
+            defaults.nightMinimumTicks(), 7_200, defaults.positionPullTicks(), defaults.pullStrength(),
+            defaults.configuredExecutionSlots(), defaults.deadYesVoteLimit(), defaults.gameEndTicks(),
+            defaults.nominationDelayTicks(), defaults.executionPositioningTicks(), defaults.executionIntervalTicks(),
+            defaults.triggeredPromptTimeoutTicks(), defaults.eventSplashTicks());
+        MapV3 old = new MapV3(3, current.id(), current.displayName(), current.worldTemplateId(), current.playArea(),
+            current.daySpawn(), current.playerSlots(), current.executionPositions(), legacy, current.revision());
+        Path directory = root.resolve("migrated");
+        Files.createDirectories(directory);
+        Files.writeString(directory.resolve("map.json"), new com.google.gson.Gson().toJson(old));
+
+        MapDefinition migrated = new MapStore(root).loadAll().current().getFirst();
+
+        assertEquals(MapDefinition.CURRENT_SCHEMA, migrated.schemaVersion());
+        assertEquals(0, migrated.gameDefaults().positionCorrectionGraceTicks());
+        assertEquals(defaults.meetingTicks(), migrated.gameDefaults().meetingTicks());
+        assertEquals(defaults.returnHomeTicks(), migrated.gameDefaults().returnHomeTicks());
+        assertEquals(5, migrated.gameDefaults().voterTurnStepTicks());
     }
 
     static MapDefinition map(String id, long revision) {

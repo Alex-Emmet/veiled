@@ -74,7 +74,7 @@ public final class DeathService {
             DeathRequest request = merged.get(victim.id());
             DeathRecord record = new DeathRecord(victim.id(), request.cause(), session.round(),
                 session.phase(), request.sources(), snapshots.get(victim.id()), batchId, livingBefore, livingAfter);
-            session.ledger().death(record);
+            session.ledger().death(session.factContext(), record);
             if (session.journal() != null) session.journal().death(record);
             session.audit("death", record.toString());
             records.add(record);

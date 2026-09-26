@@ -8,47 +8,59 @@ public record Observation(
     UUID observer,
     UUID target,
 
-    InformationValue trueValue,
+    InformationValue mechanicalValue,
     InformationValue deliveredValue,
     InformationRecipientPolicy recipientPolicy,
     int sourceRound,
     MatchPhase sourcePhase,
     String sourceAbilityId,
-    boolean unreliable
+    boolean unreliable,
+    InformationProvenance provenance
 ) {
+    public Observation(ObservationType type, UUID observer, UUID target, InformationValue mechanicalValue,
+            InformationValue deliveredValue, InformationRecipientPolicy recipientPolicy, int sourceRound,
+            MatchPhase sourcePhase, String sourceAbilityId, boolean unreliable) {
+        this(type, observer, target, mechanicalValue, deliveredValue, recipientPolicy, sourceRound, sourcePhase,
+            sourceAbilityId, unreliable, InformationProvenance.empty());
+    }
     public Observation(ObservationType type, UUID observer, UUID target,
-            InformationValue trueValue, InformationValue deliveredValue,
+            InformationValue mechanicalValue, InformationValue deliveredValue,
             InformationRecipientPolicy recipientPolicy, int sourceRound, MatchPhase sourcePhase) {
-        this(type, observer, target, trueValue, deliveredValue, recipientPolicy, sourceRound, sourcePhase, null,
-            !trueValue.equals(deliveredValue));
+        this(type, observer, target, mechanicalValue, deliveredValue, recipientPolicy, sourceRound, sourcePhase, null,
+            !mechanicalValue.equals(deliveredValue));
     }
 
     public Observation(ObservationType type, UUID observer, UUID target,
-            String trueValue, String deliveredValue) {
-        this(type, observer, target, InformationValue.text(trueValue), InformationValue.text(deliveredValue),
-            InformationRecipientPolicy.ALIVE_ONLY, 0, MatchPhase.STARTING, null, !trueValue.equals(deliveredValue));
+            String mechanicalValue, String deliveredValue) {
+        this(type, observer, target, InformationValue.text(mechanicalValue), InformationValue.text(deliveredValue),
+            InformationRecipientPolicy.ALIVE_ONLY, 0, MatchPhase.STARTING, null, !mechanicalValue.equals(deliveredValue));
     }
 
     public Observation(ObservationType type, UUID observer, UUID target,
-            InformationValue trueValue, InformationValue deliveredValue) {
-        this(type, observer, target, trueValue, deliveredValue,
-            InformationRecipientPolicy.ALIVE_ONLY, 0, MatchPhase.STARTING, null, !trueValue.equals(deliveredValue));
+            InformationValue mechanicalValue, InformationValue deliveredValue) {
+        this(type, observer, target, mechanicalValue, deliveredValue,
+            InformationRecipientPolicy.ALIVE_ONLY, 0, MatchPhase.STARTING, null, !mechanicalValue.equals(deliveredValue));
     }
 
     public Observation(ObservationType type, UUID observer, UUID target,
-            InformationValue trueValue, InformationValue deliveredValue,
+            InformationValue mechanicalValue, InformationValue deliveredValue,
             InformationRecipientPolicy recipientPolicy) {
-        this(type, observer, target, trueValue, deliveredValue, recipientPolicy, 0, MatchPhase.STARTING, null,
-            !trueValue.equals(deliveredValue));
+        this(type, observer, target, mechanicalValue, deliveredValue, recipientPolicy, 0, MatchPhase.STARTING, null,
+            !mechanicalValue.equals(deliveredValue));
     }
 
     public Observation withDeliveredValue(InformationValue newValue) {
-        return new Observation(type, observer, target, trueValue, newValue, recipientPolicy, sourceRound, sourcePhase,
-            sourceAbilityId, unreliable);
+        return new Observation(type, observer, target, mechanicalValue, newValue, recipientPolicy, sourceRound, sourcePhase,
+            sourceAbilityId, unreliable, provenance);
     }
 
     public Observation withSourceAbility(String abilityId, boolean isUnreliable) {
-        return new Observation(type, observer, target, trueValue, deliveredValue, recipientPolicy, sourceRound,
-            sourcePhase, abilityId, isUnreliable);
+        return new Observation(type, observer, target, mechanicalValue, deliveredValue, recipientPolicy, sourceRound,
+            sourcePhase, abilityId, isUnreliable, provenance);
+    }
+
+    public Observation withProvenance(InformationProvenance value) {
+        return new Observation(type, observer, target, mechanicalValue, deliveredValue, recipientPolicy, sourceRound,
+            sourcePhase, sourceAbilityId, unreliable, value);
     }
 }

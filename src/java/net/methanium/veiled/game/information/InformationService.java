@@ -16,14 +16,23 @@ public final class InformationService {
     }
 
     public void resolve(ObservationRequest request, DeliveryTiming delivery, String sourceAbilityId) {
+        resolve(request, delivery, sourceAbilityId, InformationProvenance.empty());
+    }
+
+    public void resolve(ObservationRequest request, DeliveryTiming delivery, String sourceAbilityId,
+            InformationProvenance provenance) {
+        if (request.forceUnreliable() && provenance.unreliabilityCauses().isEmpty()) {
+            provenance = new InformationProvenance(provenance.registrations(),
+                java.util.Set.of(InformationUnreliabilityCause.FORCED));
+        }
         GamePlayer observer = session.player(request.observer());
         if (!canReceive(observer, request.recipientPolicy())) return;
 
-        InformationValue truth = request.trueValue();
+        InformationValue truth = request.mechanicalValue();
 
         Observation observation = new Observation(
             request.type(), request.observer(), request.target(), truth, truth,
-            request.recipientPolicy(), session.round(), session.phase(), sourceAbilityId, request.forceUnreliable());
+            request.recipientPolicy(), session.round(), session.phase(), sourceAbilityId, request.forceUnreliable(), provenance);
         if (request.modificationPolicy() == InformationModificationPolicy.MODIFIABLE
                 && request.forceUnreliable()) {
             InformationValue delivered = request.domain().sample(session, request);
@@ -34,7 +43,7 @@ public final class InformationService {
             observation = observation.withDeliveredValue(delivered);
         }
         session.audit("observation", "observer=" + request.observer()
-            + ",truth=" + truth
+            + ",mechanical=" + truth
             + ",delivered=" + observation.deliveredValue()
             + ",unreliable=" + request.forceUnreliable()
             + ",delivery=" + delivery);
@@ -52,7 +61,7 @@ public final class InformationService {
             recipient.knowledge().add(new KnowledgeEntry(
                 observation.type(), observation.target(), observation.deliveredValue(), source,
                 observation.sourceRound(), observation.sourcePhase()));
-            session.ledger().observation(observation);
+            session.ledger().observation(session.factContext(), observation);
             if (session.journal() != null) session.journal().informationDelivered(observation);
         }
     }

@@ -39,8 +39,9 @@ class MeetingMovementTimingTest {
                 new net.methanium.veiled.map.PositionRegion(0, 0, 0, 0, 0, 1),
                 new net.methanium.veiled.map.PositionRegion(1, 0, 1, 0, 0, 1)))
             .toList();
-        var map = new net.methanium.veiled.map.MapDefinition(2, "timing", "timing", "minecraft:overworld", null,
-            null, slots, java.util.List.of(new net.methanium.veiled.map.PositionRegion(2, 0, 2, 0, 0, 1)), 0);
+        var map = new net.methanium.veiled.map.MapDefinition(net.methanium.veiled.map.MapDefinition.CURRENT_SCHEMA,
+            "timing", "timing", "minecraft:overworld", null, null, slots,
+            java.util.List.of(new net.methanium.veiled.map.PositionRegion(2, 0, 2, 0, 0, 1)), config, 0);
         var players = new java.util.LinkedHashMap<UUID, GamePlayer>();
         base.players().forEach(player -> players.put(player.id(), player));
         session = new GameSession(base.matchId(), new FakeMatchHost(), config, base.publicPreset(),

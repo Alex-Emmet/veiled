@@ -17,15 +17,17 @@ public final class GameConfigValidator {
         if (config.morningTicks() < 0 || config.freeDayTicks() < 0 || config.meetingPositioningTicks() < 0
             || config.meetingTicks() < 0 || config.postNominationMinimumTicks() < 0
             || config.voterTurnMinTicks() < 0 || config.voterTurnMaxTicks() < 0 || config.returnHomeTicks() < 0
-            || config.nightMinimumTicks() < 0 || config.positionGraceTicks() < 0 || config.positionPullTicks() < 0
+            || config.nightMinimumTicks() < 0 || config.positionCorrectionGraceTicks() < 0 || config.positionPullTicks() < 0
             || config.gameEndTicks() < 0 || config.nominationDelayTicks() < 0 || config.executionPositioningTicks() < 0
-            || config.executionIntervalTicks() < 0 || config.nightResolutionPromptTicks() < 0
-            || config.eventSplashTicks() < 0) errors.add("Tick durations must be non-negative");
+            || config.executionIntervalTicks() < 0 || config.triggeredPromptTimeoutTicks() < 0
+            || config.eventSplashTicks() < 0 || config.votingPopupTicks() < 0 || config.actionRejectedPopupTicks() < 0)
+            errors.add("Tick durations must be non-negative");
         if (config.voterTurnMinTicks() > config.voterTurnMaxTicks()) errors.add("Voter turn minimum exceeds maximum");
-        if (config.voterTurnMinTicks() < 100 || config.voterTurnMaxTicks() > 200)
-            errors.add("Voter turn duration must be between 100 and 200 ticks");
-        if (config.voterTurnMinTicks() % 5 != 0 || config.voterTurnMaxTicks() % 5 != 0)
-            errors.add("Voter turn durations must be multiples of 5 ticks");
+        if (config.voterTurnStepTicks() <= 0) errors.add("Voter turn step must be positive");
+        if (config.voterTurnMinTicks() < config.voterTurnStepTicks()) errors.add("Voter turn minimum must be at least one step");
+        if (config.voterTurnStepTicks() > 0 && (config.voterTurnMinTicks() % config.voterTurnStepTicks() != 0
+            || config.voterTurnMaxTicks() % config.voterTurnStepTicks() != 0))
+            errors.add("Voter turn bounds must be multiples of the voter turn step");
         if (!Double.isFinite(config.pullStrength()) || config.pullStrength() < 0)
             errors.add("Position pull strength must be non-negative");
         if (config.configuredExecutionSlots() < 1) errors.add("Execution slots must be at least one");

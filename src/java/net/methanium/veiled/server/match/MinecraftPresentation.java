@@ -113,7 +113,7 @@ public final class MinecraftPresentation implements MatchPresentation {
     public void splash(UUID id, String title, String subtitle, String argument) {
         ServerPlayer player = minecraft.player(id);
         if (player != null) ServerPlayNetworking.send(player, new SplashPayload(title, subtitle, argument,
-            Math.toIntExact(session.config().eventSplashTicks())));
+            session.config().eventSplashTicks()));
     }
 
     public void splashAll(String title, String subtitle) {

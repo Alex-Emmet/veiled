@@ -33,8 +33,8 @@ public sealed interface GameEvent {
         UUID player
     ) implements GameEvent {}
 
-    record PlayerNominated(UUID nominator, UUID nominee, int round, long nominationSequence) implements GameEvent {}
-    record VoteLocked(UUID voter, UUID nominee, long nominationSequence, VoteIntent intent, boolean baseYes) implements GameEvent {}
+    record PlayerNominated(UUID nominator, UUID nominee, int round, long nominationId) implements GameEvent {}
+    record VoteLocked(UUID voter, UUID nominee, long nominationId, VoteIntent intent, boolean baseYes) implements GameEvent {}
     record VoteProgressed(UUID nominee, VoteProgress previous, VoteProgress current) implements GameEvent {}
     record MeetingEnded(int round, int executions) implements GameEvent {}
     record PlayerRevived(UUID player) implements GameEvent {}

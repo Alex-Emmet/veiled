@@ -168,7 +168,7 @@ class DeathRedirectionTest {
                 "minecraft:overworld", null, null,
                 java.util.stream.IntStream.range(0, 5).mapToObj(index -> new PlayerSlot(
                     new PositionRegion(index, 0, 0, 0, 0, 1), new PositionRegion(index, 0, 0, 0, 0, 1))).toList(),
-                List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), 1);
+                List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), net.methanium.veiled.config.GameConfigs.standard(), 1);
             session = new GameSession(MatchId.create(), new FakeMatchHost(), config, preset, map, players,
                 new RoleRoster(Map.of(), List.of(), counts), 0L, new HandStateService(),
                 new InMemoryMatchAuditStore(), ContentCatalog.fromRegistries(), POOL);

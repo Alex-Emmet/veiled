@@ -8,35 +8,30 @@ import org.junit.jupiter.api.Test;
 class ConfigValidatorTest {
     @Test
     void validVoterTurnBoundsPass() {
-        assertDoesNotThrow(() -> GameConfigValidator.validate(config(100, 200)));
-        assertDoesNotThrow(() -> GameConfigValidator.validate(config(125, 175)));
+        assertDoesNotThrow(() -> GameConfigValidator.validate(config(100, 200, 10)));
+        assertDoesNotThrow(() -> GameConfigValidator.validate(config(125, 175, 5)));
+        assertDoesNotThrow(() -> GameConfigValidator.validate(config(205, 10_000, 5)));
     }
 
     @Test
     void reversedVoterTurnBoundsFail() {
-        assertThrows(IllegalArgumentException.class, () -> GameConfigValidator.validate(config(200, 100)));
+        assertThrows(IllegalArgumentException.class, () -> GameConfigValidator.validate(config(200, 100, 5)));
     }
 
     @Test
-    void nonMultipleOfFiveVoterTurnBoundsFail() {
-        assertThrows(IllegalArgumentException.class, () -> GameConfigValidator.validate(config(101, 200)));
+    void voterStepMustBePositiveAndDivideBounds() {
+        assertThrows(IllegalArgumentException.class, () -> GameConfigValidator.validate(config(100, 200, 0)));
+        assertThrows(IllegalArgumentException.class, () -> GameConfigValidator.validate(config(100, 201, 5)));
+        assertThrows(IllegalArgumentException.class, () -> GameConfigValidator.validate(config(3, 200, 5)));
     }
 
     @Test
     void voterTurnUpperBoundFail() {
-        assertThrows(IllegalArgumentException.class, () -> GameConfigValidator.validate(config(100, 201)));
+        assertDoesNotThrow(() -> GameConfigValidator.validate(config(100, 205, 5)));
     }
 
-    private static GameConfig config(long min, long max) {
-        return new GameConfig(
-            40, 1200,
-            200, 1200, 200,
-             min, max,
-             40,
-            200, 40, 1, 0.15,
-            1, 2,
-            40,
-            20, 40, 100, 100, 60
-        );
+    private static GameConfig config(long min, long max, long step) {
+        return new GameConfig(40, 1200, 200, 1200, 200, min, max, step, 40, 200,
+            0, 40, 0.15, 1, 2, 40, 20, 40, 100, 100, 60, 5, 40);
     }
 }

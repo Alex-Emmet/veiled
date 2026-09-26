@@ -95,16 +95,23 @@ public final class ActionEngine {
 
     private void finalizePlayer(GamePlayer player) {
         if (!finalizedPlayers.add(player.id())) return;
-        for (AbilityIntent intent : nightIntents.values()) {
-            if (!intent.actorId().equals(player.id())) continue;
-            AbilityInstance ability = session.findAbility(player, intent.abilityInstanceId());
-            if (session.journal() != null) {
-                session.journal().abilityChoice(player.id(), ability.definition().id(), intent.target());
+        for (AbilityInstance ability : player.abilities()) {
+            AbilityTarget target = selectedTarget(player.id(), ability.instanceId());
+            if (target != null) {
+                session.ledger().abilityDecision(session.factContext(), new net.methanium.veiled.game.history.AbilityDecisionRecord(
+                    player.id(), ability.instanceId(), ability.definition().id(),
+                    net.methanium.veiled.game.history.AbilityDecisionRecord.DecisionKind.SELECTED, target));
+                if (session.journal() != null) session.journal().abilityChoice(player.id(), ability.definition().id(), target);
+            } else if (passedNightAbilities.contains(ability.instanceId())) {
+                session.ledger().abilityDecision(session.factContext(), new net.methanium.veiled.game.history.AbilityDecisionRecord(
+                    player.id(), ability.instanceId(), ability.definition().id(),
+                    net.methanium.veiled.game.history.AbilityDecisionRecord.DecisionKind.PASSED, null));
             }
+            AbilityIntent intent = nightIntents.get(ability.instanceId());
             if (ability.definition().consumptionTiming() == ConsumptionTiming.ON_LOCK) {
-                ability.consume();
+                if (intent != null) ability.consume();
             }
-            recordPublicAction(player, ability, intent.target());
+            if (intent != null) recordPublicAction(player, ability, intent.target());
         }
         session.audit("night_lock", player.id().toString());
     }
@@ -341,7 +348,7 @@ public final class ActionEngine {
 
     private void recordPublicAction(GamePlayer actor, AbilityInstance ability, AbilityTarget target) {
         if (ability.definition().actionVisibility() == net.methanium.veiled.game.ability.ActionVisibility.PUBLIC) {
-            session.ledger().publicAction(new PublicActionRecord(session.round(), session.currentTick(), actor.id(),
+            session.ledger().publicAction(session.factContext(), new PublicActionRecord(session.round(), session.currentTick(), actor.id(),
                 ability.definition().id(), target));
         }
     }

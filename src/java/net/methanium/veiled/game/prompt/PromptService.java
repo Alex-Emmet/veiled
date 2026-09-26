@@ -86,7 +86,7 @@ public final class PromptService {
                 AbilityInstance ability = session.findAbility(
                     session.player(prompt.player()), prompt.abilityInstance());
                 if (ability.definition().actionVisibility() == ActionVisibility.PUBLIC) {
-                    session.ledger().publicAction(new PublicActionRecord(
+                    session.ledger().publicAction(session.factContext(), new PublicActionRecord(
                         session.round(), session.currentTick(), prompt.player(),
                         ability.definition().id(), target.value()));
                 }

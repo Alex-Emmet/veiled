@@ -2,9 +2,14 @@ package net.methanium.veiled.game.action;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import net.methanium.veiled.game.information.InformationUnreliabilityCause;
+import net.methanium.veiled.game.information.registration.RegistrationResolution;
 
 public final class ResolutionAccumulator {
     private boolean forceUnreliableInformation;
+    private List<RegistrationResolution> registrationTrace = List.of();
+    private Set<InformationUnreliabilityCause> unreliabilityCauses = Set.of();
     private final List<LethalAttempt>
         lethalAttempts = new ArrayList<>();
 
@@ -64,7 +69,17 @@ public final class ResolutionAccumulator {
     public void removeRoleMemory(RoleMemoryRemoveEffect effect) { roleMemoryRemovals.add(effect); }
     public void abilityMemory(AbilityMemoryEffect effect) { abilityMemoryEffects.add(effect); }
     public void nominationPlacement(NominationPlacementEffect effect) { nominationPlacementEffects.add(effect); }
-    public void forceUnreliableInformation() { forceUnreliableInformation = true; }
+    public void forceUnreliableInformation() {
+        forceUnreliableInformation = true;
+        unreliabilityCauses = Set.of(InformationUnreliabilityCause.FORCED);
+    }
+    public void forceUnreliableInformation(Set<InformationUnreliabilityCause> causes) {
+        forceUnreliableInformation = true;
+        unreliabilityCauses = Set.copyOf(causes);
+    }
+    public void registrationTrace(List<RegistrationResolution> trace) { registrationTrace = List.copyOf(trace); }
+    public List<RegistrationResolution> registrationTrace() { return registrationTrace; }
+    public Set<InformationUnreliabilityCause> unreliabilityCauses() { return unreliabilityCauses; }
     public boolean unreliableInformationForced() { return forceUnreliableInformation; }
     public boolean hasWorldEffects() {
         return !lethalAttempts.isEmpty() || !protections.isEmpty() || !statusApplications.isEmpty()
@@ -92,6 +107,8 @@ public final class ResolutionAccumulator {
         abilityMemoryEffects.addAll(other.abilityMemoryEffects);
         nominationPlacementEffects.addAll(other.nominationPlacementEffects);
         forceUnreliableInformation |= other.forceUnreliableInformation;
+        registrationTrace = java.util.stream.Stream.concat(registrationTrace.stream(), other.registrationTrace.stream()).toList();
+        unreliabilityCauses = java.util.stream.Stream.concat(unreliabilityCauses.stream(), other.unreliabilityCauses.stream()).collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 
     public List<LethalAttempt>

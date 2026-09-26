@@ -20,7 +20,7 @@ public final class PhaseController {
         this.startTick =
             currentTick;
         this.endTick =
-            currentTick + duration;
+            TickMath.deadline(currentTick, duration);
         listener.transitioned(previous, phase, currentTick);
     }
 
