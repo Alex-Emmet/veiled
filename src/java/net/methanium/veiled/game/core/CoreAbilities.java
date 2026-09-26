@@ -358,7 +358,7 @@ public final class CoreAbilities {
                 }
                 return true;
             });
-        AbilityBuilders.requiredNightAction("butler_choose", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
+        AbilityBuilders.requiredNightAction("butler_pick_master", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
             AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.CONTROL,
             (context, intent, effects) -> {
                 effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), CoreMemoryKeys.BUTLER_MASTER,
@@ -396,7 +396,7 @@ public final class CoreAbilities {
                     CoreStatuses.WITCH_CURSE, 1));
                 return true;
             });
-        AbilityBuilders.requiredNightAction("vote_curse_choose", TargetRules.LIVING_PLAYER, TargetSpec.player(true, false),
+        AbilityBuilders.requiredNightAction("vote_curse", TargetRules.LIVING_PLAYER, TargetSpec.player(true, false),
             AbilityAvailability.EVERY_SECOND_NIGHT, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.CONTROL,
             (context, intent, effects) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();

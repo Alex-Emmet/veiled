@@ -30,7 +30,7 @@ class HarridanTest {
     void curseChoiceIsAvailableEverySecondNight() {
         GameSession session = setup();
         var ability = session.players().getFirst().abilities().stream()
-            .filter(value -> value.definition().id().equals("vote_curse_choose")).findFirst().orElseThrow();
+            .filter(value -> value.definition().id().equals("vote_curse")).findFirst().orElseThrow();
         var context = new AbilityAvailabilityContext(session, session.players().getFirst(), ability, null);
 
         assertFalse(ability.definition().availabilityRule().available(context));
@@ -85,7 +85,7 @@ class HarridanTest {
             var player = session.players().get(index);
             player.setRole(new RoleInstance(RoleRegistry.get(index == 0 ? "harridan" : "washerwoman")));
             if (index == 0) {
-                player.abilities().add(new AbilityInstance(AbilityRegistry.get("vote_curse_choose")));
+                player.abilities().add(new AbilityInstance(AbilityRegistry.get("vote_curse")));
                 player.abilities().add(new AbilityInstance(AbilityRegistry.get("vote_curse_trigger")));
             }
         }

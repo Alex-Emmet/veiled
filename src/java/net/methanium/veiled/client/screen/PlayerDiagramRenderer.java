@@ -25,6 +25,8 @@ final class PlayerDiagramRenderer {
         "veiled", "textures/gui/sprites/ui/clockwise.png");
     private static final Identifier KILL_MARKER_TEXTURE = Identifier.fromNamespaceAndPath(
         "veiled", "textures/gui/sprites/ui/kill_marker.png");
+    private static final Identifier BUTLER_MARKER_TEXTURE = Identifier.fromNamespaceAndPath(
+        "veiled", "textures/gui/sprites/ui/butler_marker.png");
     private static final Identifier PROTECTED_MARKER_TEXTURE = Identifier.fromNamespaceAndPath(
         "veiled", "textures/gui/sprites/ui/protected_marker.png");
     private static final Identifier GENERIC_MARKER_TEXTURE = Identifier.fromNamespaceAndPath(
@@ -163,6 +165,7 @@ final class PlayerDiagramRenderer {
             case "curse" -> CURSE_MARKER_TEXTURE;
             case "investigate" -> INVESTIGATE_MARKER_TEXTURE;
             case "guess" -> GUESS_MARKER_TEXTURE;
+            case "butler_pick_master" -> BUTLER_MARKER_TEXTURE;
             case "choose" -> CHOOSE_MARKER_TEXTURE;
             case "nominate" -> NOMINATED_MARKER_TEXTURE;
             default -> GENERIC_MARKER_TEXTURE;

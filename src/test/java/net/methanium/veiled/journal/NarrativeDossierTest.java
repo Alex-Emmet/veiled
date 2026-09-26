@@ -62,7 +62,7 @@ class NarrativeDossierTest {
             ObservationType.COUNT_RESULT, recipient, null, InformationValue.integer(2), InformationValue.integer(2),
             InformationRecipientPolicy.ALIVE_ONLY, 1, MatchPhase.NIGHT_RESOLUTION, "oracle_info", false));
         ledger.abilityDecision(new FactContext(1, MatchPhase.NIGHT_RESOLUTION, 6),
-            new net.methanium.veiled.game.history.AbilityDecisionRecord(recipient, UUID.randomUUID(), "butler_choose",
+            new net.methanium.veiled.game.history.AbilityDecisionRecord(recipient, UUID.randomUUID(), "butler_pick_master",
                 net.methanium.veiled.game.history.AbilityDecisionRecord.DecisionKind.PASSED, null));
 
         assertEquals(List.of(1L, 2L), ledger.timeline().stream().map(RecordedFact::id).toList());

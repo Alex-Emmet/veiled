@@ -75,7 +75,7 @@ public final class CoreRoles {
             List.of(RoleModifierBinding.persistsAfterDeath(advocateProtection())), List.of(), List.of(), List.of(),
             scores(2, 2, 2), RoleSetupHooks.NONE, List.of(), List.of()));
 
-        burdener("butler", scores(1, 4, 4), List.of("butler_choose", "butler_clear_master"), RosterModifiers.NONE,
+        burdener("butler", scores(1, 4, 4), List.of("butler_pick_master", "butler_clear_master"), RosterModifiers.NONE,
             List.of(RoleModifierBinding.aliveOnly(butlerVote())), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
         burdener("drunk", scores(2, 4, 2), List.of(), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), drunkSetup());
         register("recluse", RoleArchetype.BURDENER, Team.GOOD, scores(2, 4, 4), List.of(), RosterModifiers.NONE,
@@ -96,7 +96,7 @@ public final class CoreRoles {
             List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
         accomplice("assassin", scores(1, 4, -1), "assassin_kill");
         accomplice("witch", scores(2, 4, -1), "witch_curse", "witch_trigger");
-        accomplice("harridan", scores(2, 4, -1), "vote_curse_choose", "vote_curse_trigger");
+        accomplice("harridan", scores(2, 4, -1), "vote_curse", "vote_curse_trigger");
         accomplice("agitator", scores(3, 2, -1), "agitator_choose", "agitator_nomination_trigger", "agitator_vote_trigger");
 
         instigator("imp", scores(2, 4, -1), "imp_kill", "imp_succession");
