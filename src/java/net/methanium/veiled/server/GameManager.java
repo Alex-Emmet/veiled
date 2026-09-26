@@ -141,7 +141,7 @@ public final class GameManager {
 
     private static final int INVENTORY_SWEEP_INTERVAL = 20;
 
-    public GameManager(MinecraftServer server) {
+    public GameManager(MinecraftServer server, ServerNextTickQueue nextTick) {
         this.server = server;
         MinecraftPresentation.clearStaleMatchTeam(server);
         waitingConfig = ConfigStore.loadWaitingConfig();
@@ -178,7 +178,7 @@ public final class GameManager {
         var editorRegistry = new EditorRuntimeRegistry();
         mapAdmin = new MapAdministrationService(new MapEditorService(maps, editorRegistry),
             () -> session() == null && pendingMatchStart == null);
-        editorWorlds = new MapEditorWorldController(mapAdmin, maps, worldHost,
+        editorWorlds = new MapEditorWorldController(server, nextTick, mapAdmin, maps, worldHost,
             new MapRevisionCommitter(worldHost, transactionStore), editorRegistry);
     }
 

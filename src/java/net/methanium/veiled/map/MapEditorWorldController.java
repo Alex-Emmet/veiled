@@ -11,10 +11,14 @@ import net.methanium.veiled.server.PlayerPersistenceAnchor;
 import net.methanium.veiled.mixin.PlayerListDataAccess;
 import net.methanium.veiled.world.WorldHost;
 import net.methanium.veiled.world.WorldLocation;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.GameType;
+import net.methanium.veiled.server.ServerNextTickQueue;
 
 public final class MapEditorWorldController {
+    private final MinecraftServer server;
+    private final ServerNextTickQueue nextTick;
     private final MapAdministrationService maps;
     private final MapRepository repository;
     private final WorldHost worlds;
@@ -27,22 +31,23 @@ public final class MapEditorWorldController {
         final ServerPlayer editor;
         final String mapId;
         final RuntimeMap runtime;
-        final CompletableFuture<Void> ready;
+        CompletableFuture<Void> ready;
         final Runnable open;
         boolean cancelled;
 
-        PendingEditor(ServerPlayer editor, String mapId, RuntimeMap runtime,
-                CompletableFuture<Void> ready, Runnable open) {
+        PendingEditor(ServerPlayer editor, String mapId, RuntimeMap runtime, Runnable open) {
             this.editor = editor;
             this.mapId = mapId;
             this.runtime = runtime;
-            this.ready = ready;
             this.open = open;
         }
     }
 
-    public MapEditorWorldController(MapAdministrationService maps, MapRepository repository, WorldHost worlds,
+    public MapEditorWorldController(MinecraftServer server, ServerNextTickQueue nextTick,
+            MapAdministrationService maps, MapRepository repository, WorldHost worlds,
             MapRevisionCommitter revisionCommitter, EditorRuntimeRegistry runtimes) {
+        this.server = server;
+        this.nextTick = nextTick;
         this.maps = maps;
         this.repository = repository;
         this.worlds = worlds;
@@ -148,8 +153,20 @@ public final class MapEditorWorldController {
 
     private void queue(ServerPlayer editor, String mapId, RuntimeMap runtime, Runnable open) {
         try {
-            pending.put(editor.getUUID(), new PendingEditor(editor, mapId, runtime,
-                worlds.prepareEditorWorld(runtime), open));
+            PendingEditor work = new PendingEditor(editor, mapId, runtime, open);
+            pending.put(editor.getUUID(), work);
+            nextTick.schedule(server, () -> {
+                if (pending.get(editor.getUUID()) != work) return;
+                if (work.cancelled) {
+                    work.ready = CompletableFuture.completedFuture(null);
+                    return;
+                }
+                try {
+                    work.ready = worlds.prepareEditorWorld(runtime);
+                } catch (RuntimeException failure) {
+                    work.ready = CompletableFuture.failedFuture(failure);
+                }
+            });
         } catch (RuntimeException failure) {
             try { discard(editor, runtime); }
             catch (RuntimeException cleanup) {
@@ -162,10 +179,11 @@ public final class MapEditorWorldController {
 
     public void tick() {
         for (PendingEditor work : java.util.List.copyOf(pending.values())) {
+            if (work.ready == null) continue;
             if (!work.ready.isDone()) continue;
             pending.remove(work.editor.getUUID(), work);
             try {
-                work.ready.join();
+                work.ready.getNow(null);
                 if (!work.cancelled && work.editor.level().getServer().getPlayerList()
                         .getPlayer(work.editor.getUUID()) == work.editor) {
                     work.open.run();

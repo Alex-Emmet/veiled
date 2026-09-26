@@ -10,12 +10,14 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.server.MinecraftServer;
 
 public final class ServerRuntime {
+    private static final ServerNextTickQueue NEXT_TICK = new ServerNextTickQueue();
     private static final Map<MinecraftServer, GameManager> MANAGERS =
         new IdentityHashMap<>();
 
     private ServerRuntime() {}
 
     public static void register() {
+        ServerTickEvents.START_SERVER_TICK.register(NEXT_TICK::runScheduled);
         ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
             GameManager manager = MANAGERS.get(newPlayer.level().getServer());
             if (manager == null || !manager.restrictedPlayer(newPlayer)) {
@@ -32,7 +34,7 @@ public final class ServerRuntime {
         });
 
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
-            MANAGERS.put(server, new GameManager(server));
+            MANAGERS.put(server, new GameManager(server, NEXT_TICK));
         });
 
         ServerTickEvents.END_SERVER_TICK.register(server -> {
