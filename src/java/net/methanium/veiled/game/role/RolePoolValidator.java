@@ -60,8 +60,6 @@ public final class RolePoolValidator {
                     "Role '" + roleId + "' is enabled but cannot appear in any legal roster."));
             } else if (planner.findExcluding(preset, playerCount, rolePool, roleId).isEmpty()) {
                 guaranteed.add(roleId);
-                issues.add(new Issue("role_pool.guaranteed." + roleId,
-                    "Role '" + roleId + "' would be guaranteed to appear. Enable alternative roles."));
             }
         }
         return new Result(issues, impossible, guaranteed);
