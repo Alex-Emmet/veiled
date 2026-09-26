@@ -1,6 +1,7 @@
 package net.methanium.veiled.server.match;
 
 import java.util.UUID;
+import java.util.Map;
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.MatchHost;
 import net.methanium.veiled.game.MatchPresentation;
@@ -25,12 +26,15 @@ public final class MinecraftMatchHost implements MatchHost {
     private final MinecraftServer server;
     private final RuntimeMap runtimeMap;
     private final WorldLocation lobby;
+    private final Map<UUID, String> participantNames;
     private final MinecraftMovementPort movement = new MinecraftMovementPort(this);
 
-    public MinecraftMatchHost(MinecraftServer server, RuntimeMap runtimeMap, WorldLocation lobby) {
+    public MinecraftMatchHost(MinecraftServer server, RuntimeMap runtimeMap, WorldLocation lobby,
+            Map<UUID, String> participantNames) {
         this.server = server;
         this.runtimeMap = runtimeMap;
         this.lobby = lobby;
+        this.participantNames = Map.copyOf(participantNames);
     }
 
     public long currentTick() { return server.getTickCount(); }
@@ -44,7 +48,7 @@ public final class MinecraftMatchHost implements MatchHost {
 
     public String playerName(UUID id) {
         ServerPlayer player = player(id);
-        return player == null ? id.toString() : player.getName().getString();
+        return player != null ? player.getName().getString() : participantNames.getOrDefault(id, id.toString());
     }
 
     public ServerLevel levelFor(PositionRegion region) {

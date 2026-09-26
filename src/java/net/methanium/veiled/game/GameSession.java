@@ -642,6 +642,10 @@ public final class GameSession {
 
     public void onResolutionStable() {
         if (phase() == MatchPhase.GAME_END) return;
+        if (phase() == MatchPhase.NIGHT_SELECTION) {
+            List<UUID> invalidated = actions.revalidateReadyPlayers();
+            if (!invalidated.isEmpty()) views.publishAll();
+        }
         meeting.removeDeadExecutionBoardOccupants();
         meeting.onResolutionStable();
         if (phase() == MatchPhase.FREE_DAY || phase() == MatchPhase.MEETING

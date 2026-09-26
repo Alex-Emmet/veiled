@@ -52,7 +52,15 @@ Create a fresh editing world with `/veiled map edit create <id> <radius>`. Veile
 
 ## Starting a match
 
-Select a preset and map, ensure the expected players are present, run `/veiled check`, then `/veiled start`. Players use the Veiled screen for information and actions.
+Select a preset and map, run `/veiled check`, then `/veiled start`. Players use the Veiled screen for information and actions.
+
+### Participation
+
+Players default to `UNDECIDED`. An undecided player joins the next match if online when `/veiled start` is accepted.
+
+`/veiled join` opts in to the next match, including while offline. `/veiled leave` opts out even while online. `/veiled auto` returns to participation based on online state. Preferences and last-known names persist across server restarts.
+
+The match roster is frozen when `/veiled start` succeeds. Disconnecting while the map loads does not remove a player from that match.
 
 ## Administrator commands
 
@@ -61,6 +69,7 @@ All `/veiled` commands require moderator-level permissions.
 | Command | Purpose |
 | --- | --- |
 | `/veiled status`, `/veiled players`, `/veiled player <player>` | Inspect server, lobby and player state |
+| `/veiled players add <name-or-uuid>`, `/veiled players remove <name-or-uuid>`, `/veiled players auto <name-or-uuid>` | Set a player's next-match participation, including offline players |
 | `/veiled check`, `/veiled start`, `/veiled stop` | Validate, start or abort a match |
 | `/veiled night force` | Force unresolved night decisions to resolve |
 | `/veiled preset list/show/select <id>` | Inspect and select archetype presets |
@@ -74,11 +83,13 @@ Map draft commands are listed in the map editing section.
 
 ## Player controls
 
-The inventory key opens the Veiled information screen. It contains the hotbar, role information, public role guide, acquired information, abilities, triggered choices and nomination controls where applicable. `V` opens the screen directly. `H` raises or lowers the player's visible hand, also available through its hotbar binding. A raised hand is public. During ordered voting, the server records hand state when that player's turn ends. Later changes do not alter the recorded vote.
+The inventory key opens the Veiled information screen. It contains the hotbar, role information, public role guide, acquired information, abilities, triggered choices and nomination controls where applicable. `V` opens the screen directly. `H` raises or lowers the player's visible hand. A raised hand is public. During ordered voting, the server records hand state when that player's turn ends. Later changes do not alter the recorded vote.
+
+Players explicitly press Ready during night selection. Ready rejects missing required choices and locks the player's selections. Unused optional actions are treated as passed. Night closes after the minimum night duration once every participant is Ready. There is no normal maximum night duration.
 
 ## Triggered choices
 
-Some roles receive choices after events such as death. A required choice cannot be skipped manually. Prompts have a timeout-policy evaluation point, but the policy does not always resolve the prompt. Required choices such as Ravenkeeper and Moonchild remain pending indefinitely while at least one valid target exists, including when their owner disconnects. Resolution stays blocked until the player answers or an administrator resolves the situation. If no valid target exists, the configured policy may skip the prompt automatically.
+Some roles receive choices after events such as death. A required choice cannot be skipped manually. Required prompts may wait indefinitely while their owner is connected. When a disconnected owner's prompt reaches its timeout, the ability's configured disconnect-recovery policy runs. Ravenkeeper and Moonchild currently choose a random valid player, or skip if no valid player exists.
 
 ## Debugging and audit logs
 

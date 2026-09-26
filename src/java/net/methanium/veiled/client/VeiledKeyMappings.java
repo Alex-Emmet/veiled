@@ -47,8 +47,7 @@ public final class VeiledKeyMappings {
                 while (TOGGLE_HAND
                         .consumeClick()) {
 
-                    var view = ClientGameState.view();
-                    if (view != null) ClientPlayNetworking.send(new ToggleHandPayload(view.matchId()));
+                    if (client.player != null) ClientPlayNetworking.send(new ToggleHandPayload());
                 }
                 while (OPEN_VEILED.consumeClick()) {
                     if (client.player != null && !client.player.isCreative()) {

@@ -60,13 +60,13 @@ import net.methanium.veiled.network.payload.HandStatePayload;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.GameType;
-import net.minecraft.world.level.GameType;
 
 public final class GameManager {
     private final MinecraftServer server;
     private WaitingConfig waitingConfig;
     private final HandStateService hands = new HandStateService();
-    private final WaitingRoster waitingRoster = new WaitingRoster();
+    private final WaitingRosterStore waitingRosterStore;
+    private final WaitingRoster waitingRoster;
     private final MapRepository maps;
     private final MapAdministrationService mapAdmin;
     private final MapEditorWorldController editorWorlds;
@@ -152,6 +152,8 @@ public final class GameManager {
 
     public GameManager(MinecraftServer server, ServerNextTickQueue nextTick) {
         this.server = server;
+        waitingRosterStore = WaitingRosterStore.defaultStore();
+        waitingRoster = waitingRosterStore.load();
         MinecraftPresentation.clearStaleMatchTeam(server);
         boolean hasPersistedWaitingConfig = ConfigStore.waitingConfigExists();
         WaitingConfig loadedWaiting = ConfigStore.loadWaitingConfig();
@@ -227,6 +229,8 @@ public final class GameManager {
             .filter(issue -> issue.severity() == IssueSeverity.ERROR).map(ValidationIssue::message).toList());
         resetHands();
         List<UUID> participants = List.copyOf(check.players());
+        Set<UUID> connectedParticipants = Set.copyOf(check.connectedPlayers());
+        Map<UUID, String> participantNames = Map.copyOf(check.playerNames());
         ArchetypePreset preset = content.preset(waitingConfig.presetId());
         java.util.Set<String> rolePool = effectiveRolePool();
         long matchSeed = new java.util.SplittableRandom().nextLong();
@@ -242,7 +246,8 @@ public final class GameManager {
         GameSession candidate = null;
         try {
             runtimeMap = worldHost.createMatchWorld(map, matchId);
-            candidate = sessions.create(matchId, effectiveConfig, preset, participants, runtimeMap,
+            candidate = sessions.create(matchId, effectiveConfig, preset, participants, connectedParticipants,
+                participantNames, runtimeMap,
                 preparedRoster, matchSeed, rolePool);
             pendingMatchStart = new PendingMatchStart(matchId, candidate, runtimeMap,
                 worldHost.prepareMatchWorld(runtimeMap));
@@ -411,8 +416,7 @@ public final class GameManager {
         }
     }
 
-    public void toggleHand(UUID matchId, UUID playerId) {
-        requireSession(matchId);
+    public void toggleHand(UUID playerId) {
         if (session() != null) session().requireParticipant(playerId);
         HandState state = hands.toggle(playerId);
         broadcastHandState(playerId, state);
@@ -447,25 +451,73 @@ public final class GameManager {
     }
 
     public List<UUID> waitingParticipants() {
-        return waitingRoster.members();
+        return waitingRosterSnapshot().participants();
     }
 
-    public boolean waitingRosterContains(UUID playerId) { return waitingRoster.contains(playerId); }
+    public JoinState waitingJoinState(UUID playerId) { return waitingRoster.state(playerId); }
 
-    public void joinWaitingRoster(UUID playerId) {
+    public void setWaitingJoinState(UUID playerId, String knownName, JoinState state) {
         requireWaiting();
-        if (server.getPlayerList().getPlayer(playerId) == null) throw new GameRuleException("Player must be online to join the roster");
-        if (waitingRoster.join(playerId)) markRoleSetupDirty();
+        boolean online = server.getPlayerList().getPlayer(playerId) != null;
+        boolean before = waitingRoster.participates(playerId, online);
+        boolean changed = waitingRoster.setState(playerId, knownName, state);
+        boolean after = waitingRoster.participates(playerId, online);
+        if (changed) waitingRosterStore.save(waitingRoster);
+        if (before != after) markRoleSetupDirty();
     }
 
-    public void leaveWaitingRoster(UUID playerId) {
-        requireWaiting();
-        if (waitingRoster.leave(playerId)) markRoleSetupDirty();
+    public void explicitlyJoin(UUID playerId, String name) { setWaitingJoinState(playerId, name, JoinState.EXPLICIT_YES); }
+    public void explicitlyLeave(UUID playerId, String name) { setWaitingJoinState(playerId, name, JoinState.EXPLICIT_NO); }
+    public void resetJoinState(UUID playerId, String name) { setWaitingJoinState(playerId, name, JoinState.UNDECIDED); }
+
+    public List<WaitingRoster.Entry> waitingRosterEntries() { return waitingRoster.entries(); }
+
+    public UUID resolveKnownPlayer(String value) {
+        try { return UUID.fromString(value); } catch (IllegalArgumentException ignored) {}
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (player.getGameProfile().name().equalsIgnoreCase(value)) {
+                if (waitingRoster.remember(player.getUUID(), player.getGameProfile().name())) waitingRosterStore.save(waitingRoster);
+                return player.getUUID();
+            }
+        }
+        return waitingRoster.findByName(value).map(WaitingRoster.Entry::playerId)
+            .orElseThrow(() -> new GameRuleException("Unknown Veiled player: " + value));
     }
+
+    public String knownPlayerName(UUID playerId) {
+        ServerPlayer online = server.getPlayerList().getPlayer(playerId);
+        if (online != null) return online.getGameProfile().name();
+        return waitingRoster.find(playerId).map(WaitingRoster.Entry::lastKnownName).orElse(playerId.toString());
+    }
+
+    public record WaitingPlayerStatus(UUID playerId, String name, JoinState state, boolean online, boolean included) {}
+
+    public List<WaitingPlayerStatus> waitingPlayerStatuses() {
+        Map<UUID, String> online = onlinePlayerNames();
+        java.util.LinkedHashSet<UUID> ids = new java.util.LinkedHashSet<>();
+        waitingRoster.entries().forEach(entry -> ids.add(entry.playerId()));
+        ids.addAll(online.keySet());
+        return ids.stream().map(id -> {
+            boolean connected = online.containsKey(id);
+            JoinState state = waitingRoster.state(id);
+            String name = online.getOrDefault(id, waitingRoster.find(id)
+                .map(WaitingRoster.Entry::lastKnownName).orElse(id.toString()));
+            return new WaitingPlayerStatus(id, name, state, connected, state.participates(connected));
+        }).sorted(java.util.Comparator.comparing(WaitingPlayerStatus::name, String.CASE_INSENSITIVE_ORDER)).toList();
+    }
+
+    private Map<UUID, String> onlinePlayerNames() {
+        Map<UUID, String> result = new java.util.LinkedHashMap<>();
+        for (ServerPlayer player : server.getPlayerList().getPlayers())
+            result.put(player.getUUID(), player.getGameProfile().name());
+        return result;
+    }
+
+    private WaitingRoster.Snapshot waitingRosterSnapshot() { return waitingRoster.snapshot(onlinePlayerNames()); }
 
     public boolean inventoryRestricted(ServerPlayer player) {
         GameSession active = session();
-        return active != null ? active.findPlayer(player.getUUID()) != null : waitingRoster.contains(player.getUUID());
+        return active != null ? active.findPlayer(player.getUUID()) != null : waitingRoster.participates(player.getUUID(), true);
     }
 
     private void enforceInventories() {
@@ -692,7 +744,7 @@ public final class GameManager {
         if (player.isCreative() || player.isSpectator()) return false;
         return session() != null
             ? session().findPlayer(player.getUUID()) != null
-            : waitingRoster.contains(player.getUUID());
+            : waitingRoster.participates(player.getUUID(), true);
     }
 
     public void reloadMaps() {
@@ -985,12 +1037,14 @@ public final class GameManager {
 
     public GameStartCheck checkStart() {
         if (session() != null) throw new GameRuleException("WAITING_STATE_REQUIRED");
-        List<UUID> participants = List.copyOf(waitingParticipants());
+        WaitingRoster.Snapshot roster = waitingRosterSnapshot();
+        List<UUID> participants = roster.participants();
         List<ValidationIssue> issues = new ArrayList<>();
         for (UUID participant : participants) {
-            if (server.getPlayerList().getPlayer(participant) == null) {
-                issues.add(error("player.roster.offline", "players", "Registered player " + participant + " is offline."));
-            }
+            if (!roster.connectedParticipants().contains(participant)) issues.add(new ValidationIssue(
+                IssueSeverity.WARNING, "player.roster.offline_explicit", "players", "Player "
+                    + roster.names().getOrDefault(participant, participant.toString())
+                    + " is explicitly included but currently offline."));
         }
         if (pendingFailedStartCleanup != null) issues.add(error("game.cleanup.pending", "runtime",
             "A failed match startup is still being cleaned up: " + pendingFailedStartCleanup.runtimeMap.runtimeId()));
@@ -1033,7 +1087,7 @@ public final class GameManager {
                 issues.addAll(analyzeMap(map, playerCount, state).validation().issues());
             }
         }
-        return new GameStartCheck(participants, issues);
+        return new GameStartCheck(participants, roster.connectedParticipants(), roster.names(), issues);
     }
 
     public List<String> startErrors() {
@@ -1298,13 +1352,24 @@ public final class GameManager {
     }
 
     private void initializeConnectedPlayer(ServerPlayer player) {
+        UUID playerId = player.getUUID();
+        JoinState state = waitingRoster.state(playerId);
+        boolean before = state.participates(false);
+        boolean identityChanged = waitingRoster.remember(playerId, player.getGameProfile().name());
+        if (identityChanged) waitingRosterStore.save(waitingRoster);
+        boolean after = state.participates(true);
+        if (pendingMatchStart == null && session() == null && before != after) markRoleSetupDirty();
+        PendingMatchStart pending = pendingMatchStart;
+        if (pending != null) {
+            GamePlayer pendingPlayer = pending.session().findPlayer(playerId);
+            if (pendingPlayer != null) pendingPlayer.setConnected(true);
+        }
         net.methanium.veiled.Veiled.LOGGER.debug("[LOGIN] Veiled initialization BEGIN player={} level={}",
             player.getGameProfile().name(), player.level().dimension().identifier());
         synchronizeHands(player);
         GameSession active = session();
         if (active == null) {
             prepareLobbyPlayer(player);
-            if (waitingRoster.contains(player.getUUID())) markRoleSetupDirty();
             logPlayerInitialized(player);
             return;
         }
@@ -1367,13 +1432,19 @@ public final class GameManager {
             GamePlayer gamePlayer = active.findPlayer(playerId);
             if (gamePlayer != null) gamePlayer.setConnected(false);
         }
+        PendingMatchStart pending = pendingMatchStart;
+        if (pending != null) {
+            GamePlayer gamePlayer = pending.session().findPlayer(playerId);
+            if (gamePlayer != null) gamePlayer.setConnected(false);
+        }
         HandState previous = hands.get(playerId);
         hands.clear(playerId);
         if (previous == HandState.UP) pendingHandDownBroadcasts.add(playerId);
         deferDisconnectedPreview(playerId);
         editorWorlds.deferDisconnected(playerId);
-        if (active == null && waitingRoster.contains(playerId)) {
-            markRoleSetupDirty();
+        if (active == null && pendingMatchStart == null) {
+            JoinState state = waitingRoster.state(playerId);
+            if (state.participates(true) != state.participates(false)) markRoleSetupDirty();
         }
     }
 

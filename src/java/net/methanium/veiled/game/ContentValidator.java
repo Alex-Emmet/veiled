@@ -113,6 +113,13 @@ public final class ContentValidator {
                     && !ability.promptTimeoutPolicy().guaranteesDisconnectedRecovery()) {
                 throw invalid(ability, "required prompted ability must define disconnect recovery");
             }
+            if (ability.triggerInteraction() == TriggerInteraction.PROMPTED
+                    && ability.choiceRequirement() == net.methanium.veiled.game.ability.ChoiceRequirement.REQUIRED
+                    && ability.targetSpecResolver() == null
+                    && !ability.promptTimeoutPolicy().supportsDisconnectedRecovery(ability.targetSpec().kind())) {
+                throw invalid(ability, "disconnect recovery policy does not support target kind "
+                    + ability.targetSpec().kind());
+            }
             if (ability.trigger() == AbilityTrigger.EACH_NIGHT && ability.actionWindow() != ActionWindow.NONE) {
                 throw invalid(ability, "automatic nightly ability must not have an action window");
             }

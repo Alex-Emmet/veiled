@@ -189,7 +189,7 @@ public final class VeiledNetworking {
                         );
 
                     try {
-                        manager.toggleHand(payload.matchId(), context.player().getUUID());
+                        manager.toggleHand(context.player().getUUID());
                     } catch (GameRuleException exception) {
                         sendFailure(context.player(), "toggle_hand", exception);
                         manager.resynchronize(context.player().getUUID());

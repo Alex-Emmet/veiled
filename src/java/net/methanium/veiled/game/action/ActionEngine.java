@@ -178,7 +178,19 @@ public final class ActionEngine {
     }
 
     public boolean allNightReady() {
-        return session.players().stream().allMatch(player -> readyPlayers.contains(player.id()));
+        return session.players().stream().allMatch(player -> readyPlayers.contains(player.id()) && nightComplete(player));
+    }
+
+    public List<UUID> revalidateReadyPlayers() {
+        if (session.phase() != MatchPhase.NIGHT_SELECTION) return List.of();
+        List<UUID> invalidated = new java.util.ArrayList<>();
+        for (UUID playerId : List.copyOf(readyPlayers)) {
+            if (nightComplete(session.player(playerId))) continue;
+            readyPlayers.remove(playerId);
+            invalidated.add(playerId);
+            session.audit("night_ready_invalidated", playerId.toString());
+        }
+        return List.copyOf(invalidated);
     }
 
     private List<AbilityInstance> unresolvedNightAbilities(GamePlayer player) {
@@ -236,7 +248,7 @@ public final class ActionEngine {
     }
 
     public List<NightBlocker> nightBlockers() {
-        return session.players().stream().filter(player -> !nightReady(player.id())).map(player -> new NightBlocker(
+        return session.players().stream().filter(player -> !nightReady(player.id()) || !nightComplete(player)).map(player -> new NightBlocker(
             player.id(), player.connected(),
             unresolvedRequiredNightAbilities(player).stream().map(ability -> ability.definition().id()).sorted().toList(),
             unresolvedOptionalNightAbilities(player).stream().map(ability -> ability.definition().id()).sorted().toList()

@@ -94,7 +94,7 @@ class PromptServiceTest {
 
     @Test
     void requiredPromptRejectsSkip() {
-        useRequiredAbility(PromptTimeoutPolicies.WAIT);
+        useRequiredAbility(PromptTimeoutPolicies.WAIT_CONNECTED_RANDOM_DISCONNECTED_OR_SKIP_IF_NONE);
         UUID promptId = UUID.randomUUID();
         session.prompts().openBatch(List.of(prompt(promptId)));
 
@@ -144,7 +144,7 @@ class PromptServiceTest {
 
     @Test
     void forceResolvesRequiredPrompt() {
-        useRequiredAbility(PromptTimeoutPolicies.WAIT);
+        useRequiredAbility(PromptTimeoutPolicies.WAIT_CONNECTED_RANDOM_DISCONNECTED_OR_SKIP_IF_NONE);
         session.prompts().openBatch(List.of(prompt(UUID.randomUUID())));
         assertTrue(session.prompts().hasPending());
 
@@ -167,7 +167,7 @@ class PromptServiceTest {
 
     @Test
     void expiredRequiredPromptRemainsPendingAndCanBeAnswered() {
-        useRequiredAbility(PromptTimeoutPolicies.WAIT);
+        useRequiredAbility(PromptTimeoutPolicies.WAIT_CONNECTED_RANDOM_DISCONNECTED_OR_SKIP_IF_NONE);
         UUID promptId = UUID.randomUUID();
         session.prompts().openBatch(List.of(new PendingAbilityPrompt(promptId, owner.id(), ability.instanceId(),
             new GameEvent.GameStarted(), TargetSpec.player(true, false), PromptVisibility.PUBLIC,
@@ -183,7 +183,7 @@ class PromptServiceTest {
 
     @Test
     void requiredPlayerPromptSkipsWhenNoValidTargetExists() {
-        useRequiredAbility(PromptTimeoutPolicies.WAIT_FOR_VALID_PLAYER_OR_SKIP_IF_NONE);
+        useRequiredAbility(PromptTimeoutPolicies.RANDOM_VALID_PLAYER_OR_SKIP);
         owner.markDead();
         target.markDead();
         UUID promptId = UUID.randomUUID();

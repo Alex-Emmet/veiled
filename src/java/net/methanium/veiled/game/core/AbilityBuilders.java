@@ -243,7 +243,7 @@ public final class AbilityBuilders {
             DysfunctionPolicy policy, AbilityEffect effect) {
         eventTrigger(id, trigger, eventRule, targetRule, targetSpec, life, interaction, promptVisibility,
             actionVisibility, choiceRequirement,
-            choiceRequirement == ChoiceRequirement.REQUIRED ? PromptTimeoutPolicies.WAIT : PromptTimeoutPolicies.SKIP,
+            defaultPromptTimeout(interaction, choiceRequirement),
             policy, effect);
     }
 
@@ -308,7 +308,7 @@ public final class AbilityBuilders {
         register(id, trigger, window, timing, step, delivery, consumption, reset, life, pendingDeath, rule,
             availability, spec, targetSpecResolver, interaction, promptVisibility, visibility, uses, effect,
             eventRule, dysfunctionPolicy, choiceRequirement,
-            choiceRequirement == ChoiceRequirement.REQUIRED ? PromptTimeoutPolicies.WAIT : PromptTimeoutPolicies.SKIP);
+            defaultPromptTimeout(interaction, choiceRequirement));
     }
 
     private static void register(String id, AbilityTrigger trigger, ActionWindow window, ResolutionTiming timing,
@@ -338,5 +338,12 @@ public final class AbilityBuilders {
             targetValidation, uses, rule, effect, availability, spec,
             targetSpecResolver, interaction, promptVisibility, visibility, eventRule,
             choiceRequirement, timeoutPolicy, dysfunctionPolicy));
+    }
+
+    private static PromptTimeoutPolicy defaultPromptTimeout(TriggerInteraction interaction,
+            ChoiceRequirement requirement) {
+        if (interaction == TriggerInteraction.PROMPTED && requirement == ChoiceRequirement.REQUIRED)
+            throw new IllegalArgumentException("Required prompted abilities must specify an explicit PromptTimeoutPolicy");
+        return PromptTimeoutPolicies.SKIP;
     }
 }

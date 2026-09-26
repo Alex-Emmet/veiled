@@ -3,6 +3,8 @@ package net.methanium.veiled.server;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.UUID;
+import java.util.Map;
+import java.util.Set;
 import net.methanium.veiled.config.ArchetypePreset;
 import net.methanium.veiled.config.GameConfig;
 import net.methanium.veiled.debug.MatchAuditStore;
@@ -37,10 +39,15 @@ public final class GameSessionFactory {
     }
 
     public GameSession create(MatchId matchId, GameConfig config, ArchetypePreset preset, List<UUID> participants,
-            RuntimeMap runtimeMap, RoleRoster roster, long seed, java.util.Set<String> rolePool) {
+            Set<UUID> connectedParticipants, Map<UUID, String> participantNames, RuntimeMap runtimeMap,
+            RoleRoster roster, long seed, java.util.Set<String> rolePool) {
         var players = new LinkedHashMap<UUID, GamePlayer>();
-        for (UUID id : participants) players.put(id, new GamePlayer(id, config.deadYesVoteLimit()));
-        return new GameSession(matchId, new MinecraftMatchHost(server, runtimeMap, worlds.lobby()), config, preset,
+        for (UUID id : participants) {
+            GamePlayer player = new GamePlayer(id, config.deadYesVoteLimit());
+            player.setConnected(connectedParticipants.contains(id));
+            players.put(id, player);
+        }
+        return new GameSession(matchId, new MinecraftMatchHost(server, runtimeMap, worlds.lobby(), participantNames), config, preset,
             runtimeMap.definition(),
             players, roster, seed, hands, audits, content, rolePool);
     }

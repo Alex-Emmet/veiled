@@ -110,8 +110,7 @@ public record AbilityDefinition(
             resolutionStep, deliveryTiming, consumptionTiming, resetPolicy, ownerLifePolicy, pendingDeathPolicy,
             targetValidationPolicy, maximumUses, targetRule, effect, availabilityRule, targetSpec,
             targetSpecResolver, triggerInteraction, promptVisibility, actionVisibility, eventRule,
-            choiceRequirement, choiceRequirement == ChoiceRequirement.REQUIRED
-                ? PromptTimeoutPolicies.WAIT : PromptTimeoutPolicies.SKIP, dysfunctionPolicy);
+            choiceRequirement, defaultPromptTimeout(triggerInteraction, choiceRequirement), dysfunctionPolicy);
     }
 
     public AbilityDefinition(String id, String nameTranslationKey, String descriptionTranslationKey,
@@ -151,6 +150,13 @@ public record AbilityDefinition(
         this.choiceRequirement = choiceRequirement;
         this.promptTimeoutPolicy = promptTimeoutPolicy;
         this.dysfunctionPolicy = dysfunctionPolicy;
+    }
+
+    private static PromptTimeoutPolicy defaultPromptTimeout(TriggerInteraction interaction,
+            ChoiceRequirement requirement) {
+        if (interaction == TriggerInteraction.PROMPTED && requirement == ChoiceRequirement.REQUIRED)
+            throw new IllegalArgumentException("Required prompted abilities require an explicit timeout policy");
+        return PromptTimeoutPolicies.SKIP;
     }
 
     public AbilityDefinition(String id, String nameTranslationKey, String descriptionTranslationKey,

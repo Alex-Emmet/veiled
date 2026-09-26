@@ -18,6 +18,7 @@ import net.methanium.veiled.map.PlayerSlot;
 import net.methanium.veiled.map.PositionRegion;
 import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.GameStartCheck;
+import net.methanium.veiled.server.JoinState;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.VeiledPermissions;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -45,28 +46,24 @@ public final class VeiledCommands {
         dispatcher.register(Commands.literal("veiled")
             .then(Commands.literal("join").executes(context -> execute(context, "Join Veiled roster", () -> {
                 ServerPlayer player = context.getSource().getPlayerOrException();
-                manager(context.getSource()).joinWaitingRoster(player.getUUID());
-                send(context.getSource(), "Joined the Veiled roster.");
+                manager(context.getSource()).explicitlyJoin(player.getUUID(), player.getGameProfile().name());
+                send(context.getSource(), "You will join the next Veiled match even if you are offline.");
             })))
             .then(Commands.literal("leave").executes(context -> execute(context, "Leave Veiled roster", () -> {
                 ServerPlayer player = context.getSource().getPlayerOrException();
-                manager(context.getSource()).leaveWaitingRoster(player.getUUID());
-                send(context.getSource(), "Left the Veiled roster.");
+                manager(context.getSource()).explicitlyLeave(player.getUUID(), player.getGameProfile().name());
+                send(context.getSource(), "You will not join Veiled matches until you change your participation state.");
+            })))
+            .then(Commands.literal("auto").executes(context -> execute(context, "Reset Veiled participation", () -> {
+                ServerPlayer player = context.getSource().getPlayerOrException();
+                manager(context.getSource()).resetJoinState(player.getUUID(), player.getGameProfile().name());
+                send(context.getSource(), "Veiled participation now follows whether you are online when the match starts.");
             })))
             .then(adminLiteral("status").executes(context -> execute(context, "Show status", () -> showGameInfo(context.getSource()))))
             .then(Commands.literal("players").requires(VeiledPermissions::canAdminister).executes(context -> execute(context, "Show players", () -> showPlayers(context.getSource())))
-                .then(Commands.literal("add").then(Commands.argument("player", EntityArgument.player()).executes(context -> execute(context,
-                    "Add roster player", () -> {
-                        ServerPlayer target = EntityArgument.getPlayer(context, "player");
-                        manager(context.getSource()).joinWaitingRoster(target.getUUID());
-                        send(context.getSource(), "Added " + target.getName().getString() + " to the Veiled roster.");
-                    }))))
-                .then(Commands.literal("remove").then(Commands.argument("player", EntityArgument.player()).executes(context -> execute(context,
-                    "Remove roster player", () -> {
-                        ServerPlayer target = EntityArgument.getPlayer(context, "player");
-                        manager(context.getSource()).leaveWaitingRoster(target.getUUID());
-                        send(context.getSource(), "Removed " + target.getName().getString() + " from the Veiled roster.");
-                    })))))
+                .then(rosterAdminCommand("add", JoinState.EXPLICIT_YES))
+                .then(rosterAdminCommand("remove", JoinState.EXPLICIT_NO))
+                .then(rosterAdminCommand("auto", JoinState.UNDECIDED)))
             .then(adminLiteral("player").then(Commands.argument("player", EntityArgument.player())
                 .executes(context -> execute(context, "Show player", () -> showPlayerInfo(
                     context.getSource(), EntityArgument.getPlayer(context, "player"))))))
@@ -80,8 +77,13 @@ public final class VeiledCommands {
                 GameManager manager = manager(context.getSource());
                 GameStartCheck check = manager.checkStart();
                 if (check.ready()) {
-                    send(context.getSource(), "Game is ready to start with "
-                        + check.players().size() + " players.");
+                    List<String> lines = new ArrayList<>();
+                    lines.add("Game is ready to start with " + check.players().size() + " players.");
+                    check.issues().stream().filter(issue -> issue.severity()
+                        == net.methanium.veiled.map.validation.IssueSeverity.WARNING)
+                        .map(net.methanium.veiled.map.validation.ValidationIssue::message)
+                        .forEach(warning -> lines.add("Warning: " + warning));
+                    send(context.getSource(), lines);
                 } else {
                     throw new net.methanium.veiled.server.VeiledOperationException(check.issues().stream()
                         .filter(issue -> issue.severity() == net.methanium.veiled.map.validation.IssueSeverity.ERROR)
@@ -105,6 +107,31 @@ public final class VeiledCommands {
                 }))).then(Commands.literal("status").executes(context -> execute(context, "Show night status", () -> showNightStatus(context.getSource()))))
             )
             );
+    }
+
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack>
+            rosterAdminCommand(String literal, JoinState state) {
+        return Commands.literal(literal).then(Commands.argument("player", StringArgumentType.word())
+            .suggests(VeiledCommands::suggestRosterPlayers)
+            .executes(context -> execute(context, "Set roster player", () -> {
+                GameManager manager = manager(context.getSource());
+                UUID id = manager.resolveKnownPlayer(StringArgumentType.getString(context, "player"));
+                String name = manager.knownPlayerName(id);
+                manager.setWaitingJoinState(id, name, state);
+                send(context.getSource(), "Set " + name + " participation to " + state + ".");
+            })));
+    }
+
+    private static CompletableFuture<Suggestions> suggestRosterPlayers(
+            CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
+        GameManager manager = manager(context.getSource());
+        for (var entry : manager.waitingRosterEntries()) {
+            builder.suggest(entry.lastKnownName());
+            builder.suggest(entry.playerId().toString());
+        }
+        for (ServerPlayer player : context.getSource().getServer().getPlayerList().getPlayers())
+            builder.suggest(player.getGameProfile().name());
+        return builder.buildFuture();
     }
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> adminLiteral(String name) {
@@ -627,7 +654,7 @@ public final class VeiledCommands {
         GameManager manager = manager(source);
         List<String> lines = new ArrayList<>();
         lines.add("State: " + manager.state());
-        lines.add("Registered players: " + manager.waitingParticipants().size());
+        lines.add("Next-match participants: " + manager.waitingParticipants().size());
         lines.add("Online players: " + source.getServer().getPlayerList().getPlayers().size());
         var failedStart = manager.failedStartCleanupStatus();
         lines.add("Failed-start cleanup: " + (failedStart.isPresent() ? failedStart.get().runtimeId() : "none"));
@@ -716,12 +743,12 @@ public final class VeiledCommands {
     private static int showPlayers(CommandSourceStack source) {
         GameManager manager = manager(source);
         List<String> lines = new ArrayList<>();
-        lines.add("Registered players (" + manager.waitingParticipants().size() + "):");
-        manager.waitingParticipants().stream()
-            .sorted(Comparator.comparing(id -> playerName(source, id)))
-            .forEach(id -> lines.add("- " + playerName(source, id) + " [" + id + "] ["
-                + (source.getServer().getPlayerList().getPlayer(id) == null ? "offline" : "online") + "]"));
-        if (manager.waitingParticipants().isEmpty()) lines.add("- none");
+        lines.add("Veiled participation:");
+        List<GameManager.WaitingPlayerStatus> players = manager.waitingPlayerStatuses();
+        for (var player : players) lines.add("- " + player.name() + " ["
+            + (player.online() ? "online" : "offline") + "] [" + player.state() + "] ["
+            + (player.included() ? "included" : "excluded") + "]");
+        if (players.isEmpty()) lines.add("- none");
         send(source, lines);
         return 1;
     }

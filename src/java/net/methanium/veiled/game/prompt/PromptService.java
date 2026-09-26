@@ -28,7 +28,22 @@ public final class PromptService {
     public boolean hasPending() { return !prompts.isEmpty(); }
     public Collection<PendingAbilityPrompt> pending() { return List.copyOf(prompts.values()); }
     public boolean hasAnswer(UUID promptId) { return answers.containsKey(promptId); }
-    public void openBatch(Collection<PendingAbilityPrompt> batch) { batch.forEach(prompt -> prompts.put(prompt.promptId(), prompt)); }
+    public void openBatch(Collection<PendingAbilityPrompt> batch) {
+        for (PendingAbilityPrompt prompt : batch) validatePromptRecovery(prompt);
+        for (PendingAbilityPrompt prompt : batch) prompts.put(prompt.promptId(), prompt);
+    }
+
+    private void validatePromptRecovery(PendingAbilityPrompt prompt) {
+        var actor = session.player(prompt.player());
+        AbilityInstance ability = session.findAbility(actor, prompt.abilityInstance());
+        if (ability.definition().choiceRequirement() != ChoiceRequirement.REQUIRED) return;
+        var policy = ability.definition().promptTimeoutPolicy();
+        if (!policy.guaranteesDisconnectedRecovery())
+            throw new IllegalStateException("Required prompt " + ability.definition().id() + " has no disconnect recovery");
+        if (!policy.supportsDisconnectedRecovery(prompt.targetSpec().kind()))
+            throw new IllegalStateException("Prompt recovery for " + ability.definition().id() + " does not support "
+                + prompt.targetSpec().kind());
+    }
 
     public void answer(UUID player, UUID promptId, AbilityTarget target) {
         PendingAbilityPrompt prompt = prompts.get(promptId);

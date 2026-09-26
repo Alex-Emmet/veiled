@@ -47,7 +47,7 @@ public final class RuntimeMatchShutdownClientGameTest implements FabricClientGam
                     net.methanium.veiled.config.GameConfigs.standard(), 1);
                 RuntimeMap runtimeMap = new RuntimeMap(definition, id, runtime, WorldPurpose.MATCH);
                 MinecraftMatchHost matchHost = new MinecraftMatchHost(server, runtimeMap,
-                    new WorldLocation(server.overworld(), lobbyPosition));
+                    new WorldLocation(server.overworld(), lobbyPosition), java.util.Map.of(playerId, player.getName().getString()));
                 try {
                     MinecraftPlayerAdapter.teleport(player, runtime, runtimePosition);
                     if (!player.level().dimension().equals(runtime.dimension())) {
