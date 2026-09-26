@@ -1,8 +1,6 @@
 package net.methanium.veiled.game.information;
 
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.EnumMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -10,8 +8,6 @@ import java.util.Set;
 
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.role.RoleArchetype;
-import net.methanium.veiled.game.role.RoleDefinition;
-import net.methanium.veiled.game.role.RosterCounts;
 
 public final class PublicRosterPossibilities {
     private record EvilArchetypeCounts(int instigators, int accomplices) {}
@@ -19,61 +15,10 @@ public final class PublicRosterPossibilities {
     private PublicRosterPossibilities() {}
 
     public static List<PublicRosterScenario> scenarios(GameSession session) {
-        RosterCounts base = session.publicPreset().countsFor(session.players().size());
-        List<RoleDefinition> modifiers = session.possibleRoleIds().stream()
-            .map(session.content()::role)
-            .filter(role -> role.rosterModifier().changesRoster())
-            .sorted(Comparator.comparing(RoleDefinition::id))
+        return session.publicRosterScenarios().stream()
+            .map(scenario -> new PublicRosterScenario(scenario.actualCounts(),
+                scenario.selectedModifierRoleIds(), scenario.rolesThatCanAppear()))
             .toList();
-        List<PublicRosterScenario> output = new ArrayList<>();
-        chooseModifiers(session, base, modifiers, 0, new ArrayList<>(), new EnumMap<>(RoleArchetype.class), output);
-        return List.copyOf(output);
-    }
-
-    private static void chooseModifiers(GameSession session, RosterCounts base, List<RoleDefinition> modifiers,
-            int index, List<RoleDefinition> selected, EnumMap<RoleArchetype, Integer> selectedCounts,
-            List<PublicRosterScenario> output) {
-        if (index >= modifiers.size()) {
-            addScenarioIfValid(session, base, selected, selectedCounts, output);
-            return;
-        }
-        RoleDefinition role = modifiers.get(index);
-        chooseModifiers(session, base, modifiers, index + 1, selected, selectedCounts, output);
-        int alreadySelected = selectedCounts.getOrDefault(role.archetype(), 0);
-        if (alreadySelected >= base.get(role.archetype())) return;
-        selected.add(role);
-        selectedCounts.merge(role.archetype(), 1, Integer::sum);
-        chooseModifiers(session, base, modifiers, index + 1, selected, selectedCounts, output);
-        selected.removeLast();
-        if (alreadySelected == 0) selectedCounts.remove(role.archetype());
-        else selectedCounts.put(role.archetype(), alreadySelected);
-    }
-
-    private static void addScenarioIfValid(GameSession session, RosterCounts base, List<RoleDefinition> selected,
-            EnumMap<RoleArchetype, Integer> selectedCounts, List<PublicRosterScenario> output) {
-        if (!canFillInitialRoster(session, base, selectedCounts)) return;
-        RosterCounts actual = base;
-        for (RoleDefinition role : selected) actual = role.rosterModifier().modify(actual);
-        if (actual.villagers() < 0 || actual.burdeners() < 0 || actual.accomplices() < 0 || actual.instigators() < 0
-                || actual.total() != session.players().size()) return;
-        for (RoleArchetype archetype : RoleArchetype.values()) {
-            if (actual.get(archetype) < selectedCounts.getOrDefault(archetype, 0)) return;
-        }
-        output.add(new PublicRosterScenario(actual,
-            selected.stream().map(RoleDefinition::id).collect(java.util.stream.Collectors.toUnmodifiableSet()),
-            Map.copyOf(selectedCounts)));
-    }
-
-    private static boolean canFillInitialRoster(GameSession session, RosterCounts base,
-            Map<RoleArchetype, Integer> selectedModifiers) {
-        for (RoleArchetype archetype : RoleArchetype.values()) {
-            long possible = session.possibleRoleIds().stream().map(session.content()::role)
-                .filter(role -> role.archetype() == archetype)
-                .filter(role -> !role.rosterModifier().changesRoster()).count();
-            int remaining = base.get(archetype) - selectedModifiers.getOrDefault(archetype, 0);
-            if (possible < remaining) return false;
-        }
-        return true;
     }
 
     public static boolean roleCanBePresent(GameSession session, String roleId) {

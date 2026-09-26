@@ -17,6 +17,23 @@ import net.methanium.veiled.game.ability.ConsumptionTiming;
 import net.methanium.veiled.game.ability.ResolutionTiming;
 import net.methanium.veiled.game.ability.AbilityRegistry;
 import net.methanium.veiled.game.ability.AbilityTarget;
+import net.methanium.veiled.game.ability.ActionWindow;
+import net.methanium.veiled.game.ability.AbilityTrigger;
+import net.methanium.veiled.game.ability.AbilityAvailability;
+import net.methanium.veiled.game.ability.DeliveryTiming;
+import net.methanium.veiled.game.ability.OwnerLifePolicy;
+import net.methanium.veiled.game.ability.PendingActionDeathPolicy;
+import net.methanium.veiled.game.ability.ResolutionStep;
+import net.methanium.veiled.game.ability.TargetRules;
+import net.methanium.veiled.game.ability.TargetSpec;
+import net.methanium.veiled.game.ability.TargetValidationPolicy;
+import net.methanium.veiled.game.ability.TriggerInteraction;
+import net.methanium.veiled.game.ability.PromptVisibility;
+import net.methanium.veiled.game.ability.ActionVisibility;
+import net.methanium.veiled.game.ability.ChoiceRequirement;
+import net.methanium.veiled.game.ability.UseResetPolicy;
+import net.methanium.veiled.game.ability.DysfunctionPolicy;
+import net.methanium.veiled.game.prompt.PromptTimeoutPolicies;
 import net.methanium.veiled.server.GameRuleException;
 import net.methanium.veiled.game.MatchPhase;
 
@@ -130,6 +147,42 @@ class NightDecisionTest {
     }
 
     @Test
+    void immediateNightActionCountsAsSelected() {
+        AbilityInstance ability = addImmediateNightAbility();
+        AbilityTarget.PlayerTarget selection = new AbilityTarget.PlayerTarget(target.id());
+        session.actions().select(actor.id(), ability.instanceId(), selection);
+        assertEquals(NightDecisionState.SELECTED, session.actions().nightDecisionState(actor, ability));
+        assertEquals(selection, session.actions().selectedTarget(actor.id(), ability.instanceId()));
+        assertTrue(session.actions().nightComplete(actor));
+    }
+
+    @Test
+    void immediateNightActionCannotBeCleared() {
+        AbilityInstance ability = addImmediateNightAbility();
+        session.actions().select(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id()));
+        assertThrows(GameRuleException.class, () -> session.actions().clearNightDecision(actor.id(), ability.instanceId()));
+    }
+
+    @Test
+    void immediateNightActionCannotBeUsedTwiceInSameNight() {
+        AbilityInstance ability = addImmediateNightAbility();
+        AbilityTarget.PlayerTarget selection = new AbilityTarget.PlayerTarget(target.id());
+        session.actions().select(actor.id(), ability.instanceId(), selection);
+        assertEquals(1, ability.usesRemaining());
+        assertThrows(GameRuleException.class, () -> session.actions().select(actor.id(), ability.instanceId(), selection));
+        assertEquals(1, ability.usesRemaining());
+    }
+
+    @Test
+    void immediateNightDecisionResetsOnNextNight() {
+        AbilityInstance ability = addImmediateNightAbility();
+        session.actions().select(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id()));
+        assertEquals(NightDecisionState.SELECTED, session.actions().nightDecisionState(actor, ability));
+        session.actions().beginNight();
+        assertEquals(NightDecisionState.UNRESOLVED, session.actions().nightDecisionState(actor, ability));
+    }
+
+    @Test
     void disconnectedPlayerStillBlocksNight() {
         var ability = addAbility("advocate_choose");
         actor.setConnected(false);
@@ -173,5 +226,21 @@ class NightDecisionTest {
         var ability = session.newAbilityInstance(actor, AbilityRegistry.get(id));
         actor.abilities().add(ability);
         return ability;
+    }
+
+    private AbilityInstance addImmediateNightAbility() {
+        AbilityInstance instance = new AbilityInstance(immediateNightDefinition());
+        actor.abilities().add(instance);
+        return instance;
+    }
+
+    private static AbilityDefinition immediateNightDefinition() {
+        return new AbilityDefinition("assassin_kill", "ability.test_immediate_night", "",
+            AbilityTrigger.ACTIVE_NIGHT, ActionWindow.NIGHT, ResolutionTiming.IMMEDIATE, ResolutionStep.INFORMATION,
+            DeliveryTiming.IMMEDIATE, ConsumptionTiming.ON_SUCCESS, UseResetPolicy.NEVER, OwnerLifePolicy.ALIVE_ONLY,
+            PendingActionDeathPolicy.RESOLVE_AFTER_DEATH, TargetValidationPolicy.SELECTION_AND_RESOLUTION, 2,
+            TargetRules.OTHER_LIVING_PLAYER, (context, intent, effects) -> true, AbilityAvailability.ALWAYS,
+            TargetSpec.player(true, false), null, TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE,
+            ActionVisibility.PRIVATE, null, ChoiceRequirement.REQUIRED, PromptTimeoutPolicies.WAIT, DysfunctionPolicy.NO_EFFECT);
     }
 }

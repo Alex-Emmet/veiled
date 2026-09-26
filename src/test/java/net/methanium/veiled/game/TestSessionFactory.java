@@ -20,14 +20,14 @@ final class TestSessionFactory {
     private TestSessionFactory() {}
 
     static GameSession create(int count) {
-        return create(count, 1, 1);
+        return create(count, 1);
     }
 
     static GameSession createForNightTest(int count) {
-        return create(count, 5, 20);
+        return create(count, 5);
     }
 
-    private static GameSession create(int count, long nightMinimumTicks, long nightMaximumTicks) {
+    private static GameSession create(int count, long nightMinimumTicks) {
         List<UUID> ids = java.util.stream.IntStream.range(0, count)
             .mapToObj(ignored -> UUID.randomUUID())
             .toList();

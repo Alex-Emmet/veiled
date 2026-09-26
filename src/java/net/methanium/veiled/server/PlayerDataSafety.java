@@ -5,17 +5,13 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.Optional;
 
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.map.PositionRegion;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.phys.Vec2;
-import net.minecraft.world.phys.Vec3;
 
 public final class PlayerDataSafety {
     private static final String RUNTIME_NAMESPACE = "veiled";
@@ -68,15 +64,10 @@ public final class PlayerDataSafety {
     }
 
     public static void rewritePosition(CompoundTag tag, PlayerPersistenceAnchor anchor) {
-        PositionRegion position = anchor.position();
         tag.remove("Dimension");
         tag.remove("Pos");
         tag.remove("Rotation");
-        var saved = new ServerPlayer.SavedPosition(
-            Optional.of(anchor.dimension()),
-            Optional.of(new Vec3(position.x(), position.y(), position.z())),
-            Optional.of(new Vec2(position.yaw(), position.pitch())));
-        tag.store(ServerPlayer.SavedPosition.MAP_CODEC, NbtOps.INSTANCE, saved);
+        tag.store(ServerPlayer.SavedPosition.MAP_CODEC, NbtOps.INSTANCE, anchor.savedPosition());
     }
 
     private static void logRepair(Path file, CompoundTag tag, PlayerPersistenceAnchor anchor) {

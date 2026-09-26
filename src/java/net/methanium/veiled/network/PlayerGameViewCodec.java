@@ -12,13 +12,8 @@ import net.methanium.veiled.game.ability.PromptVisibility;
 import net.methanium.veiled.game.ability.TargetInputKind;
 import net.methanium.veiled.game.ability.TargetLifeView;
 import net.methanium.veiled.game.ability.TargetSpec;
-import net.methanium.veiled.game.information.GrimoireEntry;
-import net.methanium.veiled.game.information.GrimoireMark;
-import net.methanium.veiled.game.information.GrimoireMarkType;
 import net.methanium.veiled.game.information.InformationValue;
-import net.methanium.veiled.game.information.InformationValueType;
 import net.methanium.veiled.game.information.ObservationType;
-import net.methanium.veiled.game.information.PlayerRoleValue;
 import net.methanium.veiled.game.meeting.HandState;
 import net.methanium.veiled.game.meeting.MeetingState;
 import net.methanium.veiled.game.action.NightDecisionState;
@@ -121,67 +116,10 @@ public final class PlayerGameViewCodec {
             buffer.readLong(), buffer.readBoolean());
     }
 
-    private static void information(RegistryFriendlyByteBuf buffer, InformationValue value) {
-        buffer.writeEnum(value.type());
-        switch (value.type()) {
-            case BOOLEAN -> buffer.writeBoolean(value.booleanValue());
-            case INTEGER -> buffer.writeVarInt(value.integerValue());
-            case TEXT -> string(buffer, value.textValue());
-            case ROLE, TEAM, ARCHETYPE -> string(buffer, value.roleId());
-            case PLAYER -> uuid(buffer, value.player());
-            case PLAYERS -> list(buffer, value.players(), PlayerGameViewCodec::uuid);
-            case ROLES -> list(buffer, value.roleIds(), PlayerGameViewCodec::string);
-            case PLAYER_ROLE_PAIRS -> list(buffer, value.playerRoles(), (out, pair) -> {
-                uuid(out, pair.player());
-                string(out, pair.roleId());
-            });
-            case CANDIDATE_ROLE -> {
-                buffer.writeBoolean(value.candidateRole().noneInPlay());
-                if (!value.candidateRole().noneInPlay()) {
-                    list(buffer, value.candidateRole().players(), PlayerGameViewCodec::uuid);
-                    string(buffer, value.candidateRole().roleId());
-                }
-            }
-            case GRIMOIRE -> list(buffer, value.grimoire(), (out, entry) -> {
-                uuid(out, entry.player());
-                string(out, entry.roleId());
-                string(out, entry.team());
-                string(out, entry.archetype());
-                out.writeBoolean(entry.alive());
-                list(out, entry.marks(), (markBuffer, mark) -> {
-                    markBuffer.writeEnum(mark.type());
-                    optional(markBuffer, mark.detailId(), PlayerGameViewCodec::string);
-                });
-            });
-        }
-    }
-
-    private static InformationValue information(RegistryFriendlyByteBuf buffer) {
-        return switch (buffer.readEnum(InformationValueType.class)) {
-            case BOOLEAN -> InformationValue.yesNo(buffer.readBoolean());
-            case INTEGER -> InformationValue.integer(buffer.readVarInt());
-            case TEXT -> InformationValue.text(string(buffer));
-            case ROLE -> InformationValue.role(string(buffer));
-            case TEAM -> InformationValue.team(string(buffer));
-            case ARCHETYPE -> InformationValue.archetype(string(buffer));
-            case PLAYER -> InformationValue.player(uuid(buffer));
-            case PLAYERS -> InformationValue.players(list(buffer, PlayerGameViewCodec::uuid));
-            case ROLES -> InformationValue.roles(list(buffer, PlayerGameViewCodec::string));
-            case PLAYER_ROLE_PAIRS -> InformationValue.playerRoles(list(buffer,
-                input -> new PlayerRoleValue(uuid(input), string(input))));
-            case CANDIDATE_ROLE -> buffer.readBoolean() ? InformationValue.candidateNone()
-                : InformationValue.candidateRole(list(buffer, PlayerGameViewCodec::uuid), string(buffer));
-            case GRIMOIRE -> InformationValue.grimoire(list(buffer, input -> new GrimoireEntry(
-                uuid(input), string(input), string(input), string(input), input.readBoolean(),
-                list(input, markBuffer -> new GrimoireMark(markBuffer.readEnum(GrimoireMarkType.class),
-                    optional(markBuffer, PlayerGameViewCodec::string))))));
-        };
-    }
-
     private static void knowledge(RegistryFriendlyByteBuf buffer, KnowledgeView value) {
         buffer.writeEnum(value.type());
         optional(buffer, value.targetPlayer(), PlayerGameViewCodec::uuid);
-        information(buffer, value.value());
+        InformationValueCodec.CODEC.encode(buffer, value.value());
         string(buffer, value.source());
         buffer.writeVarInt(value.round());
         buffer.writeEnum(value.phase());
@@ -189,7 +127,7 @@ public final class PlayerGameViewCodec {
 
     private static KnowledgeView knowledge(RegistryFriendlyByteBuf buffer) {
         return new KnowledgeView(buffer.readEnum(ObservationType.class), optional(buffer, PlayerGameViewCodec::uuid),
-            information(buffer), string(buffer), buffer.readVarInt(), buffer.readEnum(MatchPhase.class));
+            InformationValueCodec.CODEC.decode(buffer), string(buffer), buffer.readVarInt(), buffer.readEnum(MatchPhase.class));
     }
 
     private static void player(RegistryFriendlyByteBuf buffer, PlayerPublicView value) {

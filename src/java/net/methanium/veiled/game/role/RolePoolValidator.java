@@ -46,18 +46,6 @@ public final class RolePoolValidator {
             }
         }
         if (!issues.isEmpty()) return new Result(issues, Set.of(), Set.of());
-        RosterCounts counts = preset.countsFor(playerCount);
-        for (RoleArchetype archetype : RoleArchetype.values()) {
-            long available = rolePool.stream().map(content::role)
-                .filter(role -> role.archetype() == archetype).count();
-            if (available < counts.get(archetype)) {
-                String name = archetype.name().toLowerCase(java.util.Locale.ROOT);
-                issues.add(new Issue("role_pool.insufficient." + name,
-                    "Only " + available + " " + archetype + " roles are enabled, while the preset requires "
-                        + counts.get(archetype) + "."));
-            }
-        }
-        if (!issues.isEmpty()) return new Result(issues, Set.of(), Set.of());
         if (planner.findAny(preset, playerCount, rolePool).isEmpty()) {
             issues.add(new Issue("role_pool.no_valid_roster",
                 "No valid roster can be produced by the selected role pool."));

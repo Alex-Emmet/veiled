@@ -3,6 +3,11 @@ package net.methanium.veiled.server;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.IdentityHashMap;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.config.ArchetypePreset;
@@ -61,6 +66,23 @@ public final class GameManager {
     private long roleSetupRevision;
     private boolean roleSetupDirty;
     private final java.util.Map<UUID, RuntimeMap> mapPreviews = new java.util.HashMap<>();
+    private final Map<UUID, Long> pendingConnections = new HashMap<>();
+    private final Set<UUID> pendingDisconnectCleanup = new HashSet<>();
+    private final Set<UUID> pendingHandDownBroadcasts = new HashSet<>();
+    private final java.util.Map<GameSession, AncillaryShutdownRetry> pendingAncillaryShutdowns =
+        new IdentityHashMap<>();
+
+    private static final long ANCILLARY_RETRY_INITIAL_TICKS = 20L;
+    private static final long ANCILLARY_RETRY_MAX_TICKS = 20L * 30L;
+    private static final long FINISH_RETRY_INITIAL_TICKS = 20L;
+    private static final long FINISH_RETRY_MAX_TICKS = 20L * 10L;
+    private int finishRetryFailures;
+    private long finishRetryNotBeforeTick;
+
+    private static final class AncillaryShutdownRetry {
+        private int failures;
+        private long nextAttemptTick;
+    }
 
     private record ActiveMatch(GameSession session, RuntimeMap runtimeMap) {}
     private record ValidationKey(String presetId, int playerCount, List<String> roleIds) {}
@@ -103,7 +125,11 @@ public final class GameManager {
 
     public void tick() {
         long tick = server.getTickCount();
+        processPendingDisconnectCleanup();
+        processPendingConnections(tick);
+        editorWorlds.releaseEmptyDeferredCleanup();
         if (tick % INVENTORY_SWEEP_INTERVAL == 0) enforceInventories();
+        retryAncillaryShutdowns(tick);
         GameSession active = session();
         if (active == null) {
             if (roleSetupDirty) {
@@ -114,8 +140,8 @@ public final class GameManager {
             }
             return;
         }
-        active.tick(tick);
-        if (active.finished()) finishSession(active);
+        if (!active.finished()) active.tick(tick);
+        if (active.finished()) tryFinishAutomatically(active, tick);
     }
 
     public void startGame() {
@@ -141,18 +167,19 @@ public final class GameManager {
             runtimeMap = worldHost.createMatchWorld(map, matchId);
             candidate = sessions.create(matchId, waitingConfig, preset, participants, runtimeMap,
                 preparedRoster, matchSeed, rolePool);
+            finishRetryFailures = 0;
+            finishRetryNotBeforeTick = 0;
             activeMatch = new ActiveMatch(candidate, runtimeMap);
             candidate.start();
         } catch (RuntimeException failure) {
             RuntimeException cleanup = null;
+            GameSession.ShutdownProgress shutdown = null;
             if (candidate != null) {
-                try {
-                    candidate.shutdown();
-                } catch (RuntimeException exception) {
-                    cleanup = exception;
-                }
+                shutdown = candidate.attemptShutdown();
+                cleanup = appendFailure(cleanup, shutdown.worldFailure());
+                cleanup = appendFailure(cleanup, shutdown.ancillaryFailure());
             }
-            if (runtimeMap != null && (candidate == null || candidate.readyForWorldRelease())) {
+            if (runtimeMap != null && (candidate == null || shutdown.worldReleaseReady())) {
                 try {
                     worldHost.release(runtimeMap);
                     activeMatch = null;
@@ -510,27 +537,91 @@ public final class GameManager {
     public void finishSession(GameSession finished) {
         ActiveMatch active = activeMatch;
         if (active == null || active.session() != finished) return;
-        RuntimeException failure = null;
-        try {
-            finished.shutdown();
-        } catch (RuntimeException exception) {
-            failure = exception;
+        GameSession.ShutdownProgress progress = finished.attemptShutdown();
+        if (!progress.worldReleaseReady()) {
+            RuntimeException failure = progress.worldFailure();
+            if (failure == null) failure = new IllegalStateException("Match is not ready for world release");
+            if (progress.ancillaryFailure() != null) failure.addSuppressed(progress.ancillaryFailure());
+            throw failure;
         }
-        boolean released = false;
-        if (finished.readyForWorldRelease()) {
-            try {
-                worldHost.release(active.runtimeMap());
-                released = true;
-            } catch (RuntimeException exception) {
-                failure = appendFailure(failure, exception);
+        worldHost.release(active.runtimeMap());
+        activeMatch = null;
+        try {
+            resetHands();
+        } catch (RuntimeException exception) {
+            net.methanium.veiled.Veiled.LOGGER.error("Match {} ended, but hand-state cleanup failed",
+                finished.matchId(), exception);
+        }
+        if (!progress.ancillaryComplete()) {
+            queueAncillaryShutdown(finished, server.getTickCount());
+            if (progress.ancillaryFailure() != null) {
+                net.methanium.veiled.Veiled.LOGGER.error(
+                    "Match {} runtime was released, but ancillary shutdown cleanup is incomplete",
+                    finished.matchId(), progress.ancillaryFailure());
             }
         }
-        if (released) {
-            activeMatch = null;
-            try { resetHands(); }
-            catch (RuntimeException exception) { failure = appendFailure(failure, exception); }
+    }
+
+    private void queueAncillaryShutdown(GameSession session, long tick) {
+        pendingAncillaryShutdowns.computeIfAbsent(session, ignored -> new AncillaryShutdownRetry())
+            .nextAttemptTick = tick + ANCILLARY_RETRY_INITIAL_TICKS;
+    }
+
+    private static long ancillaryRetryDelay(int failures) {
+        int shift = Math.min(failures, 4);
+        return Math.min(ANCILLARY_RETRY_INITIAL_TICKS << shift, ANCILLARY_RETRY_MAX_TICKS);
+    }
+
+    private void retryAncillaryShutdowns(long tick) {
+        var iterator = pendingAncillaryShutdowns.entrySet().iterator();
+        while (iterator.hasNext()) {
+            var entry = iterator.next();
+            GameSession session = entry.getKey();
+            AncillaryShutdownRetry retry = entry.getValue();
+            if (tick < retry.nextAttemptTick) continue;
+            GameSession.ShutdownProgress progress = session.attemptShutdown();
+            if (progress.ancillaryComplete()) {
+                iterator.remove();
+                net.methanium.veiled.Veiled.LOGGER.info(
+                    "Completed deferred shutdown cleanup for match {}", session.matchId());
+                continue;
+            }
+            retry.failures++;
+            retry.nextAttemptTick = tick + ancillaryRetryDelay(retry.failures);
+            if (progress.ancillaryFailure() != null) {
+                net.methanium.veiled.Veiled.LOGGER.error(
+                    "Deferred shutdown cleanup for match {} failed; retrying in {} ticks",
+                    session.matchId(), retry.nextAttemptTick - tick, progress.ancillaryFailure());
+            }
         }
-        if (failure != null) throw failure;
+    }
+
+    static long finishRetryDelay(int failures) {
+        int shift = Math.min(Math.max(failures - 1, 0), 4);
+        return Math.min(FINISH_RETRY_INITIAL_TICKS << shift, FINISH_RETRY_MAX_TICKS);
+    }
+
+    private void tryFinishAutomatically(GameSession active, long tick) {
+        if (tick < finishRetryNotBeforeTick) return;
+        try {
+            finishSession(active);
+            finishRetryFailures = 0;
+            finishRetryNotBeforeTick = 0;
+        } catch (RuntimeException failure) {
+            if (activeMatch == null || activeMatch.session() != active) {
+                net.methanium.veiled.Veiled.LOGGER.error(
+                    "Match {} ended with a post-release cleanup failure", active.matchId(), failure);
+                finishRetryFailures = 0;
+                finishRetryNotBeforeTick = 0;
+                return;
+            }
+            finishRetryFailures++;
+            long delay = finishRetryDelay(finishRetryFailures);
+            finishRetryNotBeforeTick = tick + delay;
+            net.methanium.veiled.Veiled.LOGGER.error(
+                "Could not finish match {} on attempt {}; runtime remains owned and cleanup will retry in {} ticks",
+                active.matchId(), finishRetryFailures, delay, failure);
+        }
     }
 
     public GameStartCheck checkStart() {
@@ -614,19 +705,43 @@ public final class GameManager {
     }
 
     private void releaseMapPreview(UUID playerId) {
-        RuntimeMap preview = mapPreviews.remove(playerId);
+        RuntimeMap preview = mapPreviews.get(playerId);
         if (preview == null) return;
         try {
             ServerPlayer player = server.getPlayerList().getPlayer(playerId);
             if (player != null && player.level() == preview.level()) {
                 WorldLocation lobby = worldHost.lobby();
-                MinecraftPlayerAdapter.teleport(player, lobby.level(), lobby.position());
+                player.setGameMode(GameType.ADVENTURE);
+                PlayerPersistenceAnchor.evacuate(player, lobby);
+                persistPlayer(player);
             }
             worldHost.release(preview);
+            mapPreviews.remove(playerId, preview);
         } catch (RuntimeException failure) {
             mapPreviews.putIfAbsent(playerId, preview);
             throw failure;
         }
+    }
+
+    private boolean tryReleaseDisconnectedPreview(UUID playerId) {
+        RuntimeMap preview = mapPreviews.get(playerId);
+        if (preview == null) return true;
+        if (!preview.level().players().isEmpty()) return false;
+        try {
+            worldHost.release(preview);
+            mapPreviews.remove(playerId, preview);
+            return true;
+        } catch (RuntimeException failure) {
+            net.methanium.veiled.Veiled.LOGGER.error(
+                "Could not release disconnected preview runtime {} for {}",
+                preview.runtimeId(), playerId, failure);
+            return false;
+        }
+    }
+
+    private void persistPlayer(ServerPlayer player) {
+        ((net.methanium.veiled.mixin.PlayerListDataAccess) server.getPlayerList())
+            .veiled$playerDataStorage().save(player);
     }
 
     private void clearMapPreviews() {
@@ -642,59 +757,120 @@ public final class GameManager {
         if (failure != null) throw failure;
     }
 
-    public void onConnect(ServerPlayer player) {
+    public void queueConnect(ServerPlayer player) {
+        UUID playerId = player.getUUID();
+        pendingConnections.put(playerId, server.getTickCount() + 1L);
+        pendingDisconnectCleanup.remove(playerId);
+    }
+
+    private void processPendingConnections(long tick) {
+        for (var entry : List.copyOf(pendingConnections.entrySet())) {
+            UUID playerId = entry.getKey();
+            if (tick < entry.getValue()) continue;
+            pendingConnections.remove(playerId);
+            ServerPlayer player = server.getPlayerList().getPlayer(playerId);
+            if (player == null) continue;
+            try {
+                initializeConnectedPlayer(player);
+            } catch (RuntimeException failure) {
+                net.methanium.veiled.Veiled.LOGGER.error(
+                    "Veiled post-join initialization failed for {} ({})",
+                    player.getGameProfile().name(), player.getUUID(), failure);
+                recoverFailedJoin(player, failure);
+            }
+        }
+    }
+
+    private void initializeConnectedPlayer(ServerPlayer player) {
         synchronizeHands(player);
-        if (inventoryRestricted(player)) InventoryPolicy.clear(player);
-        if (session() == null) {
-            player.setInvisible(false);
-            player.setGlowingTag(false);
-            player.setGameMode(GameType.ADVENTURE);
-            WorldLocation lobby = worldHost.lobby();
-            MinecraftPlayerAdapter.teleport(player, lobby.level(), lobby.position());
+        GameSession active = session();
+        if (active == null) {
+            prepareLobbyPlayer(player);
             markRoleSetupDirty();
             return;
         }
-        GameSession active = session();
         GamePlayer gamePlayer = active.findPlayer(player.getUUID());
         if (gamePlayer == null) {
-            player.setGameMode(GameType.ADVENTURE);
-            WorldLocation lobby = worldHost.lobby();
-            MinecraftPlayerAdapter.teleport(player, lobby.level(), lobby.position());
+            prepareLobbyPlayer(player);
             return;
         }
         gamePlayer.setConnected(true);
-        active.restoreMatchState(player.getUUID());
+        try {
+            active.restoreMatchState(player.getUUID());
+        } catch (RuntimeException failure) {
+            gamePlayer.setConnected(false);
+            throw failure;
+        }
     }
 
-    public void onDisconnect(ServerPlayer player) {
+    private void prepareLobbyPlayer(ServerPlayer player) {
+        player.setInvisible(false);
+        player.setGlowingTag(false);
+        player.setGameMode(GameType.ADVENTURE);
+        InventoryPolicy.clear(player);
+        PlayerSafetyPolicy.enforce(player);
+        WorldLocation lobby = worldHost.lobby();
+        MinecraftPlayerAdapter.teleport(player, lobby.level(), lobby.position());
+    }
+
+    private void recoverFailedJoin(ServerPlayer player, RuntimeException originalFailure) {
+        try {
+            prepareLobbyPlayer(player);
+        } catch (RuntimeException recoveryFailure) {
+            originalFailure.addSuppressed(recoveryFailure);
+            net.methanium.veiled.Veiled.LOGGER.error(
+                "Could not recover {} to the permanent lobby after join failure",
+                player.getGameProfile().name(), recoveryFailure);
+            return;
+        }
+        GameSession active = session();
+        if (active == null) return;
+        GamePlayer participant = active.findPlayer(player.getUUID());
+        if (participant == null) return;
+        participant.setConnected(false);
+        net.methanium.veiled.Veiled.LOGGER.error(
+            "Participant {} is online but match-state restoration failed; they were recovered to the lobby",
+            player.getGameProfile().name());
+    }
+
+    public void onDisconnectEvent(ServerPlayer player) {
         UUID playerId = player.getUUID();
+        pendingConnections.remove(playerId);
         GameSession active = session();
         if (active != null) {
             GamePlayer gamePlayer = active.findPlayer(playerId);
             if (gamePlayer != null) gamePlayer.setConnected(false);
         }
-        RuntimeException failure = null;
-        try { if (inventoryRestricted(player)) InventoryPolicy.clear(player); }
-        catch (RuntimeException exception) { failure = appendFailure(failure, exception); }
-        try {
-            HandState previous = hands.get(playerId);
-            hands.clear(playerId);
-            if (previous == HandState.UP) broadcastHandState(playerId, HandState.DOWN);
-        } catch (RuntimeException exception) { failure = appendFailure(failure, exception); }
-        try { releaseMapPreview(playerId); }
-        catch (RuntimeException exception) { failure = appendFailure(failure, exception); }
-        try { editorWorlds.abandon(player); }
-        catch (RuntimeException exception) { failure = appendFailure(failure, exception); }
+        HandState previous = hands.get(playerId);
+        hands.clear(playerId);
+        if (previous == HandState.UP) pendingHandDownBroadcasts.add(playerId);
+        pendingDisconnectCleanup.add(playerId);
         if (active == null) {
             markRoleSetupDirty();
-            try { mapAdmin.abandon(playerId); }
-            catch (RuntimeException exception) { failure = appendFailure(failure, exception); }
         }
-        if (failure != null) net.methanium.veiled.Veiled.LOGGER.error(
-            "One or more Veiled disconnect cleanup operations failed for {}", player.getGameProfile().name(), failure);
+    }
+
+    private void processPendingDisconnectCleanup() {
+        for (UUID playerId : List.copyOf(pendingHandDownBroadcasts)) {
+            pendingHandDownBroadcasts.remove(playerId);
+            try {
+                broadcastHandState(playerId, HandState.DOWN);
+            } catch (RuntimeException failure) {
+                net.methanium.veiled.Veiled.LOGGER.error(
+                    "Could not publish hand-down state for disconnected player {}", playerId, failure);
+            }
+        }
+        for (UUID playerId : List.copyOf(pendingDisconnectCleanup)) {
+            boolean previewDone = tryReleaseDisconnectedPreview(playerId);
+            boolean editorDone = editorWorlds.abandonDisconnected(playerId);
+            if (!previewDone || !editorDone) continue;
+            if (session() == null) mapAdmin.abandon(playerId);
+            pendingDisconnectCleanup.remove(playerId);
+        }
     }
 
     private static RuntimeException appendFailure(RuntimeException current, RuntimeException next) {
+        if (next == null) return current;
         if (current == null) return next;
         current.addSuppressed(next);
         return current;

@@ -24,12 +24,10 @@ public final class PromptTimeoutPolicies {
         return Optional.of(new PromptAnswer.Target(context.session().random().choose(candidates)));
     };
 
-    public static PromptTimeoutPolicy waitWhileConnectedThen(PromptTimeoutPolicy disconnectedFallback) {
-        return context -> context.actor().connected() ? Optional.empty() : disconnectedFallback.resolve(context);
-    }
-
-    public static final PromptTimeoutPolicy DISCONNECTED_RANDOM_VALID_OR_SKIP =
-        waitWhileConnectedThen(RANDOM_VALID_PLAYER_OR_SKIP);
+    public static final PromptTimeoutPolicy WAIT_FOR_VALID_PLAYER_OR_SKIP_IF_NONE = context -> {
+        if (validPlayerCandidates(context).isEmpty()) return Optional.of(new PromptAnswer.Skipped());
+        return Optional.empty();
+    };
 
     private static List<AbilityTarget.PlayerTarget> validPlayerCandidates(PromptTimeoutContext context) {
         return context.session().playersBySeat().stream()

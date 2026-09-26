@@ -79,4 +79,49 @@ class MatchLifecycleOwnershipTest {
         assertEquals(2, attempts.get(base.players().getFirst().id()));
         assertEquals(1, attempts.get(base.players().get(1).id()));
     }
+
+    @Test
+    void ancillaryFailureDoesNotPreventWorldRelease(@TempDir Path directory) {
+        GameSession base = TestSessionFactory.create(1);
+        var player = base.players().getFirst();
+        FakeMatchHost delegate = new FakeMatchHost();
+        var host = new MatchHost() {
+            private final MatchViews views = new MatchViews() {
+                private boolean failed;
+                public void publish(UUID id) {}
+                public void publishAll() {}
+                public void sessionEnded(UUID id) {
+                    if (!failed) {
+                        failed = true;
+                        throw new IllegalStateException("synthetic view failure");
+                    }
+                }
+            };
+            public net.methanium.veiled.position.PlayerMovementPort movement() { return delegate.movement(); }
+            public long currentTick() { return 0; }
+            public String playerName(UUID id) { return id.toString(); }
+            public void beginEvening() {}
+            public void freezeAtMidnight() {}
+            public void beginMorning() {}
+            public void initializeParticipant(UUID id, net.methanium.veiled.map.PositionRegion house) {}
+            public void prepareReconnectedParticipant(UUID id) {}
+            public void enforceRestrictedInventory(UUID id) {}
+            public void releaseParticipant(UUID id) {}
+            public String runtimeWorldId() { return delegate.runtimeWorldId(); }
+            public MatchPresentation presentation(GameSession session) { return delegate.presentation(session); }
+            public MatchViews views(GameSession session) { return views; }
+        };
+        var players = new java.util.LinkedHashMap<UUID, net.methanium.veiled.game.player.GamePlayer>();
+        players.put(player.id(), player);
+        GameSession session = new GameSession(base.matchId(), host, base.config(), base.publicPreset(), base.map(),
+            players, base.roster(), 17L, new HandStateService(), new MatchAuditStore(directory),
+            ContentCatalog.fromRegistries());
+
+        GameSession.ShutdownProgress progress = session.attemptShutdown();
+
+        assertTrue(progress.worldReleaseReady());
+        assertFalse(progress.ancillaryComplete());
+        org.junit.jupiter.api.Assertions.assertEquals(null, progress.worldFailure());
+        org.junit.jupiter.api.Assertions.assertTrue(progress.ancillaryFailure() != null);
+    }
 }

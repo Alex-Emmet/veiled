@@ -27,7 +27,7 @@ fabricApi {
 		createSourceSet = true
 		modId = "veiled-gametest"
 		enableGameTests = true
-		enableClientGameTests = false
+		enableClientGameTests = true
 		eula = true
 	}
 }

@@ -28,6 +28,20 @@ import org.junit.jupiter.api.Test;
 
 class PlayerDataSafetyTest {
     @Test
+    void anchorProducesPermanentSavedPosition() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        var anchor = new PlayerPersistenceAnchor(Level.OVERWORLD,
+            new PositionRegion(5.5, 80, 7.5, 90, 0, 1));
+
+        ServerPlayer.SavedPosition saved = anchor.savedPosition();
+
+        assertEquals(Level.OVERWORLD, saved.dimension().orElseThrow());
+        assertEquals(new Vec3(5.5, 80, 7.5), saved.position().orElseThrow());
+        assertEquals(new Vec2(90, 0), saved.rotation().orElseThrow());
+    }
+
+    @Test
     void repairsCompressedPlayerDataWithoutLosingOtherFields(@TempDir Path directory) throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();

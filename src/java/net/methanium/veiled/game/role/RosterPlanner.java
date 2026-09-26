@@ -4,7 +4,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
@@ -14,6 +17,8 @@ import net.methanium.veiled.game.ContentCatalog;
 
 /** Finds a complete, claim-safe roster before players are assigned roles. */
 public final class RosterPlanner {
+    private record ScenarioKey(RosterCounts counts, Set<String> modifiers) {}
+
     private final ContentCatalog content;
 
     public RosterPlanner(ContentCatalog content) {
@@ -50,6 +55,51 @@ public final class RosterPlanner {
     public boolean roleIsGuaranteed(ArchetypePreset preset, int playerCount, Set<String> rolePool, String roleId) {
         return roleCanBePresent(preset, playerCount, rolePool, roleId)
             && findExcluding(preset, playerCount, rolePool, roleId).isEmpty();
+    }
+
+    public List<RosterScenario> publicScenarios(ArchetypePreset preset, int playerCount, Set<String> rolePool) {
+        if (!preset.supports(playerCount) || !content.roles().keySet().containsAll(rolePool)) return List.of();
+        RosterCounts base = preset.countsFor(playerCount);
+        List<RoleDefinition> modifiers = content.allRoles().stream()
+            .filter(role -> rolePool.contains(role.id()) && role.rosterModifier().changesRoster())
+            .sorted(Comparator.comparing(RoleDefinition::id)).toList();
+        Map<ScenarioKey, RosterScenario> scenarios = new LinkedHashMap<>();
+        collectPublicScenarios(preset, playerCount, rolePool, base, modifiers, 0,
+            new ArrayList<>(), scenarios);
+        return List.copyOf(scenarios.values());
+    }
+
+    private void collectPublicScenarios(ArchetypePreset preset, int playerCount, Set<String> rolePool,
+            RosterCounts base, List<RoleDefinition> modifiers, int index,
+            List<RoleDefinition> selected, Map<ScenarioKey, RosterScenario> output) {
+        if (index == modifiers.size()) {
+            addPublicScenarioIfLegal(preset, playerCount, rolePool, base, selected, output);
+            return;
+        }
+        collectPublicScenarios(preset, playerCount, rolePool, base, modifiers, index + 1, selected, output);
+        selected.add(modifiers.get(index));
+        collectPublicScenarios(preset, playerCount, rolePool, base, modifiers, index + 1, selected, output);
+        selected.removeLast();
+    }
+
+    private void addPublicScenarioIfLegal(ArchetypePreset preset, int playerCount, Set<String> rolePool,
+            RosterCounts base, List<RoleDefinition> selectedModifiers,
+            Map<ScenarioKey, RosterScenario> output) {
+        RosterPlan witness = fill(preset, playerCount, rolePool, base, selectedModifiers, null, null, null);
+        if (witness == null) return;
+        Set<String> canAppear = new LinkedHashSet<>();
+        for (String roleId : rolePool.stream().sorted().toList()) {
+            RoleDefinition role = content.role(roleId);
+            if (role.rosterModifier().changesRoster()) {
+                if (selectedModifiers.stream().anyMatch(selected -> selected.id().equals(roleId))) canAppear.add(roleId);
+            } else if (fill(preset, playerCount, rolePool, base, selectedModifiers, roleId, null, null) != null) {
+                canAppear.add(roleId);
+            }
+        }
+        Set<String> modifierIds = selectedModifiers.stream().map(RoleDefinition::id)
+            .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+        ScenarioKey key = new ScenarioKey(witness.actualCounts(), Set.copyOf(modifierIds));
+        output.put(key, new RosterScenario(witness.actualCounts(), modifierIds, canAppear));
     }
 
     private RosterPlan search(ArchetypePreset preset, int playerCount, Set<String> rolePool,

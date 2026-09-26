@@ -264,7 +264,7 @@ class RosterAllocatorTest {
         var pool = preset.explicitRoleIds();
         var content = ContentCatalog.fromRegistries();
 
-        assertFalse(new RolePoolValidator(content).validate(preset, 5, pool).valid());
+        assertTrue(new RolePoolValidator(content).validate(preset, 5, pool).valid());
         var plan = new RosterPlanner(content).findAny(preset, 5, pool).orElseThrow();
         assertEquals(new RosterCounts(1, 2, 1, 1), plan.actualCounts());
         assertTrue(plan.selectedRoles().stream().anyMatch(role -> role.id().equals("baron")));
@@ -282,6 +282,9 @@ class RosterAllocatorTest {
         assertEquals(new RosterCounts(1, 0, 0, 0), plan.actualCounts());
         assertEquals(List.of(RoleRegistry.get("test_roster_modifier")), plan.selectedRoles());
         assertTrue(new RolePoolValidator(content).validate(preset, 1, preset.explicitRoleIds()).valid());
+        var scenarios = planner.publicScenarios(preset, 1, preset.explicitRoleIds());
+        assertTrue(scenarios.stream().anyMatch(scenario ->
+            scenario.selectedModifierRoleIds().contains("test_roster_modifier")));
     }
 
     @Test

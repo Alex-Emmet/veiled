@@ -3,15 +3,20 @@ package net.methanium.veiled.world;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicInteger;
 
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.server.level.ServerPlayer;
+import net.methanium.veiled.map.PositionRegion;
+import net.methanium.veiled.server.PlayerDataSafety;
+import net.methanium.veiled.server.PlayerPersistenceAnchor;
 
 public final class RuntimeWorldGameTests {
     @GameTest(maxTicks = 100)
@@ -22,31 +27,40 @@ public final class RuntimeWorldGameTests {
         var backend = new MinecraftDynamicDimensionBackend(server, new MinecraftServerLevelLifecycle(server),
             new WorldTemplateStore(runtimeRoot.resolve("templates")), runtimeRoot.resolve("runtime"));
         ServerLevel runtime = backend.cloneWorld(new WorldSource.Generated("minecraft:overworld"), id);
-        AtomicInteger ticks = new AtomicInteger();
-        ServerTickEvents.END_LEVEL_TICK.register(level -> {
-            if (level == runtime) ticks.incrementAndGet();
-        });
+        RuntimeTickTracker.Watch watch = RuntimeTickTracker.watch(runtime.dimension());
 
         helper.runAfterDelay(10, () -> {
             try {
-                if (ticks.get() == 0) throw new AssertionError("Runtime level did not tick");
+                if (watch.ticks() == 0) throw new AssertionError("Runtime level did not tick");
                 if (server.getLevel(runtime.dimension()) != runtime)
                     throw new AssertionError("Runtime level was not registered");
-            } finally {
                 backend.deleteWorld(id);
+                if (server.getLevel(runtime.dimension()) != null || server.levelKeys().contains(runtime.dimension()))
+                    throw new AssertionError("Runtime level remained registered after unload");
+                for (ServerLevel level : server.getAllLevels()) {
+                    if (level == runtime) throw new AssertionError("Unloaded level remained in server iteration");
+                }
+                Path root = runtimeRoot.resolve("runtime").resolve(id);
+                if (Files.exists(root)) throw new AssertionError("Runtime storage remained after unload");
+                int ticksAtUnload = watch.ticks();
+                helper.runAfterDelay(10, () -> {
+                    try {
+                        if (watch.ticks() != ticksAtUnload)
+                            throw new AssertionError("Unloaded level kept ticking");
+                        helper.succeed();
+                    } finally {
+                        watch.close();
+                    }
+                });
+            } catch (Throwable failure) {
+                watch.close();
+                try {
+                    backend.deleteWorld(id);
+                } catch (Throwable cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
+                throw failure;
             }
-            if (server.getLevel(runtime.dimension()) != null || server.levelKeys().contains(runtime.dimension()))
-                throw new AssertionError("Runtime level remained registered after unload");
-            for (ServerLevel level : server.getAllLevels()) {
-                if (level == runtime) throw new AssertionError("Unloaded level remained in server iteration");
-            }
-            Path root = runtimeRoot.resolve("runtime").resolve(id);
-            if (Files.exists(root)) throw new AssertionError("Runtime storage remained after unload");
-            int ticksAtUnload = ticks.get();
-            helper.runAfterDelay(10, () -> {
-                if (ticks.get() != ticksAtUnload) throw new AssertionError("Unloaded level kept ticking");
-                helper.succeed();
-            });
         });
     }
 
@@ -82,6 +96,45 @@ public final class RuntimeWorldGameTests {
         }
         if (backend.templateState(templateId, 1) != WorldState.UNAVAILABLE)
             throw new AssertionError("Deleted template revision is still available");
+        helper.succeed();
+    }
+
+    @GameTest(maxTicks = 100)
+    public void stalePlayerDataCanBeReadAfterRepair(GameTestHelper helper) throws Exception {
+        var server = helper.getLevel().getServer();
+        UUID id = UUID.randomUUID();
+        var identity = new net.minecraft.server.players.NameAndId(id, "VeiledRecoveryProbe");
+        var storage = ((net.methanium.veiled.mixin.PlayerListDataAccess) server.getPlayerList())
+            .veiled$playerDataStorage();
+        Path playerDirectory = ((net.methanium.veiled.mixin.PlayerDataStorageAccess) storage)
+            .veiled$playerDirectory().toPath();
+        Files.createDirectories(playerDirectory);
+        Path playerFile = playerDirectory.resolve(id + ".dat");
+
+        CompoundTag stale = new CompoundTag();
+        stale.putString("Dimension", "veiled:runtime/stale_login");
+        stale.put("Pos", StringTag.valueOf("malformed"));
+        stale.putString("VeiledSentinel", "preserve-me");
+        NbtIo.writeCompressed(stale, playerFile);
+
+        PlayerPersistenceAnchor anchor = new PlayerPersistenceAnchor(net.minecraft.world.level.Level.OVERWORLD,
+            new PositionRegion(0.5, 80, 0.5, 0, 0, 1));
+        int repaired = PlayerDataSafety.repairDirectory(playerDirectory, anchor);
+        if (repaired != 1) throw new AssertionError("Expected one repaired player file, got " + repaired);
+
+        var storageAccess = ((net.methanium.veiled.mixin.MinecraftServerWorldAccess) server).veiled$storageAccess();
+        var freshStorage = new net.minecraft.world.level.storage.PlayerDataStorage(storageAccess, server.getFixerUpper());
+        CompoundTag loaded = freshStorage.load(identity)
+            .orElseThrow(() -> new AssertionError("Vanilla could not load repaired player data"));
+        var savedPosition = loaded.read(ServerPlayer.SavedPosition.MAP_CODEC)
+            .orElseThrow(() -> new AssertionError("Vanilla could not decode repaired SavedPosition"));
+        if (!savedPosition.dimension().orElseThrow().equals(net.minecraft.world.level.Level.OVERWORLD))
+            throw new AssertionError("Repaired player still points at stale runtime dimension");
+        if (!"preserve-me".equals(loaded.getString("VeiledSentinel").orElse(null)))
+            throw new AssertionError("Repair lost unrelated player NBT");
+
+        Files.deleteIfExists(playerFile);
+        Files.deleteIfExists(playerDirectory.resolve(id + ".dat.pre-veiled-repair"));
         helper.succeed();
     }
 }

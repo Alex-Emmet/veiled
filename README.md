@@ -38,6 +38,10 @@ Waiting-room match settings live in `config/veiled/waiting.json`. They control p
 
 Each player receives one unique role. The selected archetype preset determines public role-category counts for the current player count. Players know the preset and every role that could appear, but not which eligible roles were selected. Some possible Good roles intentionally remain absent so Evil players can make plausible role claims. The Instigator receives randomly selected unassigned Good-role claims through its starting information ability. Some roles can change the actual archetype composition without changing the public preset.
 
+## Death resolution
+
+For each lethal attempt, protection is checked before role or status immunity, then death redirection runs. A redirected victim goes through protection, immunity and redirection again. A protected or immune player does not redirect the attack. Deaths that survive this process are finalized together, so simultaneous deaths remain simultaneous.
+
 ## Maps
 
 A map defines its runtime world template, play area, waiting and day positions, player slots and execution positions. Each player slot has a house and meeting seat. Slot order defines clockwise meeting and voting order. Supported player count is limited by the map's slots. Executions per meeting are limited by both match configuration and map execution positions.

@@ -54,6 +54,8 @@ import net.methanium.veiled.game.prompt.PromptService;
 import net.methanium.veiled.game.role.RoleService;
 import net.methanium.veiled.game.role.RoleRoster;
 import net.methanium.veiled.game.role.EffectiveRolePool;
+import net.methanium.veiled.game.role.RosterPlanner;
+import net.methanium.veiled.game.role.RosterScenario;
 import net.methanium.veiled.game.role.RoleKnowledgeService;
 import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.game.win.WinConditionEvaluator;
@@ -67,9 +69,21 @@ import net.methanium.veiled.server.GameRuleException;
 import net.methanium.veiled.server.HandStateService;
 
 public final class GameSession {
+    public record ShutdownProgress(
+        boolean worldReleaseReady,
+        boolean ancillaryComplete,
+        RuntimeException worldFailure,
+        RuntimeException ancillaryFailure
+    ) {
+        public boolean complete() {
+            return worldReleaseReady && ancillaryComplete;
+        }
+    }
+
     private final MatchId matchId;
     private final ContentCatalog content;
     private final EffectiveRolePool rolePool;
+    private final List<RosterScenario> publicRosterScenarios;
     private final GameConfig config;
     private final MapDefinition map;
     private final ArchetypePreset publicPreset;
@@ -164,6 +178,11 @@ public final class GameSession {
         this.matchId = java.util.Objects.requireNonNull(matchId);
         this.content = java.util.Objects.requireNonNull(content);
         this.rolePool = new EffectiveRolePool(roleIds);
+        this.publicRosterScenarios = new RosterPlanner(content)
+            .publicScenarios(publicPreset, players.size(), this.rolePool.roleIds());
+        if (publicRosterScenarios.isEmpty()) {
+            throw new IllegalArgumentException("Match was created with a role pool that has no legal public roster scenario.");
+        }
         this.config = config;
         this.publicPreset = publicPreset;
         this.map = map;
@@ -213,6 +232,10 @@ public final class GameSession {
 
     public java.util.Set<String> possibleRoleIds() {
         return rolePool.roleIds();
+    }
+
+    public List<RosterScenario> publicRosterScenarios() {
+        return publicRosterScenarios;
     }
 
     public GameRandom random() { return random; }
@@ -525,7 +548,11 @@ public final class GameSession {
     }
 
     public void resolveEvent(GameEvent event) {
-        resolutionCoordinator.enqueueBatch(List.of(event));
+        resolveEvents(List.of(event));
+    }
+
+    public void resolveEvents(List<? extends GameEvent> events) {
+        resolutionCoordinator.enqueueBatch(List.copyOf(events));
         resolutionCoordinator.pump();
     }
 
@@ -591,9 +618,10 @@ public final class GameSession {
         return !records.isEmpty();
     }
 
-    public void shutdown() {
-        if (closed) return;
-        RuntimeException failure = null;
+    public ShutdownProgress attemptShutdown() {
+        if (closed) return new ShutdownProgress(true, true, null, null);
+        RuntimeException worldFailure = null;
+        RuntimeException ancillaryFailure = null;
         if (!journalClosed) {
             try {
                 if (journal != null) {
@@ -605,7 +633,7 @@ public final class GameSession {
                 }
                 journalClosed = true;
             } catch (RuntimeException exception) {
-                failure = exception;
+                ancillaryFailure = appendFailure(ancillaryFailure, exception);
             }
         }
         if (!auditSaved) {
@@ -613,11 +641,10 @@ public final class GameSession {
                 auditStore.save(matchId, seed, auditLog);
                 auditSaved = true;
             } catch (java.io.IOException exception) {
-                net.methanium.veiled.Veiled.LOGGER.error("Could not save audit log for match {}", seed, exception);
-                auditSaved = true;
+                ancillaryFailure = appendFailure(ancillaryFailure,
+                    new IllegalStateException("Could not save audit log for match " + matchId, exception));
             } catch (RuntimeException exception) {
-                if (failure == null) failure = exception;
-                else failure.addSuppressed(exception);
+                ancillaryFailure = appendFailure(ancillaryFailure, exception);
             }
         }
         if (!transientStateCleared) {
@@ -626,8 +653,7 @@ public final class GameSession {
                 meeting.clearPendingNomineePresentation();
                 transientStateCleared = true;
             } catch (RuntimeException exception) {
-                if (failure == null) failure = exception;
-                else failure.addSuppressed(exception);
+                ancillaryFailure = appendFailure(ancillaryFailure, exception);
             }
         }
         if (!presentationEnded) {
@@ -635,8 +661,7 @@ public final class GameSession {
                 if (presentationStarted) presentation.endMatch();
                 presentationEnded = true;
             } catch (RuntimeException exception) {
-                if (failure == null) failure = exception;
-                else failure.addSuppressed(exception);
+                ancillaryFailure = appendFailure(ancillaryFailure, exception);
             }
         }
         if (!positionsCleared) {
@@ -644,8 +669,7 @@ public final class GameSession {
                 positions.clear();
                 positionsCleared = true;
             } catch (RuntimeException exception) {
-                if (failure == null) failure = exception;
-                else failure.addSuppressed(exception);
+                ancillaryFailure = appendFailure(ancillaryFailure, exception);
             }
         }
         for (GamePlayer gamePlayer : players()) {
@@ -655,8 +679,7 @@ public final class GameSession {
                     host.releaseParticipant(id);
                     releasedParticipants.add(id);
                 } catch (RuntimeException exception) {
-                    if (failure == null) failure = exception;
-                    else failure.addSuppressed(exception);
+                    worldFailure = appendFailure(worldFailure, exception);
                     continue;
                 }
             }
@@ -665,17 +688,39 @@ public final class GameSession {
                     views.sessionEnded(id);
                     endedViews.add(id);
                 } catch (RuntimeException exception) {
-                    net.methanium.veiled.Veiled.LOGGER.error("Could not send session-ended state to {}", id, exception);
+                    ancillaryFailure = appendFailure(ancillaryFailure, exception);
                 }
             }
         }
-        closed = readyForWorldRelease() && failure == null;
+        closed = shutdownComplete();
+        return new ShutdownProgress(readyForWorldRelease(), ancillaryShutdownComplete(), worldFailure,
+            ancillaryFailure);
+    }
+
+    private static RuntimeException appendFailure(RuntimeException current, RuntimeException next) {
+        if (next == null) return current;
+        if (current == null) return next;
+        current.addSuppressed(next);
+        return current;
+    }
+
+    public void shutdown() {
+        ShutdownProgress progress = attemptShutdown();
+        RuntimeException failure = appendFailure(progress.worldFailure(), progress.ancillaryFailure());
         if (failure != null) throw failure;
     }
 
     public boolean readyForWorldRelease() {
+        return releasedParticipants.size() == players().size();
+    }
+
+    public boolean ancillaryShutdownComplete() {
         return journalClosed && auditSaved && transientStateCleared && presentationEnded
-            && positionsCleared && releasedParticipants.size() == players().size();
+            && positionsCleared && endedViews.size() == players().size();
+    }
+
+    public boolean shutdownComplete() {
+        return readyForWorldRelease() && ancillaryShutdownComplete();
     }
 
     public void abort() {

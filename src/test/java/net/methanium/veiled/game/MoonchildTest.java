@@ -2,6 +2,7 @@ package net.methanium.veiled.game;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Map;
@@ -75,7 +76,7 @@ class MoonchildTest {
     }
 
     @Test
-    void disconnectedMoonchildChoosesAtTimeout() {
+    void disconnectedMoonchildStillWaitsAtTimeout() {
         GameSession session = session();
         GamePlayer moonchild = session.players().getFirst();
         GamePlayer target = session.players().get(1);
@@ -91,8 +92,31 @@ class MoonchildTest {
 
         session.prompts().tick(deadline);
 
+        var prompt = session.prompts().pending().iterator().next();
+        assertTrue(session.prompts().hasPending());
+        assertFalse(session.prompts().hasAnswer(prompt.promptId()));
+        assertTrue(session.ledger().publicActions().isEmpty());
+    }
+
+    @Test
+    void disconnectedMoonchildCanAnswerAfterReconnecting() {
+        GameSession session = session();
+        GamePlayer moonchild = session.players().getFirst();
+        GamePlayer target = session.players().get(1);
+        moonchild.setRole(new RoleInstance(RoleRegistry.get("moonchild")));
+        target.setRole(new RoleInstance(goodRole()));
+        moonchild.abilities().add(new AbilityInstance(AbilityRegistry.get("moonchild_choice")));
+        moonchild.markDead();
+        moonchild.setConnected(false);
+        session.resolveEvent(new GameEvent.PlayerDied(new DeathRecord(
+            moonchild.id(), DeathCause.ABILITY, 1, MatchPhase.MORNING, List.of())));
+        var prompt = session.prompts().pending().iterator().next();
+
+        session.prompts().tick(prompt.timeoutTick());
+        moonchild.setConnected(true);
+        session.prompts().answer(moonchild.id(), prompt.promptId(), new AbilityTarget.PlayerTarget(target.id()));
+
         assertFalse(session.prompts().hasPending());
-        assertEquals(target.id(), ((AbilityTarget.PlayerTarget) session.ledger().publicActions().getFirst().target()).playerId());
     }
 
     private static RoleDefinition goodRole() {

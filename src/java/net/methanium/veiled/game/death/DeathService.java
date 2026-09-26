@@ -15,6 +15,7 @@ import net.methanium.veiled.game.role.RoleModifierBinding;
 
 public final class DeathService {
     private final GameSession session;
+    private long nextBatchId;
 
     public DeathService(GameSession session) { this.session = session; }
 
@@ -22,8 +23,13 @@ public final class DeathService {
         return finalizeRequests(requests, true);
     }
 
-    public DeathRequest intercept(DeathRequest request) {
+    public DeathRequest interceptOnce(DeathRequest request) {
         return applyInterceptors(request);
+    }
+
+    @Deprecated
+    public DeathRequest intercept(DeathRequest request) {
+        return interceptOnce(request);
     }
 
     public List<DeathRecord> finalizeResolved(Collection<DeathRequest> requests) {
@@ -31,6 +37,7 @@ public final class DeathService {
     }
 
     private List<DeathRecord> finalizeRequests(Collection<DeathRequest> requests, boolean intercept) {
+        long batchId = nextBatchId++;
         int livingBefore = (int) session.players().stream().filter(GamePlayer::alive).count();
         Map<UUID, DeathRequest> merged = new LinkedHashMap<>();
         for (DeathRequest initial : requests) {
@@ -66,7 +73,7 @@ public final class DeathService {
         for (GamePlayer victim : victims) {
             DeathRequest request = merged.get(victim.id());
             DeathRecord record = new DeathRecord(victim.id(), request.cause(), session.round(),
-                session.phase(), request.sources(), snapshots.get(victim.id()), livingBefore, livingAfter);
+                session.phase(), request.sources(), snapshots.get(victim.id()), batchId, livingBefore, livingAfter);
             session.ledger().death(record);
             if (session.journal() != null) session.journal().death(record);
             session.audit("death", record.toString());

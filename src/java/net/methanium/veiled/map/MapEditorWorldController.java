@@ -153,12 +153,33 @@ public final class MapEditorWorldController {
         release(editor, runtime);
     }
 
-    public void abandon(ServerPlayer editor) {
-        RuntimeMap runtime = runtimes.get(editor.getUUID());
-        if (runtime == null) return;
-        discard(editor, runtime);
-        runtimes.remove(editor.getUUID(), runtime);
-        maps.abandon(editor.getUUID());
+    public boolean abandonDisconnected(UUID editorId) {
+        RuntimeMap runtime = runtimes.remove(editorId);
+        maps.abandon(editorId);
+        if (runtime == null) return true;
+        deferredCleanup.put(runtime.runtimeId(), runtime);
+        return releaseDeferredIfEmpty(runtime);
+    }
+
+    private boolean releaseDeferredIfEmpty(RuntimeMap runtime) {
+        if (!runtime.level().players().isEmpty()) return false;
+        try {
+            worlds.release(runtime);
+            deferredCleanup.remove(runtime.runtimeId(), runtime);
+            return true;
+        } catch (RuntimeException failure) {
+            net.methanium.veiled.Veiled.LOGGER.error(
+                "Could not release deferred editor runtime {}", runtime.runtimeId(), failure);
+            return false;
+        }
+    }
+
+    public int releaseEmptyDeferredCleanup() {
+        int released = 0;
+        for (RuntimeMap runtime : java.util.List.copyOf(deferredCleanup.values())) {
+            if (releaseDeferredIfEmpty(runtime)) released++;
+        }
+        return released;
     }
 
     public int retryDeferredCleanup() {

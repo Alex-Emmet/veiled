@@ -254,6 +254,11 @@ public final class ActionEngine {
             }
             case NONE -> throw new GameRuleException("Triggered ability cannot be manually used");
         }
+        if (definition.actionWindow() == ActionWindow.NIGHT
+                && definition.resolutionTiming() == ResolutionTiming.IMMEDIATE
+                && completedImmediateNightSelections.containsKey(ability.instanceId())) {
+            throw new GameRuleException("Night action has already been used this night");
+        }
     }
 
     private void recordPublicAction(GamePlayer actor, AbilityInstance ability, AbilityTarget target) {

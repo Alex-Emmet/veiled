@@ -6,6 +6,7 @@ import java.util.UUID;
 import net.methanium.veiled.config.ArchetypePreset;
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.MatchPhase;
+import net.methanium.veiled.game.action.NightDecisionState;
 import net.methanium.veiled.game.ability.AbilityInstance;
 import net.methanium.veiled.game.ability.AbilityAvailabilityContext;
 import net.methanium.veiled.game.ability.ActionWindow;
@@ -113,8 +114,12 @@ public final class PlayerViewService {
         TargetSpec targetSpec = ability.definition().effectiveTargetSpec(
             new TargetSpecContext(session, viewer, ability));
         AbilityTarget selected = session.actions().selectedTarget(viewer.id(), ability.instanceId());
+        NightDecisionState decisionState = session.actions().nightDecisionState(viewer, ability);
+        boolean completedImmediateNightDecision = ability.definition().actionWindow() == ActionWindow.NIGHT
+            && ability.definition().resolutionTiming() == net.methanium.veiled.game.ability.ResolutionTiming.IMMEDIATE
+            && decisionState == NightDecisionState.SELECTED;
         boolean manual = ability.definition().actionWindow() != ActionWindow.NONE;
-        boolean available = manual && ability.hasUses()
+        boolean available = manual && !completedImmediateNightDecision && ability.hasUses()
             && lifeAllowed(viewer, ability.definition().ownerLifePolicy())
             && windowAllowed(session.phase(), ability.definition().actionWindow())
             && !session.actions().selectionLocked(viewer.id())
@@ -129,7 +134,7 @@ public final class PlayerViewService {
             presentation.id(), ability.usesRemaining(), targetSpec,
             selected == null ? null : AbilityTargetData.from(selected),
             ability.definition().choiceRequirement(),
-            session.actions().nightDecisionState(viewer, ability),
+            decisionState,
             session.actions().selectionLocked(viewer.id()), manual, available
         );
     }

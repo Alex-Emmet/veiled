@@ -74,8 +74,8 @@ class PromptServiceTest {
         PromptService prompts = session.prompts();
         UUID answered = UUID.randomUUID();
         prompts.openBatch(List.of(
-            prompt(answered, ChoiceRequirement.REQUIRED),
-            prompt(UUID.randomUUID(), ChoiceRequirement.REQUIRED)
+            prompt(answered),
+            prompt(UUID.randomUUID())
         ));
 
         assertThrows(GameRuleException.class, () -> prompts.answer(
@@ -94,20 +94,18 @@ class PromptServiceTest {
 
     @Test
     void requiredPromptRejectsSkip() {
-        owner.abilities().clear();
-        ability = new AbilityInstance(ability(ActionVisibility.PUBLIC, ChoiceRequirement.REQUIRED,
-            PromptTimeoutPolicies.WAIT));
-        owner.abilities().add(ability);
+        useRequiredAbility(PromptTimeoutPolicies.WAIT);
         UUID promptId = UUID.randomUUID();
-        session.prompts().openBatch(List.of(prompt(promptId, ChoiceRequirement.REQUIRED)));
+        session.prompts().openBatch(List.of(prompt(promptId)));
 
         assertThrows(GameRuleException.class, () -> session.prompts().skip(owner.id(), promptId));
     }
 
     @Test
     void optionalPromptSkipCreatesNoAction() {
+        useOptionalAbility(PromptTimeoutPolicies.SKIP);
         UUID promptId = UUID.randomUUID();
-        session.prompts().openBatch(List.of(prompt(promptId, ChoiceRequirement.OPTIONAL)));
+        session.prompts().openBatch(List.of(prompt(promptId)));
 
         session.prompts().skip(owner.id(), promptId);
         assertFalse(session.prompts().hasPending());
@@ -121,7 +119,7 @@ class PromptServiceTest {
         ability = new AbilityInstance(ability(ActionVisibility.PRIVATE));
         owner.abilities().add(ability);
         UUID promptId = UUID.randomUUID();
-        session.prompts().openBatch(List.of(prompt(promptId, ChoiceRequirement.REQUIRED)));
+        session.prompts().openBatch(List.of(prompt(promptId)));
 
         session.prompts().answer(owner.id(), promptId, new AbilityTarget.PlayerTarget(target.id()));
         assertFalse(session.prompts().hasPending());
@@ -134,8 +132,8 @@ class PromptServiceTest {
         UUID first = UUID.randomUUID();
         UUID second = UUID.randomUUID();
         session.prompts().openBatch(List.of(
-            prompt(first, ChoiceRequirement.REQUIRED),
-            prompt(second, ChoiceRequirement.REQUIRED)));
+            prompt(first),
+            prompt(second)));
 
         session.prompts().answer(owner.id(), first, new AbilityTarget.PlayerTarget(target.id()));
 
@@ -146,7 +144,8 @@ class PromptServiceTest {
 
     @Test
     void forceResolvesRequiredPrompt() {
-        session.prompts().openBatch(List.of(prompt(UUID.randomUUID(), ChoiceRequirement.REQUIRED)));
+        useRequiredAbility(PromptTimeoutPolicies.WAIT);
+        session.prompts().openBatch(List.of(prompt(UUID.randomUUID())));
         assertTrue(session.prompts().hasPending());
 
         int forced = session.prompts().forceResolvePending();
@@ -168,10 +167,7 @@ class PromptServiceTest {
 
     @Test
     void expiredRequiredPromptRemainsPendingAndCanBeAnswered() {
-        owner.abilities().clear();
-        ability = new AbilityInstance(ability(ActionVisibility.PUBLIC, ChoiceRequirement.REQUIRED,
-            PromptTimeoutPolicies.WAIT));
-        owner.abilities().add(ability);
+        useRequiredAbility(PromptTimeoutPolicies.WAIT);
         UUID promptId = UUID.randomUUID();
         session.prompts().openBatch(List.of(new PendingAbilityPrompt(promptId, owner.id(), ability.instanceId(),
             new GameEvent.GameStarted(), TargetSpec.player(true, false), PromptVisibility.PUBLIC,
@@ -185,9 +181,35 @@ class PromptServiceTest {
         assertFalse(session.prompts().hasPending());
     }
 
-    private PendingAbilityPrompt prompt(UUID id, ChoiceRequirement requirement) {
+    @Test
+    void requiredPlayerPromptSkipsWhenNoValidTargetExists() {
+        useRequiredAbility(PromptTimeoutPolicies.WAIT_FOR_VALID_PLAYER_OR_SKIP_IF_NONE);
+        owner.markDead();
+        target.markDead();
+        UUID promptId = UUID.randomUUID();
+        session.prompts().openBatch(List.of(new PendingAbilityPrompt(promptId, owner.id(), ability.instanceId(),
+            new GameEvent.GameStarted(), TargetSpec.player(true, false), PromptVisibility.PUBLIC, 0)));
+
+        session.prompts().tick(100);
+
+        assertFalse(session.prompts().hasPending());
+    }
+
+    private PendingAbilityPrompt prompt(UUID id) {
         return new PendingAbilityPrompt(id, owner.id(), ability.instanceId(), new GameEvent.GameStarted(),
             TargetSpec.player(true, false), PromptVisibility.PUBLIC, 100);
+    }
+
+    private void useRequiredAbility(net.methanium.veiled.game.prompt.PromptTimeoutPolicy timeoutPolicy) {
+        owner.abilities().clear();
+        ability = new AbilityInstance(ability(ActionVisibility.PUBLIC, ChoiceRequirement.REQUIRED, timeoutPolicy));
+        owner.abilities().add(ability);
+    }
+
+    private void useOptionalAbility(net.methanium.veiled.game.prompt.PromptTimeoutPolicy timeoutPolicy) {
+        owner.abilities().clear();
+        ability = new AbilityInstance(ability(ActionVisibility.PUBLIC, ChoiceRequirement.OPTIONAL, timeoutPolicy));
+        owner.abilities().add(ability);
     }
 
     private static AbilityDefinition ability(ActionVisibility visibility) {

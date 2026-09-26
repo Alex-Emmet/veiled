@@ -48,20 +48,20 @@ public final class ServerRuntime {
 
         ServerPlayConnectionEvents.JOIN.register(
             (handler, sender, server) -> {
-                var manager = MANAGERS.get(server);
+                GameManager manager = MANAGERS.get(server);
 
                 if (manager != null) {
-                    manager.onConnect(handler.getPlayer());
+                    manager.queueConnect(handler.getPlayer());
                 }
             }
         );
 
         ServerPlayConnectionEvents.DISCONNECT.register(
             (handler, server) -> {
-                var manager = MANAGERS.get(server);
+                GameManager manager = MANAGERS.get(server);
 
                 if (manager != null) {
-                    manager.onDisconnect(handler.getPlayer());
+                    manager.onDisconnectEvent(handler.getPlayer());
                 }
             }
         );
