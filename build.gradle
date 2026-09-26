@@ -74,6 +74,13 @@ test {
 	useJUnitPlatform()
 }
 
+tasks.register("verifyVeiled") {
+	group = "verification"
+	description = "Runs Veiled compilation, unit tests, server GameTests, and client GameTests."
+	dependsOn "build"
+	dependsOn "runClientGameTest"
+}
+
 processResources {
 	def version = project.version
 	inputs.property "version", version

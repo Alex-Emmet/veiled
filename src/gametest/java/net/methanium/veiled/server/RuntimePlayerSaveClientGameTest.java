@@ -59,8 +59,17 @@ public final class RuntimePlayerSaveClientGameTest implements FabricClientGameTe
                     ServerPlayer.SavedPosition saved = tag.read(ServerPlayer.SavedPosition.MAP_CODEC)
                         .orElseThrow(() -> new AssertionError("SavedPosition is not decodable"));
                     PlayerPersistenceAnchor anchor = ServerRuntime.get(server).permanentPersistenceAnchor();
-                    if (!saved.dimension().orElseThrow().equals(anchor.dimension())) {
-                        throw new AssertionError("Runtime player was not persisted at permanent anchor");
+                    ServerPlayer.SavedPosition expected = anchor.savedPosition();
+                    if (!saved.dimension().equals(expected.dimension())) {
+                        throw new AssertionError("Saved dimension differs from anchor");
+                    }
+                    if (!saved.position().equals(expected.position())) {
+                        throw new AssertionError("Saved position differs from anchor: "
+                            + saved.position() + " != " + expected.position());
+                    }
+                    if (!saved.rotation().equals(expected.rotation())) {
+                        throw new AssertionError("Saved rotation differs from anchor: "
+                            + saved.rotation() + " != " + expected.rotation());
                     }
 
                     var lobbyLevel = server.getLevel(anchor.dimension());

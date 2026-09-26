@@ -43,6 +43,14 @@ public final class MapDraft {
         return draft;
     }
 
+    public static MapDraft fork(String newId, MapDefinition source) {
+        MapDraft draft = new MapDraft(newId, source.displayName(), newId, source.playArea(), 0L, true);
+        draft.daySpawn = source.daySpawn();
+        draft.playerSlots.addAll(source.playerSlots());
+        draft.executionPositions.addAll(source.executionPositions());
+        return draft;
+    }
+
     public String id() { return id; }
     public String displayName() { return displayName; }
     public String worldTemplateId() { return worldTemplateId; }

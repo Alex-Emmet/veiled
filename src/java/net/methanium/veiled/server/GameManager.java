@@ -31,8 +31,12 @@ import net.methanium.veiled.server.match.MinecraftPresentation;
 import net.methanium.veiled.map.MapAdministrationService;
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.MapEditorService;
+import net.methanium.veiled.map.EditorRuntimeRegistry;
 import net.methanium.veiled.map.MapEditorWorldController;
 import net.methanium.veiled.map.MapRepository;
+import net.methanium.veiled.map.MapRevisionCommitter;
+import net.methanium.veiled.map.MapSaveRecovery;
+import net.methanium.veiled.map.MapSaveTransactionStore;
 import net.methanium.veiled.map.MapStore;
 import net.methanium.veiled.map.MapValidationService;
 import net.methanium.veiled.map.validation.IssueSeverity;
@@ -44,6 +48,7 @@ import net.methanium.veiled.world.RuntimeDimensionIds;
 import net.methanium.veiled.world.WorldConfigStore;
 import net.methanium.veiled.world.WorldHost;
 import net.methanium.veiled.world.WorldLocation;
+import net.methanium.veiled.world.WorldTemplateStore;
 import net.methanium.veiled.network.payload.HandStatePayload;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -68,8 +73,8 @@ public final class GameManager {
     private long roleSetupRevision;
     private boolean roleSetupDirty;
     private final java.util.Map<UUID, RuntimeMap> mapPreviews = new java.util.HashMap<>();
+    private final Map<String, RuntimeMap> deferredPreviewCleanup = new HashMap<>();
     private final Map<UUID, Long> pendingConnections = new HashMap<>();
-    private final Set<UUID> pendingDisconnectCleanup = new HashSet<>();
     private final Set<UUID> pendingHandDownBroadcasts = new HashSet<>();
     private final java.util.Map<GameSession, AncillaryShutdownRetry> pendingAncillaryShutdowns =
         new IdentityHashMap<>();
@@ -142,10 +147,14 @@ public final class GameManager {
         var worldConfig = WorldConfigStore.load(net.fabricmc.loader.api.FabricLoader.getInstance()
             .getConfigDir().resolve("veiled").resolve("world.properties"), server.overworld());
         var worldRoot = net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("veiled-worlds");
+        var templateStore = new WorldTemplateStore(worldRoot.resolve("templates"));
+        var transactionStore = new MapSaveTransactionStore(net.fabricmc.loader.api.FabricLoader.getInstance()
+            .getConfigDir().resolve("veiled").resolve("map-transactions"));
+        new MapSaveRecovery(maps, templateStore, transactionStore).recover();
         var levelLifecycle = new net.methanium.veiled.world.MinecraftServerLevelLifecycle(server);
         worldHost = new MinecraftWorldHost(server,
             new MinecraftDynamicDimensionBackend(server, levelLifecycle,
-                new net.methanium.veiled.world.WorldTemplateStore(worldRoot.resolve("templates")),
+                templateStore,
                 worldRoot.resolve("runtime")), worldConfig);
         worldHost.lobby();
         var playerStorage = ((net.methanium.veiled.mixin.PlayerListDataAccess) server.getPlayerList())
@@ -158,15 +167,18 @@ public final class GameManager {
                 "Repaired {} player data file(s) that referenced disposable Veiled runtime dimensions", repaired);
         }
         sessions = new GameSessionFactory(server, hands, worldHost, MatchAuditStore.defaultStore(), content);
-        mapAdmin = new MapAdministrationService(new MapEditorService(maps), () -> session() == null);
-        editorWorlds = new MapEditorWorldController(mapAdmin, maps, worldHost);
+        var editorRegistry = new EditorRuntimeRegistry();
+        mapAdmin = new MapAdministrationService(new MapEditorService(maps, editorRegistry), () -> session() == null);
+        editorWorlds = new MapEditorWorldController(mapAdmin, maps, worldHost,
+            new MapRevisionCommitter(worldHost, transactionStore), editorRegistry);
     }
 
     public void tick() {
         long tick = server.getTickCount();
-        processPendingDisconnectCleanup();
-        processPendingConnections(tick);
+        processPendingHandCleanup();
+        releaseEmptyDeferredPreviews();
         editorWorlds.releaseEmptyDeferredCleanup();
+        processPendingConnections(tick);
         if (tick % INVENTORY_SWEEP_INTERVAL == 0) enforceInventories();
         retryFailedStartCleanup(tick);
         retryAncillaryShutdowns(tick);
@@ -464,11 +476,6 @@ public final class GameManager {
         return PlayerPersistenceAnchor.from(worldHost.lobby());
     }
 
-    public java.util.Optional<PlayerPersistenceAnchor> persistenceAnchorFor(ServerPlayer player) {
-        if (!RuntimeDimensionIds.isRuntime(player.level())) return java.util.Optional.empty();
-        return java.util.Optional.of(permanentPersistenceAnchor());
-    }
-
     public void openMapEditor(ServerPlayer editor, String mapId) { editorWorlds.open(editor, mapId); }
     public void migrateLegacyMap(ServerPlayer administrator, String mapId) {
         requireWaiting();
@@ -487,9 +494,11 @@ public final class GameManager {
     public void cloneMapEditor(ServerPlayer editor, String mapId, String dimension, double radius) {
         editorWorlds.create(editor, mapId, radius, new net.methanium.veiled.world.WorldSource.ExistingLevel(dimension));
     }
+    public void forkMap(ServerPlayer editor, String sourceId, String targetId) {
+        editorWorlds.cloneMap(editor, sourceId, targetId);
+    }
     public void saveMapEditor(ServerPlayer editor) { editorWorlds.save(editor); }
     public void cancelMapEditor(ServerPlayer editor) { editorWorlds.cancel(editor); }
-    public void closeMapEditor(ServerPlayer editor) { editorWorlds.close(editor); }
     public int cleanupMapRuntimes() {
         requireWaiting();
         return editorWorlds.retryDeferredCleanup();
@@ -757,6 +766,9 @@ public final class GameManager {
         if (mapAdmin.hasActiveSessions()) {
             issues.add(error("map.edit.active", "map", "Finish or cancel map editing before starting a match."));
         }
+        if (editorWorlds.hasDeferredCleanup()) {
+            issues.add(error("map.cleanup.pending", "runtime", "A map editor runtime is still awaiting cleanup."));
+        }
 
         ArchetypePreset preset = null;
         if (waitingConfig.presetId() == null) issues.add(error("preset.selection.missing", "presetId", "No role preset selected."));
@@ -823,7 +835,7 @@ public final class GameManager {
 
     public boolean hasPendingCleanup() {
         return pendingFailedStartCleanup != null || !pendingAncillaryShutdowns.isEmpty()
-            || editorWorlds.hasDeferredCleanup();
+            || editorWorlds.hasDeferredCleanup() || !deferredPreviewCleanup.isEmpty();
     }
 
     public int retryCleanupNow() {
@@ -844,6 +856,11 @@ public final class GameManager {
             attempted += editorWorlds.retryDeferredCleanup();
         } catch (RuntimeException exception) {
             net.methanium.veiled.Veiled.LOGGER.error("Manual deferred map-world cleanup failed", exception);
+        }
+        try {
+            attempted += retryDeferredPreviews();
+        } catch (RuntimeException exception) {
+            net.methanium.veiled.Veiled.LOGGER.error("Manual deferred preview cleanup failed", exception);
         }
         return attempted;
     }
@@ -878,6 +895,11 @@ public final class GameManager {
         } catch (RuntimeException exception) {
             if (failure == null) failure = exception;
             else failure.addSuppressed(exception);
+        }
+        try {
+            cleanupDeferredPreviewsOnShutdown();
+        } catch (RuntimeException exception) {
+            failure = appendFailure(failure, exception);
         }
         if (failure != null) throw failure;
     }
@@ -919,25 +941,74 @@ public final class GameManager {
         }
     }
 
-    private boolean tryReleaseDisconnectedPreview(UUID playerId) {
-        RuntimeMap preview = mapPreviews.get(playerId);
-        if (preview == null) return true;
-        if (!preview.level().players().isEmpty()) return false;
-        try {
-            worldHost.release(preview);
-            mapPreviews.remove(playerId, preview);
-            return true;
-        } catch (RuntimeException failure) {
-            net.methanium.veiled.Veiled.LOGGER.error(
-                "Could not release disconnected preview runtime {} for {}",
-                preview.runtimeId(), playerId, failure);
-            return false;
-        }
-    }
-
     private void persistPlayer(ServerPlayer player) {
         ((net.methanium.veiled.mixin.PlayerListDataAccess) server.getPlayerList())
             .veiled$playerDataStorage().save(player);
+    }
+
+    private void deferDisconnectedPreview(UUID playerId) {
+        RuntimeMap preview = mapPreviews.remove(playerId);
+        if (preview == null) return;
+        RuntimeMap existing = deferredPreviewCleanup.putIfAbsent(preview.runtimeId(), preview);
+        if (existing != null && existing != preview) {
+            throw new IllegalStateException("Preview runtime cleanup collision: " + preview.runtimeId());
+        }
+    }
+
+    private int releaseEmptyDeferredPreviews() {
+        int released = 0;
+        for (RuntimeMap runtime : List.copyOf(deferredPreviewCleanup.values())) {
+            if (!runtime.level().players().isEmpty()) continue;
+            try {
+                worldHost.release(runtime);
+                deferredPreviewCleanup.remove(runtime.runtimeId(), runtime);
+                released++;
+            } catch (RuntimeException failure) {
+                net.methanium.veiled.Veiled.LOGGER.error("Could not release deferred preview runtime {}",
+                    runtime.runtimeId(), failure);
+            }
+        }
+        return released;
+    }
+
+    private int retryDeferredPreviews() {
+        int released = 0;
+        RuntimeException failure = null;
+        for (RuntimeMap runtime : List.copyOf(deferredPreviewCleanup.values())) {
+            try {
+                evacuatePreviewRuntime(runtime);
+                worldHost.release(runtime);
+                deferredPreviewCleanup.remove(runtime.runtimeId(), runtime);
+                released++;
+            } catch (RuntimeException exception) {
+                failure = appendFailure(failure, exception);
+            }
+        }
+        if (failure != null) throw failure;
+        return released;
+    }
+
+    private void cleanupDeferredPreviewsOnShutdown() {
+        RuntimeException failure = null;
+        for (RuntimeMap runtime : List.copyOf(deferredPreviewCleanup.values())) {
+            try {
+                evacuatePreviewRuntime(runtime);
+                worldHost.release(runtime);
+                deferredPreviewCleanup.remove(runtime.runtimeId(), runtime);
+            } catch (RuntimeException exception) {
+                failure = appendFailure(failure, exception);
+            }
+        }
+        if (failure != null) throw failure;
+    }
+
+    private void evacuatePreviewRuntime(RuntimeMap runtime) {
+        WorldLocation lobby = worldHost.lobby();
+        for (ServerPlayer player : List.copyOf(runtime.level().players())) {
+            player.setGameMode(GameType.ADVENTURE);
+            PlayerPersistenceAnchor.evacuate(player, lobby);
+            persistPlayer(player);
+        }
     }
 
     private void clearMapPreviews() {
@@ -959,7 +1030,6 @@ public final class GameManager {
             player.getGameProfile().name(), player.getUUID(), server.getTickCount());
         UUID playerId = player.getUUID();
         pendingConnections.put(playerId, server.getTickCount() + 1L);
-        pendingDisconnectCleanup.remove(playerId);
     }
 
     private void processPendingConnections(long tick) {
@@ -1053,13 +1123,14 @@ public final class GameManager {
         HandState previous = hands.get(playerId);
         hands.clear(playerId);
         if (previous == HandState.UP) pendingHandDownBroadcasts.add(playerId);
-        pendingDisconnectCleanup.add(playerId);
+        deferDisconnectedPreview(playerId);
+        editorWorlds.deferDisconnected(playerId);
         if (active == null) {
             markRoleSetupDirty();
         }
     }
 
-    private void processPendingDisconnectCleanup() {
+    private void processPendingHandCleanup() {
         for (UUID playerId : List.copyOf(pendingHandDownBroadcasts)) {
             pendingHandDownBroadcasts.remove(playerId);
             try {
@@ -1068,13 +1139,6 @@ public final class GameManager {
                 net.methanium.veiled.Veiled.LOGGER.error(
                     "Could not publish hand-down state for disconnected player {}", playerId, failure);
             }
-        }
-        for (UUID playerId : List.copyOf(pendingDisconnectCleanup)) {
-            boolean previewDone = tryReleaseDisconnectedPreview(playerId);
-            boolean editorDone = editorWorlds.abandonDisconnected(playerId);
-            if (!previewDone || !editorDone) continue;
-            if (session() == null) mapAdmin.abandon(playerId);
-            pendingDisconnectCleanup.remove(playerId);
         }
     }
 

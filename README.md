@@ -86,7 +86,13 @@ Audit entries record authoritative match events and may contain hidden informati
 
 ## Testing
 
-Run `./gradlew test`.
+Run the complete verification suite with `./gradlew verifyVeiled`.
+
+- `./gradlew test` runs JUnit tests.
+- `./gradlew build` runs the normal build and configured server-side verification.
+- `./gradlew runClientGameTest` runs client/server integration GameTests, including player login, persistence, and runtime-world tests.
+
+Veiled map templates contain dimension-local region, entity, and POI data. They are not full Minecraft save copies. Player data and root save metadata are intentionally excluded.
 
 ## Project architecture
 

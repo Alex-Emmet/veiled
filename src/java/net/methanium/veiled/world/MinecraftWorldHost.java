@@ -44,11 +44,6 @@ public final class MinecraftWorldHost implements WorldHost {
     }
 
     @Override
-    public boolean isRuntimeLevel(ServerLevel level) {
-        return RuntimeDimensionIds.isRuntime(level);
-    }
-
-    @Override
     public WorldState templateState(MapDefinition map) {
         return backend.templateState(map.worldTemplateId(), map.revision());
     }
@@ -148,6 +143,25 @@ public final class MinecraftWorldHost implements WorldHost {
     }
 
     @Override
+    public RuntimeMap createForkEditorWorld(MapDefinition source, String newId, UUID editor) {
+        if (templateEditors.putIfAbsent(newId, editor) != null) {
+            throw new IllegalStateException("Template is already being edited");
+        }
+        String runtimeId = "newmap_" + editor.toString().replace("-", "") + "_" + safeId(newId)
+            + "_" + UUID.randomUUID().toString().replace("-", "");
+        try {
+            MapDefinition definition = new MapDefinition(MapDefinition.CURRENT_SCHEMA, newId, source.displayName(),
+                newId, source.playArea(), source.daySpawn(), source.playerSlots(), source.executionPositions(), 0L);
+            ServerLevel level = acquire(runtimeId, WorldPurpose.EDIT, editor, definition,
+                new WorldSource.Template(source.worldTemplateId(), source.revision()));
+            return new RuntimeMap(definition, runtimeId, level, WorldPurpose.EDIT);
+        } catch (RuntimeException failure) {
+            templateEditors.remove(newId, editor);
+            throw failure;
+        }
+    }
+
+    @Override
     public RuntimeMap createMigrationWorld(MapDefinition legacyMap, UUID administrator) {
         String templateId = legacyMap.id();
         UUID previous = templateEditors.putIfAbsent(templateId, administrator);
@@ -204,11 +218,36 @@ public final class MinecraftWorldHost implements WorldHost {
     public void release(RuntimeMap runtimeMap) {
         WorldLease lease = requireLease(runtimeMap, runtimeMap.purpose());
         if (!lease.level().players().isEmpty()) {
-            throw new IllegalStateException("Runtime world still has players: " + runtimeMap.runtimeId());
+            String occupants = lease.level().players().stream()
+                .map(player -> player.getGameProfile().name() + "/" + player.getUUID())
+                .collect(java.util.stream.Collectors.joining(", "));
+            throw new IllegalStateException("Runtime world " + runtimeMap.runtimeId()
+                + " still contains players [" + occupants + "]");
         }
         backend.deleteWorld(lease.id());
         leases.remove(lease.id(), lease);
         if (lease.purpose() == WorldPurpose.EDIT) templateEditors.remove(lease.templateId(), lease.owner());
+    }
+
+    @Override
+    public void pruneTemplateHistory(java.util.Collection<MapDefinition> liveDefinitions,
+            int retainedUnreferencedRevisions) {
+        if (retainedUnreferencedRevisions < 0) {
+            throw new IllegalArgumentException("retainedUnreferencedRevisions must be non-negative");
+        }
+        Map<String, Set<Long>> referenced = new HashMap<>();
+        for (MapDefinition map : liveDefinitions) {
+            referenced.computeIfAbsent(map.worldTemplateId(), ignored -> new java.util.HashSet<>())
+                .add(map.revision());
+        }
+        for (var entry : referenced.entrySet()) {
+            var unreferenced = backend.templateRevisions(entry.getKey()).stream()
+                .filter(revision -> !entry.getValue().contains(revision))
+                .sorted(java.util.Comparator.reverseOrder()).toList();
+            for (int index = retainedUnreferencedRevisions; index < unreferenced.size(); index++) {
+                backend.deleteTemplateRevision(entry.getKey(), unreferenced.get(index));
+            }
+        }
     }
 
     private ServerLevel acquire(String id, WorldPurpose purpose, UUID owner, MapDefinition map, WorldSource source) {

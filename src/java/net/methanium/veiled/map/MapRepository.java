@@ -66,15 +66,28 @@ public final class MapRepository {
     }
 
     public void reload() {
-        maps.clear();
-        legacyMaps.clear();
+        MapStore.LoadedMaps loaded;
         try {
-            MapStore.LoadedMaps loaded = store.loadAll();
-            for (MapDefinition map : loaded.current()) maps.put(map.id(), map);
-            for (MapDefinition map : loaded.legacy()) legacyMaps.put(map.id(), map);
+            loaded = store.loadAll();
         } catch (IOException exception) {
             throw new IllegalStateException("Unable to load Veiled maps", exception);
         }
+        Map<String, MapDefinition> nextMaps = new LinkedHashMap<>();
+        Map<String, MapDefinition> nextLegacy = new LinkedHashMap<>();
+        for (MapDefinition map : loaded.current()) {
+            if (nextMaps.putIfAbsent(map.id(), map) != null) {
+                throw new IllegalStateException("Duplicate loaded map ID: " + map.id());
+            }
+        }
+        for (MapDefinition map : loaded.legacy()) {
+            if (nextLegacy.putIfAbsent(map.id(), map) != null || nextMaps.containsKey(map.id())) {
+                throw new IllegalStateException("Duplicate loaded map ID: " + map.id());
+            }
+        }
+        maps.clear();
+        maps.putAll(nextMaps);
+        legacyMaps.clear();
+        legacyMaps.putAll(nextLegacy);
     }
 
     public void save(MapDefinition map) {

@@ -33,7 +33,10 @@ public final class MapAdministrationService {
             CircularPlayArea playArea, PositionRegion daySpawn) {
         return editor().createMap(admin, id, templateId, playArea, daySpawn);
     }
+    public MapDraft create(ServerPlayer admin, MapDraft draft) { return editor().createMap(admin, draft); }
     public MapDraft edit(ServerPlayer admin, String id) { return editor().editMap(admin, id); }
+    public void requireCanCreate(ServerPlayer admin, String id) { editor().requireCanCreate(admin, id); }
+    public void requireCanEdit(ServerPlayer admin, String id) { editor().requireCanEdit(admin, id); }
     public void save(ServerPlayer admin) { editor().save(admin); }
     public MapDefinition prepareSave(ServerPlayer admin) { return editor().prepareSave(admin); }
     public void commitSave(ServerPlayer admin, MapDefinition definition) { editor().commitSave(admin, definition); }
@@ -72,6 +75,10 @@ public final class MapAdministrationService {
     public void abandon(UUID administrator) {
         requireWaiting();
         editor().abandon(administrator);
+    }
+
+    public void abandonStaleSession(UUID administrator) {
+        editor.abandon(administrator);
     }
 
     public boolean hasActiveSessions() {

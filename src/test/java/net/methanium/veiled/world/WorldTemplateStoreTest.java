@@ -3,6 +3,7 @@ package net.methanium.veiled.world;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -51,6 +52,19 @@ class WorldTemplateStoreTest {
         try (var paths = Files.walk(temp.resolve("templates"))) {
             assertTrue(paths.noneMatch(path -> path.getFileName().toString().contains(".staging-")));
         }
+    }
+
+    @Test
+    void enumeratesOnlyNumericRevisionDirectories(@TempDir Path directory) throws Exception {
+        WorldTemplateStore store = new WorldTemplateStore(directory.resolve("templates"));
+        Path source = createDimension(directory.resolve("source"), "content");
+        store.publish("village", 1, source, "minecraft:overworld");
+        store.publish("village", 2, source, "minecraft:overworld");
+        store.publish("village", 3, source, "minecraft:overworld");
+        assertEquals(java.util.Set.of(1L, 2L, 3L), store.revisions("village"));
+        store.delete("village", 2);
+        assertEquals(java.util.Set.of(1L, 3L), store.revisions("village"));
+        assertEquals(java.util.Set.of(), store.revisions("missing"));
     }
 
     private static Path createDimension(Path root, String contents) throws Exception {

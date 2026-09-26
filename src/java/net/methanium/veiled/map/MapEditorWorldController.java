@@ -16,16 +16,21 @@ public final class MapEditorWorldController {
     private final MapAdministrationService maps;
     private final MapRepository repository;
     private final WorldHost worlds;
-    private final Map<UUID, RuntimeMap> runtimes = new HashMap<>();
+    private final MapRevisionCommitter revisionCommitter;
+    private final EditorRuntimeRegistry runtimes;
     private final Map<String, RuntimeMap> deferredCleanup = new HashMap<>();
 
-    public MapEditorWorldController(MapAdministrationService maps, MapRepository repository, WorldHost worlds) {
+    public MapEditorWorldController(MapAdministrationService maps, MapRepository repository, WorldHost worlds,
+            MapRevisionCommitter revisionCommitter, EditorRuntimeRegistry runtimes) {
         this.maps = maps;
         this.repository = repository;
         this.worlds = worlds;
+        this.revisionCommitter = revisionCommitter;
+        this.runtimes = runtimes;
     }
 
     public void open(ServerPlayer editor, String mapId) {
+        maps.requireCanEdit(editor, mapId);
         MapDefinition definition = repository.require(mapId);
         if (MapDefinitionMigration.isLegacyWorldReference(definition)) {
             throw new IllegalStateException("Map '" + mapId + "' still references the legacy Minecraft dimension '"
@@ -38,10 +43,11 @@ public final class MapEditorWorldController {
         RuntimeMap runtime = worlds.createEditorWorld(definition, editor.getUUID());
         try {
             maps.edit(editor, mapId);
+            runtimes.bind(editor.getUUID(), runtime);
             editor.setGameMode(GameType.CREATIVE);
             MinecraftPlayerAdapter.teleport(editor, runtime.level(), definition.daySpawn());
-            runtimes.put(editor.getUUID(), runtime);
         } catch (RuntimeException failure) {
+            runtimes.remove(editor.getUUID(), runtime);
             try { maps.abandon(editor.getUUID()); }
             catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
             try { discard(editor, runtime); }
@@ -62,21 +68,11 @@ public final class MapEditorWorldController {
         MapDefinition migrated = new MapDefinition(MapDefinition.CURRENT_SCHEMA, legacy.id(), legacy.displayName(),
             legacy.id(), legacy.playArea(), legacy.daySpawn(), legacy.playerSlots(), legacy.executionPositions(),
             Math.max(1L, legacy.revision() + 1L));
-        boolean published = false;
         RuntimeException failure = null;
         try {
-            worlds.publishEditorWorld(runtime, migrated);
-            published = true;
-            repository.save(migrated);
+            revisionCommitter.commit(runtime, migrated, () -> repository.save(migrated));
         } catch (RuntimeException exception) {
             failure = exception;
-            if (published) {
-                try {
-                    worlds.discardPublishedRevision(migrated);
-                } catch (RuntimeException cleanup) {
-                    exception.addSuppressed(cleanup);
-                }
-            }
         }
         try {
             worlds.release(runtime);
@@ -91,11 +87,39 @@ public final class MapEditorWorldController {
     }
 
     public void create(ServerPlayer editor, String mapId, double radius) {
+        maps.requireCanCreate(editor, mapId);
         initializeNewEditor(editor, mapId, worlds.createNewEditorWorld(mapId, editor.getUUID(), radius));
     }
 
     public void create(ServerPlayer editor, String mapId, double radius, net.methanium.veiled.world.WorldSource source) {
+        maps.requireCanCreate(editor, mapId);
         initializeNewEditor(editor, mapId, worlds.createNewEditorWorldFrom(mapId, editor.getUUID(), radius, source));
+    }
+
+    public void cloneMap(ServerPlayer editor, String sourceId, String targetId) {
+        maps.requireCanCreate(editor, targetId);
+        MapDefinition source = repository.require(sourceId);
+        if (worlds.templateState(source) != net.methanium.veiled.world.WorldState.AVAILABLE) {
+            throw new IllegalStateException("Source map template is unavailable");
+        }
+        RuntimeMap runtime = worlds.createForkEditorWorld(source, targetId, editor.getUUID());
+        try {
+            MapDraft draft = MapDraft.fork(targetId, source);
+            maps.create(editor, draft);
+            runtimes.bind(editor.getUUID(), runtime);
+            editor.setGameMode(GameType.CREATIVE);
+            MinecraftPlayerAdapter.teleport(editor, runtime.level(), draft.daySpawn());
+        } catch (RuntimeException failure) {
+            runtimes.remove(editor.getUUID(), runtime);
+            try { maps.abandon(editor.getUUID()); }
+            catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
+            try { discard(editor, runtime); }
+            catch (RuntimeException cleanup) {
+                deferredCleanup.put(runtime.runtimeId(), runtime);
+                failure.addSuppressed(cleanup);
+            }
+            throw failure;
+        }
     }
 
     private void initializeNewEditor(ServerPlayer editor, String mapId, RuntimeMap runtime) {
@@ -104,8 +128,9 @@ public final class MapEditorWorldController {
             MinecraftPlayerAdapter.teleport(editor, runtime.level(), runtime.definition().daySpawn());
             MapDefinition initial = runtime.definition();
             maps.create(editor, mapId, initial.worldTemplateId(), initial.playArea(), initial.daySpawn());
-            runtimes.put(editor.getUUID(), runtime);
+            runtimes.bind(editor.getUUID(), runtime);
         } catch (RuntimeException failure) {
+            runtimes.remove(editor.getUUID(), runtime);
             try { maps.abandon(editor.getUUID()); }
             catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
             try { discard(editor, runtime); }
@@ -118,26 +143,17 @@ public final class MapEditorWorldController {
     }
 
     public void save(ServerPlayer editor) {
-        RuntimeMap runtime = requireRuntime(editor.getUUID());
+        RuntimeMap runtime = runtimes.require(editor.getUUID());
         MapDefinition definition = maps.prepareSave(editor);
-        boolean published = false;
-        try {
-            worlds.publishEditorWorld(runtime, definition);
-            published = true;
-            maps.commitSave(editor, definition);
-        } catch (RuntimeException failure) {
-            if (published) {
-                try { worlds.discardPublishedRevision(definition); }
-                catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
-            }
-            throw failure;
-        }
+        revisionCommitter.commit(runtime, definition, () -> maps.commitSave(editor, definition));
         try {
             release(editor, runtime);
         } catch (RuntimeException cleanup) {
-            net.methanium.veiled.Veiled.LOGGER.error("Map {} was saved, but editor runtime {} could not be released",
+            runtimes.remove(editor.getUUID(), runtime);
+            deferredCleanup.put(runtime.runtimeId(), runtime);
+            net.methanium.veiled.Veiled.LOGGER.error("Map {} was saved, but editor runtime {} entered deferred cleanup",
                 definition.id(), runtime.runtimeId(), cleanup);
-            throw new IllegalStateException("Map was saved successfully, but its editor world could not be closed. Retry editor cleanup or restart the server.", cleanup);
+            throw new IllegalStateException("Map was saved, but its editor runtime could not be released. The runtime was queued for cleanup.", cleanup);
         }
     }
 
@@ -147,18 +163,14 @@ public final class MapEditorWorldController {
         maps.cancel(editor);
     }
 
-    public void close(ServerPlayer editor) {
-        RuntimeMap runtime = runtimes.get(editor.getUUID());
-        if (runtime == null) throw new IllegalStateException("No editor world is open");
-        release(editor, runtime);
-    }
-
-    public boolean abandonDisconnected(UUID editorId) {
+    public void deferDisconnected(UUID editorId) {
         RuntimeMap runtime = runtimes.remove(editorId);
-        maps.abandon(editorId);
-        if (runtime == null) return true;
-        deferredCleanup.put(runtime.runtimeId(), runtime);
-        return releaseDeferredIfEmpty(runtime);
+        if (runtime == null) return;
+        maps.abandonStaleSession(editorId);
+        RuntimeMap existing = deferredCleanup.putIfAbsent(runtime.runtimeId(), runtime);
+        if (existing != null && existing != runtime) {
+            throw new IllegalStateException("Editor runtime cleanup collision: " + runtime.runtimeId());
+        }
     }
 
     private boolean releaseDeferredIfEmpty(RuntimeMap runtime) {
@@ -208,7 +220,7 @@ public final class MapEditorWorldController {
         RuntimeException failure = null;
         try { retryDeferredCleanup(); }
         catch (RuntimeException exception) { failure = exception; }
-        for (var entry : java.util.List.copyOf(runtimes.entrySet())) {
+        for (var entry : runtimes.snapshot().entrySet()) {
             RuntimeMap runtime = entry.getValue();
             try {
                 evacuateRuntime(runtime);
@@ -258,9 +270,4 @@ public final class MapEditorWorldController {
         }
     }
 
-    private RuntimeMap requireRuntime(UUID editor) {
-        RuntimeMap runtime = runtimes.get(editor);
-        if (runtime == null) throw new IllegalStateException("No editor world is open");
-        return runtime;
-    }
 }

@@ -1,0 +1,34 @@
+package net.methanium.veiled.map;
+
+import net.methanium.veiled.world.WorldTemplateStore;
+
+public final class MapSaveRecovery {
+    private final MapRepository maps;
+    private final WorldTemplateStore templates;
+    private final MapSaveTransactionStore transactions;
+
+    public MapSaveRecovery(MapRepository maps, WorldTemplateStore templates, MapSaveTransactionStore transactions) {
+        this.maps = maps;
+        this.templates = templates;
+        this.transactions = transactions;
+    }
+
+    public void recover() {
+        for (MapSaveTransaction transaction : transactions.loadAll()) {
+            MapDefinition current = maps.get(transaction.mapId());
+            if (current == null) current = maps.getLegacy(transaction.mapId());
+            boolean committed = current != null && current.equals(transaction.targetDefinition());
+            boolean templateExists = templates.exists(transaction.templateId(), transaction.targetRevision());
+
+            if (committed && !templateExists) {
+                throw new IllegalStateException("Map '" + transaction.mapId()
+                    + "' references committed template revision " + transaction.targetRevision()
+                    + " but that template is unavailable");
+            }
+            if (!committed) {
+                templates.delete(transaction.templateId(), transaction.targetRevision());
+            }
+            transactions.delete(transaction.mapId());
+        }
+    }
+}

@@ -5,6 +5,7 @@ import java.util.Optional;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.PlayerDataSafety;
+import net.methanium.veiled.server.PlayerPersistenceAnchor;
 import net.methanium.veiled.server.ServerRuntime;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.players.NameAndId;
@@ -31,13 +32,17 @@ public abstract class PlayerListPlayerDataMixin {
 
         PlayerList self = (PlayerList) (Object) this;
         GameManager manager = ServerRuntime.find(self.getServer());
+        PlayerPersistenceAnchor anchor = manager != null
+            ? manager.permanentPersistenceAnchor()
+            : PlayerPersistenceAnchor.fallback(self.getServer());
         if (manager == null) {
-            throw new IllegalStateException("Player " + identity + " references disposable runtime " + dimension
-                + " before Veiled persistence services are available");
+            Veiled.LOGGER.error("Player {} referenced disposable runtime {} before Veiled GameManager initialization; using permanent fallback {}",
+                identity, dimension, anchor.dimension().identifier());
+        } else {
+            Veiled.LOGGER.error("Persisted player {} referenced disposable runtime {}; repairing SavedPosition in memory",
+                identity, dimension);
         }
-        Veiled.LOGGER.error("Persisted player {} referenced disposable runtime {}; repairing SavedPosition in memory",
-            identity, dimension);
-        PlayerDataSafety.rewritePosition(tag, manager.permanentPersistenceAnchor());
+        PlayerDataSafety.rewritePosition(tag, anchor);
         cir.setReturnValue(Optional.of(tag));
     }
 }

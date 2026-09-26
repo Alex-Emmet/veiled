@@ -18,8 +18,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.storage.LevelStorageSource;
 
-/** Owns the version-specific creation and attachment of disposable runtime levels. */
-/** Owns runtime storage, dimension snapshots, lifecycle coordination, and cleanup retry state. */
+/** Owns disposable runtime storage, dimension snapshots, ServerLevel lifecycle coordination, and cleanup state. */
 public final class MinecraftDynamicDimensionBackend implements DynamicDimensionBackend {
     private static final class RuntimeLevel {
         private final ServerLevel level;
@@ -202,6 +201,11 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     @Override
     public void deleteTemplateRevision(String templateId, long revision) {
         templates.delete(templateId, revision);
+    }
+
+    @Override
+    public java.util.Set<Long> templateRevisions(String templateId) {
+        return templates.revisions(templateId);
     }
 
     @Override

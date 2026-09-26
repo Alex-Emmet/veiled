@@ -8,8 +8,6 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.util.List;
 import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.Set;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -77,29 +75,33 @@ public final class MapStore {
         try (var stream = Files.list(directory)) {
             List<MapDefinition> maps = new ArrayList<>();
             List<MapDefinition> legacy = new ArrayList<>();
-            Set<String> ids = new HashSet<>();
-            stream
-                .filter(Files::isDirectory)
-                .forEach(path -> {
-                    try {
-                        Path mapFile = path.resolve("map.json");
-                        MapDefinition map = migrate(GSON.fromJson(
-                            Files.readString(mapFile, StandardCharsets.UTF_8), MapDefinition.class));
-                        if (!ids.add(map.id())) {
-                            Veiled.LOGGER.warn("Rejected map {}: duplicate map ID '{}'", path, map.id());
-                        } else if (MapDefinitionMigration.isLegacyWorldReference(map)) {
-                            legacy.add(map);
-                            Veiled.LOGGER.warn("Loaded legacy map {} schema {}; migration required", map.id(), map.schemaVersion());
-                        } else {
-                            var report = validation.validateDefinition(map);
-                            if (!report.valid()) Veiled.LOGGER.warn("Rejected map {}: {}", path, report.issues());
-                            else maps.add(map);
-                        }
-                    } catch (IOException | RuntimeException exception) {
-                        Veiled.LOGGER.warn("Rejected map {}: {}", path, exception.getMessage());
+            for (Path path : stream.filter(Files::isDirectory).sorted().toList()) {
+                try {
+                    MapDefinition map = readMap(path);
+                    if (MapDefinitionMigration.isLegacyWorldReference(map)) {
+                        legacy.add(map);
+                        Veiled.LOGGER.warn("Loaded legacy map {} schema {}; migration required", map.id(), map.schemaVersion());
+                        continue;
                     }
-                });
+                    var report = validation.validateDefinition(map);
+                    if (!report.valid()) Veiled.LOGGER.warn("Rejected map {}: {}", path, report.issues());
+                    else maps.add(map);
+                } catch (IOException | RuntimeException exception) {
+                    Veiled.LOGGER.warn("Rejected map {}: {}", path, exception.getMessage());
+                }
+            }
             return new LoadedMaps(List.copyOf(maps), List.copyOf(legacy));
         }
+    }
+
+    private MapDefinition readMap(Path mapDirectory) throws IOException {
+        Path mapFile = mapDirectory.resolve("map.json");
+        if (!Files.isRegularFile(mapFile)) throw new IllegalArgumentException("Missing map.json");
+        MapDefinition map = migrate(GSON.fromJson(
+            Files.readString(mapFile, StandardCharsets.UTF_8), MapDefinition.class));
+        String directoryId = mapDirectory.getFileName().toString();
+        if (!directoryId.equals(map.id())) throw new IllegalArgumentException(
+            "Map ID '" + map.id() + "' does not match directory '" + directoryId + "'");
+        return map;
     }
 }

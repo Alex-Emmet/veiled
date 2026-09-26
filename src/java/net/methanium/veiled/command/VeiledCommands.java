@@ -186,6 +186,16 @@ public final class VeiledCommands {
                     int released = manager(context.getSource()).cleanupMapRuntimes();
                     send(context.getSource(), "Released " + released + " deferred map runtime(s).");
                 })))
+            .then(Commands.literal("clone")
+                .then(Commands.argument("source-map", StringArgumentType.word()).suggests(VeiledCommands::suggestMapIds)
+                    .then(Commands.argument("new-map", StringArgumentType.word())
+                        .executes(context -> execute(context, "Clone map", () -> {
+                            var source = context.getSource();
+                            manager(source).forkMap(source.getPlayerOrException(),
+                                StringArgumentType.getString(context, "source-map"),
+                                StringArgumentType.getString(context, "new-map"));
+                            send(source, "Map clone opened for editing.");
+                        })))))
             .then(Commands.literal("goto")
                 .then(Commands.argument("id", StringArgumentType.word()).suggests(VeiledCommands::suggestMapIds)
                     .executes(context -> execute(context, "Go to map", () -> {
@@ -212,7 +222,7 @@ public final class VeiledCommands {
                             })))))
                 .then(Commands.literal("import")
                     .then(Commands.argument("id", StringArgumentType.word())
-                        .then(Commands.argument("directory", StringArgumentType.word())
+                        .then(Commands.argument("directory", StringArgumentType.string())
                             .then(Commands.argument("radius", DoubleArgumentType.doubleArg(0.1))
                                 .executes(context -> execute(context, "Import map world", () -> {
                                     var source = context.getSource();
@@ -222,7 +232,7 @@ public final class VeiledCommands {
                                         DoubleArgumentType.getDouble(context, "radius"));
                                     send(source, "Map edit started from imported world.");
                                  }))))))
-                .then(Commands.literal("clone")
+                .then(Commands.literal("clone-level")
                     .then(Commands.argument("id", StringArgumentType.word())
                         .then(Commands.argument("dimension", StringArgumentType.word())
                             .then(Commands.argument("radius", DoubleArgumentType.doubleArg(0.1))
@@ -278,11 +288,6 @@ public final class VeiledCommands {
                     var source = context.getSource();
                     manager(source).cancelMapEditor(source.getPlayerOrException());
                     send(source, "Map edit cancelled.");
-                })))
-                .then(Commands.literal("close").executes(context -> execute(context, "Close editor world", () -> {
-                    var source = context.getSource();
-                    manager(source).closeMapEditor(source.getPlayerOrException());
-                    send(source, "Editor world closed.");
                 }))))
             ;
     }

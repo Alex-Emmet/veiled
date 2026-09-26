@@ -5,6 +5,9 @@ import java.util.Optional;
 import net.methanium.veiled.world.WorldLocation;
 import net.methanium.veiled.map.PositionRegion;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.storage.ValueOutput;
@@ -15,6 +18,13 @@ import net.minecraft.world.phys.Vec3;
 public record PlayerPersistenceAnchor(ResourceKey<Level> dimension, PositionRegion position) {
     public static PlayerPersistenceAnchor from(WorldLocation location) {
         return new PlayerPersistenceAnchor(location.level().dimension(), location.position());
+    }
+
+    public static PlayerPersistenceAnchor fallback(MinecraftServer server) {
+        ServerLevel level = server.overworld();
+        BlockPos spawn = level.getRespawnData().pos();
+        return new PlayerPersistenceAnchor(level.dimension(), new PositionRegion(
+            spawn.getX() + 0.5, spawn.getY(), spawn.getZ() + 0.5, 0.0F, 0.0F, 1.0));
     }
 
     public ServerPlayer.SavedPosition savedPosition() {

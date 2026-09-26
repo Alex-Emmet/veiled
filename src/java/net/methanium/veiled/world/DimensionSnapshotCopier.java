@@ -5,6 +5,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
+/**
+ * Copies the dimension-local data Veiled treats as a map snapshot.
+ *
+ * <p>Included are region data, persistent entities, and POI storage. Root
+ * {@code level.dat}, player data, advancements, statistics, and other
+ * save-root data are excluded. A map template is a dimension snapshot, not a
+ * complete Minecraft save clone.</p>
+ */
 public final class DimensionSnapshotCopier {
     private static final List<String> DIMENSION_DIRECTORIES = List.of("region", "entities", "poi");
 

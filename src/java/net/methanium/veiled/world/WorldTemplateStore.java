@@ -5,6 +5,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Comparator;
+import java.util.Set;
+import java.util.TreeSet;
 
 public final class WorldTemplateStore {
     public record TemplateDescriptor(Path dimension, String stemSourceId) {}
@@ -61,10 +63,34 @@ public final class WorldTemplateStore {
         catch (IOException exception) { throw new IllegalStateException("Could not delete template revision " + id + "@" + revision, exception); }
     }
 
-    private Path revisionPath(String id, long revision) {
+    public Set<Long> revisions(String id) {
+        Path directory = revisionsRoot(id);
+        if (!Files.isDirectory(directory)) return Set.of();
+        try (var entries = Files.list(directory)) {
+            Set<Long> revisions = new TreeSet<>();
+            for (Path entry : entries.toList()) {
+                if (!Files.isDirectory(entry)) continue;
+                try { revisions.add(Long.parseLong(entry.getFileName().toString())); }
+                catch (NumberFormatException ignored) { }
+            }
+            return Set.copyOf(revisions);
+        } catch (IOException failure) {
+            throw new IllegalStateException("Could not enumerate template " + id, failure);
+        }
+    }
+
+    private Path templateRoot(String id) {
         String encoded = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(
             id.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        return root.resolve(encoded).resolve("revisions").resolve(Long.toString(revision));
+        return root.resolve(encoded);
+    }
+
+    private Path revisionsRoot(String id) {
+        return templateRoot(id).resolve("revisions");
+    }
+
+    private Path revisionPath(String id, long revision) {
+        return revisionsRoot(id).resolve(Long.toString(revision));
     }
 
     private static void copyTree(Path source, Path target) throws IOException {

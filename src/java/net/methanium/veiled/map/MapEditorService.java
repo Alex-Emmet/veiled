@@ -12,9 +12,25 @@ public final class MapEditorService {
     private final Map<UUID, MapEditorSession> sessions = new HashMap<>();
     private final Map<String, UUID> owners = new HashMap<>();
     private final MapRepository maps;
+    private final EditorRuntimeRegistry editorWorlds;
 
-    public MapEditorService(MapRepository maps) {
+    public MapEditorService(MapRepository maps, EditorRuntimeRegistry editorWorlds) {
         this.maps = maps;
+        this.editorWorlds = editorWorlds;
+    }
+
+    public synchronized void requireCanCreate(ServerPlayer admin, String id) {
+        if (sessions.containsKey(admin.getUUID())) throw new IllegalStateException("You are already editing a map.");
+        if (maps.get(id) != null || maps.getLegacy(id) != null) {
+            throw new IllegalArgumentException("Map already exists: " + id);
+        }
+        refuseConcurrent(admin, id);
+    }
+
+    public synchronized void requireCanEdit(ServerPlayer admin, String id) {
+        if (sessions.containsKey(admin.getUUID())) throw new IllegalStateException("You are already editing a map.");
+        if (maps.get(id) == null) throw new IllegalArgumentException("Unknown map: " + id);
+        refuseConcurrent(admin, id);
     }
 
     public synchronized MapDraft editing(UUID administrator) {
@@ -33,20 +49,21 @@ public final class MapEditorService {
 
     public synchronized MapDraft createMap(ServerPlayer admin, String id, String templateId,
             CircularPlayArea playArea, PositionRegion daySpawn) {
-        if (sessions.containsKey(admin.getUUID())) throw new IllegalStateException("You are already editing a map.");
-        if (maps.get(id) != null) throw new IllegalArgumentException("Map already exists: " + id);
-        refuseConcurrent(admin, id);
-        MapDraft draft = new MapDraft(id, id, templateId, playArea, daySpawn);
+        requireCanCreate(admin, id);
+        return createMap(admin, new MapDraft(id, id, templateId, playArea, daySpawn));
+    }
+
+    public synchronized MapDraft createMap(ServerPlayer admin, MapDraft draft) {
+        requireCanCreate(admin, draft.id());
+        String id = draft.id();
         sessions.put(admin.getUUID(), new MapEditorSession(admin.getUUID(), draft));
         owners.put(id, admin.getUUID());
         return draft;
     }
 
     public synchronized MapDraft editMap(ServerPlayer admin, String id) {
-        if (sessions.containsKey(admin.getUUID())) throw new IllegalStateException("You are already editing a map.");
+        requireCanEdit(admin, id);
         MapDefinition map = maps.get(id);
-        if (map == null) throw new IllegalArgumentException("Unknown map: " + id);
-        refuseConcurrent(admin, id);
         MapDraft draft = MapDraft.from(map);
         sessions.put(admin.getUUID(), new MapEditorSession(admin.getUUID(), draft));
         owners.put(id, admin.getUUID());
@@ -117,6 +134,7 @@ public final class MapEditorService {
     public synchronized void setDaySpawn(ServerPlayer admin, double radius) { mutate(admin, draft -> draft.setDaySpawn(fromPlayer(admin, radius))); }
     public synchronized void setDisplayName(ServerPlayer admin, String name) { mutate(admin, draft -> draft.setDisplayName(name)); }
     public synchronized void setMapRadius(ServerPlayer admin, double radius) {
+        if (draft(admin).playArea() == null) editorWorlds.requireCurrent(admin);
         mutate(admin, draft -> {
             CircularPlayArea area = draft.playArea();
             draft.setPlayArea(new CircularPlayArea(area == null ? admin.getX() : area.centerX(),
@@ -124,6 +142,7 @@ public final class MapEditorService {
         });
     }
     public synchronized void setPlayAreaCenter(ServerPlayer admin) {
+        editorWorlds.requireCurrent(admin);
         MapDraft draft = draft(admin);
         CircularPlayArea area = draft.playArea();
         if (area == null) throw new IllegalStateException("Play area has no radius");
@@ -166,6 +185,7 @@ public final class MapEditorService {
     }
 
     private PositionRegion fromPlayer(ServerPlayer player, double radius) {
+        editorWorlds.requireCurrent(player);
         return new PositionRegion(player.getX(), player.getY(), player.getZ(), player.getYRot(), player.getXRot(), radius);
     }
 }
