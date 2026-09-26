@@ -7,7 +7,6 @@ import net.minecraft.network.chat.Component;
 import net.methanium.veiled.map.PositionKind;
 
 public final class ClientUiState {
-    private static final int MAX_VOTE_DOTS = 40;
 
     private static long clientTick;
     private static long phaseRemainingAtSync;
@@ -16,7 +15,7 @@ public final class ClientUiState {
     private static long voteSyncClientTick;
     private static Popup popup;
     private static Splash splash;
-    private static int lastVoteDots = -1;
+    private static String lastVoteText;
     private static boolean ownsActionBar;
     private static PositionKind lastPositionPrompt;
 
@@ -87,21 +86,25 @@ public final class ClientUiState {
             return;
         }
 
-        lastPositionPrompt = null;
         long remaining = voteRemainingTicks();
-        long step = Math.max(1, view.vote().stepTicks());
-        long dotsRequired = remaining / step + (remaining % step == 0 ? 0 : 1);
-        int dots = (int) Math.min(MAX_VOTE_DOTS, dotsRequired);
-        if (dots <= 0) {
+        if (remaining <= 0) {
             clearVoteActionBar(minecraft);
             return;
         }
-        if (dots == lastVoteDots) return;
-
-        lastVoteDots = dots;
+        String text = formatVoteDuration(remaining);
+        if (text.equals(lastVoteText)) return;
+        lastVoteText = text;
         ownsActionBar = true;
         lastPositionPrompt = null;
-        minecraft.player.sendOverlayMessage(Component.literal("\u2022".repeat(dots)));
+        minecraft.player.sendOverlayMessage(Component.translatable("hud.veiled.vote_countdown", text));
+    }
+
+    private static String formatVoteDuration(long ticks) {
+        long second = net.methanium.veiled.config.VeiledTicks.SECOND;
+        long seconds = ticks / second, remainder = ticks % second;
+        long tenths = (remainder * 10 + second - 1) / second;
+        if (tenths >= 10) { seconds++; tenths = 0; }
+        return tenths == 0 ? Long.toString(seconds) : seconds + "." + tenths;
     }
 
     private static Component positionMessage(PositionKind kind) {
@@ -115,13 +118,13 @@ public final class ClientUiState {
 
     private static void clearVoteActionBar(Minecraft minecraft) {
         if (!ownsActionBar || minecraft.player == null) {
-            lastVoteDots = -1;
+            lastVoteText = null;
             ownsActionBar = false;
             return;
         }
         minecraft.player.sendOverlayMessage(Component.empty());
         ownsActionBar = false;
-        lastVoteDots = -1;
+        lastVoteText = null;
         lastPositionPrompt = null;
     }
 
@@ -133,7 +136,7 @@ public final class ClientUiState {
         voteSyncClientTick = clientTick;
         popup = null;
         splash = null;
-        lastVoteDots = -1;
+        lastVoteText = null;
     }
 
     private record Popup(Component text, long endTick) {}

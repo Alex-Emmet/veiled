@@ -25,6 +25,7 @@ public final class VeiledClient
             ClientUiState.clear(client);
             ClientGameState.clear();
             ClientRoleSetupState.clear();
+            ClientGameSettingsState.clear();
             ClientHandState.clear();
             VeiledHandAnimations.clear();
         });

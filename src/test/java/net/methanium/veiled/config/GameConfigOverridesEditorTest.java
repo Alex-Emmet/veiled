@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import org.junit.jupiter.api.Test;
+import java.util.List;
 
 class GameConfigOverridesEditorTest {
     @Test void everySettingCanBeSetToZeroAndCleared() {
@@ -19,7 +20,21 @@ class GameConfigOverridesEditorTest {
                 case DECIMAL -> 0.0;
             };
             assertEquals(expected, key.overrideValue(updated), key.id());
+            for (GameSettingKey other : GameSettingKey.values()) {
+                if (other != key) assertNull(other.overrideValue(updated), key.id() + " changed " + other.id());
+            }
             assertNull(key.overrideValue(GameConfigOverridesEditor.clear(updated, key)), key.id());
         }
+    }
+
+    @Test void votingTimingCanBeAppliedAtomically() {
+        GameConfigOverrides result = GameConfigOverridesEditor.apply(GameConfigOverrides.none(), List.of(
+            new GameSettingOverrideChange.Set(GameSettingKey.VOTER_TURN_MIN_TICKS, "102"),
+            new GameSettingOverrideChange.Set(GameSettingKey.VOTER_TURN_MAX_TICKS, "198"),
+            new GameSettingOverrideChange.Set(GameSettingKey.VOTER_TURN_STEP_TICKS, "6")));
+        assertEquals(102L, result.voterTurnMinTicks());
+        assertEquals(198L, result.voterTurnMaxTicks());
+        assertEquals(6L, result.voterTurnStepTicks());
+        GameConfigValidator.validate(GameConfigResolver.resolve(GameConfigs.standard(), result));
     }
 }

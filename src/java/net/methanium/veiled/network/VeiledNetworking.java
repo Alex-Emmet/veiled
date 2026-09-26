@@ -58,6 +58,8 @@ public final class VeiledNetworking {
             net.methanium.veiled.network.payload.ClearGameSettingOverridePayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.ClearAllGameSettingOverridesPayload.TYPE,
             net.methanium.veiled.network.payload.ClearAllGameSettingOverridesPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.ApplyGameSettingOverridesPayload.TYPE,
+            net.methanium.veiled.network.payload.ApplyGameSettingOverridesPayload.CODEC);
 
         PayloadTypeRegistry
             .serverboundPlay()
@@ -105,6 +107,22 @@ public final class VeiledNetworking {
     }
 
     public static void registerServerReceivers() {
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.ApplyGameSettingOverridesPayload.TYPE, (payload, context) -> {
+            if (!VeiledPermissions.canAdminister(context.player().createCommandSourceStack())) {
+                sendFailure(context.player(), "apply_game_settings", "PERMISSION_DENIED"); return;
+            }
+            try {
+                var changes = payload.changes().stream().map(change -> {
+                    var key = net.methanium.veiled.config.GameSettingKey.require(change.setting());
+                    return change.clear()
+                        ? (net.methanium.veiled.config.GameSettingOverrideChange) new net.methanium.veiled.config.GameSettingOverrideChange.Clear(key)
+                        : new net.methanium.veiled.config.GameSettingOverrideChange.Set(key, change.value());
+                }).toList();
+                ServerRuntime.get(context.server()).applyGameOverrideChanges(changes);
+            } catch (RuntimeException exception) {
+                sendFailure(context.player(), "apply_game_settings", exception.getMessage());
+            }
+        });
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.SetGameSettingOverridePayload.TYPE,
             (payload, context) -> {
                 if (!VeiledPermissions.canAdminister(context.player().createCommandSourceStack())) {

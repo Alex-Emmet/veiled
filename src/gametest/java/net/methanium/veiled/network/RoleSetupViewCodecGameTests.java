@@ -20,8 +20,8 @@ import net.methanium.veiled.network.view.PlayerGameView;
 public final class RoleSetupViewCodecGameTests {
     @GameTest
     public void roundTripsEveryRoleSetupField(GameTestHelper helper) {
-        RolePublicView role = new RolePublicView("test", "role.test.name", "role.test.description",
-            "GOOD", "VILLAGER", 2, 4, 3);
+        RolePublicView role = new RolePublicView("test", "role.test.name", "role.test.timing",
+            "role.test.ability", "role.test.after_death", "GOOD", "VILLAGER", 2, 4, 3);
         RoleSetupView original = new RoleSetupView(42L, "auto_standard", 10,
             List.of(new RoleSetupArchetypeView("VILLAGER", 6, 11)),
             List.of(new RoleSetupEntryView(role, true, RoleSetupAvailability.AVAILABLE)),
@@ -42,7 +42,7 @@ public final class RoleSetupViewCodecGameTests {
         var member = new BadTeamMemberView(java.util.UUID.randomUUID(), RoleArchetype.INSTIGATOR);
         PlayerGameView original = new PlayerGameView(
             java.util.UUID.randomUUID(), java.util.UUID.randomUUID(), net.methanium.veiled.game.MatchPhase.NIGHT_SELECTION,
-            0, 0L, "test", "test", "test", "BAD", "ACCOMPLICE", 0, 0, 0, List.of(),
+            0, 0L, new RolePublicView("test", "test", "test", "test", "test", "BAD", "ACCOMPLICE", 0, 0, 0), List.of(),
             true, false, false, 0, List.of(), List.of(), List.of(), List.of(member), List.of(), List.of(),
             new net.methanium.veiled.network.view.ArchetypePresetView("test", 1, 10, 1, 1, 1, 1), List.of(), null,
             new net.methanium.veiled.network.view.NominationView(false,
@@ -58,9 +58,8 @@ public final class RoleSetupViewCodecGameTests {
         PlayerGameViewCodec.CODEC.encode(buffer, original);
         PlayerGameView decoded = PlayerGameViewCodec.CODEC.decode(buffer);
 
-        if (!original.badTeamMembers().equals(decoded.badTeamMembers())) {
-            throw new AssertionError("Player game view codec changed bad-team members");
-        }
+        if (!original.badTeamMembers().equals(decoded.badTeamMembers())) throw new AssertionError("Player game view codec changed bad-team members");
+        if (!original.ownRole().equals(decoded.ownRole())) throw new AssertionError("Player game view codec changed own role text");
         helper.succeed();
     }
 }

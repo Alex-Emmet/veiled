@@ -82,7 +82,7 @@ public final class MatchJournal implements AutoCloseable {
             .map(net.methanium.veiled.game.role.RoleRegistry::get)
             .sorted(Comparator.comparing(role -> EnglishCatalog.text(role.nameTranslationKey())))
             .forEach(role -> line(format.roleIdentity(role) + " - "
-                + EnglishCatalog.text(role.descriptionTranslationKey())));
+                + EnglishCatalog.text(role.abilityTranslationKey())));
         section("Players");
         for (var player : session.playersBySeat()) {
             var actual = player.role().startingDefinition();

@@ -3,7 +3,7 @@ package net.methanium.veiled.client.screen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.client.gui.components.Button;
-import net.methanium.veiled.client.KnowledgeText;
+import net.methanium.veiled.client.screen.KnowledgeTextFormatter;
 
 public final class KnowledgeScreen
         extends VeiledSubScreen {
@@ -32,8 +32,8 @@ public final class KnowledgeScreen
                     y += 25;
                     continue;
                 }
-                addRenderableWidget(Button.builder(KnowledgeText.format(view, entry), button -> {})
-                    .bounds(width / 2 - 100, y, 200, 20).build());
+                addRenderableWidget(Button.builder(KnowledgeTextFormatter.formatTimed(view, entry), button -> {})
+                    .bounds(width / 2 - 150, y, 300, 20).build());
                 y += 25;
             }
         }

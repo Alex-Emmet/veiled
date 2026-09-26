@@ -75,7 +75,7 @@ public final class KnowledgeTextFormatter {
 
     private static Component role(PlayerGameView view, String id) {
         return view.roleGuide().stream().map(net.methanium.veiled.network.view.RoleGuideEntryView::role).toList().stream().filter(value -> value.id().equals(id)).findFirst()
-            .<Component>map(value -> Component.translatable(value.name()))
+            .<Component>map(net.methanium.veiled.client.VeiledRoleText::roleName)
             .orElseGet(() -> Component.translatable("role.veiled." + id + ".name"));
     }
 

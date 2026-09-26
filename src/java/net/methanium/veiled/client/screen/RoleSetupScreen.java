@@ -54,8 +54,8 @@ public final class RoleSetupScreen extends Screen {
                 .bounds(width / 2 - 150, y, 30, 20).build();
             checkbox.active = entry.selectable();
             addRenderableWidget(checkbox);
-            Component roleName = Component.translatable(entry.role().name());
-            if (!entry.selectable()) roleName = roleName.copy().withStyle(net.minecraft.ChatFormatting.DARK_GRAY);
+            Component roleName = net.methanium.veiled.client.VeiledRoleText.roleName(entry.role());
+            if (!entry.selectable()) roleName = roleName.copy().withStyle(net.minecraft.ChatFormatting.STRIKETHROUGH);
             addRenderableWidget(Button.builder(roleName, ignored -> minecraft.gui.setScreen(
                     new RoleInfoScreen(this, entry.role(), net.methanium.veiled.client.screen.RoleInfoMode.PREMATCH_SETUP)))
                 .bounds(width / 2 - 116, y, 266, 20).build());

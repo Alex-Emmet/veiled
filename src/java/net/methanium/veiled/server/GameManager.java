@@ -482,6 +482,7 @@ public final class GameManager {
 
     public void selectMap(String id) {
         requireWaiting();
+        if (mapAdmin.hasActiveSessionFor(id)) throw new IllegalStateException("Cannot select a map while it is being edited.");
         MapDefinition map = maps.require(id);
         resolveGameConfig(map, waitingConfig.gameOverrides());
         WaitingConfig candidate = waitingConfig.withMapId(id);
@@ -553,7 +554,8 @@ public final class GameManager {
                 Object override = key.overrideValue(overrides);
                 return new net.methanium.veiled.network.view.GameSettingEntryView(key.id(),
                     key.format(key.value(defaults)), override == null ? null : key.format(override),
-                    key.format(key.value(effective)), key.type().name());
+                    key.format(key.value(effective)), key.type().name(),
+                    key.inputValue(override != null ? override : key.value(effective)));
             }).toList();
         return new net.methanium.veiled.network.view.GameSettingsView(gameSettingsRevision, map.id(), entries,
             GameConfigValidator.errors(effective));
@@ -573,6 +575,17 @@ public final class GameManager {
         return config;
     }
 
+    static void validateEffectiveConfiguration(MapDefinition map, GameConfigOverrides overrides) {
+        GameConfigValidator.validate(GameConfigResolver.resolve(map.gameDefaults(), overrides));
+    }
+
+    private void requireSelectedMapDefaultsStable() {
+        String mapId = waitingConfig.mapId();
+        if (mapId != null && mapAdmin.hasActiveSessionFor(mapId)) {
+            throw new IllegalStateException("Finish or cancel editing the selected map before changing game overrides.");
+        }
+    }
+
     private void validateWaitingConfiguration(WaitingConfig candidate) {
         ConfigValidator.validate(candidate);
         if (candidate.mapId() == null) throw new IllegalStateException("Configured map is missing");
@@ -582,8 +595,13 @@ public final class GameManager {
     }
 
     public void setGameOverride(GameSettingKey key, String raw) {
+        applyGameOverrideChanges(List.of(new net.methanium.veiled.config.GameSettingOverrideChange.Set(key, raw)));
+    }
+
+    public void applyGameOverrideChanges(List<net.methanium.veiled.config.GameSettingOverrideChange> changes) {
         requireWaiting();
-        GameConfigOverrides next = GameConfigOverridesEditor.set(waitingConfig.gameOverrides(), key, raw);
+        requireSelectedMapDefaultsStable();
+        GameConfigOverrides next = GameConfigOverridesEditor.apply(waitingConfig.gameOverrides(), changes);
         resolveGameConfig(maps.require(waitingConfig.mapId()), next);
         WaitingConfig candidate = waitingConfig.withGameOverrides(next);
         ConfigStore.saveWaitingConfig(candidate);
@@ -592,17 +610,12 @@ public final class GameManager {
     }
 
     public void clearGameOverride(GameSettingKey key) {
-        requireWaiting();
-        GameConfigOverrides next = GameConfigOverridesEditor.clear(waitingConfig.gameOverrides(), key);
-        resolveGameConfig(maps.require(waitingConfig.mapId()), next);
-        WaitingConfig candidate = waitingConfig.withGameOverrides(next);
-        ConfigStore.saveWaitingConfig(candidate);
-        waitingConfig = candidate;
-        gameSettingsChanged();
+        applyGameOverrideChanges(List.of(new net.methanium.veiled.config.GameSettingOverrideChange.Clear(key)));
     }
 
     public void clearGameOverrides() {
         requireWaiting();
+        requireSelectedMapDefaultsStable();
         GameConfigOverrides next = GameConfigOverrides.none();
         resolveGameConfig(maps.require(waitingConfig.mapId()), next);
         WaitingConfig candidate = waitingConfig.withGameOverrides(next);
@@ -612,9 +625,13 @@ public final class GameManager {
     }
 
     public void setMapGameDefault(ServerPlayer admin, GameSettingKey key, String raw) {
+        applyMapGameDefaults(admin, java.util.Map.of(key, raw));
+    }
+
+    public void applyMapGameDefaults(ServerPlayer admin, java.util.Map<GameSettingKey, String> changes) {
         var draft = mapAdmin.draft(admin.getUUID());
         if (draft == null) throw new IllegalStateException("No map edit in progress");
-        GameConfig updated = net.methanium.veiled.config.GameConfigEditor.set(draft.gameDefaults(), key, raw);
+        GameConfig updated = net.methanium.veiled.config.GameConfigEditor.apply(draft.gameDefaults(), changes);
         if (draft.id().equals(waitingConfig.mapId())) {
             GameConfigValidator.validate(GameConfigResolver.resolve(updated, waitingConfig.gameOverrides()));
         }
@@ -649,9 +666,21 @@ public final class GameManager {
         editorWorlds.cloneMap(editor, sourceId, targetId);
     }
     public void saveMapEditor(ServerPlayer editor) {
-        String mapId = mapAdmin.draft(editor.getUUID()).id();
-        editorWorlds.save(editor);
-        if (mapId.equals(waitingConfig.mapId())) gameSettingsChanged();
+        MapDefinition definition = mapAdmin.prepareSave(editor);
+        boolean selected = definition.id().equals(waitingConfig.mapId());
+        if (selected) resolveGameConfig(definition, waitingConfig.gameOverrides());
+        try {
+            editorWorlds.savePrepared(editor, definition);
+        } catch (RuntimeException failure) {
+            if (selected && wasCommitted(definition)) gameSettingsChanged();
+            throw failure;
+        }
+        if (selected) gameSettingsChanged();
+    }
+
+    private boolean wasCommitted(MapDefinition definition) {
+        MapDefinition current = maps.get(definition.id());
+        return current != null && current.revision() == definition.revision();
     }
     public void cancelMapEditor(ServerPlayer editor) { editorWorlds.cancel(editor); }
     public int cleanupMapRuntimes() {

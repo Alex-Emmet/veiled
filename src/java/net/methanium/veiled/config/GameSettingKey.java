@@ -43,6 +43,43 @@ public enum GameSettingKey {
     public Object value(GameConfig config) { return getter.apply(config); }
     public Object overrideValue(GameConfigOverrides overrides) { return overrides == null ? null : overrideGetter.apply(overrides); }
     public abstract void set(GameConfigBuilder builder, String raw);
+    public Object parse(String raw) {
+        return switch (type) {
+            case TICKS -> SettingParser.ticks(raw);
+            case INTEGER -> Integer.parseInt(raw);
+            case DECIMAL -> Double.parseDouble(raw);
+        };
+    }
+    public void setOverride(GameConfigOverridesBuilder b, String raw) { assignOverride(b, parse(raw)); }
+    public void clearOverride(GameConfigOverridesBuilder b) { assignOverride(b, null); }
+    public String inputValue(Object value) { return value == null ? "" : value.toString(); }
+    private void assignOverride(GameConfigOverridesBuilder b, Object v) {
+        switch (this) {
+            case MORNING_TICKS -> b.morningTicks = (Long) v;
+            case FREE_DAY_TICKS -> b.freeDayTicks = (Long) v;
+            case MEETING_POSITIONING_TICKS -> b.meetingPositioningTicks = (Long) v;
+            case MEETING_TICKS -> b.meetingTicks = (Long) v;
+            case POST_NOMINATION_MINIMUM_TICKS -> b.postNominationMinimumTicks = (Long) v;
+            case VOTER_TURN_MIN_TICKS -> b.voterTurnMinTicks = (Long) v;
+            case VOTER_TURN_MAX_TICKS -> b.voterTurnMaxTicks = (Long) v;
+            case VOTER_TURN_STEP_TICKS -> b.voterTurnStepTicks = (Long) v;
+            case RETURN_HOME_TICKS -> b.returnHomeTicks = (Long) v;
+            case NIGHT_MINIMUM_TICKS -> b.nightMinimumTicks = (Long) v;
+            case POSITION_CORRECTION_GRACE_TICKS -> b.positionCorrectionGraceTicks = (Long) v;
+            case POSITION_PULL_TICKS -> b.positionPullTicks = (Long) v;
+            case PULL_STRENGTH -> b.pullStrength = (Double) v;
+            case CONFIGURED_EXECUTION_SLOTS -> b.configuredExecutionSlots = (Integer) v;
+            case DEAD_YES_VOTE_LIMIT -> b.deadYesVoteLimit = (Integer) v;
+            case GAME_END_TICKS -> b.gameEndTicks = (Long) v;
+            case NOMINATION_DELAY_TICKS -> b.nominationDelayTicks = (Long) v;
+            case EXECUTION_POSITIONING_TICKS -> b.executionPositioningTicks = (Long) v;
+            case EXECUTION_INTERVAL_TICKS -> b.executionIntervalTicks = (Long) v;
+            case TRIGGERED_PROMPT_TIMEOUT_TICKS -> b.triggeredPromptTimeoutTicks = (Long) v;
+            case EVENT_SPLASH_TICKS -> b.eventSplashTicks = (Long) v;
+            case VOTING_POPUP_TICKS -> b.votingPopupTicks = (Long) v;
+            case ACTION_REJECTED_POPUP_TICKS -> b.actionRejectedPopupTicks = (Long) v;
+        }
+    }
     public String format(Object value) {
         if (value == null) return "";
         if (type != SettingType.TICKS) return value.toString();

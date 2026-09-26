@@ -250,11 +250,10 @@ public final class PlayerGameViewCodec {
     private static void vote(RegistryFriendlyByteBuf buffer, PrivateVoteView value) {
         buffer.writeBoolean(value.yourTurn());
         buffer.writeLong(value.ticksRemaining());
-        buffer.writeLong(value.stepTicks());
     }
 
     private static PrivateVoteView vote(RegistryFriendlyByteBuf buffer) {
-        return new PrivateVoteView(buffer.readBoolean(), buffer.readLong(), buffer.readLong());
+        return new PrivateVoteView(buffer.readBoolean(), buffer.readLong());
     }
 
     private static void finalPlayer(RegistryFriendlyByteBuf buffer, FinalPlayerView value) {
@@ -296,14 +295,7 @@ public final class PlayerGameViewCodec {
         buffer.writeEnum(view.phase());
         buffer.writeVarInt(view.round());
         buffer.writeLong(view.ticksRemaining());
-        string(buffer, view.ownRoleId());
-        string(buffer, view.ownRoleName());
-        string(buffer, view.ownRoleDescription());
-        string(buffer, view.ownTeam());
-        string(buffer, view.ownArchetype());
-        buffer.writeVarInt(view.ownComplexity());
-        buffer.writeVarInt(view.ownStability());
-        buffer.writeVarInt(view.ownMimicry());
+        RolePublicViewCodec.write(buffer, view.ownRole());
         list(buffer, view.ownWinConditions(), PlayerGameViewCodec::string);
         buffer.writeBoolean(view.alive());
         buffer.writeBoolean(view.nightReady());
@@ -328,8 +320,7 @@ public final class PlayerGameViewCodec {
 
     private static PlayerGameView read(RegistryFriendlyByteBuf buffer) {
         return new PlayerGameView(uuid(buffer), uuid(buffer), buffer.readEnum(MatchPhase.class), buffer.readVarInt(), buffer.readLong(),
-            string(buffer), string(buffer), string(buffer), string(buffer), string(buffer),
-            buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt(), list(buffer, PlayerGameViewCodec::string),
+            RolePublicViewCodec.read(buffer), list(buffer, PlayerGameViewCodec::string),
             buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean(), buffer.readVarInt(),
             list(buffer, PlayerGameViewCodec::ability), list(buffer, PlayerGameViewCodec::prompt),
             list(buffer, PlayerGameViewCodec::knowledge), list(buffer, PlayerGameViewCodec::badTeamMember),

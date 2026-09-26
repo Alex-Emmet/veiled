@@ -36,7 +36,7 @@ public final class NarrativeDossierRenderer {
             try {
                 var role = RoleRegistry.get(roleId);
                 text.append(format.roleIdentity(role)).append(" - ")
-                    .append(EnglishCatalog.text(role.descriptionTranslationKey())).append('\n');
+                    .append(EnglishCatalog.text(role.abilityTranslationKey())).append('\n');
             } catch (RuntimeException ignored) { }
         });
         text.append("\n## Private information received\n\n");

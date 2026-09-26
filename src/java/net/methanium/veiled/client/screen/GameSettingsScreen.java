@@ -3,8 +3,7 @@ package net.methanium.veiled.client.screen;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.ClientGameSettingsState;
 import net.methanium.veiled.network.payload.ClearAllGameSettingOverridesPayload;
-import net.methanium.veiled.network.payload.ClearGameSettingOverridePayload;
-import net.methanium.veiled.network.payload.SetGameSettingOverridePayload;
+import net.methanium.veiled.network.payload.ApplyGameSettingOverridesPayload;
 import net.methanium.veiled.network.view.GameSettingEntryView;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
@@ -13,8 +12,20 @@ import net.minecraft.network.chat.Component;
 
 public final class GameSettingsScreen extends Screen {
     private int page;
+    private final java.util.Map<String, String> pendingValues = new java.util.HashMap<>();
+    private final java.util.Set<String> dirty = new java.util.HashSet<>();
+    private final java.util.Set<String> pendingClear = new java.util.HashSet<>();
     public GameSettingsScreen() { super(Component.translatable("screen.veiled.game_settings")); }
-    public void refresh() { clearWidgets(); init(); }
+    public void refresh() {
+        var view = ClientGameSettingsState.view();
+        if (view != null) for (var entry : view.settings()) {
+            if (pendingClear.contains(entry.id()) && !entry.overridden()) {
+                pendingClear.remove(entry.id()); pendingValues.remove(entry.id()); dirty.remove(entry.id());
+            } else if (dirty.contains(entry.id()) && entry.overridden()
+                    && java.util.Objects.equals(pendingValues.get(entry.id()), entry.inputValue())) dirty.remove(entry.id());
+        }
+        clearWidgets(); init();
+    }
 
     @Override protected void init() {
         var view = ClientGameSettingsState.view();
@@ -28,13 +39,15 @@ public final class GameSettingsScreen extends Screen {
             int row = i - start, y = 52 + row * 46;
             EditBox value = new EditBox(font, width / 2 - 150, y + 18, 145, 20, Component.empty());
             value.setMaxLength(64);
+            value.setValue(pendingClear.contains(entry.id()) ? "" : pendingValues.getOrDefault(entry.id(), entry.inputValue()));
+            value.setResponder(text -> { pendingValues.put(entry.id(), text); dirty.add(entry.id()); pendingClear.remove(entry.id()); });
             addRenderableWidget(value);
             addRenderableWidget(Button.builder(Component.translatable(entry.overridden()
                     ? "screen.veiled.game_settings.set" : "screen.veiled.game_settings.override"),
-                button -> ClientPlayNetworking.send(new SetGameSettingOverridePayload(entry.id(), value.getValue())))
+                button -> { pendingValues.put(entry.id(), value.getValue()); dirty.add(entry.id()); })
                 .bounds(width / 2 + 2, y + 18, 72, 20).build());
             addRenderableWidget(Button.builder(Component.translatable("screen.veiled.game_settings.use_map_default"),
-                button -> ClientPlayNetworking.send(new ClearGameSettingOverridePayload(entry.id())))
+                button -> { pendingClear.add(entry.id()); dirty.remove(entry.id()); pendingValues.remove(entry.id()); refresh(); })
                 .bounds(width / 2 + 78, y + 18, 112, 20).build());
         }
         if (page > 0) addRenderableWidget(Button.builder(Component.translatable("gui.veiled.previous"),
@@ -42,10 +55,19 @@ public final class GameSettingsScreen extends Screen {
         if (page + 1 < pages) addRenderableWidget(Button.builder(Component.translatable("gui.veiled.next"),
             button -> { page++; refresh(); }).bounds(width / 2 + 80, height - 74, 70, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.game_settings.clear_all"),
-            button -> ClientPlayNetworking.send(new ClearAllGameSettingOverridesPayload()))
+            button -> { ClientPlayNetworking.send(new ClearAllGameSettingOverridesPayload()); pendingValues.clear(); dirty.clear(); pendingClear.clear(); refresh(); })
             .bounds(width / 2 - 150, height - 50, 145, 20).build());
+        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.game_settings.apply"), button -> applyPendingChanges())
+            .bounds(width / 2 + 5, height - 50, 145, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"),
             button -> minecraft.gui.setScreen(null)).bounds(width / 2 + 5, height - 50, 145, 20).build());
+    }
+
+    private void applyPendingChanges() {
+        var changes = new java.util.ArrayList<ApplyGameSettingOverridesPayload.Change>();
+        for (String id : pendingClear) changes.add(new ApplyGameSettingOverridesPayload.Change(id, true, ""));
+        for (String id : dirty) if (!pendingClear.contains(id)) changes.add(new ApplyGameSettingOverridesPayload.Change(id, false, pendingValues.get(id)));
+        if (!changes.isEmpty()) ClientPlayNetworking.send(new ApplyGameSettingOverridesPayload(java.util.List.copyOf(changes)));
     }
 
     @Override public void extractRenderState(net.minecraft.client.gui.GuiGraphicsExtractor graphics,

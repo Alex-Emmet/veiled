@@ -132,8 +132,8 @@ public final class VeiledScreen
                 UUID rolePlayer = interaction.rolePlayer();
                 String selectedRole = rolePlayer == null ? null : interaction.guessedRole(rolePlayer);
                 Component label = role.id().equals(selectedRole)
-                    ? Component.literal("✓ ").append(Component.translatable(role.name()))
-                    : Component.translatable(role.name());
+                    ? Component.literal("✓ ").append(net.methanium.veiled.client.VeiledRoleText.roleName(role))
+                    : net.methanium.veiled.client.VeiledRoleText.roleName(role);
                 addRenderableWidget(Button.builder(label, ignored -> {
                     interaction.chooseRole(role.id()); rebuildWidgets();
                 }).bounds(picker.left(), roleY, picker.width(), buttonHeight).build());
@@ -176,23 +176,42 @@ public final class VeiledScreen
     }
 
     private Component actionTooltip(ActionBarEntry entry) {
-        var text = entry.name().copy().append(Component.literal("\n")).append(entry.description());
+        var text = entry.name().copy().withStyle(net.minecraft.ChatFormatting.GOLD, net.minecraft.ChatFormatting.BOLD);
+        text.append(Component.literal("\n"));
+        text.append(entry.description().copy().withStyle(net.minecraft.ChatFormatting.WHITE));
         switch (entry) {
             case AbilityActionBarEntry abilityEntry -> {
                 AbilityView ability = abilityEntry.ability();
-                text.append(Component.literal("\n")).append(Component.translatable("gui.veiled.uses_remaining", ability.usesRemaining()));
-                text.append(Component.literal("\n")).append(Component.translatable(ability.choiceRequirement()
-                    == net.methanium.veiled.game.ability.ChoiceRequirement.REQUIRED ? "gui.veiled.required" : "gui.veiled.optional"));
+                text.append(Component.literal("\n\n"));
+                text.append(Component.translatable("gui.veiled.uses_remaining", ability.usesRemaining())
+                    .withStyle(net.minecraft.ChatFormatting.GRAY));
+                text.append(Component.literal("\n"));
+                boolean required = ability.choiceRequirement() == net.methanium.veiled.game.ability.ChoiceRequirement.REQUIRED;
+                text.append(Component.translatable(required ? "gui.veiled.required" : "gui.veiled.optional")
+                    .withStyle(required ? net.minecraft.ChatFormatting.YELLOW : net.minecraft.ChatFormatting.GRAY));
                 if (ability.nightDecisionState() != NightDecisionState.NOT_APPLICABLE) {
-                    text.append(Component.literal("\n")).append(Component.translatable(decisionTranslationKey(ability.nightDecisionState())));
+                    text.append(Component.literal("\n"));
+                    text.append(Component.translatable(decisionTranslationKey(ability.nightDecisionState()))
+                        .withStyle(decisionColor(ability.nightDecisionState())));
                 }
             }
-            case PromptActionBarEntry promptEntry -> text.append(Component.literal("\n")).append(Component.translatable(
-                promptEntry.prompt().choiceRequirement() == net.methanium.veiled.game.ability.ChoiceRequirement.REQUIRED
-                    ? "gui.veiled.required" : "gui.veiled.optional"));
+            case PromptActionBarEntry promptEntry -> {
+                boolean required = promptEntry.prompt().choiceRequirement() == net.methanium.veiled.game.ability.ChoiceRequirement.REQUIRED;
+                text.append(Component.literal("\n\n"));
+                text.append(Component.translatable(required ? "gui.veiled.required" : "gui.veiled.optional")
+                    .withStyle(required ? net.minecraft.ChatFormatting.YELLOW : net.minecraft.ChatFormatting.GRAY));
+            }
             case NominationActionBarEntry ignored -> { }
         }
         return text;
+    }
+
+    private static net.minecraft.ChatFormatting decisionColor(NightDecisionState state) {
+        return switch (state) {
+            case UNRESOLVED -> net.minecraft.ChatFormatting.YELLOW;
+            case SELECTED -> net.minecraft.ChatFormatting.GREEN;
+            case PASSED, NOT_APPLICABLE -> net.minecraft.ChatFormatting.GRAY;
+        };
     }
 
     private static String decisionTranslationKey(NightDecisionState state) {

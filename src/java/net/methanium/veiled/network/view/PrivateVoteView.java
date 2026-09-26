@@ -2,10 +2,9 @@ package net.methanium.veiled.network.view;
 
 public record PrivateVoteView(
     boolean yourTurn,
-    long ticksRemaining,
-    long stepTicks
+    long ticksRemaining
 ) {
     public static PrivateVoteView inactive() {
-        return new PrivateVoteView(false, 0, 1);
+        return new PrivateVoteView(false, 0);
     }
 }

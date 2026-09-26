@@ -59,9 +59,7 @@ public final class PlayerViewService {
             session.matchId().value(),
             viewer.id(),
             session.phase(), session.round(), publicTicksRemaining,
-            role.id(), role.nameTranslationKey(), role.descriptionTranslationKey(), role.team().name(),
-            role.archetype().name(), role.scores().complexity(), role.scores().stability(),
-            role.scores().mimicry(), role.winRules().stream().map(value -> value.descriptionTranslationKey()).toList(),
+            RoleViewProjector.project(role), role.winRules().stream().map(value -> value.descriptionTranslationKey()).toList(),
             viewer.alive(), session.actions().nightReady(viewer.id()), session.actions().canBecomeNightReady(viewer),
             viewer.voting().deadYesVotesRemaining(),
             viewer.abilities().stream().map(ability -> ability(session, viewer, ability)).toList(),
@@ -98,7 +96,6 @@ public final class PlayerViewService {
                 ? new PrivateVoteView(
                     true,
                         session.meeting().remainingTicks(session.currentTick())
-                        , session.config().voterTurnStepTicks()
                 )
                 : PrivateVoteView.inactive(),
             new net.methanium.veiled.network.view.ClientTimingView(

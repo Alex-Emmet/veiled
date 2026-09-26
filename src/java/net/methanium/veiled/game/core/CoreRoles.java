@@ -23,6 +23,7 @@ import net.methanium.veiled.game.role.RoleDefinition;
 import net.methanium.veiled.game.role.RoleModifierBinding;
 import net.methanium.veiled.game.role.RoleRegistry;
 import net.methanium.veiled.game.role.RoleScores;
+import net.methanium.veiled.game.role.RoleTextKeys;
 import net.methanium.veiled.game.role.RoleSetupHook;
 import net.methanium.veiled.game.role.RoleSetupHooks;
 import net.methanium.veiled.game.role.RosterModifier;
@@ -69,7 +70,7 @@ public final class CoreRoles {
         villager("flowergirl", scores(1, 2, 3), "flowergirl_info");
         villager("dreamer", scores(2, 2, 2), "dreamer_info");
         villager("coroner", scores(1, 4, 3), "coroner_info");
-        RoleRegistry.register(new RoleDefinition("advocate", "role.veiled.advocate.name", "role.veiled.advocate.description",
+        RoleRegistry.register(new RoleDefinition("advocate", RoleTextKeys.veiled("advocate"),
             Team.GOOD, RoleArchetype.VILLAGER, List.of("advocate_choose"), RosterModifiers.NONE, List.of(),
             List.of(RoleModifierBinding.persistsAfterDeath(advocateProtection())), List.of(), List.of(), List.of(),
             scores(2, 2, 2), RoleSetupHooks.NONE, List.of(), List.of()));
@@ -257,7 +258,7 @@ public final class CoreRoles {
             List<RoleModifierBinding<LethalImmunityRule>> immunities, RoleSetupHook setup,
             List<RoleWinRule> extraWinRules, List<WinSuppressionRule> winSuppressions) {
         List<RoleWinRule> winRules = List.copyOf(extraWinRules);
-        RoleRegistry.register(new RoleDefinition(id, "role.veiled." + id + ".name", "role.veiled." + id + ".description",
+        RoleRegistry.register(new RoleDefinition(id, RoleTextKeys.veiled(id),
             team, archetype, abilities, modifier, votes, deaths, registrations, immunities, scores,
             setup, winRules, winSuppressions));
     }

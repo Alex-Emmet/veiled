@@ -27,7 +27,7 @@ public final class EnglishCatalog {
     }
 
     public static String roleDescription(String roleId) {
-        return text(RoleRegistry.get(roleId).descriptionTranslationKey());
+        return text(RoleRegistry.get(roleId).abilityTranslationKey());
     }
 
     public static String abilityName(String abilityId) {

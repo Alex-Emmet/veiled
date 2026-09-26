@@ -208,8 +208,11 @@ public final class MapEditorWorldController {
     public boolean hasPendingPreparation() { return !pending.isEmpty(); }
 
     public void save(ServerPlayer editor) {
+        savePrepared(editor, maps.prepareSave(editor));
+    }
+
+    public void savePrepared(ServerPlayer editor, MapDefinition definition) {
         RuntimeMap runtime = runtimes.require(editor.getUUID());
-        MapDefinition definition = maps.prepareSave(editor);
         revisionCommitter.commit(runtime, definition, () -> maps.commitSave(editor, definition));
         try {
             release(editor, runtime);

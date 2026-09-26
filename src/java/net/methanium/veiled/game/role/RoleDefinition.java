@@ -11,8 +11,7 @@ import net.methanium.veiled.game.win.WinSuppressionRule;
 
 public record RoleDefinition(
     String id,
-    String nameTranslationKey,
-    String descriptionTranslationKey,
+    RoleTextKeys text,
 
     Team team,
     RoleArchetype archetype,
@@ -30,19 +29,60 @@ public record RoleDefinition(
     List<RoleWinRule> winRules,
     List<WinSuppressionRule> winSuppressions
 ) {
-    public RoleDefinition(String id, String nameTranslationKey, String descriptionTranslationKey, Team team,
-            RoleArchetype archetype, List<String> abilityIds, RosterModifier rosterModifier,
-            List<RoleModifierBinding<VoteModifier>> voteModifiers,
-            List<RoleModifierBinding<DeathInterceptor>> deathInterceptors,
-            List<RoleModifierBinding<RegistrationModifier>> registrationModifiers,
-            List<RoleModifierBinding<LethalImmunityRule>> lethalImmunities, RoleScores scores,
-            RoleSetupHook setupHook, List<RoleWinRule> winRules, List<WinSuppressionRule> winSuppressions) {
-        this(id, nameTranslationKey, descriptionTranslationKey, team, archetype, abilityIds, rosterModifier,
-            voteModifiers, List.of(), deathInterceptors, registrationModifiers, lethalImmunities, scores,
-            setupHook, winRules, winSuppressions);
+    public String nameTranslationKey() { return text.name(); }
+    public String timingTranslationKey() { return text.timing(); }
+    public String abilityTranslationKey() { return text.ability(); }
+    public String afterDeathTranslationKey() { return text.afterDeath(); }
+
+    private static RoleTextKeys legacyText(String name, String description) {
+        return new RoleTextKeys(name, "", description, "");
     }
+
+    public RoleDefinition(String id, String name, String description, Team team, RoleArchetype archetype,
+            List<String> abilityIds, RosterModifier rosterModifier, List<RoleModifierBinding<VoteModifier>> votes,
+            List<RoleModifierBinding<DeathInterceptor>> deaths, List<RoleModifierBinding<RegistrationModifier>> registrations,
+            List<RoleModifierBinding<LethalImmunityRule>> immunities) {
+        this(id, legacyText(name, description), team, archetype, abilityIds, rosterModifier, votes, List.of(), deaths,
+            registrations, immunities, RoleScores.UNSCORED, RoleSetupHooks.NONE, List.of(), List.of());
+    }
+
+    public RoleDefinition(String id, String name, String description, Team team, RoleArchetype archetype,
+            List<String> abilityIds, RosterModifier rosterModifier, List<RoleModifierBinding<VoteModifier>> votes,
+            List<RoleModifierBinding<BoardQualificationRule>> boardRules,
+            List<RoleModifierBinding<DeathInterceptor>> deaths, List<RoleModifierBinding<RegistrationModifier>> registrations,
+            List<RoleModifierBinding<LethalImmunityRule>> immunities, RoleScores scores, RoleSetupHook setup,
+            List<RoleWinRule> winRules, List<WinSuppressionRule> winSuppressions) {
+        this(id, legacyText(name, description), team, archetype, abilityIds, rosterModifier, votes, boardRules, deaths,
+            registrations, immunities, scores, setup, winRules, winSuppressions);
+    }
+
+    public RoleDefinition(String id, String name, String description, Team team, RoleArchetype archetype,
+            List<String> abilityIds, RosterModifier rosterModifier, List<RoleModifierBinding<VoteModifier>> votes,
+            List<RoleModifierBinding<DeathInterceptor>> deaths, List<RoleModifierBinding<RegistrationModifier>> registrations,
+            List<RoleModifierBinding<LethalImmunityRule>> immunities, RoleScores scores, RoleSetupHook setup,
+            List<RoleWinRule> winRules, List<WinSuppressionRule> winSuppressions) {
+        this(id, legacyText(name, description), team, archetype, abilityIds, rosterModifier, votes, List.of(), deaths,
+            registrations, immunities, scores, setup, winRules, winSuppressions);
+    }
+
+    public RoleDefinition(String id, String name, String description, Team team, RoleArchetype archetype,
+            List<String> abilityIds, RosterModifier rosterModifier, List<RoleModifierBinding<VoteModifier>> votes,
+            List<RoleModifierBinding<DeathInterceptor>> deaths, List<RoleModifierBinding<RegistrationModifier>> registrations,
+            List<RoleModifierBinding<LethalImmunityRule>> immunities, RoleSetupHook setup,
+            List<RoleWinRule> winRules, List<WinSuppressionRule> winSuppressions) {
+        this(id, legacyText(name, description), team, archetype, abilityIds, rosterModifier, votes, List.of(), deaths,
+            registrations, immunities, RoleScores.UNSCORED, setup, winRules, winSuppressions);
+    }
+
+    public RoleDefinition(String id, String name, String description, Team team, RoleArchetype archetype,
+            List<String> abilityIds, RosterModifier rosterModifier, List<net.methanium.veiled.game.meeting.VoteModifier> votes) {
+        this(id, legacyText(name, description), team, archetype, abilityIds, rosterModifier,
+            votes.stream().map(RoleModifierBinding::aliveOnly).toList(), List.of(), List.of(), List.of(),
+            RoleScores.UNSCORED, RoleSetupHooks.NONE, List.of(), List.of());
+    }
+
     public RoleDefinition(
-        String id, String nameTranslationKey, String descriptionTranslationKey,
+        String id, RoleTextKeys text,
         Team team, RoleArchetype archetype, List<String> abilityIds,
         RosterModifier rosterModifier,
         List<RoleModifierBinding<VoteModifier>> voteModifiers,
@@ -52,17 +92,28 @@ public record RoleDefinition(
         RoleSetupHook setupHook, List<RoleWinRule> winRules,
         List<WinSuppressionRule> winSuppressions
     ) {
-        this(id, nameTranslationKey, descriptionTranslationKey, team, archetype, abilityIds, rosterModifier,
+        this(id, text, team, archetype, abilityIds, rosterModifier,
             voteModifiers, List.of(), deathInterceptors, registrationModifiers, lethalImmunities, RoleScores.UNSCORED,
             setupHook, winRules, winSuppressions);
     }
 
+    public RoleDefinition(String id, RoleTextKeys text, Team team, RoleArchetype archetype,
+            List<String> abilityIds, RosterModifier rosterModifier,
+            List<RoleModifierBinding<VoteModifier>> voteModifiers,
+            List<RoleModifierBinding<DeathInterceptor>> deathInterceptors,
+            List<RoleModifierBinding<RegistrationModifier>> registrationModifiers,
+            List<RoleModifierBinding<LethalImmunityRule>> lethalImmunities, RoleScores scores,
+            RoleSetupHook setupHook, List<RoleWinRule> winRules, List<WinSuppressionRule> winSuppressions) {
+        this(id, text, team, archetype, abilityIds, rosterModifier, voteModifiers, List.of(), deathInterceptors,
+            registrationModifiers, lethalImmunities, scores, setupHook, winRules, winSuppressions);
+    }
+
     public RoleDefinition(
-        String id, String nameTranslationKey, String descriptionTranslationKey,
+        String id, RoleTextKeys text,
         Team team, RoleArchetype archetype, List<String> abilityIds,
         RosterModifier rosterModifier, List<net.methanium.veiled.game.meeting.VoteModifier> voteModifiers
     ) {
-        this(id, nameTranslationKey, descriptionTranslationKey, team, archetype, abilityIds, rosterModifier,
+        this(id, text, team, archetype, abilityIds, rosterModifier,
             voteModifiers.stream().map(RoleModifierBinding::aliveOnly).toList(), List.of(), List.of(), List.of(), List.of(),
             RoleScores.UNSCORED, RoleSetupHooks.NONE, List.of(), List.of());
     }

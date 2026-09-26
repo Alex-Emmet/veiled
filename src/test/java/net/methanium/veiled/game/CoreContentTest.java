@@ -40,6 +40,17 @@ class CoreContentTest {
     }
 
     @Test
+    void everyCoreRoleHasStructuredTextKeys() {
+        RoleRegistry.initialize();
+        for (var role : RoleRegistry.all()) {
+            assertTrue(!role.nameTranslationKey().isBlank());
+            assertTrue(!role.timingTranslationKey().isBlank());
+            assertTrue(!role.abilityTranslationKey().isBlank());
+            assertTrue(!role.afterDeathTranslationKey().isBlank());
+        }
+    }
+
+    @Test
     void mayorAndMoonchildUseCorrectResolutionRules() {
         AbilityRegistry.initialize();
         RoleRegistry.initialize();

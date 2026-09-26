@@ -9,6 +9,7 @@ import net.methanium.veiled.network.view.RoleGuideCategory;
 import net.methanium.veiled.network.view.RoleGuideEntryView;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
@@ -38,13 +39,17 @@ public final class RoleGuideScreen extends VeiledSubScreen {
         int pageCount = pages.size();
         int safePage = Math.max(0, Math.min(page, pageCount - 1));
         int y = listTop;
+        Button registrationHelp = Button.builder(Component.literal("i"), ignored -> {})
+            .bounds(width / 2 + 127, 16, 18, 18).build();
+        registrationHelp.setTooltip(Tooltip.create(Component.translatable("screen.veiled.role.registration_help")));
+        addRenderableWidget(registrationHelp);
         for (RoleGuideRow row : pages.get(safePage)) {
             if (row instanceof RoleGuideHeader header) {
                 headings.add(new RenderedHeading(header.title(), y + 4));
             } else if (row instanceof RoleGuideRoleRow roleRow) {
                 RoleGuideEntryView entry = roleRow.entry();
-                Component label = Component.translatable(entry.role().name());
-                if (entry.ownRole()) label = label.copy().withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD);
+                Component label = net.methanium.veiled.client.VeiledRoleText.roleName(entry.role());
+                if (entry.ownRole()) label = label.copy().withStyle(ChatFormatting.BOLD);
                 addRenderableWidget(Button.builder(label, ignored -> minecraft.gui.setScreen(new RoleInfoScreen(this, entry.role())))
                     .bounds(width / 2 - 145, y, 290, 20).build());
             }
