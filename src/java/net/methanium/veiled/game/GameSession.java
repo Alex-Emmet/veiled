@@ -486,6 +486,18 @@ public final class GameSession {
         lifecycle.beginInitialNight();
     }
 
+    void beginFreeDayForTesting(long tick) {
+        if (journal != null) journal.close();
+        journal = MatchJournal.inMemory(this);
+        lifecycle.beginFreeDayForTesting(tick);
+    }
+
+    void beginMeetingForTesting(long tick) {
+        if (journal != null) journal.close();
+        journal = MatchJournal.inMemory(this);
+        lifecycle.beginMeetingForTesting(tick);
+    }
+
     private void initializeParticipants() {
         for (GamePlayer gamePlayer : players.values()) {
             positions.assign(gamePlayer.id(), new PositionAssignment(PositionKind.HOUSE, slot(gamePlayer).house(), true));

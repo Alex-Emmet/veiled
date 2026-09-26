@@ -23,6 +23,7 @@ public final class MinecraftServerLevelLifecycle implements ServerLevelLifecycle
     public ServerLevel attach(LevelStorageSource.LevelStorageAccess storage, ResourceKey<Level> key, LevelStem stem) {
         requireServerThread();
         if (server.getLevel(key) != null) throw new IllegalStateException("Level already attached: " + key.identifier());
+        net.methanium.veiled.Veiled.LOGGER.info("Attaching Veiled runtime level {}", key.identifier());
         ServerLevel level = new ServerLevel(server, server, storage,
             new DerivedLevelData(server.getWorldData(), server.getWorldData().overworldData()), key, stem,
             server.getWorldData().isDebugWorld(), server.getWorldGenSettings().options().seed(), List.of(), false);
@@ -38,6 +39,7 @@ public final class MinecraftServerLevelLifecycle implements ServerLevelLifecycle
             catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
             throw failure;
         }
+        net.methanium.veiled.Veiled.LOGGER.info("Attached Veiled runtime level {}", key.identifier());
         return level;
     }
 
@@ -46,6 +48,7 @@ public final class MinecraftServerLevelLifecycle implements ServerLevelLifecycle
         requireServerThread();
         if (!level.players().isEmpty()) throw new IllegalStateException("Cannot detach level containing players");
         if (server.getLevel(key) != level) throw new IllegalStateException("Level was not registered: " + key.identifier());
+        net.methanium.veiled.Veiled.LOGGER.info("Unregistering Veiled runtime level {}", key.identifier());
         ServerLevelEvents.UNLOAD.invoker().onLevelUnload(server, level);
         if (!((MinecraftServerWorldAccess) server).veiled$levels().remove(key, level)) {
             throw new IllegalStateException("Level was not registered: " + key.identifier());
@@ -53,6 +56,7 @@ public final class MinecraftServerLevelLifecycle implements ServerLevelLifecycle
         for (ServerLevel candidate : server.getAllLevels()) {
             if (candidate == level) throw new IllegalStateException("Detached level remains registered: " + key.identifier());
         }
+        net.methanium.veiled.Veiled.LOGGER.info("Unregistered Veiled runtime level {}", key.identifier());
     }
 
     @Override

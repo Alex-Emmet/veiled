@@ -54,6 +54,16 @@ public final class MatchLifecycleController {
         startNight(currentTick);
     }
 
+    public void beginFreeDayForTesting(long tick) {
+        initializeTick(tick);
+        phases.begin(MatchPhase.FREE_DAY, tick, session.config().freeDayTicks());
+    }
+
+    public void beginMeetingForTesting(long tick) {
+        initializeTick(tick);
+        phases.beginOpenEnded(MatchPhase.MEETING, tick);
+    }
+
     public void tick(long tick) {
         currentTick = tick;
         session.positionController().tick(tick);
