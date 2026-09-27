@@ -3,7 +3,6 @@ package net.methanium.veiled.network;
 import java.util.List;
 import java.util.UUID;
 
-import net.methanium.veiled.config.ArchetypePreset;
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.game.action.NightDecisionState;
@@ -22,7 +21,7 @@ import net.methanium.veiled.game.status.StatusFlag;
 import net.methanium.veiled.game.presentation.ActionPresentationRegistry;
 import net.methanium.veiled.network.view.AbilityView;
 import net.methanium.veiled.network.view.AbilityTargetData;
-import net.methanium.veiled.network.view.ArchetypePresetView;
+import net.methanium.veiled.network.view.RosterConfigurationView;
 import net.methanium.veiled.network.view.BadTeamMemberView;
 import net.methanium.veiled.network.view.KnowledgeView;
 import net.methanium.veiled.network.view.MeetingPublicView;
@@ -74,7 +73,7 @@ public final class PlayerViewService {
                 net.methanium.veiled.network.view.PublicActionKind.PLAYER_ACTION,
                 AbilityTargetData.from(record.target())
             )).toList(),
-            preset(session.publicPreset(), session.players().size()),
+            rosterConfiguration(session),
             roleGuide(session, viewer, role.id()),
             position(session, viewerId),
             new net.methanium.veiled.network.view.NominationView(
@@ -198,10 +197,9 @@ public final class PlayerViewService {
         };
     }
 
-    private ArchetypePresetView preset(ArchetypePreset preset, int playerCount) {
-        var counts = preset.countsFor(playerCount);
-        return new ArchetypePresetView(
-            preset.id(), preset.minimumPlayers(), preset.maximumPlayers(),
+    private RosterConfigurationView rosterConfiguration(GameSession session) {
+        var counts = session.publicRosterCounts();
+        return new RosterConfigurationView(
             counts.villagers(), counts.burdeners(), counts.accomplices(), counts.instigators()
         );
     }

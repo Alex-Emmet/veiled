@@ -46,7 +46,7 @@ final class MatchCommands {
                 boolean stopped = manager(context.getSource()).stopGame();
                 CommandOutput.send(context.getSource(), stopped ? "Veiled stopped." : "No Veiled game is running.");
             })));
-        root.then(admin("night").then(Commands.literal("force")
+        root.then(admin("night").then(Commands.literal("force").requires(CommandAvailability::adminCanForceNight)
             .executes(context -> CommandRunner.run(context, "Force night progress", () -> {
                 manager(context.getSource()).forceNightProgress();
                 CommandOutput.send(context.getSource(), "Forced the current night input barrier to resolve.");
@@ -68,7 +68,8 @@ final class MatchCommands {
         var failedStart = manager.failedStartCleanupStatus();
         lines.add("Failed-start cleanup: " + (failedStart.isPresent() ? failedStart.get().runtimeId() : "none"));
         lines.add("Pending ancillary cleanup: " + manager.ancillaryCleanupStatuses().size());
-        lines.add("Preset: " + valueOrNone(manager.waitingConfig().presetId()));
+        lines.add("Roster source: " + valueOrNone(manager.waitingConfig().roster().sourcePresetId()));
+        lines.add("Public counts: " + manager.waitingConfig().roster().configuration().publicCounts());
         MapDefinition selected = manager.waitingConfig().mapId() == null ? null
             : manager.maps().get(manager.waitingConfig().mapId());
         lines.add("Map: " + (selected == null ? "none" : selected.id()));

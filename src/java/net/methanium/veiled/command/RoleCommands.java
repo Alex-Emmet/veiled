@@ -28,14 +28,14 @@ final class RoleCommands {
                     GameManager manager = manager(context.getSource());
                     ServerPlayNetworking.send(player, new RoleSetupPayload(manager.roleSetupView(), true));
                 })))
-            .then(Commands.literal("enable").requires(CommandAvailability::adminCanConfigure)
+            .then(Commands.literal("enable").requires(CommandAvailability::adminCanEnableRole)
                 .then(Commands.argument("id", StringArgumentType.word()).suggests(RoleCommands::suggestEnable)
                     .executes(context -> CommandRunner.run(context, "Enable role", () -> {
                         String id = StringArgumentType.getString(context, "id");
                         manager(context.getSource()).setRoleEnabled(id, true);
                         CommandOutput.send(context.getSource(), "Enabled role '" + id + "'.");
                     }))))
-            .then(Commands.literal("disable").requires(CommandAvailability::adminCanConfigure)
+            .then(Commands.literal("disable").requires(CommandAvailability::adminCanDisableRole)
                 .then(Commands.argument("id", StringArgumentType.word()).suggests(RoleCommands::suggestDisable)
                     .executes(context -> CommandRunner.run(context, "Disable role", () -> {
                         String id = StringArgumentType.getString(context, "id");
@@ -44,11 +44,10 @@ final class RoleCommands {
                     }))))
             .then(Commands.literal("list").executes(context -> {
                 GameManager manager = manager(context.getSource());
-                var enabled = manager.effectiveRolePool();
+                var enabled = manager.configuredRoleIds();
                 CommandOutput.send(context.getSource(), RoleRegistry.all().stream()
                     .map(RoleDefinition::id)
-                    .map(id -> id + "=" + (!manager.presetRolePool().contains(id) ? "outside-preset"
-                        : (enabled.contains(id) ? "enabled" : "disabled")))
+                    .map(id -> id + "=" + (enabled.contains(id) ? "enabled" : "disabled"))
                     .sorted().toList());
                 return 1;
             })));
@@ -57,13 +56,13 @@ final class RoleCommands {
     private static CompletableFuture<Suggestions> suggestEnable(
             CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
         GameManager manager = manager(context.getSource());
-        return CommandSuggestions.suggest(builder, CommandSuggestions.idsNotIn(
-            manager.presetRolePool(), manager.effectiveRolePool()).stream());
+        return CommandSuggestions.suggest(builder, RoleRegistry.all().stream().map(RoleDefinition::id)
+            .filter(id -> !manager.configuredRoleIds().contains(id)));
     }
 
     private static CompletableFuture<Suggestions> suggestDisable(
             CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
-        return CommandSuggestions.suggest(builder, manager(context.getSource()).effectiveRolePool().stream());
+        return CommandSuggestions.suggest(builder, manager(context.getSource()).configuredRoleIds().stream());
     }
 
     private static GameManager manager(CommandSourceStack source) {

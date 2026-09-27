@@ -44,7 +44,7 @@ class MeetingMovementTimingTest {
             java.util.List.of(new net.methanium.veiled.map.PositionRegion(2, 0, 2, 0, 0, 1)), config, 0);
         var players = new java.util.LinkedHashMap<UUID, GamePlayer>();
         base.players().forEach(player -> players.put(player.id(), player));
-        session = new GameSession(base.matchId(), new FakeMatchHost(), config, base.publicPreset(),
+        session = new GameSession(base.matchId(), new FakeMatchHost(), config, base.rosterConfiguration(),
             map, players, base.roster(), 0L, hands, new InMemoryMatchAuditStore(),
             ContentCatalog.fromRegistries());
 

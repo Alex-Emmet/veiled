@@ -79,7 +79,7 @@ public final class MatchJournal implements AutoCloseable {
         writeMatchRules(session);
         section("Possible Roles");
         session.possibleRoleIds().stream()
-            .map(net.methanium.veiled.game.role.RoleRegistry::get)
+            .map(session.content()::role)
             .sorted(Comparator.comparing(role -> EnglishCatalog.text(role.nameTranslationKey())))
             .forEach(role -> line(format.roleIdentity(role) + " - "
                 + EnglishCatalog.text(role.abilityTranslationKey())));
@@ -113,8 +113,8 @@ public final class MatchJournal implements AutoCloseable {
 
     private void writePublicKnowledge(GameSession session) {
         section("Public Knowledge Before The Match");
-        var counts = session.publicPreset().countsFor(session.players().size());
-        line("All players knew the public archetype preset and its base roster for this player count: "
+        var counts = session.publicRosterCounts();
+        line("All players knew the public base roster: "
             + counts.villagers() + " Villager, " + counts.burdeners() + " Burdener, "
             + counts.accomplices() + " Accomplice, and " + counts.instigators() + " Instigator slots.");
         line("All players knew every role under Possible Roles could appear. They did not know which roles were selected.");

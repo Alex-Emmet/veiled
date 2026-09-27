@@ -9,12 +9,12 @@ import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.game.role.RosterCounts;
 
 public final class PresetRegistry {
-    private static final Map<String, ArchetypePreset> PRESETS =
+    private static final Map<String, RosterPreset> PRESETS =
         new LinkedHashMap<>();
 
     private PresetRegistry() {}
 
-    public static void register(ArchetypePreset preset) {
+    public static void register(RosterPreset preset) {
         if (PRESETS.putIfAbsent(preset.id(), preset) != null) {
             throw new IllegalArgumentException(
                 "Duplicate preset: " + preset.id()
@@ -22,19 +22,19 @@ public final class PresetRegistry {
         }
     }
 
-    public static ArchetypePreset get(String id) {
-        ArchetypePreset preset = find(id);
+    public static RosterPreset get(String id) {
+        RosterPreset preset = find(id);
         if (preset == null) {
             throw new IllegalArgumentException("Unknown preset: " + id);
         }
         return preset;
     }
 
-    public static ArchetypePreset find(String id) {
+    public static RosterPreset find(String id) {
         return PRESETS.get(id);
     }
 
-    public static Collection<ArchetypePreset> all() {
+    public static Collection<RosterPreset> all() {
         return PRESETS.values();
     }
 
@@ -43,9 +43,8 @@ public final class PresetRegistry {
             return;
         }
 
-        register(new ArchetypePreset(
+        register(RosterPreset.auto(
             "auto_standard",
-            PresetMode.AUTO,
             Map.ofEntries(
                 Map.entry(5, new RosterCounts(3, 0, 1, 1)), Map.entry(6, new RosterCounts(3, 1, 1, 1)),
                 Map.entry(7, new RosterCounts(4, 1, 1, 1)), Map.entry(8, new RosterCounts(5, 1, 1, 1)),
@@ -53,11 +52,10 @@ public final class PresetRegistry {
                 Map.entry(11, new RosterCounts(7, 2, 1, 1)), Map.entry(12, new RosterCounts(7, 2, 2, 1)),
                 Map.entry(13, new RosterCounts(8, 2, 2, 1)), Map.entry(14, new RosterCounts(9, 2, 2, 1)),
                 Map.entry(15, new RosterCounts(10, 2, 2, 1))),
-            Set.of(), 3
+            3, Set.of("greater_imp")
         ));
-        register(new ArchetypePreset(
+        register(RosterPreset.auto(
             "auto_burdener_heavy",
-            PresetMode.AUTO,
             Map.ofEntries(
                 Map.entry(6, new RosterCounts(3, 1, 1, 1)),
                 Map.entry(7, new RosterCounts(3, 2, 1, 1)),
@@ -66,11 +64,10 @@ public final class PresetRegistry {
                 Map.entry(10, new RosterCounts(5, 3, 1, 1)),
                 Map.entry(11, new RosterCounts(6, 3, 1, 1)),
                 Map.entry(12, new RosterCounts(7, 2, 2, 1))),
-            Set.of(), 3
+            3, Set.of("greater_imp")
         ));
-        register(new ArchetypePreset(
+        register(RosterPreset.auto(
             "auto_accomplice_heavy",
-            PresetMode.AUTO,
             Map.ofEntries(
                 Map.entry(7, new RosterCounts(4, 1, 1, 1)),
                 Map.entry(8, new RosterCounts(4, 1, 2, 1)),
@@ -78,11 +75,10 @@ public final class PresetRegistry {
                 Map.entry(10, new RosterCounts(6, 1, 2, 1)),
                 Map.entry(11, new RosterCounts(6, 2, 2, 1)),
                 Map.entry(12, new RosterCounts(7, 2, 2, 1))),
-            Set.of(), 3
+            3, Set.of("greater_imp")
         ));
-        register(new ArchetypePreset(
+        register(RosterPreset.explicit(
             "simple_standard",
-            PresetMode.EXPLICIT,
             Map.ofEntries(
                 Map.entry(7, new RosterCounts(4, 1, 1, 1)),
                 Map.entry(8, new RosterCounts(4, 1, 2, 1)),
@@ -96,9 +92,8 @@ public final class PresetRegistry {
             Set.of(
                 "washerwoman", "librarian", "investigator", "chef", "empath", "fortune_teller",
                 "undertaker", "monk", "ravenkeeper", "soldier", "mayor", "advocate", "butler",
-                "drunk", "recluse", "poisoner", "spy", "scarlet_woman", "baron", "godfather",
-                "harridan", "imp"),
-            0
+                "drunk", "recluse", "saint", "moonchild", "poisoner", "spy", "scarlet_woman", "baron", "godfather",
+                "harridan", "imp", "greater_imp")
         ));
     }
 }

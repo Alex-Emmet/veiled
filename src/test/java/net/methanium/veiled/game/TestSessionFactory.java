@@ -58,9 +58,11 @@ final class TestSessionFactory {
     static GameSession create(MatchId matchId, GameConfig config, ArchetypePreset preset, List<UUID> ids,
             MapDefinition map, RoleRoster roster) {
         ContentCatalog content = ContentCatalog.fromRegistries();
-        Set<String> rolePool = content.possibleRoleIds(preset);
+        Set<String> rolePool = content.possibleRoleIds(new net.methanium.veiled.config.RosterPreset(
+            preset.id(), preset.mode(), preset.countsByPlayerCount(), preset.explicitRoleIds(), preset.minimumStability()));
+        var configuration = new net.methanium.veiled.game.role.RosterConfiguration(preset.countsFor(ids.size()), rolePool);
         if (new net.methanium.veiled.game.role.RosterPlanner(content)
-                .publicScenarios(preset, ids.size(), rolePool).isEmpty()) {
+                .publicScenarios(configuration, ids.size()).isEmpty()) {
             rolePool = content.allRoles().stream().map(net.methanium.veiled.game.role.RoleDefinition::id)
                 .collect(java.util.stream.Collectors.toUnmodifiableSet());
         }
@@ -71,8 +73,9 @@ final class TestSessionFactory {
             MapDefinition map, RoleRoster roster, Set<String> possibleRoleIds) {
         var players = new java.util.LinkedHashMap<UUID, GamePlayer>();
         for (UUID id : ids) players.put(id, new GamePlayer(id, config.deadYesVoteLimit()));
-        return new GameSession(matchId, new FakeMatchHost(), config, preset, map, players, roster,
+        return new GameSession(matchId, new FakeMatchHost(), config,
+            new net.methanium.veiled.game.role.RosterConfiguration(preset.countsFor(ids.size()), possibleRoleIds), map, players, roster,
             0L, new HandStateService(), new net.methanium.veiled.debug.InMemoryMatchAuditStore(),
-            ContentCatalog.fromRegistries(), possibleRoleIds);
+            ContentCatalog.fromRegistries());
     }
 }

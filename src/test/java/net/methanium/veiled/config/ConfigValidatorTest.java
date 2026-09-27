@@ -2,10 +2,23 @@ package net.methanium.veiled.config;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
 class ConfigValidatorTest {
+    @Test
+    void waitingStateMayOmitMapAndRosterDetails() {
+        WaitingConfig waiting = new WaitingConfig(null, null, null);
+        assertTrue(ConfigValidator.errors(waiting).isEmpty());
+    }
+
+    @Test
+    void waitingStateRejectsBlankConfiguredMapId() {
+        WaitingConfig waiting = new WaitingConfig(" ", WaitingRosterConfig.empty(), GameConfigOverrides.none());
+        assertTrue(ConfigValidator.errors(waiting).contains("Map ID cannot be blank"));
+    }
+
     @Test
     void validVoterTurnBoundsPass() {
         assertDoesNotThrow(() -> GameConfigValidator.validate(config(100, 200, 10)));

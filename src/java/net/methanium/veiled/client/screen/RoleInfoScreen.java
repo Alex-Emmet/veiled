@@ -41,20 +41,18 @@ public final class RoleInfoScreen extends VeiledSubScreen {
     private void addSetupControls() {
         RoleSetupEntryView entry = ClientRoleSetupState.entry(role.id()).orElse(null);
         if (entry == null) return;
-        Button checkbox = Button.builder(Component.literal(entry.selected() ? "[x]" : "[ ]"), ignored ->
-            ClientPlayNetworking.send(new SetRoleEnabledPayload(role.id(), !entry.selected())))
+        Button checkbox = Button.builder(Component.literal(entry.enabled() ? "[x]" : "[ ]"), ignored ->
+            ClientPlayNetworking.send(new SetRoleEnabledPayload(role.id(), !entry.enabled())))
             .bounds(width / 2 - 150, 28, 30, 20).build();
-        checkbox.active = entry.selectable();
         addRenderableWidget(checkbox);
         Button state = Button.builder(Component.translatable("screen.veiled.role_setup.possible"), ignored -> {})
             .bounds(width / 2 - 116, 28, 156, 20).build();
         state.active = false;
         addRenderableWidget(state);
-        Button toggle = Button.builder(Component.translatable(entry.selected()
+        Button toggle = Button.builder(Component.translatable(entry.enabled()
                 ? "screen.veiled.role_setup.disable" : "screen.veiled.role_setup.enable"), ignored ->
-            ClientPlayNetworking.send(new SetRoleEnabledPayload(role.id(), !entry.selected())))
+            ClientPlayNetworking.send(new SetRoleEnabledPayload(role.id(), !entry.enabled())))
             .bounds(width / 2 + 46, 28, 104, 20).build();
-        toggle.active = entry.selectable();
         addRenderableWidget(toggle);
     }
 
@@ -77,10 +75,6 @@ public final class RoleInfoScreen extends VeiledSubScreen {
         y += font.lineHeight + 3;
         y = drawWrapped(graphics, Component.translatable(role.afterDeath()).withStyle(ChatFormatting.GRAY), left, y, 300, 2);
         y += 9;
-        if (roleSetupMode() && ClientRoleSetupState.entry(role.id()).map(entry -> !entry.selectable()).orElse(false)) {
-            graphics.text(font, Component.translatable("screen.veiled.role_setup.outside_preset").withStyle(ChatFormatting.GRAY), left, y, 0xFFFFFFFF, true);
-            y += font.lineHeight + 5;
-        }
         drawScores(graphics, left, y);
     }
 

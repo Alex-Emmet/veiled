@@ -36,6 +36,7 @@ class InstigatorSuccessionTest {
         var accomplice = session.players().get(1);
         imp.setRole(new RoleInstance(RoleRegistry.get("imp")));
         accomplice.setRole(new RoleInstance(RoleRegistry.get("poisoner")));
+        imp.markDead();
         var ability = new AbilityInstance(AbilityRegistry.get("imp_succession"));
         imp.abilities().add(ability);
 

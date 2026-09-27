@@ -50,7 +50,7 @@ final class ConfigCommands {
                             manager(source).setGameOverride(key, StringArgumentType.getString(context, "value"));
                             CommandOutput.send(source, "Set game override '" + key.id() + "'.");
                         })))))
-            .then(Commands.literal("clear").requires(CommandAvailability::adminCanConfigure)
+            .then(Commands.literal("clear").requires(CommandAvailability::adminCanClearConfig)
                 .then(Commands.argument("setting", StringArgumentType.word()).suggests(ConfigCommands::overrides)
                     .executes(context -> CommandRunner.run(context, "Clear game override", () -> {
                         var source = context.getSource();
@@ -58,7 +58,7 @@ final class ConfigCommands {
                         manager(source).clearGameOverride(key);
                         CommandOutput.send(source, "Cleared game override '" + key.id() + "'.");
                     }))))
-            .then(Commands.literal("clear-all").requires(CommandAvailability::adminCanConfigure)
+            .then(Commands.literal("clear-all").requires(CommandAvailability::adminCanClearConfig)
                 .executes(context -> CommandRunner.run(context, "Clear game overrides", () -> {
                     manager(context.getSource()).clearGameOverrides();
                     CommandOutput.send(context.getSource(), "Cleared all game overrides.");

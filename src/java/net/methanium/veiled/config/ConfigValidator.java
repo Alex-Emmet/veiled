@@ -14,8 +14,8 @@ public final class ConfigValidator {
     public static List<String> errors(WaitingConfig waiting) {
         if (waiting == null) return List.of("Waiting configuration is missing");
         List<String> errors = new ArrayList<>();
-        if (waiting.mapId() == null || waiting.mapId().isBlank()) errors.add("Map ID is missing");
-        if (waiting.presetId() == null || waiting.presetId().isBlank()) errors.add("Preset ID is missing");
+        if (waiting.mapId() != null && waiting.mapId().isBlank()) errors.add("Map ID cannot be blank");
+        if (waiting.roster() == null) errors.add("Roster configuration is missing");
         return List.copyOf(errors);
     }
 }

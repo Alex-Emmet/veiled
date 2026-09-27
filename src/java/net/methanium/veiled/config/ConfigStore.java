@@ -53,9 +53,7 @@ public final class ConfigStore {
                 GameConfig old = migrateLegacyGameConfig(json.getAsJsonObject("gameConfig"));
                 WaitingConfig migrated = new WaitingConfig(
                     json.has("mapId") ? json.get("mapId").getAsString() : null,
-                    json.has("presetId") ? json.get("presetId").getAsString() : null,
-                    json.has("rolePool") ? GSON.fromJson(json.get("rolePool"), RolePoolConfig.class)
-                        : RolePoolConfig.allEnabled(),
+                    WaitingRosterConfig.empty(),
                     GameConfigOverrides.all(old));
                 ConfigValidator.validate(migrated);
                 saveWaitingConfig(migrated);
@@ -97,8 +95,7 @@ public final class ConfigStore {
     }
 
     private static WaitingConfig createDefaults() {
-        return new WaitingConfig(null, "auto_standard", RolePoolConfig.allEnabled(),
-            GameConfigOverrides.none());
+        return new WaitingConfig(null, WaitingRosterConfig.empty(), GameConfigOverrides.none());
     }
 
 }

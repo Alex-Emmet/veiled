@@ -1,11 +1,12 @@
 package net.methanium.veiled.game.core;
 
-import static net.methanium.veiled.game.presentation.ActionPresentationRegistry.CHOOSE;
-import static net.methanium.veiled.game.presentation.ActionPresentationRegistry.PICK_MASTER;
 import static net.methanium.veiled.game.presentation.ActionPresentationRegistry.CURSE;
 import static net.methanium.veiled.game.presentation.ActionPresentationRegistry.GUESS;
 import static net.methanium.veiled.game.presentation.ActionPresentationRegistry.INVESTIGATE;
 import static net.methanium.veiled.game.presentation.ActionPresentationRegistry.KILL;
+import static net.methanium.veiled.game.presentation.ActionPresentationRegistry.MOONCHILD_CHOICE;
+import static net.methanium.veiled.game.presentation.ActionPresentationRegistry.NOMINATION_CANDIDATE;
+import static net.methanium.veiled.game.presentation.ActionPresentationRegistry.PLAYER_TARGET;
 import static net.methanium.veiled.game.presentation.ActionPresentationRegistry.POISON;
 import static net.methanium.veiled.game.presentation.ActionPresentationRegistry.PROTECT;
 
@@ -21,8 +22,9 @@ final class CoreActionPresentations {
         register(CURSE, "witch_curse", "vote_curse");
         register(INVESTIGATE, "fortune_teller_info", "dreamer_info", "ravenkeeper_info");
         register(GUESS, "gambler_guess", "juggler_guesses");
-        register(PICK_MASTER, "butler_pick_master");
-        register(CHOOSE, "advocate_choose", "agitator_choose", "moonchild_choice");
+        register(NOMINATION_CANDIDATE, "advocate_choose", "agitator_choose");
+        register(PLAYER_TARGET, "butler_pick_master");
+        register(MOONCHILD_CHOICE, "moonchild_choice");
     }
 
     private static void register(String presentation, String... abilityIds) {

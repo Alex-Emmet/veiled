@@ -24,7 +24,7 @@ import net.methanium.veiled.game.development.DevelopmentRoles;
 import net.methanium.veiled.game.role.RoleRegistry;
 import net.methanium.veiled.game.role.RosterCounts;
 import net.methanium.veiled.game.role.RosterAllocator;
-import net.methanium.veiled.game.role.RolePoolValidator;
+import net.methanium.veiled.game.role.RosterConfigurationValidator;
 import net.methanium.veiled.game.role.RosterPreflight;
 import net.methanium.veiled.game.role.RosterPlanner;
 import net.methanium.veiled.game.role.RoleRoster;
@@ -108,13 +108,14 @@ class RosterAllocatorTest {
 
     @Test
     void everyPresetSizeAllocatesAcrossSeeds() {
-        for (ArchetypePreset preset : PresetRegistry.all()) {
+        var content = ContentCatalog.fromRegistries();
+        for (var preset : PresetRegistry.all()) {
             for (int count : preset.countsByPlayerCount().keySet()) {
                 for (int seed = 0; seed < 100; seed++) {
                     int currentSeed = seed;
                     assertDoesNotThrow(
                         () -> new RosterAllocator().allocate(
-                            players(count), preset, List.of(), new Random(currentSeed)
+                            players(count), content.resolvePreset(preset, count), List.of(), new Random(currentSeed)
                         ),
                         preset.id() + " " + count + " players seed " + seed
                     );
@@ -141,7 +142,8 @@ class RosterAllocatorTest {
             List.of(RoleRegistry.get("imp"), RoleRegistry.get("drunk")), new RosterCounts(0, 1, 0, 1));
         var pool = Set.of("imp", "drunk", "washerwoman", "butler");
 
-        assertFalse(RosterPreflight.validate(testPreset(), roster, pool, ContentCatalog.fromRegistries()).isEmpty());
+        assertFalse(RosterPreflight.validate(new net.methanium.veiled.game.role.RosterConfiguration(
+            new RosterCounts(2, 1, 0, 1), pool), roster, ContentCatalog.fromRegistries()).isEmpty());
     }
 
     @Test
@@ -152,7 +154,7 @@ class RosterAllocatorTest {
         var content = ContentCatalog.fromRegistries();
 
         assertTrue(new RosterPlanner(content).findAny(preset, 4, pool).isPresent());
-        assertFalse(new RolePoolValidator(content).validate(preset, 4, pool).valid());
+        assertFalse(validate(content, preset, 4, pool).valid());
         for (int seed = 0; seed < 50; seed++) {
             var roster = new RosterAllocator(content).allocate(players(4), preset, pool, List.of(), new Random(seed));
             assertTrue(RosterPreflight.validate(preset, roster, pool, content).isEmpty());
@@ -164,10 +166,9 @@ class RosterAllocatorTest {
         var preset = new ArchetypePreset("claims", Map.of(4, new RosterCounts(2, 1, 0, 1)),
             Set.of("washerwoman", "chef", "drunk", "imp"));
 
-        var result = new RolePoolValidator(ContentCatalog.fromRegistries())
-            .validate(preset, 4, preset.explicitRoleIds());
+        var result = validate(ContentCatalog.fromRegistries(), preset, 4, preset.explicitRoleIds());
         assertFalse(result.valid());
-        assertEquals("role_pool.no_valid_roster", result.issues().getFirst().code());
+        assertEquals("roster.no_valid_roster", result.issues().getFirst().code());
         assertTrue(result.impossibleRoles().isEmpty());
         assertTrue(result.guaranteedRoles().isEmpty());
     }
@@ -191,7 +192,7 @@ class RosterAllocatorTest {
             Set.of("chef", "butler", "baron", "imp"));
         var content = ContentCatalog.fromRegistries();
 
-        assertFalse(new RolePoolValidator(content).validate(preset, 4, preset.explicitRoleIds()).valid());
+        assertFalse(validate(content, preset, 4, preset.explicitRoleIds()).valid());
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
             () -> new RosterAllocator(content).allocate(players(4), preset, preset.explicitRoleIds(),
                 List.of(), new Random(0)));
@@ -252,7 +253,7 @@ class RosterAllocatorTest {
             Set.of("washerwoman", "chef", "butler", "saint", "recluse", "drunk", "baron", "imp"));
         var pool = preset.explicitRoleIds();
         var planner = new RosterPlanner(ContentCatalog.fromRegistries());
-        var validator = new RolePoolValidator(ContentCatalog.fromRegistries());
+        var validator = new RosterConfigurationValidator(ContentCatalog.fromRegistries(), planner);
 
         var any = planner.findAny(preset, 4, pool).orElseThrow();
         assertEquals(any, planner.findAny(preset, 4, Set.copyOf(pool)).orElseThrow());
@@ -263,11 +264,13 @@ class RosterAllocatorTest {
         assertFalse(planner.findExcluding(preset, 4, pool, "butler").orElseThrow().selectedRoles().stream()
             .anyMatch(role -> role.id().equals("butler")));
 
-        var result = validator.validate(preset, 4, pool);
+        var result = validator.validate(new net.methanium.veiled.game.role.RosterConfiguration(
+            preset.countsFor(4), pool), 4);
         assertFalse(result.valid());
         assertEquals(Set.of("baron", "drunk"), result.impossibleRoles());
         assertEquals(Set.of("chef", "imp", "washerwoman"), result.guaranteedRoles());
-        assertEquals(result, validator.validate(preset, 4, pool));
+        assertEquals(result, validator.validate(new net.methanium.veiled.game.role.RosterConfiguration(
+            preset.countsFor(4), pool), 4));
     }
 
     @Test
@@ -278,7 +281,7 @@ class RosterAllocatorTest {
         var pool = preset.explicitRoleIds();
         var content = ContentCatalog.fromRegistries();
 
-        var validation = new RolePoolValidator(content).validate(preset, 5, pool);
+        var validation = validate(content, preset, 5, pool);
         assertTrue(validation.valid(), validation.issues().toString());
         var plan = new RosterPlanner(content).findAny(preset, 5, pool).orElseThrow();
         assertEquals(new RosterCounts(1, 2, 1, 1), plan.actualCounts());
@@ -296,7 +299,7 @@ class RosterAllocatorTest {
         var plan = planner.findAny(preset, 1, preset.explicitRoleIds()).orElseThrow();
         assertEquals(new RosterCounts(1, 0, 0, 0), plan.actualCounts());
         assertEquals(List.of(RoleRegistry.get("test_roster_modifier")), plan.selectedRoles());
-        assertTrue(new RolePoolValidator(content).validate(preset, 1, preset.explicitRoleIds()).valid());
+        assertFalse(validate(content, preset, 1, preset.explicitRoleIds()).valid());
         var scenarios = planner.publicScenarios(preset, 1, preset.explicitRoleIds());
         assertTrue(scenarios.stream().anyMatch(scenario ->
             scenario.selectedModifierRoleIds().contains("test_roster_modifier")));
@@ -327,8 +330,8 @@ class RosterAllocatorTest {
             new RosterCounts(1, 0, 0, 1));
 
         assertFalse(RosterPreflight.validate(preset, invalid, preset.explicitRoleIds(), content).isEmpty());
-        assertEquals("role_pool.unknown_role", new RolePoolValidator(content)
-            .validate(preset, 2, Set.of("chef", "imp", "missing")).issues().getFirst().code());
+        assertEquals("roster.unknown_role", validate(content, preset, 2,
+            Set.of("chef", "imp", "missing")).issues().getFirst().code());
         assertThrows(IllegalArgumentException.class, () -> new RosterPlanner(content).plan(preset, 2,
             preset.explicitRoleIds(), List.of(RoleRegistry.get("baron")), new Random(0)));
     }
@@ -354,5 +357,11 @@ class RosterAllocatorTest {
             8, new RosterCounts(3, 2, 2, 1),
             9, new RosterCounts(4, 2, 2, 1)
         ), RoleRegistry.all().stream().map(role -> role.id()).collect(java.util.stream.Collectors.toSet()));
+    }
+
+    private static RosterConfigurationValidator.Result validate(ContentCatalog content, ArchetypePreset preset,
+            int count, Set<String> roleIds) {
+        return new RosterConfigurationValidator(content, new RosterPlanner(content)).validate(
+            new net.methanium.veiled.game.role.RosterConfiguration(preset.countsFor(count), roleIds), count);
     }
 }

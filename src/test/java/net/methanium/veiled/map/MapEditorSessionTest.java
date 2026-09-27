@@ -24,9 +24,36 @@ class MapEditorSessionTest {
         assertTrue(session.canUndo());
         assertTrue(session.undo());
         assertEquals(2L, session.editorRevision());
+        assertFalse(session.canUndo());
         assertTrue(session.canRedo());
         assertTrue(session.redo());
         assertEquals(3L, session.editorRevision());
+        assertTrue(session.canUndo());
+        assertFalse(session.canRedo());
         assertEquals("Changed", session.draft().displayName());
+    }
+
+    @Test
+    void undoToInitialStateClearsDirty() {
+        MapEditorSession session = new MapEditorSession(UUID.randomUUID(),
+            new MapDraft("test", "Test", "test", new CircularPlayArea(0, 0, 10)));
+
+        session.mutate(draft -> draft.setDisplayName("Changed"));
+        assertTrue(session.dirty());
+
+        session.undo();
+
+        assertFalse(session.dirty());
+    }
+
+    @Test
+    void noOpMutationDoesNotCreateHistory() {
+        MapEditorSession session = new MapEditorSession(UUID.randomUUID(),
+            new MapDraft("test", "Test", "test", new CircularPlayArea(0, 0, 10)));
+        String current = session.draft().displayName();
+
+        assertFalse(session.mutate(draft -> draft.setDisplayName(current)));
+        assertFalse(session.canUndo());
+        assertEquals(0L, session.editorRevision());
     }
 }

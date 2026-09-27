@@ -55,8 +55,8 @@ public final class NarrativeDossierBuilder {
             if (value.type() == net.methanium.veiled.game.information.InformationValueType.ROLES)
                 roles.addAll(value.roleIds());
         });
-        var counts = session.publicPreset().countsFor(session.players().size());
-        String publicSetup = "Archetype preset: " + session.publicPreset().id() + ". Base roster: "
+        var counts = session.publicRosterCounts();
+        String publicSetup = "Base roster: "
             + counts.villagers() + " Villager, " + counts.burdeners() + " Burdener, "
             + counts.accomplices() + " Accomplice, " + counts.instigators() + " Instigator slots. "
             + "Players knew roles in the possible-role pool could appear, but not the selected roles.";

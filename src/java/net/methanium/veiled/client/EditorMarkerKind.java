@@ -6,5 +6,6 @@ public enum EditorMarkerKind {
     EXECUTION,
     DAY,
     PLAY_AREA,
+    WARNING,
     INVALID
 }

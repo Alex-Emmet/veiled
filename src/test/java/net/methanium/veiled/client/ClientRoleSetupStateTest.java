@@ -40,6 +40,6 @@ class ClientRoleSetupStateTest {
     }
 
     private static RoleSetupView view(long revision) {
-        return new RoleSetupView(revision, "preset", 0, List.of(), List.of(), List.of());
+        return new RoleSetupView(revision, "preset", 0, List.of(), List.of(), List.of(), List.of());
     }
 }

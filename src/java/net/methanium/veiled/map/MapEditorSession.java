@@ -9,6 +9,7 @@ public final class MapEditorSession {
     private final UUID administrator;
     private final UUID sessionId = UUID.randomUUID();
     private final MapDraft draft;
+    private final MapDraftState initialState;
     private final Deque<MapDraftState> undo = new ArrayDeque<>();
     private final Deque<MapDraftState> redo = new ArrayDeque<>();
     private boolean dirty;
@@ -17,6 +18,7 @@ public final class MapEditorSession {
     public MapEditorSession(UUID administrator, MapDraft draft) {
         this.administrator = administrator;
         this.draft = draft;
+        this.initialState = draft.snapshot();
     }
 
     public UUID administrator() { return administrator; }
@@ -27,21 +29,24 @@ public final class MapEditorSession {
     public boolean canRedo() { return !redo.isEmpty(); }
     public long editorRevision() { return editorRevision; }
 
-    public void mutate(Consumer<MapDraft> mutation) {
+    public boolean mutate(Consumer<MapDraft> mutation) {
         MapDraftState previous = draft.snapshot();
         mutation.accept(draft);
+        MapDraftState current = draft.snapshot();
+        if (current.equals(previous)) return false;
         undo.push(previous);
         redo.clear();
-        dirty = true;
         editorRevision++;
+        updateDirty();
+        return true;
     }
 
     public boolean undo() {
         if (undo.isEmpty()) return false;
         redo.push(draft.snapshot());
         draft.restore(undo.pop());
-        dirty = true;
         editorRevision++;
+        updateDirty();
         return true;
     }
 
@@ -49,8 +54,12 @@ public final class MapEditorSession {
         if (redo.isEmpty()) return false;
         undo.push(draft.snapshot());
         draft.restore(redo.pop());
-        dirty = true;
         editorRevision++;
+        updateDirty();
         return true;
+    }
+
+    private void updateDirty() {
+        dirty = !draft.snapshot().equals(initialState);
     }
 }

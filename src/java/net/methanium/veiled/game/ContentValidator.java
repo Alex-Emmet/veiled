@@ -17,7 +17,8 @@ import net.methanium.veiled.game.role.RoleDefinition;
 import net.methanium.veiled.game.role.RoleRegistry;
 import net.methanium.veiled.game.role.Team;
 import net.methanium.veiled.game.role.RoleScores;
-import net.methanium.veiled.game.role.RosterAllocator;
+import net.methanium.veiled.game.role.RosterPlanner;
+import net.methanium.veiled.game.role.RosterConfigurationValidator;
 
 public final class ContentValidator {
     private ContentValidator() {}
@@ -32,26 +33,15 @@ public final class ContentValidator {
                 throw new IllegalArgumentException("Role has invalid scores: " + role.id());
             }
         }
-        for (var preset : PresetRegistry.all()) {
-            for (String roleId : preset.possibleRoleIds()) RoleRegistry.get(roleId);
-            for (var entry : preset.countsByPlayerCount().entrySet()) {
-                if (entry.getValue().total() != entry.getKey()) {
-                    throw new IllegalArgumentException("Preset count mismatch: " + preset.id() + " at " + entry.getKey());
-                }
-            }
-            if (preset.mode() == net.methanium.veiled.config.PresetMode.AUTO
-                    && preset.possibleRoleIds().stream().map(RoleRegistry::get)
-                        .anyMatch(role -> !role.scores().stableForAuto())) {
-                throw new IllegalArgumentException("Auto preset contains an ineligible role: " + preset.id());
-            }
-            if (preset.mode() == net.methanium.veiled.config.PresetMode.AUTO) {
-                for (int playerCount : preset.countsByPlayerCount().keySet()) {
-                    List<UUID> players = java.util.stream.IntStream.range(0, playerCount)
-                        .mapToObj(ignored -> UUID.randomUUID()).toList();
-                    for (int seed = 0; seed < 3; seed++) {
-                        new RosterAllocator().allocate(players, preset, List.of(), new java.util.Random(seed));
-                    }
-                }
+        ContentCatalog content = ContentCatalog.fromRegistries();
+        RosterPlanner planner = new RosterPlanner(content);
+        RosterConfigurationValidator validator = new RosterConfigurationValidator(content, planner);
+        for (var preset : content.presets().values()) {
+            for (int playerCount : preset.countsByPlayerCount().keySet()) {
+                var configuration = content.resolvePreset(preset, playerCount);
+                var result = validator.validate(configuration, playerCount);
+                if (!result.valid()) throw new IllegalArgumentException("Invalid built-in preset '" + preset.id()
+                    + "' for " + playerCount + " players: " + result.issues());
             }
         }
         for (AbilityDefinition ability : AbilityRegistry.all()) validateAbility(ability);

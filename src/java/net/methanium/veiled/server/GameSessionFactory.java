@@ -5,7 +5,6 @@ import java.util.List;
 import java.util.UUID;
 import java.util.Map;
 import java.util.Set;
-import net.methanium.veiled.config.ArchetypePreset;
 import net.methanium.veiled.config.GameConfig;
 import net.methanium.veiled.debug.MatchAuditStore;
 import net.methanium.veiled.game.GameSession;
@@ -13,6 +12,7 @@ import net.methanium.veiled.game.MatchId;
 import net.methanium.veiled.game.ContentCatalog;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.role.RoleRoster;
+import net.methanium.veiled.game.role.RosterConfiguration;
 import net.methanium.veiled.map.RuntimeMap;
 import net.methanium.veiled.world.WorldHost;
 import net.methanium.veiled.server.match.MinecraftMatchHost;
@@ -38,17 +38,17 @@ public final class GameSessionFactory {
         this.content = content;
     }
 
-    public GameSession create(MatchId matchId, GameConfig config, ArchetypePreset preset, List<UUID> participants,
+    public GameSession create(MatchId matchId, GameConfig config, RosterConfiguration rosterConfiguration, List<UUID> participants,
             Set<UUID> connectedParticipants, Map<UUID, String> participantNames, RuntimeMap runtimeMap,
-            RoleRoster roster, long seed, java.util.Set<String> rolePool) {
+            RoleRoster roster, long seed) {
         var players = new LinkedHashMap<UUID, GamePlayer>();
         for (UUID id : participants) {
             GamePlayer player = new GamePlayer(id, config.deadYesVoteLimit());
             player.setConnected(connectedParticipants.contains(id));
             players.put(id, player);
         }
-        return new GameSession(matchId, new MinecraftMatchHost(server, runtimeMap, worlds.lobby(), participantNames), config, preset,
+        return new GameSession(matchId, new MinecraftMatchHost(server, runtimeMap, worlds.lobby(), participantNames), config, rosterConfiguration,
             runtimeMap.definition(),
-            players, roster, seed, hands, audits, content, rolePool);
+            players, roster, seed, hands, audits, content);
     }
 }

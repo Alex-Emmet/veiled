@@ -15,6 +15,7 @@ public final class VeiledCommands {
             PlayerAdminCommands.register(root);
             PresetCommands.register(root);
             RoleCommands.register(root);
+            RosterCommands.register(root);
             MapCommands.register(root);
             ConfigCommands.register(root);
             AuditCommands.register(root);

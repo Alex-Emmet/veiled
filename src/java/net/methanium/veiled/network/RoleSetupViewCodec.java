@@ -5,7 +5,7 @@ import java.util.List;
 
 import net.methanium.veiled.network.view.RoleSetupEntryView;
 import net.methanium.veiled.network.view.RoleSetupArchetypeView;
-import net.methanium.veiled.network.view.RoleSetupAvailability;
+import net.methanium.veiled.network.view.RosterPresetOptionView;
 import net.methanium.veiled.network.view.RoleSetupIssueView;
 import net.methanium.veiled.network.view.RoleSetupView;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -19,20 +19,26 @@ public final class RoleSetupViewCodec {
 
     private static void write(RegistryFriendlyByteBuf buffer, RoleSetupView view) {
         buffer.writeVarLong(view.revision());
-        buffer.writeBoolean(view.presetId() != null);
-        if (view.presetId() != null) buffer.writeUtf(view.presetId());
+        buffer.writeBoolean(view.sourcePresetId() != null);
+        if (view.sourcePresetId() != null) buffer.writeUtf(view.sourcePresetId());
         buffer.writeVarInt(view.playerCount());
+        buffer.writeVarInt(view.presets().size());
+        for (RosterPresetOptionView preset : view.presets()) {
+            buffer.writeUtf(preset.id());
+            buffer.writeBoolean(preset.supportsCurrentPlayerCount());
+        }
         buffer.writeVarInt(view.archetypes().size());
         for (RoleSetupArchetypeView summary : view.archetypes()) {
             buffer.writeUtf(summary.archetype());
-            buffer.writeVarInt(summary.presetCount());
-            buffer.writeVarInt(summary.selectedCandidates());
+            buffer.writeVarInt(summary.configuredCount());
+            buffer.writeVarInt(summary.enabledCandidates());
         }
         buffer.writeVarInt(view.roles().size());
         for (RoleSetupEntryView entry : view.roles()) {
             RolePublicViewCodec.write(buffer, entry.role());
-            buffer.writeBoolean(entry.selected());
-            buffer.writeEnum(entry.availability());
+            buffer.writeBoolean(entry.enabled());
+            buffer.writeBoolean(entry.impossible());
+            buffer.writeBoolean(entry.guaranteed());
         }
         buffer.writeVarInt(view.issues().size());
         for (RoleSetupIssueView issue : view.issues()) {
@@ -46,6 +52,9 @@ public final class RoleSetupViewCodec {
         long revision = buffer.readVarLong();
         String presetId = buffer.readBoolean() ? buffer.readUtf() : null;
         int playerCount = buffer.readVarInt();
+        int presetCount = readSize(buffer, "preset");
+        List<RosterPresetOptionView> presets = new ArrayList<>(presetCount);
+        for (int index = 0; index < presetCount; index++) presets.add(new RosterPresetOptionView(buffer.readUtf(), buffer.readBoolean()));
         int archetypeCount = readSize(buffer, "archetype");
         List<RoleSetupArchetypeView> archetypes = new ArrayList<>(archetypeCount);
         for (int index = 0; index < archetypeCount; index++) {
@@ -55,7 +64,7 @@ public final class RoleSetupViewCodec {
         List<RoleSetupEntryView> roles = new ArrayList<>(roleCount);
         for (int index = 0; index < roleCount; index++) {
             roles.add(new RoleSetupEntryView(RolePublicViewCodec.read(buffer), buffer.readBoolean(),
-                buffer.readEnum(RoleSetupAvailability.class)));
+                buffer.readBoolean(), buffer.readBoolean()));
         }
         int issueCount = readSize(buffer, "issue");
         List<RoleSetupIssueView> issues = new ArrayList<>(issueCount);
@@ -63,7 +72,7 @@ public final class RoleSetupViewCodec {
             issues.add(new RoleSetupIssueView(buffer.readEnum(net.methanium.veiled.network.view.RoleSetupIssueSeverity.class),
                 buffer.readUtf(), buffer.readUtf()));
         }
-        return new RoleSetupView(revision, presetId, playerCount, archetypes, roles, issues);
+        return new RoleSetupView(revision, presetId, playerCount, presets, archetypes, roles, issues);
     }
 
     private static int readSize(RegistryFriendlyByteBuf buffer, String name) {

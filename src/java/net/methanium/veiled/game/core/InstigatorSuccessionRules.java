@@ -11,11 +11,24 @@ import net.methanium.veiled.game.role.RoleArchetype;
 public final class InstigatorSuccessionRules {
     private InstigatorSuccessionRules() {}
 
+    public static boolean hasLivingInstigator(GameSession session) {
+        return session.players().stream().anyMatch(player -> player.alive() && player.role() != null
+            && player.role().definition().archetype() == RoleArchetype.INSTIGATOR);
+    }
+
     static boolean isSelfSuccessionDeath(DeathRecord death) {
         return death.sources().stream().anyMatch(source ->
             source.actor().equals(death.victim())
                 && ("imp_kill".equals(source.abilityId())
                     || "greater_imp_kill".equals(source.abilityId())));
+    }
+
+    public static boolean isFirstSelfSuccessionDeathInBatch(GameSession session, DeathRecord death) {
+        Optional<DeathRecord> first = session.ledger().deaths().stream()
+            .filter(record -> record.batchId() == death.batchId())
+            .filter(InstigatorSuccessionRules::isSelfSuccessionDeath)
+            .findFirst();
+        return first.map(record -> record.victim().equals(death.victim())).orElse(true);
     }
 
     public static Optional<DeathRecord> firstInstigatorDeathInBatch(GameSession session, DeathRecord death) {
@@ -36,6 +49,7 @@ public final class InstigatorSuccessionRules {
     }
 
     public static Optional<GamePlayer> scarletClaimantForBatch(GameSession session, DeathRecord death) {
+        if (hasLivingInstigator(session)) return Optional.empty();
         Optional<DeathRecord> first = firstClaimableInstigatorDeathInBatch(session, death);
         if (first.isEmpty() || first.get().livingBeforeBatch() < 5) return Optional.empty();
         return session.playersBySeat().stream()

@@ -114,7 +114,7 @@ final class PlayerDiagramRenderer {
                         .filter(player -> player.id().equals(occupant.player().id())).findFirst().orElse(null);
                     preview = publicPlayer != null && ClientTargetEligibility.evaluate(view, interaction, publicPlayer).selectable()
                         && occupant.player().id().equals(hoveredPlayer);
-                    if (preview) marker = interaction.nomination() ? NOMINATED_MARKER_TEXTURE
+                    if (preview) marker = interaction.nomination() ? CHOOSE_MARKER_TEXTURE
                         : markerForPresentation(interaction.abilityId());
                 }
                 if (marker == null) marker = historicMarker(occupant.ownActions(), occupant.player().id());
@@ -124,7 +124,7 @@ final class PlayerDiagramRenderer {
                         (int) Math.round(point.centerX() - markerSize / 2.0),
                         (int) Math.round(point.centerY() - markerSize / 2.0),
                         markerSize, markerSize, MARKER_TEXTURE_SIZE, MARKER_TEXTURE_SIZE,
-                        preview && !publicNomination ? 0x80FFFFFF : 0xFFFFFFFF);
+                        preview && !publicNomination && !interaction.nomination() ? 0x80FFFFFF : 0xFFFFFFFF);
                 }
                 int face = layout.faceSize();
                 PlayerFaceExtractor.extractRenderState(graphics, skins.skin(minecraft, occupant.player().id()),
@@ -145,7 +145,7 @@ final class PlayerDiagramRenderer {
 
     private static Identifier targetMarker(UUID player, DiagramInteractionSnapshot interaction) {
         if (!interaction.active() || !interaction.selected(player)) return null;
-        if (interaction.nomination()) return NOMINATED_MARKER_TEXTURE;
+        if (interaction.nomination()) return CHOOSE_MARKER_TEXTURE;
         return markerForPresentation(interaction.abilityId());
     }
 
@@ -157,7 +157,8 @@ final class PlayerDiagramRenderer {
         else if (presentation.endsWith("_curse")) presentation = "curse";
         else if (presentation.endsWith("_info")) presentation = "investigate";
         else if (presentation.endsWith("_guess") || "juggler_guesses".equals(presentation)) presentation = "guess";
-        else if (presentation.endsWith("_choose") || "moonchild_choice".equals(presentation)) presentation = "choose";
+        else if ("nomination_candidate".equals(presentation)) presentation = "nomination_candidate";
+        else if ("moonchild_choice".equals(presentation)) presentation = "moonchild_choice";
         return switch (presentation) {
             case "kill" -> KILL_MARKER_TEXTURE;
             case "protect" -> PROTECTED_MARKER_TEXTURE;
@@ -165,8 +166,11 @@ final class PlayerDiagramRenderer {
             case "curse" -> CURSE_MARKER_TEXTURE;
             case "investigate" -> INVESTIGATE_MARKER_TEXTURE;
             case "guess" -> GUESS_MARKER_TEXTURE;
-            case "butler_pick_master" -> BUTLER_MARKER_TEXTURE;
+            case "butler_pick_master", "pick_master" -> BUTLER_MARKER_TEXTURE;
             case "choose" -> CHOOSE_MARKER_TEXTURE;
+            case "player_target" -> GENERIC_MARKER_TEXTURE;
+            case "nomination_candidate" -> CHOOSE_MARKER_TEXTURE;
+            case "moonchild_choice" -> CHOOSE_MARKER_TEXTURE;
             case "nominate" -> NOMINATED_MARKER_TEXTURE;
             default -> GENERIC_MARKER_TEXTURE;
         };

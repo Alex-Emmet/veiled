@@ -74,6 +74,7 @@ public final class CoreAbilities {
 
     private static void startInformation() {
         AbilityBuilders.startInfo("instigator_safe_claims", (context, intent, effects) -> {
+            if (!InstigatorLeadership.isStartingLeader(context.session(), intent.actorId())) return true;
             for (var role : context.session().roleKnowledge().randomSafeClaimRoles(
                     CoreRoleParameters.INSTIGATOR_SAFE_CLAIM_COUNT, context.session().random())) {
                 effects.knowledge(new KnowledgeGrant(intent.actorId(), new KnowledgeEntry(
@@ -279,6 +280,10 @@ public final class CoreAbilities {
             var eligible = context.session().ledger().deaths().stream()
                 .filter(death -> death.round() < context.session().round())
                 .filter(death -> !context.session().player(death.victim()).alive())
+                .filter(death -> context.session().ledger().deaths().stream()
+                    .filter(current -> current.victim().equals(death.victim()))
+                    .max(java.util.Comparator.comparingInt(net.methanium.veiled.game.death.DeathRecord::round))
+                    .filter(current -> current == death).isPresent())
                 .filter(death -> death.sources().stream().anyMatch(source -> owner.id().equals(source.actor())
                     && "shabaloth_kill".equals(source.abilityId())))
                 .map(death -> death.victim()).distinct().toList();
@@ -463,8 +468,9 @@ public final class CoreAbilities {
                     "greater_imp_kill", AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
                 return true;
             });
-            AbilityBuilders.requiredNightAction("dreamer_info", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
-            AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.INFORMATION,
+        AbilityBuilders.requiredNightAction("dreamer_info", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
+            AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT,
+            ActionPolicy.information().withTargetValidation(net.methanium.veiled.game.ability.TargetValidationPolicy.SELECTION_ONLY),
             DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
                 String actual = context.registration().resolve(target).roleId();
@@ -571,7 +577,7 @@ public final class CoreAbilities {
             net.methanium.veiled.game.ability.TargetValidationPolicy.SELECTION_ONLY,
             DysfunctionPolicy.NO_EFFECT, (context, intent, effects) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
-                if (context.registration().resolve(target).team() != Team.GOOD) return true;
+                if (context.player(target).role().definition().team() != Team.GOOD) return true;
                 if (context.event() instanceof GameEvent.PlayerDied death
                         && death.phase() == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION) {
                     effects.lethal(new LethalAttempt(intent.actorId(), target, "moonchild_choice", AttackKind.SPECIAL, LethalPolicy.NORMAL));
@@ -596,10 +602,12 @@ public final class CoreAbilities {
         AbilityBuilders.eventTrigger("imp_succession", AbilityTrigger.ON_DEATH,
             (session, owner, ability, event) -> event instanceof GameEvent.PlayerDied death
                 && death.player().equals(owner.id()) && death.sources().stream().anyMatch(source ->
-                    source.actor().equals(owner.id()) && "imp_kill".equals(source.abilityId())), TargetRules.NONE,
+                    source.actor().equals(owner.id()) && "imp_kill".equals(source.abilityId()))
+                && InstigatorSuccessionRules.isFirstSelfSuccessionDeathInBatch(session, death.death()), TargetRules.NONE,
             TargetSpec.none(), OwnerLifePolicy.ON_DEATH_ONLY, TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE,
             (context, intent, effects) -> {
                 var death = (GameEvent.PlayerDied) context.event();
+                if (InstigatorSuccessionRules.hasLivingInstigator(context.session())) return true;
                 var successor = context.session().players().stream().filter(player -> player.role() != null && player.alive()
                     && player.role().definition().archetype() == RoleArchetype.ACCOMPLICE)
                     .filter(player -> !InstigatorSuccessionRules.reservedForScarletClaim(
@@ -611,10 +619,12 @@ public final class CoreAbilities {
         AbilityBuilders.eventTrigger("greater_imp_succession", AbilityTrigger.ON_DEATH,
             (session, owner, ability, event) -> event instanceof GameEvent.PlayerDied death
                 && death.player().equals(owner.id()) && death.sources().stream().anyMatch(source ->
-                    source.actor().equals(owner.id()) && "greater_imp_kill".equals(source.abilityId())), TargetRules.NONE,
+                    source.actor().equals(owner.id()) && "greater_imp_kill".equals(source.abilityId()))
+                && InstigatorSuccessionRules.isFirstSelfSuccessionDeathInBatch(session, death.death()), TargetRules.NONE,
             TargetSpec.none(), OwnerLifePolicy.ON_DEATH_ONLY, TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE,
             (context, intent, effects) -> {
                 var death = (GameEvent.PlayerDied) context.event();
+                if (InstigatorSuccessionRules.hasLivingInstigator(context.session())) return true;
                 var successors = context.session().players().stream().filter(player -> player.role() != null && player.alive()
                     && player.role().definition().archetype() == RoleArchetype.ACCOMPLICE)
                     .filter(player -> !InstigatorSuccessionRules.reservedForScarletClaim(

@@ -11,7 +11,8 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.methanium.veiled.config.ArchetypePreset;
+import net.methanium.veiled.config.RosterPreset;
+import net.methanium.veiled.config.WaitingRosterConfig;
 import net.methanium.veiled.config.ConfigStore;
 import net.methanium.veiled.config.ConfigValidator;
 import net.methanium.veiled.config.GameConfig;
@@ -31,8 +32,10 @@ import net.methanium.veiled.game.ability.AbilityTarget;
 import net.methanium.veiled.game.meeting.HandState;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.role.RoleRoster;
+import net.methanium.veiled.game.role.RosterConfiguration;
+import net.methanium.veiled.game.role.RosterCounts;
 import net.methanium.veiled.game.role.RosterAllocator;
-import net.methanium.veiled.game.role.RolePoolValidator;
+import net.methanium.veiled.game.role.RosterConfigurationValidator;
 import net.methanium.veiled.game.role.RosterPlanner;
 import net.methanium.veiled.network.payload.RolePoolOperation;
 import net.methanium.veiled.server.match.MinecraftPresentation;
@@ -78,8 +81,8 @@ public final class GameManager {
     private final ContentCatalog content;
     private final RosterPlanner rosterPlanner;
     private final RosterAllocator rosterAllocator;
-    private final RolePoolValidator rolePoolValidator;
-    private final java.util.Map<ValidationKey, RolePoolValidator.Result> validationCache = new java.util.HashMap<>();
+    private final RosterConfigurationValidator rosterConfigurationValidator;
+    private final java.util.Map<ValidationKey, RosterConfigurationValidator.Result> validationCache = new java.util.HashMap<>();
     private ActiveMatch activeMatch;
     private PendingFailedStartCleanup pendingFailedStartCleanup;
     private PendingMatchStart pendingMatchStart;
@@ -142,7 +145,7 @@ public final class GameManager {
     private record PendingMatchStart(MatchId matchId, GameSession session, RuntimeMap runtime,
             CompletableFuture<Void> ready) {}
     private record PendingPreview(RuntimeMap runtime, CompletableFuture<Void> ready) {}
-    private record ValidationKey(String presetId, int playerCount, List<String> roleIds) {}
+    private record ValidationKey(RosterCounts counts, int playerCount, List<String> roleIds) {}
 
     private static final int INVENTORY_SWEEP_INTERVAL = 20;
 
@@ -158,7 +161,7 @@ public final class GameManager {
         content = ContentCatalog.fromRegistries();
         rosterPlanner = new RosterPlanner(content);
         rosterAllocator = new RosterAllocator(content, rosterPlanner);
-        rolePoolValidator = new RolePoolValidator(content, rosterPlanner);
+        rosterConfigurationValidator = new RosterConfigurationValidator(content, rosterPlanner);
         maps = new MapRepository(new MapStore(net.fabricmc.loader.api.FabricLoader.getInstance()
             .getConfigDir().resolve("veiled").resolve("maps"), validation), validation);
         if (hasPersistedWaitingConfig) validateWaitingConfiguration(loadedWaiting);
@@ -188,7 +191,16 @@ public final class GameManager {
         sessions = new GameSessionFactory(server, hands, worldHost, MatchAuditStore.defaultStore(), content);
         var editorRegistry = new EditorRuntimeRegistry();
         var editorPublisher = new net.methanium.veiled.network.MapEditorViewPublisher(server, editorRegistry);
-        mapAdmin = new MapAdministrationService(new MapEditorService(maps, editorRegistry, editorPublisher),
+        var commandStateListener = new net.methanium.veiled.map.MapEditorListener() {
+            @Override
+            public void changed(UUID administrator, net.methanium.veiled.map.MapEditorStatus status) {
+                ServerPlayer player = server.getPlayerList().getPlayer(administrator);
+                if (player != null) commandTreeSync.refresh(player);
+            }
+        };
+        var editorListeners = net.methanium.veiled.map.MapEditorListeners.combine(
+            editorPublisher, commandStateListener);
+        mapAdmin = new MapAdministrationService(new MapEditorService(maps, editorRegistry, editorListeners),
             this::isWaitingOperational);
         editorWorlds = new MapEditorWorldController(server, nextTick, mapAdmin, maps, worldHost,
             new MapRevisionCommitter(worldHost, transactionStore), editorRegistry,
@@ -230,13 +242,12 @@ public final class GameManager {
         List<UUID> participants = List.copyOf(check.players());
         Set<UUID> connectedParticipants = Set.copyOf(check.connectedPlayers());
         Map<UUID, String> participantNames = Map.copyOf(check.playerNames());
-        ArchetypePreset preset = content.preset(waitingConfig.presetId());
-        java.util.Set<String> rolePool = effectiveRolePool();
+        RosterConfiguration rosterConfiguration = waitingConfig.roster().configuration();
         long matchSeed = new java.util.SplittableRandom().nextLong();
         RoleRoster preparedRoster = rosterAllocator.allocate(
-            participants, preset, rolePool, List.of(), new java.util.Random(matchSeed));
+            participants, rosterConfiguration, List.of(), new java.util.Random(matchSeed));
         List<String> rosterErrors = net.methanium.veiled.game.role.RosterPreflight.validate(
-            preset, preparedRoster, rolePool, content);
+            rosterConfiguration, preparedRoster, content);
         if (!rosterErrors.isEmpty()) throw new IllegalStateException("RosterPlanner produced an invalid roster: " + rosterErrors);
         MatchId matchId = MatchId.create();
             MapDefinition map = maps.require(waitingConfig.mapId());
@@ -245,9 +256,9 @@ public final class GameManager {
         GameSession candidate = null;
         try {
             runtimeMap = worldHost.createMatchWorld(map, matchId);
-            candidate = sessions.create(matchId, effectiveConfig, preset, participants, connectedParticipants,
+            candidate = sessions.create(matchId, effectiveConfig, rosterConfiguration, participants, connectedParticipants,
                 participantNames, runtimeMap,
-                preparedRoster, matchSeed, rolePool);
+                preparedRoster, matchSeed);
             pendingMatchStart = new PendingMatchStart(matchId, candidate, runtimeMap,
                 worldHost.prepareMatchWorld(runtimeMap));
             commandTreeSync.refreshAll();
@@ -318,30 +329,29 @@ public final class GameManager {
     public void setRoleEnabled(String roleId, boolean enabled) {
         requireWaiting();
         content.role(roleId);
-        if (!presetRolePool().contains(roleId)) {
-            throw new VeiledOperationException(List.of("Role '" + roleId
-                + "' is not available under preset '" + waitingConfig.presetId() + "'."));
-        }
-        java.util.Set<String> disabled = new java.util.HashSet<>(waitingConfig.rolePool().disabledRoleIds());
-        if (enabled) disabled.remove(roleId);
-        else disabled.add(roleId);
-        WaitingConfig candidate = waitingConfig.withRolePool(new net.methanium.veiled.config.RolePoolConfig(disabled));
-        net.methanium.veiled.config.ConfigStore.saveWaitingConfig(candidate);
-        waitingConfig = candidate;
-        roleSetupRevision++;
-        validationCache.clear();
-        publishRoleSetup();
+        RosterConfiguration current = waitingConfig.roster().configuration();
+        java.util.Set<String> roles = new java.util.LinkedHashSet<>(current.possibleRoleIds());
+        if (enabled) roles.add(roleId); else roles.remove(roleId);
+        updateRosterConfiguration(current.withPossibleRoleIds(roles), null);
+    }
+
+    public void setRosterCounts(RosterCounts counts) {
+        requireWaiting();
+        updateRosterConfiguration(waitingConfig.roster().configuration().withCounts(counts), null);
     }
 
     public void applyRolePoolOperation(RolePoolOperation operation) {
         requireWaiting();
-        java.util.Set<String> disabled = new java.util.HashSet<>(waitingConfig.rolePool().disabledRoleIds());
-        java.util.Set<String> presetRoles = presetRolePool();
-        switch (operation) {
-            case ENABLE_ALL_PRESET, RESET -> disabled.removeAll(presetRoles);
-            case DISABLE_ALL_PRESET -> disabled.addAll(presetRoles);
-        }
-        WaitingConfig candidate = waitingConfig.withRolePool(new net.methanium.veiled.config.RolePoolConfig(disabled));
+        RosterConfiguration current = waitingConfig.roster().configuration();
+        java.util.Set<String> next = switch (operation) {
+            case ENABLE_ALL -> java.util.Set.copyOf(content.roles().keySet());
+            case DISABLE_ALL -> java.util.Set.of();
+        };
+        updateRosterConfiguration(current.withPossibleRoleIds(next), null);
+    }
+
+    private void updateRosterConfiguration(RosterConfiguration configuration, String sourcePresetId) {
+        WaitingConfig candidate = waitingConfig.withRoster(new WaitingRosterConfig(configuration, sourcePresetId));
         ConfigStore.saveWaitingConfig(candidate);
         waitingConfig = candidate;
         roleSetupRevision++;
@@ -349,67 +359,47 @@ public final class GameManager {
         publishRoleSetup();
     }
 
-    private RolePoolValidator.Result validateRolePool(ArchetypePreset preset, int playerCount,
-            java.util.Set<String> rolePool) {
-        ValidationKey key = new ValidationKey(preset.id(), playerCount, rolePool.stream().sorted().toList());
+    private RosterConfigurationValidator.Result validateRosterConfiguration(RosterConfiguration configuration, int playerCount) {
+        ValidationKey key = new ValidationKey(configuration.publicCounts(), playerCount,
+            configuration.possibleRoleIds().stream().sorted().toList());
         return validationCache.computeIfAbsent(key,
-            ignored -> rolePoolValidator.validate(preset, playerCount, rolePool));
+            ignored -> rosterConfigurationValidator.validate(configuration, playerCount));
     }
 
     public net.methanium.veiled.network.view.RoleSetupView roleSetupView() {
         requireWaiting();
-        String presetId = waitingConfig.presetId();
-        java.util.Set<String> presetRoles = presetRolePool();
-        java.util.Set<String> selectedRoles = effectiveRolePool();
+        RosterConfiguration configuration = waitingConfig.roster().configuration();
+        java.util.Set<String> selectedRoles = configuration.possibleRoleIds();
         int playerCount = waitingParticipants().size();
-        List<net.methanium.veiled.network.view.RoleSetupIssueView> issues = new ArrayList<>();
+        var validation = validateRosterConfiguration(configuration, playerCount);
+        List<net.methanium.veiled.network.view.RoleSetupIssueView> issues = validation.issues().stream()
+            .map(issue -> new net.methanium.veiled.network.view.RoleSetupIssueView(
+                net.methanium.veiled.network.view.RoleSetupIssueSeverity.ERROR, issue.code(), issue.message()))
+            .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
         List<net.methanium.veiled.network.view.RoleSetupArchetypeView> summaries = new ArrayList<>();
-        if (presetId == null) {
-            issues.add(new net.methanium.veiled.network.view.RoleSetupIssueView(
-                net.methanium.veiled.network.view.RoleSetupIssueSeverity.ERROR,
-                "preset.missing", "No role preset selected."));
-        } else {
-            ArchetypePreset preset = content.preset(presetId);
-            if (!preset.supports(playerCount)) {
-                issues.add(new net.methanium.veiled.network.view.RoleSetupIssueView(
-                    net.methanium.veiled.network.view.RoleSetupIssueSeverity.ERROR,
-                    "role_pool.player_count", "Preset does not support " + playerCount + " players."));
-            } else {
-                var counts = preset.countsFor(playerCount);
-                for (var archetype : net.methanium.veiled.game.role.RoleArchetype.values()) {
-                    int selected = (int) selectedRoles.stream().map(content::role)
-                        .filter(role -> role.archetype() == archetype).count();
-                    summaries.add(new net.methanium.veiled.network.view.RoleSetupArchetypeView(
-                        archetype.name(), counts.get(archetype), selected));
-                }
-                validateRolePool(preset, playerCount, selectedRoles)
-                    .issues().forEach(issue -> issues.add(new net.methanium.veiled.network.view.RoleSetupIssueView(
-                        net.methanium.veiled.network.view.RoleSetupIssueSeverity.ERROR, issue.code(), issue.message())));
-            }
+        for (var archetype : net.methanium.veiled.game.role.RoleArchetype.values()) {
+            int candidates = (int) selectedRoles.stream().map(content::role)
+                .filter(role -> role.archetype() == archetype).count();
+            summaries.add(new net.methanium.veiled.network.view.RoleSetupArchetypeView(
+                archetype.name(), configuration.publicCounts().get(archetype), candidates));
         }
         List<net.methanium.veiled.network.view.RoleSetupEntryView> roles = content.allRoles().stream()
             .sorted(java.util.Comparator.comparing(net.methanium.veiled.game.role.RoleDefinition::archetype)
                 .thenComparing(net.methanium.veiled.game.role.RoleDefinition::id))
             .map(role -> new net.methanium.veiled.network.view.RoleSetupEntryView(
                 net.methanium.veiled.network.RoleViewProjector.project(role),
-                selectedRoles.contains(role.id()), presetRoles.contains(role.id())
-                    ? net.methanium.veiled.network.view.RoleSetupAvailability.AVAILABLE
-                    : net.methanium.veiled.network.view.RoleSetupAvailability.OUTSIDE_PRESET))
+                selectedRoles.contains(role.id()), validation.impossibleRoles().contains(role.id()),
+                validation.guaranteedRoles().contains(role.id())))
             .toList();
-        return new net.methanium.veiled.network.view.RoleSetupView(roleSetupRevision, presetId,
-            playerCount, summaries, roles, issues);
+        List<net.methanium.veiled.network.view.RosterPresetOptionView> presets = content.presets().values().stream()
+            .sorted(java.util.Comparator.comparing(RosterPreset::id))
+            .map(preset -> new net.methanium.veiled.network.view.RosterPresetOptionView(
+                preset.id(), preset.supports(playerCount))).toList();
+        return new net.methanium.veiled.network.view.RoleSetupView(roleSetupRevision,
+            waitingConfig.roster().sourcePresetId(), playerCount, presets, summaries, roles, issues);
     }
 
-    public java.util.Set<String> effectiveRolePool() {
-        if (waitingConfig.presetId() == null) return java.util.Set.of();
-        return presetRolePool().stream().filter(waitingConfig.rolePool()::enabled)
-            .collect(java.util.stream.Collectors.toUnmodifiableSet());
-    }
-
-    public java.util.Set<String> presetRolePool() {
-        if (waitingConfig.presetId() == null) return java.util.Set.of();
-        return content.possibleRoleIds(content.preset(waitingConfig.presetId()));
-    }
+    public java.util.Set<String> configuredRoleIds() { return waitingConfig.roster().configuration().possibleRoleIds(); }
 
     private void publishRoleSetup() {
         var payload = new net.methanium.veiled.network.payload.RoleSetupPayload(roleSetupView(), false);
@@ -579,16 +569,15 @@ public final class GameManager {
         gameSettingsChanged();
     }
 
-    public void selectPreset(String id) {
+    public void applyPreset(String id, int targetPlayerCount) {
         requireWaiting();
-        content.preset(id);
-        WaitingConfig candidate = waitingConfig.withPresetId(id);
-        ConfigStore.saveWaitingConfig(candidate);
-        waitingConfig = candidate;
-        roleSetupRevision++;
-        validationCache.clear();
-        publishRoleSetup();
+        RosterPreset preset = content.preset(id);
+        if (!preset.supports(targetPlayerCount)) throw new VeiledOperationException(
+            "Preset '" + id + "' does not support " + targetPlayerCount + " players.");
+        updateRosterConfiguration(content.resolvePreset(preset, targetPlayerCount), preset.id());
     }
+
+    public void applyPreset(String id) { applyPreset(id, waitingParticipants().size()); }
 
     public void reloadConfig() {
         requireWaiting();
@@ -613,6 +602,40 @@ public final class GameManager {
     public boolean hasUsableMapWorld(MapDefinition map) {
         return !net.methanium.veiled.map.MapDefinitionMigration.isLegacyWorldReference(map)
             && worldHost.templateState(map) == net.methanium.veiled.world.WorldState.AVAILABLE;
+    }
+
+    public boolean canOpenMapEditor(MapDefinition map) {
+        return hasUsableMapWorld(map)
+            && !mapAdmin.hasActiveSessionFor(map.id())
+            && !editorWorlds.hasPendingPreparationForMap(map.id());
+    }
+
+    public boolean hasDeferredMapCleanup() {
+        return editorWorlds.hasDeferredCleanup();
+    }
+
+    public boolean canForceNightProgress() {
+        GameSession active = session();
+        if (active == null) return false;
+        return switch (active.phase()) {
+            case NIGHT_SELECTION -> true;
+            case NIGHT_RESOLUTION -> active.prompts().hasPending();
+            default -> false;
+        };
+    }
+
+    public boolean hasRolesToEnable() {
+        return content.roles().keySet().stream().anyMatch(role -> !configuredRoleIds().contains(role));
+    }
+
+    public boolean hasRolesToDisable() {
+        return !configuredRoleIds().isEmpty();
+    }
+
+    public boolean hasGameOverrides() {
+        var overrides = waitingConfig.gameOverrides();
+        return java.util.Arrays.stream(net.methanium.veiled.config.GameSettingKey.values())
+            .anyMatch(key -> key.overrideValue(overrides) != null);
     }
 
     private net.methanium.veiled.world.WorldState mapWorldState(MapDefinition map) {
@@ -681,10 +704,11 @@ public final class GameManager {
 
     private void validateWaitingConfiguration(WaitingConfig candidate) {
         ConfigValidator.validate(candidate);
-        if (candidate.mapId() == null) throw new IllegalStateException("Configured map is missing");
-        MapDefinition map = maps.require(candidate.mapId());
-        if (candidate.presetId() != null) content.preset(candidate.presetId());
-        resolveGameConfig(map, candidate.gameOverrides());
+        if (candidate.mapId() != null) {
+            MapDefinition map = maps.require(candidate.mapId());
+            resolveGameConfig(map, candidate.gameOverrides());
+        }
+        for (String roleId : candidate.roster().configuration().possibleRoleIds()) content.role(roleId);
     }
 
     public void setGameOverride(GameSettingKey key, String raw) {
@@ -1101,21 +1125,10 @@ public final class GameManager {
             issues.add(error("map.edit.pending", "runtime", "A map editor world is still loading."));
         }
 
-        ArchetypePreset preset = null;
-        if (waitingConfig.presetId() == null) issues.add(error("preset.selection.missing", "presetId", "No role preset selected."));
-        else preset = content.presets().get(waitingConfig.presetId());
-        if (waitingConfig.presetId() != null && preset == null) {
-            issues.add(error("preset.unknown", "presetId", "Unknown preset: " + waitingConfig.presetId()));
-        }
         int playerCount = participants.size();
-        if (preset != null && !preset.supports(playerCount)) issues.add(error("preset.player_count.unsupported", "presetId", "Preset does not support " + playerCount + " players."));
-        if (preset != null && preset.supports(playerCount) && preset.countsFor(playerCount).total() != playerCount) {
-            issues.add(error("preset.player_count.mismatch", "presetId", "Preset role count does not match lobby players."));
-        }
-        if (preset != null && preset.supports(playerCount)) {
-            var validation = validateRolePool(preset, playerCount, effectiveRolePool());
-            validation.issues().forEach(issue -> issues.add(error(issue.code(), "rolePool", issue.message())));
-        }
+        RosterConfiguration rosterConfiguration = waitingConfig.roster().configuration();
+        validateRosterConfiguration(rosterConfiguration, playerCount).issues().forEach(issue ->
+            issues.add(error(issue.code(), "roster", issue.message())));
         if (map != null) {
             net.methanium.veiled.world.WorldState state = mapWorldState(map);
             if (net.methanium.veiled.map.MapDefinitionMigration.isLegacyWorldReference(map)) {

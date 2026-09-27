@@ -25,74 +25,90 @@ public final class RosterPlanner {
         this.content = content;
     }
 
-    public RosterPlan plan(ArchetypePreset preset, int playerCount, Set<String> rolePool,
+    @Deprecated
+    public RosterPlan plan(ArchetypePreset preset, int playerCount, Set<String> roles,
             List<RoleDefinition> forcedRoles, Random random) {
-        RosterPlan plan = search(preset, playerCount, rolePool, forcedRoles, null, null, random);
+        return plan(new RosterConfiguration(preset.countsFor(playerCount), roles), playerCount, forcedRoles, random);
+    }
+
+    @Deprecated public Optional<RosterPlan> findAny(ArchetypePreset preset, int count, Set<String> roles) {
+        return findAny(new RosterConfiguration(preset.countsFor(count), roles), count);
+    }
+    @Deprecated public Optional<RosterPlan> findIncluding(ArchetypePreset preset, int count, Set<String> roles, String id) {
+        return findIncluding(new RosterConfiguration(preset.countsFor(count), roles), count, id);
+    }
+    @Deprecated public Optional<RosterPlan> findExcluding(ArchetypePreset preset, int count, Set<String> roles, String id) {
+        return findExcluding(new RosterConfiguration(preset.countsFor(count), roles), count, id);
+    }
+    @Deprecated public boolean roleCanBePresent(ArchetypePreset preset, int count, Set<String> roles, String id) {
+        return findIncluding(preset, count, roles, id).isPresent();
+    }
+    @Deprecated public boolean roleIsGuaranteed(ArchetypePreset preset, int count, Set<String> roles, String id) {
+        return roleCanBePresent(preset, count, roles, id) && findExcluding(preset, count, roles, id).isEmpty();
+    }
+    @Deprecated public List<RosterScenario> publicScenarios(ArchetypePreset preset, int count, Set<String> roles) {
+        return publicScenarios(new RosterConfiguration(preset.countsFor(count), roles), count);
+    }
+
+    public RosterPlan plan(RosterConfiguration configuration, int playerCount,
+            List<RoleDefinition> forcedRoles, Random random) {
+        RosterPlan plan = search(configuration, playerCount, forcedRoles, null, null, random);
         if (plan == null) throw new IllegalStateException("No valid roster can be produced by the selected role pool.");
         return plan;
     }
 
-    public Optional<RosterPlan> findAny(ArchetypePreset preset, int playerCount, Set<String> rolePool) {
-        return Optional.ofNullable(search(preset, playerCount, rolePool, List.of(), null, null, null));
+    public Optional<RosterPlan> findAny(RosterConfiguration configuration, int playerCount) {
+        return Optional.ofNullable(search(configuration, playerCount, List.of(), null, null, null));
     }
 
-    public Optional<RosterPlan> findIncluding(ArchetypePreset preset, int playerCount,
-            Set<String> rolePool, String roleId) {
+    public Optional<RosterPlan> findIncluding(RosterConfiguration configuration, int playerCount, String roleId) {
+        Set<String> rolePool = configuration.possibleRoleIds();
         if (!rolePool.contains(roleId) || !content.roles().containsKey(roleId)) return Optional.empty();
-        return Optional.ofNullable(search(preset, playerCount, rolePool, List.of(), roleId, null, null));
+        return Optional.ofNullable(search(configuration, playerCount, List.of(), roleId, null, null));
     }
 
-    public Optional<RosterPlan> findExcluding(ArchetypePreset preset, int playerCount,
-            Set<String> rolePool, String roleId) {
-        return Optional.ofNullable(search(preset, playerCount, rolePool, List.of(), null, roleId, null));
-    }
-
-    public boolean roleCanBePresent(ArchetypePreset preset, int playerCount, Set<String> rolePool, String roleId) {
-        return findIncluding(preset, playerCount, rolePool, roleId).isPresent();
+    public Optional<RosterPlan> findExcluding(RosterConfiguration configuration, int playerCount, String roleId) {
+        return Optional.ofNullable(search(configuration, playerCount, List.of(), null, roleId, null));
     }
 
     /** Whether every legal roster contains this role. Returns false if no legal roster exists. */
-    public boolean roleIsGuaranteed(ArchetypePreset preset, int playerCount, Set<String> rolePool, String roleId) {
-        return roleCanBePresent(preset, playerCount, rolePool, roleId)
-            && findExcluding(preset, playerCount, rolePool, roleId).isEmpty();
-    }
-
-    public List<RosterScenario> publicScenarios(ArchetypePreset preset, int playerCount, Set<String> rolePool) {
-        if (!preset.supports(playerCount) || !content.roles().keySet().containsAll(rolePool)) return List.of();
-        RosterCounts base = preset.countsFor(playerCount);
+    public List<RosterScenario> publicScenarios(RosterConfiguration configuration, int playerCount) {
+        Set<String> rolePool = configuration.possibleRoleIds();
+        if (configuration.publicCounts().total() != playerCount || !content.roles().keySet().containsAll(rolePool)) return List.of();
+        RosterCounts base = configuration.publicCounts();
         List<RoleDefinition> modifiers = content.allRoles().stream()
             .filter(role -> rolePool.contains(role.id()) && role.rosterModifier().changesRoster())
             .sorted(Comparator.comparing(RoleDefinition::id)).toList();
         Map<ScenarioKey, RosterScenario> scenarios = new LinkedHashMap<>();
-        collectPublicScenarios(preset, playerCount, rolePool, base, modifiers, 0,
+        collectPublicScenarios(configuration, playerCount, rolePool, base, modifiers, 0,
             new ArrayList<>(), scenarios);
         return List.copyOf(scenarios.values());
     }
 
-    private void collectPublicScenarios(ArchetypePreset preset, int playerCount, Set<String> rolePool,
+    private void collectPublicScenarios(RosterConfiguration configuration, int playerCount, Set<String> rolePool,
             RosterCounts base, List<RoleDefinition> modifiers, int index,
             List<RoleDefinition> selected, Map<ScenarioKey, RosterScenario> output) {
         if (index == modifiers.size()) {
-            addPublicScenarioIfLegal(preset, playerCount, rolePool, base, selected, output);
+            addPublicScenarioIfLegal(configuration, playerCount, rolePool, base, selected, output);
             return;
         }
-        collectPublicScenarios(preset, playerCount, rolePool, base, modifiers, index + 1, selected, output);
+        collectPublicScenarios(configuration, playerCount, rolePool, base, modifiers, index + 1, selected, output);
         selected.add(modifiers.get(index));
-        collectPublicScenarios(preset, playerCount, rolePool, base, modifiers, index + 1, selected, output);
+        collectPublicScenarios(configuration, playerCount, rolePool, base, modifiers, index + 1, selected, output);
         selected.removeLast();
     }
 
-    private void addPublicScenarioIfLegal(ArchetypePreset preset, int playerCount, Set<String> rolePool,
+    private void addPublicScenarioIfLegal(RosterConfiguration configuration, int playerCount, Set<String> rolePool,
             RosterCounts base, List<RoleDefinition> selectedModifiers,
             Map<ScenarioKey, RosterScenario> output) {
-        RosterPlan witness = fill(preset, playerCount, rolePool, base, selectedModifiers, null, null, null);
+        RosterPlan witness = fill(configuration, playerCount, rolePool, base, selectedModifiers, null, null, null);
         if (witness == null) return;
         Set<String> canAppear = new LinkedHashSet<>();
         for (String roleId : rolePool.stream().sorted().toList()) {
             RoleDefinition role = content.role(roleId);
             if (role.rosterModifier().changesRoster()) {
                 if (selectedModifiers.stream().anyMatch(selected -> selected.id().equals(roleId))) canAppear.add(roleId);
-            } else if (fill(preset, playerCount, rolePool, base, selectedModifiers, roleId, null, null) != null) {
+                } else if (fill(configuration, playerCount, rolePool, base, selectedModifiers, roleId, null, null) != null) {
                 canAppear.add(roleId);
             }
         }
@@ -102,10 +118,11 @@ public final class RosterPlanner {
         output.put(key, new RosterScenario(witness.actualCounts(), modifierIds, canAppear));
     }
 
-    private RosterPlan search(ArchetypePreset preset, int playerCount, Set<String> rolePool,
+    private RosterPlan search(RosterConfiguration configuration, int playerCount,
             List<RoleDefinition> forcedRoles, String requiredRoleId, String excludedRoleId, Random random) {
-        if (!preset.supports(playerCount) || !content.roles().keySet().containsAll(rolePool)) return null;
-        RosterCounts base = preset.countsFor(playerCount);
+        Set<String> rolePool = configuration.possibleRoleIds();
+        RosterCounts base = configuration.publicCounts();
+        if (base.total() != playerCount || !content.roles().keySet().containsAll(rolePool)) return null;
         Set<String> forcedIds = new HashSet<>();
         for (RoleDefinition role : forcedRoles) {
             if (!rolePool.contains(role.id()) || !content.role(role.id()).equals(role)
@@ -118,14 +135,14 @@ public final class RosterPlanner {
             .filter(role -> !forcedIds.contains(role.id()) && !role.id().equals(excludedRoleId))
             .sorted(Comparator.comparing(RoleDefinition::id)).toList());
         if (random != null) Collections.shuffle(modifiers, random);
-        return chooseModifiers(preset, playerCount, rolePool, base,
+        return chooseModifiers(configuration, playerCount, rolePool, base,
             modifiers, 0, new ArrayList<>(forcedRoles), requiredRoleId, excludedRoleId, random);
     }
 
-    private RosterPlan chooseModifiers(ArchetypePreset preset, int playerCount, Set<String> rolePool,
+    private RosterPlan chooseModifiers(RosterConfiguration configuration, int playerCount, Set<String> rolePool,
             RosterCounts base, List<RoleDefinition> modifiers, int index,
             List<RoleDefinition> selected, String requiredRoleId, String excludedRoleId, Random random) {
-        if (index == modifiers.size()) return fill(preset, playerCount, rolePool, base, selected,
+        if (index == modifiers.size()) return fill(configuration, playerCount, rolePool, base, selected,
             requiredRoleId, excludedRoleId, random);
         RoleDefinition role = modifiers.get(index);
         boolean includeFirst = random == null || random.nextBoolean();
@@ -133,12 +150,12 @@ public final class RosterPlanner {
             boolean include = attempt == 0 ? includeFirst : !includeFirst;
             if (include) {
                 selected.add(role);
-                RosterPlan plan = chooseModifiers(preset, playerCount, rolePool, base,
+                RosterPlan plan = chooseModifiers(configuration, playerCount, rolePool, base,
                     modifiers, index + 1, selected, requiredRoleId, excludedRoleId, random);
                 selected.removeLast();
                 if (plan != null) return plan;
             } else {
-                RosterPlan plan = chooseModifiers(preset, playerCount, rolePool, base,
+                RosterPlan plan = chooseModifiers(configuration, playerCount, rolePool, base,
                     modifiers, index + 1, selected, requiredRoleId, excludedRoleId, random);
                 if (plan != null) return plan;
             }
@@ -146,7 +163,7 @@ public final class RosterPlanner {
         return null;
     }
 
-    private RosterPlan fill(ArchetypePreset preset, int playerCount, Set<String> rolePool,
+    private RosterPlan fill(RosterConfiguration configuration, int playerCount, Set<String> rolePool,
             RosterCounts base, List<RoleDefinition> modifiersSelected,
             String requiredRoleId, String excludedRoleId, Random random) {
         RosterCounts actual = base;
@@ -181,28 +198,28 @@ public final class RosterPlanner {
                     || candidatesByArchetype.get(required.archetype().ordinal()).stream()
                         .noneMatch(role -> role.id().equals(requiredRoleId))) return null;
         }
-        return chooseRoles(preset, rolePool, actual, selected, candidatesByArchetype,
+        return chooseRoles(configuration, rolePool, actual, selected, candidatesByArchetype,
             requiredRoleId, 0, 0);
     }
 
-    private RosterPlan chooseRoles(ArchetypePreset preset, Set<String> rolePool, RosterCounts actual,
+    private RosterPlan chooseRoles(RosterConfiguration configuration, Set<String> rolePool, RosterCounts actual,
             List<RoleDefinition> selected, List<List<RoleDefinition>> candidatesByArchetype,
             String requiredRoleId, int archetypeIndex, int candidateIndex) {
         if (archetypeIndex == RoleArchetype.values().length) {
             if ((requiredRoleId == null || selected.stream().anyMatch(role -> role.id().equals(requiredRoleId)))
-                    && RosterPreflight.validate(preset, new RoleRoster(java.util.Map.of(), selected, actual),
-                    rolePool, content).isEmpty()) return new RosterPlan(selected, actual);
+                    && RosterPreflight.validate(configuration, new RoleRoster(java.util.Map.of(), selected, actual),
+                    content).isEmpty()) return new RosterPlan(selected, actual);
             return null;
         }
         RoleArchetype archetype = RoleArchetype.values()[archetypeIndex];
         int missing = actual.get(archetype) - (int) selected.stream()
             .filter(role -> role.archetype() == archetype).count();
-        if (missing == 0) return chooseRoles(preset, rolePool, actual, selected,
+        if (missing == 0) return chooseRoles(configuration, rolePool, actual, selected,
             candidatesByArchetype, requiredRoleId, archetypeIndex + 1, 0);
         List<RoleDefinition> candidates = candidatesByArchetype.get(archetypeIndex);
         for (int index = candidateIndex; index <= candidates.size() - missing; index++) {
             selected.add(candidates.get(index));
-            RosterPlan plan = chooseRoles(preset, rolePool, actual, selected,
+            RosterPlan plan = chooseRoles(configuration, rolePool, actual, selected,
                 candidatesByArchetype, requiredRoleId, archetypeIndex, index + 1);
             selected.removeLast();
             if (plan != null) return plan;

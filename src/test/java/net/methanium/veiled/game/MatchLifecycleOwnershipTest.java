@@ -32,7 +32,7 @@ class MatchLifecycleOwnershipTest {
         GameSession base = TestSessionFactory.create(1);
         var player = base.players().getFirst();
         GameSession session = new GameSession(base.matchId(), new FakeMatchHost(),
-            base.config(), base.publicPreset(), base.map(),
+            base.config(), base.rosterConfiguration(), base.map(),
             Map.of(player.id(), player), base.roster(), 17L, new HandStateService(),
             new MatchAuditStore(directory), ContentCatalog.fromRegistries());
 
@@ -68,7 +68,7 @@ class MatchLifecycleOwnershipTest {
         };
         var players = new java.util.LinkedHashMap<UUID, net.methanium.veiled.game.player.GamePlayer>();
         base.players().forEach(player -> players.put(player.id(), player));
-        GameSession session = new GameSession(base.matchId(), host, base.config(), base.publicPreset(),
+        GameSession session = new GameSession(base.matchId(), host, base.config(), base.rosterConfiguration(),
             base.map(), players, base.roster(), 17L, new HandStateService(),
             new MatchAuditStore(directory), ContentCatalog.fromRegistries());
 
@@ -113,7 +113,7 @@ class MatchLifecycleOwnershipTest {
         };
         var players = new java.util.LinkedHashMap<UUID, net.methanium.veiled.game.player.GamePlayer>();
         players.put(player.id(), player);
-        GameSession session = new GameSession(base.matchId(), host, base.config(), base.publicPreset(), base.map(),
+        GameSession session = new GameSession(base.matchId(), host, base.config(), base.rosterConfiguration(), base.map(),
             players, base.roster(), 17L, new HandStateService(), new MatchAuditStore(directory),
             ContentCatalog.fromRegistries());
 

@@ -8,7 +8,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.methanium.veiled.network.view.RolePublicView;
 import net.methanium.veiled.network.view.RoleSetupArchetypeView;
-import net.methanium.veiled.network.view.RoleSetupAvailability;
+import net.methanium.veiled.network.view.RosterPresetOptionView;
 import net.methanium.veiled.network.view.RoleSetupEntryView;
 import net.methanium.veiled.network.view.RoleSetupIssueSeverity;
 import net.methanium.veiled.network.view.RoleSetupIssueView;
@@ -23,8 +23,9 @@ public final class RoleSetupViewCodecGameTests {
         RolePublicView role = new RolePublicView("test", "role.test.name", "role.test.timing",
             "role.test.ability", "role.test.after_death", "GOOD", "VILLAGER", 2, 4, 3);
         RoleSetupView original = new RoleSetupView(42L, "auto_standard", 10,
+            List.of(new RosterPresetOptionView("auto_standard", true)),
             List.of(new RoleSetupArchetypeView("VILLAGER", 6, 11)),
-            List.of(new RoleSetupEntryView(role, true, RoleSetupAvailability.AVAILABLE)),
+            List.of(new RoleSetupEntryView(role, true, false, false)),
             List.of(new RoleSetupIssueView(RoleSetupIssueSeverity.ERROR, "role_pool.test",
                 "Example validation problem")));
         RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(),
@@ -44,7 +45,7 @@ public final class RoleSetupViewCodecGameTests {
             java.util.UUID.randomUUID(), java.util.UUID.randomUUID(), net.methanium.veiled.game.MatchPhase.NIGHT_SELECTION,
             0, 0L, new RolePublicView("test", "test", "test", "test", "test", "BAD", "ACCOMPLICE", 0, 0, 0), List.of(),
             true, false, false, 0, List.of(), List.of(), List.of(), List.of(member), List.of(), List.of(),
-            new net.methanium.veiled.network.view.ArchetypePresetView("test", 1, 10, 1, 1, 1, 1), List.of(), null,
+            new net.methanium.veiled.network.view.RosterConfigurationView(1, 1, 1, 1), List.of(), null,
             new net.methanium.veiled.network.view.NominationView(false,
                 net.methanium.veiled.game.ability.TargetSpec.publicPlayer(true, true)),
             new net.methanium.veiled.network.view.TableLayoutView(0, 0),

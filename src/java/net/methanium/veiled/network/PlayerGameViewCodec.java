@@ -166,19 +166,15 @@ public final class PlayerGameViewCodec {
             buffer.readEnum(PublicActionKind.class), AbilityTargetCodec.CODEC.decode(buffer));
     }
 
-    private static void preset(RegistryFriendlyByteBuf buffer, ArchetypePresetView value) {
-        string(buffer, value.id());
-        buffer.writeVarInt(value.minimumPlayers());
-        buffer.writeVarInt(value.maximumPlayers());
+    private static void roster(RegistryFriendlyByteBuf buffer, RosterConfigurationView value) {
         buffer.writeVarInt(value.villagers());
         buffer.writeVarInt(value.burdeners());
         buffer.writeVarInt(value.accomplices());
         buffer.writeVarInt(value.instigators());
     }
 
-    private static ArchetypePresetView preset(RegistryFriendlyByteBuf buffer) {
-        return new ArchetypePresetView(string(buffer), buffer.readVarInt(), buffer.readVarInt(),
-            buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt());
+    private static RosterConfigurationView roster(RegistryFriendlyByteBuf buffer) {
+        return new RosterConfigurationView(buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt());
     }
 
     private static void role(RegistryFriendlyByteBuf buffer, RolePublicView value) {
@@ -307,7 +303,7 @@ public final class PlayerGameViewCodec {
         list(buffer, view.badTeamMembers(), PlayerGameViewCodec::badTeamMember);
         list(buffer, view.players(), PlayerGameViewCodec::player);
         list(buffer, view.publicActions(), PlayerGameViewCodec::publicAction);
-        preset(buffer, view.publicPreset());
+        roster(buffer, view.publicRoster());
         list(buffer, view.roleGuide(), PlayerGameViewCodec::roleGuide);
         optional(buffer, view.requiredPosition(), PlayerGameViewCodec::position);
         nomination(buffer, view.nomination());
@@ -325,7 +321,7 @@ public final class PlayerGameViewCodec {
             list(buffer, PlayerGameViewCodec::ability), list(buffer, PlayerGameViewCodec::prompt),
             list(buffer, PlayerGameViewCodec::knowledge), list(buffer, PlayerGameViewCodec::badTeamMember),
             list(buffer, PlayerGameViewCodec::player),
-            list(buffer, PlayerGameViewCodec::publicAction), preset(buffer),
+            list(buffer, PlayerGameViewCodec::publicAction), roster(buffer),
             list(buffer, PlayerGameViewCodec::roleGuide), optional(buffer, PlayerGameViewCodec::position),
             nomination(buffer), tableLayout(buffer), meeting(buffer), vote(buffer), clientTiming(buffer),
             optional(buffer, PlayerGameViewCodec::result));

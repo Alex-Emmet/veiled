@@ -1,3 +1,3 @@
 package net.methanium.veiled.network.view;
 
-public record RoleSetupArchetypeView(String archetype, int presetCount, int selectedCandidates) {}
+public record RoleSetupArchetypeView(String archetype, int configuredCount, int enabledCandidates) {}

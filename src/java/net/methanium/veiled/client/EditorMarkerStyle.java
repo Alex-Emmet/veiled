@@ -13,6 +13,7 @@ public final class EditorMarkerStyle {
             case EXECUTION -> ParticleTypes.FLAME;
             case DAY -> ParticleTypes.SOUL_FIRE_FLAME;
             case PLAY_AREA -> ParticleTypes.WAX_ON;
+            case WARNING -> ParticleTypes.WAX_OFF;
             case INVALID -> ParticleTypes.CRIT;
         };
     }
@@ -24,6 +25,7 @@ public final class EditorMarkerStyle {
             case EXECUTION -> 0xFF5555;
             case DAY -> 0xFFFF55;
             case PLAY_AREA -> 0xFFFFFF;
+            case WARNING -> 0xFFAA00;
             case INVALID -> 0xFF3333;
         };
     }

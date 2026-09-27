@@ -408,7 +408,9 @@ public final class VeiledScreen
         var view = ClientGameState.view();
         if (view == null) return;
         Component phase = Component.translatable("phase.veiled." + view.phase().name().toLowerCase(java.util.Locale.ROOT));
-        Component preset = Component.translatable("screen.veiled.preset", view.publicPreset().id());
+        var counts = view.publicRoster();
+        Component preset = Component.translatable("screen.veiled.roster", counts.villagers(), counts.burdeners(),
+            counts.accomplices(), counts.instigators());
         graphics.text(font, phase, width - 10 - font.width(phase), 10, 0xFFFFFFFF, true);
         graphics.text(font, preset, width - 10 - font.width(preset), 10 + font.lineHeight + 3, 0xFFFFFFFF, true);
         long possible = view.roleGuide().stream()

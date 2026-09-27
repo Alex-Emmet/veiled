@@ -91,10 +91,9 @@ public final class MapEditorWorldController {
         } catch (RuntimeException exception) {
             failure = exception;
         }
-        try {
-            worlds.release(runtime);
-        } catch (RuntimeException cleanup) {
-            deferredCleanup.put(runtime.runtimeId(), runtime);
+        if (!releaseOrDefer(runtime, null, "Map migration " + mapId)) {
+            RuntimeException cleanup = new IllegalStateException(
+                "Runtime " + runtime.runtimeId() + " could not be released after migration");
             if (failure == null) failure = new IllegalStateException("Map migration " + mapId
                 + " was saved, but runtime " + runtime.runtimeId()
                 + " could not be released. Retry with /veiled map cleanup-runtimes.", cleanup);
@@ -234,6 +233,10 @@ public final class MapEditorWorldController {
 
     public boolean hasPendingPreparation() { return !pending.isEmpty(); }
 
+    public boolean hasPendingPreparationForMap(String mapId) {
+        return pending.values().stream().anyMatch(work -> work.mapId.equals(mapId));
+    }
+
     public boolean hasPendingPreparation(UUID administrator) {
         return pending.containsKey(administrator);
     }
@@ -246,13 +249,7 @@ public final class MapEditorWorldController {
         RuntimeMap runtime = runtimes.require(editor.getUUID());
         revisionCommitter.commit(runtime, definition, () -> maps.commitSave(editor, definition));
         availabilityChanged.run();
-        try {
-            release(editor, runtime);
-        } catch (RuntimeException cleanup) {
-            runtimes.remove(editor.getUUID(), runtime);
-            deferredCleanup.put(runtime.runtimeId(), runtime);
-            net.methanium.veiled.Veiled.LOGGER.error("Map {} was saved, but editor runtime {} entered deferred cleanup",
-                definition.id(), runtime.runtimeId(), cleanup);
+        if (!evacuateAndReleaseOrDefer(editor, runtime, "Saved map " + definition.id())) {
             throw new VeiledOperationException("Map was saved, but its editor runtime could not be released. The runtime was queued for cleanup.");
         }
     }
@@ -261,12 +258,21 @@ public final class MapEditorWorldController {
         PendingEditor work = pending.get(editor.getUUID());
         if (work != null) {
             work.cancelled = true;
+            availabilityChanged.run();
             return;
         }
         RuntimeMap runtime = runtimes.get(editor.getUUID());
-        if (runtime != null) release(editor, runtime);
+        RuntimeException cleanupFailure = null;
+        if (runtime != null) {
+            if (!evacuateAndReleaseOrDefer(editor, runtime, "Cancelled map edit")) {
+                cleanupFailure = new VeiledOperationException(
+                    "Map edit was cancelled, but its editor runtime could not be released. "
+                        + "The runtime was queued for cleanup.");
+            }
+        }
         maps.cancel(editor);
         availabilityChanged.run();
+        if (cleanupFailure != null) throw cleanupFailure;
     }
 
     public void deferDisconnected(UUID editorId) {
@@ -355,13 +361,37 @@ public final class MapEditorWorldController {
         }
     }
 
-    private void release(ServerPlayer editor, RuntimeMap runtime) {
+    private void evacuateEditor(ServerPlayer editor, RuntimeMap runtime) {
         editor.setGameMode(GameType.ADVENTURE);
         WorldLocation lobby = worlds.lobby();
         PlayerPersistenceAnchor.evacuate(editor, lobby);
         saveLobbyPosition(editor);
-        worlds.release(runtime);
-        runtimes.remove(editor.getUUID(), runtime);
+    }
+
+    private boolean evacuateAndReleaseOrDefer(
+            ServerPlayer editor,
+            RuntimeMap runtime,
+            String operation) {
+        evacuateEditor(editor, runtime);
+        return releaseOrDefer(runtime, editor.getUUID(), operation);
+    }
+
+    boolean releaseOrDefer(
+            RuntimeMap runtime,
+            UUID editorId,
+            String operation) {
+        try {
+            worlds.release(runtime);
+            if (editorId != null) runtimes.remove(editorId, runtime);
+            return true;
+        } catch (RuntimeException failure) {
+            if (editorId != null) runtimes.remove(editorId, runtime);
+            deferredCleanup.put(runtime.runtimeId(), runtime);
+            net.methanium.veiled.Veiled.LOGGER.error(
+                "{} could not release runtime {}. Runtime entered deferred cleanup.",
+                operation, runtime.runtimeId(), failure);
+            return false;
+        }
     }
 
     private void discard(ServerPlayer editor, RuntimeMap runtime) {

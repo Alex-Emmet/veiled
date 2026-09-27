@@ -4,9 +4,9 @@ import java.util.Map;
 import java.util.Set;
 
 import net.methanium.veiled.game.role.RosterCounts;
-import net.methanium.veiled.game.role.RoleDefinition;
-import net.methanium.veiled.game.role.RoleRegistry;
 
+/** @deprecated Use {@link RosterPreset} and resolve it to a {@code RosterConfiguration}. */
+@Deprecated
 public record ArchetypePreset(
     String id,
     PresetMode mode,
@@ -21,14 +21,6 @@ public record ArchetypePreset(
 
     public ArchetypePreset(String id, Map<Integer, RosterCounts> counts, Set<String> roleIds) {
         this(id, PresetMode.EXPLICIT, counts, roleIds, 0);
-    }
-
-    public Set<String> possibleRoleIds() {
-        if (mode == PresetMode.EXPLICIT) return explicitRoleIds;
-        return RoleRegistry.all().stream()
-            .filter(role -> role.scores().stability() >= Math.max(3, minimumStability))
-            .map(RoleDefinition::id)
-            .collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 
     public boolean supports(int playerCount) {

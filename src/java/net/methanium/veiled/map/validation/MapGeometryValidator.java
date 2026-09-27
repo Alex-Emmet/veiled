@@ -2,6 +2,7 @@ package net.methanium.veiled.map.validation;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntFunction;
 import net.methanium.veiled.map.CircularPlayArea;
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.PlayerSlot;
@@ -19,12 +20,12 @@ public final class MapGeometryValidator {
             requireInside(area, slot.house(), "playerSlots[" + index + "].house", issues);
             requireInside(area, slot.meetingSeat(), "playerSlots[" + index + "].meetingSeat", issues);
         }
-        warnOverlaps(map.playerSlots().stream().filter(java.util.Objects::nonNull)
-            .map(PlayerSlot::meetingSeat).toList(), "playerSlots.meetingSeat", issues);
+        warnOverlaps(map.playerSlots().stream().map(slot -> slot == null ? null : slot.meetingSeat()).toList(),
+            index -> "playerSlots[" + index + "].meetingSeat", "Meeting seat", issues);
         for (int index = 0; index < map.executionPositions().size(); index++) {
             requireInside(area, map.executionPositions().get(index), "executionPositions[" + index + "]", issues);
         }
-        warnOverlaps(map.executionPositions(), "executionPositions", issues);
+        warnOverlaps(map.executionPositions(), index -> "executionPositions[" + index + "]", "Execution position", issues);
         warnSeatExecutionOverlaps(map, issues);
         return new ValidationReport(issues);
     }
@@ -35,15 +36,18 @@ public final class MapGeometryValidator {
         }
     }
 
-    private static void warnOverlaps(List<PositionRegion> regions, String path, List<ValidationIssue> issues) {
+    private static void warnOverlaps(List<PositionRegion> regions, IntFunction<String> path,
+            String description, List<ValidationIssue> issues) {
         for (int first = 0; first < regions.size(); first++) {
             PositionRegion a = regions.get(first);
             if (a == null) continue;
             for (int second = first + 1; second < regions.size(); second++) {
                 PositionRegion b = regions.get(second);
                 if (b != null && overlaps(a, b)) {
-                    issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.position.overlap", path,
-                        "Positions " + first + " and " + second + " have overlapping regions"));
+                    issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.position.overlap", path.apply(first),
+                        description + " " + first + " overlaps " + second));
+                    issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.position.overlap", path.apply(second),
+                        description + " " + second + " overlaps " + first));
                 }
             }
         }
@@ -59,6 +63,9 @@ public final class MapGeometryValidator {
                     issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.position.overlap",
                         "playerSlots[" + seatIndex + "].meetingSeat", "Meeting seat " + seatIndex
                             + " overlaps execution position " + executionIndex));
+                    issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.position.overlap",
+                        "executionPositions[" + executionIndex + "]", "Execution position " + executionIndex
+                            + " overlaps meeting seat " + seatIndex));
                 }
             }
         }

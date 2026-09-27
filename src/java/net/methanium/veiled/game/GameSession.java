@@ -53,7 +53,8 @@ import net.methanium.veiled.game.player.SeatService;
 import net.methanium.veiled.game.prompt.PromptService;
 import net.methanium.veiled.game.role.RoleService;
 import net.methanium.veiled.game.role.RoleRoster;
-import net.methanium.veiled.game.role.EffectiveRolePool;
+import net.methanium.veiled.game.role.RosterConfiguration;
+import net.methanium.veiled.game.role.RosterCounts;
 import net.methanium.veiled.game.role.RosterPlanner;
 import net.methanium.veiled.game.role.RosterScenario;
 import net.methanium.veiled.game.role.RoleKnowledgeService;
@@ -71,11 +72,10 @@ import net.methanium.veiled.server.HandStateService;
 public final class GameSession {
     private final MatchId matchId;
     private final ContentCatalog content;
-    private final EffectiveRolePool rolePool;
+    private final RosterConfiguration rosterConfiguration;
     private final List<RosterScenario> publicRosterScenarios;
     private final GameConfig config;
     private final MapDefinition map;
-    private final ArchetypePreset publicPreset;
 
     private final Map<
         UUID,
@@ -127,53 +127,43 @@ public final class GameSession {
     private final Set<UUID> releasedParticipants = new java.util.HashSet<>();
     private final Set<UUID> endedViews = new java.util.HashSet<>();
 
-    public GameSession(
-        MatchHost host,
-        GameConfig config,
-        ArchetypePreset publicPreset,
-        MapDefinition map,
-        Map<UUID, GamePlayer> players,
-        RoleRoster preparedRoster,
-        long seed,
-        HandStateService hands,
-        MatchAuditStore auditStore
-    ) {
-        this(MatchId.create(), host, config, publicPreset, map, players, preparedRoster, seed, hands, auditStore,
-            ContentCatalog.fromRegistries());
+    @Deprecated
+    public GameSession(MatchId matchId, MatchHost host, GameConfig config, ArchetypePreset preset, MapDefinition map,
+            Map<UUID, GamePlayer> players, RoleRoster roster, long seed, HandStateService hands,
+            MatchAuditStore audits, ContentCatalog content, Set<String> roleIds) {
+        this(matchId, host, config, new RosterConfiguration(preset.countsFor(players.size()), roleIds), map,
+            players, roster, seed, hands, audits, content);
     }
 
-    public GameSession(
-        MatchHost host, GameConfig config, ArchetypePreset publicPreset, MapDefinition map,
-        Map<UUID, GamePlayer> players, RoleRoster preparedRoster, long seed, HandStateService hands,
-        MatchAuditStore auditStore, ContentCatalog content
-    ) {
-        this(MatchId.create(), host, config, publicPreset, map, players, preparedRoster, seed, hands, auditStore, content);
+    @Deprecated
+    public GameSession(MatchId matchId, MatchHost host, GameConfig config, ArchetypePreset preset, MapDefinition map,
+            Map<UUID, GamePlayer> players, RoleRoster roster, long seed, HandStateService hands,
+            MatchAuditStore audits, ContentCatalog content) {
+        this(matchId, host, config, new RosterConfiguration(preset.countsFor(players.size()),
+            content.possibleRoleIds(new net.methanium.veiled.config.RosterPreset(preset.id(), preset.mode(),
+                preset.countsByPlayerCount(), preset.explicitRoleIds(), preset.minimumStability()))), map,
+            players, roster, seed, hands, audits, content);
     }
 
-    public GameSession(
-        MatchId matchId, MatchHost host, GameConfig config, ArchetypePreset publicPreset, MapDefinition map,
-        Map<UUID, GamePlayer> players, RoleRoster preparedRoster, long seed, HandStateService hands,
-        MatchAuditStore auditStore, ContentCatalog content
-    ) {
-        this(matchId, host, config, publicPreset, map, players, preparedRoster, seed, hands, auditStore, content,
-            content.possibleRoleIds(publicPreset));
+    @Deprecated
+    public GameSession(MatchHost host, GameConfig config, ArchetypePreset preset, MapDefinition map,
+            Map<UUID, GamePlayer> players, RoleRoster roster, long seed, HandStateService hands,
+            MatchAuditStore audits, ContentCatalog content) {
+        this(MatchId.create(), host, config, preset, map, players, roster, seed, hands, audits, content);
     }
 
-    public GameSession(
-        MatchId matchId, MatchHost host, GameConfig config, ArchetypePreset publicPreset, MapDefinition map,
-        Map<UUID, GamePlayer> players, RoleRoster preparedRoster, long seed, HandStateService hands,
-        MatchAuditStore auditStore, ContentCatalog content, java.util.Set<String> roleIds
-    ) {
+    public GameSession(MatchId matchId, MatchHost host, GameConfig config, RosterConfiguration rosterConfiguration,
+            MapDefinition map, Map<UUID, GamePlayer> players, RoleRoster preparedRoster, long seed,
+            HandStateService hands, MatchAuditStore auditStore, ContentCatalog content) {
         this.matchId = java.util.Objects.requireNonNull(matchId);
         this.content = java.util.Objects.requireNonNull(content);
-        this.rolePool = new EffectiveRolePool(roleIds);
+        this.rosterConfiguration = java.util.Objects.requireNonNull(rosterConfiguration);
         this.publicRosterScenarios = new RosterPlanner(content)
-            .publicScenarios(publicPreset, players.size(), this.rolePool.roleIds());
+            .publicScenarios(rosterConfiguration, players.size());
         if (publicRosterScenarios.isEmpty()) {
-            throw new IllegalArgumentException("Match was created with a role pool that has no legal public roster scenario.");
+            throw new IllegalArgumentException("Match was created with no legal public roster scenario.");
         }
         this.config = config;
-        this.publicPreset = publicPreset;
         this.map = map;
         this.players = players;
         this.roster = preparedRoster;
@@ -220,8 +210,11 @@ public final class GameSession {
     }
 
     public java.util.Set<String> possibleRoleIds() {
-        return rolePool.roleIds();
+        return rosterConfiguration.possibleRoleIds();
     }
+
+    public RosterConfiguration rosterConfiguration() { return rosterConfiguration; }
+    public RosterCounts publicRosterCounts() { return rosterConfiguration.publicCounts(); }
 
     public List<RosterScenario> publicRosterScenarios() {
         return publicRosterScenarios;
@@ -292,10 +285,6 @@ public final class GameSession {
                 )
             )
             .toList();
-    }
-
-    public ArchetypePreset publicPreset() {
-        return publicPreset;
     }
 
     public RoleRoster roster() {

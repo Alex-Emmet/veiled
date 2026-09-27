@@ -72,6 +72,8 @@ class CoreContentTest {
         var revival = AbilityRegistry.get("shabaloth_revival");
         assertEquals(ResolutionStep.POST_LETHAL, revival.resolutionStep());
         assertEquals(DeliveryTiming.IMMEDIATE, revival.deliveryTiming());
+        assertEquals(net.methanium.veiled.game.ability.TargetValidationPolicy.SELECTION_ONLY,
+            AbilityRegistry.get("dreamer_info").targetValidationPolicy());
     }
 
     @Test

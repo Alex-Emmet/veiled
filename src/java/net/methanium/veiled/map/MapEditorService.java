@@ -152,7 +152,7 @@ public final class MapEditorService {
 
     public synchronized net.methanium.veiled.map.validation.ValidationReport validationReport(ServerPlayer admin) {
         MapDraft draft = editing(admin.getUUID());
-        if (draft == null) throw new IllegalStateException("No map edit in progress");
+        if (draft == null) throw new VeiledOperationException("No map edit in progress.");
         return maps.validateDefinition(draft.build());
     }
 
@@ -192,8 +192,9 @@ public final class MapEditorService {
     }
     public synchronized int addSlot(ServerPlayer admin) {
         MapDraft draft = draft(admin);
-        session(admin).mutate(MapDraft::addPlayerSlot);
-        publishChanged(admin.getUUID());
+        if (session(admin).mutate(MapDraft::addPlayerSlot)) {
+            publishChanged(admin.getUUID());
+        }
         return draft.playerSlots().size() - 1;
     }
     public synchronized void removeSlot(ServerPlayer admin, int index) { mutate(admin, draft -> draft.removePlayerSlot(index)); }
@@ -214,8 +215,9 @@ public final class MapEditorService {
     public synchronized void removeExecutionPosition(ServerPlayer admin, int index) { mutate(admin, draft -> draft.removeExecutionPosition(index)); }
 
     private void mutate(ServerPlayer admin, Consumer<MapDraft> mutation) {
-        session(admin).mutate(mutation);
-        publishChanged(admin.getUUID());
+        if (session(admin).mutate(mutation)) {
+            publishChanged(admin.getUUID());
+        }
     }
 
     private void publishChanged(UUID administrator) {

@@ -28,6 +28,18 @@ final class MapGeometryValidatorTest {
             List.of(region(10, -10))), "map.position.overlap"));
     }
 
+    @Test
+    void overlapWarningsIdentifyBothMarkerPaths() {
+        var report = validator.validate(map(
+            List.of(region(10, -10), region(10, 10), region(-10, 10), region(-10, -10)),
+            List.of(region(10, -10))));
+
+        assertTrue(report.issues().stream().anyMatch(issue ->
+            issue.path().equals("playerSlots[0].meetingSeat")));
+        assertTrue(report.issues().stream().anyMatch(issue ->
+            issue.path().equals("executionPositions[0]")));
+    }
+
     private boolean hasIssue(MapDefinition map, String code) {
         return validator.validate(map).issues().stream().anyMatch(issue -> issue.code().equals(code));
     }

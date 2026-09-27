@@ -29,17 +29,29 @@ public final class RosterAllocator {
         this.planner = planner;
     }
 
-    public RoleRoster allocate(List<UUID> playerIds, ArchetypePreset preset,
+    @Deprecated
+    public RoleRoster allocate(List<UUID> playerIds, ArchetypePreset preset, Set<String> roles,
             List<RoleDefinition> forcedRoles, Random random) {
-        return allocate(playerIds, preset, content.possibleRoleIds(preset), forcedRoles, random);
+        return allocate(playerIds, new RosterConfiguration(preset.countsFor(playerIds.size()), roles), forcedRoles, random);
     }
 
-    public RoleRoster allocate(List<UUID> playerIds, ArchetypePreset preset, Set<String> rolePool,
+    @Deprecated
+    public RoleRoster allocate(List<UUID> playerIds, ArchetypePreset preset,
+            List<RoleDefinition> forcedRoles, Random random) {
+        return allocate(playerIds, preset, content.possibleRoleIds(toRosterPreset(preset)), forcedRoles, random);
+    }
+
+    private static net.methanium.veiled.config.RosterPreset toRosterPreset(ArchetypePreset preset) {
+        return new net.methanium.veiled.config.RosterPreset(preset.id(), preset.mode(), preset.countsByPlayerCount(),
+            preset.explicitRoleIds(), preset.minimumStability());
+    }
+
+    public RoleRoster allocate(List<UUID> playerIds, RosterConfiguration configuration,
             List<RoleDefinition> forcedRoles, Random random) {
         if (Set.copyOf(playerIds).size() != playerIds.size()) {
             throw new IllegalArgumentException("Player IDs must be unique");
         }
-        RosterPlan plan = planner.plan(preset, playerIds.size(), rolePool, forcedRoles, random);
+        RosterPlan plan = planner.plan(configuration, playerIds.size(), forcedRoles, random);
         List<RoleDefinition> selected = new ArrayList<>(plan.selectedRoles());
         Collections.shuffle(selected, random);
         List<UUID> shuffledPlayers = new ArrayList<>(playerIds);

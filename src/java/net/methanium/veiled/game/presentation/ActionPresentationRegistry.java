@@ -16,6 +16,9 @@ public final class ActionPresentationRegistry {
     public static final String GUESS = "guess";
     public static final String CHOOSE = "choose";
     public static final String PICK_MASTER = "pick_master";
+    public static final String PLAYER_TARGET = "player_target";
+    public static final String NOMINATION_CANDIDATE = "nomination_candidate";
+    public static final String MOONCHILD_CHOICE = "moonchild_choice";
 
     private static final ActionPresentation GENERIC_PRESENTATION =
         new ActionPresentation(GENERIC);
