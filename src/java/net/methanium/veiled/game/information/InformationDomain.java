@@ -22,7 +22,24 @@ public interface InformationDomain {
         return values;
     }
 
+    default boolean hasAlternative(GameSession session, ObservationRequest request) {
+        InformationValue truth = request.mechanicalValue();
+        return validatedCandidates(session, request).stream().anyMatch(value -> !value.equals(truth));
+    }
+
+    default List<InformationValue> validatedUnreliableCandidates(GameSession session, ObservationRequest request) {
+        List<InformationValue> values = validatedCandidates(session, request);
+        if (values.stream().noneMatch(value -> !value.equals(request.mechanicalValue()))) {
+            throw new IllegalStateException("Unreliable information domain contains no alternative to the mechanical truth");
+        }
+        return values;
+    }
+
     default InformationValue sample(GameSession session, ObservationRequest request) {
         return session.random().choose(validatedCandidates(session, request));
+    }
+
+    default InformationValue sampleUnreliable(GameSession session, ObservationRequest request) {
+        return session.random().choose(validatedUnreliableCandidates(session, request));
     }
 }

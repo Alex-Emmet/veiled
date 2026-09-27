@@ -110,6 +110,13 @@ public final class MatchLedger {
     public List<VoteRecord> votes() { return List.copyOf(votes); }
     public List<ExecutionRecord> executions() { return List.copyOf(executions); }
     public List<DeathRecord> deaths() { return List.copyOf(deaths); }
+    public Optional<DeathRecord> latestDeath(UUID player) {
+        for (int index = deaths.size() - 1; index >= 0; index--) {
+            DeathRecord death = deaths.get(index);
+            if (death.victim().equals(player)) return Optional.of(death);
+        }
+        return Optional.empty();
+    }
     public List<MeetingRecord> meetings() { return List.copyOf(meetings); }
     public List<RoleChangeRecord> roleChanges() { return List.copyOf(roleChanges); }
     public List<PublicActionRecord> publicActions() { return List.copyOf(publicActions); }

@@ -2,6 +2,7 @@ package net.methanium.veiled.game;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.UUID;
 
@@ -16,18 +17,28 @@ import net.methanium.veiled.game.information.ObservationType;
 
 class InformationDysfunctionTest {
     @Test
-    void unreliableInformationMayStillBeTruthful() {
+    void singletonUnreliableDomainIsRejected() {
         GameSession session = TestSessionFactory.create(1);
         var player = session.players().getFirst();
         InformationValue truth = InformationValue.yesNo(true);
         InformationDomain returnsTruth = (ignoredSession, request) -> java.util.List.of(truth);
 
-        session.information().resolve(
+        assertThrows(IllegalStateException.class, () -> session.information().resolve(
             ObservationRequest.modifiable(player.id(), null, ObservationType.BOOLEAN_RESULT,
-                truth, InformationRecipientPolicy.ALIVE_ONLY, returnsTruth).forcedUnreliable(),
-            DeliveryTiming.IMMEDIATE);
+                truth, InformationRecipientPolicy.ALIVE_ONLY, returnsTruth).forcedUnreliable(), DeliveryTiming.IMMEDIATE));
+    }
 
-        assertEquals(truth, player.knowledge().entries().getFirst().value());
+    @Test
+    void unreliableDomainContainsTruthAndAlternative() {
+        GameSession session = TestSessionFactory.create(1);
+        var player = session.players().getFirst();
+        InformationValue truth = InformationValue.yesNo(true);
+        InformationDomain domain = net.methanium.veiled.game.information.InformationDomains.booleanResult();
+        var request = ObservationRequest.modifiable(player.id(), null, ObservationType.BOOLEAN_RESULT,
+            truth, InformationRecipientPolicy.ALIVE_ONLY, domain).forcedUnreliable();
+
+        assertTrue(domain.validatedUnreliableCandidates(session, request).containsAll(java.util.List.of(
+            InformationValue.yesNo(false), InformationValue.yesNo(true))));
     }
 
     @Test

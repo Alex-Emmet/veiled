@@ -67,6 +67,14 @@ public final class RosterPlanner {
         return Optional.ofNullable(search(configuration, playerCount, List.of(), roleId, null, null));
     }
 
+    public Optional<RosterPlan> findIncludingExcluding(RosterConfiguration configuration, int playerCount,
+            String requiredRoleId, String excludedRoleId) {
+        Set<String> rolePool = configuration.possibleRoleIds();
+        if (requiredRoleId.equals(excludedRoleId) || !rolePool.contains(requiredRoleId)
+                || !content.roles().containsKey(requiredRoleId)) return Optional.empty();
+        return Optional.ofNullable(search(configuration, playerCount, List.of(), requiredRoleId, excludedRoleId, null));
+    }
+
     public Optional<RosterPlan> findExcluding(RosterConfiguration configuration, int playerCount, String roleId) {
         return Optional.ofNullable(search(configuration, playerCount, List.of(), null, roleId, null));
     }

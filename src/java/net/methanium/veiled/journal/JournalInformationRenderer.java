@@ -34,8 +34,8 @@ public final class JournalInformationRenderer {
 
     private static String clockmaker(InformationValue value) {
         int distance = value.integerValue();
-        if (distance == 0) return "no Instigator and Accomplice pair is in play";
-        return "the nearest Instigator and Accomplice are " + distance + (distance == 1 ? " seat apart" : " seats apart");
+        if (distance == 0) return "no registered Instigator-Accomplice pair existed for this reading";
+        return "the nearest registered Instigator and Accomplice are " + distance + (distance == 1 ? " seat apart" : " seats apart");
     }
 
     private static String bool(InformationValue value, String yes, String no) {
@@ -49,7 +49,7 @@ public final class JournalInformationRenderer {
             default -> "Accomplice";
         };
         var candidate = value.candidateRole();
-        if (candidate.noneInPlay()) return "no " + archetype + " candidate is in play for this reading";
+        if (candidate.noneInPlay()) return "nobody registered as an " + archetype + " for this reading";
         return "one of " + format.players(candidate.players()) + " is the " + format.role(candidate.roleId());
     }
 }

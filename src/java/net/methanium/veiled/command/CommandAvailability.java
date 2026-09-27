@@ -1,7 +1,5 @@
 package net.methanium.veiled.command;
 
-import java.util.UUID;
-
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.VeiledPermissions;
 import net.minecraft.commands.CommandSourceStack;
@@ -15,8 +13,7 @@ final class CommandAvailability {
         if (player == null) return false;
 
         var manager = ServerRuntime.find(source.getServer());
-        return manager != null
-            && manager.administrationAvailability(player.getUUID()).canConfigureWaiting();
+        return manager != null && manager.commandVisibility().waitingOperational();
     }
 
     static boolean adminCanConfigure(CommandSourceStack source) {
@@ -25,10 +22,7 @@ final class CommandAvailability {
         var manager = ServerRuntime.find(source.getServer());
         if (manager == null) return false;
 
-        UUID administrator = source.getEntity() instanceof ServerPlayer player
-            ? player.getUUID()
-            : null;
-        return manager.administrationAvailability(administrator).canConfigureWaiting();
+        return manager.commandVisibility().waitingOperational();
     }
 
     static boolean adminCanOpenEditor(CommandSourceStack source) {
@@ -71,41 +65,43 @@ final class CommandAvailability {
     static boolean adminHasPendingCleanup(CommandSourceStack source) {
         if (!VeiledPermissions.canAdminister(source)) return false;
         var manager = ServerRuntime.find(source.getServer());
-        return manager != null && manager.hasPendingCleanup();
+        return manager != null && manager.commandVisibility().pendingCleanup();
     }
 
     static boolean adminCanCleanupMapRuntimes(CommandSourceStack source) {
-        if (!adminCanConfigure(source)) return false;
         var manager = ServerRuntime.find(source.getServer());
-        return manager != null && manager.hasDeferredMapCleanup();
+        return VeiledPermissions.canAdminister(source) && manager != null
+            && manager.commandVisibility().canCleanupMapRuntimes();
     }
 
     static boolean adminCanMigrateMapWorld(CommandSourceStack source) {
-        if (!adminCanConfigure(source) || !(source.getEntity() instanceof ServerPlayer)) return false;
+        if (!VeiledPermissions.canAdminister(source) || !(source.getEntity() instanceof ServerPlayer)) return false;
         var manager = ServerRuntime.find(source.getServer());
-        return manager != null && !manager.maps().legacyMaps().isEmpty();
+        return manager != null && manager.commandVisibility().canMigrateMapWorld();
     }
 
     static boolean adminCanForceNight(CommandSourceStack source) {
         if (!VeiledPermissions.canAdminister(source)) return false;
         var manager = ServerRuntime.find(source.getServer());
-        return manager != null && manager.canForceNightProgress();
+        return manager != null && manager.commandVisibility().canForceNight();
     }
 
     static boolean adminCanEnableRole(CommandSourceStack source) {
-        return adminCanConfigure(source) && manager(source).hasRolesToEnable();
+        var manager = ServerRuntime.find(source.getServer());
+        return VeiledPermissions.canAdminister(source) && manager != null
+            && manager.commandVisibility().canEnableRole();
     }
 
     static boolean adminCanDisableRole(CommandSourceStack source) {
-        return adminCanConfigure(source) && manager(source).hasRolesToDisable();
+        var manager = ServerRuntime.find(source.getServer());
+        return VeiledPermissions.canAdminister(source) && manager != null
+            && manager.commandVisibility().canDisableRole();
     }
 
     static boolean adminCanClearConfig(CommandSourceStack source) {
-        return adminCanConfigure(source) && manager(source).hasGameOverrides();
-    }
-
-    private static net.methanium.veiled.server.GameManager manager(CommandSourceStack source) {
-        return ServerRuntime.find(source.getServer());
+        var manager = ServerRuntime.find(source.getServer());
+        return VeiledPermissions.canAdminister(source) && manager != null
+            && manager.commandVisibility().canClearConfig();
     }
 
     static boolean adminCanCancelEditor(CommandSourceStack source) {
@@ -120,13 +116,13 @@ final class CommandAvailability {
     static boolean adminCanStart(CommandSourceStack source) {
         if (!VeiledPermissions.canAdminister(source)) return false;
         var manager = ServerRuntime.find(source.getServer());
-        return manager != null && manager.administrationAvailability(null).canStart();
+        return manager != null && manager.commandVisibility().canStart();
     }
 
     static boolean adminCanStop(CommandSourceStack source) {
         if (!VeiledPermissions.canAdminister(source)) return false;
         var manager = ServerRuntime.find(source.getServer());
-        return manager != null && manager.administrationAvailability(null).canStop();
+        return manager != null && manager.commandVisibility().canStop();
     }
 
     private static ServerPlayer player(CommandSourceStack source) {

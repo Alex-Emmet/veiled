@@ -34,6 +34,7 @@ public final class RoleSetupScreen extends Screen {
     protected void init() {
         RoleSetupView view = ClientRoleSetupState.view();
         if (view == null) return;
+        addArchetypeControls(view);
         int listTop = listTop(view);
         int navigationY = navigationY();
         int backY = backY();
@@ -94,6 +95,20 @@ public final class RoleSetupScreen extends Screen {
             .bounds(width / 2 - 100, backY, 200, 20).build());
     }
 
+    private void addArchetypeControls(RoleSetupView view) {
+        int y = 48;
+        for (RoleSetupArchetypeView summary : view.archetypes()) {
+            RoleArchetype archetype = RoleArchetype.valueOf(summary.archetype());
+            addRenderableWidget(Button.builder(Component.literal("-"), ignored ->
+                changeArchetypeCount(view, archetype, -1))
+                .bounds(width / 2 - 40, y, 20, 20).build());
+            addRenderableWidget(Button.builder(Component.literal("+"), ignored ->
+                changeArchetypeCount(view, archetype, 1))
+                .bounds(width / 2 - 15, y, 20, 20).build());
+            y += 22;
+        }
+    }
+
     private void sendOperation(RolePoolOperation operation) {
         ClientPlayNetworking.send(new RolePoolOperationPayload(operation));
     }
@@ -137,23 +152,18 @@ public final class RoleSetupScreen extends Screen {
         super.extractRenderState(graphics, mouseX, mouseY, delta);
         RoleSetupView view = ClientRoleSetupState.view();
         if (view != null) {
-            Component preset = Component.translatable("screen.veiled.role_setup.source",
-                view.sourcePresetId() == null ? Component.translatable("screen.veiled.role_setup.custom") : Component.translatable("screen.veiled.role_setup.based_on", view.sourcePresetId()));
-            graphics.text(font, preset, width / 2 - font.width(preset) / 2, 22, 0xFFFFFFFF, true);
+            Component source = view.sourcePresetId() == null
+                ? Component.translatable("screen.veiled.role_setup.custom")
+                : Component.translatable("screen.veiled.role_setup.based_on", view.sourcePresetId());
+            graphics.text(font, source, width / 2 - font.width(source) / 2, 22, 0xFFFFFFFF, true);
             Component players = Component.translatable("screen.veiled.role_setup.players", view.playerCount());
             graphics.text(font, players, width / 2 - font.width(players) / 2, 34, 0xFFFFFFFF, false);
             int summaryY = 48;
             for (var summary : view.archetypes()) {
-                RoleArchetype archetype = RoleArchetype.valueOf(summary.archetype());
                 Component line = archetypeName(summary.archetype()).copy().append(Component.literal("  " + summary.configuredCount()));
                 graphics.text(font, line, width / 2 - 150, summaryY + 5, 0xFFFFFFFF, false);
                 graphics.text(font, Component.translatable("screen.veiled.role_setup.enabled_candidates", summary.enabledCandidates()), width / 2 + 55,
                     summaryY + 5, 0xFFFFFFFF, false);
-                final int countDelta = 1;
-                addRenderableWidget(Button.builder(Component.literal("-"), ignored -> changeArchetypeCount(view, archetype, -countDelta))
-                    .bounds(width / 2 - 40, summaryY, 20, 20).build());
-                addRenderableWidget(Button.builder(Component.literal("+"), ignored -> changeArchetypeCount(view, archetype, countDelta))
-                    .bounds(width / 2 - 15, summaryY, 20, 20).build());
                 summaryY += 22;
             }
             int listTop = listTop(view);
@@ -183,10 +193,25 @@ public final class RoleSetupScreen extends Screen {
     }
 
     private void changeArchetypeCount(RoleSetupView view, RoleArchetype target, int delta) {
-        int[] counts = view.archetypes().stream().mapToInt(RoleSetupArchetypeView::configuredCount).toArray();
-        int index = target.ordinal();
-        counts[index] += delta;
-        if (counts[index] < 0) return;
-        ClientPlayNetworking.send(new SetRosterCountsPayload(counts[0], counts[1], counts[2], counts[3]));
+        int villagers = configuredCount(view, RoleArchetype.VILLAGER);
+        int burdeners = configuredCount(view, RoleArchetype.BURDENER);
+        int accomplices = configuredCount(view, RoleArchetype.ACCOMPLICE);
+        int instigators = configuredCount(view, RoleArchetype.INSTIGATOR);
+        switch (target) {
+            case VILLAGER -> villagers += delta;
+            case BURDENER -> burdeners += delta;
+            case ACCOMPLICE -> accomplices += delta;
+            case INSTIGATOR -> instigators += delta;
+        }
+        if (villagers < 0 || burdeners < 0 || accomplices < 0 || instigators < 0) return;
+        ClientPlayNetworking.send(new SetRosterCountsPayload(villagers, burdeners, accomplices, instigators));
+    }
+
+    private int configuredCount(RoleSetupView view, RoleArchetype archetype) {
+        return view.archetypes().stream()
+            .filter(summary -> summary.archetype().equals(archetype.name()))
+            .findFirst()
+            .orElseThrow(() -> new IllegalStateException("Missing archetype summary: " + archetype))
+            .configuredCount();
     }
 }

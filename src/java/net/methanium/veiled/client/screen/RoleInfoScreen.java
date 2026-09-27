@@ -45,7 +45,9 @@ public final class RoleInfoScreen extends VeiledSubScreen {
             ClientPlayNetworking.send(new SetRoleEnabledPayload(role.id(), !entry.enabled())))
             .bounds(width / 2 - 150, 28, 30, 20).build();
         addRenderableWidget(checkbox);
-        Button state = Button.builder(Component.translatable("screen.veiled.role_setup.possible"), ignored -> {})
+        String stateKey = entry.guaranteed() ? "screen.veiled.role_setup.guaranteed"
+            : entry.impossible() ? "screen.veiled.role_setup.impossible" : "screen.veiled.role_setup.possible";
+        Button state = Button.builder(Component.translatable(stateKey), ignored -> {})
             .bounds(width / 2 - 116, 28, 156, 20).build();
         state.active = false;
         addRenderableWidget(state);

@@ -8,11 +8,22 @@ import java.util.Set;
 
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.role.RoleArchetype;
+import net.methanium.veiled.game.role.RosterConfiguration;
+import net.methanium.veiled.game.role.RosterPlanner;
+import net.methanium.veiled.game.role.RosterScenario;
 
 public final class PublicRosterPossibilities {
     private record EvilArchetypeCounts(int instigators, int accomplices) {}
 
     private PublicRosterPossibilities() {}
+
+    public static PublicRosterModel model(GameSession session) {
+        return new PublicRosterModel(session.players().size(), session.publicRosterScenarios());
+    }
+
+    public static PublicRosterModel model(RosterConfiguration configuration, int playerCount, RosterPlanner planner) {
+        return new PublicRosterModel(playerCount, planner.publicScenarios(configuration, playerCount));
+    }
 
     public static List<PublicRosterScenario> scenarios(GameSession session) {
         return session.publicRosterScenarios().stream()
@@ -26,30 +37,58 @@ public final class PublicRosterPossibilities {
     }
 
     public static Set<Integer> possibleStartingEvilRegistrations(GameSession session) {
+        return possibleStartingEvilRegistrations(model(session));
+    }
+
+    public static Set<Integer> possibleStartingEvilRegistrations(PublicRosterModel model) {
         Set<Integer> values = new LinkedHashSet<>();
-        for (PublicRosterScenario scenario : scenarios(session)) {
-            int normalBad = scenario.counts().accomplices() + scenario.counts().instigators();
+        for (RosterScenario scenario : model.scenarios()) {
+            int normalBad = scenario.actualCounts().accomplices() + scenario.actualCounts().instigators();
             values.add(normalBad);
-            if (scenario.canContainRole(session, "spy")) values.add(Math.max(0, normalBad - 1));
-            if (scenario.canContainRole(session, "recluse")) {
-                values.add(Math.min(session.players().size(), normalBad + 1));
+            if (scenario.canContain("spy")) values.add(Math.max(0, normalBad - 1));
+            if (scenario.canContain("recluse")) {
+                values.add(Math.min(model.playerCount(), normalBad + 1));
             }
         }
         if (values.isEmpty()) {
-            for (int evil = 0; evil <= session.players().size(); evil++) values.add(evil);
+            for (int evil = 0; evil <= model.playerCount(); evil++) values.add(evil);
         }
         return Set.copyOf(values);
     }
 
     public static Set<Integer> possibleChefCounts(GameSession session) {
-        int players = session.players().size();
+        return possibleChefCounts(model(session));
+    }
+
+    public static Set<Integer> possibleChefCounts(PublicRosterModel model) {
+        int players = model.playerCount();
         Set<Integer> result = new LinkedHashSet<>();
-        for (int evil : possibleStartingEvilRegistrations(session)) {
+        for (int evil : possibleStartingEvilRegistrations(model)) {
             if (evil == 0) { result.add(0); continue; }
             if (evil == players) { result.add(players); continue; }
             int maximumRuns = Math.min(evil, players - evil);
             for (int runs = 1; runs <= maximumRuns; runs++) result.add(evil - runs);
         }
+        return Set.copyOf(result);
+    }
+
+    public static Set<Integer> possibleClockmakerDistances(PublicRosterModel model) {
+        Set<Integer> result = new java.util.TreeSet<>();
+        for (RosterScenario scenario : model.scenarios()) {
+            int instigators = scenario.actualCounts().instigators();
+            int accomplices = scenario.actualCounts().accomplices();
+            List<EvilArchetypeCounts> baseStates = new ArrayList<>();
+            baseStates.add(new EvilArchetypeCounts(instigators, accomplices));
+            if (scenario.canContain("spy") && accomplices > 0) baseStates.add(new EvilArchetypeCounts(instigators, accomplices - 1));
+            for (EvilArchetypeCounts state : baseStates) {
+                result.addAll(possibleNearestDistances(model.playerCount(), state.instigators(), state.accomplices()));
+                if (scenario.canContain("recluse")) {
+                    result.addAll(possibleNearestDistances(model.playerCount(), state.instigators() + 1, state.accomplices()));
+                    result.addAll(possibleNearestDistances(model.playerCount(), state.instigators(), state.accomplices() + 1));
+                }
+            }
+        }
+        if (result.isEmpty()) result.add(0);
         return Set.copyOf(result);
     }
 

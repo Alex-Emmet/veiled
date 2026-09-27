@@ -35,7 +35,7 @@ public final class InformationService {
             request.recipientPolicy(), session.round(), session.phase(), sourceAbilityId, request.forceUnreliable(), provenance);
         if (request.modificationPolicy() == InformationModificationPolicy.MODIFIABLE
                 && request.forceUnreliable()) {
-            InformationValue delivered = request.domain().sample(session, request);
+            InformationValue delivered = request.domain().sampleUnreliable(session, request);
             if (delivered == null) throw new IllegalStateException("Information domain returned null for " + request.type());
             if (delivered.type() != truth.type()) {
                 throw new IllegalStateException("Information domain changed type from " + truth.type() + " to " + delivered.type());

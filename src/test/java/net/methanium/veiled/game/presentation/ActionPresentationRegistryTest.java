@@ -38,4 +38,16 @@ final class ActionPresentationRegistryTest {
             .toList();
         org.junit.jupiter.api.Assertions.assertTrue(missing.isEmpty(), "Missing action presentations: " + missing);
     }
+
+    @Test
+    void specialTargetPresentationsAreStable() {
+        assertEquals(ActionPresentationRegistry.NOMINATION_CANDIDATE,
+            ActionPresentationRegistry.presentationIdForAbility("advocate_choose"));
+        assertEquals(ActionPresentationRegistry.NOMINATION_CANDIDATE,
+            ActionPresentationRegistry.presentationIdForAbility("agitator_choose"));
+        assertEquals(ActionPresentationRegistry.PICK_MASTER,
+            ActionPresentationRegistry.presentationIdForAbility("butler_pick_master"));
+        assertEquals(ActionPresentationRegistry.MOONCHILD_CHOICE,
+            ActionPresentationRegistry.presentationIdForAbility("moonchild_choice"));
+    }
 }

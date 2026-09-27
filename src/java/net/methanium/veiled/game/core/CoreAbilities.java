@@ -181,8 +181,10 @@ public final class CoreAbilities {
             for (UUID neighbor : neighbors) {
                 if (context.registration().resolve(neighbor).team() == Team.BAD) count++;
             }
-            observe(effects, owner.id(), null, ObservationType.COUNT_RESULT, InformationValue.integer(count),
-                InformationRecipientPolicy.ALIVE_ONLY, CoreInformationDomains.empath(context, neighbors.size()));
+            var domain = CoreInformationDomains.empath(context, neighbors.size());
+            var request = net.methanium.veiled.game.action.ObservationRequest.modifiable(owner.id(), null,
+                ObservationType.COUNT_RESULT, InformationValue.integer(count), InformationRecipientPolicy.ALIVE_ONLY, domain);
+            net.methanium.veiled.game.information.InformationSafety.observeIfAmbiguous(context, effects, request);
             return true;
         });
         AbilityBuilders.nightlyInfo("undertaker_info", AbilityAvailability.NOT_FIRST_NIGHT, DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
@@ -198,8 +200,10 @@ public final class CoreAbilities {
         AbilityBuilders.nightlyInfo("oracle_info", AbilityAvailability.NOT_FIRST_NIGHT, DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
             int count = (int) context.session().players().stream().filter(player -> !player.alive())
                 .filter(player -> context.registration().resolve(player.id()).team() == Team.BAD).count();
-            observe(effects, intent.actorId(), null, ObservationType.COUNT_RESULT, InformationValue.integer(count),
-                InformationRecipientPolicy.ALIVE_ONLY, CoreInformationDomains.oracle(context));
+            var request = net.methanium.veiled.game.action.ObservationRequest.modifiable(intent.actorId(), null,
+                ObservationType.COUNT_RESULT, InformationValue.integer(count), InformationRecipientPolicy.ALIVE_ONLY,
+                CoreInformationDomains.oracle(context));
+            net.methanium.veiled.game.information.InformationSafety.observeIfAmbiguous(context, effects, request);
             return true;
         });
         AbilityBuilders.nightlyInfo("town_crier_info", AbilityAvailability.NOT_FIRST_NIGHT, DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
@@ -280,9 +284,7 @@ public final class CoreAbilities {
             var eligible = context.session().ledger().deaths().stream()
                 .filter(death -> death.round() < context.session().round())
                 .filter(death -> !context.session().player(death.victim()).alive())
-                .filter(death -> context.session().ledger().deaths().stream()
-                    .filter(current -> current.victim().equals(death.victim()))
-                    .max(java.util.Comparator.comparingInt(net.methanium.veiled.game.death.DeathRecord::round))
+                .filter(death -> context.session().ledger().latestDeath(death.victim())
                     .filter(current -> current == death).isPresent())
                 .filter(death -> death.sources().stream().anyMatch(source -> owner.id().equals(source.actor())
                     && "shabaloth_kill".equals(source.abilityId())))
@@ -304,8 +306,8 @@ public final class CoreAbilities {
                 }
                 return true;
             });
-        AbilityBuilders.dayAction("juggler_guesses", TargetRules.guessList(0, 5),
-            new TargetSpec(net.methanium.veiled.game.ability.TargetInputKind.GUESS_LIST, 0, 5, false, false),
+        AbilityBuilders.dayAction("juggler_guesses", TargetRules.guessList(1, 5),
+            new TargetSpec(net.methanium.veiled.game.ability.TargetInputKind.GUESS_LIST, 1, 5, false, false),
             AbilityAvailability.FIRST_DAY_ONLY, 1, UseResetPolicy.NEVER, ActionVisibility.PUBLIC,
             DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
                 var guesses = ((AbilityTarget.GuessListTarget) intent.target()).guesses();

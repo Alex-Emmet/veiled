@@ -22,7 +22,7 @@ final class DiagramInteractionController {
     private final ClientActionSink actions;
     private InteractionSource source;
     private TargetSpec targetSpec;
-    private String abilityId;
+    private String presentationId;
     private final LinkedHashSet<UUID> selectedPlayers = new LinkedHashSet<>();
     private final List<PlayerRoleGuess> guesses = new ArrayList<>();
     private UUID rolePlayer;
@@ -65,13 +65,13 @@ final class DiagramInteractionController {
             pending.guesses().stream().map(PlayerRoleGuess::player).forEach(players::add);
         }
         return new DiagramInteractionSnapshot(true, source instanceof InteractionSource.Nomination,
-            pendingSubmission(), targetSpec, Set.copyOf(players), rolePlayer, abilityId);
+            pendingSubmission(), targetSpec, Set.copyOf(players), rolePlayer, presentationId);
     }
 
     void activate(AbilityView ability) {
         reset();
         source = new InteractionSource.Ability(ability.instanceId());
-        abilityId = ability.id();
+        presentationId = ability.presentationId();
         targetSpec = ability.targetSpec();
         choiceRequirement = ability.choiceRequirement();
         if (ability.selectedTarget() != null) { existingDecision = true; loadExisting(ability.selectedTarget()); }
@@ -81,13 +81,16 @@ final class DiagramInteractionController {
     void activate(PendingPromptView prompt) {
         reset();
         source = new InteractionSource.Prompt(prompt.promptId());
-        abilityId = prompt.abilityId();
+        presentationId = prompt.presentationId();
         targetSpec = prompt.targetSpec();
         choiceRequirement = prompt.choiceRequirement();
         beginImmediateInputIfNeeded();
     }
     void activateNomination(TargetSpec spec) {
-        reset(); source = new InteractionSource.Nomination(); targetSpec = java.util.Objects.requireNonNull(spec);
+        reset();
+        source = new InteractionSource.Nomination();
+        presentationId = net.methanium.veiled.game.presentation.ActionPresentationRegistry.NOMINATION_CANDIDATE;
+        targetSpec = java.util.Objects.requireNonNull(spec);
     }
     void clickPlayer(UUID playerId) {
         if (!active() || targetSpec == null || pendingTarget != null) return;
@@ -198,7 +201,7 @@ final class DiagramInteractionController {
         }
     }
     private void reset() {
-        source = null; targetSpec = null; abilityId = null; selectedPlayers.clear(); guesses.clear(); rolePlayer = null;
+        source = null; targetSpec = null; presentationId = null; selectedPlayers.clear(); guesses.clear(); rolePlayer = null;
         rolePickerOpen = false; existingDecision = false; pendingTarget = null;
     }
 }

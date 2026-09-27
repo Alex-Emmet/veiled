@@ -72,7 +72,7 @@ public final class MapEditorService {
         String id = draft.id();
         sessions.put(admin.getUUID(), new MapEditorSession(admin.getUUID(), draft));
         owners.put(id, admin.getUUID());
-        listener.opened(admin.getUUID(), status(admin.getUUID()));
+        notifyOpened(admin.getUUID(), status(admin.getUUID()));
         return draft;
     }
 
@@ -82,7 +82,7 @@ public final class MapEditorService {
         MapDraft draft = MapDraft.from(map);
         sessions.put(admin.getUUID(), new MapEditorSession(admin.getUUID(), draft));
         owners.put(id, admin.getUUID());
-        listener.opened(admin.getUUID(), status(admin.getUUID()));
+        notifyOpened(admin.getUUID(), status(admin.getUUID()));
         return draft;
     }
 
@@ -90,7 +90,7 @@ public final class MapEditorService {
         MapEditorSession session = sessions.remove(admin.getUUID());
         if (session != null) {
             owners.remove(session.draft().id(), admin.getUUID());
-            listener.closed(admin.getUUID(), session.sessionId());
+            notifyClosed(admin.getUUID(), session.sessionId());
         }
     }
 
@@ -120,7 +120,7 @@ public final class MapEditorService {
         maps.save(map);
         sessions.remove(admin.getUUID());
         owners.remove(map.id(), admin.getUUID());
-        listener.closed(admin.getUUID(), session.sessionId());
+        notifyClosed(admin.getUUID(), session.sessionId());
     }
 
     public synchronized void save(ServerPlayer admin) {
@@ -160,7 +160,7 @@ public final class MapEditorService {
         MapEditorSession session = sessions.remove(administrator);
         if (session != null) {
             owners.remove(session.draft().id(), administrator);
-            listener.closed(administrator, session.sessionId());
+            notifyClosed(administrator, session.sessionId());
         }
     }
 
@@ -221,7 +221,29 @@ public final class MapEditorService {
     }
 
     private void publishChanged(UUID administrator) {
-        listener.changed(administrator, status(administrator));
+        notifyChanged(administrator, status(administrator));
+    }
+
+    private void notifyOpened(UUID administrator, MapEditorStatus status) {
+        notifySafely("opened", administrator, () -> listener.opened(administrator, status));
+    }
+
+    private void notifyChanged(UUID administrator, MapEditorStatus status) {
+        notifySafely("changed", administrator, () -> listener.changed(administrator, status));
+    }
+
+    private void notifyClosed(UUID administrator, UUID sessionId) {
+        notifySafely("closed", administrator, () -> listener.closed(administrator, sessionId));
+    }
+
+    private void notifySafely(String event, UUID administrator, Runnable notification) {
+        try {
+            notification.run();
+        } catch (RuntimeException failure) {
+            net.methanium.veiled.Veiled.LOGGER.error(
+                "Map editor {} listener notification failed for administrator {}",
+                event, administrator, failure);
+        }
     }
 
     private MapEditorSession session(ServerPlayer admin) {

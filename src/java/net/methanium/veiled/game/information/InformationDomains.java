@@ -27,6 +27,7 @@ public final class InformationDomains {
 
     public static InformationDomain includingTruth(InformationDomain alternatives) {
         return (session, request) -> {
+            if (request == null) return alternatives.candidates(session, null);
             java.util.LinkedHashSet<InformationValue> values = new java.util.LinkedHashSet<>();
             values.add(request.mechanicalValue());
             values.addAll(alternatives.candidates(session, request));
@@ -58,7 +59,7 @@ public final class InformationDomains {
         };
     }
 
-    public static InformationDomain anyPublicRole() { return publicRole(role -> true); }
+    public static InformationDomain anyPublicRole() { return includingTruth(publicRole(role -> true)); }
 
     public static InformationDomain dreamerPair() {
         return (session, request) -> {

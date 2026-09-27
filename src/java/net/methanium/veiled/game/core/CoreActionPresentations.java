@@ -6,7 +6,7 @@ import static net.methanium.veiled.game.presentation.ActionPresentationRegistry.
 import static net.methanium.veiled.game.presentation.ActionPresentationRegistry.KILL;
 import static net.methanium.veiled.game.presentation.ActionPresentationRegistry.MOONCHILD_CHOICE;
 import static net.methanium.veiled.game.presentation.ActionPresentationRegistry.NOMINATION_CANDIDATE;
-import static net.methanium.veiled.game.presentation.ActionPresentationRegistry.PLAYER_TARGET;
+import static net.methanium.veiled.game.presentation.ActionPresentationRegistry.PICK_MASTER;
 import static net.methanium.veiled.game.presentation.ActionPresentationRegistry.POISON;
 import static net.methanium.veiled.game.presentation.ActionPresentationRegistry.PROTECT;
 
@@ -23,7 +23,7 @@ final class CoreActionPresentations {
         register(INVESTIGATE, "fortune_teller_info", "dreamer_info", "ravenkeeper_info");
         register(GUESS, "gambler_guess", "juggler_guesses");
         register(NOMINATION_CANDIDATE, "advocate_choose", "agitator_choose");
-        register(PLAYER_TARGET, "butler_pick_master");
+        register(PICK_MASTER, "butler_pick_master");
         register(MOONCHILD_CHOICE, "moonchild_choice");
     }
 

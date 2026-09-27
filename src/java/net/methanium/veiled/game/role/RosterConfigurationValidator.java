@@ -19,10 +19,12 @@ public final class RosterConfigurationValidator {
 
     private final ContentCatalog content;
     private final RosterPlanner planner;
+    private final RosterInformationSafetyValidator informationSafety;
 
     public RosterConfigurationValidator(ContentCatalog content, RosterPlanner planner) {
         this.content = content;
         this.planner = planner;
+        this.informationSafety = new RosterInformationSafetyValidator(content, planner);
     }
 
     public Result validate(RosterConfiguration configuration, int playerCount) {
@@ -53,6 +55,9 @@ public final class RosterConfigurationValidator {
                 issues.add(new Issue("roster.guaranteed." + roleId,
                     "Role '" + roleId + "' is guaranteed by the public configuration."));
             }
+        }
+        for (RosterInformationSafetyValidator.Issue issue : informationSafety.validate(configuration, playerCount)) {
+            issues.add(new Issue(issue.code(), issue.message()));
         }
         return new Result(issues, impossible, guaranteed);
     }

@@ -14,8 +14,25 @@ import net.methanium.veiled.game.ability.TargetInputKind;
 import net.methanium.veiled.game.ability.TargetSpec;
 import net.methanium.veiled.game.action.NightDecisionState;
 import net.methanium.veiled.network.view.AbilityView;
+import net.methanium.veiled.game.presentation.ActionPresentationRegistry;
 
 final class DiagramInteractionControllerTest {
+    @Test
+    void interactionCarriesPresentationInsteadOfAbilityId() {
+        DiagramInteractionController controller = new DiagramInteractionController(new RecordingActionSink());
+        controller.activate(new AbilityView(UUID.randomUUID(), "imp_kill", "name", "description", "kill", 1,
+            TargetSpec.player(true, true), null, ChoiceRequirement.REQUIRED, NightDecisionState.UNRESOLVED,
+            false, true, true));
+        assertEquals("kill", controller.snapshot().presentationId());
+    }
+
+    @Test
+    void nominationInteractionUsesNominationCandidatePresentation() {
+        DiagramInteractionController controller = new DiagramInteractionController(new RecordingActionSink());
+        controller.activateNomination(TargetSpec.publicPlayer(true, true));
+        assertEquals(ActionPresentationRegistry.NOMINATION_CANDIDATE, controller.snapshot().presentationId());
+    }
+
     @Test
     void playerTargetSubmitsSelectedPlayerAndWaitsForAcknowledgement() {
         RecordingActionSink sink = new RecordingActionSink();

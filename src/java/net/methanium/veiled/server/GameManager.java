@@ -69,6 +69,7 @@ import net.minecraft.world.level.GameType;
 public final class GameManager {
     private final MinecraftServer server;
     private final CommandTreeSync commandTreeSync;
+    private final CommandVisibilityTracker commandVisibilityTracker = new CommandVisibilityTracker();
     private WaitingConfig waitingConfig;
     private final HandStateService hands = new HandStateService();
     private final WaitingRosterStore waitingRosterStore;
@@ -205,32 +206,59 @@ public final class GameManager {
         editorWorlds = new MapEditorWorldController(server, nextTick, mapAdmin, maps, worldHost,
             new MapRevisionCommitter(worldHost, transactionStore), editorRegistry,
             commandTreeSync::refreshAdministrators);
+        commandVisibilityTracker.reset(commandVisibility());
     }
 
     public void tick() {
-        long tick = server.getTickCount();
-        editorWorlds.tick();
-        finishPendingMatchStart(tick);
-        finishPendingPreviews();
-        processPendingHandCleanup();
-        releaseEmptyDeferredPreviews();
-        editorWorlds.releaseEmptyDeferredCleanup();
-        processPendingConnections(tick);
-        if (tick % INVENTORY_SWEEP_INTERVAL == 0) enforceInventories();
-        retryFailedStartCleanup(tick);
-        retryAncillaryShutdowns(tick);
-        GameSession active = session();
-        if (active == null) {
-            if (roleSetupDirty) {
-                roleSetupDirty = false;
-                roleSetupRevision++;
-                validationCache.clear();
-                publishRoleSetup();
+        try {
+            long tick = server.getTickCount();
+            editorWorlds.tick();
+            finishPendingMatchStart(tick);
+            finishPendingPreviews();
+            processPendingHandCleanup();
+            releaseEmptyDeferredPreviews();
+            editorWorlds.releaseEmptyDeferredCleanup();
+            processPendingConnections(tick);
+            if (tick % INVENTORY_SWEEP_INTERVAL == 0) enforceInventories();
+            retryFailedStartCleanup(tick);
+            retryAncillaryShutdowns(tick);
+            GameSession active = session();
+            if (active == null) {
+                if (roleSetupDirty) {
+                    roleSetupDirty = false;
+                    roleSetupRevision++;
+                    validationCache.clear();
+                    publishRoleSetup();
+                }
+                return;
             }
-            return;
+            if (!active.finished()) active.tick(tick);
+            if (active.finished()) tryFinishAutomatically(active, tick);
+        } finally {
+            syncCommandVisibility();
         }
-        if (!active.finished()) active.tick(tick);
-        if (active.finished()) tryFinishAutomatically(active, tick);
+    }
+
+    public CommandVisibility commandVisibility() {
+        boolean waiting = isWaitingOperational();
+        AdministrationAvailability administration = administrationAvailability(null);
+        return new CommandVisibility(waiting, administration.canStart(), administration.canStop(),
+            hasPendingCleanup(), waiting && hasDeferredMapCleanup(), waiting && !maps.legacyMaps().isEmpty(),
+            canForceNightProgress(), waiting && hasRolesToEnable(), waiting && hasRolesToDisable(),
+            waiting && hasGameOverrides());
+    }
+
+    private void syncCommandVisibility() {
+        switch (commandVisibilityTracker.update(commandVisibility())) {
+            case NONE -> { }
+            case ADMINISTRATORS -> commandTreeSync.refreshAdministrators();
+            case ALL_PLAYERS -> commandTreeSync.refreshAll();
+        }
+    }
+
+    private void refreshAllCommandTreesNow() {
+        commandVisibilityTracker.reset(commandVisibility());
+        commandTreeSync.refreshAll();
     }
 
     public void startGame() {
@@ -261,7 +289,7 @@ public final class GameManager {
                 preparedRoster, matchSeed);
             pendingMatchStart = new PendingMatchStart(matchId, candidate, runtimeMap,
                 worldHost.prepareMatchWorld(runtimeMap));
-            commandTreeSync.refreshAll();
+            refreshAllCommandTreesNow();
         } catch (RuntimeException failure) {
             activeMatch = null;
             RuntimeException cleanupFailure = null;
@@ -276,7 +304,7 @@ public final class GameManager {
                     pending.lastFailure = summarizeFailure(attempt.failure());
                     pending.lastLogTick = tick;
                     pendingFailedStartCleanup = pending;
-                    commandTreeSync.refreshAll();
+                    refreshAllCommandTreesNow();
                     net.methanium.veiled.Veiled.LOGGER.error(
                         "Match {} failed to start; runtime {} remains owned by the failed-start cleanup queue",
                         matchId, runtimeMap.runtimeId(), attempt.failure());
@@ -296,7 +324,7 @@ public final class GameManager {
         PendingMatchStart pending = pendingMatchStart;
         if (pending == null || !pending.ready().isDone()) return;
         pendingMatchStart = null;
-        commandTreeSync.refreshAll();
+        refreshAllCommandTreesNow();
         try {
             pending.ready().join();
             if (cancelPendingMatchStart) {
@@ -308,7 +336,7 @@ public final class GameManager {
             finishRetryNotBeforeTick = 0;
             activeMatch = new ActiveMatch(pending.session(), pending.runtime());
             pending.session().start();
-            commandTreeSync.refreshAll();
+            refreshAllCommandTreesNow();
         } catch (RuntimeException failure) {
             activeMatch = null;
             PendingFailedStartCleanup cleanup = new PendingFailedStartCleanup(
@@ -318,7 +346,7 @@ public final class GameManager {
                 cleanup.failures = 1;
                 cleanup.nextAttemptTick = tick + failedStartRetryDelay(cleanup.failures);
                 pendingFailedStartCleanup = cleanup;
-                commandTreeSync.refreshAll();
+                refreshAllCommandTreesNow();
             }
             if (attempt.failure() != null) failure.addSuppressed(attempt.failure());
             net.methanium.veiled.Veiled.LOGGER.error("Could not start match {} after map preparation",
@@ -357,6 +385,7 @@ public final class GameManager {
         roleSetupRevision++;
         validationCache.clear();
         publishRoleSetup();
+        syncCommandVisibility();
     }
 
     private RosterConfigurationValidator.Result validateRosterConfiguration(RosterConfiguration configuration, int playerCount) {
@@ -683,6 +712,7 @@ public final class GameManager {
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             if (VeiledPermissions.canAdminister(player.createCommandSourceStack())) ServerPlayNetworking.send(player, payload);
         }
+        syncCommandVisibility();
     }
 
     private GameConfig resolveGameConfig(MapDefinition map, GameConfigOverrides overrides) {
@@ -747,7 +777,7 @@ public final class GameManager {
 
     public void applyMapGameDefaults(ServerPlayer admin, java.util.Map<GameSettingKey, String> changes) {
         var draft = mapAdmin.draft(admin.getUUID());
-        if (draft == null) throw new IllegalStateException("No map edit in progress");
+        if (draft == null) throw new VeiledOperationException("No map edit in progress.");
         GameConfig updated = net.methanium.veiled.config.GameConfigEditor.apply(draft.gameDefaults(), changes);
         if (draft.id().equals(waitingConfig.mapId())) {
             GameConfigValidator.validate(GameConfigResolver.resolve(updated, waitingConfig.gameOverrides()));
@@ -765,7 +795,11 @@ public final class GameManager {
         if (mapAdmin.hasActiveSessions() || editorWorlds.hasPendingPreparation()) {
             throw new VeiledOperationException("Finish loading or close active map editors before migrating a map.");
         }
-        editorWorlds.migrateLegacy(administrator, mapId);
+        try {
+            editorWorlds.migrateLegacy(administrator, mapId);
+        } finally {
+            syncCommandVisibility();
+        }
     }
     public void createMapEditor(ServerPlayer editor, String mapId, double radius) { editorWorlds.create(editor, mapId, radius); }
     public void importMapEditor(ServerPlayer editor, String mapId, String directory, double radius) {
@@ -815,13 +849,14 @@ public final class GameManager {
     public void reloadMaps() {
         requireWaiting();
         if (mapAdmin.hasActiveSessions() || editorWorlds.hasPendingPreparation()) {
-            throw new IllegalStateException("Cannot reload maps while a map editor is loading or active");
+            throw new VeiledOperationException("Cannot reload maps while a map editor is loading or active.");
         }
         maps.reload();
         if (waitingConfig.mapId() != null) {
             resolveGameConfig(maps.require(waitingConfig.mapId()), waitingConfig.gameOverrides());
             gameSettingsChanged();
         }
+        syncCommandVisibility();
     }
 
     public void gotoMap(UUID playerId, String id) {
@@ -950,7 +985,7 @@ public final class GameManager {
         }
         worldHost.release(active.runtimeMap());
         activeMatch = null;
-        commandTreeSync.refreshAll();
+        refreshAllCommandTreesNow();
         try {
             resetHands();
         } catch (RuntimeException exception) {
@@ -1010,7 +1045,7 @@ public final class GameManager {
         FailedStartCleanupAttempt attempt = attemptFailedStartCleanup(pending);
         if (attempt.complete()) {
             pendingFailedStartCleanup = null;
-            commandTreeSync.refreshAll();
+            refreshAllCommandTreesNow();
             net.methanium.veiled.Veiled.LOGGER.info(
                 "Completed cleanup of failed match startup {} runtime {} after {} retry failure(s)",
                 pending.matchId, pending.runtimeMap.runtimeId(), pending.failures);

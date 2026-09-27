@@ -97,6 +97,16 @@ public final class AbilityExecutor {
                 throw new IllegalStateException("Unreliable information ability " + definition.id()
                     + " produced a FIXED observation");
             }
+            for (var request : output.observations()) {
+                if (request.modificationPolicy() != net.methanium.veiled.game.information.InformationModificationPolicy.MODIFIABLE) {
+                    throw new IllegalStateException("Unreliable information ability " + definition.id()
+                        + " produced a non-modifiable observation");
+                }
+                if (!request.domain().hasAlternative(session, request)) {
+                    throw new IllegalStateException("Unreliable information ability " + definition.id()
+                        + " produced a singleton information domain");
+                }
+            }
         }
 
         if (success && definition.consumptionTiming() == ConsumptionTiming.ON_SUCCESS) {

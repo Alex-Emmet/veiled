@@ -12,9 +12,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.resources.Identifier;
 import net.methanium.veiled.network.view.PlayerGameView;
-import net.methanium.veiled.network.view.AbilityView;
 import net.methanium.veiled.game.role.RoleArchetype;
-import net.methanium.veiled.game.meeting.MeetingState;
 
 final class PlayerDiagramRenderer {
     private static final Identifier SEAT_TEXTURE = Identifier.fromNamespaceAndPath(
@@ -23,26 +21,6 @@ final class PlayerDiagramRenderer {
         "veiled", "textures/gui/sprites/ui/execution.png");
     private static final Identifier CLOCKWISE_TEXTURE = Identifier.fromNamespaceAndPath(
         "veiled", "textures/gui/sprites/ui/clockwise.png");
-    private static final Identifier KILL_MARKER_TEXTURE = Identifier.fromNamespaceAndPath(
-        "veiled", "textures/gui/sprites/ui/kill_marker.png");
-    private static final Identifier BUTLER_MARKER_TEXTURE = Identifier.fromNamespaceAndPath(
-        "veiled", "textures/gui/sprites/ui/butler_marker.png");
-    private static final Identifier PROTECTED_MARKER_TEXTURE = Identifier.fromNamespaceAndPath(
-        "veiled", "textures/gui/sprites/ui/protected_marker.png");
-    private static final Identifier GENERIC_MARKER_TEXTURE = Identifier.fromNamespaceAndPath(
-        "veiled", "textures/gui/sprites/ui/generic_marker.png");
-    private static final Identifier POISON_MARKER_TEXTURE = Identifier.fromNamespaceAndPath(
-        "veiled", "textures/gui/sprites/ui/poison_marker.png");
-    private static final Identifier CURSE_MARKER_TEXTURE = Identifier.fromNamespaceAndPath(
-        "veiled", "textures/gui/sprites/ui/curse_marker.png");
-    private static final Identifier INVESTIGATE_MARKER_TEXTURE = Identifier.fromNamespaceAndPath(
-        "veiled", "textures/gui/sprites/ui/investigate_marker.png");
-    private static final Identifier GUESS_MARKER_TEXTURE = Identifier.fromNamespaceAndPath(
-        "veiled", "textures/gui/sprites/ui/guess_marker.png");
-    private static final Identifier CHOOSE_MARKER_TEXTURE = Identifier.fromNamespaceAndPath(
-        "veiled", "textures/gui/sprites/ui/choose_marker.png");
-    private static final Identifier NOMINATED_MARKER_TEXTURE = Identifier.fromNamespaceAndPath(
-        "veiled", "textures/gui/sprites/ui/nominated_marker.png");
     private static final Identifier BAD_SEAT_TEXTURE = Identifier.fromNamespaceAndPath(
         "veiled", "textures/gui/sprites/ui/bad_seat.png");
     private static final Identifier THRONE_TEXTURE = Identifier.fromNamespaceAndPath(
@@ -105,26 +83,11 @@ final class PlayerDiagramRenderer {
             blitScaledTexture(graphics, baseTexture, x, y,
                 layout.nodeSize(), layout.nodeSize(), NODE_TEXTURE_SIZE, NODE_TEXTURE_SIZE);
             if (occupant != null) {
-                Identifier marker = nominatedMarker(view, occupant.player().id());
-                boolean publicNomination = marker != null;
-                if (!publicNomination) marker = targetMarker(occupant.player().id(), interaction);
-                boolean preview = false;
-                if (marker == null && interaction.active()) {
-                    var publicPlayer = view.players().stream()
-                        .filter(player -> player.id().equals(occupant.player().id())).findFirst().orElse(null);
-                    preview = publicPlayer != null && ClientTargetEligibility.evaluate(view, interaction, publicPlayer).selectable()
-                        && occupant.player().id().equals(hoveredPlayer);
-                    if (preview) marker = interaction.nomination() ? CHOOSE_MARKER_TEXTURE
-                        : markerForPresentation(interaction.abilityId());
-                }
-                if (marker == null) marker = historicMarker(occupant.ownActions(), occupant.player().id());
+                List<DiagramMarker> markers = PlayerDiagramMarkerResolver.resolve(
+                    view, occupant, interaction, hoveredPlayer);
+                DiagramMarker marker = PlayerDiagramMarkerResolver.primary(markers);
                 if (marker != null) {
-                    int markerSize = (int) Math.round(MARKER_TEXTURE_SIZE * layout.scale());
-                    blitScaledTexture(graphics, marker,
-                        (int) Math.round(point.centerX() - markerSize / 2.0),
-                        (int) Math.round(point.centerY() - markerSize / 2.0),
-                        markerSize, markerSize, MARKER_TEXTURE_SIZE, MARKER_TEXTURE_SIZE,
-                        preview && !publicNomination && !interaction.nomination() ? 0x80FFFFFF : 0xFFFFFFFF);
+                    renderMarker(graphics, layout, point, marker);
                 }
                 int face = layout.faceSize();
                 PlayerFaceExtractor.extractRenderState(graphics, skins.skin(minecraft, occupant.player().id()),
@@ -136,52 +99,14 @@ final class PlayerDiagramRenderer {
 
     private UUID hoveredPlayer;
 
-    private static Identifier nominatedMarker(PlayerGameView view, UUID player) {
-        var meeting = view.meeting();
-        if ((meeting.state() == MeetingState.NOMINATION_PENDING || meeting.state() == MeetingState.VOTING)
-                && player.equals(meeting.currentNominee())) return NOMINATED_MARKER_TEXTURE;
-        return null;
-    }
-
-    private static Identifier targetMarker(UUID player, DiagramInteractionSnapshot interaction) {
-        if (!interaction.active() || !interaction.selected(player)) return null;
-        if (interaction.nomination()) return CHOOSE_MARKER_TEXTURE;
-        return markerForPresentation(interaction.abilityId());
-    }
-
-    private static Identifier markerForPresentation(String presentation) {
-        if (presentation == null) return GENERIC_MARKER_TEXTURE;
-        if (presentation.endsWith("_kill") || "slayer_shot".equals(presentation)) presentation = "kill";
-        else if ("monk_protect".equals(presentation)) presentation = "protect";
-        else if ("poisoner_poison".equals(presentation)) presentation = "poison";
-        else if (presentation.endsWith("_curse")) presentation = "curse";
-        else if (presentation.endsWith("_info")) presentation = "investigate";
-        else if (presentation.endsWith("_guess") || "juggler_guesses".equals(presentation)) presentation = "guess";
-        else if ("nomination_candidate".equals(presentation)) presentation = "nomination_candidate";
-        else if ("moonchild_choice".equals(presentation)) presentation = "moonchild_choice";
-        return switch (presentation) {
-            case "kill" -> KILL_MARKER_TEXTURE;
-            case "protect" -> PROTECTED_MARKER_TEXTURE;
-            case "poison" -> POISON_MARKER_TEXTURE;
-            case "curse" -> CURSE_MARKER_TEXTURE;
-            case "investigate" -> INVESTIGATE_MARKER_TEXTURE;
-            case "guess" -> GUESS_MARKER_TEXTURE;
-            case "butler_pick_master", "pick_master" -> BUTLER_MARKER_TEXTURE;
-            case "choose" -> CHOOSE_MARKER_TEXTURE;
-            case "player_target" -> GENERIC_MARKER_TEXTURE;
-            case "nomination_candidate" -> CHOOSE_MARKER_TEXTURE;
-            case "moonchild_choice" -> CHOOSE_MARKER_TEXTURE;
-            case "nominate" -> NOMINATED_MARKER_TEXTURE;
-            default -> GENERIC_MARKER_TEXTURE;
-        };
-    }
-
-    private static Identifier historicMarker(List<AbilityView> actions, UUID player) {
-        for (AbilityView action : actions) {
-            var target = action.selectedTarget();
-            if (target != null && target.players().contains(player)) return markerForPresentation(action.presentationId());
-        }
-        return null;
+    private static void renderMarker(GuiGraphicsExtractor graphics, DiagramLayout layout,
+            DiagramPoint point, DiagramMarker marker) {
+        int markerSize = (int) Math.round(MARKER_TEXTURE_SIZE * layout.scale());
+        int color = marker.preview() && marker.type().fadePreview() ? 0x80FFFFFF : 0xFFFFFFFF;
+        blitScaledTexture(graphics, marker.type().texture(),
+            (int) Math.round(point.centerX() - markerSize / 2.0),
+            (int) Math.round(point.centerY() - markerSize / 2.0),
+            markerSize, markerSize, MARKER_TEXTURE_SIZE, MARKER_TEXTURE_SIZE, color);
     }
 
     private static Identifier badTeamTexture(DiagramPlayer player,

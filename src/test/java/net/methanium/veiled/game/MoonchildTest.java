@@ -34,14 +34,16 @@ import net.methanium.veiled.game.role.RosterModifiers;
 import net.methanium.veiled.game.role.RoleSetupHooks;
 import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.game.role.Team;
+import net.methanium.veiled.game.core.CoreContent;
+import net.methanium.veiled.game.presentation.ActionPresentationRegistry;
+import net.methanium.veiled.network.PlayerViewService;
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.PositionRegion;
 
 class MoonchildTest {
     @BeforeEach
     void setup() {
-        AbilityRegistry.initialize();
-        RoleRegistry.initialize();
+        CoreContent.initialize();
     }
 
     @Test
@@ -73,6 +75,11 @@ class MoonchildTest {
         assertEquals(2, session.ledger().publicActions().size());
         var selected = (AbilityTarget.PlayerTarget) session.ledger().publicActions().getFirst().target();
         assertEquals(target.id(), selected.playerId());
+
+        var view = new PlayerViewService().build(session, target.id());
+        var publicAction = view.publicActions().getFirst();
+        assertEquals("moonchild_choice", publicAction.abilityId());
+        assertEquals(ActionPresentationRegistry.MOONCHILD_CHOICE, publicAction.presentationId());
     }
 
     @Test
