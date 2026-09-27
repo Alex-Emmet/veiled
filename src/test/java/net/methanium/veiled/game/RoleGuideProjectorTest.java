@@ -19,7 +19,6 @@ import net.methanium.veiled.game.information.KnowledgeEntry;
 import net.methanium.veiled.game.information.ObservationType;
 import net.methanium.veiled.game.role.RoleInstance;
 import net.methanium.veiled.network.view.RoleGuideCategory;
-import net.methanium.veiled.config.ArchetypePreset;
 import net.methanium.veiled.config.GameConfig;
 import net.methanium.veiled.config.WaitingConfig;
 import net.methanium.veiled.game.role.RoleRoster;
@@ -39,16 +38,16 @@ class RoleGuideProjectorTest {
         net.methanium.veiled.game.ability.AbilityRegistry.initialize();
         net.methanium.veiled.game.role.RoleRegistry.initialize();
         List<UUID> ids = List.of(UUID.randomUUID());
-        var preset = new ArchetypePreset("test", Map.of(1, new RosterCounts(1, 0, 0, 0)), Set.of("chef", "monk"));
+        var configuration = new net.methanium.veiled.game.role.RosterConfiguration(
+            new RosterCounts(1, 0, 0, 0), Set.of("chef"));
         var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "test", "minecraft:overworld", null, null,
             List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), net.methanium.veiled.config.GameConfigs.standard(), 0);
         var players = new java.util.LinkedHashMap<UUID, GamePlayer>();
         ids.forEach(id -> players.put(id, new GamePlayer(id, 1)));
-        session = new GameSession(net.methanium.veiled.game.MatchId.create(), new FakeMatchHost(), config, preset,
+        session = new GameSession(net.methanium.veiled.game.MatchId.create(), new FakeMatchHost(), config, configuration,
             map, players, new RoleRoster(Map.of(), List.of(), new RosterCounts(1, 0, 0, 0)), 0L,
-            new HandStateService(), MatchAuditStore.defaultStore(), net.methanium.veiled.game.ContentCatalog.fromRegistries(),
-            Set.of("chef"));
+            new HandStateService(), MatchAuditStore.defaultStore(), net.methanium.veiled.game.ContentCatalog.fromRegistries());
         viewer = session.players().getFirst();
         viewer.setRole(new RoleInstance(net.methanium.veiled.game.role.RoleRegistry.get("chef")));
     }

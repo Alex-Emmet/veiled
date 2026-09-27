@@ -69,6 +69,7 @@
   "screen.veiled.role_setup.players": "Players: %s",
   "screen.veiled.role_setup.valid": "Configuration valid",
   "screen.veiled.role_setup.invalid": "Configuration invalid",
+  "screen.veiled.role_setup.issue_details": "Details",
   "screen.veiled.role_setup.possible": "Possible this game",
   "screen.veiled.role_setup.enable": "Enable",
   "screen.veiled.role_setup.disable": "Disable",

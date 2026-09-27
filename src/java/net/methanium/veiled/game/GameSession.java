@@ -9,7 +9,6 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import net.methanium.veiled.config.GameConfig;
-import net.methanium.veiled.config.ArchetypePreset;
 import net.methanium.veiled.debug.MatchAuditLog;
 import net.methanium.veiled.debug.MatchAuditStore;
 import net.methanium.veiled.journal.MatchJournal;
@@ -126,31 +125,6 @@ public final class GameSession {
     private boolean positionsCleared;
     private final Set<UUID> releasedParticipants = new java.util.HashSet<>();
     private final Set<UUID> endedViews = new java.util.HashSet<>();
-
-    @Deprecated
-    public GameSession(MatchId matchId, MatchHost host, GameConfig config, ArchetypePreset preset, MapDefinition map,
-            Map<UUID, GamePlayer> players, RoleRoster roster, long seed, HandStateService hands,
-            MatchAuditStore audits, ContentCatalog content, Set<String> roleIds) {
-        this(matchId, host, config, new RosterConfiguration(preset.countsFor(players.size()), roleIds), map,
-            players, roster, seed, hands, audits, content);
-    }
-
-    @Deprecated
-    public GameSession(MatchId matchId, MatchHost host, GameConfig config, ArchetypePreset preset, MapDefinition map,
-            Map<UUID, GamePlayer> players, RoleRoster roster, long seed, HandStateService hands,
-            MatchAuditStore audits, ContentCatalog content) {
-        this(matchId, host, config, new RosterConfiguration(preset.countsFor(players.size()),
-            content.possibleRoleIds(new net.methanium.veiled.config.RosterPreset(preset.id(), preset.mode(),
-                preset.countsByPlayerCount(), preset.explicitRoleIds(), preset.minimumStability()))), map,
-            players, roster, seed, hands, audits, content);
-    }
-
-    @Deprecated
-    public GameSession(MatchHost host, GameConfig config, ArchetypePreset preset, MapDefinition map,
-            Map<UUID, GamePlayer> players, RoleRoster roster, long seed, HandStateService hands,
-            MatchAuditStore audits, ContentCatalog content) {
-        this(MatchId.create(), host, config, preset, map, players, roster, seed, hands, audits, content);
-    }
 
     public GameSession(MatchId matchId, MatchHost host, GameConfig config, RosterConfiguration rosterConfiguration,
             MapDefinition map, Map<UUID, GamePlayer> players, RoleRoster preparedRoster, long seed,

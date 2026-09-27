@@ -8,7 +8,7 @@ public final class GrimoireInformationDomains {
             if (request.mechanicalValue().type() != InformationValueType.GRIMOIRE) {
                 throw new IllegalArgumentException("Grimoire domain requires GRIMOIRE value");
             }
-            return session.grimoire().plausibleSnapshots(request.mechanicalValue());
+            return session.grimoire().plausibleSnapshots(request.mechanicalValue(), request.observer());
         };
     }
 }

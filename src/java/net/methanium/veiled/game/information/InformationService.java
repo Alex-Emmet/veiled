@@ -35,7 +35,7 @@ public final class InformationService {
             request.recipientPolicy(), session.round(), session.phase(), sourceAbilityId, request.forceUnreliable(), provenance);
         if (request.modificationPolicy() == InformationModificationPolicy.MODIFIABLE
                 && request.forceUnreliable()) {
-            InformationValue delivered = request.domain().sampleUnreliable(session, request);
+            InformationValue delivered = resolveUnreliableValue(request, truth);
             if (delivered == null) throw new IllegalStateException("Information domain returned null for " + request.type());
             if (delivered.type() != truth.type()) {
                 throw new IllegalStateException("Information domain changed type from " + truth.type() + " to " + delivered.type());
@@ -53,6 +53,10 @@ public final class InformationService {
         } else {
             session.queueMorningObservation(observation);
         }
+    }
+
+    private InformationValue resolveUnreliableValue(ObservationRequest request, InformationValue truth) {
+        return request.domain().sampleUnreliable(session, request);
     }
 
     public void deliverStored(Observation observation, String source) {

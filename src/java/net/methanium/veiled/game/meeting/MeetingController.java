@@ -119,6 +119,10 @@ public final class MeetingController {
     }
 
     public void beginDiscussion(long tick) {
+        if (state == MeetingState.POSITIONING) {
+            carriedDiscussionTicks = TickMath.deadline(carriedDiscussionTicks,
+                Math.max(0, positioningDeadline - tick));
+        }
         state = MeetingState.DISCUSSION;
         discussionRemainingTicks = TickMath.deadline(session.config().meetingTicks(), carriedDiscussionTicks);
         carriedDiscussionTicks = 0;
@@ -234,6 +238,7 @@ public final class MeetingController {
         }
         currentVote.finishSettlement();
         if (currentVote.consumeWinCheckPending() && session.checkWinConditions()) {
+            session.host().resumeWorldTime();
             state = MeetingState.FINISHED;
             session.beginGameEnd();
         } else if (currentVote.complete()) {
@@ -287,6 +292,7 @@ public final class MeetingController {
                 boardTransitionTiming());
         }
         clearPendingNomineePresentation();
+        session.host().resumeWorldTime();
 
         session.audit("board_update", update.getClass().getSimpleName() + ":" + nominee.id());
         currentNomination = null;
@@ -449,6 +455,7 @@ public final class MeetingController {
         currentVote = new VoteSession(currentNomination, createVotingOrder(nominee));
         currentVote.setProgress(new VoteResolver().resolveProgress(session, currentVote));
         state = MeetingState.VOTING;
+        session.host().pauseWorldTime();
         beginCurrentVoterTurn(tick);
     }
 

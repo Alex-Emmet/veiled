@@ -18,6 +18,8 @@ final class FakeMatchHost implements MatchHost {
     public long currentTick() { return 0; }
     public String playerName(UUID playerId) { return playerId.toString(); }
     public void beginEvening() {}
+    public void pauseWorldTime() {}
+    public void resumeWorldTime() {}
     public void freezeAtMidnight() {}
     public void beginMorning() {}
     public void initializeParticipant(UUID playerId, PositionRegion house) {}

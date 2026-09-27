@@ -1,6 +1,7 @@
 package net.methanium.veiled.game;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -27,6 +28,27 @@ import net.methanium.veiled.game.role.RoleRegistry;
 import net.methanium.veiled.game.role.RosterCounts;
 
 class CoreContentTest {
+    private static final Map<String, net.methanium.veiled.game.information.InformationSafetyMode>
+        UNRELIABLE_INFORMATION_SAFETY = Map.ofEntries(
+            Map.entry("washerwoman_info", net.methanium.veiled.game.information.InformationSafetyMode.STATIC_CONFIGURATION),
+            Map.entry("librarian_info", net.methanium.veiled.game.information.InformationSafetyMode.STATIC_CONFIGURATION),
+            Map.entry("investigator_info", net.methanium.veiled.game.information.InformationSafetyMode.STATIC_CONFIGURATION),
+            Map.entry("chef_info", net.methanium.veiled.game.information.InformationSafetyMode.STATIC_CONFIGURATION),
+            Map.entry("grandmother_setup", net.methanium.veiled.game.information.InformationSafetyMode.STATIC_CONFIGURATION),
+            Map.entry("clockmaker_info", net.methanium.veiled.game.information.InformationSafetyMode.STATIC_CONFIGURATION),
+            Map.entry("undertaker_info", net.methanium.veiled.game.information.InformationSafetyMode.STATIC_CONFIGURATION),
+            Map.entry("dreamer_info", net.methanium.veiled.game.information.InformationSafetyMode.STATIC_CONFIGURATION),
+            Map.entry("ravenkeeper_info", net.methanium.veiled.game.information.InformationSafetyMode.STATIC_CONFIGURATION),
+            Map.entry("empath_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
+            Map.entry("oracle_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
+            Map.entry("spy_grimoire", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
+            Map.entry("sage_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
+            Map.entry("town_crier_info", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
+            Map.entry("flowergirl_info", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
+            Map.entry("coroner_info", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
+            Map.entry("juggler_result", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
+            Map.entry("juggler_guesses", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
+            Map.entry("fortune_teller_info", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE));
     @Test
     void plannedContentRegistersAndValidates() {
         AbilityRegistry.initialize();
@@ -37,6 +59,24 @@ class CoreContentTest {
         assertNotNull(RoleRegistry.get("ravenkeeper"));
         assertNotNull(RoleRegistry.get("greater_imp"));
         assertTrue(AbilityRegistry.all().stream().anyMatch(value -> value.id().equals("shabaloth_kill")));
+    }
+
+    @Test
+    void everyBuiltinPresetPassesRosterInformationSafetyValidation() {
+        AbilityRegistry.initialize();
+        RoleRegistry.initialize();
+        PresetRegistry.initialize();
+        ContentCatalog content = ContentCatalog.fromRegistries();
+        var planner = new net.methanium.veiled.game.role.RosterPlanner(content);
+        var validator = new net.methanium.veiled.game.role.RosterConfigurationValidator(content, planner);
+
+        for (var preset : content.presets().values()) {
+            for (int players : preset.countsByPlayerCount().keySet()) {
+                var configuration = content.resolvePreset(preset, players);
+                var result = validator.validate(configuration, players);
+                assertTrue(result.valid(), preset.id() + " / " + players + ": " + result.issues());
+            }
+        }
     }
 
     @Test
@@ -97,8 +137,9 @@ class CoreContentTest {
     void runtimeAbilityIdsDifferBetweenMatches() {
         AbilityRegistry.initialize();
         UUID playerId = UUID.fromString("00000000-0000-0000-0000-000000000010");
-        var preset = new net.methanium.veiled.config.ArchetypePreset("test",
-            Map.of(1, new net.methanium.veiled.game.role.RosterCounts(1, 0, 0, 0)), Set.of());
+        RoleRegistry.initialize();
+        var configuration = new net.methanium.veiled.game.role.RosterConfiguration(
+            new net.methanium.veiled.game.role.RosterCounts(1, 0, 0, 0), TestSessionFactory.allRoleIds());
         var config = new net.methanium.veiled.config.GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
             1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var map = new net.methanium.veiled.map.MapDefinition(1, "test", "test", "minecraft:overworld",
@@ -107,9 +148,9 @@ class CoreContentTest {
         var roster = new net.methanium.veiled.game.role.RoleRoster(Map.of(), List.of(),
             new net.methanium.veiled.game.role.RosterCounts(1, 0, 0, 0));
         var first = TestSessionFactory.create(MatchId.of(UUID.fromString("00000000-0000-0000-0000-000000000001")),
-            config, preset, List.of(playerId), map, roster);
+            config, configuration, List.of(playerId), map, roster);
         var second = TestSessionFactory.create(MatchId.of(UUID.fromString("00000000-0000-0000-0000-000000000002")),
-            config, preset, List.of(playerId), map, roster);
+            config, configuration, List.of(playerId), map, roster);
 
         assertNotEquals(first.newAbilityInstance(first.players().getFirst(), AbilityRegistry.get("chef_info")).instanceId(),
             second.newAbilityInstance(second.players().getFirst(), AbilityRegistry.get("chef_info")).instanceId());
@@ -127,6 +168,33 @@ class CoreContentTest {
         assertTrue(expected.stream().allMatch(id ->
             AbilityRegistry.get(id).dysfunctionPolicy()
                 == net.methanium.veiled.game.ability.DysfunctionPolicy.UNRELIABLE_INFORMATION));
+    }
+
+    @Test
+    void everyUnreliableInformationAbilityHasSafetyClassification() {
+        AbilityRegistry.initialize();
+        Set<String> unreliable = AbilityRegistry.all().stream()
+            .filter(ability -> ability.dysfunctionPolicy()
+                == net.methanium.veiled.game.ability.DysfunctionPolicy.UNRELIABLE_INFORMATION)
+            .map(net.methanium.veiled.game.ability.AbilityDefinition::id)
+            .collect(java.util.stream.Collectors.toSet());
+        assertEquals(unreliable, UNRELIABLE_INFORMATION_SAFETY.keySet());
+    }
+
+    @Test
+    void jugglerGuessActionRejectsAnEmptyGuessList() {
+        AbilityRegistry.initialize();
+        RoleRegistry.initialize();
+        GameSession session = TestSessionFactory.create(5);
+        var actor = session.players().getFirst();
+        actor.setRole(new net.methanium.veiled.game.role.RoleInstance(RoleRegistry.get("juggler")));
+        var ability = new net.methanium.veiled.game.ability.AbilityInstance(AbilityRegistry.get("juggler_guesses"));
+        actor.abilities().add(ability);
+        var spec = ability.definition().effectiveTargetSpec(
+            new net.methanium.veiled.game.ability.TargetSpecContext(session, actor, ability));
+
+        assertFalse(net.methanium.veiled.game.ability.AbilityTargetValidator.valid(session, actor, ability, spec,
+            new net.methanium.veiled.game.ability.AbilityTarget.GuessListTarget(List.of())));
     }
 
     @Test

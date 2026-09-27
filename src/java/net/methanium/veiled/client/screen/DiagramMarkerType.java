@@ -4,29 +4,32 @@ import net.minecraft.resources.Identifier;
 import net.methanium.veiled.game.presentation.ActionPresentationRegistry;
 
 enum DiagramMarkerType {
-    GENERIC("generic_marker.png", true),
-    KILL("kill_marker.png", true),
-    PROTECT("protected_marker.png", true),
-    POISON("poison_marker.png", true),
-    CURSE("curse_marker.png", true),
-    INVESTIGATE("investigate_marker.png", true),
-    GUESS("guess_marker.png", true),
-    PICK_MASTER("butler_marker.png", true),
-    NOMINATION_CANDIDATE("choose_marker.png", false),
-    NOMINATED("nominated_marker.png", false),
-    MOONCHILD_CHOICE("moonchild_marker.png", true);
+    GENERIC("generic_marker.png", true, 100),
+    KILL("kill_marker.png", true, 0),
+    PROTECT("protected_marker.png", true, 30),
+    POISON("poison_marker.png", true, 10),
+    CURSE("curse_marker.png", true, 20),
+    INVESTIGATE("investigate_marker.png", true, 40),
+    GUESS("guess_marker.png", true, 50),
+    PICK_MASTER("butler_marker.png", true, 60),
+    NOMINATION_CANDIDATE("choose_marker.png", false, 80),
+    NOMINATED("nominated_marker.png", false, 0),
+    MOONCHILD_CHOICE("moonchild_marker.png", true, 70);
 
     private final Identifier texture;
     private final boolean fadePreview;
+    private final int displayPriority;
 
-    DiagramMarkerType(String textureName, boolean fadePreview) {
+    DiagramMarkerType(String textureName, boolean fadePreview, int displayPriority) {
         this.texture = Identifier.fromNamespaceAndPath(
             "veiled", "textures/gui/sprites/ui/" + textureName);
         this.fadePreview = fadePreview;
+        this.displayPriority = displayPriority;
     }
 
     Identifier texture() { return texture; }
     boolean fadePreview() { return fadePreview; }
+    int displayPriority() { return displayPriority; }
 
     static DiagramMarkerType fromPresentationId(String presentationId) {
         if (presentationId == null) return GENERIC;

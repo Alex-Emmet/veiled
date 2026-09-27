@@ -15,7 +15,14 @@ final class RosterCommands {
     static void register(com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> root) {
         root.then(Commands.literal("roster").requires(VeiledPermissions::canAdminister)
             .then(Commands.literal("show").executes(context -> {
-                var configuration = manager(context.getSource()).waitingConfig().roster().configuration();
+                var gameManager = manager(context.getSource());
+                var roster = gameManager.waitingConfig().roster();
+                var configuration = roster.configuration();
+                CommandOutput.send(context.getSource(), "Source: " + (roster.sourcePresetId() == null
+                    ? "custom" : "preset " + roster.sourcePresetId()));
+                int players = gameManager.waitingParticipants().size();
+                CommandOutput.send(context.getSource(), "Players: " + players + " (configured slots: "
+                    + configuration.publicCounts().total() + ")");
                 CommandOutput.send(context.getSource(), "Counts: " + configuration.publicCounts());
                 CommandOutput.send(context.getSource(), "Possible roles: " + configuration.possibleRoleIds().stream().sorted().toList());
                 return 1;

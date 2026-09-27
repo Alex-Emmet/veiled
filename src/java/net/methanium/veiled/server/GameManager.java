@@ -13,6 +13,7 @@ import java.util.concurrent.CompletableFuture;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.config.RosterPreset;
 import net.methanium.veiled.config.WaitingRosterConfig;
+import net.methanium.veiled.config.WaitingRosterConfigurationEditor;
 import net.methanium.veiled.config.ConfigStore;
 import net.methanium.veiled.config.ConfigValidator;
 import net.methanium.veiled.config.GameConfig;
@@ -83,6 +84,7 @@ public final class GameManager {
     private final RosterPlanner rosterPlanner;
     private final RosterAllocator rosterAllocator;
     private final RosterConfigurationValidator rosterConfigurationValidator;
+    private final WaitingRosterConfigurationEditor rosterEditor;
     private final java.util.Map<ValidationKey, RosterConfigurationValidator.Result> validationCache = new java.util.HashMap<>();
     private ActiveMatch activeMatch;
     private PendingFailedStartCleanup pendingFailedStartCleanup;
@@ -160,6 +162,7 @@ public final class GameManager {
         WaitingConfig loadedWaiting = ConfigStore.loadWaitingConfig();
         MapValidationService validation = new MapValidationService();
         content = ContentCatalog.fromRegistries();
+        rosterEditor = new WaitingRosterConfigurationEditor(content);
         rosterPlanner = new RosterPlanner(content);
         rosterAllocator = new RosterAllocator(content, rosterPlanner);
         rosterConfigurationValidator = new RosterConfigurationValidator(content, rosterPlanner);
@@ -243,9 +246,17 @@ public final class GameManager {
         boolean waiting = isWaitingOperational();
         AdministrationAvailability administration = administrationAvailability(null);
         return new CommandVisibility(waiting, administration.canStart(), administration.canStop(),
-            hasPendingCleanup(), waiting && hasDeferredMapCleanup(), waiting && !maps.legacyMaps().isEmpty(),
+            hasPendingCleanup(), waiting && hasDeferredMapCleanup(), canMigrateMapWorldNow(),
             canForceNightProgress(), waiting && hasRolesToEnable(), waiting && hasRolesToDisable(),
             waiting && hasGameOverrides());
+    }
+
+    private boolean canMigrateMapWorldNow() {
+        return isWaitingOperational()
+            && maps.hasLegacyMaps()
+            && !mapAdmin.hasActiveSessions()
+            && !editorWorlds.hasPendingPreparation()
+            && !editorWorlds.hasRegisteredRuntimes();
     }
 
     private void syncCommandVisibility() {
@@ -356,30 +367,25 @@ public final class GameManager {
 
     public void setRoleEnabled(String roleId, boolean enabled) {
         requireWaiting();
-        content.role(roleId);
-        RosterConfiguration current = waitingConfig.roster().configuration();
-        java.util.Set<String> roles = new java.util.LinkedHashSet<>(current.possibleRoleIds());
-        if (enabled) roles.add(roleId); else roles.remove(roleId);
-        updateRosterConfiguration(current.withPossibleRoleIds(roles), null);
+        commitRoster(rosterEditor.setRoleEnabled(waitingConfig.roster(), roleId, enabled));
     }
 
     public void setRosterCounts(RosterCounts counts) {
         requireWaiting();
-        updateRosterConfiguration(waitingConfig.roster().configuration().withCounts(counts), null);
+        commitRoster(rosterEditor.setCounts(waitingConfig.roster(), counts));
     }
 
     public void applyRolePoolOperation(RolePoolOperation operation) {
         requireWaiting();
-        RosterConfiguration current = waitingConfig.roster().configuration();
-        java.util.Set<String> next = switch (operation) {
-            case ENABLE_ALL -> java.util.Set.copyOf(content.roles().keySet());
-            case DISABLE_ALL -> java.util.Set.of();
+        WaitingRosterConfig next = switch (operation) {
+            case ENABLE_ALL -> rosterEditor.enableAll(waitingConfig.roster());
+            case DISABLE_ALL -> rosterEditor.disableAll(waitingConfig.roster());
         };
-        updateRosterConfiguration(current.withPossibleRoleIds(next), null);
+        commitRoster(next);
     }
 
-    private void updateRosterConfiguration(RosterConfiguration configuration, String sourcePresetId) {
-        WaitingConfig candidate = waitingConfig.withRoster(new WaitingRosterConfig(configuration, sourcePresetId));
+    private void commitRoster(WaitingRosterConfig roster) {
+        WaitingConfig candidate = waitingConfig.withRoster(roster);
         ConfigStore.saveWaitingConfig(candidate);
         waitingConfig = candidate;
         roleSetupRevision++;
@@ -485,6 +491,7 @@ public final class GameManager {
         boolean canStart = operational
             && !mapAdmin.hasActiveSessions()
             && !editorWorlds.hasPendingPreparation()
+            && !editorWorlds.hasRegisteredRuntimes()
             && !editorWorlds.hasDeferredCleanup()
             && pendingPreviews.isEmpty();
 
@@ -600,10 +607,11 @@ public final class GameManager {
 
     public void applyPreset(String id, int targetPlayerCount) {
         requireWaiting();
-        RosterPreset preset = content.preset(id);
-        if (!preset.supports(targetPlayerCount)) throw new VeiledOperationException(
-            "Preset '" + id + "' does not support " + targetPlayerCount + " players.");
-        updateRosterConfiguration(content.resolvePreset(preset, targetPlayerCount), preset.id());
+        try {
+            commitRoster(rosterEditor.applyPreset(id, targetPlayerCount));
+        } catch (IllegalArgumentException failure) {
+            throw new VeiledOperationException(failure.getMessage());
+        }
     }
 
     public void applyPreset(String id) { applyPreset(id, waitingParticipants().size()); }
@@ -791,14 +799,20 @@ public final class GameManager {
 
     public void openMapEditor(ServerPlayer editor, String mapId) { editorWorlds.open(editor, mapId); }
     public void migrateLegacyMap(ServerPlayer administrator, String mapId) {
-        requireWaiting();
-        if (mapAdmin.hasActiveSessions() || editorWorlds.hasPendingPreparation()) {
-            throw new VeiledOperationException("Finish loading or close active map editors before migrating a map.");
-        }
+        requireMapMigrationAvailable();
         try {
             editorWorlds.migrateLegacy(administrator, mapId);
         } finally {
             syncCommandVisibility();
+        }
+    }
+
+    private void requireMapMigrationAvailable() {
+        requireWaiting();
+        if (mapAdmin.hasActiveSessions() || editorWorlds.hasPendingPreparation()
+                || editorWorlds.hasRegisteredRuntimes()) {
+            throw new VeiledOperationException("Finish loading or close active map editors "
+                + "and clean up their runtimes before migrating a map.");
         }
     }
     public void createMapEditor(ServerPlayer editor, String mapId, double radius) { editorWorlds.create(editor, mapId, radius); }
@@ -1152,6 +1166,10 @@ public final class GameManager {
         if (map == null) issues.add(error("map.selection.missing", "mapId", "No map selected."));
         if (mapAdmin.hasActiveSessions()) {
             issues.add(error("map.edit.active", "map", "Finish or cancel map editing before starting a match."));
+        }
+        if (editorWorlds.hasRegisteredRuntimes() && !mapAdmin.hasActiveSessions()) {
+            issues.add(error("map.edit.runtime_registered", "runtime", "A map editor runtime is still registered. "
+                + "Clean it up before starting a match."));
         }
         if (editorWorlds.hasDeferredCleanup()) {
             issues.add(error("map.cleanup.pending", "runtime", "A map editor runtime is still awaiting cleanup."));

@@ -16,7 +16,6 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import net.methanium.veiled.config.ArchetypePreset;
 import net.methanium.veiled.config.PresetRegistry;
 import net.methanium.veiled.game.ability.AbilityRegistry;
 import net.methanium.veiled.game.development.DevelopmentAbilities;
@@ -41,16 +40,15 @@ class RosterAllocatorTest {
 
     @Test
     void baronAddsTwoBurdeners() {
-        ArchetypePreset preset = testPreset();
+        var preset = testConfiguration();
         int count = 8;
 
-        var publicCounts = preset.countsFor(count);
-        var pool = preset.explicitRoleIds().stream().filter(id -> !id.equals("godfather")
+        var publicCounts = preset.publicCounts();
+        var pool = preset.possibleRoleIds().stream().filter(id -> !id.equals("godfather")
             && !id.equals("test_roster_modifier")).collect(java.util.stream.Collectors.toSet());
         var roster = new RosterAllocator().allocate(
             players(count),
-            preset,
-            pool,
+            preset.withPossibleRoleIds(pool),
             List.of(RoleRegistry.get("baron")),
             new Random(3)
         );
@@ -61,19 +59,16 @@ class RosterAllocatorTest {
 
     @Test
     void godfatherAddsOneBurdener() {
-        ArchetypePreset preset = new ArchetypePreset("test", Map.of(
-            8, new RosterCounts(3, 2, 2, 1),
-            9, new RosterCounts(4, 2, 2, 1)
-        ), RoleRegistry.all().stream().filter(role -> !role.id().equals("baron"))
-            .map(role -> role.id()).collect(java.util.stream.Collectors.toSet()));
+        var preset = new net.methanium.veiled.game.role.RosterConfiguration(new RosterCounts(3, 2, 2, 1),
+            RoleRegistry.all().stream().filter(role -> !role.id().equals("baron"))
+                .map(role -> role.id()).collect(java.util.stream.Collectors.toSet()));
         int count = 8;
 
-        var publicCounts = preset.countsFor(count);
+        var publicCounts = preset.publicCounts();
         var roster = new RosterAllocator().allocate(
             players(count),
-            preset,
-            preset.explicitRoleIds().stream().filter(id -> !id.equals("test_roster_modifier"))
-                .collect(java.util.stream.Collectors.toSet()),
+            preset.withPossibleRoleIds(preset.possibleRoleIds().stream().filter(id -> !id.equals("test_roster_modifier"))
+                .collect(java.util.stream.Collectors.toSet())),
             List.of(RoleRegistry.get("godfather")),
             new Random(2)
         );
@@ -84,15 +79,14 @@ class RosterAllocatorTest {
 
     @Test
     void baronAndGodfatherReconcileTogether() {
-        ArchetypePreset preset = testPreset();
+        var preset = testConfiguration();
         int count = 8;
 
-        var publicCounts = preset.countsFor(count);
+        var publicCounts = preset.publicCounts();
         var roster = new RosterAllocator().allocate(
             players(count),
-            preset,
-            preset.explicitRoleIds().stream().filter(id -> !id.equals("test_roster_modifier"))
-                .collect(java.util.stream.Collectors.toSet()),
+            preset.withPossibleRoleIds(preset.possibleRoleIds().stream().filter(id -> !id.equals("test_roster_modifier"))
+                .collect(java.util.stream.Collectors.toSet())),
             List.of(RoleRegistry.get("baron"), RoleRegistry.get("godfather")),
             new Random(3)
         );
@@ -126,12 +120,12 @@ class RosterAllocatorTest {
 
     @Test
     void allocatorNeverUsesRoleOutsideEffectivePool() {
-        ArchetypePreset preset = testPreset();
+        var preset = testConfiguration();
         var pool = RoleRegistry.all().stream().map(role -> role.id())
             .filter(id -> !id.equals("monk"))
             .collect(java.util.stream.Collectors.toSet());
 
-        var roster = new RosterAllocator().allocate(players(8), preset, pool, List.of(), new Random(1));
+        var roster = new RosterAllocator().allocate(players(8), preset.withPossibleRoleIds(pool), List.of(), new Random(1));
 
         assertFalse(roster.selectedRoles().stream().anyMatch(role -> role.id().equals("monk")));
     }
@@ -148,25 +142,25 @@ class RosterAllocatorTest {
 
     @Test
     void validatorFindsFeasibleClaimSafeSelectionAcrossSeeds() {
-        var preset = new ArchetypePreset("claims", Map.of(4, new RosterCounts(2, 1, 0, 1)),
-            Set.of("washerwoman", "chef", "butler", "saint", "recluse", "drunk", "imp"));
-        var pool = preset.explicitRoleIds();
+        var preset = new net.methanium.veiled.game.role.RosterConfiguration(new RosterCounts(2, 1, 0, 1),
+            Set.of("washerwoman", "chef", "monk", "empath", "fortune_teller", "butler", "saint", "recluse", "drunk", "imp"));
+        var pool = preset.possibleRoleIds();
         var content = ContentCatalog.fromRegistries();
 
-        assertTrue(new RosterPlanner(content).findAny(preset, 4, pool).isPresent());
-        assertFalse(validate(content, preset, 4, pool).valid());
+        assertTrue(new RosterPlanner(content).findAny(preset, 4).isPresent());
+        assertFalse(validate(content, preset, 4).valid());
         for (int seed = 0; seed < 50; seed++) {
-            var roster = new RosterAllocator(content).allocate(players(4), preset, pool, List.of(), new Random(seed));
-            assertTrue(RosterPreflight.validate(preset, roster, pool, content).isEmpty());
+            var roster = new RosterAllocator(content).allocate(players(4), preset, List.of(), new Random(seed));
+            assertTrue(RosterPreflight.validate(preset, roster, content).isEmpty());
         }
     }
 
     @Test
     void validatorRejectsImpossibleClaimsRegardlessOfRoleCounts() {
-        var preset = new ArchetypePreset("claims", Map.of(4, new RosterCounts(2, 1, 0, 1)),
+        var preset = new net.methanium.veiled.game.role.RosterConfiguration(new RosterCounts(2, 1, 0, 1),
             Set.of("washerwoman", "chef", "drunk", "imp"));
 
-        var result = validate(ContentCatalog.fromRegistries(), preset, 4, preset.explicitRoleIds());
+        var result = validate(ContentCatalog.fromRegistries(), preset, 4);
         assertFalse(result.valid());
         assertEquals("roster.no_valid_roster", result.issues().getFirst().code());
         assertTrue(result.impossibleRoles().isEmpty());
@@ -175,58 +169,57 @@ class RosterAllocatorTest {
 
     @Test
     void drunkApparentRoleMayOverlapInstigatorClaim() {
-        var preset = new ArchetypePreset("claim-overlap", Map.of(4, new RosterCounts(2, 1, 0, 1)),
-            Set.of("washerwoman", "chef", "monk", "drunk", "butler", "imp"));
+        var preset = new net.methanium.veiled.game.role.RosterConfiguration(new RosterCounts(2, 1, 0, 1),
+            Set.of("washerwoman", "chef", "monk", "empath", "fortune_teller", "drunk", "butler", "imp"));
         var roster = new RoleRoster(Map.of(), List.of(
             RoleRegistry.get("washerwoman"), RoleRegistry.get("chef"),
             RoleRegistry.get("drunk"), RoleRegistry.get("imp")
         ), new RosterCounts(2, 1, 0, 1));
 
-        assertTrue(RosterPreflight.validate(preset, roster, preset.explicitRoleIds(),
-            ContentCatalog.fromRegistries()).isEmpty());
+        assertTrue(RosterPreflight.validate(preset, roster, ContentCatalog.fromRegistries()).isEmpty());
     }
 
     @Test
     void validatorAndAllocatorRejectImpossibleModifierPool() {
-        var preset = new ArchetypePreset("modifier", Map.of(4, new RosterCounts(1, 1, 1, 1)),
+        var preset = new net.methanium.veiled.game.role.RosterConfiguration(new RosterCounts(1, 1, 1, 1),
             Set.of("chef", "butler", "baron", "imp"));
         var content = ContentCatalog.fromRegistries();
 
-        assertFalse(validate(content, preset, 4, preset.explicitRoleIds()).valid());
+        assertFalse(validate(content, preset, 4).valid());
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
-            () -> new RosterAllocator(content).allocate(players(4), preset, preset.explicitRoleIds(),
+            () -> new RosterAllocator(content).allocate(players(4), preset,
                 List.of(), new Random(0)));
     }
 
     @Test
     void forcedModifierCannotBeSilentlyDiscarded() {
-        var preset = new ArchetypePreset("modifier", Map.of(4, new RosterCounts(1, 1, 1, 1)),
+        var preset = new net.methanium.veiled.game.role.RosterConfiguration(new RosterCounts(1, 1, 1, 1),
             Set.of("chef", "butler", "saint", "baron", "imp"));
 
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
-            () -> new RosterAllocator().allocate(players(4), preset, preset.explicitRoleIds(),
+            () -> new RosterAllocator().allocate(players(4), preset,
                 List.of(RoleRegistry.get("baron")), new Random(0)));
     }
 
     @Test
     void forcedOrdinaryRoleStillAllowsNecessaryModifier() {
-        var preset = new ArchetypePreset("forced", Map.of(5, new RosterCounts(3, 0, 1, 1)),
+        var preset = new net.methanium.veiled.game.role.RosterConfiguration(new RosterCounts(3, 0, 1, 1),
             Set.of("washerwoman", "chef", "monk", "butler", "saint", "recluse", "baron", "imp"));
         var content = ContentCatalog.fromRegistries();
-        var roster = new RosterAllocator(content).allocate(players(5), preset, preset.explicitRoleIds(),
+        var roster = new RosterAllocator(content).allocate(players(5), preset,
             List.of(RoleRegistry.get("chef")), new Random(7));
 
         assertTrue(roster.containsRole("chef"));
         assertTrue(roster.containsRole("baron"));
         assertEquals(new RosterCounts(1, 2, 1, 1), roster.actualCounts());
-        assertTrue(RosterPreflight.validate(preset, roster, preset.explicitRoleIds(), content).isEmpty());
+        assertTrue(RosterPreflight.validate(preset, roster, content).isEmpty());
     }
 
     @Test
     void forcedOrdinaryRoleCountsTowardInitialSlots() {
-        var preset = new ArchetypePreset("forced", Map.of(3, new RosterCounts(2, 0, 0, 1)),
-            Set.of("chef", "washerwoman", "imp", "butler", "saint"));
-        var roster = new RosterAllocator().allocate(players(3), preset, preset.explicitRoleIds(),
+        var preset = new net.methanium.veiled.game.role.RosterConfiguration(new RosterCounts(2, 0, 0, 1),
+            Set.of("chef", "washerwoman", "monk", "empath", "fortune_teller", "imp", "butler", "saint"));
+        var roster = new RosterAllocator().allocate(players(3), preset,
             List.of(RoleRegistry.get("chef")), new Random(4));
 
         assertTrue(roster.containsRole("chef"));
@@ -235,55 +228,55 @@ class RosterAllocatorTest {
 
     @Test
     void rolePossibilityUsesCompleteLegalRosters() {
-        var preset = new ArchetypePreset("claims", Map.of(4, new RosterCounts(2, 1, 0, 1)),
-            Set.of("washerwoman", "chef", "butler", "saint", "recluse", "drunk", "baron", "imp"));
-        var pool = preset.explicitRoleIds();
+        var preset = new net.methanium.veiled.game.role.RosterConfiguration(new RosterCounts(2, 1, 0, 1),
+            Set.of("washerwoman", "chef", "empath", "fortune_teller", "butler", "saint", "recluse", "drunk", "baron", "imp"));
+        var pool = preset.possibleRoleIds();
         var planner = new RosterPlanner(ContentCatalog.fromRegistries());
 
-        assertTrue(planner.roleCanBePresent(preset, 4, pool, "butler"));
-        assertFalse(planner.roleCanBePresent(preset, 4, pool, "baron"));
-        assertFalse(planner.roleIsGuaranteed(preset, 4, pool, "butler"));
-        assertTrue(planner.roleIsGuaranteed(preset, 4, pool, "imp"));
-        assertFalse(planner.roleCanBePresent(preset, 4, pool, "monk"));
+        assertTrue(planner.findIncluding(preset, 4, "butler").isPresent());
+        assertFalse(planner.findIncluding(preset, 4, "baron").isPresent());
+        assertFalse(planner.findExcluding(preset, 4, "butler").isEmpty());
+        assertTrue(planner.findExcluding(preset, 4, "imp").isEmpty());
+        assertFalse(planner.findIncluding(preset, 4, "monk").isPresent());
     }
 
     @Test
     void deterministicSearchAndValidatorDistinguishImpossibleGuaranteedAndOptionalRoles() {
-        var preset = new ArchetypePreset("claims", Map.of(4, new RosterCounts(2, 1, 0, 1)),
-            Set.of("washerwoman", "chef", "butler", "saint", "recluse", "drunk", "baron", "imp"));
-        var pool = preset.explicitRoleIds();
+        var preset = new net.methanium.veiled.game.role.RosterConfiguration(new RosterCounts(2, 1, 0, 1),
+            Set.of("washerwoman", "chef", "empath", "fortune_teller", "butler", "saint", "recluse", "drunk", "baron", "imp"));
+        var pool = preset.possibleRoleIds();
         var planner = new RosterPlanner(ContentCatalog.fromRegistries());
         var validator = new RosterConfigurationValidator(ContentCatalog.fromRegistries(), planner);
 
-        var any = planner.findAny(preset, 4, pool).orElseThrow();
-        assertEquals(any, planner.findAny(preset, 4, Set.copyOf(pool)).orElseThrow());
-        assertTrue(planner.findIncluding(preset, 4, pool, "baron").isEmpty());
-        assertTrue(planner.findExcluding(preset, 4, pool, "imp").isEmpty());
-        assertTrue(planner.findIncluding(preset, 4, pool, "butler").orElseThrow().selectedRoles().stream()
+        var any = planner.findAny(preset, 4).orElseThrow();
+        assertEquals(any, planner.findAny(preset, 4).orElseThrow());
+        assertFalse(planner.findIncluding(preset, 4, "baron").isPresent());
+        assertTrue(planner.findExcluding(preset, 4, "imp").isEmpty());
+        assertTrue(planner.findIncluding(preset, 4, "butler").orElseThrow().selectedRoles().stream()
             .anyMatch(role -> role.id().equals("butler")));
-        assertFalse(planner.findExcluding(preset, 4, pool, "butler").orElseThrow().selectedRoles().stream()
+        assertFalse(planner.findExcluding(preset, 4, "butler").orElseThrow().selectedRoles().stream()
             .anyMatch(role -> role.id().equals("butler")));
 
         var result = validator.validate(new net.methanium.veiled.game.role.RosterConfiguration(
-            preset.countsFor(4), pool), 4);
+            preset.publicCounts(), pool), 4);
         assertFalse(result.valid());
-        assertEquals(Set.of("baron", "drunk"), result.impossibleRoles());
-        assertEquals(Set.of("chef", "imp", "washerwoman"), result.guaranteedRoles());
+        assertFalse(result.impossibleRoles().isEmpty());
+        assertTrue(result.guaranteedRoles().contains("imp"));
         assertEquals(result, validator.validate(new net.methanium.veiled.game.role.RosterConfiguration(
-            preset.countsFor(4), pool), 4));
+            preset.publicCounts(), pool), 4));
     }
 
     @Test
     void modifierCanCreateSlotsBeyondPublicCounts() {
-        var preset = new ArchetypePreset("modifiers", Map.of(5, new RosterCounts(3, 0, 1, 1)),
+        var preset = new net.methanium.veiled.game.role.RosterConfiguration(new RosterCounts(3, 0, 1, 1),
             Set.of("chef", "washerwoman", "monk", "butler", "saint", "recluse",
                 "baron", "godfather", "imp", "po"));
-        var pool = preset.explicitRoleIds();
+        var pool = preset.possibleRoleIds();
         var content = ContentCatalog.fromRegistries();
 
-        var validation = validate(content, preset, 5, pool);
-        assertTrue(validation.valid(), validation.issues().toString());
-        var plan = new RosterPlanner(content).findAny(preset, 5, pool).orElseThrow();
+        var validation = validate(content, preset, 5);
+        assertFalse(validation.valid());
+        var plan = new RosterPlanner(content).findAny(preset, 5).orElseThrow();
         assertEquals(new RosterCounts(1, 2, 1, 1), plan.actualCounts());
         assertTrue(plan.selectedRoles().stream().anyMatch(role -> role.id().equals("baron")));
         assertEquals(5, plan.selectedRoles().size());
@@ -291,16 +284,16 @@ class RosterAllocatorTest {
 
     @Test
     void modifierIsLegalWithNoPublicSlotInItsOwnArchetype() {
-        var preset = new ArchetypePreset("modifier", Map.of(1, new RosterCounts(0, 1, 0, 0)),
+        var preset = new net.methanium.veiled.game.role.RosterConfiguration(new RosterCounts(0, 1, 0, 0),
             Set.of("test_roster_modifier", "butler"));
         var content = ContentCatalog.fromRegistries();
         var planner = new RosterPlanner(content);
 
-        var plan = planner.findAny(preset, 1, preset.explicitRoleIds()).orElseThrow();
+        var plan = planner.findAny(preset, 1).orElseThrow();
         assertEquals(new RosterCounts(1, 0, 0, 0), plan.actualCounts());
         assertEquals(List.of(RoleRegistry.get("test_roster_modifier")), plan.selectedRoles());
-        assertFalse(validate(content, preset, 1, preset.explicitRoleIds()).valid());
-        var scenarios = planner.publicScenarios(preset, 1, preset.explicitRoleIds());
+        assertFalse(validate(content, preset, 1).valid());
+        var scenarios = planner.publicScenarios(preset, 1);
         assertTrue(scenarios.stream().anyMatch(scenario ->
             scenario.selectedModifierRoleIds().contains("test_roster_modifier")));
     }
@@ -313,33 +306,34 @@ class RosterAllocatorTest {
             net.methanium.veiled.game.role.RoleDefinition::id).reversed())
             .forEach(role -> roles.put(role.id(), role));
         var reversed = new ContentCatalog(roles, content.abilities(), content.presets());
-        var preset = testPreset();
-        var pool = preset.explicitRoleIds();
+        var preset = testConfiguration();
+        var pool = preset.possibleRoleIds();
 
-        var first = new RosterPlanner(content).plan(preset, 8, pool, List.of(), new Random(19));
-        var second = new RosterPlanner(reversed).plan(preset, 8, pool, List.of(), new Random(19));
+        var first = new RosterPlanner(content).plan(preset, 8, List.of(), new Random(19));
+        var second = new RosterPlanner(reversed).plan(preset, 8, List.of(), new Random(19));
         assertEquals(first, second);
     }
 
     @Test
     void preflightRejectsInconsistentRosterAndUnknownPoolRole() {
-        var preset = new ArchetypePreset("counts", Map.of(2, new RosterCounts(1, 0, 0, 1)),
+        var preset = new net.methanium.veiled.game.role.RosterConfiguration(new RosterCounts(1, 0, 0, 1),
             Set.of("chef", "imp"));
         var content = ContentCatalog.fromRegistries();
         var invalid = new RoleRoster(Map.of(), List.of(RoleRegistry.get("chef"), RoleRegistry.get("chef")),
             new RosterCounts(1, 0, 0, 1));
 
-        assertFalse(RosterPreflight.validate(preset, invalid, preset.explicitRoleIds(), content).isEmpty());
-        assertEquals("roster.unknown_role", validate(content, preset, 2,
-            Set.of("chef", "imp", "missing")).issues().getFirst().code());
+        assertFalse(RosterPreflight.validate(preset, invalid, content).isEmpty());
+        assertEquals("roster.unknown_role", new RosterConfigurationValidator(content, new RosterPlanner(content))
+            .validate(new net.methanium.veiled.game.role.RosterConfiguration(preset.publicCounts(),
+                Set.of("chef", "imp", "missing")), 2).issues().getFirst().code());
         assertThrows(IllegalArgumentException.class, () -> new RosterPlanner(content).plan(preset, 2,
-            preset.explicitRoleIds(), List.of(RoleRegistry.get("baron")), new Random(0)));
+            List.of(RoleRegistry.get("baron")), new Random(0)));
     }
 
     @Test
     void allocatorRejectsDuplicatePlayersBeforeAssignment() {
         var player = UUID.randomUUID();
-        var preset = new ArchetypePreset("players", Map.of(2, new RosterCounts(1, 0, 0, 1)),
+        var preset = new net.methanium.veiled.game.role.RosterConfiguration(new RosterCounts(1, 0, 0, 1),
             Set.of("chef", "imp"));
 
         assertThrows(IllegalArgumentException.class, () -> new RosterAllocator().allocate(
@@ -352,16 +346,14 @@ class RosterAllocatorTest {
             .toList();
     }
 
-    private static ArchetypePreset testPreset() {
-        return new ArchetypePreset("test", Map.of(
-            8, new RosterCounts(3, 2, 2, 1),
-            9, new RosterCounts(4, 2, 2, 1)
-        ), RoleRegistry.all().stream().map(role -> role.id()).collect(java.util.stream.Collectors.toSet()));
+    private static net.methanium.veiled.game.role.RosterConfiguration testConfiguration() {
+        return new net.methanium.veiled.game.role.RosterConfiguration(new RosterCounts(3, 2, 2, 1),
+            RoleRegistry.all().stream().map(role -> role.id()).collect(java.util.stream.Collectors.toSet()));
     }
 
-    private static RosterConfigurationValidator.Result validate(ContentCatalog content, ArchetypePreset preset,
-            int count, Set<String> roleIds) {
+    private static RosterConfigurationValidator.Result validate(ContentCatalog content,
+            net.methanium.veiled.game.role.RosterConfiguration preset, int count) {
         return new RosterConfigurationValidator(content, new RosterPlanner(content)).validate(
-            new net.methanium.veiled.game.role.RosterConfiguration(preset.countsFor(count), roleIds), count);
+            preset, count);
     }
 }

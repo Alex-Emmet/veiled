@@ -77,6 +77,18 @@ public final class MinecraftMatchHost implements MatchHost {
     }
 
     @Override
+    public void pauseWorldTime() {
+        MapClock mapClock = mapClock();
+        mapClock.level().clockManager().setPaused(mapClock.clock(), true);
+    }
+
+    @Override
+    public void resumeWorldTime() {
+        MapClock mapClock = mapClock();
+        mapClock.level().clockManager().setPaused(mapClock.clock(), false);
+    }
+
+    @Override
     public void freezeAtMidnight() {
         MapClock mapClock = mapClock();
         var manager = mapClock.level().clockManager();

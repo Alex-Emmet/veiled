@@ -51,6 +51,7 @@ public final class MapRepository {
         return map;
     }
     public Collection<MapDefinition> legacyMaps() { return List.copyOf(legacyMaps.values()); }
+    public boolean hasLegacyMaps() { return !legacyMaps.isEmpty(); }
 
     public MapDefinition requireForMigration(String id) {
         MapDefinition current = maps.get(id);

@@ -46,6 +46,20 @@ class RosterConfigurationValidatorTest {
         assertTrue(result.issues().stream().anyMatch(issue -> issue.code().equals("roster.instigator.required")));
     }
 
+    @Test void rejectsChefWithSingletonPublicDomain() {
+        var configuration = new RosterConfiguration(new RosterCounts(4, 0, 0, 1), Set.of(
+            "chef", "washerwoman", "monk", "empath", "fortune_teller", "undertaker", "imp", "greater_imp"));
+        var result = validator.validate(configuration, 5);
+        assertTrue(result.issues().stream().anyMatch(issue -> issue.code().equals("roster.information.chef_singleton")));
+    }
+
+    @Test void rejectsClockmakerWithoutPossibleAccomplice() {
+        var configuration = new RosterConfiguration(new RosterCounts(4, 0, 0, 1), Set.of(
+            "clockmaker", "washerwoman", "monk", "empath", "fortune_teller", "undertaker", "imp", "greater_imp"));
+        var result = validator.validate(configuration, 5);
+        assertTrue(result.issues().stream().anyMatch(issue -> issue.code().equals("roster.information.clockmaker_singleton")));
+    }
+
     private static Set<String> validRolePool() {
         return Set.of("washerwoman", "chef", "monk", "empath", "butler", "saint", "recluse", "imp", "po");
     }

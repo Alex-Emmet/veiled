@@ -38,6 +38,11 @@ public final class RoleSetupScreen extends Screen {
         int listTop = listTop(view);
         int navigationY = navigationY();
         int backY = backY();
+        if (!view.issues().isEmpty()) {
+            addRenderableWidget(Button.builder(Component.translatable("screen.veiled.role_setup.issue_details"), ignored ->
+                minecraft.gui.setScreen(new RoleSetupIssueScreen(this, view.issues(), issuePage)))
+                .bounds(width / 2 + 55, validationTop() + 20, 95, 20).build());
+        }
         if (view.issues().size() > 1) {
             issuePage = Math.max(0, Math.min(issuePage, view.issues().size() - 1));
             if (issuePage > 0) addRenderableWidget(Button.builder(Component.literal("‹"), ignored -> {

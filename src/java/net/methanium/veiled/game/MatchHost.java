@@ -9,6 +9,8 @@ public interface MatchHost {
     long currentTick();
     String playerName(UUID playerId);
     void beginEvening();
+    default void pauseWorldTime() {}
+    default void resumeWorldTime() {}
     void freezeAtMidnight();
     void beginMorning();
     void initializeParticipant(UUID playerId, PositionRegion house);

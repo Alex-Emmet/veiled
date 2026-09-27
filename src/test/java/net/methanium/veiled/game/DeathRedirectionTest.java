@@ -13,7 +13,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-import net.methanium.veiled.config.ArchetypePreset;
 import net.methanium.veiled.config.GameConfig;
 import net.methanium.veiled.debug.InMemoryMatchAuditStore;
 import net.methanium.veiled.game.ability.AbilityInstance;
@@ -160,7 +159,8 @@ class DeathRedirectionTest {
         private Fixture(String bRole, String cRole) {
             List<UUID> ids = java.util.stream.IntStream.range(0, 5).mapToObj(ignored -> UUID.randomUUID()).toList();
             var counts = new RosterCounts(3, 1, 0, 1);
-            var preset = new ArchetypePreset("death-redirection", Map.of(5, counts), POOL);
+            var configuration = new net.methanium.veiled.game.role.RosterConfiguration(
+                counts, TestSessionFactory.allRoleIds());
             var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1);
             Map<UUID, GamePlayer> players = new LinkedHashMap<>();
             ids.forEach(id -> players.put(id, new GamePlayer(id, 1)));
@@ -169,9 +169,9 @@ class DeathRedirectionTest {
                 java.util.stream.IntStream.range(0, 5).mapToObj(index -> new PlayerSlot(
                     new PositionRegion(index, 0, 0, 0, 0, 1), new PositionRegion(index, 0, 0, 0, 0, 1))).toList(),
                 List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), net.methanium.veiled.config.GameConfigs.standard(), 1);
-            session = new GameSession(MatchId.create(), new FakeMatchHost(), config, preset, map, players,
+            session = new GameSession(MatchId.create(), new FakeMatchHost(), config, configuration, map, players,
                 new RoleRoster(Map.of(), List.of(), counts), 0L, new HandStateService(),
-                new InMemoryMatchAuditStore(), ContentCatalog.fromRegistries(), POOL);
+                new InMemoryMatchAuditStore(), ContentCatalog.fromRegistries());
             source = players.get(ids.get(0));
             protector = players.get(ids.get(1));
             a = players.get(ids.get(2));

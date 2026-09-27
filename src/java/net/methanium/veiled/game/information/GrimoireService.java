@@ -3,6 +3,10 @@ package net.methanium.veiled.game.information;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.Set;
 import java.util.UUID;
 
 import net.methanium.veiled.game.GameSession;
@@ -17,6 +21,10 @@ import net.methanium.veiled.game.history.GrimoireOpportunityRecord;
 import net.methanium.veiled.game.history.NightStatusApplicationRecord;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.role.Team;
+import net.methanium.veiled.game.role.RoleDefinition;
+import net.methanium.veiled.game.role.RosterPlan;
+import net.methanium.veiled.game.role.RosterPlanner;
+import net.methanium.veiled.game.role.RosterConfiguration;
 import net.methanium.veiled.game.status.StatusFlag;
 import net.methanium.veiled.game.status.StatusInstance;
 
@@ -52,8 +60,18 @@ public final class GrimoireService {
     }
 
     public List<InformationValue> plausibleSnapshots(InformationValue truth) {
+        return plausibleSnapshots(truth, null);
+    }
+
+    public List<InformationValue> plausibleSnapshots(InformationValue truth, UUID observer) {
         LinkedHashSet<InformationValue> candidates = new LinkedHashSet<>();
         candidates.add(truth);
+        addMarkAlternatives(candidates);
+        if (observer != null) addRosterAlternatives(candidates, observer);
+        return List.copyOf(candidates);
+    }
+
+    private void addMarkAlternatives(Set<InformationValue> candidates) {
         for (GrimoireOpportunityRecord opportunity :
                 session.ledger().grimoireOpportunitiesTonight(session.round())) {
             if (opportunity.maySkip()) candidates.add(withOverride(opportunity, null));
@@ -61,7 +79,37 @@ public final class GrimoireService {
                 candidates.add(withOverride(opportunity, target));
             }
         }
-        return List.copyOf(candidates);
+    }
+
+    private void addRosterAlternatives(Set<InformationValue> candidates, UUID observer) {
+        GamePlayer observerPlayer = session.player(observer);
+        String observerRole = observerPlayer.role().definition().id();
+        RosterPlanner planner = new RosterPlanner(session.content());
+        RosterConfiguration configuration = session.rosterConfiguration();
+        for (RoleDefinition actual : session.roster().selectedRoles()) {
+            if (actual.id().equals(observerRole)) continue;
+            planner.findIncludingExcluding(configuration, session.players().size(), observerRole, actual.id())
+                .ifPresent(plan -> addAssignmentsForPlan(candidates, observer, observerRole, plan));
+        }
+    }
+
+    private void addAssignmentsForPlan(Set<InformationValue> candidates, UUID observer, String observerRole,
+            RosterPlan plan) {
+        RoleDefinition ownRole = session.content().role(observerRole);
+        List<GamePlayer> players = session.playersBySeat().stream()
+            .filter(player -> !player.id().equals(observer)).toList();
+        List<RoleDefinition> roles = plan.selectedRoles().stream()
+            .filter(role -> !role.id().equals(observerRole))
+            .sorted(Comparator.comparing(RoleDefinition::id)).toList();
+        if (players.size() != roles.size()) throw new IllegalStateException("Alternative roster assignment does not match player count");
+        for (int shift = 0; shift < roles.size(); shift++) {
+            Map<UUID, RoleDefinition> assignment = new LinkedHashMap<>();
+            assignment.put(observer, ownRole);
+            for (int index = 0; index < players.size(); index++) {
+                assignment.put(players.get(index).id(), roles.get((index + shift) % roles.size()));
+            }
+            candidates.add(buildSnapshot(projectedTruth(), assignment));
+        }
     }
 
     private List<ProjectedMark> projectedTruth() {
@@ -109,8 +157,12 @@ public final class GrimoireService {
     }
 
     private InformationValue buildSnapshot(List<ProjectedMark> projected) {
+        return buildSnapshot(projected, Map.of());
+    }
+
+    private InformationValue buildSnapshot(List<ProjectedMark> projected, Map<UUID, RoleDefinition> roles) {
         List<GrimoireEntry> entries = session.playersBySeat().stream().map(player -> {
-            var role = player.role().definition();
+            var role = roles.getOrDefault(player.id(), player.role().definition());
             List<GrimoireMark> marks = projected.stream().filter(mark -> mark.target().equals(player.id()))
                 .map(ProjectedMark::mark).toList();
             return new GrimoireEntry(player.id(), role.id(), role.team().name(),

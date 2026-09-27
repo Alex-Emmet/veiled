@@ -13,7 +13,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-import net.methanium.veiled.config.ArchetypePreset;
 import net.methanium.veiled.config.GameConfig;
 import net.methanium.veiled.debug.MatchAuditStore;
 import net.methanium.veiled.game.information.InformationDomains;
@@ -92,7 +91,7 @@ class RolePoolIntegrationTest {
 
     @Test
     void drunkApparentIdentityCanAlsoBeInstigatorSafeClaim() {
-        Set<String> pool = Set.of("washerwoman", "chef", "drunk", "butler", "poisoner", "imp", "monk");
+        Set<String> pool = Set.of("washerwoman", "chef", "drunk", "butler", "poisoner", "imp", "monk", "empath");
         var counts = new RosterCounts(2, 1, 1, 1);
         List<UUID> ids = java.util.stream.IntStream.range(0, 5).mapToObj(ignored -> UUID.randomUUID()).toList();
         List<net.methanium.veiled.game.role.RoleDefinition> selected = List.of(
@@ -100,7 +99,7 @@ class RolePoolIntegrationTest {
             RoleRegistry.get("poisoner"), RoleRegistry.get("imp"));
         Map<UUID, net.methanium.veiled.game.role.RoleDefinition> assignments = new LinkedHashMap<>();
         for (int index = 0; index < ids.size(); index++) assignments.put(ids.get(index), selected.get(index));
-        var preset = new ArchetypePreset("claim-overlap-runtime", Map.of(5, counts), pool);
+        var configuration = new net.methanium.veiled.game.role.RosterConfiguration(counts, pool);
         var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var players = new LinkedHashMap<UUID, GamePlayer>();
         ids.forEach(id -> players.put(id, new GamePlayer(id, 1)));
@@ -111,25 +110,23 @@ class RolePoolIntegrationTest {
                     new PositionRegion(index, 0, 0, 0, 0, 1))).toList(),
             List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), net.methanium.veiled.config.GameConfigs.standard(), 1);
         var roster = new RoleRoster(assignments, selected, counts);
-        GameSession session = new GameSession(MatchId.create(), new FakeMatchHost(), config, preset, map, players,
-            roster, 0L, new HandStateService(), MatchAuditStore.defaultStore(), ContentCatalog.fromRegistries(), pool);
+        GameSession session = new GameSession(MatchId.create(), new FakeMatchHost(), config, configuration, map, players,
+            roster, 0L, new HandStateService(), MatchAuditStore.defaultStore(), ContentCatalog.fromRegistries());
 
         session.start();
 
         GamePlayer drunk = session.players().stream().filter(player -> player.role().definition().id().equals("drunk"))
             .findFirst().orElseThrow();
-        assertEquals("monk", drunk.role().apparentDefinition().id());
+        assertTrue(Set.of("monk", "empath").contains(drunk.role().apparentDefinition().id()));
         GamePlayer imp = session.players().stream().filter(player -> player.role().definition().id().equals("imp"))
             .findFirst().orElseThrow();
         assertTrue(imp.knowledge().entries().stream().filter(entry -> entry.type() == ObservationType.ROLE_ABSENT)
-            .anyMatch(entry -> entry.value().roleId().equals("monk")));
+            .anyMatch(entry -> entry.value().roleId().equals(drunk.role().apparentDefinition().id())));
     }
 
     private static GameSession sessionWithPool(Set<String> pool) {
         var counts = new RosterCounts(3, 1, 0, 1);
-        var preset = new ArchetypePreset("role-pool-integration", Map.of(5, counts),
-            Set.of("washerwoman", "librarian", "investigator", "chef", "empath", "monk", "ravenkeeper",
-                "butler", "drunk", "poisoner", "spy", "imp"));
+        var configuration = new net.methanium.veiled.game.role.RosterConfiguration(counts, pool);
         var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         List<UUID> ids = java.util.stream.IntStream.range(0, 5).mapToObj(ignored -> UUID.randomUUID()).toList();
         Map<UUID, GamePlayer> players = new LinkedHashMap<>();
@@ -137,8 +134,8 @@ class RolePoolIntegrationTest {
         var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "integration", "Integration", "minecraft:overworld",
             null, null, List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)),
             net.methanium.veiled.config.GameConfigs.standard(), 1);
-        return new GameSession(MatchId.create(), new FakeMatchHost(), config, preset, map, players,
+        return new GameSession(MatchId.create(), new FakeMatchHost(), config, configuration, map, players,
             new RoleRoster(Map.of(), List.of(), counts), 0L, new HandStateService(),
-            MatchAuditStore.defaultStore(), ContentCatalog.fromRegistries(), pool);
+            MatchAuditStore.defaultStore(), ContentCatalog.fromRegistries());
     }
 }

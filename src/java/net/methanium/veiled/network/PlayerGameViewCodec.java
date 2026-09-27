@@ -157,7 +157,6 @@ public final class PlayerGameViewCodec {
         buffer.writeVarInt(value.round());
         buffer.writeLong(value.tick());
         uuid(buffer, value.actorId());
-        string(buffer, value.abilityId());
         string(buffer, value.presentationId());
         buffer.writeEnum(value.kind());
         AbilityTargetCodec.CODEC.encode(buffer, value.target());
@@ -165,7 +164,7 @@ public final class PlayerGameViewCodec {
 
     private static PublicActionView publicAction(RegistryFriendlyByteBuf buffer) {
         return new PublicActionView(buffer.readVarInt(), buffer.readLong(), uuid(buffer),
-            string(buffer), string(buffer),
+            string(buffer),
             buffer.readEnum(PublicActionKind.class), AbilityTargetCodec.CODEC.decode(buffer));
     }
 

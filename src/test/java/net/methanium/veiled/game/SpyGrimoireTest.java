@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.Set;
 
 import net.methanium.veiled.game.ability.AbilityInstance;
 import net.methanium.veiled.game.core.CoreStatuses;
@@ -135,6 +136,29 @@ class SpyGrimoireTest {
         assertTrue(candidates.contains(session.grimoire().snapshot()));
         assertTrue(candidates.stream().anyMatch(candidate ->
             entryFor(candidate, players.get(2).id()).marks().contains(GrimoireMark.protectedPlayer())));
+    }
+
+    @Test
+    void poisonedSpyCandidatesPreserveOwnRoleAndVaryOtherIdentities() {
+        GameSession session = TestSessionFactory.createConfiguredRoles("spy", "imp", "washerwoman", "monk");
+        var spy = session.playersBySeat().getFirst();
+        var truth = session.grimoire().snapshot();
+        var request = ObservationRequest.modifiable(spy.id(), null, ObservationType.CUSTOM, truth,
+            InformationRecipientPolicy.ALIVE_ONLY, GrimoireInformationDomains.plausibleSnapshot());
+        var candidates = request.domain().validatedUnreliableCandidates(session, request);
+
+        assertTrue(candidates.stream().allMatch(candidate -> entryFor(candidate, spy.id()).roleId().equals("spy")));
+        assertTrue(session.playersBySeat().stream().filter(player -> !player.id().equals(spy.id())).anyMatch(player -> {
+            String actual = player.role().definition().id();
+            return candidates.stream().anyMatch(candidate -> !entryFor(candidate, player.id()).roleId().equals(actual));
+        }));
+        Set<String> actualRoles = truth.grimoire().stream().map(GrimoireEntry::roleId)
+            .collect(java.util.stream.Collectors.toSet());
+        assertTrue(candidates.stream().anyMatch(candidate -> {
+            Set<String> candidateRoles = candidate.grimoire().stream().map(GrimoireEntry::roleId)
+                .collect(java.util.stream.Collectors.toSet());
+            return !candidateRoles.equals(actualRoles);
+        }));
     }
 
     private static GameSession configuredSession(String... roles) {

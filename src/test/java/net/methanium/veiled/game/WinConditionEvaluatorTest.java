@@ -12,7 +12,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import net.methanium.veiled.config.ArchetypePreset;
 import net.methanium.veiled.config.GameConfig;
 import net.methanium.veiled.config.WaitingConfig;
 import net.methanium.veiled.game.development.DevelopmentAbilities;
@@ -159,12 +158,13 @@ class WinConditionEvaluatorTest {
         List<UUID> ids = new ArrayList<>();
         for (int i = 0; i < count; i++) ids.add(UUID.randomUUID());
 
-        var preset = new ArchetypePreset("test", Map.of(count, new RosterCounts(count, 0, 0, 0)), Set.of());
+        var rosterConfiguration = new net.methanium.veiled.game.role.RosterConfiguration(
+            new RosterCounts(count, 0, 0, 0), TestSessionFactory.allRoleIds());
         var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
             1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(count, 0, 0, 0));
         var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "test", "minecraft:overworld", null, null,
             List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), net.methanium.veiled.config.GameConfigs.standard(), 0);
-        return TestSessionFactory.create(config, preset, ids, map, roster);
+        return TestSessionFactory.create(MatchId.create(), config, rosterConfiguration, ids, map, roster);
     }
 }

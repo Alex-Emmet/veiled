@@ -22,13 +22,12 @@ public final class RoleKnowledgeService {
         List<RoleDefinition> candidates = session.possibleRoleIds().stream()
             .map(session.content()::role)
             .filter(role -> role.team() == Team.GOOD)
-            .filter(role -> role.archetype() == RoleArchetype.VILLAGER
-                || role.archetype() == RoleArchetype.BURDENER)
+            .filter(role -> role.archetype() == RoleArchetype.VILLAGER)
             .filter(role -> !role.id().equals("drunk"))
             .filter(role -> !unavailable.contains(role.id()))
             .toList();
         if (candidates.size() < amount) throw new IllegalStateException(
-            "Preset cannot provide " + amount + " socially safe Instigator claims");
+            "Roster configuration cannot provide " + amount + " socially safe Instigator claims");
         return random.shuffled(candidates).subList(0, amount);
     }
 }

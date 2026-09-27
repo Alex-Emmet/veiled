@@ -12,7 +12,6 @@ import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 
-import net.methanium.veiled.config.ArchetypePreset;
 import net.methanium.veiled.game.ContentCatalog;
 
 /** Finds a complete, claim-safe roster before players are assigned roles. */
@@ -23,31 +22,6 @@ public final class RosterPlanner {
 
     public RosterPlanner(ContentCatalog content) {
         this.content = content;
-    }
-
-    @Deprecated
-    public RosterPlan plan(ArchetypePreset preset, int playerCount, Set<String> roles,
-            List<RoleDefinition> forcedRoles, Random random) {
-        return plan(new RosterConfiguration(preset.countsFor(playerCount), roles), playerCount, forcedRoles, random);
-    }
-
-    @Deprecated public Optional<RosterPlan> findAny(ArchetypePreset preset, int count, Set<String> roles) {
-        return findAny(new RosterConfiguration(preset.countsFor(count), roles), count);
-    }
-    @Deprecated public Optional<RosterPlan> findIncluding(ArchetypePreset preset, int count, Set<String> roles, String id) {
-        return findIncluding(new RosterConfiguration(preset.countsFor(count), roles), count, id);
-    }
-    @Deprecated public Optional<RosterPlan> findExcluding(ArchetypePreset preset, int count, Set<String> roles, String id) {
-        return findExcluding(new RosterConfiguration(preset.countsFor(count), roles), count, id);
-    }
-    @Deprecated public boolean roleCanBePresent(ArchetypePreset preset, int count, Set<String> roles, String id) {
-        return findIncluding(preset, count, roles, id).isPresent();
-    }
-    @Deprecated public boolean roleIsGuaranteed(ArchetypePreset preset, int count, Set<String> roles, String id) {
-        return roleCanBePresent(preset, count, roles, id) && findExcluding(preset, count, roles, id).isEmpty();
-    }
-    @Deprecated public List<RosterScenario> publicScenarios(ArchetypePreset preset, int count, Set<String> roles) {
-        return publicScenarios(new RosterConfiguration(preset.countsFor(count), roles), count);
     }
 
     public RosterPlan plan(RosterConfiguration configuration, int playerCount,

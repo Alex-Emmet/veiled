@@ -70,7 +70,6 @@ public final class PlayerViewService {
             players,
             session.ledger().publicActions().stream().map(record -> new PublicActionView(
                 record.round(), record.tick(), record.actor(),
-                record.abilityId(),
                 ActionPresentationRegistry.presentationIdForAbility(record.abilityId()),
                 net.methanium.veiled.network.view.PublicActionKind.PLAYER_ACTION,
                 AbilityTargetData.from(record.target())

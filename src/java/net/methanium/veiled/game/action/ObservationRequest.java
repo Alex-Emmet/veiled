@@ -20,10 +20,14 @@ public record ObservationRequest(
     boolean forceUnreliable
 ) {
     public ObservationRequest {
-        Objects.requireNonNull(observer); Objects.requireNonNull(type); Objects.requireNonNull(mechanicalValue);
-        Objects.requireNonNull(recipientPolicy); Objects.requireNonNull(modificationPolicy);
-        if (modificationPolicy == InformationModificationPolicy.MODIFIABLE && domain == null)
+        Objects.requireNonNull(observer);
+        Objects.requireNonNull(type);
+        Objects.requireNonNull(mechanicalValue);
+        Objects.requireNonNull(recipientPolicy);
+        Objects.requireNonNull(modificationPolicy);
+        if (modificationPolicy == InformationModificationPolicy.MODIFIABLE && domain == null) {
             throw new IllegalArgumentException("Modifiable observation requires an information domain");
+        }
     }
 
     public UUID target() { return subject; }

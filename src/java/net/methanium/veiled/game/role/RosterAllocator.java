@@ -9,7 +9,6 @@ import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
 
-import net.methanium.veiled.config.ArchetypePreset;
 import net.methanium.veiled.game.ContentCatalog;
 
 public final class RosterAllocator {
@@ -27,23 +26,6 @@ public final class RosterAllocator {
     public RosterAllocator(ContentCatalog content, RosterPlanner planner) {
         this.content = content;
         this.planner = planner;
-    }
-
-    @Deprecated
-    public RoleRoster allocate(List<UUID> playerIds, ArchetypePreset preset, Set<String> roles,
-            List<RoleDefinition> forcedRoles, Random random) {
-        return allocate(playerIds, new RosterConfiguration(preset.countsFor(playerIds.size()), roles), forcedRoles, random);
-    }
-
-    @Deprecated
-    public RoleRoster allocate(List<UUID> playerIds, ArchetypePreset preset,
-            List<RoleDefinition> forcedRoles, Random random) {
-        return allocate(playerIds, preset, content.possibleRoleIds(toRosterPreset(preset)), forcedRoles, random);
-    }
-
-    private static net.methanium.veiled.config.RosterPreset toRosterPreset(ArchetypePreset preset) {
-        return new net.methanium.veiled.config.RosterPreset(preset.id(), preset.mode(), preset.countsByPlayerCount(),
-            preset.explicitRoleIds(), preset.minimumStability());
     }
 
     public RoleRoster allocate(List<UUID> playerIds, RosterConfiguration configuration,

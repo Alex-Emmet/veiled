@@ -66,8 +66,9 @@ final class PresetCommands {
 
     private static void showCurrent(CommandSourceStack source) {
         String sourcePreset = manager(source).waitingConfig().roster().sourcePresetId();
-        if (sourcePreset == null) CommandOutput.send(source, "Roster configuration is custom.");
-        else show(source, sourcePreset);
+        if (sourcePreset == null) CommandOutput.send(source, "Current roster configuration is custom.");
+        else CommandOutput.send(source, "Current roster configuration was based on preset '" + sourcePreset + "'.");
+        CommandOutput.send(source, "Use /veiled roster show for the exact active configuration.");
     }
 
     private static GameManager manager(CommandSourceStack source) {

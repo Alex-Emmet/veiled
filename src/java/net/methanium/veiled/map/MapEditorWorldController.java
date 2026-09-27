@@ -232,6 +232,7 @@ public final class MapEditorWorldController {
     }
 
     public boolean hasPendingPreparation() { return !pending.isEmpty(); }
+    public boolean hasRegisteredRuntimes() { return runtimes.hasAny(); }
 
     public boolean hasPendingPreparationForMap(String mapId) {
         return pending.values().stream().anyMatch(work -> work.mapId.equals(mapId));

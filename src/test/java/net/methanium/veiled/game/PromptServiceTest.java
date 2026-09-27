@@ -13,7 +13,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import net.methanium.veiled.config.ArchetypePreset;
 import net.methanium.veiled.config.GameConfig;
 import net.methanium.veiled.config.WaitingConfig;
 import net.methanium.veiled.game.ability.AbilityAvailability;
@@ -243,13 +242,13 @@ class PromptServiceTest {
 
     private static GameSession session() {
         List<UUID> ids = List.of(UUID.randomUUID(), UUID.randomUUID());
-        var preset = new ArchetypePreset("test", Map.of(2, new RosterCounts(2, 0, 0, 0)),
-            Set.of("owner", "target"));
+        var rosterConfiguration = new net.methanium.veiled.game.role.RosterConfiguration(
+            new RosterCounts(2, 0, 0, 0), TestSessionFactory.allRoleIds());
         var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
             1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(2, 0, 0, 0));
         var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "test", "minecraft:overworld", null, null,
             List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), net.methanium.veiled.config.GameConfigs.standard(), 0);
-        return TestSessionFactory.create(config, preset, ids, map, roster);
+        return TestSessionFactory.create(MatchId.create(), config, rosterConfiguration, ids, map, roster);
     }
 }

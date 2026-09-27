@@ -4,17 +4,11 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import net.methanium.veiled.config.ArchetypePreset;
 import net.methanium.veiled.game.ContentCatalog;
 import net.methanium.veiled.game.core.CoreRoleParameters;
 
 public final class RosterPreflight {
     private RosterPreflight() {}
-
-    @Deprecated public static List<String> validate(ArchetypePreset preset, RoleRoster roster,
-            Set<String> rolePool, ContentCatalog content) {
-        return validate(new RosterConfiguration(preset.countsFor(roster.actualCounts().total()), rolePool), roster, content);
-    }
 
     public static List<String> validate(RosterConfiguration configuration, RoleRoster roster, ContentCatalog content) {
         List<String> errors = new ArrayList<>();
@@ -45,10 +39,6 @@ public final class RosterPreflight {
         long absentVillagers = rolePool.stream().map(content::role)
             .filter(role -> role.team() == Team.GOOD && role.archetype() == RoleArchetype.VILLAGER)
             .filter(role -> !roster.containsRole(role.id())).count();
-        long absentBurdeners = rolePool.stream().map(content::role)
-            .filter(role -> role.team() == Team.GOOD && role.archetype() == RoleArchetype.BURDENER)
-            .filter(role -> !role.id().equals("drunk"))
-            .filter(role -> !roster.containsRole(role.id())).count();
         long drunkClaims = roster.selectedRoles().stream()
             .filter(role -> role.id().equals("drunk"))
             .count();
@@ -60,10 +50,9 @@ public final class RosterPreflight {
             errors.add("Not enough absent Villager roles for Drunk apparent identities: "
                 + absentVillagers + " available, " + drunkClaims + " required.");
         }
-        long availableInstigatorClaims = absentVillagers + absentBurdeners;
-        if (availableInstigatorClaims < instigatorClaims) {
-            errors.add("Not enough absent Good roles for Instigator safe claims: "
-                + availableInstigatorClaims + " available, " + instigatorClaims + " required.");
+        if (absentVillagers < instigatorClaims) {
+            errors.add("Not enough absent Villager roles for Instigator safe claims: "
+                + absentVillagers + " available, " + instigatorClaims + " required.");
         }
         return List.copyOf(errors);
     }

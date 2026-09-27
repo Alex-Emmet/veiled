@@ -75,13 +75,15 @@ final class PlayerDiagramMarkerResolver {
         }
     }
 
-    private static List<DiagramMarker> normalize(List<DiagramMarker> markers) {
+    static List<DiagramMarker> normalize(List<DiagramMarker> markers) {
         EnumMap<DiagramMarkerType, DiagramMarker> bestByType = new EnumMap<>(DiagramMarkerType.class);
         for (DiagramMarker marker : markers) {
             bestByType.merge(marker.type(), marker, PlayerDiagramMarkerResolver::higherPriority);
         }
         return bestByType.values().stream()
-            .sorted(Comparator.comparingInt(marker -> marker.source().priority()))
+            .sorted(Comparator
+                .comparingInt((DiagramMarker marker) -> marker.source().priority())
+                .thenComparingInt(marker -> marker.type().displayPriority()))
             .toList();
     }
 

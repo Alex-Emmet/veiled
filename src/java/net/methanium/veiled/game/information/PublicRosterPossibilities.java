@@ -3,7 +3,6 @@ package net.methanium.veiled.game.information;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 import net.methanium.veiled.game.GameSession;
@@ -25,15 +24,8 @@ public final class PublicRosterPossibilities {
         return new PublicRosterModel(playerCount, planner.publicScenarios(configuration, playerCount));
     }
 
-    public static List<PublicRosterScenario> scenarios(GameSession session) {
-        return session.publicRosterScenarios().stream()
-            .map(scenario -> new PublicRosterScenario(scenario.actualCounts(),
-                scenario.selectedModifierRoleIds(), scenario.rolesThatCanAppear()))
-            .toList();
-    }
-
     public static boolean roleCanBePresent(GameSession session, String roleId) {
-        return scenarios(session).stream().anyMatch(scenario -> scenario.canContainRole(session, roleId));
+        return model(session).roleCanAppear(roleId);
     }
 
     public static Set<Integer> possibleStartingEvilRegistrations(GameSession session) {
@@ -93,9 +85,13 @@ public final class PublicRosterPossibilities {
     }
 
     public static Set<Integer> possibleEmpathCounts(GameSession session, int neighborSlots) {
-        int otherPlayers = session.players().size() - 1;
+        return possibleEmpathCounts(model(session), neighborSlots);
+    }
+
+    public static Set<Integer> possibleEmpathCounts(PublicRosterModel model, int neighborSlots) {
+        int otherPlayers = model.playerCount() - 1;
         Set<Integer> result = new java.util.TreeSet<>();
-        for (int registeredBad : possibleStartingEvilRegistrations(session)) {
+        for (int registeredBad : possibleStartingEvilRegistrations(model)) {
             int outsideNeighbors = otherPlayers - neighborSlots;
             int minimum = Math.max(0, registeredBad - outsideNeighbors);
             int maximum = Math.min(neighborSlots, registeredBad);
@@ -107,9 +103,13 @@ public final class PublicRosterPossibilities {
     public static Set<Integer> possibleOracleCounts(GameSession session) {
         int dead = (int) session.players().stream()
             .filter(player -> !player.alive()).count();
-        int alive = session.players().size() - dead;
+        return possibleOracleCounts(model(session), dead);
+    }
+
+    public static Set<Integer> possibleOracleCounts(PublicRosterModel model, int dead) {
+        int alive = model.playerCount() - dead;
         Set<Integer> result = new LinkedHashSet<>();
-        for (int bad : possibleStartingEvilRegistrations(session)) {
+        for (int bad : possibleStartingEvilRegistrations(model)) {
             int minimum = Math.max(0, bad - alive);
             int maximum = Math.min(bad, dead);
             for (int badDead = minimum; badDead <= maximum; badDead++) result.add(badDead);
@@ -118,12 +118,7 @@ public final class PublicRosterPossibilities {
     }
 
     public static Set<Integer> possibleClockmakerDistances(GameSession session) {
-        Set<Integer> result = new java.util.TreeSet<>();
-        for (EvilArchetypeCounts counts : possibleEvilArchetypeCounts(session)) {
-            result.addAll(possibleNearestDistances(session.players().size(), counts.instigators(), counts.accomplices()));
-        }
-        if (result.isEmpty()) result.add(0);
-        return Set.copyOf(result);
+        return possibleClockmakerDistances(model(session));
     }
 
     private static Set<Integer> possibleNearestDistances(int seats, int instigators, int accomplices) {
@@ -165,34 +160,17 @@ public final class PublicRosterPossibilities {
         }
     }
 
-    private static Set<EvilArchetypeCounts> possibleEvilArchetypeCounts(GameSession session) {
-        Set<EvilArchetypeCounts> result = new LinkedHashSet<>();
-        for (PublicRosterScenario scenario : scenarios(session)) {
-            int instigators = scenario.counts().instigators();
-            int accomplices = scenario.counts().accomplices();
-            List<EvilArchetypeCounts> baseStates = new ArrayList<>();
-            baseStates.add(new EvilArchetypeCounts(instigators, accomplices));
-            if (scenario.canContainRole(session, "spy") && accomplices > 0) {
-                baseStates.add(new EvilArchetypeCounts(instigators, accomplices - 1));
-            }
-            for (EvilArchetypeCounts state : baseStates) {
-                result.add(state);
-                if (scenario.canContainRole(session, "recluse")) {
-                    result.add(new EvilArchetypeCounts(state.instigators() + 1, state.accomplices()));
-                    result.add(new EvilArchetypeCounts(state.instigators(), state.accomplices() + 1));
-                }
-            }
-        }
-        return Set.copyOf(result);
+    public static boolean registeredArchetypeCanBeAbsent(GameSession session, RoleArchetype archetype) {
+        return registeredArchetypeCanBeAbsent(model(session), archetype);
     }
 
-    public static boolean registeredArchetypeCanBeAbsent(GameSession session, RoleArchetype archetype) {
-        return scenarios(session).stream().anyMatch(scenario -> {
-            int count = scenario.counts().get(archetype);
+    public static boolean registeredArchetypeCanBeAbsent(PublicRosterModel model, RoleArchetype archetype) {
+        return model.scenarios().stream().anyMatch(scenario -> {
+            int count = scenario.actualCounts().get(archetype);
             if (count == 0) return true;
             return switch (archetype) {
-                case BURDENER -> count == 1 && scenario.canContainRole(session, "recluse");
-                case ACCOMPLICE -> count == 1 && scenario.canContainRole(session, "spy");
+                case BURDENER -> count == 1 && scenario.canContain("recluse");
+                case ACCOMPLICE -> count == 1 && scenario.canContain("spy");
                 case VILLAGER, INSTIGATOR -> false;
             };
         });

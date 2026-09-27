@@ -28,7 +28,6 @@ import net.methanium.veiled.game.role.RosterModifiers;
 import net.methanium.veiled.game.role.RoleRoster;
 import net.methanium.veiled.game.role.RosterCounts;
 import net.methanium.veiled.game.role.Team;
-import net.methanium.veiled.config.ArchetypePreset;
 import net.methanium.veiled.config.GameConfig;
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.PositionRegion;
@@ -79,17 +78,16 @@ class PromptTimeoutPoliciesTest {
         var counts = new RosterCounts(3, 0, 1, 1);
         Set<String> rolePool = Set.of("washerwoman", "librarian", "investigator", "chef", "empath", "monk",
             "ravenkeeper", "butler", "drunk", "poisoner", "spy", "imp");
-        var preset = new ArchetypePreset("timeout-test", Map.of(5, counts), rolePool);
+        var configuration = new net.methanium.veiled.game.role.RosterConfiguration(counts, rolePool);
         var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var players = new java.util.LinkedHashMap<UUID, GamePlayer>();
         ids.forEach(id -> players.put(id, new GamePlayer(id, 1)));
         var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "timeout-test", "Timeout test", "minecraft:overworld", null, null,
             List.of(), List.of(new net.methanium.veiled.map.PositionRegion(0, 0, 0, 0, 0, 1)),
             net.methanium.veiled.config.GameConfigs.standard(), 0);
-        GameSession session = new GameSession(MatchId.create(), new FakeMatchHost(), config, preset, map, players,
+        GameSession session = new GameSession(MatchId.create(), new FakeMatchHost(), config, configuration, map, players,
             new RoleRoster(Map.of(), List.of(), counts), 0L, new HandStateService(),
-            net.methanium.veiled.debug.MatchAuditStore.defaultStore(), ContentCatalog.fromRegistries(),
-            rolePool);
+            net.methanium.veiled.debug.MatchAuditStore.defaultStore(), ContentCatalog.fromRegistries());
         GamePlayer actor = session.players().getFirst();
         GamePlayer target = session.players().get(1);
         if (!hasCandidate) {

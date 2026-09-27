@@ -228,6 +228,22 @@ class InstigatorSuccessionTest {
         assertEquals("shabaloth", scarlet.role().definition().id());
     }
 
+    @Test
+    void ordinaryInstigatorDeathDoesNotTransformScarletWhileAnotherInstigatorLives() {
+        GameSession session = TestSessionFactory.create(6);
+        assignDefaults(session);
+        var deadInstigator = session.players().get(0);
+        var survivingInstigator = session.players().get(1);
+        var scarlet = session.players().get(2);
+        assign(session, deadInstigator, "shabaloth");
+        assign(session, survivingInstigator, "po");
+        assign(session, scarlet, "scarlet_woman", "scarlet_woman_change");
+
+        session.resolveEvent(new GameEvent.PlayerDied(kill(session, deadInstigator, List.of())));
+
+        assertEquals("scarlet_woman", scarlet.role().definition().id());
+    }
+
     private static void assign(GameSession session, net.methanium.veiled.game.player.GamePlayer player,
             String roleId, String... abilityIds) {
         player.setRole(new RoleInstance(RoleRegistry.get(roleId)));

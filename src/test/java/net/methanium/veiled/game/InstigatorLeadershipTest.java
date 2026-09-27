@@ -22,4 +22,21 @@ class InstigatorLeadershipTest {
         assertTrue(InstigatorLeadership.isStartingLeader(session, first.id()));
         assertFalse(InstigatorLeadership.isStartingLeader(session, second.id()));
     }
+
+    @Test void onlyStartingLeaderReceivesSafeClaimsFromStartAbility() {
+        AbilityRegistry.initialize();
+        RoleRegistry.initialize();
+        GameSession session = TestSessionFactory.createConfiguredRoles(
+            "shabaloth", "po", "washerwoman", "monk", "empath", "fortune_teller");
+        session.start();
+
+        var leader = InstigatorLeadership.startingLeader(session).orElseThrow();
+        var otherInstigator = session.players().stream()
+            .filter(player -> player.role().definition().archetype()
+                == net.methanium.veiled.game.role.RoleArchetype.INSTIGATOR)
+            .filter(player -> !player.id().equals(leader.id())).findFirst().orElseThrow();
+        assertTrue(leader.knowledge().entries().stream().anyMatch(entry -> entry.source().equals("instigator_safe_claim")));
+        assertFalse(otherInstigator.knowledge().entries().stream()
+            .anyMatch(entry -> entry.source().equals("instigator_safe_claim")));
+    }
 }

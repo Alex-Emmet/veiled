@@ -33,5 +33,7 @@ public final class EditorRuntimeRegistry {
     public RuntimeMap get(UUID editor) { return runtimes.get(editor); }
     public RuntimeMap remove(UUID editor) { return runtimes.remove(editor); }
     public boolean remove(UUID editor, RuntimeMap runtime) { return runtimes.remove(editor, runtime); }
+    public boolean hasAny() { return !runtimes.isEmpty(); }
+    public int size() { return runtimes.size(); }
     public Map<UUID, RuntimeMap> snapshot() { return Map.copyOf(runtimes); }
 }
