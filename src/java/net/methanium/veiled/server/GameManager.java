@@ -935,6 +935,7 @@ public final class GameManager {
     }
 
     public void nominate(UUID matchId, UUID nominator, UUID nominee) { requireSession(matchId).nominate(nominator, nominee); }
+    public void callEarlyEnd(UUID matchId, UUID caller) { requireSession(matchId).callEarlyEnd(caller); }
     public void selectAbility(UUID matchId, UUID actor, UUID abilityInstance, AbilityTarget target) {
         requireSession(matchId).selectAbility(actor, abilityInstance, target);
     }
@@ -944,9 +945,6 @@ public final class GameManager {
 
     public void passAbility(UUID matchId, UUID actor, UUID abilityInstance) {
         requireSession(matchId).passAbility(actor, abilityInstance);
-    }
-    public void setNightReady(UUID matchId, UUID playerId, boolean ready) {
-        requireSession(matchId).setNightReady(playerId, ready);
     }
     public void answerPrompt(UUID matchId, UUID player, UUID prompt, AbilityTarget target) {
         requireSession(matchId).answerPrompt(player, prompt, target);

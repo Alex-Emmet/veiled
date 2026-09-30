@@ -4,7 +4,7 @@ import net.methanium.veiled.game.ability.TargetLifeView;
 import net.methanium.veiled.network.view.PlayerGameView;
 import net.methanium.veiled.network.view.PlayerPublicView;
 
-enum ClientTargetBlock { NONE, SELF_NOT_ALLOWED, PUBLICLY_DEAD, ALREADY_ON_EXECUTION_BOARD }
+enum ClientTargetBlock { NONE, SELF_NOT_ALLOWED, PUBLICLY_DEAD, ALREADY_ON_EXECUTION_BOARD, NOMINATION_RULE_BLOCKED }
 
 record ClientTargetEligibility(ClientTargetBlock block) {
     boolean selectable() { return block == ClientTargetBlock.NONE; }
@@ -21,6 +21,8 @@ record ClientTargetEligibility(ClientTargetBlock block) {
         }
         if (interaction.nomination() && view.meeting().boardOccupants().contains(player.id()))
             return new ClientTargetEligibility(ClientTargetBlock.ALREADY_ON_EXECUTION_BOARD);
+        if (interaction.nomination() && view.nomination().blockedTargets().contains(player.id()))
+            return new ClientTargetEligibility(ClientTargetBlock.NOMINATION_RULE_BLOCKED);
         return new ClientTargetEligibility(ClientTargetBlock.NONE);
     }
 }

@@ -68,14 +68,21 @@ public final class ConfigStore {
     }
 
     private static GameConfig migrateLegacyGameConfig(com.google.gson.JsonObject json) {
-        if (json.has("voterTurnStepTicks")) return GSON.fromJson(json, GameConfig.class);
+        if (json.has("voterTurnStepTicks")) {
+            var standard = GSON.toJsonTree(GameConfigs.standard()).getAsJsonObject();
+            for (String key : java.util.List.of("maxNominationsByPlayer", "maxNominationsOfPlayer",
+                    "maxEarlyEndCallsByPlayer", "earlyEndVoteTicks")) {
+                if (!json.has(key)) json.add(key, standard.get(key));
+            }
+            return GSON.fromJson(json, GameConfig.class);
+        }
         LegacyGameConfig old = GSON.fromJson(json, LegacyGameConfig.class);
         return new GameConfig(old.morningTicks(), old.freeDayTicks(), old.meetingPositioningTicks(),
             old.meetingTicks(), old.postNominationMinimumTicks(), old.voterTurnMinTicks(), old.voterTurnMaxTicks(),
             5, old.returnHomeTicks(), old.nightMinimumTicks(), 0, old.positionPullTicks(), old.pullStrength(),
             old.configuredExecutionSlots(), old.deadYesVoteLimit(), old.gameEndTicks(), old.nominationDelayTicks(),
             old.executionPositioningTicks(), old.executionIntervalTicks(), old.nightResolutionPromptTicks(),
-            old.eventSplashTicks(), seconds(1), seconds(2));
+            old.eventSplashTicks(), seconds(1), seconds(2), 3, 3, 1, seconds(5));
     }
 
     public static void saveWaitingConfig(WaitingConfig config) {

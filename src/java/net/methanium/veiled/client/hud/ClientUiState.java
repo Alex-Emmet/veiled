@@ -13,9 +13,11 @@ public final class ClientUiState {
     private static long phaseSyncClientTick;
     private static long voteRemainingAtSync;
     private static long voteSyncClientTick;
+    private static long earlyEndRemainingAtSync;
+    private static long earlyEndSyncClientTick;
     private static Popup popup;
     private static Splash splash;
-    private static String lastVoteText;
+    private static String lastActionBarText;
     private static boolean ownsActionBar;
     private static PositionKind lastPositionPrompt;
 
@@ -29,6 +31,8 @@ public final class ClientUiState {
             voteRemainingAtSync = current.vote().ticksRemaining();
             voteSyncClientTick = clientTick;
         }
+        earlyEndRemainingAtSync = current.earlyEndVote().active() ? current.earlyEndVote().ticksRemaining() : 0;
+        earlyEndSyncClientTick = clientTick;
 
         if (isMyVoteTurn(current) && !isMyVoteTurn(previous)) {
             showPopup(Component.translatable("hud.veiled.you_are_voting"), current.clientTiming().votingPopupTicks());
@@ -39,7 +43,7 @@ public final class ClientUiState {
         clientTick++;
         if (popup != null && clientTick >= popup.endTick()) popup = null;
         if (splash != null && clientTick >= splash.endTick()) splash = null;
-        updateVoteActionBar(minecraft);
+        updateActionBar(minecraft);
     }
 
     public static long remainingTicks() {
@@ -48,6 +52,10 @@ public final class ClientUiState {
 
     public static long voteRemainingTicks() {
         return Math.max(0, voteRemainingAtSync - (clientTick - voteSyncClientTick));
+    }
+
+    public static long earlyEndRemainingTicks() {
+        return Math.max(0, earlyEndRemainingAtSync - (clientTick - earlyEndSyncClientTick));
     }
 
     public static Component popupText() {
@@ -70,36 +78,40 @@ public final class ClientUiState {
             && view.vote().yourTurn();
     }
 
-    private static void updateVoteActionBar(Minecraft minecraft) {
+    private static void updateActionBar(Minecraft minecraft) {
         if (minecraft.player == null) return;
         PlayerGameView view = ClientGameState.view();
-        if (!isMyVoteTurn(view)) {
-            if (view != null && view.requiredPosition() != null
-                    && view.requiredPosition().kind() != PositionKind.FREE) {
-                PositionKind kind = view.requiredPosition().kind();
-                if (kind != lastPositionPrompt) {
-                    ownsActionBar = true;
-                    lastPositionPrompt = kind;
-                    minecraft.player.sendOverlayMessage(positionMessage(kind));
-                }
-            } else clearVoteActionBar(minecraft);
+        if (isMyVoteTurn(view) && voteRemainingTicks() > 0) {
+            showOwnedActionBar(minecraft,
+                Component.translatable("hud.veiled.vote_countdown", formatDuration(voteRemainingTicks())));
             return;
         }
-
-        long remaining = voteRemainingTicks();
-        if (remaining <= 0) {
-            clearVoteActionBar(minecraft);
+        if (view != null && view.earlyEndVote().active() && earlyEndRemainingTicks() > 0) {
+            showOwnedActionBar(minecraft,
+                Component.translatable("hud.veiled.early_end_countdown", formatDuration(earlyEndRemainingTicks())));
             return;
         }
-        String text = formatVoteDuration(remaining);
-        if (text.equals(lastVoteText)) return;
-        lastVoteText = text;
-        ownsActionBar = true;
-        lastPositionPrompt = null;
-        minecraft.player.sendOverlayMessage(Component.translatable("hud.veiled.vote_countdown", text));
+        if (view != null && view.requiredPosition() != null && view.requiredPosition().kind() != PositionKind.FREE) {
+            PositionKind kind = view.requiredPosition().kind();
+            if (kind != lastPositionPrompt) {
+                showOwnedActionBar(minecraft, positionMessage(kind));
+                lastPositionPrompt = kind;
+            }
+            return;
+        }
+        clearActionBar(minecraft);
     }
 
-    private static String formatVoteDuration(long ticks) {
+    private static void showOwnedActionBar(Minecraft minecraft, Component component) {
+        String text = component.getString();
+        if (text.equals(lastActionBarText)) return;
+        lastActionBarText = text;
+        ownsActionBar = true;
+        lastPositionPrompt = null;
+        minecraft.player.sendOverlayMessage(component);
+    }
+
+    private static String formatDuration(long ticks) {
         long second = net.methanium.veiled.config.VeiledTicks.SECOND;
         long seconds = ticks / second, remainder = ticks % second;
         long tenths = (remainder * 10 + second - 1) / second;
@@ -116,27 +128,30 @@ public final class ClientUiState {
         };
     }
 
-    private static void clearVoteActionBar(Minecraft minecraft) {
+    private static void clearActionBar(Minecraft minecraft) {
         if (!ownsActionBar || minecraft.player == null) {
-            lastVoteText = null;
+            lastActionBarText = null;
+            lastPositionPrompt = null;
             ownsActionBar = false;
             return;
         }
         minecraft.player.sendOverlayMessage(Component.empty());
         ownsActionBar = false;
-        lastVoteText = null;
+        lastActionBarText = null;
         lastPositionPrompt = null;
     }
 
     public static void clear(Minecraft minecraft) {
-        clearVoteActionBar(minecraft);
+        clearActionBar(minecraft);
         phaseRemainingAtSync = 0;
         phaseSyncClientTick = clientTick;
         voteRemainingAtSync = 0;
         voteSyncClientTick = clientTick;
+        earlyEndRemainingAtSync = 0;
+        earlyEndSyncClientTick = clientTick;
         popup = null;
         splash = null;
-        lastVoteText = null;
+        lastActionBarText = null;
     }
 
     private record Popup(Component text, long endTick) {}

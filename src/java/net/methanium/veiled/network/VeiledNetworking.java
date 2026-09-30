@@ -4,6 +4,7 @@ import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.network.payload.GameViewPayload;
 import net.methanium.veiled.network.payload.NominatePayload;
+import net.methanium.veiled.network.payload.CallEarlyEndPayload;
 import net.methanium.veiled.network.payload.SelectAbilityPayload;
 import net.methanium.veiled.network.payload.ClearAbilityDecisionPayload;
 import net.methanium.veiled.network.payload.PassAbilityPayload;
@@ -16,7 +17,6 @@ import net.methanium.veiled.network.payload.AnswerPromptPayload;
 import net.methanium.veiled.network.payload.RoleSetupPayload;
 import net.methanium.veiled.network.payload.SetRoleEnabledPayload;
 import net.methanium.veiled.network.payload.RolePoolOperationPayload;
-import net.methanium.veiled.network.payload.SetNightReadyPayload;
 import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.GameRuleException;
@@ -49,13 +49,13 @@ public final class VeiledNetworking {
             );
 
         PayloadTypeRegistry.serverboundPlay().register(PassAbilityPayload.TYPE, PassAbilityPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(CallEarlyEndPayload.TYPE, CallEarlyEndPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(SetRoleEnabledPayload.TYPE, SetRoleEnabledPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(RolePoolOperationPayload.TYPE, RolePoolOperationPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.SetRosterCountsPayload.TYPE,
             net.methanium.veiled.network.payload.SetRosterCountsPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.ApplyRosterPresetPayload.TYPE,
             net.methanium.veiled.network.payload.ApplyRosterPresetPayload.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(SetNightReadyPayload.TYPE, SetNightReadyPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.SetGameSettingOverridePayload.TYPE,
             net.methanium.veiled.network.payload.SetGameSettingOverridePayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.ClearGameSettingOverridePayload.TYPE,
@@ -221,6 +221,16 @@ public final class VeiledNetworking {
                 }
             );
 
+        ServerPlayNetworking.registerGlobalReceiver(CallEarlyEndPayload.TYPE, (payload, context) -> {
+            GameManager manager = ServerRuntime.get(context.server());
+            try {
+                manager.callEarlyEnd(payload.matchId(), context.player().getUUID());
+            } catch (GameRuleException exception) {
+                sendFailure(context.player(), "call_early_end", exception);
+                manager.resynchronize(context.player().getUUID());
+            }
+        });
+
         ServerPlayNetworking.registerGlobalReceiver(
             NominatePayload.TYPE,
             (payload, context) -> {
@@ -266,16 +276,6 @@ public final class VeiledNetworking {
                 manager.passAbility(payload.matchId(), context.player().getUUID(), payload.abilityInstance());
             } catch (GameRuleException exception) {
                 sendFailure(context.player(), "pass_ability", exception);
-                manager.resynchronize(context.player().getUUID());
-            }
-        });
-
-        ServerPlayNetworking.registerGlobalReceiver(SetNightReadyPayload.TYPE, (payload, context) -> {
-            GameManager manager = ServerRuntime.get(context.server());
-            try {
-                manager.setNightReady(payload.matchId(), context.player().getUUID(), payload.ready());
-            } catch (GameRuleException exception) {
-                sendFailure(context.player(), "set_night_ready", exception);
                 manager.resynchronize(context.player().getUUID());
             }
         });

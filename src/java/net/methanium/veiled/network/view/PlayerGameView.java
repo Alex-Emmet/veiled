@@ -35,6 +35,7 @@ public record PlayerGameView(
     PositionView requiredPosition,
 
     NominationView nomination,
+    EarlyEndVoteView earlyEndVote,
     TableLayoutView tableLayout,
     MeetingPublicView meeting,
     PrivateVoteView vote,
@@ -51,7 +52,7 @@ public record PlayerGameView(
             PrivateVoteView vote, GameResultView result) {
         this(matchId, selfId, phase, round, ticksRemaining, ownRole, ownWinConditions, alive, nightReady,
             canNightReady, deadYesVotesRemaining, abilities, prompts, knowledge, badTeamMembers, players,
-            publicActions, publicRoster, roleGuide, requiredPosition, nomination, tableLayout, meeting, vote,
+            publicActions, publicRoster, roleGuide, requiredPosition, nomination, EarlyEndVoteView.inactive(), tableLayout, meeting, vote,
             new ClientTimingView(net.methanium.veiled.config.VeiledTicks.seconds(1),
                 net.methanium.veiled.config.VeiledTicks.seconds(2)), result);
     }

@@ -74,7 +74,7 @@ final class PlayerDiagramTooltipTest {
         return new PlayerGameView(UUID.randomUUID(), player.id(), MatchPhase.NIGHT_SELECTION, 0, 0L,
             testRole(), List.of(), true, false, false, 0,
             List.of(), List.of(), knowledge, badTeamMembers, List.of(player), List.of(), null, List.of(), null,
-            new NominationView(false, net.methanium.veiled.game.ability.TargetSpec.publicPlayer(true, true)),
+            new NominationView(false, 3, net.methanium.veiled.game.ability.TargetSpec.publicPlayer(true, true), List.of()),
             new TableLayoutView(1, 0), new MeetingPublicView(MeetingState.VOTING, null, List.of(), 0L, 0L), null, null);
     }
 

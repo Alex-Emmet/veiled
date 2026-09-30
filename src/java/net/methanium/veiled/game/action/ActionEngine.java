@@ -150,7 +150,7 @@ public final class ActionEngine {
     }
 
     public boolean selectionLocked(UUID player) {
-        return readyPlayers.contains(player);
+        return finalizedPlayers.contains(player);
     }
 
     public NightDecisionState nightDecisionState(GamePlayer player, AbilityInstance ability) {
@@ -174,23 +174,28 @@ public final class ActionEngine {
     }
 
     public boolean nightReady(UUID playerId) {
+        if (session.phase() == MatchPhase.NIGHT_SELECTION) {
+            if (nightComplete(session.player(playerId))) {
+                if (readyPlayers.add(playerId)) session.audit("night_ready", playerId.toString());
+            } else if (readyPlayers.remove(playerId)) {
+                session.audit("night_unready", playerId.toString());
+            }
+        }
         return readyPlayers.contains(playerId);
     }
 
     public boolean allNightReady() {
-        return session.players().stream().allMatch(player -> readyPlayers.contains(player.id()) && nightComplete(player));
+        return session.players().stream().allMatch(player -> nightReady(player.id()) && nightComplete(player));
     }
 
     public List<UUID> revalidateReadyPlayers() {
         if (session.phase() != MatchPhase.NIGHT_SELECTION) return List.of();
-        List<UUID> invalidated = new java.util.ArrayList<>();
-        for (UUID playerId : List.copyOf(readyPlayers)) {
-            if (nightComplete(session.player(playerId))) continue;
-            readyPlayers.remove(playerId);
-            invalidated.add(playerId);
-            session.audit("night_ready_invalidated", playerId.toString());
+        List<UUID> changed = new java.util.ArrayList<>();
+        for (GamePlayer player : session.players()) {
+            boolean wasReady = readyPlayers.contains(player.id());
+            if (nightReady(player.id()) != wasReady) changed.add(player.id());
         }
-        return List.copyOf(invalidated);
+        return List.copyOf(changed);
     }
 
     private List<AbilityInstance> unresolvedNightAbilities(GamePlayer player) {
@@ -209,36 +214,6 @@ public final class ActionEngine {
         return unresolvedNightAbilities(player).stream()
             .filter(ability -> ability.definition().choiceRequirement() == ChoiceRequirement.OPTIONAL)
             .toList();
-    }
-
-    public boolean canBecomeNightReady(GamePlayer player) {
-        return session.phase() == MatchPhase.NIGHT_SELECTION
-            && !nightReady(player.id())
-            && unresolvedRequiredNightAbilities(player).isEmpty();
-    }
-
-    public void setNightReady(UUID playerId, boolean ready) {
-        if (session.phase() != MatchPhase.NIGHT_SELECTION) {
-            throw new GameRuleException("Not during night selection");
-        }
-        GamePlayer player = session.player(playerId);
-        if (!ready) {
-            if (readyPlayers.remove(playerId)) session.audit("night_unready", playerId.toString());
-            return;
-        }
-        if (readyPlayers.contains(playerId)) return;
-        List<AbilityInstance> unresolvedRequired = unresolvedRequiredNightAbilities(player);
-        if (!unresolvedRequired.isEmpty()) {
-            String abilities = unresolvedRequired.stream().map(ability -> ability.definition().id())
-                .sorted().collect(java.util.stream.Collectors.joining(", "));
-            throw new GameRuleException("Required night choices remain: " + abilities);
-        }
-        for (AbilityInstance ability : unresolvedOptionalNightAbilities(player)) {
-            passedNightAbilities.add(ability.instanceId());
-            session.audit("night_ready_auto_pass", playerId + ":" + ability.definition().id());
-        }
-        readyPlayers.add(playerId);
-        session.audit("night_ready", playerId.toString());
     }
 
     public int forceReadyAll() {

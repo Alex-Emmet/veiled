@@ -48,15 +48,6 @@ public final class VeiledScreen
 
         if (view == null) return;
 
-        if (view.phase() == MatchPhase.NIGHT_SELECTION && !interaction.active()) {
-            boolean ready = view.nightReady();
-            Button readyButton = Button.builder(Component.translatable(ready ? "gui.veiled.unready" : "gui.veiled.ready"),
-                ignored -> net.methanium.veiled.client.VeiledClientActions.setNightReady(!ready))
-                .bounds(width / 2 - 45, HotbarLayout.contextY(height), 90, 20).build();
-            readyButton.active = ready || view.canNightReady();
-            addRenderableWidget(readyButton);
-        }
-
         VeiledScreenLayout layout = screenLayout();
         UiRect roles = layout.rolesButton();
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.roles"), ignored ->
@@ -161,7 +152,8 @@ public final class VeiledScreen
             .map(AbilityActionBarEntry::new).forEach(result::add);
         view.prompts().stream().filter(PendingPromptView::canAnswer)
             .map(PromptActionBarEntry::new).forEach(result::add);
-        if (view.nomination().available()) result.add(new NominationActionBarEntry(view.nomination().targetSpec()));
+        if (view.nomination().available()) result.add(new NominationActionBarEntry(view.nomination()));
+        if (view.earlyEndVote().canCall()) result.add(new EarlyEndActionBarEntry());
         return List.copyOf(result);
     }
 
@@ -171,6 +163,7 @@ public final class VeiledScreen
             case AbilityActionBarEntry ability -> { rolePickerPage = 0; interaction.activate(ability.ability()); }
             case PromptActionBarEntry prompt -> { rolePickerPage = 0; interaction.activate(prompt.prompt()); }
             case NominationActionBarEntry nomination -> { rolePickerPage = 0; interaction.activateNomination(nomination.targetSpec()); }
+            case EarlyEndActionBarEntry ignored -> interaction.callEarlyEnd();
         }
         rebuildWidgets();
     }
@@ -201,7 +194,12 @@ public final class VeiledScreen
                 text.append(Component.translatable(required ? "gui.veiled.required" : "gui.veiled.optional")
                     .withStyle(required ? net.minecraft.ChatFormatting.YELLOW : net.minecraft.ChatFormatting.GRAY));
             }
-            case NominationActionBarEntry ignored -> { }
+            case NominationActionBarEntry nomination -> {
+                text.append(Component.literal("\n\n"));
+                text.append(Component.translatable("gui.veiled.nominations_remaining",
+                    nomination.nomination().remainingNominations()).withStyle(net.minecraft.ChatFormatting.GRAY));
+            }
+            case EarlyEndActionBarEntry ignored -> { }
         }
         return text;
     }

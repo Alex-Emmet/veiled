@@ -8,6 +8,7 @@ interface ClientActionSink {
     void clearDecision(UUID abilityInstance);
     void passAbility(UUID abilityInstance);
     void nominate(UUID player);
+    void callEarlyEnd();
     void answerPrompt(UUID prompt, AbilityTarget target);
     void skipPrompt(UUID prompt);
 }

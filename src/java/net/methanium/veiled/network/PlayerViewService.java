@@ -54,12 +54,17 @@ public final class PlayerViewService {
         UUID currentVoter = session.meeting().currentVoter();
         boolean yourVoteTurn = voting && viewerId.equals(currentVoter);
         long publicTicksRemaining = voting ? 0 : session.phaseTicksRemaining();
+        int nominationsRemaining = session.meeting().nominationsRemaining(viewerId);
+        List<UUID> blockedTargets = session.players().stream().map(GamePlayer::id)
+            .filter(target -> session.meeting().nominationBlockedByHistory(viewerId, target)).toList();
+        boolean earlyEndActive = session.phase() == MatchPhase.MEETING && viewer.alive()
+            && viewer.connected() && session.meeting().earlyEndVoteActive();
         return new PlayerGameView(
             session.matchId().value(),
             viewer.id(),
             session.phase(), session.round(), publicTicksRemaining,
             RoleViewProjector.project(role), role.winRules().stream().map(value -> value.descriptionTranslationKey()).toList(),
-            viewer.alive(), session.actions().nightReady(viewer.id()), session.actions().canBecomeNightReady(viewer),
+            viewer.alive(), session.actions().nightReady(viewer.id()), false,
             viewer.voting().deadYesVotesRemaining(),
             viewer.abilities().stream().map(ability -> ability(session, viewer, ability)).toList(),
             prompts(session, viewer),
@@ -78,9 +83,14 @@ public final class PlayerViewService {
             roleGuide(session, viewer, role.id()),
             position(session, viewerId),
             new net.methanium.veiled.network.view.NominationView(
-                session.phase() == MatchPhase.MEETING && session.meeting().state() == MeetingState.DISCUSSION,
-                TargetSpec.publicPlayer(true, true)
+                session.phase() == MatchPhase.MEETING && session.meeting().state() == MeetingState.DISCUSSION
+                    && nominationsRemaining > 0,
+                nominationsRemaining, TargetSpec.publicPlayer(true, true), blockedTargets
             ),
+            new net.methanium.veiled.network.view.EarlyEndVoteView(
+                earlyEndActive,
+                session.phase() == MatchPhase.MEETING && session.meeting().canCallEarlyEnd(viewerId),
+                earlyEndActive ? session.meeting().earlyEndVoteRemainingTicks(session.currentTick()) : 0),
             new net.methanium.veiled.network.view.TableLayoutView(
                 session.map().playerSlots().size(),
                 session.meeting().executionSlotCount()

@@ -51,12 +51,21 @@ public final class MapStore {
                 0, old.positionPullTicks(), old.pullStrength(), old.configuredExecutionSlots(), old.deadYesVoteLimit(),
                 old.gameEndTicks(), old.nominationDelayTicks(), old.executionPositioningTicks(), old.executionIntervalTicks(),
                 old.nightResolutionPromptTicks(), old.eventSplashTicks(), net.methanium.veiled.config.VeiledTicks.seconds(1),
-                net.methanium.veiled.config.VeiledTicks.seconds(2));
+                net.methanium.veiled.config.VeiledTicks.seconds(2), 3, 3, 1,
+                net.methanium.veiled.config.VeiledTicks.seconds(5));
             json.addProperty("schemaVersion", MapDefinition.CURRENT_SCHEMA);
             json.add("gameDefaults", GSON.toJsonTree(config));
         } else if (schema == 2) {
             json.addProperty("schemaVersion", MapDefinition.CURRENT_SCHEMA);
             json.add("gameDefaults", GSON.toJsonTree(net.methanium.veiled.config.GameConfigs.standard()));
+        }
+        if (json.has("gameDefaults") && json.get("gameDefaults").isJsonObject()) {
+            JsonObject defaults = json.getAsJsonObject("gameDefaults");
+            JsonObject standard = GSON.toJsonTree(net.methanium.veiled.config.GameConfigs.standard()).getAsJsonObject();
+            for (String key : List.of("maxNominationsByPlayer", "maxNominationsOfPlayer",
+                    "maxEarlyEndCallsByPlayer", "earlyEndVoteTicks")) {
+                if (!defaults.has(key)) defaults.add(key, standard.get(key));
+            }
         }
         return GSON.fromJson(json, MapDefinition.class);
     }

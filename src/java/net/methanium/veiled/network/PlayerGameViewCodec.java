@@ -225,11 +225,24 @@ public final class PlayerGameViewCodec {
 
     private static void nomination(RegistryFriendlyByteBuf buffer, NominationView value) {
         buffer.writeBoolean(value.available());
+        buffer.writeVarInt(value.remainingNominations());
         targetSpec(buffer, value.targetSpec());
+        list(buffer, value.blockedTargets(), PlayerGameViewCodec::uuid);
     }
 
     private static NominationView nomination(RegistryFriendlyByteBuf buffer) {
-        return new NominationView(buffer.readBoolean(), targetSpec(buffer));
+        return new NominationView(buffer.readBoolean(), buffer.readVarInt(), targetSpec(buffer),
+            list(buffer, PlayerGameViewCodec::uuid));
+    }
+
+    private static void earlyEndVote(RegistryFriendlyByteBuf buffer, EarlyEndVoteView value) {
+        buffer.writeBoolean(value.active());
+        buffer.writeBoolean(value.canCall());
+        buffer.writeLong(value.ticksRemaining());
+    }
+
+    private static EarlyEndVoteView earlyEndVote(RegistryFriendlyByteBuf buffer) {
+        return new EarlyEndVoteView(buffer.readBoolean(), buffer.readBoolean(), buffer.readLong());
     }
 
     private static void meeting(RegistryFriendlyByteBuf buffer, MeetingPublicView value) {
@@ -309,6 +322,7 @@ public final class PlayerGameViewCodec {
         list(buffer, view.roleGuide(), PlayerGameViewCodec::roleGuide);
         optional(buffer, view.requiredPosition(), PlayerGameViewCodec::position);
         nomination(buffer, view.nomination());
+        earlyEndVote(buffer, view.earlyEndVote());
         tableLayout(buffer, view.tableLayout());
         meeting(buffer, view.meeting());
         vote(buffer, view.vote());
@@ -325,7 +339,7 @@ public final class PlayerGameViewCodec {
             list(buffer, PlayerGameViewCodec::player),
             list(buffer, PlayerGameViewCodec::publicAction), roster(buffer),
             list(buffer, PlayerGameViewCodec::roleGuide), optional(buffer, PlayerGameViewCodec::position),
-            nomination(buffer), tableLayout(buffer), meeting(buffer), vote(buffer), clientTiming(buffer),
+            nomination(buffer), earlyEndVote(buffer), tableLayout(buffer), meeting(buffer), vote(buffer), clientTiming(buffer),
             optional(buffer, PlayerGameViewCodec::result));
     }
 }

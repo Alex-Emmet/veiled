@@ -34,6 +34,8 @@ public final class MeetingController {
     private NominationSession currentNomination;
     private long discussionRemainingTicks;
     private long lastDiscussionTick;
+    private EarlyEndVote earlyEndVote;
+    private final Map<UUID, Integer> earlyEndCalls = new HashMap<>();
     private long currentTurnEndTick;
     private long voteSettlementTick;
     private long nominationEndTick;
@@ -64,6 +66,8 @@ public final class MeetingController {
         state = MeetingState.POSITIONING;
         currentVote = null;
         discussionRemainingTicks = 0;
+        earlyEndVote = null;
+        earlyEndCalls.clear();
         pendingExecutions = List.of();
         executionIndex = 0;
         executionsPerformed = 0;
@@ -158,7 +162,20 @@ public final class MeetingController {
         long elapsed = tick - lastDiscussionTick;
         lastDiscussionTick = tick;
         discussionRemainingTicks = Math.max(0, discussionRemainingTicks - elapsed);
-        if (discussionRemainingTicks == 0) startExecution(tick);
+        if (discussionRemainingTicks == 0) {
+            cancelEarlyEndVote("discussion_expired");
+            startExecution(tick);
+            return;
+        }
+        if (earlyEndVote == null) return;
+        // Consensus on the final tick still counts.
+        if (earlyEndConsensusReached()) {
+            completeEarlyEnd(tick);
+        } else if (tick >= earlyEndVote.endTick()) {
+            session.audit("early_end_expired", earlyEndVote.caller().toString());
+            earlyEndVote = null;
+            session.views().publishAll();
+        }
     }
 
     private void tickNominationPending(long tick) {
@@ -313,6 +330,7 @@ public final class MeetingController {
     }
 
     private void startExecution(long tick) {
+        earlyEndVote = null;
         pendingExecutions = executionBoard.executionOrder();
         executionIndex = 0;
         if (session.journal() != null) session.journal().executionOrder(pendingExecutions);
@@ -436,6 +454,10 @@ public final class MeetingController {
         if (target == null) throw new GameRuleException("UNKNOWN_NOMINEE");
         if (!target.alive()) throw new GameRuleException("TARGET_DEAD");
         if (executionBoard.contains(nominee)) throw new GameRuleException("TARGET_ALREADY_ON_EXECUTION_BOARD");
+        var rejection = NominationPolicy.rejection(session.ledger().nominationsInRound(session.round()),
+            nominator, nominee, session.config());
+        if (rejection.isPresent()) throw new GameRuleException("NOMINATION_" + rejection.get().name());
+        cancelEarlyEndVote("nomination");
         if (session.journal() != null) session.journal().nomination(nominator, nominee);
         currentNomination = new NominationSession(nextNominationId++, nominator, nominee);
         nominationEndTick = TickMath.deadline(session.currentTick(), session.config().nominationDelayTicks());
@@ -449,6 +471,70 @@ public final class MeetingController {
         if (session.phase() != MatchPhase.MEETING) return;
         session.audit("nomination", nominator + ":" + nominee);
         session.views().publishAll();
+    }
+
+    public void callEarlyEnd(UUID callerId) {
+        if (session.phase() != MatchPhase.MEETING || state != MeetingState.DISCUSSION) {
+            throw new GameRuleException("EARLY_END_NOT_OPEN");
+        }
+        GamePlayer caller = session.findPlayer(callerId);
+        if (caller == null) throw new GameRuleException("UNKNOWN_EARLY_END_CALLER");
+        if (!caller.alive()) throw new GameRuleException("EARLY_END_GHOST_CANNOT_CALL");
+        if (!caller.connected()) throw new GameRuleException("EARLY_END_CALLER_DISCONNECTED");
+        if (earlyEndVote != null) throw new GameRuleException("EARLY_END_ALREADY_ACTIVE");
+        int calls = earlyEndCalls.getOrDefault(callerId, 0);
+        if (calls >= session.config().maxEarlyEndCallsByPlayer()) {
+            throw new GameRuleException("EARLY_END_CALL_LIMIT_REACHED");
+        }
+        earlyEndCalls.put(callerId, calls + 1);
+        earlyEndVote = new EarlyEndVote(callerId,
+            TickMath.deadline(session.currentTick(), session.config().earlyEndVoteTicks()));
+        session.audit("early_end_called", callerId.toString());
+        if (earlyEndConsensusReached()) completeEarlyEnd(session.currentTick());
+        else session.views().publishAll();
+    }
+
+    private boolean earlyEndConsensusReached() {
+        List<GamePlayer> electorate = session.players().stream()
+            .filter(GamePlayer::alive).filter(GamePlayer::connected).toList();
+        return !electorate.isEmpty()
+            && electorate.stream().allMatch(player -> session.handState(player.id()) == HandState.UP);
+    }
+
+    private void completeEarlyEnd(long tick) {
+        UUID caller = earlyEndVote.caller();
+        earlyEndVote = null;
+        session.audit("early_end_passed", caller.toString());
+        startExecution(tick);
+    }
+
+    private void cancelEarlyEndVote(String reason) {
+        if (earlyEndVote == null) return;
+        session.audit("early_end_cancelled", reason + ":" + earlyEndVote.caller());
+        earlyEndVote = null;
+    }
+
+    public boolean earlyEndVoteActive() { return earlyEndVote != null; }
+
+    public long earlyEndVoteRemainingTicks(long tick) {
+        return earlyEndVote == null ? 0 : Math.max(0, earlyEndVote.endTick() - tick);
+    }
+
+    public boolean canCallEarlyEnd(UUID playerId) {
+        if (session.phase() != MatchPhase.MEETING || state != MeetingState.DISCUSSION || earlyEndVote != null) return false;
+        GamePlayer player = session.findPlayer(playerId);
+        return player != null && player.alive() && player.connected()
+            && earlyEndCalls.getOrDefault(playerId, 0) < session.config().maxEarlyEndCallsByPlayer();
+    }
+
+    public int nominationsRemaining(UUID nominator) {
+        return NominationPolicy.remainingNominations(session.ledger().nominationsInRound(session.round()),
+            nominator, session.config());
+    }
+
+    public boolean nominationBlockedByHistory(UUID nominator, UUID nominee) {
+        return NominationPolicy.rejection(session.ledger().nominationsInRound(session.round()),
+            nominator, nominee, session.config()).isPresent();
     }
 
     private void startVote(UUID nominee, long tick) {

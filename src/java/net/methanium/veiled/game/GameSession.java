@@ -402,6 +402,11 @@ public final class GameSession {
         meeting.nominate(nominator, nominee);
     }
 
+    public void callEarlyEnd(UUID caller) {
+        requireParticipant(caller);
+        meeting.callEarlyEnd(caller);
+    }
+
     public void selectAbility(UUID actor, UUID abilityInstance, AbilityTarget target) {
         requireParticipant(actor);
         actions.select(actor, abilityInstance, target);
@@ -417,12 +422,6 @@ public final class GameSession {
     public void forceCloseNightSelection() {
         lifecycle.forceCloseNightSelection();
         views.publishAll();
-    }
-
-    public void setNightReady(UUID playerId, boolean ready) {
-        requireParticipant(playerId);
-        actions.setNightReady(playerId, ready);
-        views.publish(playerId);
     }
 
     public void passAbility(UUID actor, UUID abilityInstance) {
@@ -595,8 +594,8 @@ public final class GameSession {
     public void onResolutionStable() {
         if (phase() == MatchPhase.GAME_END) return;
         if (phase() == MatchPhase.NIGHT_SELECTION) {
-            List<UUID> invalidated = actions.revalidateReadyPlayers();
-            if (!invalidated.isEmpty()) views.publishAll();
+            List<UUID> changed = actions.revalidateReadyPlayers();
+            if (!changed.isEmpty()) views.publishAll();
         }
         meeting.removeDeadExecutionBoardOccupants();
         meeting.onResolutionStable();

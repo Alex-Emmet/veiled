@@ -2,6 +2,7 @@ package net.methanium.veiled.game;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.HashSet;
@@ -16,6 +17,37 @@ import net.methanium.veiled.position.PositionController;
 import net.methanium.veiled.position.PositionTiming;
 
 class PositionControllerTest {
+    @Test
+    void replacingLockedHouseAssignmentCancelsCorrection() {
+        GameSession session = TestSessionFactory.create(1);
+        var player = session.players().getFirst();
+        PositionRegion house = new PositionRegion(1, 2, 3, 0, 0, 1);
+        PositionRegion daySpawn = new PositionRegion(4, 5, 6, 0, 0, 1);
+        int[] pulls = {0};
+        int[] teleports = {0};
+        PlayerMovementPort movement = new PlayerMovementPort() {
+            public boolean online(UUID id) { return true; }
+            public boolean inside(UUID id, PositionRegion target) { return false; }
+            public void pullToward(UUID id, PositionRegion target, double strength) { pulls[0]++; }
+            public void teleport(UUID id, PositionRegion target) { teleports[0]++; }
+        };
+        PositionController positions = new PositionController(session.config(), movement, ignored -> {});
+        positions.assign(player.id(), new PositionAssignment(PositionKind.HOUSE, house, true));
+        positions.tick(100);
+        var correction = positions.transition(player.id());
+
+        positions.assign(player.id(), new PositionAssignment(PositionKind.FREE, daySpawn, false));
+
+        assertNull(positions.transition(player.id()));
+        positions.tick(correction.graceEndTick());
+        positions.tick(correction.pullEndTick() + 1);
+        positions.tick(correction.pullEndTick() + 2);
+        assertEquals(0, pulls[0]);
+        assertEquals(0, teleports[0]);
+        assertEquals(new PositionAssignment(PositionKind.FREE, daySpawn, false), positions.assignment(player.id()));
+        assertNull(positions.transition(player.id()));
+    }
+
     @Test
     void transitionPullsThenTeleportsWithoutMinecraftPlayer() {
         GameSession session = TestSessionFactory.create(1);

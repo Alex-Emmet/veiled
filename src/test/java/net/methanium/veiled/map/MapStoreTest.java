@@ -76,6 +76,24 @@ class MapStoreTest {
         assertEquals(5, migrated.gameDefaults().voterTurnStepTicks());
     }
 
+    @Test
+    void existingMapsInheritMissingMeetingLimitsAndKeepSavedTimings() throws Exception {
+        MapStore store = new MapStore(root);
+        var defaults = net.methanium.veiled.config.GameConfigBuilder.from(GameConfigs.standard());
+        defaults.nominationDelayTicks = 600;
+        defaults.voterTurnMinTicks = 100;
+        defaults.voterTurnMaxTicks = 200;
+        store.save(withDefaults(map("existing", 1), defaults.build()));
+        Path path = root.resolve("existing/map.json");
+        var json = com.google.gson.JsonParser.parseString(Files.readString(path)).getAsJsonObject();
+        var gameDefaults = json.getAsJsonObject("gameDefaults");
+        for (String key : List.of("maxNominationsByPlayer", "maxNominationsOfPlayer",
+                "maxEarlyEndCallsByPlayer", "earlyEndVoteTicks")) gameDefaults.remove(key);
+        Files.writeString(path, json.toString());
+
+        assertEquals(defaults.build(), store.loadAll().current().getFirst().gameDefaults());
+    }
+
     static MapDefinition map(String id, long revision) {
         PositionRegion position = new PositionRegion(0, 64, 0, 0, 0, 1);
         return new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id,

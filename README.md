@@ -87,6 +87,14 @@ The inventory key opens the Veiled information screen. It contains the hotbar, r
 
 Players explicitly press Ready during night selection. Ready rejects missing required choices and locks the player's selections. Unused optional actions are treated as passed. Night closes after the minimum night duration once every participant is Ready. There is no normal maximum night duration.
 
+## Meeting rules
+
+By default, each player can make three accepted nominations per meeting, and each living player can receive three. The previous accepted nominee cannot be nominated immediately again. Each nominator can nominate a given player only once per meeting, including themselves. Rejected attempts consume no nominations. Ghosts retain nomination rights. An accepted nomination starts a 20-second defence, followed by ordered voting with a random 2-to-4-second window per voter in quarter-second increments.
+
+During discussion, a living, connected player can use End meeting to call a five-second show of hands, once per meeting. Discussion time keeps running. If every living, connected player has their hand raised, the meeting enters its normal execution sequence. Already-raised hands count, and ghost hands do not. A valid nomination cancels the show of hands and starts defence. Invalid nominations do not cancel it. If the show of hands expires, discussion continues without extra time.
+
+These limits and durations are configurable. Existing maps retain their saved defence and voting timings. Update their `gameDefaults` through map game settings to use `nominationDelayTicks = 400`, `voterTurnMinTicks = 40`, `voterTurnMaxTicks = 80`, and `voterTurnStepTicks = 5`. Maps missing the new settings inherit three nominations made, three received, one early-end call, and `earlyEndVoteTicks = 100`.
+
 ## Triggered choices
 
 Some roles receive choices after events such as death. A required choice cannot be skipped manually. Required prompts may wait indefinitely while their owner is connected. When a disconnected owner's prompt reaches its timeout, the ability's configured disconnect-recovery policy runs. Ravenkeeper and Moonchild currently choose a random valid player, or skip if no valid player exists.

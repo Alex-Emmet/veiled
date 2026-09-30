@@ -7,11 +7,13 @@ public record GameConfigOverrides(
     Double pullStrength, Integer configuredExecutionSlots, Integer deadYesVoteLimit,
     Long gameEndTicks, Long nominationDelayTicks, Long executionPositioningTicks,
     Long executionIntervalTicks, Long triggeredPromptTimeoutTicks, Long eventSplashTicks,
-    Long votingPopupTicks, Long actionRejectedPopupTicks
+    Long votingPopupTicks, Long actionRejectedPopupTicks,
+    Integer maxNominationsByPlayer, Integer maxNominationsOfPlayer, Integer maxEarlyEndCallsByPlayer,
+    Long earlyEndVoteTicks
 ) {
     public static GameConfigOverrides none() {
         return new GameConfigOverrides(null, null, null, null, null, null, null, null, null, null,
-            null, null, null, null, null, null, null, null, null, null, null, null, null);
+            null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     public static GameConfigOverrides all(GameConfig config) {
@@ -22,6 +24,7 @@ public record GameConfigOverrides(
             config.pullStrength(), config.configuredExecutionSlots(), config.deadYesVoteLimit(),
             config.gameEndTicks(), config.nominationDelayTicks(), config.executionPositioningTicks(),
             config.executionIntervalTicks(), config.triggeredPromptTimeoutTicks(), config.eventSplashTicks(),
-            config.votingPopupTicks(), config.actionRejectedPopupTicks());
+            config.votingPopupTicks(), config.actionRejectedPopupTicks(), config.maxNominationsByPlayer(),
+            config.maxNominationsOfPlayer(), config.maxEarlyEndCallsByPlayer(), config.earlyEndVoteTicks());
     }
 }

@@ -32,6 +32,10 @@ public final class GameConfigValidator {
             errors.add("Position pull strength must be non-negative");
         if (config.configuredExecutionSlots() < 1) errors.add("Execution slots must be at least one");
         if (config.deadYesVoteLimit() < 0) errors.add("Dead YES vote limit must be non-negative");
+        if (config.maxNominationsByPlayer() < 1) errors.add("Nomination limit per nominator must be at least one");
+        if (config.maxNominationsOfPlayer() < 1) errors.add("Nomination limit per nominee must be at least one");
+        if (config.maxEarlyEndCallsByPlayer() < 1) errors.add("Early-end call limit must be at least one");
+        if (config.earlyEndVoteTicks() <= 0) errors.add("Early-end vote duration must be positive");
         return List.copyOf(errors);
     }
 }

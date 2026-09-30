@@ -45,6 +45,16 @@ class ConfigValidatorTest {
 
     private static GameConfig config(long min, long max, long step) {
         return new GameConfig(40, 1200, 200, 1200, 200, min, max, step, 40, 200,
-            0, 40, 0.15, 1, 2, 40, 20, 40, 100, 100, 60, 5, 40);
+            0, 40, 0.15, 1, 2, 40, 20, 40, 100, 100, 60, 5, 40, 3, 3, 1, 100);
+    }
+
+    @Test
+    void meetingLimitsAndEarlyEndDurationMustBePositive() {
+        for (GameSettingKey key : java.util.List.of(GameSettingKey.MAX_NOMINATIONS_BY_PLAYER,
+                GameSettingKey.MAX_NOMINATIONS_OF_PLAYER, GameSettingKey.MAX_EARLY_END_CALLS_BY_PLAYER,
+                GameSettingKey.EARLY_END_VOTE_TICKS)) {
+            assertThrows(IllegalArgumentException.class, () -> GameConfigEditor.set(GameConfigs.standard(), key, "0"));
+            assertThrows(IllegalArgumentException.class, () -> GameConfigEditor.set(GameConfigs.standard(), key, "-1"));
+        }
     }
 }

@@ -8,6 +8,8 @@ public final class GameConfigOverridesBuilder {
     public Integer configuredExecutionSlots, deadYesVoteLimit;
     public Long gameEndTicks, nominationDelayTicks, executionPositioningTicks, executionIntervalTicks;
     public Long triggeredPromptTimeoutTicks, eventSplashTicks, votingPopupTicks, actionRejectedPopupTicks;
+    public Integer maxNominationsByPlayer, maxNominationsOfPlayer, maxEarlyEndCallsByPlayer;
+    public Long earlyEndVoteTicks;
 
     public static GameConfigOverridesBuilder from(GameConfigOverrides source) {
         if (source == null) source = GameConfigOverrides.none();
@@ -24,6 +26,10 @@ public final class GameConfigOverridesBuilder {
         b.executionPositioningTicks = source.executionPositioningTicks(); b.executionIntervalTicks = source.executionIntervalTicks();
         b.triggeredPromptTimeoutTicks = source.triggeredPromptTimeoutTicks(); b.eventSplashTicks = source.eventSplashTicks();
         b.votingPopupTicks = source.votingPopupTicks(); b.actionRejectedPopupTicks = source.actionRejectedPopupTicks();
+        b.maxNominationsByPlayer = source.maxNominationsByPlayer();
+        b.maxNominationsOfPlayer = source.maxNominationsOfPlayer();
+        b.maxEarlyEndCallsByPlayer = source.maxEarlyEndCallsByPlayer();
+        b.earlyEndVoteTicks = source.earlyEndVoteTicks();
         return b;
     }
 
@@ -32,6 +38,7 @@ public final class GameConfigOverridesBuilder {
             postNominationMinimumTicks, voterTurnMinTicks, voterTurnMaxTicks, voterTurnStepTicks, returnHomeTicks,
             nightMinimumTicks, positionCorrectionGraceTicks, positionPullTicks, pullStrength, configuredExecutionSlots,
             deadYesVoteLimit, gameEndTicks, nominationDelayTicks, executionPositioningTicks, executionIntervalTicks,
-            triggeredPromptTimeoutTicks, eventSplashTicks, votingPopupTicks, actionRejectedPopupTicks);
+            triggeredPromptTimeoutTicks, eventSplashTicks, votingPopupTicks, actionRejectedPopupTicks,
+            maxNominationsByPlayer, maxNominationsOfPlayer, maxEarlyEndCallsByPlayer, earlyEndVoteTicks);
     }
 }

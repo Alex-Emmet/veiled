@@ -72,7 +72,9 @@ public final class VeiledClientNetworking {
             (payload, context) -> context.client().execute(() -> {
                 if (!payload.success()) {
                     ClientUiState.showPopup(
-                        Component.translatable("hud.veiled.action_rejected", payload.action(), payload.reason()),
+                        Component.translatableWithFallback(
+                            "error.veiled." + payload.reason().toLowerCase(java.util.Locale.ROOT),
+                            Component.translatable("error.veiled.action_rejected").getString()),
                         actionRejectedPopupTicks()
                     );
                     if (context.client().gui.screen() instanceof LiveVeiledScreen live) live.actionRejected(payload.action());

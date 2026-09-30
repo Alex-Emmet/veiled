@@ -63,10 +63,7 @@ class NightDecisionTest {
         assertEquals(NightDecisionState.SELECTED, session.actions().nightDecisionState(actor, ability));
         assertTrue(session.actions().nightComplete(actor));
         assertTrue(session.actions().nightComplete(target));
-        session.tick(5);
-        assertEquals(MatchPhase.NIGHT_SELECTION, session.phase());
-        session.actions().setNightReady(actor.id(), true);
-        session.actions().setNightReady(target.id(), true);
+        assertTrue(session.actions().allNightReady());
         session.tick(6);
         assertEquals(MatchPhase.NIGHT_RESOLUTION, session.phase());
     }
@@ -144,35 +141,32 @@ class NightDecisionTest {
     }
 
     @Test
-    void playersWithoutAbilitiesStillNeedToReady() {
+    void playersWithoutAbilitiesAreAutomaticallyReady() {
         assertTrue(session.actions().nightComplete(actor));
         assertTrue(session.actions().nightComplete(target));
         assertTrue(session.actions().allNightDecisionsResolved());
-        assertFalse(session.actions().nightReady(actor.id()));
-        assertFalse(session.actions().nightReady(target.id()));
-        assertFalse(session.actions().allNightReady());
-        session.actions().setNightReady(actor.id(), true);
-        session.actions().setNightReady(target.id(), true);
+        assertTrue(session.actions().nightReady(actor.id()));
+        assertTrue(session.actions().nightReady(target.id()));
         assertTrue(session.actions().allNightReady());
     }
 
     @Test
-    void readyAutoPassesOptionalAndLocksEdits() {
+    void optionalPassMakesPlayerReadyAndClearMakesPlayerUnready() {
         var ability = addAbility("assassin_kill");
-        session.actions().setNightReady(actor.id(), true);
+        assertFalse(session.actions().nightReady(actor.id()));
+        session.actions().passNightAbility(actor.id(), ability.instanceId());
         assertEquals(NightDecisionState.PASSED, session.actions().nightDecisionState(actor, ability));
-        assertThrows(GameRuleException.class, () -> session.actions().clearNightDecision(actor.id(), ability.instanceId()));
-        session.actions().setNightReady(actor.id(), false);
+        assertTrue(session.actions().nightReady(actor.id()));
         session.actions().clearNightDecision(actor.id(), ability.instanceId());
         assertEquals(NightDecisionState.UNRESOLVED, session.actions().nightDecisionState(actor, ability));
+        assertFalse(session.actions().nightReady(actor.id()));
     }
 
     @Test
     void requiredChoiceMustBeSelectedBeforeReady() {
         var ability = addAbility("advocate_choose");
-        assertThrows(GameRuleException.class, () -> session.actions().setNightReady(actor.id(), true));
+        assertFalse(session.actions().nightReady(actor.id()));
         session.actions().select(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id()));
-        session.actions().setNightReady(actor.id(), true);
         assertTrue(session.actions().nightReady(actor.id()));
     }
 

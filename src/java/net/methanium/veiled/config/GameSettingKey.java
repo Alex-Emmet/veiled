@@ -25,7 +25,11 @@ public enum GameSettingKey {
     TRIGGERED_PROMPT_TIMEOUT_TICKS("triggeredPromptTimeoutTicks", SettingType.TICKS, GameConfig::triggeredPromptTimeoutTicks, GameConfigOverrides::triggeredPromptTimeoutTicks) { public void set(GameConfigBuilder b, String raw) { b.triggeredPromptTimeoutTicks = ticks(raw); } },
     EVENT_SPLASH_TICKS("eventSplashTicks", SettingType.TICKS, GameConfig::eventSplashTicks, GameConfigOverrides::eventSplashTicks) { public void set(GameConfigBuilder b, String raw) { b.eventSplashTicks = ticks(raw); } },
     VOTING_POPUP_TICKS("votingPopupTicks", SettingType.TICKS, GameConfig::votingPopupTicks, GameConfigOverrides::votingPopupTicks) { public void set(GameConfigBuilder b, String raw) { b.votingPopupTicks = ticks(raw); } },
-    ACTION_REJECTED_POPUP_TICKS("actionRejectedPopupTicks", SettingType.TICKS, GameConfig::actionRejectedPopupTicks, GameConfigOverrides::actionRejectedPopupTicks) { public void set(GameConfigBuilder b, String raw) { b.actionRejectedPopupTicks = ticks(raw); } };
+    ACTION_REJECTED_POPUP_TICKS("actionRejectedPopupTicks", SettingType.TICKS, GameConfig::actionRejectedPopupTicks, GameConfigOverrides::actionRejectedPopupTicks) { public void set(GameConfigBuilder b, String raw) { b.actionRejectedPopupTicks = ticks(raw); } },
+    MAX_NOMINATIONS_BY_PLAYER("maxNominationsByPlayer", SettingType.INTEGER, GameConfig::maxNominationsByPlayer, GameConfigOverrides::maxNominationsByPlayer) { public void set(GameConfigBuilder b, String raw) { b.maxNominationsByPlayer = Integer.parseInt(raw); } },
+    MAX_NOMINATIONS_OF_PLAYER("maxNominationsOfPlayer", SettingType.INTEGER, GameConfig::maxNominationsOfPlayer, GameConfigOverrides::maxNominationsOfPlayer) { public void set(GameConfigBuilder b, String raw) { b.maxNominationsOfPlayer = Integer.parseInt(raw); } },
+    MAX_EARLY_END_CALLS_BY_PLAYER("maxEarlyEndCallsByPlayer", SettingType.INTEGER, GameConfig::maxEarlyEndCallsByPlayer, GameConfigOverrides::maxEarlyEndCallsByPlayer) { public void set(GameConfigBuilder b, String raw) { b.maxEarlyEndCallsByPlayer = Integer.parseInt(raw); } },
+    EARLY_END_VOTE_TICKS("earlyEndVoteTicks", SettingType.TICKS, GameConfig::earlyEndVoteTicks, GameConfigOverrides::earlyEndVoteTicks) { public void set(GameConfigBuilder b, String raw) { b.earlyEndVoteTicks = ticks(raw); } };
 
     public enum SettingType { TICKS, INTEGER, DECIMAL }
     private final String id;
@@ -78,6 +82,10 @@ public enum GameSettingKey {
             case EVENT_SPLASH_TICKS -> b.eventSplashTicks = (Long) v;
             case VOTING_POPUP_TICKS -> b.votingPopupTicks = (Long) v;
             case ACTION_REJECTED_POPUP_TICKS -> b.actionRejectedPopupTicks = (Long) v;
+            case MAX_NOMINATIONS_BY_PLAYER -> b.maxNominationsByPlayer = (Integer) v;
+            case MAX_NOMINATIONS_OF_PLAYER -> b.maxNominationsOfPlayer = (Integer) v;
+            case MAX_EARLY_END_CALLS_BY_PLAYER -> b.maxEarlyEndCallsByPlayer = (Integer) v;
+            case EARLY_END_VOTE_TICKS -> b.earlyEndVoteTicks = (Long) v;
         }
     }
     public String format(Object value) {

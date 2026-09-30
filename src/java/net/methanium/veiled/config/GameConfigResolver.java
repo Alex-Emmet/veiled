@@ -31,7 +31,11 @@ public final class GameConfigResolver {
             value(overrides.triggeredPromptTimeoutTicks(), defaults.triggeredPromptTimeoutTicks()),
             value(overrides.eventSplashTicks(), defaults.eventSplashTicks()),
             value(overrides.votingPopupTicks(), defaults.votingPopupTicks()),
-            value(overrides.actionRejectedPopupTicks(), defaults.actionRejectedPopupTicks()));
+            value(overrides.actionRejectedPopupTicks(), defaults.actionRejectedPopupTicks()),
+            value(overrides.maxNominationsByPlayer(), defaults.maxNominationsByPlayer()),
+            value(overrides.maxNominationsOfPlayer(), defaults.maxNominationsOfPlayer()),
+            value(overrides.maxEarlyEndCallsByPlayer(), defaults.maxEarlyEndCallsByPlayer()),
+            value(overrides.earlyEndVoteTicks(), defaults.earlyEndVoteTicks()));
     }
 
     private static long value(Long override, long fallback) { return override == null ? fallback : override; }

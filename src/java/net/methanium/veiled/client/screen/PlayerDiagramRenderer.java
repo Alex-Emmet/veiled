@@ -166,6 +166,7 @@ final class PlayerDiagramRenderer {
                     case SELF_NOT_ALLOWED -> Component.translatable("tooltip.veiled.target.self_not_allowed");
                     case PUBLICLY_DEAD -> Component.translatable("tooltip.veiled.target.must_be_living");
                     case ALREADY_ON_EXECUTION_BOARD -> Component.translatable("tooltip.veiled.target.already_on_board");
+                    case NOMINATION_RULE_BLOCKED -> Component.translatable("tooltip.veiled.target.cannot_nominate_now");
                 };
                 if (reason != null) lines.add(reason);
             }

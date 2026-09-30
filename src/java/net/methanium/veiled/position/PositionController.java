@@ -33,6 +33,7 @@ public final class PositionController {
         PositionAssignment assignment
     ) {
         assignments.put(player, assignment);
+        transitions.remove(player);
     }
 
     public void assignAndTransition(

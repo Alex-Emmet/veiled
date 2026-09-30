@@ -8,8 +8,9 @@ import net.methanium.veiled.game.ability.TargetSpec;
 import net.methanium.veiled.game.action.NightDecisionState;
 import net.methanium.veiled.network.view.AbilityView;
 import net.methanium.veiled.network.view.PendingPromptView;
+import net.methanium.veiled.network.view.NominationView;
 
-sealed interface ActionBarEntry permits AbilityActionBarEntry, PromptActionBarEntry, NominationActionBarEntry {
+sealed interface ActionBarEntry permits AbilityActionBarEntry, PromptActionBarEntry, NominationActionBarEntry, EarlyEndActionBarEntry {
     Component name();
     Component description();
     String presentationId();
@@ -59,12 +60,23 @@ record PromptActionBarEntry(PendingPromptView prompt) implements ActionBarEntry 
     @Override public boolean interactive() { return prompt.canAnswer(); }
 }
 
-record NominationActionBarEntry(TargetSpec targetSpec) implements ActionBarEntry {
+record NominationActionBarEntry(NominationView nomination) implements ActionBarEntry {
     @Override public Component name() { return Component.translatable("gui.veiled.nominate"); }
     @Override public Component description() { return Component.translatable("gui.veiled.nominate.description"); }
     @Override public String presentationId() { return "nominate"; }
+    @Override public TargetSpec targetSpec() { return nomination.targetSpec(); }
     @Override public ActionBarVisualState visualState() { return ActionBarVisualState.AVAILABLE; }
     @Override public String shortLabel() { return "N"; }
+    @Override public boolean interactive() { return true; }
+}
+
+record EarlyEndActionBarEntry() implements ActionBarEntry {
+    @Override public Component name() { return Component.translatable("gui.veiled.call_early_end"); }
+    @Override public Component description() { return Component.translatable("gui.veiled.call_early_end.description"); }
+    @Override public String presentationId() { return "early_end"; }
+    @Override public TargetSpec targetSpec() { return TargetSpec.none(); }
+    @Override public ActionBarVisualState visualState() { return ActionBarVisualState.AVAILABLE; }
+    @Override public String shortLabel() { return "E"; }
     @Override public boolean interactive() { return true; }
 }
 

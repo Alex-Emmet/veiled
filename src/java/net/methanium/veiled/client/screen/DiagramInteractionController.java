@@ -33,6 +33,11 @@ final class DiagramInteractionController {
 
     DiagramInteractionController() { this(NetworkClientActionSink.INSTANCE); }
     DiagramInteractionController(ClientActionSink actions) { this.actions = java.util.Objects.requireNonNull(actions); }
+    void callEarlyEnd() {
+        if (pendingTarget != null) return;
+        reset();
+        actions.callEarlyEnd();
+    }
     boolean active() { return source != null; }
     UUID activeAbilityId() { return source instanceof InteractionSource.Ability ability ? ability.abilityInstance() : null; }
     UUID activePromptId() { return source instanceof InteractionSource.Prompt prompt ? prompt.promptId() : null; }
@@ -76,6 +81,10 @@ final class DiagramInteractionController {
         choiceRequirement = ability.choiceRequirement();
         if (ability.selectedTarget() != null) { existingDecision = true; loadExisting(ability.selectedTarget()); }
         else if (ability.nightDecisionState() == net.methanium.veiled.game.action.NightDecisionState.PASSED) existingDecision = true;
+        if (existingDecision && ability.nightDecisionState() != net.methanium.veiled.game.action.NightDecisionState.NOT_APPLICABLE) {
+            actions.clearDecision(ability.instanceId());
+            existingDecision = false;
+        }
         beginImmediateInputIfNeeded();
     }
     void activate(PendingPromptView prompt) {

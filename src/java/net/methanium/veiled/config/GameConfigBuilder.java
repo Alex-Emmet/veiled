@@ -8,6 +8,8 @@ public final class GameConfigBuilder {
     public int configuredExecutionSlots, deadYesVoteLimit;
     public long gameEndTicks, nominationDelayTicks, executionPositioningTicks, executionIntervalTicks;
     public long triggeredPromptTimeoutTicks, eventSplashTicks, votingPopupTicks, actionRejectedPopupTicks;
+    public int maxNominationsByPlayer, maxNominationsOfPlayer, maxEarlyEndCallsByPlayer;
+    public long earlyEndVoteTicks;
 
     public static GameConfigBuilder from(GameConfig source) {
         var b = new GameConfigBuilder();
@@ -24,6 +26,10 @@ public final class GameConfigBuilder {
         b.executionIntervalTicks = source.executionIntervalTicks(); b.triggeredPromptTimeoutTicks = source.triggeredPromptTimeoutTicks();
         b.eventSplashTicks = source.eventSplashTicks(); b.votingPopupTicks = source.votingPopupTicks();
         b.actionRejectedPopupTicks = source.actionRejectedPopupTicks();
+        b.maxNominationsByPlayer = source.maxNominationsByPlayer();
+        b.maxNominationsOfPlayer = source.maxNominationsOfPlayer();
+        b.maxEarlyEndCallsByPlayer = source.maxEarlyEndCallsByPlayer();
+        b.earlyEndVoteTicks = source.earlyEndVoteTicks();
         return b;
     }
 
@@ -33,7 +39,8 @@ public final class GameConfigBuilder {
             returnHomeTicks, nightMinimumTicks, positionCorrectionGraceTicks, positionPullTicks, pullStrength,
             configuredExecutionSlots, deadYesVoteLimit, gameEndTicks, nominationDelayTicks,
             executionPositioningTicks, executionIntervalTicks, triggeredPromptTimeoutTicks,
-            eventSplashTicks, votingPopupTicks, actionRejectedPopupTicks);
+            eventSplashTicks, votingPopupTicks, actionRejectedPopupTicks,
+            maxNominationsByPlayer, maxNominationsOfPlayer, maxEarlyEndCallsByPlayer, earlyEndVoteTicks);
         GameConfigValidator.validate(result);
         return result;
     }

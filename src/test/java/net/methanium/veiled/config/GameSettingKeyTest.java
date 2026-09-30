@@ -20,8 +20,8 @@ class GameSettingKeyTest {
             Object oldValue = key.value(GameConfigs.standard());
             String raw = switch (key.type()) {
                 case TICKS -> switch (key) {
-                    case VOTER_TURN_MIN_TICKS -> "105";
-                    case VOTER_TURN_MAX_TICKS -> "205";
+                    case VOTER_TURN_MIN_TICKS -> "45";
+                    case VOTER_TURN_MAX_TICKS -> "85";
                     case VOTER_TURN_STEP_TICKS -> "10";
                     default -> ((Long) key.value(GameConfigs.standard())) == 40L ? "60" : "40";
                 };

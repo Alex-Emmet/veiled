@@ -23,7 +23,11 @@ public record GameConfig(
     long triggeredPromptTimeoutTicks,
     long eventSplashTicks,
     long votingPopupTicks,
-    long actionRejectedPopupTicks
+    long actionRejectedPopupTicks,
+    int maxNominationsByPlayer,
+    int maxNominationsOfPlayer,
+    int maxEarlyEndCallsByPlayer,
+    long earlyEndVoteTicks
 ) {
     @Deprecated
     public GameConfig(long morningTicks, long freeDayTicks, long meetingPositioningTicks, long meetingTicks,
@@ -36,6 +40,6 @@ public record GameConfig(
             voterTurnMinTicks, voterTurnMaxTicks, 5, returnHomeTicks, nightMinimumTicks, oldGraceTicks,
             positionPullTicks, pullStrength, configuredExecutionSlots, deadYesVoteLimit, gameEndTicks,
             nominationDelayTicks, executionPositioningTicks, executionIntervalTicks, oldPromptTimeoutTicks,
-            eventSplashTicks, VeiledTicks.seconds(1), VeiledTicks.seconds(2));
+            eventSplashTicks, VeiledTicks.seconds(1), VeiledTicks.seconds(2), 3, 3, 1, VeiledTicks.seconds(5));
     }
 }

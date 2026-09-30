@@ -92,6 +92,7 @@ final class DiagramInteractionControllerTest {
         @Override public void clearDecision(UUID id) {}
         @Override public void passAbility(UUID id) {}
         @Override public void nominate(UUID player) {}
+        @Override public void callEarlyEnd() {}
         @Override public void answerPrompt(UUID prompt, AbilityTarget target) {}
         @Override public void skipPrompt(UUID prompt) {}
     }

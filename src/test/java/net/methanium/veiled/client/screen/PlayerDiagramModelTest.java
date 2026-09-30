@@ -64,7 +64,7 @@ final class PlayerDiagramModelTest {
             new net.methanium.veiled.network.view.RolePublicView("test", "test", "test", "test", "test",
                 "GOOD", "VILLAGER", 0, 0, 0), List.of(), true, false, false, 0,
             abilities, List.of(), List.of(), List.of(), players, List.of(), null, List.of(), null,
-            new NominationView(false, TargetSpec.publicPlayer(true, true)), new TableLayoutView(players.size(), 2), new MeetingPublicView(MeetingState.VOTING, null, board, 0L, 0L),
+            new NominationView(false, 3, TargetSpec.publicPlayer(true, true), List.of()), new TableLayoutView(players.size(), 2), new MeetingPublicView(MeetingState.VOTING, null, board, 0L, 0L),
             null, null);
     }
 }
