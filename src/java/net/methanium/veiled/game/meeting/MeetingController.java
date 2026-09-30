@@ -167,11 +167,10 @@ public final class MeetingController {
             startExecution(tick);
             return;
         }
-        if (earlyEndVote == null) return;
-        // Consensus on the final tick still counts.
+        if (earlyEndVote == null || tick < earlyEndVote.endTick()) return;
         if (earlyEndConsensusReached()) {
             completeEarlyEnd(tick);
-        } else if (tick >= earlyEndVote.endTick()) {
+        } else {
             session.audit("early_end_expired", earlyEndVote.caller().toString());
             earlyEndVote = null;
             session.views().publishAll();
@@ -490,8 +489,7 @@ public final class MeetingController {
         earlyEndVote = new EarlyEndVote(callerId,
             TickMath.deadline(session.currentTick(), session.config().earlyEndVoteTicks()));
         session.audit("early_end_called", callerId.toString());
-        if (earlyEndConsensusReached()) completeEarlyEnd(session.currentTick());
-        else session.views().publishAll();
+        session.views().publishAll();
     }
 
     private boolean earlyEndConsensusReached() {

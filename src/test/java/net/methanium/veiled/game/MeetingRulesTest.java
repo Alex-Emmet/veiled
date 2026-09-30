@@ -153,6 +153,10 @@ class MeetingRulesTest {
         session.players().stream().filter(GamePlayer::alive).filter(GamePlayer::connected)
             .forEach(player -> hands.set(player.id(), HandState.UP));
         session.callEarlyEnd(id(0));
+        assertTrue(session.meeting().earlyEndVoteActive());
+        session.meeting().tick(199);
+        assertEquals(MeetingState.DISCUSSION, session.meeting().state());
+        session.meeting().tick(200);
         assertFalse(session.meeting().earlyEndVoteActive());
         assertNotEquals(MeetingState.DISCUSSION, session.meeting().state());
     }
@@ -163,6 +167,11 @@ class MeetingRulesTest {
         nominateAndFinishVote(0, 1);
         assertEquals(java.util.List.of(id(1)), session.meeting().boardOccupants());
         session.callEarlyEnd(id(0));
+        long endTick = session.currentTick() + session.config().earlyEndVoteTicks();
+        session.tick(endTick - 1);
+        assertTrue(session.meeting().earlyEndVoteActive());
+        assertEquals(MeetingState.DISCUSSION, session.meeting().state());
+        session.tick(endTick);
         assertFalse(session.meeting().earlyEndVoteActive());
         assertEquals(MeetingState.EXECUTION_POSITIONING, session.meeting().state());
         assertEquals(100, session.meeting().remainingTicks(session.currentTick()));
@@ -172,9 +181,12 @@ class MeetingRulesTest {
     @Test
     void earlyEndExpiresWithoutExtendingDiscussion() {
         session.callEarlyEnd(id(0));
+        session.players().forEach(player -> hands.set(player.id(), HandState.UP));
         session.meeting().tick(150);
+        assertTrue(session.meeting().earlyEndVoteActive());
         assertEquals(950, session.meeting().discussionRemainingTicks());
         assertEquals(50, session.meeting().earlyEndVoteRemainingTicks(150));
+        hands.set(id(1), HandState.DOWN);
         session.meeting().tick(200);
         assertFalse(session.meeting().earlyEndVoteActive());
         assertEquals(MeetingState.DISCUSSION, session.meeting().state());
@@ -185,6 +197,9 @@ class MeetingRulesTest {
     void consensusOnFinalTickStillPasses() {
         session.callEarlyEnd(id(0));
         session.players().forEach(player -> hands.set(player.id(), HandState.UP));
+        session.meeting().tick(199);
+        assertTrue(session.meeting().earlyEndVoteActive());
+        assertEquals(MeetingState.DISCUSSION, session.meeting().state());
         session.meeting().tick(200);
         assertFalse(session.meeting().earlyEndVoteActive());
         assertNotEquals(MeetingState.DISCUSSION, session.meeting().state());
