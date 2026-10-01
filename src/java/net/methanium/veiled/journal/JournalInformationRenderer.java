@@ -5,17 +5,22 @@ import net.methanium.veiled.game.information.Observation;
 
 public final class JournalInformationRenderer {
     private final JournalFormatter format;
+    private final JournalKnowledgePresentations presentations;
 
     public JournalInformationRenderer(JournalFormatter format) {
         this.format = format;
+        presentations = new JournalKnowledgePresentations(format);
     }
 
     public String render(Observation observation, InformationValue value) {
-        return render(observation.sourceAbilityId(), value);
+        String sentence = presentations.render(observation.sourceAbilityId(), observation.subject(), value);
+        return sentence == null ? render(observation.sourceAbilityId(), value) : sentence;
     }
 
     public String render(String sourceAbilityId, InformationValue value) {
         if (sourceAbilityId == null) return generic(value);
+        String sentence = presentations.render(sourceAbilityId, net.methanium.veiled.game.information.InformationSubject.none(), value);
+        if (sentence != null) return sentence;
         return switch (sourceAbilityId) {
             case "oracle_info" -> evilCount(value, "dead player", "dead players");
             case "empath_info" -> evilCount(value, "living neighbour", "living neighbours");

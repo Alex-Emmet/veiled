@@ -31,9 +31,9 @@ final class NarrativeInformationProjector {
     }
 
     NarrativeInformation observation(RecordedFact<?> fact, Observation observation) {
-        String delivered = information.render(observation.sourceAbilityId(), observation.deliveredValue());
+        String delivered = information.render(observation, observation.deliveredValue());
         String mechanical = observation.mechanicalValue().equals(observation.deliveredValue()) ? null
-            : information.render(observation.sourceAbilityId(), observation.mechanicalValue());
+            : information.render(observation, observation.mechanicalValue());
         var registrations = observation.provenance().registrations().stream().filter(RegistrationResolution::changed)
             .map(value -> new NarrativeRegistration(value.subject(), registrationIdentity(value.actualIdentity()),
                 registrationIdentity(value.registeredIdentity()))).toList();

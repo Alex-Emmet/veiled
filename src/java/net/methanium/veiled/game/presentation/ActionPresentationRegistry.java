@@ -17,10 +17,12 @@ public final class ActionPresentationRegistry {
     public static final String PICK_MASTER = "pick_master";
     public static final String NOMINATION_CANDIDATE = "nomination_candidate";
     public static final String MOONCHILD_CHOICE = "moonchild_choice";
+    public static final String KLUTZ_CHOICE = "klutz_choice";
 
     private static final ActionPresentation GENERIC_PRESENTATION =
         new ActionPresentation(GENERIC);
     private static final Map<String, ActionPresentation> BY_ABILITY = new HashMap<>();
+    private static final Map<String, ActionPresentation> BY_ID = new HashMap<>();
 
     private ActionPresentationRegistry() {}
 
@@ -31,6 +33,10 @@ public final class ActionPresentationRegistry {
     public static void register(String abilityId, ActionPresentation presentation) {
         Objects.requireNonNull(abilityId, "abilityId");
         Objects.requireNonNull(presentation, "presentation");
+        ActionPresentation existing = BY_ID.putIfAbsent(presentation.id(), presentation);
+        if (existing != null && !existing.equals(presentation)) {
+            throw new IllegalStateException("Conflicting action presentation " + presentation.id());
+        }
         AbilityRegistry.get(abilityId);
         if (!presentation.id().matches("[a-z0-9_./-]+")) {
             throw new IllegalArgumentException("Invalid action presentation ID: " + presentation.id());
@@ -48,4 +54,5 @@ public final class ActionPresentationRegistry {
     public static String presentationIdForAbility(String abilityId) {
         return forAbility(abilityId).id();
     }
+    public static ActionPresentation byId(String id) { return BY_ID.getOrDefault(id, GENERIC_PRESENTATION); }
 }

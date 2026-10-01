@@ -43,6 +43,8 @@ final class NarrativeFactProjector {
     }
 
     private String describe(Object value) {
+        var causal = CausalFactDescriptions.describe(value, format);
+        if (causal != null) return causal.text();
         if (value instanceof Observation observation) return format.player(observation.observer()) + " received "
             + information.render(observation, observation.deliveredValue()) + ".";
         if (value instanceof KnowledgeGrantRecord grant) return format.player(grant.recipient()) + " received "

@@ -16,15 +16,19 @@ final class CoreActionPresentations {
     private CoreActionPresentations() {}
 
     static void initialize() {
-        register(KILL, "slayer_shot", "godfather_kill", "assassin_kill", "imp_kill", "shabaloth_kill", "po_kill", "greater_imp_kill");
+        register(KILL, "slayer_shot", "godfather_kill", "assassin_kill", "imp_kill", "shabaloth_kill", "po_kill", "greater_imp_kill", "fang_gu_kill");
         ActionPresentationRegistry.register("monk_protect", PROTECT);
         register(POISON, "poisoner_poison");
         register(CURSE, "witch_curse", "vote_curse");
-        register(INVESTIGATE, "fortune_teller_info", "dreamer_info", "ravenkeeper_info");
+        register(INVESTIGATE, "fortune_teller_info", "dreamer_info", "ravenkeeper_info", "seamstress_info", "chambermaid_info");
         register(GUESS, "gambler_guess", "juggler_guesses");
         register(NOMINATION_CANDIDATE, "advocate_choose", "agitator_choose");
         register(PICK_MASTER, "butler_pick_master");
         register(MOONCHILD_CHOICE, "moonchild_choice");
+        register(INVESTIGATE, "exorcist_choose", "nightwatchman_info");
+        ActionPresentationRegistry.register("klutz_choice", new net.methanium.veiled.game.presentation.ActionPresentation(
+            ActionPresentationRegistry.KLUTZ_CHOICE, "public.veiled.klutz.choice"));
+        register(PROTECT, "professor_revive");
     }
 
     private static void register(String presentation, String... abilityIds) {

@@ -115,12 +115,11 @@ public final class DeathService {
         for (DeathRequest request : requests) merged.merge(request.victim(), request, DeathRequest::merge);
         for (DeathRequest initial : merged.values()) {
             DeathRequest current = initial;
-            if (!current.replaceable()) {
-                finalRequests.add(current);
-                continue;
-            }
             var rules = session.playersBySeat().stream().filter(player -> player.role() != null)
-                .flatMap(player -> player.role().definition().lethalReplacements().stream()
+                .flatMap(player -> initial.attempts().stream().filter(attempt -> attempt.source().equals(player.id()))
+                    .map(net.methanium.veiled.game.action.LethalAttempt::sourceRole).filter(java.util.Objects::nonNull)
+                    .map(snapshot -> session.content().role(snapshot.roleId())).findFirst()
+                    .orElse(player.role().definition()).lethalReplacements().stream()
                     .map(binding -> new BoundRule(player, player.roleGeneration(), binding)))
                 .sorted(Comparator.comparingInt(entry -> entry.binding().modifier().priority()))
                 .toList();
@@ -143,7 +142,7 @@ public final class DeathService {
                 replacement.matchMemory().forEach(effect -> effect.apply(session.memory()));
                 finalRequests.addAll(replacement.additionalDeaths());
                 current = replacement.request();
-                if (current == null || !current.replaceable()) break;
+                if (current == null) break;
             }
             if (current != null) finalRequests.add(current);
         }

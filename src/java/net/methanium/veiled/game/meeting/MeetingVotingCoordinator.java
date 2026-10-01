@@ -76,7 +76,7 @@ final class MeetingVotingCoordinator {
         return voter.role().definition().voteModifiers().stream()
             .filter(binding -> binding.active(session, voter))
             .map(RoleModifierBinding::modifier)
-            .map(modifier -> modifier.snapshot(context))
+            .map(modifier -> VoteModifierSnapshot.named(voter.role().definition().id(), modifier.snapshot(context)))
             .toList();
     }
 
@@ -114,6 +114,15 @@ final class MeetingVotingCoordinator {
         GamePlayer nominee = session.player(currentVote.nominee());
         for (LockedVote vote : currentVote.lockedVotes().values()) {
             UUID voter = vote.voter();
+            var modifierContext = new VoteEvaluationContext(session, nominee.id(), currentVote.lockedVotes());
+            EffectiveVoteState state = vote.baseYes() ? EffectiveVoteState.YES : EffectiveVoteState.NO;
+            for (var modifier : vote.modifierSnapshots()) {
+                var modified = modifier.modify(state, modifierContext);
+                if (modified != state) session.ledger().causalFact(session.factContext(),
+                    new net.methanium.veiled.game.history.VoteModificationRecord(session.round(),
+                        currentVote.nomination().nominationId(), voter, modifier.id(), state, modified));
+                state = modified;
+            }
             boolean effectiveYes = resolution.effectiveVotes().get(voter) == EffectiveVoteState.YES;
             session.ledger().vote(session.factContext(), new VoteRecord(session.round(), currentVote.nomination().nominationId(), nominee.id(), voter,
                 vote.intent(), vote.aliveAtLock(), vote.consumedDeadYes(), vote.baseYes(), effectiveYes,

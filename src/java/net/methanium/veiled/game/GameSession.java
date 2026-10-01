@@ -455,6 +455,7 @@ public final class GameSession {
     }
 
     public boolean checkWinConditions() { return outcome.checkWinConditions(); }
+    public net.methanium.veiled.game.win.WinConditionEvaluator winConditions() { return outcome.winConditions(); }
 
     public GameOutcome outcome() { return outcome.outcome(); }
     boolean narrativePending() { return outcome.narrativePending(); }

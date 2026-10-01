@@ -22,6 +22,10 @@ public sealed interface InformationSubject {
         return player == null ? new None() : new Player(player);
     }
 
+    static InformationSubject none() { return new None(); }
+    static InformationSubject player(UUID player) { return new Player(player); }
+    static InformationSubject players(java.util.Collection<UUID> players) { return new Players(List.copyOf(players)); }
+
     default List<UUID> players() {
         return switch (this) {
             case None ignored -> List.of();

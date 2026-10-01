@@ -42,12 +42,22 @@ public final class EffectResolver {
         removeStatuses(results);
         applyStatuses(results);
         for (AbilityResolution result : results) {
-            result.effects().suppressions().forEach(session.suppressions()::apply);
-            for (PrivateAbilityFeedback feedback : result.effects().privateFeedback()) {
-                String key = feedback.kind().name().toLowerCase(java.util.Locale.ROOT);
-                session.presentation().splash(feedback.recipient(), "splash.veiled.ability_feedback.title",
-                    "splash.veiled.ability_feedback." + key);
-                session.audit("private_ability_feedback", feedback.toString());
+            result.effects().causalFacts().forEach(fact -> session.ledger().causalFact(session.factContext(), fact));
+            if (result.effects().observations().isEmpty()) {
+                for (var check : result.effects().registrationTrace()) {
+                    session.ledger().causalFact(session.factContext(), new net.methanium.veiled.game.history.RegistrationCheckRecord(
+                        result.intent().actorId(), result.ability().instanceId(), result.ability().definition().id(), check.subject(), check));
+                }
+            }
+            for (var suppression : result.effects().suppressions()) {
+                session.suppressions().apply(suppression);
+                session.ledger().causalFact(session.factContext(), new net.methanium.veiled.game.history.AbilitySuppressionRecord(
+                    session.round(), result.intent().actorId(), result.ability().definition().id(), suppression.target(),
+                    suppression.abilityInstanceIds(), suppression.expiry()));
+            }
+            for (PlayerNoticeEffect notice : result.effects().notices()) {
+                session.presentation().splash(notice.recipient(), "splash.veiled.ability_feedback.title", notice.translationKey());
+                session.audit("private_ability_feedback", notice.toString());
             }
         }
         applyNominationPlacementEffects(results);
@@ -150,7 +160,11 @@ public final class EffectResolver {
     private void applyTransforms(List<AbilityResolution> results, List<GameEvent> events) {
         for (AbilityResolution result : results) {
             for (RoleTransformEffect transform : result.effects().transformations()) {
+                String previous = session.player(transform.target()).role().definition().id();
                 events.add(session.roles().transform(transform.target(), session.content().role(transform.newRoleId())));
+                session.ledger().causalFact(session.factContext(), new net.methanium.veiled.game.history.RoleChangeCauseRecord(
+                    session.round(), session.currentTick(), transform.target(), transform.source(), result.ability().instanceId(),
+                    result.ability().definition().id(), previous, transform.newRoleId()));
             }
         }
     }
@@ -158,7 +172,13 @@ public final class EffectResolver {
     private void applyRevivals(List<AbilityResolution> results, List<GameEvent> events) {
         for (AbilityResolution result : results) {
             for (ReviveEffect revive : result.effects().revivals()) {
-                session.life().revive(revive.target()).ifPresent(events::add);
+                session.life().revive(revive.target()).ifPresent(event -> {
+                    events.add(event);
+                    session.ledger().causalFact(session.factContext(), new net.methanium.veiled.game.history.RevivalRecord(
+                        session.round(), session.currentTick(), revive.source(), result.ability().instanceId(),
+                        result.ability().definition().id(), revive.target()));
+                    session.presentation().splash(revive.target(), "splash.veiled.ability_feedback.title", "feedback.veiled.revived");
+                });
             }
         }
     }

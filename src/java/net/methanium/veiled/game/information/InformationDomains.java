@@ -74,12 +74,23 @@ public final class InformationDomains {
         };
     }
 
+    public static InformationDomain player(Predicate<GamePlayer> predicate) {
+        return (session, request) -> session.playersBySeat().stream().filter(predicate)
+            .map(GamePlayer::id).map(InformationValue::player).toList();
+    }
+
     public static InformationDomain playerList(int amount, Predicate<GamePlayer> predicate) {
         return (session, request) -> {
             List<UUID> eligible = session.playersBySeat().stream().filter(predicate).map(GamePlayer::id).toList();
             if (eligible.size() < amount) throw new IllegalStateException("Not enough players for information domain");
             List<InformationValue> values = new ArrayList<>();
             combinations(eligible, amount, 0, new ArrayList<>(), values);
+            // Match the same player set without discarding a shuffled mechanical reading's order.
+            if (request != null && request.mechanicalValue().type() == InformationValueType.PLAYERS) {
+                var truth = java.util.Set.copyOf(request.mechanicalValue().players());
+                return values.stream().map(value -> java.util.Set.copyOf(value.players()).equals(truth)
+                    ? request.mechanicalValue() : value).toList();
+            }
             return values;
         };
     }

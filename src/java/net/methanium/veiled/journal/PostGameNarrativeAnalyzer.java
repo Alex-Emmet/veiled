@@ -32,6 +32,12 @@ public final class PostGameNarrativeAnalyzer {
         var deaths = new NarrativeDeathAnalyzer(format, labels);
         var information = new JournalInformationRenderer(format);
         for (RecordedFact<?> fact : ledger.timeline()) {
+            var causal = CausalFactDescriptions.describe(fact.value(), format);
+            if (causal != null) {
+                threads.add(new StoryThread(causal.kind(), StoryThread.Relationship.CAUSAL,
+                    StoryThread.Importance.NOTABLE, List.of(fact.id()), causal.text(), causal.terms()));
+                continue;
+            }
             if (fact.value() instanceof Observation observation) {
                 var changed = observation.provenance().registrations().stream()
                     .filter(net.methanium.veiled.game.information.registration.RegistrationResolution::changed).toList();

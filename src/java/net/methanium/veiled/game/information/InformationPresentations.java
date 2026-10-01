@@ -8,7 +8,15 @@ import net.methanium.veiled.game.role.RoleArchetype;
 
 public final class InformationPresentations {
     private static final Map<String, InformationPresentation> PRESENTATIONS = Map.ofEntries(
-        Map.entry("instigator_safe_claims", new InformationPresentation(InformationValueType.ROLE, ROLE, "instigator_safe_claim", IMMEDIATE, false, null)),
+        Map.entry("instigator_safe_claims", new InformationPresentation(InformationValueType.ROLES, ROLE_LIST, "safe_claim", IMMEDIATE, false, null)),
+        Map.entry("snitch_safe_claims", new InformationPresentation(InformationValueType.ROLES, ROLE_LIST, "safe_claim", IMMEDIATE, false, null)),
+        Map.entry("steward_info", new InformationPresentation(InformationValueType.PLAYER, PLAYER, "steward", IMMEDIATE, false, null)),
+        Map.entry("knight_info", new InformationPresentation(InformationValueType.PLAYERS, PLAYER_PAIR, "knight", IMMEDIATE, false, null)),
+        Map.entry("noble_info", new InformationPresentation(InformationValueType.PLAYERS, PLAYER_TRIPLE, "noble", IMMEDIATE, false, null)),
+        Map.entry("shugenja_info", new InformationPresentation(InformationValueType.BOOLEAN, BOOLEAN, "shugenja", IMMEDIATE, false, null)),
+        Map.entry("seamstress_info", new InformationPresentation(InformationValueType.BOOLEAN, BOOLEAN, "seamstress", NEXT_MORNING, false, null)),
+        Map.entry("chambermaid_info", new InformationPresentation(InformationValueType.INTEGER, COUNT_SENTENCE, "chambermaid", NEXT_MORNING, false, null)),
+        Map.entry("nightwatchman_info", new InformationPresentation(InformationValueType.PLAYER, PLAYER, "nightwatchman", NEXT_MORNING, false, null)),
         Map.entry("washerwoman_info", new InformationPresentation(InformationValueType.CANDIDATE_ROLE, CANDIDATE_ROLE, "candidate_role", IMMEDIATE, false, RoleArchetype.VILLAGER)),
         Map.entry("librarian_info", new InformationPresentation(InformationValueType.CANDIDATE_ROLE, CANDIDATE_ROLE, "candidate_role", IMMEDIATE, false, RoleArchetype.BURDENER)),
         Map.entry("investigator_info", new InformationPresentation(InformationValueType.CANDIDATE_ROLE, CANDIDATE_ROLE, "candidate_role", IMMEDIATE, false, RoleArchetype.ACCOMPLICE)),

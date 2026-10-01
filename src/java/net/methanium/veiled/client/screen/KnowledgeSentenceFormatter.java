@@ -25,44 +25,30 @@ final class KnowledgeSentenceFormatter {
         while (!remaining.isEmpty()) {
             var entry = remaining.removeFirst();
             var presentation = InformationPresentations.require(entry.source());
-            boolean safeClaims = entry.source().equals("instigator_safe_claims");
             boolean history = entry.phase() != MatchPhase.STARTING
                 && (presentation.deliveryTiming() == DeliveryTiming.NEXT_MORNING || presentation.kind() == SentenceKind.GRIMOIRE);
-            if (!safeClaims && !history) {
+            if (!history) {
                 paragraphs.addAll(format(reference, game, entry));
                 continue;
             }
             var claims = new ArrayList<KnowledgeView>();
             claims.add(entry);
             for (var candidate : remaining) {
-                if (candidate.source().equals(entry.source()) && (history ? candidate.phase() != MatchPhase.STARTING
-                        : candidate.phase() == entry.phase() && candidate.round() == entry.round())) claims.add(candidate);
+                if (candidate.source().equals(entry.source()) && candidate.phase() != MatchPhase.STARTING) claims.add(candidate);
             }
             remaining.removeAll(claims);
             if (claims.size() == 1) {
                 paragraphs.addAll(format(reference, game, entry));
                 continue;
             }
-            if (history) {
-                claims.sort(Comparator.comparingInt(KnowledgeView::round));
-                var heading = sentence("history." + presentation.sentenceKey() + ".heading", Map.of());
-                paragraphs.add(new LetterParagraph(heading.spans(), 1));
-                for (int index = 0; index < claims.size(); index++) {
-                    for (var row : format(reference, game, claims.get(index), true)) {
-                        paragraphs.add(new LetterParagraph(row.spans(), index + 1 < claims.size() ? 1 : 2));
-                    }
+            claims.sort(Comparator.comparingInt(KnowledgeView::round));
+            var heading = sentence("history." + presentation.sentenceKey() + ".heading", Map.of());
+            paragraphs.add(new LetterParagraph(heading.spans(), 1));
+            for (int index = 0; index < claims.size(); index++) {
+                for (var row : format(reference, game, claims.get(index), true)) {
+                    paragraphs.add(new LetterParagraph(row.spans(), index + 1 < claims.size() ? 1 : 2));
                 }
-                continue;
             }
-            List<LetterSpan> roles = new ArrayList<>();
-            for (var claim : claims) {
-                if (claim.value().type() != presentation.valueType()) {
-                    throw new IllegalArgumentException(claim.source() + " expected ROLE, got " + claim.value().type());
-                }
-                roles.add(LetterText.role(reference, claim.value().roleId()));
-            }
-            paragraphs.add(LetterTextTemplate.translatedList("letter.veiled.info.instigator_safe_claim.plural",
-                roles, "letter.veiled.info.instigator_safe_claim.join"));
         }
         return List.copyOf(paragraphs);
     }
@@ -94,6 +80,14 @@ final class KnowledgeSentenceFormatter {
         }
         String key = compact ? "history." + presentation.sentenceKey() + ".row" : presentation.sentenceKey();
         switch (presentation.kind()) {
+            case PLAYER -> args.put("player", LetterText.player(game, value.player()));
+            case PLAYER_TRIPLE -> {
+                if (value.players().size() != 3) throw new IllegalArgumentException("Reading requires three players");
+                args.put("first", LetterText.player(game, value.players().get(0)));
+                args.put("second", LetterText.player(game, value.players().get(1)));
+                args.put("third", LetterText.player(game, value.players().get(2)));
+            }
+            case COUNT_SENTENCE -> key += "." + value.integerValue();
             case ROLE -> {
                 args.put("role", LetterText.role(reference, value.roleId()));
             }
@@ -123,8 +117,10 @@ final class KnowledgeSentenceFormatter {
             case ROLE_LIST -> {
                 if (value.roleIds().isEmpty()) return List.of(sentence(key + ".none", args));
                 if (value.roleIds().size() > 1) {
+                    String joinKey = "letter.veiled.info." + presentation.sentenceKey() + ".join";
+                    if (!net.minecraft.locale.Language.getInstance().has(joinKey + ".pair")) joinKey = "letter.veiled.list.join";
                     return List.of(LetterTextTemplate.translatedList("letter.veiled.info." + key + ".plural",
-                        value.roleIds().stream().map(id -> LetterText.role(reference, id)).toList(), "letter.veiled.list.join"));
+                        value.roleIds().stream().map(id -> LetterText.role(reference, id)).toList(), joinKey));
                 }
                 args.put("role", LetterText.role(reference, value.roleIds().getFirst()));
             }

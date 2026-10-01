@@ -96,7 +96,8 @@ public final class VeiledClientNetworking {
         ClientPlayNetworking.registerGlobalReceiver(SplashPayload.TYPE, (payload, context) ->
             context.client().execute(() -> ClientUiState.showSplash(
                 payload.argument().isBlank() ? Component.translatable(payload.titleKey())
-                    : Component.translatable(payload.titleKey(), payload.argument()),
+                    : Component.translatable(payload.titleKey(), payload.argument().startsWith("role.veiled.")
+                        ? Component.translatable(payload.argument()) : Component.literal(payload.argument())),
                 payload.subtitleKey().isBlank() ? Component.empty() : Component.translatable(payload.subtitleKey()),
                 payload.durationTicks())));
     }

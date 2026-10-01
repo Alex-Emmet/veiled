@@ -30,6 +30,13 @@ public final class WinConditionEvaluator {
         return Optional.of(new GameOutcome(teams.iterator().next(), reason.ruleId(), reason.descriptionTranslationKey()));
     }
 
+    public boolean wouldRuleProduceOutcome(String ruleId, Set<String> ignoredSuppressionIds) {
+        Set<String> suppressed = collectSuppressions().stream()
+            .filter(rule -> !ignoredSuppressionIds.contains(rule.id()))
+            .flatMap(rule -> rule.suppressedRuleIds().stream()).collect(Collectors.toSet());
+        return collectClaims(suppressed).stream().anyMatch(claim -> claim.ruleId().equals(ruleId));
+    }
+
     private List<WinSuppressionRule> collectSuppressions() {
         List<WinSuppressionRule> active = new ArrayList<>();
         for (GamePlayer player : session.players()) {

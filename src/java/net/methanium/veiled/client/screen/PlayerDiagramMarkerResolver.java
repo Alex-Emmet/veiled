@@ -59,9 +59,10 @@ final class PlayerDiagramMarkerResolver {
     private static void addPublicActionMarkers(List<DiagramMarker> markers, PlayerGameView view, UUID playerId) {
         for (var action : view.publicActions()) {
             if (action.kind() != PublicActionKind.PLAYER_ACTION || action.round() != view.round()) continue;
-            if (!ActionPresentationRegistry.MOONCHILD_CHOICE.equals(action.presentationId())) continue;
+            if (!ActionPresentationRegistry.MOONCHILD_CHOICE.equals(action.presentationId())
+                    && ActionPresentationRegistry.byId(action.presentationId()).publicSentenceKey().isBlank()) continue;
             if (!action.target().players().contains(playerId)) continue;
-            markers.add(new DiagramMarker(DiagramMarkerType.MOONCHILD_CHOICE,
+            markers.add(new DiagramMarker(DiagramMarkerType.fromPresentationId(action.presentationId()),
                 DiagramMarkerSource.PUBLIC_ACTION));
         }
     }

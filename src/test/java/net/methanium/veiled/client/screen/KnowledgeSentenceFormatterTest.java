@@ -17,7 +17,7 @@ class KnowledgeSentenceFormatterTest {
     @Test
     void everyCurrentSourceAcceptsItsDeliveredShapeInBothLanguages() throws Exception {
         Map<String, InformationValue> readings = Map.ofEntries(
-            Map.entry("instigator_safe_claims", InformationValue.role("monk")),
+            Map.entry("instigator_safe_claims", InformationValue.roles(List.of("monk"))),
             Map.entry("washerwoman_info", InformationValue.candidateRole(List.of(LetterTestViews.ALICE, LetterTestViews.BOB), "chef")),
             Map.entry("librarian_info", InformationValue.candidateNone()),
             Map.entry("investigator_info", InformationValue.candidateRole(List.of(LetterTestViews.ALICE, LetterTestViews.BOB), "baron")),

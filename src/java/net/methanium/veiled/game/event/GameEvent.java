@@ -30,7 +30,10 @@ public sealed interface GameEvent {
     }
 
     /** Emitted only after the execution's immediate effects and prompts have settled. */
-    record ExecutionResolved(net.methanium.veiled.game.history.ExecutionRecord execution) implements GameEvent {}
+    record PlayerExecuted(net.methanium.veiled.game.history.ExecutionRecord execution) implements GameEvent {
+        public UUID player() { return execution.player(); }
+        public net.methanium.veiled.game.history.RoleSnapshot executedRole() { return execution.executedRole(); }
+    }
 
     record PlayerNominated(UUID nominator, UUID nominee, int round, long nominationId) implements GameEvent {}
     record VoteLocked(UUID voter, UUID nominee, long nominationId, VoteIntent intent, boolean baseYes) implements GameEvent {}

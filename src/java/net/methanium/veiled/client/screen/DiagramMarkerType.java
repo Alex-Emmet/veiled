@@ -14,7 +14,8 @@ enum DiagramMarkerType {
     PICK_MASTER("butler_marker.png", true, 60),
     NOMINATION_CANDIDATE("choose_marker.png", false, 80),
     NOMINATED("nominated_marker.png", false, 0),
-    MOONCHILD_CHOICE("moonchild_marker.png", true, 70);
+    MOONCHILD_CHOICE("moonchild_marker.png", true, 70),
+    KLUTZ_CHOICE("choose_marker.png", true, 70);
 
     private final Identifier texture;
     private final boolean fadePreview;
@@ -43,6 +44,7 @@ enum DiagramMarkerType {
             case ActionPresentationRegistry.PICK_MASTER -> PICK_MASTER;
             case ActionPresentationRegistry.NOMINATION_CANDIDATE -> NOMINATION_CANDIDATE;
             case ActionPresentationRegistry.MOONCHILD_CHOICE -> MOONCHILD_CHOICE;
+            case ActionPresentationRegistry.KLUTZ_CHOICE -> KLUTZ_CHOICE;
             default -> GENERIC;
         };
     }

@@ -18,9 +18,15 @@ final class PlayerDiagramTooltip {
     }
 
     static PlayerTooltipModel model(PlayerGameView view, DiagramPlayer player) {
-        List<Component> ownActions = player.ownActions().stream()
+        List<Component> ownActions = new ArrayList<>(player.ownActions().stream()
             .<Component>map(action -> Component.translatable("tooltip.veiled.your_action", Component.translatable(action.name())))
-            .toList();
+            .toList());
+        for (var action : view.publicActions()) {
+            if (!action.target().players().contains(player.player().id())) continue;
+            String key = net.methanium.veiled.game.presentation.ActionPresentationRegistry.byId(action.presentationId()).publicSentenceKey();
+            if (key.isBlank()) continue;
+            ownActions.add(Component.translatable(key, KnowledgeTextFormatter.player(view, player.player().id())));
+        }
         List<PlayerTooltipSection> knowledge = new ArrayList<>();
         for (KnowledgeView entry : view.knowledge()) {
             if (!referencesPlayer(entry, player.player().id())) continue;

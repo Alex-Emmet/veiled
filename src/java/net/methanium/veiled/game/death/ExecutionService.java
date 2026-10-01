@@ -34,7 +34,7 @@ public final class ExecutionService {
     public List<GameEvent> drainResolved() {
         List<GameEvent> events = new java.util.ArrayList<>();
         for (ExecutionRecord execution : pending) {
-            events.add(new GameEvent.ExecutionResolved(execution));
+            events.add(new GameEvent.PlayerExecuted(execution));
             session.audit("execution_resolved", execution.toString());
         }
         pending.clear();

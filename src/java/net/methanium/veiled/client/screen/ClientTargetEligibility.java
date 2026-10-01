@@ -16,7 +16,8 @@ record ClientTargetEligibility(ClientTargetBlock block) {
         if (!spec.allowSelf() && player.id().equals(view.selfId()))
             return new ClientTargetEligibility(ClientTargetBlock.SELF_NOT_ALLOWED);
         if (spec.excludedPlayers().contains(player.id())) return new ClientTargetEligibility(ClientTargetBlock.EXCLUDED);
-        boolean known = player.id().equals(view.selfId()) || spec.lifeView() == TargetLifeView.PUBLIC;
+        boolean known = player.id().equals(view.selfId()) || spec.lifeView() == TargetLifeView.PUBLIC
+            || spec.life() == net.methanium.veiled.game.ability.TargetLifeRequirement.DEAD;
         if (known && !spec.life().allows(player.alive())) {
             return new ClientTargetEligibility(player.alive() ? ClientTargetBlock.PUBLICLY_ALIVE : ClientTargetBlock.PUBLICLY_DEAD);
         }

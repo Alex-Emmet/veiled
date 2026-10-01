@@ -12,7 +12,7 @@ public final class EventRules {
         event instanceof GameEvent.PlayerDied death && death.player().equals(owner.id());
 
     public static final EventRule OWNER_EXECUTION = (session, owner, ability, event) ->
-        event instanceof GameEvent.ExecutionResolved resolved && resolved.execution().player().equals(owner.id());
+        event instanceof GameEvent.PlayerExecuted resolved && resolved.execution().player().equals(owner.id());
 
     public static final EventRule OWNER_NOMINATED = (session, owner, ability, event) ->
         event instanceof GameEvent.PlayerNominated nomination

@@ -29,9 +29,10 @@ public final class RosterModifiers {
         counts.accomplices(),
         counts.instigators());
 
-    public static final RosterModifier GODFATHER = counts -> new RosterCounts(
+    public static final RosterModifier EXTRA_BURDENER = counts -> new RosterCounts(
         counts.villagers() - GODFATHER_BURDENER_DELTA,
         counts.burdeners() + GODFATHER_BURDENER_DELTA,
         counts.accomplices(),
         counts.instigators());
+    public static final RosterModifier GODFATHER = EXTRA_BURDENER;
 }

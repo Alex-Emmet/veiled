@@ -32,7 +32,7 @@ class NarrativeRepresentationBoundaryTest {
                 Set.of(InformationUnreliabilityCause.DUD_ABILITY, InformationUnreliabilityCause.POISONED))));
         ledger.knowledgeGrant(new FactContext(0, MatchPhase.STARTING, 0), new KnowledgeGrantRecord(ids.get(3),
             "instigator_safe_claims", new KnowledgeEntry(ObservationType.ROLE_ABSENT, null,
-                InformationValue.role("undertaker"), "instigator_safe_claims")));
+                InformationValue.roles(List.of("undertaker")), "instigator_safe_claims")));
         ledger.abilityDecision(new FactContext(1, MatchPhase.NIGHT_SELECTION, 2), new AbilityDecisionRecord(ids.get(0),
             java.util.UUID.randomUUID(), "internal_unused_ability", AbilityDecisionRecord.DecisionKind.PASSED, null));
         ledger.death(new net.methanium.veiled.game.death.DeathRecord(ids.get(1), DeathCause.NIGHT_KILL, 1,

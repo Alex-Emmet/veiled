@@ -18,5 +18,10 @@ public final class CoreMemoryKeys {
     public static final MemoryKey<UUID> MOONCHILD_PENDING_TARGET = new MemoryKey<>("moonchild_pending_target", UUID.class);
     public static final MemoryKey<Integer> PO_CHARGE_ROUND = new MemoryKey<>("po_charge_round", Integer.class);
     public static final MemoryKey<Boolean> VIRGIN_USED = new MemoryKey<>("virgin_used", Boolean.class);
+    public static final MemoryKey<Boolean> KLUTZ_CHOSE_EVIL = new MemoryKey<>("klutz_chose_evil", Boolean.class);
+    public static final MemoryKey<Integer> MASTERMIND_ACTIVATION_ROUND = new MemoryKey<>("mastermind_activation_round", Integer.class);
+    public static final MemoryKey<Boolean> MASTERMIND_EXECUTION_OCCURRED = new MemoryKey<>("mastermind_execution_occurred", Boolean.class);
+    public static final MemoryKey<Long> MASTERMIND_TRIGGER_EXECUTION = new MemoryKey<>("mastermind_trigger_execution", Long.class);
+    public static final MemoryKey<Boolean> FANG_GU_LINEAGE_SPENT = new MemoryKey<>("fang_gu_lineage_spent", Boolean.class);
 
 }

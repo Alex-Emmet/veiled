@@ -34,11 +34,12 @@ final class CoreInformationAbilities {
     static void startInformation() {
         AbilityBuilders.startInfo("instigator_safe_claims", (context, intent, effects) -> {
             if (!InstigatorLeadership.isStartingLeader(context.session(), intent.actorId())) return true;
-            for (var role : context.session().roleKnowledge().randomSafeClaimRoles(
-                    CoreRoleParameters.INSTIGATOR_SAFE_CLAIM_COUNT, context.session().random())) {
-                effects.knowledge(new KnowledgeGrant(intent.actorId(), new KnowledgeEntry(
-                    ObservationType.ROLE_ABSENT, null, InformationValue.role(role.id()), "instigator_safe_claims")));
-            }
+            var claims = context.session().roleKnowledge().randomSafeClaimRoles(
+                CoreRoleParameters.INSTIGATOR_SAFE_CLAIM_COUNT, context.session().random());
+            effects.knowledge(new KnowledgeGrant(intent.actorId(), new KnowledgeEntry(
+                ObservationType.ROLE_ABSENT, InformationSubject.none(),
+                InformationValue.roles(claims.stream().map(role -> role.id()).toList()), "instigator_safe_claims", 0,
+                net.methanium.veiled.game.MatchPhase.STARTING)));
             return true;
         });
         AbilityBuilders.startInfo("washerwoman_info", DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {

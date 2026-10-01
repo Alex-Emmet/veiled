@@ -14,6 +14,10 @@ public final class KnowledgeTextFormatter {
     private KnowledgeTextFormatter() {}
 
     public static Component format(PlayerGameView view, KnowledgeView entry) {
+        return KnowledgePresentations.render(view, entry);
+    }
+
+    public static Component formatValue(PlayerGameView view, KnowledgeView entry) {
         var value = entry.value();
         return switch (value.type()) {
             case BOOLEAN -> Component.translatable(value.booleanValue() ? "knowledge.veiled.yes" : "knowledge.veiled.no");
@@ -64,13 +68,13 @@ public final class KnowledgeTextFormatter {
 
     enum TimingKind { STARTING, MORNING, DAY, MEETING, RETURN_HOME, NIGHT, GAME_END }
 
-    private static Component player(PlayerGameView view, UUID id) {
+    static Component player(PlayerGameView view, UUID id) {
         return view.players().stream().filter(value -> value.id().equals(id)).findFirst()
             .<Component>map(value -> Component.literal(value.name()))
             .orElseGet(() -> Component.literal(id.toString()));
     }
 
-    private static Component role(PlayerGameView view, String id) {
+    static Component role(PlayerGameView view, String id) {
         return net.methanium.veiled.client.ClientBookReferenceState.role(id)
             .<Component>map(net.methanium.veiled.client.VeiledRoleText::roleName)
             .orElseGet(() -> Component.translatable("role.veiled." + id + ".name"));

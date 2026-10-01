@@ -14,5 +14,7 @@ public final class CoreAbilities {
         CoreActionAbilities.dayActions();
         CoreActionAbilities.nightActions();
         CoreEventAbilities.eventAbilities();
+        CoreExpandedInformationAbilities.initialize();
+        CoreExpandedActionAbilities.initialize();
     }
 }

@@ -34,12 +34,16 @@ public final class ResolutionAccumulator {
     private final List<AbilityMemoryEffect> abilityMemoryEffects = new ArrayList<>();
     private final List<NominationPlacementEffect> nominationPlacementEffects = new ArrayList<>();
     private final List<net.methanium.veiled.game.ability.AbilitySuppression> suppressions = new ArrayList<>();
-    private final List<PrivateAbilityFeedback> privateFeedback = new ArrayList<>();
+    private final List<PlayerNoticeEffect> notices = new ArrayList<>();
+    private final List<Object> causalFacts = new ArrayList<>();
+
+    public void causalFact(Object fact) { causalFacts.add(java.util.Objects.requireNonNull(fact)); }
+    public List<Object> causalFacts() { return List.copyOf(causalFacts); }
 
     public void suppress(net.methanium.veiled.game.ability.AbilitySuppression suppression) { suppressions.add(suppression); }
-    public void feedback(PrivateAbilityFeedback feedback) { privateFeedback.add(feedback); }
+    public void notice(PlayerNoticeEffect notice) { notices.add(notice); }
     public List<net.methanium.veiled.game.ability.AbilitySuppression> suppressions() { return List.copyOf(suppressions); }
-    public List<PrivateAbilityFeedback> privateFeedback() { return List.copyOf(privateFeedback); }
+    public List<PlayerNoticeEffect> notices() { return List.copyOf(notices); }
 
     public void lethal(
         LethalAttempt attempt
@@ -92,7 +96,7 @@ public final class ResolutionAccumulator {
         return !lethalAttempts.isEmpty() || !protections.isEmpty() || !statusApplications.isEmpty()
             || !knowledgeGrants.isEmpty() || !executions.isEmpty() || !transformations.isEmpty()
             || !revivals.isEmpty() || !statusRemovals.isEmpty() || !nominationPlacementEffects.isEmpty()
-            || !suppressions.isEmpty() || !privateFeedback.isEmpty();
+            || !suppressions.isEmpty() || !notices.isEmpty();
     }
 
     public boolean hasUnsafeMechanicalEffects() { return hasWorldEffects(); }
@@ -115,7 +119,8 @@ public final class ResolutionAccumulator {
         abilityMemoryEffects.addAll(other.abilityMemoryEffects);
         nominationPlacementEffects.addAll(other.nominationPlacementEffects);
         suppressions.addAll(other.suppressions);
-        privateFeedback.addAll(other.privateFeedback);
+        notices.addAll(other.notices);
+        causalFacts.addAll(other.causalFacts);
         forceUnreliableInformation |= other.forceUnreliableInformation;
         registrationTrace = java.util.stream.Stream.concat(registrationTrace.stream(), other.registrationTrace.stream()).toList();
         unreliabilityCauses = java.util.stream.Stream.concat(unreliabilityCauses.stream(), other.unreliabilityCauses.stream()).collect(java.util.stream.Collectors.toUnmodifiableSet());

@@ -54,6 +54,11 @@ public final class RosterPreflight {
             errors.add("Not enough absent Villager roles for Instigator safe claims: "
                 + absentVillagers + " available, " + instigatorClaims + " required.");
         }
+        if (roster.containsRole("snitch")) {
+            long absentGood = rolePool.stream().map(content::role).filter(role -> role.team() == Team.GOOD)
+                .filter(role -> !roster.containsRole(role.id())).count();
+            if (absentGood < 3) errors.add("Not enough absent Good roles for Snitch safe claims: " + absentGood);
+        }
         return List.copyOf(errors);
     }
 

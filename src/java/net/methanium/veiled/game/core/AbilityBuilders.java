@@ -118,11 +118,17 @@ public final class AbilityBuilders {
             TargetSpecResolver targetSpecResolver, AbilityAvailabilityRule availability, int uses,
             UseResetPolicy reset, ResolutionStep step, AbilityEffect effect) {
         ActionPolicy action = step == ResolutionStep.INFORMATION ? ActionPolicy.information() : ActionPolicy.deferred(step);
+        requiredNightAction(id, targetRule, targetSpec, targetSpecResolver, availability, uses, reset, action, effect);
+    }
+
+    public static void requiredNightAction(String id, TargetRule targetRule, TargetSpec targetSpec,
+            TargetSpecResolver targetSpecResolver, AbilityAvailabilityRule availability, int uses,
+            UseResetPolicy reset, ActionPolicy action, AbilityEffect effect) {
         register(id, AbilityTrigger.ACTIVE_NIGHT, ActionWindow.NIGHT, action.resolutionTiming(), action.resolutionStep(),
             action.deliveryTiming(), action.consumptionTiming(), reset, OwnerLifePolicy.ALIVE_ONLY,
             action.pendingDeathPolicy(), targetRule, availability, targetSpec, targetSpecResolver,
             TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, ActionVisibility.PRIVATE, uses, effect, null,
-            DysfunctionPolicy.NO_EFFECT, ChoiceRequirement.REQUIRED);
+            DysfunctionPolicy.NO_EFFECT, ChoiceRequirement.REQUIRED, PromptTimeoutPolicies.WAIT, action.targetValidationPolicy());
     }
 
     public static void nightAction(String id, TargetRule targetRule, TargetSpec targetSpec,

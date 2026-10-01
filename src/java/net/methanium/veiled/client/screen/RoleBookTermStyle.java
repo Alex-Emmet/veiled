@@ -20,7 +20,8 @@ final class RoleBookTermStyle {
     private static ChatFormatting color(GameTerm term) {
         return switch (term) {
             case REGISTRATION, TRUE_IDENTITY, IN_PLAY, UNRELIABLE_INFORMATION, APPARENT_ROLE,
-                 POSSIBLE_ROLE, DUD_ABILITY, POISONED, GRIMOIRE -> ChatFormatting.DARK_PURPLE;
+                 POSSIBLE_ROLE, DUD_ABILITY, POISONED, GRIMOIRE, ACTIVE_NIGHT_ABILITY, PASS,
+                 SAFE_CLAIM, LINEAGE, ROLE_STATE -> ChatFormatting.DARK_PURPLE;
             case GOOD, SAFE, LIVING, RETURN_TO_LIFE -> ChatFormatting.DARK_GREEN;
             case EVIL, INSTIGATOR_NIGHT_KILL, UNSTOPPABLE, EXECUTION, INSTIGATOR, SUCCESSION -> ChatFormatting.DARK_RED;
             case VILLAGER, NEIGHBOUR, ALIVE_NEIGHBOUR -> ChatFormatting.DARK_AQUA;

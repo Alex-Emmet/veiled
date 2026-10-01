@@ -70,6 +70,16 @@ public final class CoreRoles {
         villager("flowergirl", scores(1, 2, 3), "flowergirl_info");
         villager("dreamer", scores(2, 2, 2), "dreamer_info");
         villager("coroner", scores(1, 4, 3), "coroner_info");
+        villager("steward", scores(1, 4, 4), "steward_info");
+        villager("knight", scores(1, 4, 4), "knight_info");
+        villager("noble", scores(1, 4, 4), "noble_info");
+        villager("shugenja", scores(1, 4, 4), "shugenja_info");
+        villager("seamstress", scores(2, 3, 4), "seamstress_info");
+        villager("chambermaid", scores(2, 2, 3), "chambermaid_info");
+        villager("nightwatchman", scores(1, 3, 1), "nightwatchman_info");
+        villager("exorcist", scores(2, 3, 3), "exorcist_choose");
+        villager("professor", scores(2, 2, 1), "professor_revive");
+        villager("farmer", scores(1, 2, 3), "farmer_succession");
         RoleRegistry.register(new RoleDefinition("advocate", text("advocate"),
             Team.GOOD, RoleArchetype.VILLAGER, List.of("advocate_choose"), RosterModifiers.NONE, List.of(),
             List.of(RoleModifierBinding.persistsAfterDeath(advocateProtection())), List.of(), List.of(), List.of(),
@@ -85,6 +95,11 @@ public final class CoreRoles {
             List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE,
             List.of(StandardWinRules.SAINT_EXECUTED), List.of());
         burdener("moonchild", scores(2, 3, 2), "moonchild_choice", "moonchild_resolve");
+        burdener("snitch", scores(0, 4, 4), "snitch_safe_claims");
+        burdener("zealot", scores(1, 4, 4), List.of(), RosterModifiers.NONE,
+            List.of(RoleModifierBinding.aliveOnly(CoreExpandedRoleRules.zealotVote())), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
+        register("klutz", RoleArchetype.BURDENER, Team.GOOD, scores(1, 4, 2), List.of("klutz_choice"), RosterModifiers.NONE,
+            List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE, List.of(CoreExpandedRoleRules.KLUTZ_WIN), List.of());
 
         accomplice("poisoner", scores(2, 4, -1), "poisoner_poison");
         register("spy", RoleArchetype.ACCOMPLICE, Team.BAD, scores(3, 4, -1), List.of("spy_grimoire"), RosterModifiers.NONE,
@@ -98,11 +113,17 @@ public final class CoreRoles {
         accomplice("witch", scores(2, 4, -1), "witch_curse", "witch_trigger");
         accomplice("harridan", scores(2, 4, -1), "vote_curse", "vote_curse_trigger");
         accomplice("agitator", scores(3, 2, -1), "agitator_choose", "agitator_nomination_trigger", "agitator_vote_trigger");
+        register("mastermind", RoleArchetype.ACCOMPLICE, Team.BAD, scores(3, 3, -1),
+            List.of("mastermind_activate", "mastermind_followup_execution", "mastermind_clear"), RosterModifiers.NONE,
+            List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE,
+            List.of(CoreExpandedRoleRules.MASTERMIND_WIN), List.of(CoreExpandedRoleRules.MASTERMIND_HOLD));
 
         instigator("imp", scores(2, 4, -1), "imp_kill", "imp_succession");
         instigator("shabaloth", scores(2, 1, -1), "shabaloth_kill", "shabaloth_revival");
         instigator("po", scores(3, 1, -1), "po_kill", "po_charge_expiry");
         instigator("greater_imp", scores(2, 2, -1), "greater_imp_kill", "greater_imp_succession");
+        instigator("fang_gu", scores(3, 2, -1), RosterModifiers.EXTRA_BURDENER,
+            List.of(RoleModifierBinding.persistsAfterDeath(CoreExpandedRoleRules.fangGuJump())), "fang_gu_kill");
     }
 
     private static RoleScores scores(int complexity, int stability, int mimicry) {
@@ -204,7 +225,15 @@ public final class CoreRoles {
 
     private static RoleTextKeys text(String id) {
         String timing = switch (id) {
-            case "washerwoman", "librarian", "investigator", "chef", "clockmaker" -> "timing.veiled.start";
+            case "washerwoman", "librarian", "investigator", "chef", "clockmaker", "steward", "knight", "noble", "shugenja", "snitch" -> "timing.veiled.start";
+            case "seamstress", "nightwatchman" -> "timing.veiled.once_per_game_night";
+            case "professor" -> "timing.veiled.once_per_game_night_except_first";
+            case "chambermaid" -> "timing.veiled.each_night";
+            case "exorcist" -> "timing.veiled.each_night_except_first";
+            case "farmer" -> "timing.veiled.when_die_at_night";
+            case "zealot", "mastermind" -> "timing.veiled.passive";
+            case "klutz" -> "timing.veiled.when_die";
+            case "fang_gu" -> "timing.veiled.start_each_night_except_first";
             case "empath", "fortune_teller", "dreamer", "poisoner" -> "timing.veiled.each_night";
             case "undertaker", "monk", "gambler", "oracle", "town_crier", "flowergirl", "coroner" ->
                 "timing.veiled.each_night_except_first";
@@ -280,11 +309,17 @@ public final class CoreRoles {
     }
 
     private static void instigator(String id, RoleScores scores, String... abilities) {
+        instigator(id, scores, RosterModifiers.NONE, List.of(), abilities);
+    }
+
+    private static void instigator(String id, RoleScores scores, RosterModifier modifier,
+            List<RoleModifierBinding<net.methanium.veiled.game.death.LethalReplacementRule>> replacements, String... abilities) {
         List<String> all = new ArrayList<>();
         all.add("instigator_safe_claims");
         all.addAll(List.of(abilities));
-        register(id, RoleArchetype.INSTIGATOR, Team.BAD, scores, all, RosterModifiers.NONE,
-            List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE, List.of(), List.of());
+        RoleRegistry.register(new RoleDefinition(id, text(id), Team.BAD, RoleArchetype.INSTIGATOR, all, modifier,
+            List.of(), List.of(), List.of(), List.of(), scores, RoleSetupHooks.NONE, List.of(), List.of())
+            .withLethalReplacements(replacements));
     }
 
     private static void register(String id, RoleArchetype archetype, Team team, RoleScores scores, List<String> abilities,

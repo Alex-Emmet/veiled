@@ -20,7 +20,8 @@ public final class AbilitySuppressionService {
 
     public boolean blocked(GamePlayer owner, AbilityInstance ability) {
         return suppressions.stream().anyMatch(suppression -> suppression.target().equals(owner.id())
-            && suppression.roleGeneration() == ability.roleGeneration() && suppression.kind().matches(ability));
+            && suppression.roleGeneration() == ability.roleGeneration() && suppression.kind().matches(ability)
+            && (suppression.abilityInstanceIds().isEmpty() || suppression.abilityInstanceIds().contains(ability.instanceId())));
     }
 
     public void expire(StatusExpiry expiry) {

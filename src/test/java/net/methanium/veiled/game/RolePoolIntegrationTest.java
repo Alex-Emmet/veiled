@@ -119,7 +119,7 @@ class RolePoolIntegrationTest {
         GamePlayer imp = session.players().stream().filter(player -> player.role().definition().id().equals("imp"))
             .findFirst().orElseThrow();
         assertTrue(imp.knowledge().entries().stream().filter(entry -> entry.type() == ObservationType.ROLE_ABSENT)
-            .anyMatch(entry -> entry.value().roleId().equals(drunk.role().apparentDefinition().id())));
+            .anyMatch(entry -> entry.value().roleIds().contains(drunk.role().apparentDefinition().id())));
     }
 
     private static GameSession sessionWithPool(Set<String> pool) {

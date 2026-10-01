@@ -296,6 +296,8 @@ public final class ActionEngine {
         if (!ability.hasUses()) return false;
         if (!lifePolicyAllows(player, definition.ownerLifePolicy())) return false;
         if (session.statuses().hasFlag(player, StatusFlag.BLOCK_ACTIVE_ABILITIES)) return false;
+        if (definition.choiceRequirement() == ChoiceRequirement.REQUIRED && !AbilityTargetValidator.hasLegalTarget(
+                session, player, ability, definition.effectiveTargetSpec(new TargetSpecContext(session, player, ability)))) return false;
         return definition.availabilityRule().available(new AbilityAvailabilityContext(session, player, ability, null));
     }
 

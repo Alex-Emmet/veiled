@@ -75,6 +75,18 @@ public final class MatchLedger {
     public void abilityDecision(FactContext context, AbilityDecisionRecord record) { abilityDecisions.add(record); append(context, record); }
     public List<KnowledgeGrantRecord> knowledgeGrants() { return List.copyOf(knowledgeGrants); }
     public List<AbilityDecisionRecord> abilityDecisions() { return List.copyOf(abilityDecisions); }
+    public List<AbilityDecisionRecord> abilityDecisionsInRound(int round) {
+        return timeline.stream().filter(fact -> fact.context().round() == round)
+            .map(RecordedFact::value).filter(AbilityDecisionRecord.class::isInstance)
+            .map(AbilityDecisionRecord.class::cast).toList();
+    }
+    public Optional<AbilityDecisionRecord> selectedAbilityDecision(int round, UUID actor, String abilityId) {
+        return abilityDecisionsInRound(round).stream().filter(record -> record.actor().equals(actor))
+            .filter(record -> record.abilityId().equals(abilityId))
+            .filter(record -> record.kind() == AbilityDecisionRecord.DecisionKind.SELECTED).findFirst();
+    }
+
+    public void causalFact(FactContext context, Object record) { append(context, record); }
     public boolean madeActiveNightDecision(UUID player, int round) {
         return timeline.stream().anyMatch(fact -> fact.context().round() == round
             && fact.value() instanceof AbilityDecisionRecord decision && decision.actor().equals(player)

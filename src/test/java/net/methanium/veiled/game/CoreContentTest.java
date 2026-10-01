@@ -48,6 +48,13 @@ class CoreContentTest {
             Map.entry("coroner_info", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
             Map.entry("juggler_result", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
             Map.entry("juggler_guesses", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
+            Map.entry("steward_info", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
+            Map.entry("knight_info", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
+            Map.entry("noble_info", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
+            Map.entry("shugenja_info", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
+            Map.entry("seamstress_info", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
+            Map.entry("chambermaid_info", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
+            Map.entry("nightwatchman_info", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
             Map.entry("fortune_teller_info", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE));
     @Test
     void plannedContentRegistersAndValidates() {

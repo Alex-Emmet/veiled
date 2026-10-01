@@ -19,13 +19,22 @@ class PlayerGameViewCodecTest {
     @Test
     void roundTripsMeetingActionsWithoutShiftingLaterFields() {
         UUID nominee = UUID.randomUUID();
+        var partner = UUID.randomUUID();
+        var subjects = List.of(net.methanium.veiled.game.information.InformationSubject.none(),
+            net.methanium.veiled.game.information.InformationSubject.player(nominee),
+            net.methanium.veiled.game.information.InformationSubject.players(List.of(nominee, partner)));
+        var knowledge = subjects.stream().map(subject -> new KnowledgeView(
+            net.methanium.veiled.game.information.ObservationType.COUNT_RESULT, subject,
+            net.methanium.veiled.game.information.InformationValue.integer(1), "chambermaid_info", 4, MatchPhase.NIGHT_RESOLUTION)).toList();
         for (EarlyEndVoteView earlyEnd : List.of(new EarlyEndVoteView(true, false, 73),
                 new EarlyEndVoteView(false, true, 0), EarlyEndVoteView.inactive())) {
             PlayerGameView original = new PlayerGameView(UUID.randomUUID(), UUID.randomUUID(), MatchPhase.MEETING,
                 4, 852, new RolePublicView("test", "test", "test", "test", "test", "GOOD", "VILLAGER", 0, 0, 0),
-                List.of(), true, false, false, 2, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
+                List.of(), true, false, false, 2, List.of(), List.of(), knowledge, List.of(), List.of(), List.of(),
                 new RosterConfigurationView(5, 1, 1, 1), null,
-                new NominationView(true, 2, TargetSpec.publicPlayer(true, true), List.of(nominee)), earlyEnd,
+                new NominationView(true, 2, TargetSpec.publicPlayer(net.methanium.veiled.game.ability.TargetLifeRequirement.DEAD, true)
+                    .withExclusions(List.of(new net.methanium.veiled.game.ability.TargetExclusion(nominee,
+                        "tooltip.veiled.target.exorcist_previous"))), List.of(nominee)), earlyEnd,
                 new TableLayoutView(8, 2), new MeetingPublicView(MeetingState.DISCUSSION, null, List.of(nominee), 852, 0),
                 new PrivateVoteView(false, 0), new ClientTimingView(20, 40),
                 new GameResultView("GOOD", "test", "test", List.of()));

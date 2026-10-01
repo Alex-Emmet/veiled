@@ -9,6 +9,7 @@ import net.methanium.veiled.game.win.WinConditionEvaluator;
 final class SessionOutcome {
     private final GameSession session;
     private final WinConditionEvaluator winConditions;
+    WinConditionEvaluator winConditions() { return winConditions; }
     private GameOutcome outcome;
     private boolean narrativeSaved;
 

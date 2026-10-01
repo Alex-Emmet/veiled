@@ -12,6 +12,7 @@ public record InformationPresentation(
     RoleArchetype candidateArchetype
 ) {
     public enum SentenceKind {
-        ROLE, CANDIDATE_ROLE, INTEGER, PLAYER_ROLE_PAIRS, ROLE_LIST, BOOLEAN, ROLE_PAIR, PLAYER_PAIR, GRIMOIRE
+        ROLE, CANDIDATE_ROLE, INTEGER, PLAYER_ROLE_PAIRS, ROLE_LIST, BOOLEAN, ROLE_PAIR, PLAYER_PAIR, GRIMOIRE,
+        PLAYER, PLAYER_TRIPLE, COUNT_SENTENCE
     }
 }

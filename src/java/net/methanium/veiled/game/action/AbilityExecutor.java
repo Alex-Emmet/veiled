@@ -63,7 +63,7 @@ public final class AbilityExecutor {
                     && definition.actionWindow() != net.methanium.veiled.game.ability.ActionWindow.NONE) {
             consumeAttemptIfNeeded(ability);
             ResolutionAccumulator output = new ResolutionAccumulator();
-            output.feedback(new PrivateAbilityFeedback(actor.id(), PrivateAbilityFeedback.Kind.INTERFERED));
+            output.notice(new PlayerNoticeEffect(actor.id(), "feedback.veiled.action.interfered"));
             return new AbilityResolution(ability, intent, output, false);
         }
 
@@ -143,7 +143,7 @@ public final class AbilityExecutor {
             case ALIVE_OR_DEAD -> true;
             case ON_DEATH_ONLY -> event instanceof GameEvent.PlayerDied died
                 && died.player().equals(actor.id())
-                || event instanceof GameEvent.ExecutionResolved resolved && resolved.execution().player().equals(actor.id());
+                || event instanceof GameEvent.PlayerExecuted resolved && resolved.execution().player().equals(actor.id());
         };
     }
 
