@@ -25,11 +25,22 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
                 context.waitFor(client -> ClientBookReferenceState.view().availableRoleIds().contains("witch"));
                 context.runOnClient(client -> {
                     if (ClientGameState.view() != null) throw new AssertionError("Waiting player unexpectedly has private game state");
-                    client.gui.setScreen(new BookAndLetterScreen());
+                    client.gui.setScreen(new BookAndLetterScreen(client.player));
                 });
                 context.waitTick();
                 context.runOnClient(client -> {
                     var screen = (BookAndLetterScreen) client.gui.screen();
+                    var menu = screen.getMenu();
+                    var firstHotbar = menu.slots.get(net.minecraft.world.inventory.InventoryMenu.USE_ROW_SLOT_START);
+                    if (firstHotbar.x != HotbarLayout.hotbarSlotX(0)
+                            || firstHotbar.y != HotbarLayout.hotbarSlotY()) {
+                        throw new AssertionError("Role Book hotbar slot was not relocated");
+                    }
+                    var offhand = menu.slots.get(net.minecraft.world.inventory.InventoryMenu.SHIELD_SLOT);
+                    if (offhand.x != HotbarLayout.offhandSlotX(client.player.getMainArm())
+                            || offhand.y != HotbarLayout.offhandSlotY()) {
+                        throw new AssertionError("Role Book offhand slot was not relocated");
+                    }
                     var reference = ClientBookReferenceState.view();
                     var layout = (RoleBookLayout.Layout) field(screen, "bookLayout");
                     for (var chapter : RoleArchetype.values()) {

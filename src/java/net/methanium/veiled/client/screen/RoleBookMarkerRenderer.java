@@ -12,6 +12,8 @@ final class RoleBookMarkerRenderer {
     static final int HEIGHT = 32;
     static final int IDLE_VISIBLE_HEIGHT = 16;
     static final int OUTSIDE_BOOK = 9;
+    static final int HOVER_OUTSET = 1;
+    static final int TOP_RENDER_OVERHANG = OUTSIDE_BOOK + HOVER_OUTSET;
     static final int SELECTED_OVERLAP = HEIGHT - OUTSIDE_BOOK;
 
     void extract(GuiGraphicsExtractor graphics, UiRect book, RoleArchetype selected, int mouseX, int mouseY) {
@@ -25,7 +27,7 @@ final class RoleBookMarkerRenderer {
                 + chapter.name().toLowerCase(Locale.ROOT) + suffix + ".png");
             int width = hovered ? WIDTH + 2 : WIDTH;
             int height = bounds.height() + (hovered ? (chapter == selected ? 2 : 1) : 0);
-            int offset = hovered ? 1 : 0;
+            int offset = hovered ? HOVER_OUTSET : 0;
             graphics.blit(RenderPipelines.GUI_TEXTURED, texture, bounds.left() - offset, bounds.top() - offset, 0, 0,
                 width, height, width, height, width, hovered ? height : HEIGHT, 0xFFFFFFFF);
         }

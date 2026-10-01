@@ -15,33 +15,28 @@ public final class MapDraft {
     private PositionRegion meetingArea;
     private final List<PlayerSlot> playerSlots = new ArrayList<>();
     private final List<PositionRegion> executionPositions = new ArrayList<>();
-    private final long baseRevision;
-    private final boolean newMap;
 
     public MapDraft(String id, String displayName, String worldTemplateId, CircularPlayArea playArea) {
-        this(id, displayName, worldTemplateId, playArea, GameConfigs.standard(), 0L, true);
+        this(id, displayName, worldTemplateId, playArea, GameConfigs.standard());
     }
 
     public MapDraft(String id, String displayName, String worldTemplateId, CircularPlayArea playArea,
             PositionRegion daySpawn) {
-        this(id, displayName, worldTemplateId, playArea, GameConfigs.standard(), 0L, true);
+        this(id, displayName, worldTemplateId, playArea, GameConfigs.standard());
         this.daySpawn = daySpawn;
     }
 
     private MapDraft(String id, String displayName, String worldTemplateId, CircularPlayArea playArea,
-            GameConfig gameDefaults, long baseRevision, boolean newMap) {
+            GameConfig gameDefaults) {
         this.id = id;
         this.displayName = displayName;
         this.worldTemplateId = worldTemplateId;
         this.playArea = playArea;
         this.gameDefaults = gameDefaults;
-        this.baseRevision = baseRevision;
-        this.newMap = newMap;
     }
 
     public static MapDraft from(MapDefinition map) {
-        MapDraft draft = new MapDraft(map.id(), map.displayName(), map.worldTemplateId(), map.playArea(),
-            map.gameDefaults(), map.revision(), false);
+        MapDraft draft = new MapDraft(map.id(), map.displayName(), map.worldTemplateId(), map.playArea(), map.gameDefaults());
         draft.daySpawn = map.daySpawn();
         draft.meetingArea = map.meetingArea();
         draft.playerSlots.addAll(map.playerSlots());
@@ -50,7 +45,7 @@ public final class MapDraft {
     }
 
     public static MapDraft fork(String newId, MapDefinition source) {
-        MapDraft draft = new MapDraft(newId, source.displayName(), newId, source.playArea(), source.gameDefaults(), 0L, true);
+        MapDraft draft = new MapDraft(newId, source.displayName(), newId, source.playArea(), source.gameDefaults());
         draft.daySpawn = source.daySpawn();
         draft.meetingArea = source.meetingArea();
         draft.playerSlots.addAll(source.playerSlots());
@@ -83,7 +78,6 @@ public final class MapDraft {
         executionPositions.addAll(state.executionPositions());
     }
     public void setDisplayName(String value) { displayName = value; }
-    public void setWorldTemplateId(String value) { worldTemplateId = value; }
     public void setPlayArea(CircularPlayArea value) { playArea = value; }
     public void setDaySpawn(PositionRegion value) { daySpawn = value; }
     public void setMeetingArea(PositionRegion value) { meetingArea = value; }
@@ -127,7 +121,5 @@ public final class MapDraft {
             daySpawn, playerSlots, executionPositions, gameDefaults, revision, meetingArea);
     }
 
-    public MapDefinition build() { return build(newMap ? 0L : baseRevision); }
-    public long baseRevision() { return baseRevision; }
-    public boolean newMap() { return newMap; }
+    public MapDefinition build() { return build(0L); }
 }

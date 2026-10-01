@@ -1,7 +1,9 @@
 package net.methanium.veiled.client;
 
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.methanium.veiled.client.screen.MapEditorScreen;
 import net.methanium.veiled.client.screen.VeiledScreen;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 
 public final class VeiledScreenHooks {
@@ -21,7 +23,16 @@ public final class VeiledScreenHooks {
                 }
 
                 var player = client.player;
-                if (player == null || player.isCreative()) {
+                if (player == null) {
+                    return;
+                }
+
+                Screen replacement;
+                if (ClientMapEditorState.view() != null) {
+                    replacement = new MapEditorScreen();
+                } else if (!player.isCreative()) {
+                    replacement = new VeiledScreen(player);
+                } else {
                     return;
                 }
 
@@ -30,7 +41,7 @@ public final class VeiledScreenHooks {
                             == screen) {
 
                         client.gui.setScreen(
-                            new VeiledScreen(player)
+                            replacement
                         );
                     }
                 });

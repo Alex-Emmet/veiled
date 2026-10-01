@@ -11,8 +11,8 @@ import net.minecraft.network.chat.Component;
 import net.methanium.veiled.network.view.PlayerGameView;
 import net.methanium.veiled.network.payload.HandStatePayload;
 import net.methanium.veiled.network.payload.SplashPayload;
-import net.methanium.veiled.network.payload.RoleSetupPayload;
-import net.methanium.veiled.client.screen.RoleSetupScreen;
+import net.methanium.veiled.network.payload.RosterSetupPayload;
+import net.methanium.veiled.client.screen.RosterSetupScreen;
 import net.methanium.veiled.client.screen.RoleInfoScreen;
 import net.minecraft.client.gui.screens.Screen;
 
@@ -20,11 +20,6 @@ public final class VeiledClientNetworking {
     private VeiledClientNetworking() {}
 
     public static void register() {
-        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.MapEditorOverlayPayload.TYPE,
-            (payload, context) -> context.client().execute(() -> {
-                var view = ClientMapEditorState.view();
-                if (view != null && view.sessionId().equals(payload.sessionId())) ClientMapEditorState.overlay(payload.overlay(), payload.enabled());
-            }));
         ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.BookReferencePayload.TYPE,
             (payload, context) -> context.client().execute(() -> {
                 if (!ClientBookReferenceState.update(payload.view())) return;
@@ -43,12 +38,12 @@ public final class VeiledClientNetworking {
                 if (payload.open()) context.client().gui.setScreen(new net.methanium.veiled.client.screen.GameSettingsScreen());
                 else if (current instanceof net.methanium.veiled.client.screen.GameSettingsScreen screen) screen.refresh();
             }));
-        ClientPlayNetworking.registerGlobalReceiver(RoleSetupPayload.TYPE, (payload, context) ->
+        ClientPlayNetworking.registerGlobalReceiver(RosterSetupPayload.TYPE, (payload, context) ->
             context.client().execute(() -> {
-                if (!ClientRoleSetupState.update(payload.view())) return;
+                if (!ClientRosterSetupState.update(payload.view())) return;
                 Screen current = context.client().gui.screen();
-                if (payload.open()) context.client().gui.setScreen(new RoleSetupScreen());
-                else if (current instanceof RoleSetupScreen screen) screen.refresh();
+                if (payload.open()) context.client().gui.setScreen(new RosterSetupScreen());
+                else if (current instanceof RosterSetupScreen screen) screen.refresh();
                 else if (current instanceof RoleInfoScreen info) info.refreshFromView();
             }));
         ClientPlayNetworking.registerGlobalReceiver(

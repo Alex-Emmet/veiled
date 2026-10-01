@@ -52,10 +52,14 @@ final class NarrativeFactProjector {
             + information.render(grant.sourceAbilityId(), grant.entry().value()) + ".";
         if (value instanceof NominationRecord nomination) return format.player(nomination.nominator())
             + " nominated " + format.player(nomination.nominee()) + ".";
-        if (value instanceof VoteRecord vote) return format.player(vote.voter())
-            + (vote.effectiveYes() ? " cast an effective YES vote" : " did not cast an effective YES vote")
-            + " on " + format.player(vote.nominee()) + "'s nomination."
-            + (vote.consumedDeadYes() ? " Their ghost vote was spent." : "");
+        if (value instanceof VoteRecord vote) {
+            var nomination = index.requireNomination(vote.nominationId());
+            return format.player(vote.voter())
+                + (vote.effectiveYes() ? " cast an effective YES vote" : " did not cast an effective YES vote")
+                + " on the nomination by " + format.player(nomination.nominator()) + " of "
+                + format.player(nomination.nominee()) + "."
+                + (vote.consumedDeadYes() ? " Their ghost vote was spent." : "");
+        }
         if (value instanceof VoteOutcomeRecord vote) {
             var nomination = index.requireNomination(vote.nominationId());
             StringBuilder description = new StringBuilder(format.player(nomination.nominator()))

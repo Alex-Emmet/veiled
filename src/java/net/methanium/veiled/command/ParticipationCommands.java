@@ -19,19 +19,19 @@ final class ParticipationCommands {
     private ParticipationCommands() {}
 
     static void register(com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> root) {
-        root.then(Commands.literal("join").requires(CommandAvailability.capability(CommandCapability.JOIN))
+        root.then(Commands.literal("join").requires(CommandAccess::player)
             .executes(context -> CommandRunner.run(context, "Join Veiled roster", () -> {
                 ServerPlayer player = context.getSource().getPlayerOrException();
                 manager(context.getSource()).explicitlyJoin(player.getUUID(), player.getGameProfile().name());
                 CommandOutput.send(context.getSource(), "You will join the next Veiled match even if you are offline.");
             })));
-        root.then(Commands.literal("leave").requires(CommandAvailability.capability(CommandCapability.LEAVE))
+        root.then(Commands.literal("leave").requires(CommandAccess::player)
             .executes(context -> CommandRunner.run(context, "Leave Veiled roster", () -> {
                 ServerPlayer player = context.getSource().getPlayerOrException();
                 manager(context.getSource()).explicitlyLeave(player.getUUID(), player.getGameProfile().name());
                 CommandOutput.send(context.getSource(), "You will not join Veiled matches until you change your participation state.");
             })));
-        root.then(Commands.literal("auto").requires(CommandAvailability.capability(CommandCapability.AUTO))
+        root.then(Commands.literal("auto").requires(CommandAccess::player)
             .executes(context -> CommandRunner.run(context, "Reset Veiled participation", () -> {
                 ServerPlayer player = context.getSource().getPlayerOrException();
                 manager(context.getSource()).resetJoinState(player.getUUID(), player.getGameProfile().name());
@@ -46,7 +46,7 @@ final class ParticipationCommands {
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> rosterAdminCommand(
             String literal, JoinState state) {
-        return Commands.literal(literal).requires(CommandAvailability.capability(CommandCapability.CONFIGURE_WAITING))
+        return Commands.literal(literal).requires(CommandAccess::administrator)
             .then(Commands.argument("player", StringArgumentType.word())
                 .suggests((context, builder) -> suggestRosterPlayers(context, builder, state))
                 .executes(context -> CommandRunner.run(context, "Set roster player", () -> {

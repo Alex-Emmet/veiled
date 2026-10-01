@@ -79,7 +79,8 @@ class SpyGrimoireTest {
         poisoner.abilities().add(ability);
         session.grimoire().captureNightOpportunities();
         session.statuses().apply(new StatusApplication(poisoner.id(), actualTarget.id(),
-            StatusRegistry.POISONED, 1));
+            StatusRegistry.POISONED, 1), new net.methanium.veiled.game.action.EffectProvenance(
+                poisoner.id(), ability.instanceId(), "poisoner_poison"));
         session.ledger().statusApplication(new NightStatusApplicationRecord(session.round(), 2,
             poisoner.id(), ability.instanceId(), "poisoner_poison", actualTarget.id(), CoreStatuses.POISONED.id()));
 

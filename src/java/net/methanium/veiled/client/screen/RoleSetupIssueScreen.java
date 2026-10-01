@@ -14,7 +14,7 @@ public final class RoleSetupIssueScreen extends Screen {
     private int page;
 
     public RoleSetupIssueScreen(Screen parent, List<RoleSetupIssueView> issues, int page) {
-        super(Component.translatable("screen.veiled.role_setup.issue_details"));
+        super(Component.translatable("screen.veiled.roster_setup.issue_details"));
         this.parent = parent;
         this.issues = List.copyOf(issues);
         this.page = Math.max(0, Math.min(page, issues.size() - 1));

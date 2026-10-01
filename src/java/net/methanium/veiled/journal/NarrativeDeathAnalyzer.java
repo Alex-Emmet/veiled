@@ -87,7 +87,9 @@ final class NarrativeDeathAnalyzer {
             if (outcome.isEmpty()) continue;
             var result = outcome.get();
             StringBuilder hint = setup(application, death, rule).append(" They cast an effective YES vote on ")
-                .append(format.player(vote.nominee())).append("'s nomination, which qualified and triggered the curse's death.");
+                .append(format.player(activeNomination.map(value -> value.nominator()).orElse(vote.voter())))
+                .append("'s nomination of ").append(format.player(vote.nominee()))
+                .append(", which qualified and triggered the curse's death.");
             VoteCounterfactuals.wouldQualifyWithout(vote, result).ifPresent(stillQualifies -> hint.append(stillQualifies
                 ? " The nomination would still have qualified without that vote."
                 : " That vote was required for the nomination to qualify."));

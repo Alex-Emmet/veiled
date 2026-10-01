@@ -42,12 +42,14 @@ class JournalFormatterTest {
     @Test
     void exactQualificationVoteBecomesTurningPoint() {
         UUID nominee = UUID.randomUUID();
+        UUID nominator = UUID.randomUUID();
         MatchLedger ledger = new MatchLedger();
-        ledger.voteOutcome(2, 0, nominee, List.of(), List.of(UUID.randomUUID(), UUID.randomUUID()),
-            7, 4, 7, true);
+        ledger.nomination(new net.methanium.veiled.game.history.NominationRecord(2, 0, nominator, nominee, 0));
+        ledger.voteOutcome(2, 0, 0, nominee, List.of(), List.of(UUID.randomUUID(), UUID.randomUUID()),
+            7, 4, 7, true, 7, false, List.of(), null);
 
         List<StoryThread> threads = new PostGameNarrativeAnalyzer(
-            new JournalFormatter(Map.of(nominee, "Bob"))).analyze(ledger);
+            new JournalFormatter(Map.of(nominee, "Bob", nominator, "Alice"))).analyze(ledger);
 
         assertEquals(StoryThread.Kind.VOTE_QUALIFICATION, threads.getFirst().kind());
         assertTrue(threads.getFirst().narratorHint().contains("qualified with exactly 7 effective YES votes"));

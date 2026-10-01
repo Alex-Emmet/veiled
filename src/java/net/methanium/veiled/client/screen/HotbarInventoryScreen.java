@@ -12,18 +12,18 @@ import net.minecraft.world.inventory.Slot;
 abstract class HotbarInventoryScreen extends AbstractContainerScreen<InventoryMenu> {
     protected final Player player;
 
-    private final HotbarMenuLayout hotbarLayout;
+    private HotbarMenuLayout hotbarLayout;
     private HumanoidArm appliedMainArm;
 
     protected HotbarInventoryScreen(Player player, Component title) {
         super(player.inventoryMenu, player.getInventory(), title, HotbarLayout.WIDTH, HotbarLayout.HEIGHT);
         this.player = player;
-        this.hotbarLayout = new HotbarMenuLayout(player.inventoryMenu);
     }
 
     @Override
     protected final void init() {
         super.init();
+        if (hotbarLayout == null) hotbarLayout = new HotbarMenuLayout(menu);
         leftPos = HotbarLayout.x(width);
         topPos = HotbarLayout.y(height);
         appliedMainArm = player.getMainArm();
@@ -34,9 +34,13 @@ abstract class HotbarInventoryScreen extends AbstractContainerScreen<InventoryMe
     protected abstract void initVeiledWidgets();
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+    public final void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+        super.extractBackground(graphics, mouseX, mouseY, partialTick);
+        extractVeiledBackground(graphics, mouseX, mouseY, partialTick);
         HotbarRenderer.extract(graphics, player, leftPos, topPos);
     }
+
+    protected void extractVeiledBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {}
 
     @Override
     protected void extractLabels(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {}
@@ -66,7 +70,7 @@ abstract class HotbarInventoryScreen extends AbstractContainerScreen<InventoryMe
     protected void containerTick() {
         super.containerTick();
         HumanoidArm currentArm = player.getMainArm();
-        if (currentArm != appliedMainArm) {
+        if (hotbarLayout != null && currentArm != appliedMainArm) {
             appliedMainArm = currentArm;
             hotbarLayout.apply(currentArm);
         }
@@ -74,7 +78,7 @@ abstract class HotbarInventoryScreen extends AbstractContainerScreen<InventoryMe
 
     @Override
     public void removed() {
-        hotbarLayout.restore();
+        if (hotbarLayout != null) hotbarLayout.restore();
         super.removed();
     }
 }

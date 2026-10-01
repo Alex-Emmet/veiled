@@ -39,12 +39,11 @@ public final class VeiledScreen
     }
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+    protected void extractVeiledBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         var view = ClientGameState.view();
         if (view != null) {
             diagram.extract(graphics, minecraft, view, screenLayout().diagram(), interaction.snapshot(), mouseX, mouseY);
         }
-        super.extractBackground(graphics, mouseX, mouseY, partialTick);
     }
 
     @Override
@@ -61,7 +60,7 @@ public final class VeiledScreen
                 VeiledKeyMappings.OPEN_BOOK_AND_LETTER.getTranslatedKeyMessage()));
         Button bookButton = new Button(bookAndLetters.left(), bookAndLetters.top(),
             bookAndLetters.width(), bookAndLetters.height(), bookTooltip,
-            ignored -> minecraft.gui.setScreen(new BookAndLetterScreen(this)), narration -> narration.get()) {
+            ignored -> minecraft.gui.setScreen(new BookAndLetterScreen(player, this)), narration -> narration.get()) {
             @Override
             public void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
                 boolean highlighted = isHoveredOrFocused();
@@ -73,48 +72,51 @@ public final class VeiledScreen
         bookButton.setTooltip(Tooltip.create(bookTooltip));
         addRenderableWidget(bookButton);
 
+        UiRect actionRail = layout.actionRail();
         List<ActionBarEntry> entries = actionBarEntries(view);
         for (int index = 0; index < entries.size(); index++) {
             ActionBarEntry entry = entries.get(index);
-            int x = HotbarLayout.abilityX(width, entries.size(), index);
-            int y = HotbarLayout.abilityY(height);
-            Button button = Button.builder(Component.literal(entry.shortLabel()), ignored -> activate(entry))
-                .bounds(x, y, HotbarLayout.ABILITY_SIZE, HotbarLayout.ABILITY_SIZE).build();
+            UiRect bounds = VeiledActionLayout.actionSlot(actionRail, entries.size(), index);
+            Identifier icon = ActionIconResolver.resolve(minecraft, entry.presentationId()).orElse(null);
+            Button button = new ActionButton(bounds, entry, icon, ignored -> activate(entry));
             button.active = entry.interactive();
             button.setTooltip(Tooltip.create(actionTooltip(entry)));
             addRenderableWidget(button);
-            actionBarSlots.add(new ActionBarSlot(entry, x, y));
+            actionBarSlots.add(new ActionBarSlot(entry, bounds));
         }
 
         if (interaction.active()) {
-            int y = HotbarLayout.contextY(height);
-            int x = width / 2 - 104;
+            int contextIndex = 0;
             var spec = interaction.targetSpec();
             boolean needsSubmit = spec != null && (spec.kind() == TargetInputKind.PLAYER_LIST
                 || spec.kind() == TargetInputKind.GUESS_LIST);
             if (needsSubmit) {
+                UiRect bounds = VeiledActionLayout.contextSlot(actionRail, entries.size(), contextIndex++);
                 Button submit = Button.builder(Component.translatable("gui.veiled.submit_count", interaction.selectedCount()),
                     ignored -> { interaction.submitDraft(); rebuildWidgets(); })
-                    .bounds(x + 154, y, 68, 20).build();
+                    .bounds(bounds.left(), bounds.top(), bounds.width(), bounds.height()).build();
                 submit.active = !interaction.pendingSubmission() && interaction.canSubmit();
                 addRenderableWidget(submit);
             }
             if (interaction.optional() && (interaction.activePromptId() != null
                     || view.phase() == MatchPhase.NIGHT_SELECTION)) {
+                UiRect bounds = VeiledActionLayout.contextSlot(actionRail, entries.size(), contextIndex++);
                 Button pass = Button.builder(Component.translatable("gui.veiled.pass"), ignored -> {
                     interaction.pass(); rebuildWidgets();
-                }).bounds(x + 76, y, 54, 20).build();
+                }).bounds(bounds.left(), bounds.top(), bounds.width(), bounds.height()).build();
                 pass.active = !interaction.pendingSubmission(); addRenderableWidget(pass);
             }
             if (interaction.clearAvailable()) {
+                UiRect bounds = VeiledActionLayout.contextSlot(actionRail, entries.size(), contextIndex++);
                 Button clear = Button.builder(Component.translatable("gui.veiled.clear"), ignored -> {
                     interaction.clear(); rebuildWidgets();
-                }).bounds(x, y, 54, 20).build();
+                }).bounds(bounds.left(), bounds.top(), bounds.width(), bounds.height()).build();
                 clear.active = !interaction.pendingSubmission(); addRenderableWidget(clear);
             }
+            UiRect bounds = VeiledActionLayout.contextSlot(actionRail, entries.size(), contextIndex++);
             Button cancel = Button.builder(Component.translatable("gui.veiled.cancel"), ignored -> {
                 interaction.cancel(); rebuildWidgets();
-            }).bounds(x + 58, y, 54, 20).build();
+            }).bounds(bounds.left(), bounds.top(), bounds.width(), bounds.height()).build();
             cancel.active = !interaction.pendingSubmission(); addRenderableWidget(cancel);
         }
 
@@ -249,6 +251,9 @@ public final class VeiledScreen
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (screenLayout().actionRail().contains(event.x(), event.y())) {
+            return super.mouseClicked(event, doubleClick);
+        }
         if (handleDiagramClick(event)) return true;
         return super.mouseClicked(event, doubleClick);
     }
@@ -263,10 +268,10 @@ public final class VeiledScreen
             return false;
         }
 
-        DiagramViewport viewport =
-            screenLayout().diagram();
+        VeiledScreenLayout layout =
+            screenLayout();
 
-        if (!viewport.contains(
+        if (!layout.isDiagramInteractionPoint(
                 event.x(),
                 event.y()
         )) {
@@ -403,8 +408,9 @@ public final class VeiledScreen
                 case PASSED -> Component.literal("-");
             };
             if (marker.getString().isEmpty()) continue;
-            graphics.text(font, marker, slot.x() + HotbarLayout.ABILITY_SIZE - font.width(marker) - 1,
-                slot.y() - 2, 0xFFFFFFFF, true);
+            UiRect bounds = slot.bounds();
+            graphics.text(font, marker, bounds.right() - font.width(marker) - 1,
+                bounds.top() - 2, 0xFFFFFFFF, true);
         }
     }
 

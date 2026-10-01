@@ -9,16 +9,25 @@ public final class MapEditorSession {
     private final UUID administrator;
     private final UUID sessionId = UUID.randomUUID();
     private final MapDraft draft;
-    private final MapDraftState initialState;
     private final Deque<MapDraftState> undo = new ArrayDeque<>();
     private final Deque<MapDraftState> redo = new ArrayDeque<>();
     private boolean dirty;
-    private long editorRevision;
+    private long draftRevision;
+    private long viewRevision;
+    private long baseMapRevision;
+    private boolean persisted;
+    private MapDraftState cleanState;
 
     public MapEditorSession(UUID administrator, MapDraft draft) {
+        this(administrator, draft, 0L, false);
+    }
+
+    public MapEditorSession(UUID administrator, MapDraft draft, long baseMapRevision, boolean persisted) {
         this.administrator = administrator;
         this.draft = draft;
-        this.initialState = draft.snapshot();
+        this.cleanState = draft.snapshot();
+        this.baseMapRevision = baseMapRevision;
+        this.persisted = persisted;
     }
 
     public UUID administrator() { return administrator; }
@@ -27,8 +36,11 @@ public final class MapEditorSession {
     public boolean dirty() { return dirty; }
     public boolean canUndo() { return !undo.isEmpty(); }
     public boolean canRedo() { return !redo.isEmpty(); }
-    public long editorRevision() { return editorRevision; }
-    public void refreshPresentation() { editorRevision++; }
+    public long draftRevision() { return draftRevision; }
+    public long viewRevision() { return viewRevision; }
+    public long baseMapRevision() { return baseMapRevision; }
+    public boolean persisted() { return persisted; }
+    public void refreshPresentation() { viewRevision++; }
 
     public boolean mutate(Consumer<MapDraft> mutation) {
         MapDraftState previous = draft.snapshot();
@@ -37,7 +49,8 @@ public final class MapEditorSession {
         if (current.equals(previous)) return false;
         undo.push(previous);
         redo.clear();
-        editorRevision++;
+        draftRevision++;
+        viewRevision++;
         updateDirty();
         return true;
     }
@@ -46,7 +59,8 @@ public final class MapEditorSession {
         if (undo.isEmpty()) return false;
         redo.push(draft.snapshot());
         draft.restore(undo.pop());
-        editorRevision++;
+        draftRevision++;
+        viewRevision++;
         updateDirty();
         return true;
     }
@@ -55,12 +69,23 @@ public final class MapEditorSession {
         if (redo.isEmpty()) return false;
         undo.push(draft.snapshot());
         draft.restore(redo.pop());
-        editorRevision++;
+        draftRevision++;
+        viewRevision++;
         updateDirty();
         return true;
     }
 
+    public void markSaved(long revision) {
+        baseMapRevision = revision;
+        persisted = true;
+        cleanState = draft.snapshot();
+        undo.clear();
+        redo.clear();
+        dirty = false;
+        viewRevision++;
+    }
+
     private void updateDirty() {
-        dirty = !draft.snapshot().equals(initialState);
+        dirty = !draft.snapshot().equals(cleanState);
     }
 }

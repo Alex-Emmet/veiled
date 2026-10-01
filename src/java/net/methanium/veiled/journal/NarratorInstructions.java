@@ -16,6 +16,8 @@ public final class NarratorInstructions {
     Do not say that a candidate result pointed to one candidate unless another recorded fact actually identified which candidate matched.
     Use Veiled terminology from the terminology section when describing game mechanics.
     Do not reproduce or interpret engine identifiers. Narrator input is expected to contain player-facing terminology only.
+    Never infer the identity of an unspecified game effect. Every effect referenced in the dossier must be named explicitly; omit a claim if the dossier does not identify the effect.
+    When discussing a nomination, distinguish the nominator from the nominee. Avoid possessive wording when it could make that distinction ambiguous.
     Do not infer beliefs, suspicions, intentions, reasoning, strategy, or motivation from a player's actions.
     Do not call an action a mistake, bluff, deception, deduction, sacrifice, or deliberate setup unless the dossier establishes it.
     Do not claim a vote caused qualification when the recorded arithmetic says the nomination would still qualify without it.

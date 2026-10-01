@@ -8,19 +8,7 @@ public final class VeiledCommands {
 
     public static void register() {
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
-            var root = Commands.literal("veiled");
-
-            ParticipationCommands.register(root);
-            MatchCommands.register(root);
-            PlayerAdminCommands.register(root);
-            RosterCommands.register(root);
-            RoleCommands.register(root);
-            SettingsCommands.register(root);
-            MapCommands.register(root);
-            EditorCommands.register(root);
-            ConfigCommands.register(root);
-            AuditCommands.register(root);
-            MaintenanceCommands.register(root);
+            var root = commandTree();
 
             root.then(Commands.literal("help").executes(context -> showHelp(dispatcher, context, ""))
                 .then(Commands.argument("path", com.mojang.brigadier.arguments.StringArgumentType.greedyString())
@@ -28,6 +16,22 @@ public final class VeiledCommands {
                         com.mojang.brigadier.arguments.StringArgumentType.getString(context, "path")))));
             dispatcher.register(root);
         });
+    }
+
+    static com.mojang.brigadier.builder.LiteralArgumentBuilder<net.minecraft.commands.CommandSourceStack> commandTree() {
+        var root = Commands.literal("veiled");
+        ParticipationCommands.register(root);
+        MatchCommands.register(root);
+        PlayerAdminCommands.register(root);
+        RosterCommands.register(root);
+        RoleCommands.register(root);
+        SettingsCommands.register(root);
+        MapCommands.register(root);
+        EditorCommands.register(root);
+        ConfigCommands.register(root);
+        AuditCommands.register(root);
+        MaintenanceCommands.register(root);
+        return root;
     }
 
     private static int showHelp(com.mojang.brigadier.CommandDispatcher<net.minecraft.commands.CommandSourceStack> dispatcher,

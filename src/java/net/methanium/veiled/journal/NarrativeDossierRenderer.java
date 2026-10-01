@@ -54,7 +54,12 @@ public final class NarrativeDossierRenderer {
                 .append(fact.phase()).append("): ").append(fact.description()).append('\n');
         }
         text.append("\n## Deterministic story threads\n\n");
-        for (var thread : dossier.storyThreads()) text.append("- ").append(thread.narratorHint()).append('\n');
+        for (var thread : dossier.storyThreads()) {
+            text.append("### ").append(thread.title()).append("\n\nSupporting facts: ")
+                .append(thread.supportingFacts().stream().map(id -> "#" + id)
+                    .collect(java.util.stream.Collectors.joining(", ")))
+                .append("\n\n").append(thread.narratorHint()).append("\n\n");
+        }
         if (dossier.outcome() != null) {
             text.append("\n## Outcome\n\n").append(dossier.outcome().winningTeam()).append(" wins.\n");
             if (dossier.outcome().reason() != null)

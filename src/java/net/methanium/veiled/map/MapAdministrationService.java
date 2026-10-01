@@ -41,6 +41,7 @@ public final class MapAdministrationService {
     public void save(ServerPlayer admin) { editor().save(admin); }
     public MapDefinition prepareSave(ServerPlayer admin) { return editor().prepareSave(admin); }
     public void commitSave(ServerPlayer admin, MapDefinition definition) { editor().commitSave(admin, definition); }
+    public void commitCheckpoint(ServerPlayer admin, MapDefinition definition) { editor().commitCheckpoint(admin, definition); }
     public void cancel(ServerPlayer admin) { editor().cancel(admin); }
     public void setDaySpawn(ServerPlayer admin, double radius) { editor().setDaySpawn(admin, radius); }
     public void setMeetingArea(ServerPlayer admin, double radius) { editor().setMeetingArea(admin, radius); }
@@ -63,13 +64,16 @@ public final class MapAdministrationService {
     public void removeExecutionPosition(ServerPlayer admin, int index) { editor().removeExecutionPosition(admin, index); }
     public void insertSlot(ServerPlayer admin, int index) { editor().insertSlot(admin, index); }
     public void swapSlots(ServerPlayer admin, int first, int second) { editor().swapSlots(admin, first, second); }
-    public void resize(ServerPlayer admin, EditorMarker marker, double radius) { editor().resize(admin, marker, radius); }
-    public void rotate(ServerPlayer admin, EditorMarker marker, float yaw, float pitch) { editor().rotate(admin, marker, yaw, pitch); }
-    public void moveMarker(ServerPlayer admin, EditorMarker marker) { editor().moveMarker(admin, marker); }
-    public void gotoMarker(ServerPlayer admin, EditorMarker marker) { editor().gotoMarker(admin, marker); }
-    public void select(ServerPlayer admin, EditorMarker marker) { editor().select(admin, marker); }
-    public void deselect(ServerPlayer admin) { editor().deselect(admin); }
-    public void placeSelected(ServerPlayer admin) { editor().placeSelected(admin); }
+    public void resize(ServerPlayer admin, EditorTarget target, double radius) { editor().resize(admin, target, radius); }
+    public void rotate(ServerPlayer admin, EditorTarget target, float yaw, float pitch) { editor().rotate(admin, target, yaw, pitch); }
+    public void moveMarker(ServerPlayer admin, EditorTarget target) { editor().moveMarker(admin, target); }
+    public void gotoMarker(ServerPlayer admin, EditorTarget target) { editor().gotoMarker(admin, target); }
+    public void applyAction(ServerPlayer admin, UUID sessionId, long observedRevision, MapEditorAction action) {
+        editor().applyAction(admin, sessionId, observedRevision, action);
+    }
+    public void setVerticalTolerance(ServerPlayer admin, EditorTarget target, double tolerance) {
+        editor().setVerticalTolerance(admin, target, tolerance);
+    }
     public void refreshWorldValidation() { editor.refreshWorldValidation(); }
 
     public MapDraft draft(UUID administrator) {

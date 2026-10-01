@@ -20,12 +20,14 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 class MapEditorViewCodecTest {
     @Test
     void editorViewRoundTripsNullableRegionsAndIssues() {
-        MapEditorView original = new MapEditorView(UUID.randomUUID(), 12, "map", "veiled:editor",
+        MapEditorView original = new MapEditorView(UUID.randomUUID(), 12, 18, "map", "Map", "veiled:editor",
             new MapEditorAreaView(1, 2, 30), new MapEditorRegionView(3, 4, 5, 2),
             List.of(new MapEditorSlotView(0, new MapEditorRegionView(6, 7, 8, 2), null)),
             List.of(new MapEditorRegionView(9, 10, 11, 1)),
-            List.of(new MapEditorIssueView(IssueSeverity.WARNING, "playerSlots[0].house", "overlap")),
-            new MapEditorRegionView(12, 13, 14, 15, 90, -30), true, true, false, "playerSlots[0].house");
+            List.of(new MapEditorIssueView(IssueSeverity.WARNING, "playerSlots[0].house", "overlap", "geometry",
+                new net.methanium.veiled.map.EditorTarget(net.methanium.veiled.map.EditorTargetKind.HOUSE, 0))),
+            new MapEditorRegionView(12, 13, 14, 15, 90, -30), true, true, false,
+            java.util.Map.of("morningTicks", "500", "pullStrength", "0.3"));
         RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
         try {
             MapEditorViewCodec.CODEC.encode(buffer, original);

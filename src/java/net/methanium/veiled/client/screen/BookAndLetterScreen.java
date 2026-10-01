@@ -23,8 +23,9 @@ import net.minecraft.client.sounds.SoundManager;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvents;
+import net.minecraft.world.entity.player.Player;
 
-public final class BookAndLetterScreen extends Screen implements LiveVeiledScreen {
+public final class BookAndLetterScreen extends HotbarInventoryScreen implements LiveVeiledScreen {
     private static final WidgetSprites NEXT_PAGE = new WidgetSprites(Identifier.fromNamespaceAndPath("veiled", "ui/next_page"));
     private static final WidgetSprites PREVIOUS_PAGE = new WidgetSprites(Identifier.fromNamespaceAndPath("veiled", "ui/previous_page"));
     private final Screen back;
@@ -41,22 +42,22 @@ public final class BookAndLetterScreen extends Screen implements LiveVeiledScree
     private int detailPage;
     private String selectedRoleId;
 
-    public BookAndLetterScreen() {
-        this(null);
+    public BookAndLetterScreen(Player player) {
+        this(player, null, null);
     }
 
-    public BookAndLetterScreen(Screen back) {
-        this(back, null);
+    public BookAndLetterScreen(Player player, Screen back) {
+        this(player, back, null);
     }
 
-    public BookAndLetterScreen(Screen back, LetterKind initialLetter) {
-        super(Component.translatable("screen.veiled.book_and_letter"));
+    public BookAndLetterScreen(Player player, Screen back, LetterKind initialLetter) {
+        super(player, Component.translatable("screen.veiled.book_and_letter"));
         this.back = back;
         this.initialLetter = initialLetter;
     }
 
     @Override
-    protected void init() {
+    protected void initVeiledWidgets() {
         bookLayout = RoleBookLayout.calculate(width, height);
         detailPages = null;
         rolePages = List.of();
@@ -185,12 +186,10 @@ public final class BookAndLetterScreen extends Screen implements LiveVeiledScree
     }
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        super.extractBackground(graphics, mouseX, mouseY, delta);
-        if (bookLayout != null) {
-            bookRenderer.extract(graphics, bookLayout.book());
-            markerRenderer.extract(graphics, bookLayout.book(), chapter, mouseX, mouseY);
-        }
+    protected void extractVeiledBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+        if (bookLayout == null) return;
+        bookRenderer.extract(graphics, bookLayout.book());
+        markerRenderer.extract(graphics, bookLayout.book(), chapter, mouseX, mouseY);
     }
 
     @Override

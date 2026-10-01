@@ -28,9 +28,9 @@ public final class MapEditorLabelRenderer {
         for (var marker : MapEditorMarkers.markers(view)) {
             if (!ClientMapEditorState.overlay(marker.overlay())) continue;
             var region = marker.region();
-            var kind = ClientMapEditorState.overlay("issues") ? MapEditorIssueStyles.kind(view, marker.path(), marker.kind()) : marker.kind();
+            var kind = ClientMapEditorState.overlay("issues") ? MapEditorIssueStyles.kind(view, marker.target(), marker.kind()) : marker.kind();
             renderLabel(context, minecraft, marker.label(), region, kind, 0.025F);
-            if (marker.equals(focus) || marker.path().equals(view.selectedMarker())) {
+            if (marker.equals(focus) || marker.target().equals(ClientMapEditorState.selectedTarget())) {
                 String detail = String.format(java.util.Locale.ROOT, "%s  r = %.1f  yaw = %.0f°",
                     marker.label(), region.radius(), region.yaw());
                 renderLabel(context, minecraft, detail,

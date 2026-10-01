@@ -12,17 +12,17 @@ import net.methanium.veiled.network.view.RosterPresetOptionView;
 import net.methanium.veiled.network.view.RoleSetupEntryView;
 import net.methanium.veiled.network.view.RoleSetupIssueSeverity;
 import net.methanium.veiled.network.view.RoleSetupIssueView;
-import net.methanium.veiled.network.view.RoleSetupView;
+import net.methanium.veiled.network.view.RosterSetupView;
 import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.network.view.BadTeamMemberView;
 import net.methanium.veiled.network.view.PlayerGameView;
 
-public final class RoleSetupViewCodecGameTests {
+public final class RosterSetupViewCodecGameTests {
     @GameTest
     public void roundTripsEveryRoleSetupField(GameTestHelper helper) {
         RolePublicView role = new RolePublicView("test", "role.test.name", "role.test.timing",
             "role.test.ability", "role.test.after_death", "GOOD", "VILLAGER", 2, 4, 3);
-        RoleSetupView original = new RoleSetupView(42L, "auto_standard", 10,
+        RosterSetupView original = new RosterSetupView(42L, "auto_standard", 10,
             List.of(new RosterPresetOptionView("auto_standard", true)),
             List.of(new RoleSetupArchetypeView("VILLAGER", 6, 11)),
             List.of(new RoleSetupEntryView(role, true, false, false)),
@@ -31,8 +31,8 @@ public final class RoleSetupViewCodecGameTests {
         RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(),
             helper.getLevel().registryAccess());
 
-        RoleSetupViewCodec.CODEC.encode(buffer, original);
-        RoleSetupView decoded = RoleSetupViewCodec.CODEC.decode(buffer);
+        RosterSetupViewCodec.CODEC.encode(buffer, original);
+        RosterSetupView decoded = RosterSetupViewCodec.CODEC.decode(buffer);
 
         if (!original.equals(decoded)) throw new AssertionError("Role setup view codec changed fields");
         helper.succeed();

@@ -98,7 +98,20 @@ final class MapOperationsCoordinator {
         boolean selected = definition.id().equals(manager.configuration.waitingConfig.mapId());
         if (selected) manager.configuration.resolveGameConfig(definition, manager.configuration.waitingConfig.gameOverrides());
         try {
-            manager.editorWorlds.savePrepared(editor, definition);
+            manager.editorWorlds.checkpoint(editor, definition);
+        } catch (RuntimeException failure) {
+            if (selected && wasCommitted(definition)) manager.configuration.gameSettingsChanged();
+            throw failure;
+        }
+        if (selected) manager.configuration.gameSettingsChanged();
+    }
+
+    void saveAndExitMapEditor(ServerPlayer editor) {
+        MapDefinition definition = manager.mapAdmin.prepareSave(editor);
+        boolean selected = definition.id().equals(manager.configuration.waitingConfig.mapId());
+        if (selected) manager.configuration.resolveGameConfig(definition, manager.configuration.waitingConfig.gameOverrides());
+        try {
+            manager.editorWorlds.saveAndExitPrepared(editor, definition);
         } catch (RuntimeException failure) {
             if (selected && wasCommitted(definition)) manager.configuration.gameSettingsChanged();
             throw failure;

@@ -237,10 +237,15 @@ public final class MapEditorWorldController {
     }
 
     public void save(ServerPlayer editor) {
-        savePrepared(editor, maps.prepareSave(editor));
+        saveAndExitPrepared(editor, maps.prepareSave(editor));
     }
 
-    public void savePrepared(ServerPlayer editor, MapDefinition definition) {
+    public void checkpoint(ServerPlayer editor, MapDefinition definition) {
+        RuntimeMap runtime = runtimes.require(editor.getUUID());
+        revisionCommitter.commit(runtime, definition, () -> maps.commitCheckpoint(editor, definition));
+    }
+
+    public void saveAndExitPrepared(ServerPlayer editor, MapDefinition definition) {
         RuntimeMap runtime = runtimes.require(editor.getUUID());
         revisionCommitter.commit(runtime, definition, () -> maps.commitSave(editor, definition));
         if (!evacuateAndReleaseOrDefer(editor, runtime, "Saved map " + definition.id())) {

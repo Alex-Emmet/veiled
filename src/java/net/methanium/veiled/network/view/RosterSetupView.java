@@ -2,10 +2,10 @@ package net.methanium.veiled.network.view;
 
 import java.util.List;
 
-public record RoleSetupView(long revision, String sourcePresetId, int playerCount,
+public record RosterSetupView(long revision, String sourcePresetId, int playerCount,
         List<RosterPresetOptionView> presets, List<RoleSetupArchetypeView> archetypes,
         List<RoleSetupEntryView> roles, List<RoleSetupIssueView> issues) {
-    public RoleSetupView {
+    public RosterSetupView {
         presets = List.copyOf(presets);
         archetypes = List.copyOf(archetypes);
         roles = List.copyOf(roles);

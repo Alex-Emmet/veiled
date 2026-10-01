@@ -2,7 +2,6 @@ package net.methanium.veiled.map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
@@ -18,7 +17,6 @@ class MapDraftForkTest {
         assertEquals(source.executionPositions(), draft.executionPositions());
         assertEquals("copy", draft.worldTemplateId());
         assertNotEquals(source.worldTemplateId(), draft.worldTemplateId());
-        assertEquals(0, draft.baseRevision());
-        assertTrue(draft.newMap());
+        assertEquals(0, draft.build().revision());
     }
 }

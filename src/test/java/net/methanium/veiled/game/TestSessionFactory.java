@@ -18,6 +18,12 @@ import net.methanium.veiled.game.player.GamePlayer;
 final class TestSessionFactory {
     private TestSessionFactory() {}
 
+    static void applyStatus(GameSession session, net.methanium.veiled.game.action.StatusApplication application) {
+        UUID actor = application.source() == null ? application.target() : application.source();
+        session.statuses().apply(application, new net.methanium.veiled.game.action.EffectProvenance(
+            actor, UUID.randomUUID(), application.status().id()));
+    }
+
     static Set<String> allRoleIds() {
         return net.methanium.veiled.game.role.RoleRegistry.all().stream()
             .map(net.methanium.veiled.game.role.RoleDefinition::id)

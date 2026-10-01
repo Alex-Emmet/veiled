@@ -7,17 +7,17 @@ import net.methanium.veiled.network.view.RoleSetupEntryView;
 import net.methanium.veiled.network.view.RoleSetupArchetypeView;
 import net.methanium.veiled.network.view.RosterPresetOptionView;
 import net.methanium.veiled.network.view.RoleSetupIssueView;
-import net.methanium.veiled.network.view.RoleSetupView;
+import net.methanium.veiled.network.view.RosterSetupView;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 
-public final class RoleSetupViewCodec {
-    private RoleSetupViewCodec() {}
+public final class RosterSetupViewCodec {
+    private RosterSetupViewCodec() {}
 
-    public static final StreamCodec<RegistryFriendlyByteBuf, RoleSetupView> CODEC =
-        StreamCodec.of(RoleSetupViewCodec::write, RoleSetupViewCodec::read);
+    public static final StreamCodec<RegistryFriendlyByteBuf, RosterSetupView> CODEC =
+        StreamCodec.of(RosterSetupViewCodec::write, RosterSetupViewCodec::read);
 
-    private static void write(RegistryFriendlyByteBuf buffer, RoleSetupView view) {
+    private static void write(RegistryFriendlyByteBuf buffer, RosterSetupView view) {
         buffer.writeVarLong(view.revision());
         buffer.writeBoolean(view.sourcePresetId() != null);
         if (view.sourcePresetId() != null) buffer.writeUtf(view.sourcePresetId());
@@ -48,7 +48,7 @@ public final class RoleSetupViewCodec {
         }
     }
 
-    private static RoleSetupView read(RegistryFriendlyByteBuf buffer) {
+    private static RosterSetupView read(RegistryFriendlyByteBuf buffer) {
         long revision = buffer.readVarLong();
         String presetId = buffer.readBoolean() ? buffer.readUtf() : null;
         int playerCount = buffer.readVarInt();
@@ -72,7 +72,7 @@ public final class RoleSetupViewCodec {
             issues.add(new RoleSetupIssueView(buffer.readEnum(net.methanium.veiled.network.view.RoleSetupIssueSeverity.class),
                 buffer.readUtf(), buffer.readUtf()));
         }
-        return new RoleSetupView(revision, presetId, playerCount, presets, archetypes, roles, issues);
+        return new RosterSetupView(revision, presetId, playerCount, presets, archetypes, roles, issues);
     }
 
     private static int readSize(RegistryFriendlyByteBuf buffer, String name) {

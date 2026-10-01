@@ -5,13 +5,13 @@ import java.util.List;
 import java.util.Locale;
 
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.methanium.veiled.client.ClientRoleSetupState;
+import net.methanium.veiled.client.ClientRosterSetupState;
 import net.methanium.veiled.client.ClientText;
 import net.methanium.veiled.network.payload.RolePoolOperation;
 import net.methanium.veiled.network.payload.RolePoolOperationPayload;
 import net.methanium.veiled.network.payload.SetRoleEnabledPayload;
 import net.methanium.veiled.network.view.RoleSetupEntryView;
-import net.methanium.veiled.network.view.RoleSetupView;
+import net.methanium.veiled.network.view.RosterSetupView;
 import net.methanium.veiled.network.payload.SetRosterCountsPayload;
 import net.methanium.veiled.network.view.RoleSetupArchetypeView;
 import net.methanium.veiled.game.role.RoleArchetype;
@@ -19,7 +19,7 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
-public final class RoleSetupScreen extends Screen {
+public final class RosterSetupScreen extends Screen {
     private sealed interface SetupRow {
         record Header(String archetype) implements SetupRow {}
         record Role(RoleSetupEntryView entry) implements SetupRow {}
@@ -27,20 +27,20 @@ public final class RoleSetupScreen extends Screen {
 
     private int page;
     private int issuePage;
-    public RoleSetupScreen() { super(Component.translatable("screen.veiled.role_setup")); }
+    public RosterSetupScreen() { super(Component.translatable("screen.veiled.roster_setup")); }
 
     public void refresh() { clearWidgets(); init(); }
 
     @Override
     protected void init() {
-        RoleSetupView view = ClientRoleSetupState.view();
+        RosterSetupView view = ClientRosterSetupState.view();
         if (view == null) return;
         addArchetypeControls(view);
         int listTop = listTop(view);
         int navigationY = navigationY();
         int backY = backY();
         if (!view.issues().isEmpty()) {
-            addRenderableWidget(Button.builder(Component.translatable("screen.veiled.role_setup.issue_details"), ignored ->
+            addRenderableWidget(Button.builder(Component.translatable("screen.veiled.roster_setup.issue_details"), ignored ->
                 minecraft.gui.setScreen(new RoleSetupIssueScreen(this, view.issues(), issuePage)))
                 .bounds(width / 2 + 55, validationTop() + 20, 95, 20).build());
         }
@@ -72,8 +72,8 @@ public final class RoleSetupScreen extends Screen {
                 .bounds(width / 2 - 150, y, 30, 20).build();
             addRenderableWidget(checkbox);
             Component roleName = net.methanium.veiled.client.VeiledRoleText.roleName(entry.role());
-            if (entry.guaranteed()) roleName = roleName.copy().append(Component.translatable("screen.veiled.role_setup.guaranteed"));
-            else if (entry.impossible()) roleName = roleName.copy().append(Component.translatable("screen.veiled.role_setup.impossible"));
+            if (entry.guaranteed()) roleName = roleName.copy().append(Component.translatable("screen.veiled.roster_setup.guaranteed"));
+            else if (entry.impossible()) roleName = roleName.copy().append(Component.translatable("screen.veiled.roster_setup.impossible"));
             addRenderableWidget(Button.builder(roleName, ignored -> minecraft.gui.setScreen(
                     new RoleInfoScreen(this, entry.role())))
                 .bounds(width / 2 - 116, y, 266, 20).build());
@@ -88,20 +88,20 @@ public final class RoleSetupScreen extends Screen {
             }).bounds(width / 2 + 80, navigationY, 70, 20).build());
         }
         int controlsY = controlsY();
-        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.role_setup.enable_all"),
+        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.roster_setup.enable_all"),
             ignored -> sendOperation(RolePoolOperation.ENABLE_ALL))
             .bounds(width / 2 - 150, controlsY, 96, 20).build());
-        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.role_setup.disable_all"),
+        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.roster_setup.disable_all"),
             ignored -> sendOperation(RolePoolOperation.DISABLE_ALL))
             .bounds(width / 2 - 50, controlsY, 96, 20).build());
-        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.role_setup.apply_preset"),
+        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.roster_setup.apply_preset"),
             ignored -> minecraft.gui.setScreen(new RosterPresetScreen(this, view.presets())))
             .bounds(width / 2 + 50, controlsY, 100, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), ignored -> minecraft.gui.setScreen(null))
             .bounds(width / 2 - 100, backY, 200, 20).build());
     }
 
-    private void addArchetypeControls(RoleSetupView view) {
+    private void addArchetypeControls(RosterSetupView view) {
         int y = 48;
         for (RoleSetupArchetypeView summary : view.archetypes()) {
             RoleArchetype archetype = RoleArchetype.valueOf(summary.archetype());
@@ -119,7 +119,7 @@ public final class RoleSetupScreen extends Screen {
         ClientPlayNetworking.send(new RolePoolOperationPayload(operation));
     }
 
-    private int listTop(RoleSetupView view) {
+    private int listTop(RosterSetupView view) {
         return 70 + view.archetypes().size() * 22 + 8;
     }
 
@@ -141,7 +141,7 @@ public final class RoleSetupScreen extends Screen {
         return Component.literal(shortened + "...");
     }
 
-    private List<SetupRow> rows(RoleSetupView view) {
+    private List<SetupRow> rows(RosterSetupView view) {
         List<SetupRow> rows = new ArrayList<>();
         for (RoleArchetype archetype : RoleArchetype.values()) {
             List<RoleSetupEntryView> roles = view.roles().stream()
@@ -156,19 +156,19 @@ public final class RoleSetupScreen extends Screen {
     @Override
     public void extractRenderState(net.minecraft.client.gui.GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
         super.extractRenderState(graphics, mouseX, mouseY, delta);
-        RoleSetupView view = ClientRoleSetupState.view();
+        RosterSetupView view = ClientRosterSetupState.view();
         if (view != null) {
             Component source = view.sourcePresetId() == null
-                ? Component.translatable("screen.veiled.role_setup.custom")
-                : Component.translatable("screen.veiled.role_setup.based_on", view.sourcePresetId());
+                ? Component.translatable("screen.veiled.roster_setup.custom")
+                : Component.translatable("screen.veiled.roster_setup.based_on", view.sourcePresetId());
             graphics.text(font, source, width / 2 - font.width(source) / 2, 22, 0xFFFFFFFF, true);
-            Component players = ClientText.count(view.playerCount(), "screen.veiled.role_setup.players");
+            Component players = ClientText.count(view.playerCount(), "screen.veiled.roster_setup.players");
             graphics.text(font, players, width / 2 - font.width(players) / 2, 34, 0xFFFFFFFF, false);
             int summaryY = 48;
             for (var summary : view.archetypes()) {
                 Component line = archetypeName(summary.archetype()).copy().append(Component.literal("  " + summary.configuredCount()));
                 graphics.text(font, line, width / 2 - 150, summaryY + 5, 0xFFFFFFFF, false);
-                graphics.text(font, ClientText.count(summary.enabledCandidates(), "screen.veiled.role_setup.enabled_candidates"), width / 2 + 55,
+                graphics.text(font, ClientText.count(summary.enabledCandidates(), "screen.veiled.roster_setup.enabled_candidates"), width / 2 + 55,
                     summaryY + 5, 0xFFFFFFFF, false);
                 summaryY += 22;
             }
@@ -198,7 +198,7 @@ public final class RoleSetupScreen extends Screen {
         }
     }
 
-    private void changeArchetypeCount(RoleSetupView view, RoleArchetype target, int delta) {
+    private void changeArchetypeCount(RosterSetupView view, RoleArchetype target, int delta) {
         int villagers = configuredCount(view, RoleArchetype.VILLAGER);
         int burdeners = configuredCount(view, RoleArchetype.BURDENER);
         int accomplices = configuredCount(view, RoleArchetype.ACCOMPLICE);
@@ -213,7 +213,7 @@ public final class RoleSetupScreen extends Screen {
         ClientPlayNetworking.send(new SetRosterCountsPayload(villagers, burdeners, accomplices, instigators));
     }
 
-    private int configuredCount(RoleSetupView view, RoleArchetype archetype) {
+    private int configuredCount(RosterSetupView view, RoleArchetype archetype) {
         return view.archetypes().stream()
             .filter(summary -> summary.archetype().equals(archetype.name()))
             .findFirst()

@@ -12,7 +12,7 @@ public final class RosterPresetScreen extends Screen {
     private final Screen parent;
     private final List<RosterPresetOptionView> presets;
     public RosterPresetScreen(Screen parent, List<RosterPresetOptionView> presets) {
-        super(Component.translatable("screen.veiled.role_setup.apply_preset"));
+        super(Component.translatable("screen.veiled.roster_setup.apply_preset"));
         this.parent = parent;
         this.presets = List.copyOf(presets);
     }

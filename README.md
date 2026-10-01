@@ -52,7 +52,7 @@ Create a fresh editing world with `/veiled map create blank <id> <radius>`. Veil
 
 Set the display name with `/veiled map edit set name <name>`. Set the play area with `/veiled map edit area center` and `/veiled map edit area radius <radius>`. Set the day position with `/veiled map edit set day <radius>` and meeting boundary with `/veiled map edit set meeting <radius>`. Add one slot per supported player with `/veiled map edit slot add`, then place each house and seat using `/veiled map edit slot house <index> <radius>` and `/veiled map edit slot seat <index> <radius>`. Indices are zero-based. List order defines meeting and voting order, even when seats are arranged irregularly. `/veiled map edit slot swap <a> <b>` swaps two slots; `/veiled map edit slot insert <index>` inserts an empty slot without losing existing markers. Add execution markers with `/veiled map edit execution add <radius>`.
 
-While editing, `V` opens server-controlled marker tools. Select a marker with the previous/next buttons, change its radius, rotate it to your current facing, teleport to it, or undo/redo. Right-click places the selected marker at your feet without changing its radius. `G` teleports to the selected marker. Deselect the tool to resume normal block interactions. Commands remain available for precise edits:
+While editing, the inventory key opens server-controlled marker tools. Select a marker with the previous/next buttons, change its radius, rotate it to your current facing, teleport to it, or undo/redo. Right-click places the selected marker at your feet without changing its radius. `G` teleports to the selected marker. Deselect the tool to resume normal block interactions. Commands remain available for precise edits:
 
 | Command | Purpose |
 | --- | --- |
@@ -106,7 +106,7 @@ Map draft commands are listed in the map editing section.
 
 ## Player controls
 
-The inventory key opens the Veiled information screen. It contains the hotbar, role information, public role guide, acquired information, abilities, triggered choices and nomination controls where applicable. `V` opens the screen directly. `H` raises or lowers the player's visible hand. A raised hand is public. During ordered voting, the server records hand state when that player's turn ends. Later changes do not alter the recorded vote.
+The inventory key opens the Veiled information screen. It contains the hotbar, role information, public role guide, acquired information, abilities, triggered choices and nomination controls where applicable. `H` raises or lowers the player's visible hand. A raised hand is public. During ordered voting, the server records hand state when that player's turn ends. Later changes do not alter the recorded vote.
 
 Players explicitly press Ready during night selection. Ready rejects missing required choices and locks the player's selections. Unused optional actions are treated as passed. Night closes after the minimum night duration once every participant is Ready. There is no normal maximum night duration.
 

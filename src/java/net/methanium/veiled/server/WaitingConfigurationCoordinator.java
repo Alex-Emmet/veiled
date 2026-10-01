@@ -83,7 +83,7 @@ final class WaitingConfigurationCoordinator {
             ignored -> manager.rosterConfigurationValidator.validate(configuration, playerCount));
     }
 
-    net.methanium.veiled.network.view.RoleSetupView roleSetupView() {
+    net.methanium.veiled.network.view.RosterSetupView rosterSetupView() {
         manager.requireWaiting();
         RosterConfiguration configuration = waitingConfig.roster().configuration();
         java.util.Set<String> selectedRoles = configuration.possibleRoleIds();
@@ -112,14 +112,14 @@ final class WaitingConfigurationCoordinator {
             .sorted(java.util.Comparator.comparing(RosterPreset::id))
             .map(preset -> new net.methanium.veiled.network.view.RosterPresetOptionView(
                 preset.id(), preset.supports(playerCount))).toList();
-        return new net.methanium.veiled.network.view.RoleSetupView(roleSetupRevision,
+        return new net.methanium.veiled.network.view.RosterSetupView(roleSetupRevision,
             waitingConfig.roster().sourcePresetId(), playerCount, presets, summaries, roles, issues);
     }
 
     java.util.Set<String> configuredRoleIds() { return waitingConfig.roster().configuration().possibleRoleIds(); }
 
     void publishRoleSetup() {
-        var payload = new net.methanium.veiled.network.payload.RoleSetupPayload(roleSetupView(), false);
+        var payload = new net.methanium.veiled.network.payload.RosterSetupPayload(rosterSetupView(), false);
         for (ServerPlayer player : manager.server.getPlayerList().getPlayers()) {
             if (VeiledPermissions.canAdminister(player.createCommandSourceStack())) {
                 ServerPlayNetworking.send(player, payload);

@@ -150,7 +150,7 @@ public final class GameManager {
 
     public void applyRolePoolOperation(RolePoolOperation operation) { configuration.applyRolePoolOperation(operation); }
 
-    public net.methanium.veiled.network.view.RoleSetupView roleSetupView() { return configuration.roleSetupView(); }
+    public net.methanium.veiled.network.view.RosterSetupView rosterSetupView() { return configuration.rosterSetupView(); }
 
     public java.util.Set<String> configuredRoleIds() { return configuration.configuredRoleIds(); }
 
@@ -288,6 +288,7 @@ public final class GameManager {
     public void cloneMapEditor(ServerPlayer editor, String mapId, String dimension, double radius) { mapOperations.cloneMapEditor(editor, mapId, dimension, radius); }
     public void forkMap(ServerPlayer editor, String sourceId, String targetId) { mapOperations.forkMap(editor, sourceId, targetId); }
     public void saveMapEditor(ServerPlayer editor) { mapOperations.saveMapEditor(editor); }
+    public void saveAndExitMapEditor(ServerPlayer editor) { mapOperations.saveAndExitMapEditor(editor); }
 
     public void cancelMapEditor(ServerPlayer editor) { mapOperations.cancelMapEditor(editor); }
     public int cleanupMapRuntimes() { return mapOperations.cleanupMapRuntimes(); }

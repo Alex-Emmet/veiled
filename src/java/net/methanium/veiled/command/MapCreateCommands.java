@@ -9,7 +9,7 @@ final class MapCreateCommands {
     private MapCreateCommands() {}
 
     static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> tree() {
-        var root = Commands.literal("create").requires(CommandAvailability.capability(CommandCapability.OPEN_EDITOR));
+        var root = Commands.literal("create").requires(CommandAccess::administratorPlayer);
         for (String mode : java.util.List.of("blank", "dimension", "save")) {
             var id = Commands.argument("id", StringArgumentType.word());
             var radius = Commands.argument("radius", DoubleArgumentType.doubleArg(0.1)).executes(context ->

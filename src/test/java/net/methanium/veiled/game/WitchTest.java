@@ -28,7 +28,7 @@ class WitchTest {
         GameSession session = setup(5);
         var witch = session.players().getFirst();
         var target = session.players().get(1);
-        session.statuses().apply(new StatusApplication(witch.id(), target.id(), CoreStatuses.WITCH_CURSE, 1));
+        TestSessionFactory.applyStatus(session, new StatusApplication(witch.id(), target.id(), CoreStatuses.WITCH_CURSE, 1));
 
         session.resolveEvent(new GameEvent.PlayerNominated(target.id(), session.players().get(2).id(), 1, 1));
 
@@ -43,7 +43,7 @@ class WitchTest {
         GameSession session = setup(5);
         var witch = session.players().getFirst();
         var target = session.players().get(1);
-        session.statuses().apply(new StatusApplication(witch.id(), target.id(), CoreStatuses.WITCH_CURSE, 1));
+        TestSessionFactory.applyStatus(session, new StatusApplication(witch.id(), target.id(), CoreStatuses.WITCH_CURSE, 1));
         witch.markDead();
 
         session.resolveEvent(new GameEvent.PlayerNominated(target.id(), session.players().get(2).id(), 1, 1));
@@ -59,7 +59,7 @@ class WitchTest {
         var target = session.players().get(1);
         session.players().get(2).markDead();
         session.players().get(3).markDead();
-        session.statuses().apply(new StatusApplication(witch.id(), target.id(), CoreStatuses.WITCH_CURSE, 1));
+        TestSessionFactory.applyStatus(session, new StatusApplication(witch.id(), target.id(), CoreStatuses.WITCH_CURSE, 1));
 
         session.resolveEvent(new GameEvent.PlayerNominated(target.id(), session.players().get(4).id(), 1, 1));
 

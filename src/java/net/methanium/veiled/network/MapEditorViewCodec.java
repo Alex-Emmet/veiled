@@ -8,6 +8,8 @@ import net.methanium.veiled.network.view.MapEditorRegionView;
 import net.methanium.veiled.network.view.MapEditorSlotView;
 import net.methanium.veiled.network.view.MapEditorView;
 import net.methanium.veiled.network.view.MapEditorIssueView;
+import net.methanium.veiled.map.EditorTarget;
+import net.methanium.veiled.map.EditorTargetKind;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 
@@ -19,16 +21,19 @@ public final class MapEditorViewCodec {
 
     private static void write(RegistryFriendlyByteBuf buffer, MapEditorView view) {
         buffer.writeUUID(view.sessionId());
-        buffer.writeVarLong(view.revision());
+        buffer.writeVarLong(view.draftRevision());
+        buffer.writeVarLong(view.viewRevision());
         buffer.writeUtf(view.mapId());
+        buffer.writeUtf(view.displayName());
         buffer.writeUtf(view.levelId());
+        buffer.writeVarInt(view.gameDefaults().size());
+        view.gameDefaults().forEach((key, value) -> { buffer.writeUtf(key); buffer.writeUtf(value); });
         writeArea(buffer, view.playArea());
         writeRegion(buffer, view.daySpawn());
         writeRegion(buffer, view.meetingArea());
         buffer.writeBoolean(view.dirty());
         buffer.writeBoolean(view.canUndo());
         buffer.writeBoolean(view.canRedo());
-        buffer.writeUtf(view.selectedMarker());
         buffer.writeVarInt(view.slots().size());
         for (MapEditorSlotView slot : view.slots()) {
             buffer.writeVarInt(slot.index());
@@ -43,21 +48,27 @@ public final class MapEditorViewCodec {
             buffer.writeUtf(issue.path());
             buffer.writeUtf(issue.message());
             buffer.writeUtf(issue.category());
+            buffer.writeBoolean(issue.target() != null);
+            if (issue.target() != null) writeTarget(buffer, issue.target());
         }
     }
 
     private static MapEditorView read(RegistryFriendlyByteBuf buffer) {
         var sessionId = buffer.readUUID();
-        long revision = buffer.readVarLong();
+        long draftRevision = buffer.readVarLong();
+        long viewRevision = buffer.readVarLong();
         String mapId = buffer.readUtf();
+        String displayName = buffer.readUtf();
         String levelId = buffer.readUtf();
+        int settingCount = readSize(buffer);
+        java.util.Map<String, String> gameDefaults = new java.util.HashMap<>();
+        for (int index = 0; index < settingCount; index++) gameDefaults.put(buffer.readUtf(), buffer.readUtf());
         MapEditorAreaView area = readArea(buffer);
         MapEditorRegionView day = readRegion(buffer);
         MapEditorRegionView meeting = readRegion(buffer);
         boolean dirty = buffer.readBoolean();
         boolean canUndo = buffer.readBoolean();
         boolean canRedo = buffer.readBoolean();
-        String selectedMarker = buffer.readUtf();
         int slotCount = readSize(buffer);
         List<MapEditorSlotView> slots = new ArrayList<>(slotCount);
         for (int index = 0; index < slotCount; index++) {
@@ -69,11 +80,15 @@ public final class MapEditorViewCodec {
         int issueCount = readSize(buffer);
         List<MapEditorIssueView> issues = new ArrayList<>(issueCount);
         for (int index = 0; index < issueCount; index++) {
-            issues.add(new MapEditorIssueView(net.methanium.veiled.map.validation.IssueSeverity.valueOf(
-                buffer.readUtf()), buffer.readUtf(), buffer.readUtf(), buffer.readUtf()));
+            var severity = net.methanium.veiled.map.validation.IssueSeverity.valueOf(buffer.readUtf());
+            String path = buffer.readUtf();
+            String message = buffer.readUtf();
+            String category = buffer.readUtf();
+            EditorTarget target = buffer.readBoolean() ? readTarget(buffer) : null;
+            issues.add(new MapEditorIssueView(severity, path, message, category, target));
         }
-        return new MapEditorView(sessionId, revision, mapId, levelId, area, day, slots, executions, issues,
-            meeting, dirty, canUndo, canRedo, selectedMarker);
+        return new MapEditorView(sessionId, draftRevision, viewRevision, mapId, displayName, levelId, area, day, slots, executions, issues,
+            meeting, dirty, canUndo, canRedo, gameDefaults);
     }
 
     private static void writeRegion(RegistryFriendlyByteBuf buffer, MapEditorRegionView region) {
@@ -111,5 +126,15 @@ public final class MapEditorViewCodec {
         int size = buffer.readVarInt();
         if (size < 0 || size > 256) throw new IllegalArgumentException("Invalid editor view list size");
         return size;
+    }
+
+    private static void writeTarget(RegistryFriendlyByteBuf buffer, EditorTarget target) {
+        buffer.writeEnum(target.kind());
+        if (target.kind().indexed()) buffer.writeVarInt(target.index());
+    }
+
+    private static EditorTarget readTarget(RegistryFriendlyByteBuf buffer) {
+        EditorTargetKind kind = buffer.readEnum(EditorTargetKind.class);
+        return new EditorTarget(kind, kind.indexed() ? buffer.readVarInt() : 0);
     }
 }

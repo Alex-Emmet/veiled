@@ -14,7 +14,7 @@ import net.methanium.veiled.network.payload.ActionResultPayload;
 import net.methanium.veiled.network.payload.HandStatePayload;
 import net.methanium.veiled.network.payload.SplashPayload;
 import net.methanium.veiled.network.payload.AnswerPromptPayload;
-import net.methanium.veiled.network.payload.RoleSetupPayload;
+import net.methanium.veiled.network.payload.RosterSetupPayload;
 import net.methanium.veiled.network.payload.SetRoleEnabledPayload;
 import net.methanium.veiled.network.payload.RolePoolOperationPayload;
 import net.methanium.veiled.server.GameManager;
@@ -27,8 +27,9 @@ public final class VeiledNetworking {
     private VeiledNetworking() {}
 
     public static void registerPayloadTypes() {
-        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.MapEditorOverlayPayload.TYPE,
-            net.methanium.veiled.network.payload.MapEditorOverlayPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(
+            net.methanium.veiled.network.payload.MapEditorActionPayload.TYPE,
+            net.methanium.veiled.network.payload.MapEditorActionPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.BookReferencePayload.TYPE,
             net.methanium.veiled.network.payload.BookReferencePayload.CODEC);
         PayloadTypeRegistry
@@ -109,7 +110,7 @@ public final class VeiledNetworking {
                 HandStatePayload.CODEC
             );
         PayloadTypeRegistry.clientboundPlay().register(SplashPayload.TYPE, SplashPayload.CODEC);
-        PayloadTypeRegistry.clientboundPlay().register(RoleSetupPayload.TYPE, RoleSetupPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(RosterSetupPayload.TYPE, RosterSetupPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.GameSettingsPayload.TYPE,
             net.methanium.veiled.network.payload.GameSettingsPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.MapEditorViewPayload.TYPE,
@@ -119,6 +120,37 @@ public final class VeiledNetworking {
     }
 
     public static void registerServerReceivers() {
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.MapEditorActionPayload.TYPE,
+            (payload, context) -> {
+                var player = context.player();
+                if (!VeiledPermissions.canAdminister(player.createCommandSourceStack())) {
+                    sendFailure(player, "map_editor_action", "PERMISSION_DENIED");
+                    return;
+                }
+                try {
+                    GameManager manager = ServerRuntime.get(context.server());
+                    var status = manager.mapAdmin().status(player.getUUID());
+                    if (status == null || !status.sessionId().equals(payload.sessionId())) {
+                        throw new net.methanium.veiled.server.VeiledOperationException(
+                            "This map editor session is no longer active.");
+                    }
+                    if (!(payload.action() instanceof net.methanium.veiled.map.MapEditorAction.Goto)
+                            && status.draftRevision() != payload.revision()) {
+                        throw new net.methanium.veiled.server.VeiledOperationException(
+                            "The map changed since this editor action was created.");
+                    }
+                    switch (payload.action()) {
+                        case net.methanium.veiled.map.MapEditorAction.Save ignored -> manager.saveMapEditor(player);
+                        case net.methanium.veiled.map.MapEditorAction.SaveAndExit ignored -> manager.saveAndExitMapEditor(player);
+                        case net.methanium.veiled.map.MapEditorAction.Cancel ignored -> manager.cancelMapEditor(player);
+                        default -> manager.mapAdmin().applyAction(
+                            player, payload.sessionId(), payload.revision(), payload.action());
+                    }
+                } catch (RuntimeException exception) {
+                    sendFailure(player, "map_editor_action", exception.getMessage() == null
+                        ? exception.getClass().getSimpleName() : exception.getMessage());
+                }
+            });
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.SetRosterCountsPayload.TYPE, (payload, context) -> {
             if (!VeiledPermissions.canAdminister(context.player().createCommandSourceStack())) {
                 sendFailure(context.player(), "set_roster_counts", "PERMISSION_DENIED"); return;

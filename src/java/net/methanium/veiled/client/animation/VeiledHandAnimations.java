@@ -89,7 +89,7 @@ public final class VeiledHandAnimations {
         for (AbstractClientPlayer player : client.level.players()) {
             UUID playerId = player.getUUID();
             visiblePlayers.add(playerId);
-            HandState desired = ClientHandState.get(playerId);
+            HandState desired = desiredState(client, playerId);
             HumanoidArm mainArm = player.getMainArm();
             AppliedState previous = APPLIED.get(playerId);
             if (previous == null) {
@@ -105,6 +105,15 @@ public final class VeiledHandAnimations {
             APPLIED.put(playerId, new AppliedState(desired, mainArm));
         }
         APPLIED.keySet().removeIf(id -> !visiblePlayers.contains(id));
+    }
+
+    private static HandState desiredState(Minecraft client, UUID playerId) {
+        if (client.player != null && client.player.getUUID().equals(playerId)
+                && net.methanium.veiled.client.ClientMapEditorState.view() != null
+                && net.methanium.veiled.client.ClientMapEditorState.pointing()) {
+            return HandState.POINTING;
+        }
+        return ClientHandState.get(playerId);
     }
 
     private static void applyInitialState(

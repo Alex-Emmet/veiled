@@ -25,7 +25,7 @@ final class MapCommandFormatting {
         CommandOutput.send(source, List.of(
             "Draft: " + draft.id() + " (" + draft.displayName() + ")",
             "Template: " + draft.worldTemplateId(),
-            "Editor revision: " + status.editorRevision(),
+            "Draft revision: " + status.draftRevision() + ", view revision: " + status.viewRevision(),
             "Dirty: " + status.dirty(),
             "Undo: " + status.canUndo() + ", redo: " + status.canRedo(),
             "Play area: " + (draft.playArea() == null ? "missing" : draft.playArea().radius()),

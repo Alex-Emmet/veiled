@@ -74,6 +74,14 @@ final class MapCommandSuggestions {
         return builder.buildFuture();
     }
 
+    static CompletableFuture<Suggestions> slotInsertTargets(CommandContext<CommandSourceStack> context,
+            SuggestionsBuilder builder) {
+        MapDraft draft = suggestionDraft(context);
+        if (draft == null) return builder.buildFuture();
+        return CommandSuggestions.suggest(builder,
+            IntStream.rangeClosed(0, draft.playerSlots().size()).mapToObj(Integer::toString));
+    }
+
     static CompletableFuture<Suggestions> slotsWithHouse(CommandContext<CommandSourceStack> context,
             SuggestionsBuilder builder) {
         MapDraft draft = suggestionDraft(context);

@@ -1,12 +1,12 @@
 package net.methanium.veiled.client;
 
-import net.methanium.veiled.network.view.RoleSetupView;
+import net.methanium.veiled.network.view.RosterSetupView;
 
-public final class ClientRoleSetupState {
-    private static RoleSetupView view;
-    private ClientRoleSetupState() {}
-    public static RoleSetupView view() { return view; }
-    public static boolean update(RoleSetupView incoming) {
+public final class ClientRosterSetupState {
+    private static RosterSetupView view;
+    private ClientRosterSetupState() {}
+    public static RosterSetupView view() { return view; }
+    public static boolean update(RosterSetupView incoming) {
         if (view != null && incoming.revision() < view.revision()) return false;
         view = incoming;
         return true;

@@ -11,12 +11,12 @@ final class MapCommands {
 
     static void register(com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> root) {
         root.then(Commands.literal("map").requires(VeiledPermissions::canAdminister)
-            .then(Commands.literal("reload").requires(CommandAvailability.capability(CommandCapability.CONFIGURE_WAITING))
+            .then(Commands.literal("reload").requires(CommandAccess::administrator)
                 .executes(context -> CommandRunner.run(context, "Reload maps", () -> {
                     CommandManagers.require(context.getSource()).reloadMaps();
                     CommandOutput.send(context.getSource(), "Maps reloaded.");
                 })))
-            .then(Commands.literal("select").requires(CommandAvailability.capability(CommandCapability.CONFIGURE_WAITING))
+            .then(Commands.literal("select").requires(CommandAccess::administrator)
                 .then(Commands.argument("id", StringArgumentType.word()).suggests(MapCommandSuggestions::suggestMapsToSelect)
                     .executes(context -> CommandRunner.run(context, "Select map", () -> {
                         String id = StringArgumentType.getString(context, "id");
@@ -39,19 +39,6 @@ final class MapCommands {
                     .executes(context -> CommandRunner.run(context, "Show map", () ->
                         MapCommandFormatting.showMapInfo(context.getSource(), CommandManagers.require(context.getSource())
                             .maps().get(StringArgumentType.getString(context, "id")))))))
-            .then(Commands.literal("migrate-world").requires(CommandAvailability.capability(CommandCapability.MIGRATE_MAP_WORLD))
-                .then(Commands.argument("id", StringArgumentType.word()).suggests(MapCommandSuggestions::suggestLegacyMapIds)
-                    .executes(context -> CommandRunner.run(context, "Migrate map world", () -> {
-                        var source = context.getSource();
-                        String id = StringArgumentType.getString(context, "id");
-                        CommandManagers.require(source).migrateLegacyMap(source.getPlayerOrException(), id);
-                         CommandOutput.send(source, "Loading map '" + id + "' for migration.");
-                    }))))
-            .then(Commands.literal("cleanup-runtimes").requires(CommandAvailability.capability(CommandCapability.CLEANUP_MAP_RUNTIMES))
-                .executes(context -> CommandRunner.run(context, "Clean up map runtimes", () -> {
-                    int released = CommandManagers.require(context.getSource()).cleanupMapRuntimes();
-                    CommandOutput.send(context.getSource(), "Released " + released + " deferred map runtime(s).");
-                })))
             .then(Commands.literal("clone").requires(CommandAccess::administratorPlayer)
                 .then(Commands.argument("source", StringArgumentType.word()).suggests(MapCommandSuggestions::suggestCloneSourceIds)
                     .then(Commands.argument("new", StringArgumentType.word())
@@ -63,13 +50,13 @@ final class MapCommands {
                             CommandOutput.send(source, "Loading the map clone for editing.");
                         })))))
             .then(Commands.literal("preview").requires(CommandAccess::administratorPlayer)
-                .then(Commands.literal("exit").requires(CommandAvailability.capability(CommandCapability.CLOSE_PREVIEW))
+                .then(Commands.literal("exit").requires(CommandAccess::administratorPlayer)
                     .executes(context -> CommandRunner.run(context, "Exit map preview", () -> {
                         var source = context.getSource();
                         CommandManagers.require(source).exitMapPreview(source.getPlayerOrException().getUUID());
                         CommandOutput.send(source, "Preview closed. Loading previews will close when preparation finishes.");
                     })))
-                .then(Commands.argument("id", StringArgumentType.word()).requires(CommandAvailability.capability(CommandCapability.OPEN_PREVIEW)).suggests(MapCommandSuggestions::suggestUsableMapIds)
+                .then(Commands.argument("id", StringArgumentType.word()).requires(CommandAccess::administratorPlayer).suggests(MapCommandSuggestions::suggestUsableMapIds)
                     .executes(context -> CommandRunner.run(context, "Go to map", () -> {
                         var source = context.getSource();
                         CommandManagers.require(source).gotoMap(source.getPlayerOrException().getUUID(),
@@ -82,7 +69,7 @@ final class MapCommands {
                         .executes(context -> MapCommandValidation.validateMap(context,
                             com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "players"))))))
             .then(MapCreateCommands.tree())
-            .then(Commands.literal("delete").requires(CommandAvailability.capability(CommandCapability.DELETE_MAP))
+            .then(Commands.literal("delete").requires(CommandAccess::administrator)
                 .then(Commands.argument("id", StringArgumentType.word()).suggests((context, builder) -> {
                     var manager = CommandManagers.require(context.getSource());
                     return CommandSuggestions.suggest(builder, manager.maps().all().stream()

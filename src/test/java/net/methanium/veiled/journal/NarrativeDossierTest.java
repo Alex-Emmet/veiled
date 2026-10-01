@@ -14,6 +14,7 @@ import java.util.UUID;
 import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.game.history.FactContext;
 import net.methanium.veiled.game.history.MatchLedger;
+import net.methanium.veiled.game.history.NominationRecord;
 import net.methanium.veiled.game.history.RecordedFact;
 import net.methanium.veiled.game.history.VoteRecord;
 import net.methanium.veiled.game.information.InformationProvenance;
@@ -106,12 +107,13 @@ class NarrativeDossierTest {
         }
         ledger.vote(new VoteRecord(2, 8, nominee, UUID.randomUUID(), VoteIntent.YES,
             false, true, true, true, null, null));
+        ledger.nomination(new NominationRecord(2, 0, UUID.randomUUID(), nominee, 7));
         ledger.voteOutcome(2, 7, 1, nominee, List.of(), List.of(), 6, 3, 3,
-            true, 6, false, List.of());
+            true, 6, false, List.of(), null);
 
         var threads = new PostGameNarrativeAnalyzer(new JournalFormatter(Map.of(nominee, "VeiledDev3"))).analyze(ledger);
         assertTrue(threads.getFirst().narratorHint().contains("would still have qualified without it"));
-        assertEquals(8, threads.getFirst().supportingFacts().getFirst());
+        assertEquals(9, threads.getFirst().supportingFacts().getFirst());
     }
 
     @Test
@@ -123,8 +125,9 @@ class NarrativeDossierTest {
             ledger.vote(new VoteRecord(1, 4, nominee, UUID.randomUUID(), VoteIntent.YES,
                 !ghost, ghost, true, true, null, null));
         }
+        ledger.nomination(new NominationRecord(1, 0, UUID.randomUUID(), nominee, 4));
         ledger.voteOutcome(1, 4, 2, nominee, List.of(), List.of(), 3, 2, 3,
-            true, 3, false, List.of());
+            true, 3, false, List.of(), null);
 
         StoryThread thread = new PostGameNarrativeAnalyzer(new JournalFormatter(Map.of())).analyze(ledger).getFirst();
         assertTrue(thread.narratorHint().contains("ghost voting was required for qualification"));

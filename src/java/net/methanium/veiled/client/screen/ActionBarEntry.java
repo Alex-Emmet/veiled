@@ -80,4 +80,4 @@ record EarlyEndActionBarEntry() implements ActionBarEntry {
     @Override public boolean interactive() { return true; }
 }
 
-record ActionBarSlot(ActionBarEntry entry, int x, int y) {}
+record ActionBarSlot(ActionBarEntry entry, UiRect bounds) {}

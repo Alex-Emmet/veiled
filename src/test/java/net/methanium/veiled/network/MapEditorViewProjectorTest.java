@@ -27,7 +27,7 @@ class MapEditorViewProjectorTest {
             List.of(new PlayerSlot(first, second), new PlayerSlot(first, null)),
             List.of(second), GameConfigs.standard(), 0, second);
         MapEditorStatus status = new MapEditorStatus(UUID.randomUUID(), UUID.randomUUID(), 8,
-            true, true, false, definition, new ValidationReport(List.of()), "playerSlots[0].meetingSeat");
+            true, true, false, definition, new ValidationReport(List.of()));
 
         var view = MapEditorViewProjector.project(status, "veiled:editor_test");
 
@@ -39,7 +39,6 @@ class MapEditorViewProjectorTest {
         assertEquals(true, view.dirty());
         assertEquals(true, view.canUndo());
         assertEquals(false, view.canRedo());
-        assertEquals("playerSlots[0].meetingSeat", view.selectedMarker());
         assertEquals(0, view.slots().get(0).index());
         assertEquals(1, view.slots().get(1).index());
         assertNotNull(view.slots().get(0).house());

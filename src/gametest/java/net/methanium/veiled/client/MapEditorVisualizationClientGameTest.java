@@ -24,14 +24,14 @@ public final class MapEditorVisualizationClientGameTest implements FabricClientG
                 var meeting = new MapEditorRegionView(x, y, z, 5, 0, 0);
                 var house = new MapEditorRegionView(x - 2, y, z, 1, 90, 0);
                 var seat = new MapEditorRegionView(x + 2, y, z, 1, -90, 15);
-                ClientMapEditorState.update(new MapEditorView(UUID.randomUUID(), 12, "Editor render test",
+                ClientMapEditorState.update(new MapEditorView(UUID.randomUUID(), 12, 12, "Editor render test",
                     client.level.dimension().identifier().toString(), new MapEditorAreaView(x, z, 8),
                     new MapEditorRegionView(x, y, z - 2, 1, 0, 0), List.of(new MapEditorSlotView(0, house, seat),
                         new MapEditorSlotView(1, new MapEditorRegionView(x + 3, y, z + 3, 1, 180, 0),
                             new MapEditorRegionView(x, y, z + 3, 1, 180, 0))),
                     List.of(new MapEditorRegionView(x, y, z + 2, 1, 180, 0)),
                     List.of(new MapEditorIssueView(IssueSeverity.WARNING, "playerSlots[0].meetingSeat", "Terrain warning", "world")),
-                    meeting, true, true, false, "playerSlots[0].meetingSeat"));
+                     meeting, true, true, false));
                 ClientMapEditorState.overlay("pairing", true);
                 ClientMapEditorState.overlay("order", true);
                 player.setYRot(0);

@@ -45,7 +45,7 @@ class HarridanTest {
         GameSession session = setup();
         var harridan = session.players().getFirst();
         var target = session.players().get(1);
-        session.statuses().apply(new net.methanium.veiled.game.action.StatusApplication(
+        TestSessionFactory.applyStatus(session, new net.methanium.veiled.game.action.StatusApplication(
             harridan.id(), target.id(), CoreStatuses.VOTE_CURSE, 1));
         session.resolveEvent(voteProgress(target.id(), EffectiveVoteState.YES));
 
@@ -58,7 +58,7 @@ class HarridanTest {
         GameSession session = setup();
         var harridan = session.players().getFirst();
         var target = session.players().get(1);
-        session.statuses().apply(new net.methanium.veiled.game.action.StatusApplication(
+        TestSessionFactory.applyStatus(session, new net.methanium.veiled.game.action.StatusApplication(
             harridan.id(), target.id(), CoreStatuses.VOTE_CURSE, 1));
         session.resolveEvent(voteProgress(target.id(), EffectiveVoteState.NO));
 
@@ -71,7 +71,7 @@ class HarridanTest {
         GameSession session = setup();
         var harridan = session.players().getFirst();
         var target = session.players().get(1);
-        session.statuses().apply(new net.methanium.veiled.game.action.StatusApplication(
+        TestSessionFactory.applyStatus(session, new net.methanium.veiled.game.action.StatusApplication(
             harridan.id(), target.id(), CoreStatuses.VOTE_CURSE, 1));
         harridan.markDead();
         session.resolveEvent(voteProgress(target.id(), EffectiveVoteState.YES));

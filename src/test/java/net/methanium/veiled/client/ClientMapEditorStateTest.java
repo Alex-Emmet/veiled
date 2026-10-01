@@ -10,6 +10,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import net.methanium.veiled.network.view.MapEditorView;
+import net.methanium.veiled.map.EditorTarget;
+import net.methanium.veiled.map.EditorTargetKind;
 
 class ClientMapEditorStateTest {
     @AfterEach
@@ -37,6 +39,35 @@ class ClientMapEditorStateTest {
         assertEquals(session, ClientMapEditorState.view().sessionId());
         ClientMapEditorState.close(session);
         assertNull(ClientMapEditorState.view());
+        assertNull(ClientMapEditorState.selectedTarget());
+        org.junit.jupiter.api.Assertions.assertFalse(ClientMapEditorState.pointing());
+    }
+
+    @Test
+    void aNewSessionClearsSelectionAndPointing() {
+        UUID first = UUID.randomUUID();
+        ClientMapEditorState.update(view(first, 0));
+        ClientMapEditorState.select(EditorTarget.daySpawn());
+        ClientMapEditorState.togglePointing();
+
+        UUID next = UUID.randomUUID();
+        ClientMapEditorState.update(view(next, 0));
+
+        assertNull(ClientMapEditorState.selectedTarget());
+        org.junit.jupiter.api.Assertions.assertFalse(ClientMapEditorState.pointing());
+    }
+
+    @Test
+    void aRemovedSelectedSlotDisablesPointing() {
+        UUID session = UUID.randomUUID();
+        ClientMapEditorState.update(view(session, 0));
+        ClientMapEditorState.select(new EditorTarget(EditorTargetKind.HOUSE, 1));
+        ClientMapEditorState.setPointing(true);
+
+        ClientMapEditorState.update(view(session, 1));
+
+        assertNull(ClientMapEditorState.selectedTarget());
+        org.junit.jupiter.api.Assertions.assertFalse(ClientMapEditorState.pointing());
     }
 
     private static MapEditorView view(UUID session, long revision) {

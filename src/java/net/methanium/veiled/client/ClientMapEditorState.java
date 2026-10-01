@@ -3,9 +3,13 @@ package net.methanium.veiled.client;
 import java.util.UUID;
 
 import net.methanium.veiled.network.view.MapEditorView;
+import net.methanium.veiled.map.EditorTarget;
+import net.methanium.veiled.map.EditorTargetKind;
 
 public final class ClientMapEditorState {
     private static MapEditorView view;
+    private static EditorTarget selectedTarget;
+    private static boolean pointing;
     private static final java.util.Set<String> hiddenOverlays = new java.util.HashSet<>(java.util.Set.of("order", "pairing"));
 
     public static boolean overlay(String name) { return !hiddenOverlays.contains(name); }
@@ -21,18 +25,47 @@ public final class ClientMapEditorState {
         return view;
     }
 
+    public static EditorTarget selectedTarget() { return selectedTarget; }
+    public static void select(EditorTarget target) { selectedTarget = target; }
+    public static boolean pointing() { return pointing; }
+    public static void togglePointing() { pointing = view != null && selectedTarget != null && !pointing; }
+    public static void setPointing(boolean value) { pointing = value && view != null && selectedTarget != null; }
+
     public static void update(MapEditorView incoming) {
-        if (view != null && view.sessionId().equals(incoming.sessionId())
-                && incoming.revision() < view.revision()) return;
+        boolean newSession = view == null || !view.sessionId().equals(incoming.sessionId());
+        if (!newSession && incoming.viewRevision() < view.viewRevision()) return;
         view = incoming;
+        if (newSession) {
+            selectedTarget = null;
+            pointing = false;
+            return;
+        }
+        if (selectedTarget != null && !exists(incoming, selectedTarget)) {
+            selectedTarget = null;
+            pointing = false;
+        }
+    }
+
+    private static boolean exists(MapEditorView view, EditorTarget target) {
+        return switch (target.kind()) {
+            case DAY_SPAWN, MEETING_AREA -> true;
+            case HOUSE, SEAT -> target.index() < view.slots().size();
+            case EXECUTION -> target.index() < view.executionPositions().size();
+        };
     }
 
     public static void close(UUID sessionId) {
-        if (view != null && view.sessionId().equals(sessionId)) view = null;
+        if (view != null && view.sessionId().equals(sessionId)) {
+            view = null;
+            selectedTarget = null;
+            pointing = false;
+        }
     }
 
     public static void clear() {
         view = null;
+        selectedTarget = null;
+        pointing = false;
         hiddenOverlays.clear();
         hiddenOverlays.addAll(java.util.Set.of("order", "pairing"));
     }

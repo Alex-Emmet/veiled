@@ -16,7 +16,7 @@ public final class MapEditorHud {
             var view = ClientMapEditorState.view();
             if (view == null || minecraft.level == null || !minecraft.level.dimension().identifier().toString().equals(view.levelId())) return;
             var lines = new ArrayList<String>();
-            lines.add(view.mapId() + " | revision " + view.revision() + (view.dirty() ? " | unsaved" : " | saved"));
+            lines.add(view.mapId() + " | draft " + view.draftRevision() + (view.dirty() ? " | unsaved" : " | saved"));
             lines.add(view.slots().size() + " slots | " + view.executionPositions().size() + " execution positions");
             lines.add(view.issues().stream().filter(issue -> issue.severity() == IssueSeverity.ERROR).count() + " errors | "
                 + view.issues().stream().filter(issue -> issue.severity() == IssueSeverity.WARNING).count() + " warnings");
@@ -33,8 +33,12 @@ public final class MapEditorHud {
                     .filter(issue -> issue.path().equals(focus.path()) || issue.path().startsWith(focus.path() + "."))
                     .forEach(issue -> lines.add(issue.category() + " " + issue.severity() + ": " + issue.message()));
             }
-            lines.add("Selected: " + (view.selectedMarker().isEmpty() ? "none" : view.selectedMarker()));
-            lines.add("V: editor tools | right-click: place selected marker at your feet");
+            var selected = ClientMapEditorState.selectedTarget();
+            lines.add("Selected: " + (selected == null ? "none" : selected.validationPath()));
+            lines.add("Pointing: " + (ClientMapEditorState.pointing() ? "on" : "off"));
+            lines.add(ClientMapEditorState.pointing()
+                ? "N: stop pointing | right-click: define selected target"
+                : "N: pointing mode | right-click: normal interaction");
             int y = 8;
             for (String line : lines) {
                 for (var part : minecraft.font.split(net.minecraft.network.chat.Component.literal(line), Math.min(480, graphics.guiWidth() - 20))) {

@@ -1,0 +1,47 @@
+package net.methanium.veiled.network;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.util.List;
+import java.util.UUID;
+
+import org.junit.jupiter.api.Test;
+
+import io.netty.buffer.Unpooled;
+import net.methanium.veiled.map.EditorTarget;
+import net.methanium.veiled.map.EditorTargetKind;
+import net.methanium.veiled.map.MapEditorAction;
+import net.methanium.veiled.network.payload.MapEditorActionPayload;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+
+class MapEditorActionCodecTest {
+    @Test
+    void roundTripsEditorActionsAndTargets() {
+        var house = new EditorTarget(EditorTargetKind.HOUSE, 3);
+        var day = EditorTarget.daySpawn();
+        List<MapEditorAction> actions = List.of(
+            new MapEditorAction.Place(house), new MapEditorAction.Goto(day),
+            new MapEditorAction.Resize(house, 2.5), new MapEditorAction.SetVerticalTolerance(house, 4.0),
+            new MapEditorAction.Rotate(day, 90, -30), new MapEditorAction.Undo(), new MapEditorAction.Redo(),
+            new MapEditorAction.AddSlot(), new MapEditorAction.InsertSlot(2),
+            new MapEditorAction.RemoveSlot(1), new MapEditorAction.MoveSlot(1, 4),
+            new MapEditorAction.SwapSlots(0, 2), new MapEditorAction.AddExecution(3),
+            new MapEditorAction.RemoveExecution(0), new MapEditorAction.Save(),
+            new MapEditorAction.SaveAndExit(), new MapEditorAction.Cancel(),
+            new MapEditorAction.SetPlayAreaRadius(40), new MapEditorAction.SetPlayAreaCenter(),
+            new MapEditorAction.SetDisplayName("Test village"),
+            new MapEditorAction.SetGameDefault("morningTicks", "500"), new MapEditorAction.Clear(house));
+
+        for (MapEditorAction action : actions) {
+            var original = new MapEditorActionPayload(UUID.randomUUID(), 27, action);
+            RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
+            try {
+                MapEditorActionPayload.CODEC.encode(buffer, original);
+                assertEquals(original, MapEditorActionPayload.CODEC.decode(buffer));
+            } finally {
+                buffer.release();
+            }
+        }
+    }
+}

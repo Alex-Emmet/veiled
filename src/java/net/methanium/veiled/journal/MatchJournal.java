@@ -200,7 +200,14 @@ public final class MatchJournal implements AutoCloseable {
             line(QualificationNarrativeFormatter.describeBlock(format, block, vote.nominee()));
         }
         switch (update) {
-            case BoardUpdate.Rejected ignored -> line(format.player(vote.nominee()) + " does not enter the execution board.");
+            case BoardUpdate.Rejected rejected -> line(format.player(vote.nominee()) + " does not enter the execution board: "
+                + switch (rejected.reason()) {
+                    case NOMINEE_NOT_LIVING -> "the nominee is no longer living.";
+                    case PASSING_THRESHOLD_NOT_MET -> "the passing threshold was not met.";
+                    case QUALIFICATION_BLOCKED -> "a recorded qualification rule blocked the nomination.";
+                    case ALREADY_ON_BOARD -> "the nominee is already on the board.";
+                    case PLACEMENT_SCORE_TOO_LOW -> "the placement score was not high enough.";
+                });
             case BoardUpdate.Added added -> line(format.player(vote.nominee()) + " is added to the execution board with "
                 + added.entry().placementScore() + " placement score.");
             case BoardUpdate.Replaced replaced -> line(format.player(replaced.added().nominee()) + " replaces "

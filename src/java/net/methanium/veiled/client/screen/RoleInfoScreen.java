@@ -1,7 +1,7 @@
 package net.methanium.veiled.client.screen;
 
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.methanium.veiled.client.ClientRoleSetupState;
+import net.methanium.veiled.client.ClientRosterSetupState;
 import net.methanium.veiled.network.payload.SetRoleEnabledPayload;
 import net.methanium.veiled.network.view.RoleSetupEntryView;
 import net.methanium.veiled.network.view.RolePublicView;
@@ -30,20 +30,20 @@ public final class RoleInfoScreen extends VeiledSubScreen {
     }
 
     private void addSetupControls() {
-        RoleSetupEntryView entry = ClientRoleSetupState.entry(role.id()).orElse(null);
+        RoleSetupEntryView entry = ClientRosterSetupState.entry(role.id()).orElse(null);
         if (entry == null) return;
         Button checkbox = Button.builder(Component.literal(entry.enabled() ? "[x]" : "[ ]"), ignored ->
             ClientPlayNetworking.send(new SetRoleEnabledPayload(role.id(), !entry.enabled())))
             .bounds(width / 2 - 150, 28, 30, 20).build();
         addRenderableWidget(checkbox);
-        String stateKey = entry.guaranteed() ? "screen.veiled.role_setup.guaranteed"
-            : entry.impossible() ? "screen.veiled.role_setup.impossible" : "screen.veiled.role_setup.possible";
+        String stateKey = entry.guaranteed() ? "screen.veiled.roster_setup.guaranteed"
+            : entry.impossible() ? "screen.veiled.roster_setup.impossible" : "screen.veiled.roster_setup.possible";
         Button state = Button.builder(Component.translatable(stateKey), ignored -> {})
             .bounds(width / 2 - 116, 28, 156, 20).build();
         state.active = false;
         addRenderableWidget(state);
         Button toggle = Button.builder(Component.translatable(entry.enabled()
-                ? "screen.veiled.role_setup.disable" : "screen.veiled.role_setup.enable"), ignored ->
+                ? "screen.veiled.roster_setup.disable" : "screen.veiled.roster_setup.enable"), ignored ->
             ClientPlayNetworking.send(new SetRoleEnabledPayload(role.id(), !entry.enabled())))
             .bounds(width / 2 + 46, 28, 104, 20).build();
         addRenderableWidget(toggle);

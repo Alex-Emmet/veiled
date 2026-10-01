@@ -61,7 +61,7 @@ class ExorcistProfessorTest {
         var actor = session.players().getFirst();
         var ability = ability(actor, "exorcist_choose");
         ability.setExecutionMode(AbilityExecutionMode.DUD);
-        session.statuses().apply(new StatusApplication(actor.id(), actor.id(), CoreStatuses.POISONED, 1));
+        TestSessionFactory.applyStatus(session, new StatusApplication(actor.id(), actor.id(), CoreStatuses.POISONED, 1));
         session.ledger().abilityDecision(session.factContext(), new AbilityDecisionRecord(actor.id(), ability.instanceId(),
             "exorcist_choose", AbilityDecisionRecord.DecisionKind.SELECTED, target(session, 1)));
         assertTrue(resolve(session, 0, "exorcist_choose", target(session, 1)).effects().suppressions().isEmpty());

@@ -28,9 +28,9 @@ public final class MapEditorGeometryRenderer {
         for (var marker : MapEditorMarkers.markers(view)) {
             if (!ClientMapEditorState.overlay(marker.overlay()) || !MapEditorMarkers.visible(minecraft, marker.region())) continue;
             var region = marker.region();
-            var kind = ClientMapEditorState.overlay("issues") ? MapEditorIssueStyles.kind(view, marker.path(), marker.kind()) : marker.kind();
+            var kind = ClientMapEditorState.overlay("issues") ? MapEditorIssueStyles.kind(view, marker.target(), marker.kind()) : marker.kind();
             int color = 0xD0000000 | EditorMarkerStyle.textColor(kind);
-            float width = marker.equals(focus) || marker.path().equals(view.selectedMarker()) ? 4 : 2;
+            float width = marker.equals(focus) || marker.target().equals(ClientMapEditorState.selectedTarget()) ? 4 : 2;
             ring(lines, region.x(), region.y() + 0.08, region.z(), region.radius(), color, width,
                 kind == EditorMarkerKind.WARNING || kind == EditorMarkerKind.INVALID);
             if (marker.kind() != EditorMarkerKind.MEETING) {
