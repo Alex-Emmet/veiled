@@ -1,6 +1,118 @@
 {
   "format_version": "1.8.0",
   "animations": {
+    "point_right_hand": {
+      "loop": "hold_on_last_frame",
+      "animation_length": 0.125,
+      "bones": {
+        "right_arm": {
+          "rotation": {
+            "0.0": [0, 0, 0],
+            "0.125": [-87, 0, -2]
+          }
+        }
+      }
+    },
+    "point_left_hand": {
+      "loop": "hold_on_last_frame",
+      "animation_length": 0.125,
+      "bones": {
+        "left_arm": {
+          "rotation": {
+            "0.0": [0, 0, 0],
+            "0.125": [-87, 0, 2]
+          }
+        }
+      }
+    },
+    "raised_to_point_right_hand": {
+      "loop": "hold_on_last_frame",
+      "animation_length": 0.125,
+      "bones": {
+        "right_arm": {
+          "rotation": {
+            "0.0": [-170, 0, -8],
+            "0.125": [-87, 0, -2]
+          }
+        }
+      }
+    },
+    "raised_to_point_left_hand": {
+      "loop": "hold_on_last_frame",
+      "animation_length": 0.125,
+      "bones": {
+        "left_arm": {
+          "rotation": {
+            "0.0": [-170, 0, 8],
+            "0.125": [-87, 0, 2]
+          }
+        }
+      }
+    },
+    "point_to_raised_right_hand": {
+      "loop": "hold_on_last_frame",
+      "animation_length": 0.125,
+      "bones": {
+        "right_arm": {
+          "rotation": {
+            "0.0": [-87, 0, -2],
+            "0.125": [-170, 0, -8]
+          }
+        }
+      }
+    },
+    "point_to_raised_left_hand": {
+      "loop": "hold_on_last_frame",
+      "animation_length": 0.125,
+      "bones": {
+        "left_arm": {
+          "rotation": {
+            "0.0": [-87, 0, 2],
+            "0.125": [-170, 0, 8]
+          }
+        }
+      }
+    },
+    "right_hand_pointing": {
+      "loop": "hold_on_last_frame",
+      "bones": {
+        "right_arm": {
+          "rotation": [-87, 0, -2]
+        }
+      }
+    },
+    "left_hand_pointing": {
+      "loop": "hold_on_last_frame",
+      "bones": {
+        "left_arm": {
+          "rotation": [-87, 0, 2]
+        }
+      }
+    },
+    "lower_point_right_hand": {
+      "loop": false,
+      "animation_length": 0.125,
+      "bones": {
+        "right_arm": {
+          "rotation": {
+            "0.0": [-87, 0, -2],
+            "0.125": [0, 0, 0]
+          }
+        }
+      }
+    },
+    "lower_point_left_hand": {
+      "loop": false,
+      "animation_length": 0.125,
+      "bones": {
+        "left_arm": {
+          "rotation": {
+            "0.0": [-87, 0, 2],
+            "0.125": [0, 0, 0]
+          }
+        }
+      }
+    },
     "raise_right_hand": {
       "loop": "hold_on_last_frame",
       "animation_length": 0.25,

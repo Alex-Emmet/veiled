@@ -148,7 +148,7 @@ class RosterAllocatorTest {
         var content = ContentCatalog.fromRegistries();
 
         assertTrue(new RosterPlanner(content).findAny(preset, 4).isPresent());
-        assertFalse(validate(content, preset, 4).valid());
+        assertTrue(validate(content, preset, 4).valid());
         for (int seed = 0; seed < 50; seed++) {
             var roster = new RosterAllocator(content).allocate(players(4), preset, List.of(), new Random(seed));
             assertTrue(RosterPreflight.validate(preset, roster, content).isEmpty());

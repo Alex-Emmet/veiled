@@ -14,16 +14,21 @@ public final class MapGeometryValidator {
         if (map == null || map.playArea() == null) return new ValidationReport(issues);
         CircularPlayArea area = map.playArea();
         requireInside(area, map.daySpawn(), "daySpawn", issues);
+        requireInside(area, map.meetingArea(), "meetingArea", issues);
         for (int index = 0; index < map.playerSlots().size(); index++) {
             PlayerSlot slot = map.playerSlots().get(index);
             if (slot == null) continue;
             requireInside(area, slot.house(), "playerSlots[" + index + "].house", issues);
             requireInside(area, slot.meetingSeat(), "playerSlots[" + index + "].meetingSeat", issues);
+            requireInsideMeetingArea(map.meetingArea(), slot.meetingSeat(),
+                "playerSlots[" + index + "].meetingSeat", issues);
         }
         warnOverlaps(map.playerSlots().stream().map(slot -> slot == null ? null : slot.meetingSeat()).toList(),
             index -> "playerSlots[" + index + "].meetingSeat", "Meeting seat", issues);
         for (int index = 0; index < map.executionPositions().size(); index++) {
             requireInside(area, map.executionPositions().get(index), "executionPositions[" + index + "]", issues);
+            requireInsideMeetingArea(map.meetingArea(), map.executionPositions().get(index),
+                "executionPositions[" + index + "]", issues);
         }
         warnOverlaps(map.executionPositions(), index -> "executionPositions[" + index + "]", "Execution position", issues);
         warnSeatExecutionOverlaps(map, issues);
@@ -33,6 +38,15 @@ public final class MapGeometryValidator {
     private static void requireInside(CircularPlayArea area, PositionRegion region, String path, List<ValidationIssue> issues) {
         if (region != null && !area.contains(region)) {
             issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.position.outside_play_area", path, "Position region extends outside the play area"));
+        }
+    }
+
+    private static void requireInsideMeetingArea(PositionRegion area, PositionRegion region, String path,
+            List<ValidationIssue> issues) {
+        if (area == null || region == null) return;
+        if (!area.horizontalRegion().contains(region.horizontalRegion())) {
+            issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.position.outside_meeting_area", path,
+                "Position region extends outside the meeting area"));
         }
     }
 
@@ -73,9 +87,9 @@ public final class MapGeometryValidator {
 
     private static boolean overlaps(PositionRegion a, PositionRegion b) {
         double dx = a.x() - b.x();
-        double dy = a.y() - b.y();
         double dz = a.z() - b.z();
         double radii = a.radius() + b.radius();
-        return dx * dx + dy * dy + dz * dz < radii * radii;
+        return Math.abs(a.y() - b.y()) < a.target().verticalTolerance() + b.target().verticalTolerance()
+            && dx * dx + dz * dz < radii * radii;
     }
 }

@@ -1,7 +1,24 @@
 package net.methanium.veiled.game.ability;
 
+import java.util.Set;
+import java.util.UUID;
+
 public record TargetSpec(TargetInputKind kind, int minimumPlayers, int maximumPlayers,
-        boolean livingOnly, boolean allowSelf, TargetLifeView lifeView) {
+        TargetLifeRequirement life, boolean allowSelf, TargetLifeView lifeView, Set<UUID> excludedPlayers) {
+    public TargetSpec {
+        java.util.Objects.requireNonNull(kind);
+        java.util.Objects.requireNonNull(life);
+        java.util.Objects.requireNonNull(lifeView);
+        excludedPlayers = Set.copyOf(excludedPlayers);
+        if (minimumPlayers < 0 || maximumPlayers < minimumPlayers) {
+            throw new IllegalArgumentException("Invalid target player limits");
+        }
+    }
+    public TargetSpec(TargetInputKind kind, int minimumPlayers, int maximumPlayers,
+            boolean livingOnly, boolean allowSelf, TargetLifeView lifeView) {
+        this(kind, minimumPlayers, maximumPlayers, livingOnly ? TargetLifeRequirement.LIVING : TargetLifeRequirement.ANY,
+            allowSelf, lifeView, Set.of());
+    }
     public TargetSpec(TargetInputKind kind, int minimumPlayers, int maximumPlayers,
             boolean livingOnly, boolean allowSelf) {
         this(kind, minimumPlayers, maximumPlayers, livingOnly, allowSelf, TargetLifeView.AUTHORITATIVE);
@@ -9,6 +26,19 @@ public record TargetSpec(TargetInputKind kind, int minimumPlayers, int maximumPl
     public static TargetSpec none() { return new TargetSpec(TargetInputKind.NONE, 0, 0, false, false); }
     public static TargetSpec player(boolean livingOnly, boolean allowSelf) {
         return new TargetSpec(TargetInputKind.PLAYER, 1, 1, livingOnly, allowSelf);
+    }
+    public static TargetSpec player(TargetLifeRequirement life, boolean allowSelf) {
+        return new TargetSpec(TargetInputKind.PLAYER, 1, 1, life, allowSelf, TargetLifeView.AUTHORITATIVE, Set.of());
+    }
+    public static TargetSpec playerList(int minimum, int maximum, TargetLifeRequirement life, boolean allowSelf) {
+        return new TargetSpec(TargetInputKind.PLAYER_LIST, minimum, maximum, life, allowSelf,
+            TargetLifeView.AUTHORITATIVE, Set.of());
+    }
+    public TargetSpec withExcludedPlayers(Set<UUID> players) {
+        return new TargetSpec(kind, minimumPlayers, maximumPlayers, life, allowSelf, lifeView, players);
+    }
+    public TargetSpec withLifeView(TargetLifeView view) {
+        return new TargetSpec(kind, minimumPlayers, maximumPlayers, life, allowSelf, view, excludedPlayers);
     }
     public static TargetSpec publicPlayer(boolean livingOnly, boolean allowSelf) {
         return new TargetSpec(TargetInputKind.PLAYER, 1, 1, livingOnly, allowSelf, TargetLifeView.PUBLIC);

@@ -22,20 +22,20 @@ final class RoleCommands {
 
     static void register(com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> root) {
         root.then(Commands.literal("role").requires(VeiledPermissions::canAdminister)
-            .then(Commands.literal("setup").requires(CommandAvailability::adminCanConfigure)
+            .then(Commands.literal("setup").requires(CommandAvailability.capability(CommandCapability.CONFIGURE_PLAYER))
                 .executes(context -> CommandRunner.run(context, "Open role setup", () -> {
                     ServerPlayer player = context.getSource().getPlayerOrException();
                     GameManager manager = manager(context.getSource());
                     ServerPlayNetworking.send(player, new RoleSetupPayload(manager.roleSetupView(), true));
                 })))
-            .then(Commands.literal("enable").requires(CommandAvailability::adminCanEnableRole)
+            .then(Commands.literal("enable").requires(CommandAvailability.capability(CommandCapability.ENABLE_ROLE))
                 .then(Commands.argument("id", StringArgumentType.word()).suggests(RoleCommands::suggestEnable)
                     .executes(context -> CommandRunner.run(context, "Enable role", () -> {
                         String id = StringArgumentType.getString(context, "id");
                         manager(context.getSource()).setRoleEnabled(id, true);
                         CommandOutput.send(context.getSource(), "Enabled role '" + id + "'.");
                     }))))
-            .then(Commands.literal("disable").requires(CommandAvailability::adminCanDisableRole)
+            .then(Commands.literal("disable").requires(CommandAvailability.capability(CommandCapability.DISABLE_ROLE))
                 .then(Commands.argument("id", StringArgumentType.word()).suggests(RoleCommands::suggestDisable)
                     .executes(context -> CommandRunner.run(context, "Disable role", () -> {
                         String id = StringArgumentType.getString(context, "id");
@@ -45,6 +45,7 @@ final class RoleCommands {
             .then(Commands.literal("list").executes(context -> {
                 GameManager manager = manager(context.getSource());
                 var enabled = manager.configuredRoleIds();
+                CommandOutput.send(context.getSource(), "Next match role configuration");
                 CommandOutput.send(context.getSource(), RoleRegistry.all().stream()
                     .map(RoleDefinition::id)
                     .map(id -> id + "=" + (enabled.contains(id) ? "enabled" : "disabled"))

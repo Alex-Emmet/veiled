@@ -108,7 +108,9 @@ class VoteResolverTest {
         long beforeNomination = meeting.discussionRemainingTicks();
 
         meeting.nominate(nominator.id(), nominee.id());
-        long voteStart = start + 40 + session.config().nominationDelayTicks();
+        long returnEnd = session.currentTick() + 400;
+        meeting.tick(returnEnd);
+        long voteStart = returnEnd + session.config().nominationDelayTicks();
         meeting.tick(voteStart);
         assertEquals(beforeNomination, meeting.discussionRemainingTicks());
 
@@ -278,8 +280,12 @@ class VoteResolverTest {
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(count, 0, 0, 0));
         var map = new MapDefinition(
             MapDefinition.CURRENT_SCHEMA, "test", "test", "minecraft:overworld", null, null,
-            List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)),
-            net.methanium.veiled.config.GameConfigs.standard(), 0
+            java.util.stream.IntStream.range(0, count).mapToObj(index ->
+                new net.methanium.veiled.map.PlayerSlot(new PositionRegion(index, 0, 0, 0, 0, 1),
+                    new PositionRegion(index, 0, 0, 0, 0, 1))).toList(),
+            List.of(new PositionRegion(0, 0, 0, 0, 0, 1)),
+            net.methanium.veiled.config.GameConfigs.standard(), 0,
+            new PositionRegion(0, 0, 0, 0, 0, count + 2)
         );
         return TestSessionFactory.create(MatchId.create(), config, rosterConfiguration, ids, map, roster);
     }

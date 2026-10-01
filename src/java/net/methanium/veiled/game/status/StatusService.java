@@ -46,6 +46,7 @@ public final class StatusService {
     }
 
     public void expire(StatusExpiry expiry) {
+        session.suppressions().expire(expiry);
         for (GamePlayer player : session.players()) {
             boolean removed = player.statuses().removeIf(status -> status.definition().expiry() == expiry);
             if (removed) session.audit("status_expired", player.id() + ":" + expiry);

@@ -27,12 +27,12 @@ class RosterConfigurationValidatorTest {
         assertTrue(result.issues().stream().anyMatch(issue -> issue.code().equals("roster.player_count")));
     }
 
-    @Test void rejectsPubliclyGuaranteedRole() {
+    @Test void allowsPubliclyGuaranteedImp() {
         var result = validator.validate(new RosterConfiguration(new RosterCounts(2, 1, 0, 1), Set.of(
             "washerwoman", "chef", "monk", "empath", "butler", "saint", "recluse", "imp")), 4);
-        assertFalse(result.valid());
+        assertTrue(result.valid());
         assertEquals(Set.of("imp"), result.guaranteedRoles());
-        assertTrue(result.issues().stream().anyMatch(issue -> issue.code().equals("roster.guaranteed.imp")));
+        assertTrue(result.issues().isEmpty());
     }
 
     @Test void alternativeInstigatorRemovesGuarantee() {

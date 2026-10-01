@@ -1,0 +1,35 @@
+package net.methanium.veiled.client.screen;
+
+import net.methanium.veiled.text.GameTerm;
+import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
+
+final class RoleBookTermStyle {
+    private RoleBookTermStyle() {}
+
+    static Component style(GameTerm term, Component visible) {
+        ChatFormatting color = color(term);
+        return visible.copy().withStyle(style -> style.withColor(color)
+            .withHoverEvent(new HoverEvent.ShowText(Component.empty()
+                .append(Component.translatable(term.nameTranslationKey()).withStyle(color, ChatFormatting.BOLD))
+                .append("\n")
+                .append(Component.translatable(term.descriptionTranslationKey()).withStyle(ChatFormatting.GRAY)))));
+    }
+
+    private static ChatFormatting color(GameTerm term) {
+        return switch (term) {
+            case REGISTRATION, TRUE_IDENTITY, IN_PLAY, UNRELIABLE_INFORMATION, APPARENT_ROLE,
+                 POSSIBLE_ROLE, DUD_ABILITY, POISONED, GRIMOIRE -> ChatFormatting.DARK_PURPLE;
+            case GOOD, SAFE, LIVING, RETURN_TO_LIFE -> ChatFormatting.DARK_GREEN;
+            case EVIL, INSTIGATOR_NIGHT_KILL, UNSTOPPABLE, EXECUTION, INSTIGATOR, SUCCESSION -> ChatFormatting.DARK_RED;
+            case VILLAGER, NEIGHBOUR, ALIVE_NEIGHBOUR -> ChatFormatting.DARK_AQUA;
+            case BURDENER -> ChatFormatting.GOLD;
+            case ACCOMPLICE -> ChatFormatting.RED;
+            case BASE_VOTE, VALID_YES_VOTE, PASSING_THRESHOLD, REQUIRED_YES, PLACEMENT_SCORE,
+                 QUALIFY_FOR_EXECUTION_BOARD, EXECUTION_BOARD, NOMINATION, NOMINATOR, NOMINEE,
+                 EFFECTIVE_VOTE -> ChatFormatting.BLUE;
+            case DEAD -> ChatFormatting.DARK_GRAY;
+        };
+    }
+}

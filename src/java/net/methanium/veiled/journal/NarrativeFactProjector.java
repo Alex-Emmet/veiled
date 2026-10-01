@@ -1,0 +1,82 @@
+package net.methanium.veiled.journal;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.stream.Collectors;
+import net.methanium.veiled.game.death.DeathRecord;
+import net.methanium.veiled.game.history.ExecutionRecord;
+import net.methanium.veiled.game.history.KnowledgeGrantRecord;
+import net.methanium.veiled.game.history.MatchLedger;
+import net.methanium.veiled.game.history.MatchOutcomeRecord;
+import net.methanium.veiled.game.history.NightLethalAttemptRecord;
+import net.methanium.veiled.game.history.NightProtectionRecord;
+import net.methanium.veiled.game.history.NightStatusApplicationRecord;
+import net.methanium.veiled.game.history.NominationRecord;
+import net.methanium.veiled.game.history.RecordedFact;
+import net.methanium.veiled.game.history.RoleChangeRecord;
+import net.methanium.veiled.game.history.VoteOutcomeRecord;
+import net.methanium.veiled.game.history.VoteRecord;
+import net.methanium.veiled.game.information.Observation;
+
+final class NarrativeFactProjector {
+    private final JournalFormatter format;
+    private final NarrativeSourceLabeler labels;
+    private final JournalInformationRenderer information;
+
+    NarrativeFactProjector(JournalFormatter format, NarrativeSourceLabeler labels) {
+        this.format = format;
+        this.labels = labels;
+        information = new JournalInformationRenderer(format);
+    }
+
+    List<NarrativeFact> project(MatchLedger ledger, List<StoryThread> threads) {
+        var selected = threads.stream().flatMap(thread -> thread.supportingFacts().stream()).collect(Collectors.toSet());
+        return ledger.timeline().stream().filter(fact -> selected.contains(fact.id()))
+            .map(this::project).flatMap(Optional::stream).toList();
+    }
+
+    private Optional<NarrativeFact> project(RecordedFact<?> fact) {
+        String description = describe(fact.value());
+        if (description == null) return Optional.empty();
+        return Optional.of(new NarrativeFact(fact.id(), fact.context().round(),
+            NarrativeVocabulary.phase(fact.context().phase()), description));
+    }
+
+    private String describe(Object value) {
+        if (value instanceof Observation observation) return format.player(observation.observer()) + " received "
+            + information.render(observation, observation.deliveredValue()) + ".";
+        if (value instanceof KnowledgeGrantRecord grant) return format.player(grant.recipient()) + " received "
+            + information.render(grant.sourceAbilityId(), grant.entry().value()) + ".";
+        if (value instanceof NominationRecord nomination) return format.player(nomination.nominator())
+            + " nominated " + format.player(nomination.nominee()) + ".";
+        if (value instanceof VoteRecord vote) return format.player(vote.voter())
+            + (vote.effectiveYes() ? " cast an effective YES vote" : " did not cast an effective YES vote")
+            + " on " + format.player(vote.nominee()) + "'s nomination."
+            + (vote.consumedDeadYes() ? " Their ghost vote was spent." : "");
+        if (value instanceof VoteOutcomeRecord vote) return format.player(vote.nominee()) + "'s nomination "
+            + (vote.qualified() ? "qualified" : "did not qualify") + " with " + vote.yesVotes() + " effective YES votes"
+            + (vote.thresholdBypassed() ? "; the passing threshold was bypassed"
+                : "; the qualification score was " + vote.qualificationScore())
+            + (!vote.qualificationBlockSources().isEmpty() ? "; a game effect blocked qualification" : "")
+            + (vote.placementScore() != vote.yesVotes() ? "; the placement score was " + vote.placementScore() : "") + ".";
+        if (value instanceof ExecutionRecord execution) return format.player(execution.player()) + " was executed.";
+        if (value instanceof DeathRecord death) return format.player(death.victim()) + " died from "
+            + NarrativeVocabulary.deathCause(death.cause()) + ".";
+        if (value instanceof RoleChangeRecord change) return format.player(change.player()) + " changed from "
+            + format.role(change.previousRole()) + " to " + format.role(change.newRole()) + ".";
+        if (value instanceof NightProtectionRecord protection) return format.player(protection.actor())
+            + " protected " + format.player(protection.target()) + " through " + labels.effect(protection.abilityId()) + ".";
+        if (value instanceof NightLethalAttemptRecord attempt) return format.player(attempt.actor())
+            + " targeted " + format.player(attempt.target()) + " with " + labels.effect(attempt.abilityId()) + ".";
+        if (value instanceof NightStatusApplicationRecord status) {
+            String name = NarrativeStatusCausality.statusName(status.statusId());
+            if (name == null) return null;
+            return format.player(status.actor()) + " applied a " + name + " to " + format.player(status.target()) + ".";
+        }
+        if (value instanceof MatchOutcomeRecord outcome) return "Victory was evaluated after fact #"
+            + outcome.evaluatedAfterFactId() + "."
+            + (outcome.outcome().reasonTranslationKey() == null ? "" : " "
+                + EnglishCatalog.plainText(outcome.outcome().reasonTranslationKey()));
+        return null;
+    }
+}

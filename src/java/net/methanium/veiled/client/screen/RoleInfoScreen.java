@@ -14,26 +14,17 @@ import net.methanium.veiled.client.VeiledRoleText;
 
 public final class RoleInfoScreen extends VeiledSubScreen {
     private final RolePublicView role;
-    private final RoleInfoMode mode;
-
     public RoleInfoScreen(Screen back, RolePublicView role) {
-        this(back, role, RoleInfoMode.READ_ONLY);
-    }
-
-    public RoleInfoScreen(Screen back, RolePublicView role, RoleInfoMode mode) {
         super(back, net.methanium.veiled.client.VeiledRoleText.roleName(role));
         this.role = role;
-        this.mode = mode;
     }
-
-    public boolean roleSetupMode() { return mode == RoleInfoMode.PREMATCH_SETUP; }
 
     @Override
     public void refreshFromView() { clearWidgets(); init(); }
 
     @Override
     protected void init() {
-        if (roleSetupMode()) addSetupControls();
+        addSetupControls();
         addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), ignored -> goBack())
             .bounds(width / 2 - 100, height - 34, 200, 20).build());
     }
@@ -62,7 +53,7 @@ public final class RoleInfoScreen extends VeiledSubScreen {
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
         super.extractRenderState(graphics, mouseX, mouseY, delta);
         int left = width / 2 - 150;
-        int y = roleSetupMode() ? 64 : 42;
+        int y = 64;
         Component identity = Component.empty().append(VeiledRoleText.archetype(role))
             .append(Component.literal(" · ").withStyle(ChatFormatting.DARK_GRAY)).append(VeiledRoleText.team(role));
         graphics.text(font, identity, left, y, 0xFFFFFFFF, true);
@@ -71,21 +62,15 @@ public final class RoleInfoScreen extends VeiledSubScreen {
         y += font.lineHeight + 8;
         graphics.text(font, Component.translatable("screen.veiled.role.ability").withStyle(ChatFormatting.BOLD), left, y, 0xFFFFFFFF, true);
         y += font.lineHeight + 3;
-        y = drawWrapped(graphics, Component.translatable(role.ability()), left, y, 300, 2);
+        y = RoleBookTextRenderer.drawWrapped(graphics, font,
+            RoleBookText.translated(role.ability()).copy().withStyle(ChatFormatting.WHITE), left, y, 300);
         y += 7;
         graphics.text(font, Component.translatable("screen.veiled.role.after_death").withStyle(ChatFormatting.GRAY, ChatFormatting.BOLD), left, y, 0xFFFFFFFF, true);
         y += font.lineHeight + 3;
-        y = drawWrapped(graphics, Component.translatable(role.afterDeath()).withStyle(ChatFormatting.GRAY), left, y, 300, 2);
+        y = RoleBookTextRenderer.drawWrapped(graphics, font,
+            RoleBookText.translated(role.afterDeath()).copy().withStyle(ChatFormatting.GRAY), left, y, 300);
         y += 9;
         drawScores(graphics, left, y);
-    }
-
-    private int drawWrapped(GuiGraphicsExtractor graphics, Component text, int x, int y, int width, int gap) {
-        for (var line : font.split(text, width)) {
-            graphics.text(font, line, x, y, 0xFFFFFFFF, true);
-            y += font.lineHeight + gap;
-        }
-        return y;
     }
 
     private void drawScores(GuiGraphicsExtractor graphics, int x, int y) {

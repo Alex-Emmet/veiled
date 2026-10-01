@@ -36,7 +36,7 @@ class JournalFormatterTest {
         List<StoryThread> threads = new PostGameNarrativeAnalyzer(
             new JournalFormatter(Map.of(player, "Alice"))).analyze(ledger);
 
-        assertTrue(threads.getFirst().narratorHint().contains("Information dysfunction applied"));
+        assertTrue(threads.getFirst().narratorHint().contains("the recorded information was unreliable"));
     }
 
     @Test

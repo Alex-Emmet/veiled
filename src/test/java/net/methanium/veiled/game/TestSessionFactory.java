@@ -56,7 +56,8 @@ final class TestSessionFactory {
             java.util.stream.IntStream.range(0, roleIds.length).mapToObj(index ->
                 new net.methanium.veiled.map.PlayerSlot(new PositionRegion(index, 0, 0, 0, 0, 1),
                     new PositionRegion(index, 0, 0, 0, 0, 1))).toList(),
-            List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), GameConfigs.standard(), 0);
+            List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), GameConfigs.standard(), 0,
+            new PositionRegion(0, 0, 0, 0, 0, roleIds.length + 2));
         GameSession session = create(MatchId.create(), config, configuration, ids, map, roster);
         for (int index = 0; index < ids.size(); index++) {
             session.player(ids.get(index)).setRole(new net.methanium.veiled.game.role.RoleInstance(roles.get(index)));
@@ -79,7 +80,11 @@ final class TestSessionFactory {
             1, 1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1);
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(count, 0, 0, 0));
         var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "test", "minecraft:overworld", null, null,
-            List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), GameConfigs.standard(), 0);
+            java.util.stream.IntStream.range(0, count).mapToObj(index ->
+                new net.methanium.veiled.map.PlayerSlot(new PositionRegion(index, 0, 0, 0, 0, 1),
+                    new PositionRegion(index, 0, 0, 0, 0, 1))).toList(),
+            List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), GameConfigs.standard(), 0,
+            new PositionRegion(0, 0, 0, 0, 0, count + 2));
         return create(MatchId.create(), config, configuration, ids, map, roster);
     }
 
@@ -97,7 +102,11 @@ final class TestSessionFactory {
             net.methanium.veiled.game.role.RosterConfiguration configuration, List<UUID> ids,
             MapDefinition map, RoleRoster roster) {
         var players = new java.util.LinkedHashMap<UUID, GamePlayer>();
-        for (UUID id : ids) players.put(id, new GamePlayer(id, config.deadYesVoteLimit()));
+        for (UUID id : ids) {
+            GamePlayer player = new GamePlayer(id, config.deadYesVoteLimit());
+            player.setSeatIndex(players.size());
+            players.put(id, player);
+        }
         return new GameSession(matchId, new FakeMatchHost(), config, configuration, map, players, roster,
             0L, new HandStateService(), new net.methanium.veiled.debug.InMemoryMatchAuditStore(),
             ContentCatalog.fromRegistries());

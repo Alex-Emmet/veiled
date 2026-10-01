@@ -1,0 +1,29 @@
+package net.methanium.veiled.network;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import net.methanium.veiled.game.ContentCatalog;
+import net.methanium.veiled.game.ability.AbilityRegistry;
+import net.methanium.veiled.game.role.RoleRegistry;
+import net.methanium.veiled.game.role.RosterConfiguration;
+import net.methanium.veiled.game.role.RosterCounts;
+import net.methanium.veiled.network.view.RosterConfigurationView;
+
+class BookReferenceProjectorTest {
+    @Test
+    void disablingRolesOnlyChangesPublicAvailability() {
+        AbilityRegistry.initialize();
+        RoleRegistry.initialize();
+        var content = ContentCatalog.fromRegistries();
+        var counts = new RosterCounts(5, 0, 1, 1);
+        var full = BookReferenceProjector.project(2, content, new RosterConfiguration(counts, content.roles().keySet()));
+        var limited = BookReferenceProjector.project(3, content, new RosterConfiguration(counts, Set.of("chef", "baron", "imp")));
+        assertEquals(content.allRoles().size(), full.roles().size());
+        assertEquals(full.roles(), limited.roles());
+        assertEquals(java.util.List.of("baron", "chef", "imp"), limited.availableRoleIds());
+        assertEquals(new RosterConfigurationView(5, 0, 1, 1), limited.baseRoster());
+        assertEquals(3, limited.revision());
+    }
+}

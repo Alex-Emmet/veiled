@@ -24,7 +24,8 @@ class MapEditorViewCodecTest {
             new MapEditorAreaView(1, 2, 30), new MapEditorRegionView(3, 4, 5, 2),
             List.of(new MapEditorSlotView(0, new MapEditorRegionView(6, 7, 8, 2), null)),
             List.of(new MapEditorRegionView(9, 10, 11, 1)),
-            List.of(new MapEditorIssueView(IssueSeverity.WARNING, "playerSlots[0].house", "overlap")));
+            List.of(new MapEditorIssueView(IssueSeverity.WARNING, "playerSlots[0].house", "overlap")),
+            new MapEditorRegionView(12, 13, 14, 15, 90, -30), true, true, false, "playerSlots[0].house");
         RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
         try {
             MapEditorViewCodec.CODEC.encode(buffer, original);

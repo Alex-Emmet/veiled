@@ -138,11 +138,17 @@ public final class AbilityBuilders {
     public static void nightAction(String id, TargetRule targetRule, TargetSpec targetSpec,
             AbilityAvailabilityRule availability, int uses, UseResetPolicy reset, ActionPolicy policy,
             AbilityEffect effect) {
+        nightAction(id, targetRule, targetSpec, availability, uses, reset, policy, DysfunctionPolicy.NO_EFFECT, effect);
+    }
+
+    public static void nightAction(String id, TargetRule targetRule, TargetSpec targetSpec,
+            AbilityAvailabilityRule availability, int uses, UseResetPolicy reset, ActionPolicy policy,
+            DysfunctionPolicy dysfunctionPolicy, AbilityEffect effect) {
         register(id, AbilityTrigger.ACTIVE_NIGHT, ActionWindow.NIGHT, policy.resolutionTiming(),
             policy.resolutionStep(), policy.deliveryTiming(), policy.consumptionTiming(), reset,
             policy.ownerLifePolicy(), policy.pendingDeathPolicy(), targetRule, availability, targetSpec,
             null, TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, ActionVisibility.PRIVATE,
-            uses, effect, null, DysfunctionPolicy.NO_EFFECT, ChoiceRequirement.OPTIONAL,
+            uses, effect, null, dysfunctionPolicy, ChoiceRequirement.OPTIONAL,
             PromptTimeoutPolicies.SKIP, policy.targetValidationPolicy());
     }
 
@@ -261,7 +267,7 @@ public final class AbilityBuilders {
             PromptVisibility promptVisibility, ActionVisibility actionVisibility, ChoiceRequirement choiceRequirement,
             PromptTimeoutPolicy timeoutPolicy, TargetValidationPolicy validationPolicy,
             DysfunctionPolicy policy, AbilityEffect effect) {
-        AbilityRegistry.register(new AbilityDefinition(id, "ability.veiled." + id + ".name",
+        AbilityRegistry.register(new AbilityDefinition(id, abilityNameTranslationKey(id),
             "ability.veiled." + id + ".description", trigger, ActionWindow.NONE, ResolutionTiming.IMMEDIATE,
             ResolutionStep.DEATH_EFFECTS, DeliveryTiming.IMMEDIATE, ConsumptionTiming.ON_SUCCESS,
             UseResetPolicy.NEVER, life, PendingActionDeathPolicy.RESOLVE_AFTER_DEATH, validationPolicy,
@@ -332,12 +338,20 @@ public final class AbilityBuilders {
             AbilityEffect effect, EventRule eventRule, DysfunctionPolicy dysfunctionPolicy,
             ChoiceRequirement choiceRequirement, PromptTimeoutPolicy timeoutPolicy,
             TargetValidationPolicy targetValidation) {
-        AbilityRegistry.register(new AbilityDefinition(id, "ability.veiled." + id + ".name",
+        AbilityRegistry.register(new AbilityDefinition(id, abilityNameTranslationKey(id),
             "ability.veiled." + id + ".description", trigger, window, timing,
             step, delivery, consumption, reset, life, pendingDeath,
             targetValidation, uses, rule, effect, availability, spec,
             targetSpecResolver, interaction, promptVisibility, visibility, eventRule,
             choiceRequirement, timeoutPolicy, dysfunctionPolicy));
+    }
+
+    private static String abilityNameTranslationKey(String id) {
+        return switch (id) {
+            case "godfather_kill", "imp_kill" -> "ability.veiled.common.kill.name";
+            case "shabaloth_kill", "greater_imp_kill" -> "ability.veiled.common.kill_two.name";
+            default -> "ability.veiled." + id + ".name";
+        };
     }
 
     private static PromptTimeoutPolicy defaultPromptTimeout(TriggerInteraction interaction,

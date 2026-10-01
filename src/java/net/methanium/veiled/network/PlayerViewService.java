@@ -34,8 +34,6 @@ import net.methanium.veiled.network.view.FinalPlayerView;
 import net.methanium.veiled.network.view.PositionView;
 import net.methanium.veiled.network.view.PublicActionView;
 import net.methanium.veiled.network.view.RolePublicView;
-import net.methanium.veiled.network.view.RoleGuideEntryView;
-import net.methanium.veiled.network.view.RoleGuideCategory;
 
 public final class PlayerViewService {
     public PlayerGameView build(GameSession session, UUID viewerId) {
@@ -69,7 +67,7 @@ public final class PlayerViewService {
             viewer.abilities().stream().map(ability -> ability(session, viewer, ability)).toList(),
             prompts(session, viewer),
             viewer.knowledge().entries().stream().map(entry -> new KnowledgeView(
-                entry.type(), entry.targetPlayer(), entry.value(), entry.source(), entry.round(), entry.phase()
+                entry.type(), entry.subject(), entry.value(), entry.source(), entry.round(), entry.phase()
             )).toList(),
             badTeamMembers(session, viewer),
             players,
@@ -80,7 +78,6 @@ public final class PlayerViewService {
                 AbilityTargetData.from(record.target())
             )).toList(),
             rosterConfiguration(session),
-            roleGuide(session, viewer, role.id()),
             position(session, viewerId),
             new net.methanium.veiled.network.view.NominationView(
                 session.phase() == MatchPhase.MEETING && session.meeting().state() == MeetingState.DISCUSSION
@@ -128,11 +125,6 @@ public final class PlayerViewService {
             ))
             .toList();
     }
-
-    private List<RoleGuideEntryView> roleGuide(GameSession session, GamePlayer viewer, String ownRoleId) {
-        return RoleGuideProjector.project(session, viewer, ownRoleId);
-    }
-
 
     private GameResultView result(GameSession session) {
         var outcome = session.outcome();

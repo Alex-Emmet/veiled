@@ -7,21 +7,37 @@ import net.methanium.veiled.game.DeathCause;
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.action.ExecutionEffect;
 import net.methanium.veiled.game.history.ExecutionRecord;
+import net.methanium.veiled.game.event.GameEvent;
 
 public final class ExecutionService {
     private final GameSession session;
+    private final java.util.Deque<ExecutionRecord> pending = new java.util.ArrayDeque<>();
     public ExecutionService(GameSession session) { this.session = session; }
 
     public List<DeathRecord> execute(ExecutionEffect effect) {
         List<DeathRecord> deaths = session.deaths().resolve(List.of(
             new DeathRequest(effect.victim(), DeathCause.EXECUTION, List.of(), false)));
         if (deaths.isEmpty()) return List.of();
-        session.ledger().execution(session.factContext(), new ExecutionRecord(session.round(), session.currentTick(), effect.victim(),
-            deaths.getFirst().victimRole(), deaths.getFirst().batchId()));
+        ExecutionRecord execution = new ExecutionRecord(session.round(), session.currentTick(), effect.victim(),
+            deaths.getFirst().victimRole(), deaths.getFirst().batchId());
+        session.ledger().execution(session.factContext(), execution);
+        pending.addLast(execution);
         if (session.phase() == net.methanium.veiled.game.MatchPhase.MEETING
                 && effect.countsTowardMeetingLimit()) {
             session.meeting().registerExecution();
         }
         return deaths;
+    }
+
+    public boolean hasPending() { return !pending.isEmpty(); }
+
+    public List<GameEvent> drainResolved() {
+        List<GameEvent> events = new java.util.ArrayList<>();
+        for (ExecutionRecord execution : pending) {
+            events.add(new GameEvent.ExecutionResolved(execution));
+            session.audit("execution_resolved", execution.toString());
+        }
+        pending.clear();
+        return List.copyOf(events);
     }
 }

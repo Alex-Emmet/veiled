@@ -52,7 +52,7 @@ public final class PresetRegistry {
                 Map.entry(11, new RosterCounts(7, 2, 1, 1)), Map.entry(12, new RosterCounts(7, 2, 2, 1)),
                 Map.entry(13, new RosterCounts(8, 2, 2, 1)), Map.entry(14, new RosterCounts(9, 2, 2, 1)),
                 Map.entry(15, new RosterCounts(10, 2, 2, 1))),
-            3, Set.of("greater_imp")
+            3, Set.of()
         ));
         register(RosterPreset.auto(
             "auto_burdener_heavy",
@@ -64,7 +64,7 @@ public final class PresetRegistry {
                 Map.entry(10, new RosterCounts(5, 3, 1, 1)),
                 Map.entry(11, new RosterCounts(6, 3, 1, 1)),
                 Map.entry(12, new RosterCounts(7, 2, 2, 1))),
-            3, Set.of("greater_imp")
+            3, Set.of()
         ));
         register(RosterPreset.auto(
             "auto_accomplice_heavy",
@@ -75,7 +75,7 @@ public final class PresetRegistry {
                 Map.entry(10, new RosterCounts(6, 1, 2, 1)),
                 Map.entry(11, new RosterCounts(6, 2, 2, 1)),
                 Map.entry(12, new RosterCounts(7, 2, 2, 1))),
-            3, Set.of("greater_imp")
+            3, Set.of()
         ));
         register(RosterPreset.explicit(
             "simple_standard",
@@ -93,7 +93,7 @@ public final class PresetRegistry {
                 "washerwoman", "librarian", "investigator", "chef", "empath", "fortune_teller",
                 "undertaker", "monk", "ravenkeeper", "soldier", "mayor", "advocate", "butler",
                 "drunk", "recluse", "saint", "moonchild", "poisoner", "spy", "scarlet_woman", "baron", "godfather",
-                "harridan", "imp", "greater_imp")
+                "harridan", "imp")
         ));
     }
 }

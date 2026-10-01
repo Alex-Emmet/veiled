@@ -23,25 +23,25 @@ final class ConfigCommands {
 
     static void register(com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> root) {
         root.then(Commands.literal("config").requires(VeiledPermissions::canAdminister)
-            .then(Commands.literal("reload").requires(CommandAvailability::adminCanConfigure)
+            .then(Commands.literal("reload").requires(CommandAvailability.capability(CommandCapability.CONFIGURE_WAITING))
                 .executes(context -> CommandRunner.run(context, "Reload config", () -> {
                     manager(context.getSource()).reloadConfig();
                     CommandOutput.send(context.getSource(), "Configuration reloaded.");
                 })))
-            .then(Commands.literal("save").requires(CommandAvailability::adminCanConfigure)
+            .then(Commands.literal("save").requires(CommandAvailability.capability(CommandCapability.CONFIGURE_WAITING))
                 .executes(context -> CommandRunner.run(context, "Save config", () -> {
                     manager(context.getSource()).saveConfig();
                     CommandOutput.send(context.getSource(), "Configuration saved.");
                 })))
-            .then(Commands.literal("show").executes(context -> CommandRunner.run(context, "Show config info",
+            .then(Commands.literal("show").requires(CommandAvailability.capability(CommandCapability.CONFIGURE_WAITING)).executes(context -> CommandRunner.run(context, "Show config info",
                 () -> showConfigInfo(context.getSource()))))
-            .then(Commands.literal("setup").requires(CommandAvailability::adminCanConfigure)
+            .then(Commands.literal("setup").requires(CommandAvailability.capability(CommandCapability.CONFIGURE_PLAYER))
                 .executes(context -> CommandRunner.run(context, "Open game settings", () -> {
                     ServerPlayer player = context.getSource().getPlayerOrException();
                     ServerPlayNetworking.send(player, new GameSettingsPayload(
                         manager(context.getSource()).gameSettingsView(), true));
                 })))
-            .then(Commands.literal("set").requires(CommandAvailability::adminCanConfigure)
+            .then(Commands.literal("set").requires(CommandAvailability.capability(CommandCapability.CONFIGURE_WAITING))
                 .then(Commands.argument("setting", StringArgumentType.word()).suggests(ConfigCommands::settings)
                     .then(Commands.argument("value", StringArgumentType.word()).suggests(ConfigCommands::currentValue)
                         .executes(context -> CommandRunner.run(context, "Set game override", () -> {
@@ -50,7 +50,7 @@ final class ConfigCommands {
                             manager(source).setGameOverride(key, StringArgumentType.getString(context, "value"));
                             CommandOutput.send(source, "Set game override '" + key.id() + "'.");
                         })))))
-            .then(Commands.literal("clear").requires(CommandAvailability::adminCanClearConfig)
+            .then(Commands.literal("clear").requires(CommandAvailability.capability(CommandCapability.CLEAR_CONFIG))
                 .then(Commands.argument("setting", StringArgumentType.word()).suggests(ConfigCommands::overrides)
                     .executes(context -> CommandRunner.run(context, "Clear game override", () -> {
                         var source = context.getSource();
@@ -58,7 +58,7 @@ final class ConfigCommands {
                         manager(source).clearGameOverride(key);
                         CommandOutput.send(source, "Cleared game override '" + key.id() + "'.");
                     }))))
-            .then(Commands.literal("clear-all").requires(CommandAvailability::adminCanClearConfig)
+            .then(Commands.literal("clear-all").requires(CommandAvailability.capability(CommandCapability.CLEAR_CONFIG))
                 .executes(context -> CommandRunner.run(context, "Clear game overrides", () -> {
                     manager(context.getSource()).clearGameOverrides();
                     CommandOutput.send(context.getSource(), "Cleared all game overrides.");

@@ -12,4 +12,10 @@ public record MapEditorStatus(
         boolean canUndo,
         boolean canRedo,
         MapDefinition definition,
-        ValidationReport validation) {}
+        ValidationReport validation,
+        String selectedMarker) {
+    public MapEditorStatus(UUID administrator, UUID sessionId, long editorRevision, boolean dirty,
+            boolean canUndo, boolean canRedo, MapDefinition definition, ValidationReport validation) {
+        this(administrator, sessionId, editorRevision, dirty, canUndo, canRedo, definition, validation, "");
+    }
+}

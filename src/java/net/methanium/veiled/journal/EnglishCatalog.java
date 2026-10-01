@@ -12,6 +12,7 @@ import com.google.gson.JsonParser;
 
 import net.methanium.veiled.game.ability.AbilityRegistry;
 import net.methanium.veiled.game.role.RoleRegistry;
+import net.methanium.veiled.text.VeiledMarkup;
 
 public final class EnglishCatalog {
     private static final Map<String, String> STRINGS = load();
@@ -23,11 +24,23 @@ public final class EnglishCatalog {
     }
 
     public static String roleName(String roleId) {
-        return text(RoleRegistry.get(roleId).nameTranslationKey());
+        return requireText(RoleRegistry.get(roleId).nameTranslationKey());
     }
 
     public static String roleDescription(String roleId) {
-        return text(RoleRegistry.get(roleId).abilityTranslationKey());
+        return plainText(RoleRegistry.get(roleId).abilityTranslationKey());
+    }
+
+    public static String requireText(String key) {
+        String value = STRINGS.get(key);
+        if (value == null) throw new IllegalArgumentException("Missing English translation: " + key);
+        return value;
+    }
+
+    public static boolean hasText(String key) { return STRINGS.containsKey(key); }
+
+    public static String plainText(String key) {
+        return VeiledMarkup.parse(requireText(key)).plainText();
     }
 
     public static String abilityName(String abilityId) {

@@ -14,6 +14,8 @@ import net.methanium.veiled.server.VeiledOperationException;
 public final class MapEditorService {
     private final Map<UUID, MapEditorSession> sessions = new HashMap<>();
     private final Map<String, UUID> owners = new HashMap<>();
+    private final Map<UUID, EditorMarker> selected = new HashMap<>();
+    private final Map<UUID, net.methanium.veiled.map.validation.ValidationReport> publishedValidation = new HashMap<>();
     private final MapRepository maps;
     private final EditorRuntimeRegistry editorWorlds;
     private final MapEditorListener listener;
@@ -87,6 +89,7 @@ public final class MapEditorService {
     }
 
     public synchronized void cancel(ServerPlayer admin) {
+        selected.remove(admin.getUUID());
         MapEditorSession session = sessions.remove(admin.getUUID());
         if (session != null) {
             owners.remove(session.draft().id(), admin.getUUID());
@@ -106,13 +109,14 @@ public final class MapEditorService {
         if (maps.templateUsedByOtherMap(map.worldTemplateId(), map.id())) {
             throw new IllegalArgumentException("Template is already used by another map");
         }
-        var report = maps.validateDefinition(map);
+        var report = validation(map, admin.getUUID());
         if (!report.valid()) throw new IllegalArgumentException(
             "Cannot save map: " + report.issues().stream().map(issue -> issue.message()).toList());
         return map;
     }
 
     public synchronized void commitSave(ServerPlayer admin, MapDefinition map) {
+        selected.remove(admin.getUUID());
         MapEditorSession session = sessions.get(admin.getUUID());
         if (session == null || !session.draft().id().equals(map.id())) {
             throw new IllegalStateException("Definition does not belong to editor session");
@@ -133,11 +137,13 @@ public final class MapEditorService {
 
     public synchronized void undo(ServerPlayer admin) {
         if (!session(admin).undo()) throw new VeiledOperationException("Nothing to undo.");
+        selected.remove(admin.getUUID());
         publishChanged(admin.getUUID());
     }
 
     public synchronized void redo(ServerPlayer admin) {
         if (!session(admin).redo()) throw new VeiledOperationException("Nothing to redo.");
+        selected.remove(admin.getUUID());
         publishChanged(admin.getUUID());
     }
 
@@ -147,16 +153,26 @@ public final class MapEditorService {
         MapDefinition definition = session.draft().build();
         return new MapEditorStatus(administrator, session.sessionId(), session.editorRevision(),
             session.dirty(), session.canUndo(), session.canRedo(), definition,
-            maps.validateDefinition(definition));
+            validation(definition, administrator), selected.containsKey(administrator) ? selected.get(administrator).path() : "");
     }
 
     public synchronized net.methanium.veiled.map.validation.ValidationReport validationReport(ServerPlayer admin) {
         MapDraft draft = editing(admin.getUUID());
         if (draft == null) throw new VeiledOperationException("No map edit in progress.");
-        return maps.validateDefinition(draft.build());
+        var report = validation(draft.build(), admin.getUUID());
+        publishChanged(admin.getUUID());
+        return report;
+    }
+
+    private net.methanium.veiled.map.validation.ValidationReport validation(MapDefinition definition, UUID administrator) {
+        var issues = new java.util.ArrayList<>(maps.validateDefinition(definition).issues());
+        RuntimeMap runtime = editorWorlds.get(administrator);
+        if (runtime != null) issues.addAll(new net.methanium.veiled.map.validation.MapWorldValidator().validate(definition, runtime.level()).issues());
+        return new net.methanium.veiled.map.validation.ValidationReport(issues);
     }
 
     public synchronized void abandon(UUID administrator) {
+        selected.remove(administrator);
         MapEditorSession session = sessions.remove(administrator);
         if (session != null) {
             owners.remove(session.draft().id(), administrator);
@@ -170,6 +186,7 @@ public final class MapEditorService {
     }
 
     public synchronized void setDaySpawn(ServerPlayer admin, double radius) { mutate(admin, draft -> draft.setDaySpawn(fromPlayer(admin, radius))); }
+    public synchronized void setMeetingArea(ServerPlayer admin, double radius) { mutate(admin, draft -> draft.setMeetingArea(fromPlayer(admin, radius))); }
     public synchronized void setDisplayName(ServerPlayer admin, String name) { mutate(admin, draft -> draft.setDisplayName(name)); }
     public synchronized void setGameDefaults(ServerPlayer admin, GameConfig config) {
         GameConfigValidator.validate(config);
@@ -197,8 +214,12 @@ public final class MapEditorService {
         }
         return draft.playerSlots().size() - 1;
     }
-    public synchronized void removeSlot(ServerPlayer admin, int index) { mutate(admin, draft -> draft.removePlayerSlot(index)); }
-    public synchronized void moveSlot(ServerPlayer admin, int from, int to) { mutate(admin, draft -> draft.moveSlot(from, to)); }
+    public synchronized void removeSlot(ServerPlayer admin, int index) {
+        mutate(admin, draft -> { draft.removePlayerSlot(index); selected.remove(admin.getUUID()); });
+    }
+    public synchronized void moveSlot(ServerPlayer admin, int from, int to) {
+        mutate(admin, draft -> { draft.moveSlot(from, to); selected.remove(admin.getUUID()); });
+    }
     public synchronized void setSlotHouse(ServerPlayer admin, int index, double radius) {
         mutate(admin, draft -> draft.setSlotHouse(index, fromPlayer(admin, radius)));
     }
@@ -208,31 +229,111 @@ public final class MapEditorService {
     }
     public synchronized void clearSlotSeat(ServerPlayer admin, int index) { mutate(admin, draft -> draft.setSlotMeetingSeat(index, null)); }
     public synchronized void addExecutionPosition(ServerPlayer admin, double radius) { mutate(admin, draft -> draft.addExecutionPosition(fromPlayer(admin, radius))); }
-    public synchronized void clearExecutionPositions(ServerPlayer admin) { mutate(admin, MapDraft::clearExecutionPositions); }
+    public synchronized void clearExecutionPositions(ServerPlayer admin) {
+        mutate(admin, draft -> { draft.clearExecutionPositions(); selected.remove(admin.getUUID()); });
+    }
     public synchronized void setExecutionPosition(ServerPlayer admin, int index, double radius) {
         mutate(admin, draft -> draft.setExecutionPosition(index, fromPlayer(admin, radius)));
     }
-    public synchronized void removeExecutionPosition(ServerPlayer admin, int index) { mutate(admin, draft -> draft.removeExecutionPosition(index)); }
+    public synchronized void removeExecutionPosition(ServerPlayer admin, int index) {
+        mutate(admin, draft -> { draft.removeExecutionPosition(index); selected.remove(admin.getUUID()); });
+    }
+
+    public synchronized void insertSlot(ServerPlayer admin, int index) {
+        mutate(admin, draft -> { draft.insertPlayerSlot(index); selected.remove(admin.getUUID()); });
+    }
+    public synchronized void swapSlots(ServerPlayer admin, int first, int second) {
+        mutate(admin, draft -> { draft.swapPlayerSlots(first, second); selected.remove(admin.getUUID()); });
+    }
+
+    public synchronized void resize(ServerPlayer admin, EditorMarker marker, double radius) {
+        PositionRegion old = requireMarker(admin, marker);
+        mutate(admin, draft -> marker.set(draft, new PositionRegion(new PositionTarget(old.anchor(), radius, old.target().verticalTolerance()))));
+    }
+
+    public synchronized void rotate(ServerPlayer admin, EditorMarker marker, float yaw, float pitch) {
+        PositionRegion old = requireMarker(admin, marker);
+        if (pitch < -90 || pitch > 90) throw new IllegalArgumentException("Pitch must be between -90 and 90");
+        mutate(admin, draft -> marker.set(draft, new PositionRegion(new PositionTarget(
+            new PositionAnchor(old.x(), old.y(), old.z(), yaw, pitch), old.radius(), old.target().verticalTolerance()))));
+    }
+
+    public synchronized void moveMarker(ServerPlayer admin, EditorMarker marker) {
+        editorWorlds.requireCurrent(admin);
+        PositionRegion old = requireMarker(admin, marker);
+        PositionAnchor anchor = new PositionAnchor(admin.getX(), admin.getY(), admin.getZ(), old.yaw(), old.pitch());
+        mutate(admin, draft -> marker.set(draft, new PositionRegion(new PositionTarget(anchor, old.radius(), old.target().verticalTolerance()))));
+    }
+
+    public synchronized void gotoMarker(ServerPlayer admin, EditorMarker marker) {
+        PositionRegion region = requireMarker(admin, marker);
+        net.methanium.veiled.server.MinecraftPlayerAdapter.teleport(admin, editorWorlds.require(admin.getUUID()).level(), region);
+    }
+
+    public synchronized void select(ServerPlayer admin, EditorMarker marker) {
+        marker.get(draft(admin));
+        selected.put(admin.getUUID(), marker);
+        session(admin).refreshPresentation();
+        publishChanged(admin.getUUID());
+    }
+
+    public synchronized void deselect(ServerPlayer admin) {
+        selected.remove(admin.getUUID());
+        session(admin).refreshPresentation();
+        publishChanged(admin.getUUID());
+    }
+
+    public synchronized void placeSelected(ServerPlayer admin) {
+        EditorMarker marker = selected.get(admin.getUUID());
+        if (marker == null) throw new VeiledOperationException("Select a marker with /veiled map edit select first.");
+        PositionRegion old = marker.get(draft(admin));
+        if (old == null) mutate(admin, draft -> marker.set(draft, fromPlayer(admin, 1.5)));
+        else moveMarker(admin, marker);
+    }
+
+    private PositionRegion requireMarker(ServerPlayer admin, EditorMarker marker) {
+        PositionRegion region = marker.get(draft(admin));
+        if (region == null) throw new VeiledOperationException("Marker has not been placed: " + marker.path());
+        return region;
+    }
 
     private void mutate(ServerPlayer admin, Consumer<MapDraft> mutation) {
-        if (session(admin).mutate(mutation)) {
-            publishChanged(admin.getUUID());
-        }
+        MapEditorSession session = session(admin);
+        EditorMarker previousSelection = selected.get(admin.getUUID());
+        boolean changed = session.mutate(mutation);
+        boolean selectionChanged = !java.util.Objects.equals(previousSelection, selected.get(admin.getUUID()));
+        if (!changed && selectionChanged) session.refreshPresentation();
+        if (changed || selectionChanged) publishChanged(admin.getUUID());
     }
 
     private void publishChanged(UUID administrator) {
         notifyChanged(administrator, status(administrator));
     }
 
+    public synchronized void refreshWorldValidation() {
+        for (var entry : sessions.entrySet()) {
+            if (editorWorlds.get(entry.getKey()) == null) continue;
+            var current = validation(entry.getValue().draft().build(), entry.getKey());
+            var previous = publishedValidation.get(entry.getKey());
+            if (previous == null || !previous.issues().equals(current.issues())) {
+                entry.getValue().refreshPresentation();
+                publishChanged(entry.getKey());
+            }
+        }
+    }
+
     private void notifyOpened(UUID administrator, MapEditorStatus status) {
+        publishedValidation.put(administrator, status.validation());
         notifySafely("opened", administrator, () -> listener.opened(administrator, status));
     }
 
     private void notifyChanged(UUID administrator, MapEditorStatus status) {
+        publishedValidation.put(administrator, status.validation());
         notifySafely("changed", administrator, () -> listener.changed(administrator, status));
     }
 
     private void notifyClosed(UUID administrator, UUID sessionId) {
+        publishedValidation.remove(administrator);
         notifySafely("closed", administrator, () -> listener.closed(administrator, sessionId));
     }
 

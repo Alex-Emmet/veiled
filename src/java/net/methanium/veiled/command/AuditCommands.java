@@ -6,7 +6,6 @@ import java.util.List;
 import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.VeiledOperationException;
-import net.methanium.veiled.server.VeiledPermissions;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
@@ -15,7 +14,7 @@ final class AuditCommands {
     private AuditCommands() {}
 
     static void register(com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> root) {
-        root.then(Commands.literal("audit").requires(VeiledPermissions::canAdminister)
+        root.then(Commands.literal("audit").requires(CommandAvailability.capability(CommandCapability.INSPECT_AUDIT))
             .then(Commands.literal("tail").executes(context -> tail(context, 30))
                 .then(Commands.argument("count", IntegerArgumentType.integer(1, 500))
                     .executes(context -> tail(context, IntegerArgumentType.getInteger(context, "count")))))

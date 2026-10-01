@@ -22,7 +22,7 @@ enum DiagramMarkerType {
 
     DiagramMarkerType(String textureName, boolean fadePreview, int displayPriority) {
         this.texture = Identifier.fromNamespaceAndPath(
-            "veiled", "textures/gui/sprites/ui/" + textureName);
+            "veiled", "textures/gui/sprites/ui/selection_markers/" + textureName);
         this.fadePreview = fadePreview;
         this.displayPriority = displayPriority;
     }

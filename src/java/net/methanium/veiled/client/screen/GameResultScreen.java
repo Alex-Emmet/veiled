@@ -20,8 +20,7 @@ public final class GameResultScreen extends Screen {
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.result.winner",
             ClientText.team(result.winningTeam())), ignored -> {}).bounds(width / 2 - 150, y, 300, 20).build());
         y += 24;
-        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.result.reason",
-            Component.translatable(result.descriptionTranslationKey())), ignored -> {}).bounds(width / 2 - 150, y, 300, 20).build());
+        addRenderableWidget(Button.builder(Component.translatable(result.descriptionTranslationKey()), ignored -> {}).bounds(width / 2 - 150, y, 300, 20).build());
         y += 30;
         for (var player : result.players()) {
             Component role = player.startingRoleId().equals(player.finalRoleId())
@@ -30,7 +29,7 @@ public final class GameResultScreen extends Screen {
                     ClientText.role(player.startingRoleId()), ClientText.role(player.finalRoleId()));
             addRenderableWidget(Button.builder(Component.literal(player.name() + "  ")
                 .append(role).append("  ")
-                .append(Component.translatable(player.alive() ? "screen.veiled.result.alive" : "screen.veiled.result.dead")),
+                .append(Component.translatable(player.alive() ? "status.veiled.alive" : "status.veiled.dead")),
                 ignored -> {}).bounds(width / 2 - 150, y, 300, 20).build());
             y += 24;
         }

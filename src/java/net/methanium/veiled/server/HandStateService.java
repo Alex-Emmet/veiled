@@ -12,7 +12,11 @@ public final class HandStateService {
     public HandState get(UUID player) { return states.getOrDefault(player, HandState.DOWN); }
 
     public HandState toggle(UUID player) {
-        HandState next = get(player) == HandState.UP ? HandState.DOWN : HandState.UP;
+        return toggle(player, HandState.UP);
+    }
+
+    public HandState toggle(UUID player, HandState gesture) {
+        HandState next = get(player) == gesture ? HandState.DOWN : gesture;
         set(player, next);
         return next;
     }

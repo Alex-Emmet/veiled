@@ -12,13 +12,6 @@ Options:
 Arguments:
   clients  Number of clients to start. Must be at least 1.
            Default: 7.
-
-Examples:
-  ./run-dev.sh
-  ./run-dev.sh 12
-  ./run-dev.sh -t 12
-  ./run-dev.sh -s 4
-  ./run-dev.sh -t -s 20
 USAGE
 }
 

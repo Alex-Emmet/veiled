@@ -32,20 +32,17 @@ public final class KnowledgeTextFormatter {
             case TEAM -> Component.translatable("team.veiled." + value.roleId().toLowerCase(Locale.ROOT));
             case ARCHETYPE -> Component.translatable("archetype.veiled." + value.roleId().toLowerCase(Locale.ROOT));
             case TEXT -> Component.literal(value.textValue());
-            case GRIMOIRE -> Component.translatable("knowledge.veiled.grimoire");
+            case GRIMOIRE -> Component.translatable("ui.veiled.grimoire");
         };
     }
 
-    public static Component formatTimed(PlayerGameView view, KnowledgeView entry) {
-        return Component.translatable("knowledge.veiled.entry", timing(entry), format(view, entry));
-    }
 
     public static Component timing(KnowledgeView entry) {
         int round = entry.round() + 1;
         return switch (timingKind(entry.phase())) {
-            case STARTING -> Component.translatable("knowledge.veiled.timing.starting");
+            case STARTING -> Component.translatable("timing.veiled.start");
             case MORNING -> Component.translatable("knowledge.veiled.timing.morning", round);
-            case DAY -> Component.translatable("knowledge.veiled.timing.day", round);
+            case DAY -> Component.translatable("time.veiled.day", round);
             case MEETING -> Component.translatable("knowledge.veiled.timing.meeting", round);
             case RETURN_HOME -> Component.translatable("knowledge.veiled.timing.return_home", round);
             case NIGHT -> Component.translatable("knowledge.veiled.timing.night", round);
@@ -74,7 +71,7 @@ public final class KnowledgeTextFormatter {
     }
 
     private static Component role(PlayerGameView view, String id) {
-        return view.roleGuide().stream().map(net.methanium.veiled.network.view.RoleGuideEntryView::role).toList().stream().filter(value -> value.id().equals(id)).findFirst()
+        return net.methanium.veiled.client.ClientBookReferenceState.role(id)
             .<Component>map(net.methanium.veiled.client.VeiledRoleText::roleName)
             .orElseGet(() -> Component.translatable("role.veiled." + id + ".name"));
     }

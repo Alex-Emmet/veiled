@@ -31,6 +31,16 @@ public final class VeiledHandAnimations {
     private static final Identifier RAISE_RIGHT_HAND = Veiled.id("raise_right_hand");
     private static final Identifier RIGHT_HAND_UP = Veiled.id("right_hand_up");
     private static final Identifier LOWER_RIGHT_HAND = Veiled.id("lower_right_hand");
+    private static final Identifier POINT_LEFT_HAND = Veiled.id("point_left_hand");
+    private static final Identifier LEFT_HAND_POINTING = Veiled.id("left_hand_pointing");
+    private static final Identifier LOWER_POINT_LEFT_HAND = Veiled.id("lower_point_left_hand");
+    private static final Identifier POINT_RIGHT_HAND = Veiled.id("point_right_hand");
+    private static final Identifier RIGHT_HAND_POINTING = Veiled.id("right_hand_pointing");
+    private static final Identifier LOWER_POINT_RIGHT_HAND = Veiled.id("lower_point_right_hand");
+    private static final Identifier RAISED_TO_POINT_LEFT_HAND = Veiled.id("raised_to_point_left_hand");
+    private static final Identifier RAISED_TO_POINT_RIGHT_HAND = Veiled.id("raised_to_point_right_hand");
+    private static final Identifier POINT_TO_RAISED_LEFT_HAND = Veiled.id("point_to_raised_left_hand");
+    private static final Identifier POINT_TO_RAISED_RIGHT_HAND = Veiled.id("point_to_raised_right_hand");
     private static final Map<UUID, AppliedState> APPLIED = new HashMap<>();
 
     private record AppliedState(HandState state, HumanoidArm mainArm) {}
@@ -85,7 +95,7 @@ public final class VeiledHandAnimations {
             if (previous == null) {
                 applyInitialState(player, desired, mainArm);
             } else if (previous.state() != desired) {
-                applyTransition(player, desired, mainArm);
+                applyTransition(player, previous.state(), desired, mainArm);
             } else if (previous.mainArm() != mainArm) {
                 applyInitialState(player, desired, mainArm);
             }
@@ -109,21 +119,35 @@ public final class VeiledHandAnimations {
                 mainArm == HumanoidArm.LEFT ? LEFT_HAND_UP : RIGHT_HAND_UP
             );
         }
+        else if (state == HandState.POINTING) {
+            controller.triggerAnimation(
+                mainArm == HumanoidArm.LEFT ? LEFT_HAND_POINTING : RIGHT_HAND_POINTING
+            );
+        }
         else controller.stop();
     }
 
     private static void applyTransition(
         AbstractClientPlayer player,
+        HandState previous,
         HandState state,
         HumanoidArm mainArm
     ) {
         PlayerAnimationController controller = controller(player);
         if (controller == null) return;
-        if (mainArm == HumanoidArm.LEFT) {
-            controller.triggerAnimation(state == HandState.UP ? RAISE_LEFT_HAND : LOWER_LEFT_HAND);
-        } else {
-            controller.triggerAnimation(state == HandState.UP ? RAISE_RIGHT_HAND : LOWER_RIGHT_HAND);
-        }
+        boolean left = mainArm == HumanoidArm.LEFT;
+        Identifier animation = switch (state) {
+            case UP -> previous == HandState.POINTING
+                ? (left ? POINT_TO_RAISED_LEFT_HAND : POINT_TO_RAISED_RIGHT_HAND)
+                : (left ? RAISE_LEFT_HAND : RAISE_RIGHT_HAND);
+            case POINTING -> previous == HandState.UP
+                ? (left ? RAISED_TO_POINT_LEFT_HAND : RAISED_TO_POINT_RIGHT_HAND)
+                : (left ? POINT_LEFT_HAND : POINT_RIGHT_HAND);
+            case DOWN -> previous == HandState.POINTING
+                ? (left ? LOWER_POINT_LEFT_HAND : LOWER_POINT_RIGHT_HAND)
+                : (left ? LOWER_LEFT_HAND : LOWER_RIGHT_HAND);
+        };
+        controller.triggerAnimation(animation);
     }
 
     private static void configureFirstPerson(

@@ -119,6 +119,7 @@ public final class VeiledHud {
             case POSITIONING -> Component.translatable("hud.veiled.phase.meeting_positioning");
             case DISCUSSION -> Component.translatable("hud.veiled.phase.discussion");
             case NOMINATION_PENDING -> Component.translatable("hud.veiled.phase.nomination");
+            case RETURNING_TO_SEATS -> Component.translatable("hud.veiled.phase.returning_to_seats");
             case VOTING -> Component.translatable("hud.veiled.phase.voting");
             case EXECUTION_POSITIONING -> Component.translatable("hud.veiled.phase.execution_positioning");
             case EXECUTING -> Component.translatable("hud.veiled.phase.execution");

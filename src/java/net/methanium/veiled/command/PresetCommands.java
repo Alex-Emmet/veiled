@@ -39,7 +39,7 @@ final class PresetCommands {
                 .then(Commands.argument("id", StringArgumentType.word()).suggests(PresetCommands::allIds)
                     .executes(context -> CommandRunner.run(context, "Show preset", () ->
                         show(context.getSource(), StringArgumentType.getString(context, "id"))))))
-            .then(Commands.literal("apply").requires(CommandAvailability::adminCanConfigure).then(applyId))
+            .then(Commands.literal("apply").requires(CommandAvailability.capability(CommandCapability.CONFIGURE_WAITING)).then(applyId))
             .then(Commands.literal("list").executes(context -> {
                 CommandOutput.send(context.getSource(), "Presets: " + PresetRegistry.all().stream()
                     .map(RosterPreset::id).sorted().toList());
@@ -66,9 +66,12 @@ final class PresetCommands {
 
     private static void showCurrent(CommandSourceStack source) {
         String sourcePreset = manager(source).waitingConfig().roster().sourcePresetId();
-        if (sourcePreset == null) CommandOutput.send(source, "Current roster configuration is custom.");
-        else CommandOutput.send(source, "Current roster configuration was based on preset '" + sourcePreset + "'.");
-        CommandOutput.send(source, "Use /veiled roster show for the exact active configuration.");
+        if (sourcePreset == null) CommandOutput.send(source, "Next match roster configuration is custom.");
+        else {
+            CommandOutput.send(source, "Next match roster configuration was based on preset '" + sourcePreset + "'. Preset data follows.");
+            show(source, sourcePreset);
+        }
+        CommandOutput.send(source, "Use /veiled roster show for the exact next match configuration.");
     }
 
     private static GameManager manager(CommandSourceStack source) {

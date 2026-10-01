@@ -43,7 +43,8 @@ public final class TargetSpecValidator {
     private static boolean playerAllowed(TargetValidationContext context, TargetSpec spec, UUID playerId) {
         var player = context.session().findPlayer(playerId);
         return player != null
-            && (!spec.livingOnly() || context.alive(playerId))
+            && spec.life().allows(context.alive(playerId))
+            && !spec.excludedPlayers().contains(playerId)
             && (spec.allowSelf() || !context.actor().id().equals(playerId));
     }
 

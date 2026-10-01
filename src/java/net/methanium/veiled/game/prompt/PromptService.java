@@ -114,13 +114,31 @@ public final class PromptService {
         return List.copyOf(results);
     }
 
-    public int forceResolvePending() {
+    public int forceResolveAccordingToPolicy() {
+        int resolved = 0;
+        for (PendingAbilityPrompt prompt : prompts.values()) {
+            if (answers.containsKey(prompt.promptId())) continue;
+            var actor = session.player(prompt.player());
+            var ability = session.findAbility(actor, prompt.abilityInstance());
+            var answer = ability.definition().promptTimeoutPolicy().resolve(
+                new PromptTimeoutContext(session, prompt, actor, ability, true));
+            if (answer.isEmpty()) continue;
+            answers.put(prompt.promptId(), answer.get());
+            session.audit("prompt_force_recovery", prompt.player() + ":" + ability.definition().id() + ":" + prompt.promptId());
+            resolved++;
+        }
+        if (resolved > 0) completeIfReady();
+        return resolved;
+    }
+
+    /** Administrator override that may discard required choices. */
+    public int abortPendingResolution() {
         if (prompts.isEmpty()) return 0;
         int forced = 0;
         for (PendingAbilityPrompt prompt : prompts.values()) {
             if (answers.containsKey(prompt.promptId())) continue;
             answers.put(prompt.promptId(), new PromptAnswer.Skipped());
-            session.audit("prompt_force_skip", prompt.player() + ":" + prompt.abilityInstance() + ":" + prompt.promptId());
+            session.audit("prompt_admin_abort", prompt.player() + ":" + prompt.abilityInstance() + ":" + prompt.promptId());
             forced++;
         }
         session.resolution().completePromptLayer(resolveCurrentBatch());

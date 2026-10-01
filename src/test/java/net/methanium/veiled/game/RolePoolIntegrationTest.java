@@ -29,8 +29,7 @@ import net.methanium.veiled.game.role.RoleRoster;
 import net.methanium.veiled.game.role.RosterCounts;
 import net.methanium.veiled.game.role.RoleRegistry;
 import net.methanium.veiled.game.information.ObservationType;
-import net.methanium.veiled.network.RoleGuideProjector;
-import net.methanium.veiled.network.view.RoleGuideCategory;
+import net.methanium.veiled.network.BookReferenceProjector;
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.PositionRegion;
 import net.methanium.veiled.server.HandStateService;
@@ -54,10 +53,9 @@ class RolePoolIntegrationTest {
         assertFalse(session.possibleRoleIds().contains("monk"));
         assertEquals("monk", session.content().role("monk").id());
 
-        var monk = RoleGuideProjector.project(session, viewer, "chef").stream()
-            .filter(entry -> entry.role().id().equals("monk")).findFirst().orElseThrow();
-        assertEquals(RoleGuideCategory.EXISTING, monk.category());
-        assertFalse(monk.guessable());
+        var reference = BookReferenceProjector.project(0, session.content(), session.rosterConfiguration());
+        assertTrue(reference.roles().stream().anyMatch(role -> role.id().equals("monk")));
+        assertFalse(reference.availableRoleIds().contains("monk"));
 
         GamePlayer gambler = session.players().get(2);
         gambler.setRole(new RoleInstance(session.content().role("gambler")));

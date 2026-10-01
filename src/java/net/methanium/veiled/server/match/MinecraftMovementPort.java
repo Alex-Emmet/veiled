@@ -24,10 +24,9 @@ public final class MinecraftMovementPort implements PlayerMovementPort {
     public boolean inside(UUID id, PositionRegion region) {
         ServerPlayer player = host.player(id);
         if (player == null || player.level() != host.levelFor(region)) return false;
-        double dx = player.getX() - region.x();
-        double dy = player.getY() - region.y();
-        double dz = player.getZ() - region.z();
-        return dx * dx + dy * dy + dz * dz <= region.radius() * region.radius();
+        return host.isMeetingArea(region)
+            ? region.horizontalRegion().contains(player.getX(), player.getZ())
+            : region.target().contains(player.getX(), player.getY(), player.getZ());
     }
 
     @Override

@@ -44,11 +44,32 @@ For each lethal attempt, protection is checked before role or status immunity, t
 
 ## Maps
 
-A map defines its runtime world template, play area, day position, player slots and execution positions. Each player slot has a house and meeting seat. Slot order defines clockwise meeting and voting order. Supported player count is limited by the map's slots. Executions per meeting are limited by both match configuration and map execution positions.
+A map defines its runtime world template, play area, day position, meeting centre and radius, player slots and execution positions. Each player slot has a house and meeting seat. The meeting area must contain every meeting seat and execution position. Slot order defines clockwise meeting and voting order. Supported player count is limited by the map's slots. Executions per meeting are limited by both match configuration and map execution positions.
 
 ## Map editing
 
-Create a fresh editing world with `/veiled map edit create <id> <radius>`. Veiled generates terrain using the configured `newMapStemId` in `config/veiled/world.properties`. Use `/veiled map edit clone-level <id> <dimension> <radius>` to copy a currently loaded server dimension. Use `/veiled map edit import <id> <world-directory> <radius>` to import the Overworld data from a stopped Minecraft save inside the server directory. Imported single-player worlds must not be open in another Minecraft instance while importing. The original world is not edited. Set the map's display name with `/veiled map edit set name <name>`. Set the play area with `/veiled map edit area center` and `/veiled map edit area radius <radius>`. Set the day position with `/veiled map edit set day <radius>`. Add one slot per supported player with `/veiled map edit slot add`, then set each house and seat using `/veiled map edit slot house <index> <radius>` and `/veiled map edit slot seat <index> <radius>`. Slot index is zero-based and defines clockwise order. Add execution positions with `/veiled map edit execution add <radius>`. Inspect with `/veiled map edit status` or `/veiled map edit validate`, undo or redo changes, then save with `/veiled map edit save` or discard with `/veiled map edit cancel`. Open an existing map with `/veiled map edit open <id>`.
+Create a fresh editing world with `/veiled map create blank <id> <radius>`. Veiled generates terrain using the configured `newMapStemId` in `config/veiled/world.properties`. Use `/veiled map create dimension <id> <dimension> <radius>` to copy a loaded server dimension, or `/veiled map create save <id> <world-directory> <radius>` to import the Overworld from a stopped save inside the server directory. The source world is not edited. Copy a saved Veiled map with `/veiled map copy <source-map> <new-map>`. Open an existing map with `/veiled map edit <id>`.
+
+Set the display name with `/veiled map edit set name <name>`. Set the play area with `/veiled map edit area center` and `/veiled map edit area radius <radius>`. Set the day position with `/veiled map edit set day <radius>` and meeting boundary with `/veiled map edit set meeting <radius>`. Add one slot per supported player with `/veiled map edit slot add`, then place each house and seat using `/veiled map edit slot house <index> <radius>` and `/veiled map edit slot seat <index> <radius>`. Indices are zero-based. List order defines meeting and voting order, even when seats are arranged irregularly. `/veiled map edit slot swap <a> <b>` swaps two slots; `/veiled map edit slot insert <index>` inserts an empty slot without losing existing markers. Add execution markers with `/veiled map edit execution add <radius>`.
+
+While editing, `V` opens server-controlled marker tools. Select a marker with the previous/next buttons, change its radius, rotate it to your current facing, teleport to it, or undo/redo. Right-click places the selected marker at your feet without changing its radius. `G` teleports to the selected marker. Deselect the tool to resume normal block interactions. Commands remain available for precise edits:
+
+| Command | Purpose |
+| --- | --- |
+| `/veiled map edit goto day/meeting`, `/veiled map edit goto house/seat/execution <index>` | Teleport to an existing marker |
+| `/veiled map edit move day/meeting`, `/veiled map edit move house/seat/execution <index>` | Move a marker to your feet without changing its facing or radius |
+| `/veiled map edit resize day/meeting <radius>`, `/veiled map edit resize house/seat/execution <index> <radius>` | Change radius without changing position or facing |
+| `/veiled map edit rotate day/meeting <yaw> <pitch>`, `/veiled map edit rotate house/seat/execution <index> <yaw> <pitch>` | Change facing without moving a marker |
+| `/veiled map edit select day/meeting`, `/veiled map edit select house/seat/execution <index>`, `/veiled map edit select none` | Select or deselect the placement tool |
+| `/veiled map edit nearest` | Inspect the nearest marker and its validation findings |
+| `/veiled map edit overlay <overlay> <true/false>` | Toggle houses, seats, execution, day, meeting, play-area, issues, order or pairing |
+| `/veiled map edit status/validate/undo/redo/save/cancel` | Inspect, validate, undo, redo, save or discard the draft |
+
+The editor draws stable world-space rings, centre indices such as `H0`, `S0` and `E0`, and facing arrows. Houses and seats share the same slot index. The meeting boundary is purple; warnings and errors use dashed orange and red rings. Focused or selected markers have thicker rings. Order and house-seat pairing lines are optional. The editor HUD shows revision, unsaved changes, counts, undo/redo availability and findings for the marker you look at or approach. Findings identify definition, geometry and loaded-world checks. World checks cover collision, headroom, supporting terrain, fluid hazards and build height, and refresh after block edits.
+
+The play area is a horizontal gameplay boundary during free day. Players who leave it return to the day spawn. The meeting area is also horizontal, so jumping does not consume its radius. House, seat and execution targets use a horizontal radius plus an independent vertical tolerance, two blocks by default. Existing map files remain readable.
+
+Use `/veiled map preview <id>` to open a disposable Creative preview and `/veiled map preview exit` to return to the lobby and release it. Loading and active previews both block match start. `/veiled map delete <id> confirm` deletes metadata and template revisions after editors, previews and cleanup have closed. Select another map before deleting the selected map.
 
 ## Starting a match
 
@@ -64,18 +85,20 @@ The match roster is frozen when `/veiled start` succeeds. Disconnecting while th
 
 ## Administrator commands
 
-All `/veiled` commands require moderator-level permissions.
+Administrative commands require moderator-level permissions. Participation commands are available to players. `/veiled help` lists commands available in the current context; `/veiled help map edit` expands a branch. Mutating and debugging commands disappear when their capability is unavailable.
 
 | Command | Purpose |
 | --- | --- |
-| `/veiled status`, `/veiled players`, `/veiled player <player>` | Inspect server, lobby and player state |
-| `/veiled players add <name-or-uuid>`, `/veiled players remove <name-or-uuid>`, `/veiled players auto <name-or-uuid>` | Set a player's next-match participation, including offline players |
+| `/veiled status`, `/veiled participants`, `/veiled player <player>` | Inspect server, next-match participation and player state |
+| `/veiled participants include <name-or-uuid>`, `/veiled participants exclude <name-or-uuid>`, `/veiled participants auto <name-or-uuid>` | Set a player's next-match participation, including offline players |
 | `/veiled check`, `/veiled start`, `/veiled stop` | Validate, start or abort a match |
 | `/veiled night force` | Force unresolved night decisions to resolve |
-| `/veiled preset list/show/select <id>` | Inspect and select archetype presets |
+| `/veiled preset list/show/apply <id>` | Inspect preset data and configure the next match |
 | `/veiled role list/enable/disable <id>` | Inspect and configure available roles |
-| `/veiled map list/show/select/goto/reload/validate` | Inspect and administer maps |
-| `/veiled map edit create <id> <radius>`, `/veiled map edit clone-level <id> <dimension> <radius>`, `/veiled map edit import <id> <world-directory> <radius>` | Generate, clone a loaded dimension, or import a stopped world |
+| `/veiled map list/show/select/reload/validate` | Inspect and administer maps |
+| `/veiled map create blank/dimension/save ...`, `/veiled map copy <source-map> <new-map>` | Generate, copy a dimension, import a stopped save, or copy a map |
+| `/veiled map preview <id>`, `/veiled map preview exit` | Open or release a disposable preview |
+| `/veiled map delete <id> confirm` | Delete map metadata and its template |
 | `/veiled config show/reload/save` | Inspect or manage match settings |
 | `/veiled audit tail [count]`, `/veiled audit save` | Inspect or save the match audit |
 
@@ -89,9 +112,13 @@ Players explicitly press Ready during night selection. Ready rejects missing req
 
 ## Meeting rules
 
-By default, each player can make three accepted nominations per meeting, and each living player can receive three. The previous accepted nominee cannot be nominated immediately again. Each nominator can nominate a given player only once per meeting, including themselves. Rejected attempts consume no nominations. Ghosts retain nomination rights. An accepted nomination starts a 20-second defence, followed by ordered voting with a random 2-to-4-second window per voter in quarter-second increments.
+Set the required meeting centre and radius with `/veiled map edit set meeting <radius>` while standing at the centre. Existing maps remain editable, but need this setting before saving or starting a match.
 
-During discussion, a living, connected player can use End meeting to call a five-second show of hands, once per meeting. Discussion time keeps running. If every living, connected player has their hand raised, the meeting enters its normal execution sequence. Already-raised hands count, and ghost hands do not. A valid nomination cancels the show of hands and starts defence. Invalid nominations do not cancel it. If the show of hands expires, discussion continues without extra time.
+During discussion, players, including ghosts, may move freely within the meeting area unless they are on the execution board. After voting, players placed on the execution board move to their execution blocks while everyone else may already move freely. Veiled pulls them towards their blocks after the movement period and moves them there when the pull period expires. They remain confined to their blocks and Veiled forces each player onto their block immediately before execution. By default, each player can make three accepted nominations per meeting, and each living player can receive three. The previous accepted nominee cannot be nominated immediately again. Each nominator can nominate a given player only once per meeting, including themselves. Rejected attempts consume no nominations. Ghosts retain nomination rights.
+
+An accepted nomination gives players outside the execution board 20 seconds to return to their own meeting seat. Players on the board stay on their assigned execution blocks through later nominations, defence and voting. They can leave when another player replaces them on the board. Defence starts early if every connected player reaches their assigned seat or execution block. At the deadline, Veiled moves any remaining players into position. Defence then gets its full configured duration, 20 seconds by default, with no unused movement time added. Ordered voting gives each voter a random 2-to-4-second window in quarter-second increments. Free movement resumes after the vote for players outside the execution board.
+
+During discussion, a living, connected player can use End meeting to call a five-second show of hands, once per meeting. Discussion time keeps running. If every living, connected player has their hand raised, the meeting enters its normal execution sequence. Already-raised hands count, and ghost hands do not. A valid nomination cancels the show of hands and starts the return-to-seat phase. Invalid nominations do not cancel it. If the show of hands expires, discussion continues without extra time.
 
 These limits and durations are configurable. Existing maps retain their saved defence and voting timings. Update their `gameDefaults` through map game settings to use `nominationDelayTicks = 400`, `voterTurnMinTicks = 40`, `voterTurnMaxTicks = 80`, and `voterTurnStepTicks = 5`. Maps missing the new settings inherit three nominations made, three received, one early-end call, and `earlyEndVoteTicks = 100`.
 

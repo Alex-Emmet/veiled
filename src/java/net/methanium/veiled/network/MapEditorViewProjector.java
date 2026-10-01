@@ -29,12 +29,14 @@ public final class MapEditorViewProjector {
             area(map.playArea()), region(map.daySpawn()), slots,
             map.executionPositions().stream().map(MapEditorViewProjector::region).toList(),
             status.validation().issues().stream().map(issue ->
-                new MapEditorIssueView(issue.severity(), issue.path(), issue.message())).toList());
+                new MapEditorIssueView(issue.severity(), issue.path(), issue.message(),
+                    issue.code().startsWith("map.world.") ? "world" : issue.code().startsWith("map.position.") ? "geometry" : "definition")).toList(),
+            region(map.meetingArea()), status.dirty(), status.canUndo(), status.canRedo(), status.selectedMarker());
     }
 
     private static MapEditorRegionView region(PositionRegion value) {
         if (value == null) return null;
-        return new MapEditorRegionView(value.x(), value.y(), value.z(), value.radius());
+        return new MapEditorRegionView(value.x(), value.y(), value.z(), value.radius(), value.yaw(), value.pitch(), value.target().verticalTolerance());
     }
 
     private static MapEditorAreaView area(CircularPlayArea value) {

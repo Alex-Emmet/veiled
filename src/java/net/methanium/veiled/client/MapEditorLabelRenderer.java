@@ -3,7 +3,6 @@ package net.methanium.veiled.client;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.methanium.veiled.network.view.MapEditorRegionView;
-import net.methanium.veiled.network.view.MapEditorSlotView;
 import net.methanium.veiled.network.view.MapEditorView;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -25,34 +24,34 @@ public final class MapEditorLabelRenderer {
         MapEditorView view = ClientMapEditorState.view();
         if (view == null || !minecraft.level.dimension().identifier().toString().equals(view.levelId())) return;
 
-        for (MapEditorSlotView slot : view.slots()) {
-            renderLabel(context, minecraft, "House " + slot.index(), slot.house(), MapEditorIssueStyles.kind(view,
-                "playerSlots[" + slot.index() + "].house", EditorMarkerKind.HOUSE));
-            renderLabel(context, minecraft, "Seat " + slot.index(), slot.seat(), MapEditorIssueStyles.kind(view,
-                "playerSlots[" + slot.index() + "].meetingSeat", EditorMarkerKind.SEAT));
+        var focus = MapEditorMarkers.focused(minecraft, view);
+        for (var marker : MapEditorMarkers.markers(view)) {
+            if (!ClientMapEditorState.overlay(marker.overlay())) continue;
+            var region = marker.region();
+            var kind = ClientMapEditorState.overlay("issues") ? MapEditorIssueStyles.kind(view, marker.path(), marker.kind()) : marker.kind();
+            renderLabel(context, minecraft, marker.label(), region, kind, 0.025F);
+            if (marker.equals(focus) || marker.path().equals(view.selectedMarker())) {
+                String detail = String.format(java.util.Locale.ROOT, "%s  r = %.1f  yaw = %.0f°",
+                    marker.label(), region.radius(), region.yaw());
+                renderLabel(context, minecraft, detail,
+                    new MapEditorRegionView(region.x(), region.y() + 0.45, region.z(), region.radius()), kind, 0.012F);
+            }
         }
-        for (int index = 0; index < view.executionPositions().size(); index++) {
-            renderLabel(context, minecraft, "Execution " + index,
-                view.executionPositions().get(index), MapEditorIssueStyles.kind(view,
-                    "executionPositions[" + index + "]", EditorMarkerKind.EXECUTION));
-        }
-        renderLabel(context, minecraft, "Day", view.daySpawn(), MapEditorIssueStyles.kind(view,
-            "daySpawn", EditorMarkerKind.DAY));
     }
 
     private static void renderLabel(LevelRenderContext context, Minecraft minecraft,
-            String label, MapEditorRegionView region, EditorMarkerKind kind) {
+            String label, MapEditorRegionView region, EditorMarkerKind kind, float scale) {
         var camera = context.levelState().cameraRenderState;
-        if (!MapEditorMarkerParticles.visible(minecraft, region)
+        if (!MapEditorMarkers.visible(minecraft, region)
                 || camera == null || camera.pos == null) return;
 
         var pose = context.poseStack();
         pose.pushPose();
         try {
-            pose.translate(region.x() - camera.pos.x(), region.y() + region.radius() + 0.35 - camera.pos.y(),
+            pose.translate(region.x() - camera.pos.x(), region.y() + 0.35 - camera.pos.y(),
                 region.z() - camera.pos.z());
             pose.mulPose(new Matrix4f().rotation(camera.orientation));
-            pose.scale(-0.025F, -0.025F, 0.025F);
+            pose.scale(scale, -scale, scale);
 
             var text = Component.literal(label).getVisualOrderText();
             float x = -minecraft.font.width(text) / 2.0F;

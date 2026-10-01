@@ -11,7 +11,7 @@ public final class GrimoireScreen extends VeiledSubScreen {
     private final java.util.List<GrimoireEntry> entries;
 
     public GrimoireScreen(Screen back, java.util.List<GrimoireEntry> entries) {
-        super(back, Component.translatable("knowledge.veiled.grimoire"));
+        super(back, Component.translatable("ui.veiled.grimoire"));
         this.entries = entries;
     }
 
@@ -23,8 +23,8 @@ public final class GrimoireScreen extends VeiledSubScreen {
             for (GrimoireEntry entry : entries) {
                 String player = view.players().stream().filter(value -> value.id().equals(entry.player()))
                     .map(value -> value.name()).findFirst().orElse(entry.player().toString());
-                Component role = view.roleGuide().stream().map(net.methanium.veiled.network.view.RoleGuideEntryView::role).toList().stream().filter(value -> value.id().equals(entry.roleId()))
-                    .map(value -> Component.translatable(value.name())).findFirst()
+                Component role = net.methanium.veiled.client.ClientBookReferenceState.role(entry.roleId())
+                    .map(value -> Component.translatable(value.name()))
                     .orElseGet(() -> Component.translatable("role.veiled." + entry.roleId() + ".name"));
                 Component statuses = entry.marks().isEmpty()
                     ? Component.translatable("knowledge.veiled.grimoire.no_modifiers")
@@ -34,7 +34,7 @@ public final class GrimoireScreen extends VeiledSubScreen {
                         case MURDER_TARGET -> Component.translatable("knowledge.veiled.grimoire.murder_target").getString();
                     }).toList()));
                 addRenderableWidget(Button.builder(Component.translatable("knowledge.veiled.grimoire.entry", player,
-                    role, Component.translatable(entry.alive() ? "knowledge.veiled.alive" : "knowledge.veiled.dead"), statuses), button -> {})
+                    role, Component.translatable(entry.alive() ? "status.veiled.alive" : "status.veiled.dead"), statuses), button -> {})
                     .bounds(width / 2 - 150, y, 300, 20).build());
                 y += 25;
             }

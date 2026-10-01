@@ -16,7 +16,7 @@ final class CleanupCommands {
         root.then(Commands.literal("cleanup").requires(VeiledPermissions::canAdminister)
             .then(Commands.literal("status").executes(context -> CommandRunner.run(context, "Show cleanup status",
                 () -> showStatus(context.getSource()))))
-            .then(Commands.literal("retry").requires(CommandAvailability::adminHasPendingCleanup)
+            .then(Commands.literal("retry").requires(CommandAvailability.capability(CommandCapability.RETRY_CLEANUP))
                 .executes(context -> CommandRunner.run(context, "Retry cleanup", () -> {
                 int attempted = manager(context.getSource()).retryCleanupNow();
                 CommandOutput.send(context.getSource(), "Retried " + attempted + " pending cleanup operation(s).");

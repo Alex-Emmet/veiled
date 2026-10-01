@@ -12,6 +12,7 @@ public final class MapDraft {
     private CircularPlayArea playArea;
     private GameConfig gameDefaults;
     private PositionRegion daySpawn;
+    private PositionRegion meetingArea;
     private final List<PlayerSlot> playerSlots = new ArrayList<>();
     private final List<PositionRegion> executionPositions = new ArrayList<>();
     private final long baseRevision;
@@ -42,6 +43,7 @@ public final class MapDraft {
         MapDraft draft = new MapDraft(map.id(), map.displayName(), map.worldTemplateId(), map.playArea(),
             map.gameDefaults(), map.revision(), false);
         draft.daySpawn = map.daySpawn();
+        draft.meetingArea = map.meetingArea();
         draft.playerSlots.addAll(map.playerSlots());
         draft.executionPositions.addAll(map.executionPositions());
         return draft;
@@ -50,6 +52,7 @@ public final class MapDraft {
     public static MapDraft fork(String newId, MapDefinition source) {
         MapDraft draft = new MapDraft(newId, source.displayName(), newId, source.playArea(), source.gameDefaults(), 0L, true);
         draft.daySpawn = source.daySpawn();
+        draft.meetingArea = source.meetingArea();
         draft.playerSlots.addAll(source.playerSlots());
         draft.executionPositions.addAll(source.executionPositions());
         return draft;
@@ -62,15 +65,17 @@ public final class MapDraft {
     public GameConfig gameDefaults() { return gameDefaults; }
     public void setGameDefaults(GameConfig value) { gameDefaults = value; }
     public PositionRegion daySpawn() { return daySpawn; }
+    public PositionRegion meetingArea() { return meetingArea; }
     public List<PlayerSlot> playerSlots() { return List.copyOf(playerSlots); }
     public List<PositionRegion> executionPositions() { return List.copyOf(executionPositions); }
     public MapDraftState snapshot() {
-        return new MapDraftState(displayName, playArea, daySpawn, playerSlots, executionPositions, gameDefaults);
+        return new MapDraftState(displayName, playArea, daySpawn, playerSlots, executionPositions, gameDefaults, meetingArea);
     }
     public void restore(MapDraftState state) {
         displayName = state.displayName();
         playArea = state.playArea();
         daySpawn = state.daySpawn();
+        meetingArea = state.meetingArea();
         gameDefaults = state.gameDefaults();
         playerSlots.clear();
         playerSlots.addAll(state.playerSlots());
@@ -81,7 +86,15 @@ public final class MapDraft {
     public void setWorldTemplateId(String value) { worldTemplateId = value; }
     public void setPlayArea(CircularPlayArea value) { playArea = value; }
     public void setDaySpawn(PositionRegion value) { daySpawn = value; }
+    public void setMeetingArea(PositionRegion value) { meetingArea = value; }
     public void addPlayerSlot() { playerSlots.add(new PlayerSlot(null, null)); }
+    public void insertPlayerSlot(int index) {
+        if (index < 0 || index > playerSlots.size()) throw new IllegalArgumentException("Slot index out of range: " + index);
+        playerSlots.add(index, new PlayerSlot(null, null));
+    }
+    public void swapPlayerSlots(int first, int second) {
+        java.util.Collections.swap(playerSlots, requireIndex(playerSlots, first), requireIndex(playerSlots, second));
+    }
     public void removePlayerSlot(int index) { playerSlots.remove(requireIndex(playerSlots, index)); }
     public void setSlotHouse(int index, PositionRegion value) {
         PlayerSlot old = playerSlots.get(requireIndex(playerSlots, index));
@@ -111,7 +124,7 @@ public final class MapDraft {
 
     public MapDefinition build(long revision) {
         return new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, displayName, worldTemplateId, playArea,
-            daySpawn, playerSlots, executionPositions, gameDefaults, revision);
+            daySpawn, playerSlots, executionPositions, gameDefaults, revision, meetingArea);
     }
 
     public MapDefinition build() { return build(newMap ? 0L : baseRevision); }

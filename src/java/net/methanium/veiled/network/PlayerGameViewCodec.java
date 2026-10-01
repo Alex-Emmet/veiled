@@ -12,6 +12,7 @@ import net.methanium.veiled.game.ability.ChoiceRequirement;
 import net.methanium.veiled.game.ability.PromptVisibility;
 import net.methanium.veiled.game.ability.TargetInputKind;
 import net.methanium.veiled.game.ability.TargetLifeView;
+import net.methanium.veiled.game.ability.TargetLifeRequirement;
 import net.methanium.veiled.game.ability.TargetSpec;
 import net.methanium.veiled.game.information.InformationValue;
 import net.methanium.veiled.game.information.ObservationType;
@@ -62,14 +63,16 @@ public final class PlayerGameViewCodec {
         buffer.writeEnum(value.kind());
         buffer.writeVarInt(value.minimumPlayers());
         buffer.writeVarInt(value.maximumPlayers());
-        buffer.writeBoolean(value.livingOnly());
+        buffer.writeEnum(value.life());
         buffer.writeBoolean(value.allowSelf());
         buffer.writeEnum(value.lifeView());
+        list(buffer, value.excludedPlayers().stream().sorted().toList(), PlayerGameViewCodec::uuid);
     }
 
     private static TargetSpec targetSpec(RegistryFriendlyByteBuf buffer) {
         return new TargetSpec(buffer.readEnum(TargetInputKind.class), buffer.readVarInt(), buffer.readVarInt(),
-            buffer.readBoolean(), buffer.readBoolean(), buffer.readEnum(TargetLifeView.class));
+            buffer.readEnum(TargetLifeRequirement.class), buffer.readBoolean(), buffer.readEnum(TargetLifeView.class),
+            java.util.Set.copyOf(list(buffer, PlayerGameViewCodec::uuid)));
     }
 
     private static void ability(RegistryFriendlyByteBuf buffer, AbilityView value) {
@@ -119,7 +122,7 @@ public final class PlayerGameViewCodec {
 
     private static void knowledge(RegistryFriendlyByteBuf buffer, KnowledgeView value) {
         buffer.writeEnum(value.type());
-        optional(buffer, value.targetPlayer(), PlayerGameViewCodec::uuid);
+        InformationSubjectCodec.CODEC.encode(buffer, value.subject());
         InformationValueCodec.CODEC.encode(buffer, value.value());
         string(buffer, value.source());
         buffer.writeVarInt(value.round());
@@ -127,7 +130,7 @@ public final class PlayerGameViewCodec {
     }
 
     private static KnowledgeView knowledge(RegistryFriendlyByteBuf buffer) {
-        return new KnowledgeView(buffer.readEnum(ObservationType.class), optional(buffer, PlayerGameViewCodec::uuid),
+        return new KnowledgeView(buffer.readEnum(ObservationType.class), InformationSubjectCodec.CODEC.decode(buffer),
             InformationValueCodec.CODEC.decode(buffer), string(buffer), buffer.readVarInt(), buffer.readEnum(MatchPhase.class));
     }
 
@@ -177,26 +180,6 @@ public final class PlayerGameViewCodec {
 
     private static RosterConfigurationView roster(RegistryFriendlyByteBuf buffer) {
         return new RosterConfigurationView(buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt());
-    }
-
-    private static void role(RegistryFriendlyByteBuf buffer, RolePublicView value) {
-        RolePublicViewCodec.write(buffer, value);
-    }
-
-    private static RolePublicView role(RegistryFriendlyByteBuf buffer) {
-        return RolePublicViewCodec.read(buffer);
-    }
-
-    private static void roleGuide(RegistryFriendlyByteBuf buffer, RoleGuideEntryView value) {
-        role(buffer, value.role());
-        buffer.writeEnum(value.category());
-        buffer.writeBoolean(value.ownRole());
-        buffer.writeBoolean(value.guessable());
-    }
-
-    private static RoleGuideEntryView roleGuide(RegistryFriendlyByteBuf buffer) {
-        return new RoleGuideEntryView(role(buffer), buffer.readEnum(RoleGuideCategory.class), buffer.readBoolean(),
-            buffer.readBoolean());
     }
 
     private static void position(RegistryFriendlyByteBuf buffer, PositionView value) {
@@ -319,7 +302,6 @@ public final class PlayerGameViewCodec {
         list(buffer, view.players(), PlayerGameViewCodec::player);
         list(buffer, view.publicActions(), PlayerGameViewCodec::publicAction);
         roster(buffer, view.publicRoster());
-        list(buffer, view.roleGuide(), PlayerGameViewCodec::roleGuide);
         optional(buffer, view.requiredPosition(), PlayerGameViewCodec::position);
         nomination(buffer, view.nomination());
         earlyEndVote(buffer, view.earlyEndVote());
@@ -338,7 +320,7 @@ public final class PlayerGameViewCodec {
             list(buffer, PlayerGameViewCodec::knowledge), list(buffer, PlayerGameViewCodec::badTeamMember),
             list(buffer, PlayerGameViewCodec::player),
             list(buffer, PlayerGameViewCodec::publicAction), roster(buffer),
-            list(buffer, PlayerGameViewCodec::roleGuide), optional(buffer, PlayerGameViewCodec::position),
+            optional(buffer, PlayerGameViewCodec::position),
             nomination(buffer), earlyEndVote(buffer), tableLayout(buffer), meeting(buffer), vote(buffer), clientTiming(buffer),
             optional(buffer, PlayerGameViewCodec::result));
     }

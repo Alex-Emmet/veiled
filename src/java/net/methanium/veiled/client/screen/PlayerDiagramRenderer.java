@@ -16,15 +16,15 @@ import net.methanium.veiled.game.role.RoleArchetype;
 
 final class PlayerDiagramRenderer {
     private static final Identifier SEAT_TEXTURE = Identifier.fromNamespaceAndPath(
-        "veiled", "textures/gui/sprites/ui/seat.png");
+        "veiled", "textures/gui/sprites/ui/seats/seat.png");
     private static final Identifier EXECUTION_TEXTURE = Identifier.fromNamespaceAndPath(
-        "veiled", "textures/gui/sprites/ui/execution.png");
+        "veiled", "textures/gui/sprites/ui/seats/execution.png");
     private static final Identifier CLOCKWISE_TEXTURE = Identifier.fromNamespaceAndPath(
         "veiled", "textures/gui/sprites/ui/clockwise.png");
     private static final Identifier BAD_SEAT_TEXTURE = Identifier.fromNamespaceAndPath(
-        "veiled", "textures/gui/sprites/ui/bad_seat.png");
+        "veiled", "textures/gui/sprites/ui/seats/bad_seat.png");
     private static final Identifier THRONE_TEXTURE = Identifier.fromNamespaceAndPath(
-        "veiled", "textures/gui/sprites/ui/throne.png");
+        "veiled", "textures/gui/sprites/ui/seats/throne.png");
     private static final int NODE_TEXTURE_SIZE = 16;
     private static final int MARKER_TEXTURE_SIZE = 24;
     private static final int CLOCKWISE_TEXTURE_SIZE = 48;
@@ -165,6 +165,8 @@ final class PlayerDiagramRenderer {
                     case NONE -> null;
                     case SELF_NOT_ALLOWED -> Component.translatable("tooltip.veiled.target.self_not_allowed");
                     case PUBLICLY_DEAD -> Component.translatable("tooltip.veiled.target.must_be_living");
+                    case PUBLICLY_ALIVE -> Component.translatable("tooltip.veiled.target.must_be_dead");
+                    case EXCLUDED -> Component.translatable("tooltip.veiled.target.excluded");
                     case ALREADY_ON_EXECUTION_BOARD -> Component.translatable("tooltip.veiled.target.already_on_board");
                     case NOMINATION_RULE_BLOCKED -> Component.translatable("tooltip.veiled.target.cannot_nominate_now");
                 };

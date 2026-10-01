@@ -43,6 +43,7 @@ public final class MapAdministrationService {
     public void commitSave(ServerPlayer admin, MapDefinition definition) { editor().commitSave(admin, definition); }
     public void cancel(ServerPlayer admin) { editor().cancel(admin); }
     public void setDaySpawn(ServerPlayer admin, double radius) { editor().setDaySpawn(admin, radius); }
+    public void setMeetingArea(ServerPlayer admin, double radius) { editor().setMeetingArea(admin, radius); }
     public void setDisplayName(ServerPlayer admin, String name) { editor().setDisplayName(admin, name); }
     public void setGameDefaults(ServerPlayer admin, GameConfig value) { editor().setGameDefaults(admin, value); }
     public void setMapRadius(ServerPlayer admin, double radius) { editor().setMapRadius(admin, radius); }
@@ -60,6 +61,16 @@ public final class MapAdministrationService {
     public void clearExecutionPositions(ServerPlayer admin) { editor().clearExecutionPositions(admin); }
     public void setExecutionPosition(ServerPlayer admin, int index, double radius) { editor().setExecutionPosition(admin, index, radius); }
     public void removeExecutionPosition(ServerPlayer admin, int index) { editor().removeExecutionPosition(admin, index); }
+    public void insertSlot(ServerPlayer admin, int index) { editor().insertSlot(admin, index); }
+    public void swapSlots(ServerPlayer admin, int first, int second) { editor().swapSlots(admin, first, second); }
+    public void resize(ServerPlayer admin, EditorMarker marker, double radius) { editor().resize(admin, marker, radius); }
+    public void rotate(ServerPlayer admin, EditorMarker marker, float yaw, float pitch) { editor().rotate(admin, marker, yaw, pitch); }
+    public void moveMarker(ServerPlayer admin, EditorMarker marker) { editor().moveMarker(admin, marker); }
+    public void gotoMarker(ServerPlayer admin, EditorMarker marker) { editor().gotoMarker(admin, marker); }
+    public void select(ServerPlayer admin, EditorMarker marker) { editor().select(admin, marker); }
+    public void deselect(ServerPlayer admin) { editor().deselect(admin); }
+    public void placeSelected(ServerPlayer admin) { editor().placeSelected(admin); }
+    public void refreshWorldValidation() { editor.refreshWorldValidation(); }
 
     public MapDraft draft(UUID administrator) {
         return findDraft(administrator);

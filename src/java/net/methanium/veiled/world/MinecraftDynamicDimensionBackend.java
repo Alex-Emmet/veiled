@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 import net.fabricmc.loader.api.FabricLoader;
 import net.methanium.veiled.mixin.MinecraftServerWorldAccess;
@@ -49,6 +50,14 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     private final ServerLevelLifecycle lifecycle;
     private final Map<String, RuntimeLevel> active = new java.util.HashMap<>();
     private final DimensionSnapshotCopier dimensionCopier = new DimensionSnapshotCopier();
+    private final java.util.Set<String> preparing = new java.util.HashSet<>();
+    private final Map<ServerLevel, SourceSnapshot> sourceSnapshots = new java.util.IdentityHashMap<>();
+
+    private static final class SourceSnapshot {
+        private final boolean noSave;
+        private int readers = 1;
+        private SourceSnapshot(boolean noSave) { this.noSave = noSave; }
+    }
 
     public MinecraftDynamicDimensionBackend(MinecraftServer server) {
         this(server, new MinecraftServerLevelLifecycle(server), new WorldTemplateStore(FabricLoader.getInstance().getGameDir()
@@ -75,8 +84,18 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
 
     @Override
     public ServerLevel cloneWorld(WorldSource source, String targetId) {
+        CompletableFuture<ServerLevel> ready = cloneWorldAsync(source, targetId);
+        server.managedBlock(ready::isDone);
+        return ready.join();
+    }
+
+    @Override
+    public CompletableFuture<ServerLevel> cloneWorldAsync(WorldSource source, String targetId) {
+        requireServerThread();
+        if (active.containsKey(targetId) || !preparing.add(targetId)) {
+            throw new IllegalStateException("Runtime dimension already exists: " + targetId);
+        }
         try {
-            requireServerThread();
             Veiled.LOGGER.info("Creating runtime {} from {}", targetId, describe(source));
             TemplateSource template = source instanceof WorldSource.Template managed
                 ? templateSource(managed.templateId(), managed.revision()) : null;
@@ -86,7 +105,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
             ResourceKey<Level> sourceKey = levelKey(stemSourceId);
             Identifier targetIdentifier = RuntimeDimensionIds.create(targetId);
             ResourceKey<Level> targetKey = ResourceKey.create(Registries.DIMENSION, targetIdentifier);
-            if (server.getLevel(targetKey) != null || active.containsKey(targetId)) {
+            if (server.getLevel(targetKey) != null) {
                 throw new IllegalStateException("Runtime dimension already exists: " + targetId);
             }
 
@@ -94,40 +113,100 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
             LevelStem stem = server.registryAccess().lookupOrThrow(Registries.LEVEL_STEM)
                 .getValue(stemKey);
             if (stem == null) throw new IllegalStateException("Unknown map dimension template: " + stemSourceId);
-
             Path root = runtimeRoot.resolve(targetId);
-            Files.createDirectories(root);
-            LevelStorageSource.LevelStorageAccess storage = runtimeStorage.createAccess(targetId);
-            ServerLevel attached = null;
+            Path sourceDimension = switch (source) {
+                case WorldSource.Template ignored -> template.dimensionData();
+                case WorldSource.ExistingLevel ignored -> {
+                    ServerLevel level = server.getLevel(sourceKey);
+                    if (level == null) throw new IllegalArgumentException("Level is not loaded: " + sourceKey.identifier());
+                    yield ((MinecraftServerWorldAccess) server).veiled$storageAccess().getDimensionPath(sourceKey);
+                }
+                case WorldSource.Directory directory -> validateWorldDirectory(directory.path());
+                case WorldSource.Generated ignored -> null;
+            };
+            ServerLevel snapshotSource = source instanceof WorldSource.ExistingLevel ? server.getLevel(sourceKey) : null;
+            if (snapshotSource != null) holdSourceSnapshot(snapshotSource);
+            CompletableFuture<ServerLevel> ready;
             try {
-                Path targetDimension = storage.getDimensionPath(targetKey);
-                populateRuntimeStorage(source, sourceKey, targetDimension, template);
-                ServerLevel level = lifecycle.attach(storage, targetKey, stem);
-                attached = level;
-                active.put(targetId, new RuntimeLevel(level, storage, targetKey, root, stemSourceId));
-                storage.saveDataTag(server.getWorldData());
-                return level;
+                ready = CompletableFuture.supplyAsync(() -> {
+                    LevelStorageSource.LevelStorageAccess storage = null;
+                    try {
+                        Files.createDirectories(root);
+                        storage = runtimeStorage.createAccess(targetId);
+                        if (sourceDimension != null) dimensionCopier.copyDimension(
+                            sourceDimension, storage.getDimensionPath(targetKey));
+                        return storage;
+                    } catch (Throwable failure) {
+                        if (storage != null) {
+                            try { storage.safeClose(); }
+                            catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
+                        }
+                        try { deleteTree(root); }
+                        catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
+                        throw new java.util.concurrent.CompletionException(failure);
+                    }
+                }).thenApplyAsync(storage -> attachRuntime(targetId, storage, targetKey, stem, root, stemSourceId), server);
             } catch (Throwable failure) {
-                active.remove(targetId);
-                if (attached != null) {
-                    try { lifecycle.unregister(targetKey, attached); }
-                    catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
-                    try { lifecycle.close(attached); }
-                    catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
-                }
-                try { storage.safeClose(); }
-                catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
-                try {
-                    deleteTree(root);
-                } catch (Throwable cleanup) {
-                    failure.addSuppressed(cleanup);
-                }
+                if (snapshotSource != null) releaseSourceSnapshot(snapshotSource);
                 throw failure;
             }
+            return ready.whenCompleteAsync((level, failure) -> {
+                preparing.remove(targetId);
+                if (snapshotSource != null) releaseSourceSnapshot(snapshotSource);
+            }, server);
         } catch (Throwable failure) {
+            preparing.remove(targetId);
             if (failure instanceof RuntimeException runtimeFailure) throw runtimeFailure;
             if (failure instanceof Error error) throw error;
             throw new IllegalStateException(failure);
+        }
+    }
+
+    private ServerLevel attachRuntime(String targetId, LevelStorageSource.LevelStorageAccess storage,
+            ResourceKey<Level> targetKey, LevelStem stem, Path root, String stemSourceId) {
+        requireServerThread();
+        ServerLevel attached = null;
+        try {
+            ServerLevel level = lifecycle.attach(storage, targetKey, stem);
+            attached = level;
+            active.put(targetId, new RuntimeLevel(level, storage, targetKey, root, stemSourceId));
+            storage.saveDataTag(server.getWorldData());
+            return level;
+        } catch (Throwable failure) {
+            active.remove(targetId);
+            if (attached != null) {
+                try { lifecycle.unregister(targetKey, attached); }
+                catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
+                try { lifecycle.close(attached); }
+                catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
+            }
+            try { storage.safeClose(); }
+            catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
+            try { deleteTree(root); }
+            catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
+            if (failure instanceof RuntimeException runtimeFailure) throw runtimeFailure;
+            if (failure instanceof Error error) throw error;
+            throw new IllegalStateException(failure);
+        }
+    }
+
+    private void holdSourceSnapshot(ServerLevel level) {
+        SourceSnapshot existing = sourceSnapshots.get(level);
+        if (existing != null) {
+            existing.readers++;
+            return;
+        }
+        level.save(null, true, false);
+        sourceSnapshots.put(level, new SourceSnapshot(level.noSave));
+        // Keep the flushed source stable while workers read its region files.
+        level.noSave = true;
+    }
+
+    private void releaseSourceSnapshot(ServerLevel level) {
+        SourceSnapshot snapshot = sourceSnapshots.get(level);
+        if (--snapshot.readers == 0) {
+            level.noSave = snapshot.noSave;
+            sourceSnapshots.remove(level);
         }
     }
 
@@ -136,6 +215,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         try {
             requireServerThread();
             RuntimeLevel runtime = requireRuntime(id);
+            if (sourceSnapshots.containsKey(runtime.level())) throw new IllegalStateException("Runtime is being copied: " + id);
             runtime.level().save(null, true, false);
             runtime.storage().saveDataTag(server.getWorldData());
         } catch (Throwable failure) {
@@ -161,6 +241,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     }
 
     private void releaseRuntime(String id, RuntimeLevel runtime) throws IOException {
+        if (sourceSnapshots.containsKey(runtime.level())) throw new IllegalStateException("Runtime is being copied: " + id);
         if (!runtime.level().players().isEmpty()) {
             String occupants = runtime.level().players().stream()
                 .map(player -> player.getGameProfile().name() + "/" + player.getUUID())
@@ -241,23 +322,6 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         };
     }
 
-    private void populateRuntimeStorage(WorldSource source, ResourceKey<Level> sourceKey, Path targetDimension,
-            TemplateSource template) throws IOException {
-        switch (source) {
-            case WorldSource.Template ignored -> dimensionCopier.copyDimension(template.dimensionData(), targetDimension);
-            case WorldSource.ExistingLevel ignored -> {
-                ServerLevel level = server.getLevel(sourceKey);
-                if (level == null) throw new IllegalArgumentException("Level is not loaded: " + sourceKey.identifier());
-                level.save(null, true, false);
-                Path sourceDimension = ((MinecraftServerWorldAccess) server).veiled$storageAccess().getDimensionPath(sourceKey);
-                dimensionCopier.copyDimension(sourceDimension, targetDimension);
-            }
-            case WorldSource.Directory directory -> dimensionCopier.copyDimension(
-                validateWorldDirectory(directory.path()), targetDimension);
-            case WorldSource.Generated ignored -> { }
-        }
-    }
-
     private Path validateWorldDirectory(Path requested) throws IOException {
         Path serverFolder = FabricLoader.getInstance().getGameDir().toRealPath();
         Path world = requested.isAbsolute() ? requested.toRealPath() : serverFolder.resolve(requested).toRealPath();
@@ -310,11 +374,4 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         }
     }
 
-    private static void move(Path source, Path target) throws IOException {
-        try {
-            Files.move(source, target, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-        } catch (java.nio.file.AtomicMoveNotSupportedException ignored) {
-            Files.move(source, target);
-        }
-    }
 }

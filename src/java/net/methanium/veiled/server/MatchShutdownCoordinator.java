@@ -1,0 +1,337 @@
+package net.methanium.veiled.server;
+
+import java.util.List;
+import java.util.IdentityHashMap;
+import java.util.Map;
+
+import net.methanium.veiled.game.GameSession;
+import net.methanium.veiled.game.ShutdownProgress;
+import net.methanium.veiled.game.MatchId;
+import net.methanium.veiled.map.RuntimeMap;
+
+import net.methanium.veiled.server.GameManager.FailedStartCleanupStatus;
+import net.methanium.veiled.server.GameManager.AncillaryCleanupStatus;
+
+final class MatchShutdownCoordinator {
+    private final GameManager manager;
+    PendingFailedStartCleanup pendingFailedStartCleanup;
+    final java.util.Map<GameSession, AncillaryShutdownRetry> pendingAncillaryShutdowns =
+        new IdentityHashMap<>();
+    int finishRetryFailures;
+    long finishRetryNotBeforeTick;
+    static final class AncillaryShutdownRetry {
+        private final long queuedAtTick;
+        private int failures;
+        private long nextAttemptTick;
+        private long lastLogTick;
+        private String lastFailure;
+
+        private AncillaryShutdownRetry(long queuedAtTick) {
+            this.queuedAtTick = queuedAtTick;
+            this.nextAttemptTick = queuedAtTick + RetryPolicy.ANCILLARY_INITIAL_TICKS;
+        }
+    }
+    static final class PendingFailedStartCleanup {
+        private final MatchId matchId;
+        private final GameSession session;
+        private final RuntimeMap runtimeMap;
+        private final long queuedAtTick;
+        private int failures;
+        private long nextAttemptTick;
+        private long lastLogTick;
+        private String lastFailure;
+
+        private PendingFailedStartCleanup(MatchId matchId, GameSession session, RuntimeMap runtimeMap,
+                long queuedAtTick) {
+            this.matchId = matchId;
+            this.session = session;
+            this.runtimeMap = runtimeMap;
+            this.queuedAtTick = queuedAtTick;
+            this.nextAttemptTick = queuedAtTick + RetryPolicy.FAILED_START_INITIAL_TICKS;
+        }
+    }
+    record FailedStartCleanupAttempt(boolean complete, RuntimeException failure) {}
+
+    MatchShutdownCoordinator(GameManager manager) { this.manager = manager; }
+
+    RuntimeException cleanupFailedStart(MatchId matchId, GameSession session, RuntimeMap runtime, long tick) {
+        if (runtime == null) return null;
+        PendingFailedStartCleanup pending = new PendingFailedStartCleanup(matchId, session, runtime, tick);
+        FailedStartCleanupAttempt attempt = attemptFailedStartCleanup(pending);
+        if (!attempt.complete()) {
+            pending.failures = 1;
+            pending.nextAttemptTick = tick + RetryPolicy.failedStartDelay(pending.failures);
+            pending.lastFailure = summarizeFailure(attempt.failure());
+            pending.lastLogTick = tick;
+            pendingFailedStartCleanup = pending;
+            net.methanium.veiled.Veiled.LOGGER.error(
+                "Match {} failed to start; runtime {} remains owned by the failed-start cleanup queue",
+                matchId, runtime.runtimeId(), attempt.failure());
+        }
+        return attempt.failure();
+    }
+
+    void finishSession(GameSession finished) {
+        MatchStartupCoordinator.ActiveMatch active = manager.startup.activeMatch;
+        if (active == null || active.session() != finished) return;
+        ShutdownProgress progress = finished.attemptShutdown();
+        if (!progress.worldReleaseReady()) {
+            RuntimeException failure = progress.worldFailure();
+            if (failure == null) failure = new IllegalStateException("Match is not ready for world release");
+            if (progress.ancillaryFailure() != null) failure.addSuppressed(progress.ancillaryFailure());
+            throw failure;
+        }
+        manager.worldHost.release(active.runtimeMap());
+        manager.startup.activeMatch = null;
+        manager.refreshAllCommandTreesNow();
+        try {
+            manager.connections.resetHands();
+        } catch (RuntimeException exception) {
+            net.methanium.veiled.Veiled.LOGGER.error("Match {} ended, but hand-state cleanup failed",
+                finished.matchId(), exception);
+        }
+        if (!progress.ancillaryComplete()) {
+            queueAncillaryShutdown(finished, manager.server.getTickCount());
+            if (progress.ancillaryFailure() != null) {
+                net.methanium.veiled.Veiled.LOGGER.error(
+                    "Match {} runtime was released, but ancillary shutdown cleanup is incomplete",
+                    finished.matchId(), progress.ancillaryFailure());
+            }
+        }
+    }
+
+    void queueAncillaryShutdown(GameSession session, long tick) {
+        pendingAncillaryShutdowns.computeIfAbsent(session, ignored -> new AncillaryShutdownRetry(tick));
+    }
+
+    FailedStartCleanupAttempt attemptFailedStartCleanup(PendingFailedStartCleanup pending) {
+        RuntimeException failure = null;
+        ShutdownProgress shutdown = null;
+        if (pending.session != null) {
+            shutdown = pending.session.attemptShutdown();
+            failure = appendFailure(failure, shutdown.worldFailure());
+            if (!shutdown.worldReleaseReady()) {
+                failure = appendFailure(failure, shutdown.ancillaryFailure());
+                if (failure == null) failure = new IllegalStateException(
+                    "Failed-start session is not ready for world release");
+                return new FailedStartCleanupAttempt(false, failure);
+            }
+        }
+        try {
+            manager.worldHost.release(pending.runtimeMap);
+        } catch (RuntimeException exception) {
+            return new FailedStartCleanupAttempt(false, appendFailure(failure, exception));
+        }
+        if (pending.session != null && shutdown != null && !shutdown.ancillaryComplete()) {
+            queueAncillaryShutdown(pending.session, manager.server.getTickCount());
+            failure = appendFailure(failure, shutdown.ancillaryFailure());
+        }
+        return new FailedStartCleanupAttempt(true, failure);
+    }
+
+    void retryFailedStartCleanup(long tick) {
+        PendingFailedStartCleanup pending = pendingFailedStartCleanup;
+        if (pending == null || tick < pending.nextAttemptTick) return;
+        FailedStartCleanupAttempt attempt = attemptFailedStartCleanup(pending);
+        if (attempt.complete()) {
+            pendingFailedStartCleanup = null;
+            manager.refreshAllCommandTreesNow();
+            net.methanium.veiled.Veiled.LOGGER.info(
+                "Completed cleanup of failed match startup {} runtime {} after {} retry failure(s)",
+                pending.matchId, pending.runtimeMap.runtimeId(), pending.failures);
+            if (attempt.failure() != null) net.methanium.veiled.Veiled.LOGGER.warn(
+                "Failed-start runtime {} was released, but ancillary cleanup remains pending",
+                pending.runtimeMap.runtimeId(), attempt.failure());
+            return;
+        }
+        pending.failures++;
+        long delay = RetryPolicy.failedStartDelay(pending.failures);
+        pending.nextAttemptTick = tick + delay;
+        pending.lastFailure = summarizeFailure(attempt.failure());
+        if (RetryPolicy.shouldLog(pending.failures, tick, pending.lastLogTick)) {
+            pending.lastLogTick = tick;
+            net.methanium.veiled.Veiled.LOGGER.error(
+                "Failed-start cleanup for match {} runtime {} failed on retry {}; next retry in {} ticks",
+                pending.matchId, pending.runtimeMap.runtimeId(), pending.failures, delay, attempt.failure());
+        }
+    }
+
+    static String summarizeFailure(Throwable failure) {
+        if (failure == null) return "unknown failure";
+        String message = failure.getMessage();
+        return failure.getClass().getSimpleName()
+            + (message == null || message.isBlank() ? "" : ": " + message);
+    }
+
+    void retryAncillaryShutdowns(long tick) {
+        var iterator = pendingAncillaryShutdowns.entrySet().iterator();
+        while (iterator.hasNext()) {
+            var entry = iterator.next();
+            GameSession session = entry.getKey();
+            AncillaryShutdownRetry retry = entry.getValue();
+            if (tick < retry.nextAttemptTick) continue;
+            ShutdownProgress progress = session.attemptShutdown();
+            if (progress.ancillaryComplete()) {
+                iterator.remove();
+                net.methanium.veiled.Veiled.LOGGER.info(
+                    "Completed deferred shutdown cleanup for match {} after {} failed attempt(s) and {} ticks",
+                    session.matchId(), retry.failures, tick - retry.queuedAtTick);
+                continue;
+            }
+            retry.failures++;
+            retry.nextAttemptTick = tick + RetryPolicy.ancillaryDelay(retry.failures);
+            retry.lastFailure = summarizeFailure(progress.ancillaryFailure());
+            if (RetryPolicy.shouldLog(retry.failures, tick, retry.lastLogTick)) {
+                retry.lastLogTick = tick;
+                net.methanium.veiled.Veiled.LOGGER.error(
+                    "Deferred shutdown cleanup for match {} is still failing after {} attempt(s); pending={}, next retry in {} ticks",
+                    session.matchId(), retry.failures, session.pendingAncillaryShutdownSteps(),
+                    retry.nextAttemptTick - tick, progress.ancillaryFailure());
+            }
+        }
+    }
+
+    void tryFinishAutomatically(GameSession active, long tick) {
+        if (tick < finishRetryNotBeforeTick) return;
+        try {
+            finishSession(active);
+            finishRetryFailures = 0;
+            finishRetryNotBeforeTick = 0;
+        } catch (RuntimeException failure) {
+            if (manager.startup.activeMatch == null || manager.startup.activeMatch.session() != active) {
+                net.methanium.veiled.Veiled.LOGGER.error(
+                    "Match {} ended with a post-release cleanup failure", active.matchId(), failure);
+                finishRetryFailures = 0;
+                finishRetryNotBeforeTick = 0;
+                return;
+            }
+            finishRetryFailures++;
+            long delay = RetryPolicy.finishDelay(finishRetryFailures);
+            finishRetryNotBeforeTick = tick + delay;
+            net.methanium.veiled.Veiled.LOGGER.error(
+                "Could not finish match {} on attempt {}; runtime remains owned and cleanup will retry in {} ticks",
+                active.matchId(), finishRetryFailures, delay, failure);
+        }
+    }
+
+    java.util.Optional<FailedStartCleanupStatus> failedStartCleanupStatus() {
+        PendingFailedStartCleanup pending = pendingFailedStartCleanup;
+        if (pending == null) return java.util.Optional.empty();
+        long now = manager.server.getTickCount();
+        return java.util.Optional.of(new FailedStartCleanupStatus(pending.matchId,
+            pending.runtimeMap.runtimeId(), pending.failures, Math.max(0L, now - pending.queuedAtTick),
+            Math.max(0L, pending.nextAttemptTick - now), pending.lastFailure));
+    }
+
+    List<AncillaryCleanupStatus> ancillaryCleanupStatuses() {
+        long tick = manager.server.getTickCount();
+        return pendingAncillaryShutdowns.entrySet().stream().map(entry -> {
+            GameSession session = entry.getKey();
+            AncillaryShutdownRetry retry = entry.getValue();
+            return new AncillaryCleanupStatus(session.matchId(), retry.failures,
+                Math.max(0L, tick - retry.queuedAtTick), Math.max(0L, retry.nextAttemptTick - tick),
+                session.pendingAncillaryShutdownSteps(), retry.lastFailure);
+        }).toList();
+    }
+
+    boolean hasPendingCleanup() {
+        return pendingFailedStartCleanup != null || !pendingAncillaryShutdowns.isEmpty()
+            || manager.editorWorlds.hasDeferredCleanup() || !manager.previews.deferredPreviewCleanup.isEmpty();
+    }
+
+    int retryCleanupNow() {
+        int attempted = 0;
+        long tick = manager.server.getTickCount();
+        if (pendingFailedStartCleanup != null) {
+            pendingFailedStartCleanup.nextAttemptTick = tick;
+            retryFailedStartCleanup(tick);
+            attempted++;
+        }
+        if (!pendingAncillaryShutdowns.isEmpty()) {
+            pendingAncillaryShutdowns.values().forEach(retry -> retry.nextAttemptTick = tick);
+            int before = pendingAncillaryShutdowns.size();
+            retryAncillaryShutdowns(tick);
+            attempted += before;
+        }
+        try {
+            attempted += manager.editorWorlds.retryDeferredCleanup();
+        } catch (RuntimeException exception) {
+            net.methanium.veiled.Veiled.LOGGER.error("Manual deferred map-world cleanup failed", exception);
+        }
+        try {
+            attempted += manager.previews.retryDeferredPreviews();
+        } catch (RuntimeException exception) {
+            net.methanium.veiled.Veiled.LOGGER.error("Manual deferred preview cleanup failed", exception);
+        }
+        return attempted;
+    }
+
+    boolean stopGame() {
+        if (manager.startup.pendingMatchStart != null) {
+            manager.startup.cancelPendingMatchStart = true;
+            return true;
+        }
+        GameSession active = manager.session();
+        if (active == null) return false;
+        finishSession(active);
+        return true;
+    }
+
+    void shutdown() {
+        RuntimeException failure = null;
+        try {
+            stopGame();
+            if (manager.startup.pendingMatchStart != null) {
+                var pending = manager.startup.pendingMatchStart;
+                manager.server.managedBlock(pending.ready()::isDone);
+                manager.startup.finishPendingMatchStart(manager.server.getTickCount());
+            }
+        } catch (RuntimeException exception) {
+            failure = exception;
+        }
+        try {
+            cleanupFailedStartOnShutdown();
+        } catch (RuntimeException exception) {
+            failure = appendFailure(failure, exception);
+        }
+        try {
+            manager.editorWorlds.shutdown();
+        } catch (RuntimeException exception) {
+            if (failure == null) failure = exception;
+            else failure.addSuppressed(exception);
+        }
+        try {
+            manager.previews.clearMapPreviews();
+        } catch (RuntimeException exception) {
+            if (failure == null) failure = exception;
+            else failure.addSuppressed(exception);
+        }
+        try {
+            manager.previews.cleanupDeferredPreviewsOnShutdown();
+        } catch (RuntimeException exception) {
+            failure = appendFailure(failure, exception);
+        }
+        if (failure != null) throw failure;
+    }
+
+    void cleanupFailedStartOnShutdown() {
+        PendingFailedStartCleanup pending = pendingFailedStartCleanup;
+        if (pending == null) return;
+        FailedStartCleanupAttempt attempt = attemptFailedStartCleanup(pending);
+        if (attempt.complete()) {
+            pendingFailedStartCleanup = null;
+            return;
+        }
+        RuntimeException failure = attempt.failure();
+        if (failure == null) failure = new IllegalStateException("Failed-start runtime "
+            + pending.runtimeMap.runtimeId() + " could not be released during shutdown");
+        throw failure;
+    }
+
+    static RuntimeException appendFailure(RuntimeException current, RuntimeException next) {
+        if (next == null) return current;
+        if (current == null) return next;
+        current.addSuppressed(next);
+        return current;
+    }
+}

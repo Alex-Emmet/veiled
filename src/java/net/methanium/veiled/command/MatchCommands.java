@@ -22,7 +22,7 @@ final class MatchCommands {
     static void register(com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> root) {
         root.then(admin("status").executes(context -> CommandRunner.run(context, "Show status",
             () -> showGameInfo(context.getSource()))));
-        root.then(admin("check").executes(context -> CommandRunner.run(context, "Check game", () -> {
+        root.then(admin("check").requires(CommandAvailability.capability(CommandCapability.INSPECT_START)).executes(context -> CommandRunner.run(context, "Check game", () -> {
             GameStartCheck check = manager(context.getSource()).checkStart();
             if (check.ready()) {
                 var lines = new ArrayList<String>();
@@ -36,17 +36,22 @@ final class MatchCommands {
                     .map(ValidationIssue::message).toList());
             }
         })));
-        root.then(admin("start").requires(CommandAvailability::adminCanStart)
+        root.then(admin("start").requires(CommandAvailability.capability(CommandCapability.START_MATCH))
             .executes(context -> CommandRunner.run(context, "Start game", () -> {
                 manager(context.getSource()).startGame();
                 CommandOutput.send(context.getSource(), "Loading the match map. Veiled will start when it is ready.");
             })));
-        root.then(admin("stop").requires(CommandAvailability::adminCanStop)
+        root.then(admin("stop").requires(CommandAvailability.capability(CommandCapability.STOP_MATCH))
             .executes(context -> CommandRunner.run(context, "Stop game", () -> {
                 boolean stopped = manager(context.getSource()).stopGame();
                 CommandOutput.send(context.getSource(), stopped ? "Veiled stopped." : "No Veiled game is running.");
             })));
-        root.then(admin("night").then(Commands.literal("force").requires(CommandAvailability::adminCanForceNight)
+        root.then(admin("phase").requires(CommandAvailability.capability(CommandCapability.SKIP_PHASE)).then(Commands.literal("skip")
+            .executes(context -> CommandRunner.run(context, "Skip phase", () -> {
+                manager(context.getSource()).skipPhase();
+                CommandOutput.send(context.getSource(), "Skipped the current Veiled phase.");
+            }))));
+        root.then(admin("night").requires(CommandAvailability.capability(CommandCapability.INSPECT_NIGHT)).then(Commands.literal("force").requires(CommandAvailability.capability(CommandCapability.FORCE_NIGHT))
             .executes(context -> CommandRunner.run(context, "Force night progress", () -> {
                 manager(context.getSource()).forceNightProgress();
                 CommandOutput.send(context.getSource(), "Forced the current night input barrier to resolve.");

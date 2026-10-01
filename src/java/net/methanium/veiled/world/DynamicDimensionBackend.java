@@ -5,6 +5,9 @@ import java.util.Set;
 
 public interface DynamicDimensionBackend {
     ServerLevel cloneWorld(WorldSource source, String targetId);
+    default java.util.concurrent.CompletableFuture<ServerLevel> cloneWorldAsync(WorldSource source, String targetId) {
+        return java.util.concurrent.CompletableFuture.completedFuture(cloneWorld(source, targetId));
+    }
     void saveWorld(String id);
     void deleteWorld(String id);
     void publishTemplateRevision(String templateId, long revision, String sourceRuntimeId);

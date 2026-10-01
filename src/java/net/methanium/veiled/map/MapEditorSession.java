@@ -28,6 +28,7 @@ public final class MapEditorSession {
     public boolean canUndo() { return !undo.isEmpty(); }
     public boolean canRedo() { return !redo.isEmpty(); }
     public long editorRevision() { return editorRevision; }
+    public void refreshPresentation() { editorRevision++; }
 
     public boolean mutate(Consumer<MapDraft> mutation) {
         MapDraftState previous = draft.snapshot();

@@ -82,11 +82,11 @@ class CoreContentTest {
     @Test
     void everyCoreRoleHasStructuredTextKeys() {
         RoleRegistry.initialize();
-        for (var role : RoleRegistry.all()) {
-            assertTrue(!role.nameTranslationKey().isBlank());
-            assertTrue(!role.timingTranslationKey().isBlank());
-            assertTrue(!role.abilityTranslationKey().isBlank());
-            assertTrue(!role.afterDeathTranslationKey().isBlank());
+        for (var role : RoleRegistry.all().stream().filter(role -> !role.id().startsWith("test_")).toList()) {
+            assertFalse(role.nameTranslationKey().isBlank(), role.id() + " name");
+            assertFalse(role.timingTranslationKey().isBlank(), role.id() + " timing");
+            assertFalse(role.abilityTranslationKey().isBlank(), role.id() + " ability");
+            assertFalse(role.afterDeathTranslationKey().isBlank(), role.id() + " after death");
         }
     }
 

@@ -29,9 +29,8 @@ public sealed interface GameEvent {
         public boolean causedByInstigatorKill() { return death.causedByInstigatorKill(); }
     }
 
-    record PlayerExecuted(
-        UUID player
-    ) implements GameEvent {}
+    /** Emitted only after the execution's immediate effects and prompts have settled. */
+    record ExecutionResolved(net.methanium.veiled.game.history.ExecutionRecord execution) implements GameEvent {}
 
     record PlayerNominated(UUID nominator, UUID nominee, int round, long nominationId) implements GameEvent {}
     record VoteLocked(UUID voter, UUID nominee, long nominationId, VoteIntent intent, boolean baseYes) implements GameEvent {}

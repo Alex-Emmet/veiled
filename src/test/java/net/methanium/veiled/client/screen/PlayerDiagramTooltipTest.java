@@ -1,5 +1,7 @@
 package net.methanium.veiled.client.screen;
 
+import net.methanium.veiled.game.information.InformationSubject;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
@@ -64,7 +66,7 @@ final class PlayerDiagramTooltipTest {
     }
 
     private static KnowledgeView observation(UUID player, int round, GrimoireMark mark) {
-        return new KnowledgeView(ObservationType.CUSTOM, player,
+        return new KnowledgeView(ObservationType.CUSTOM, new InformationSubject.Player(player),
             InformationValue.grimoire(List.of(new GrimoireEntry(player, "monk", "GOOD", "VILLAGER", true, List.of(mark)))),
             "spy_grimoire", round, MatchPhase.NIGHT_RESOLUTION);
     }
@@ -73,7 +75,7 @@ final class PlayerDiagramTooltipTest {
             List<BadTeamMemberView> badTeamMembers) {
         return new PlayerGameView(UUID.randomUUID(), player.id(), MatchPhase.NIGHT_SELECTION, 0, 0L,
             testRole(), List.of(), true, false, false, 0,
-            List.of(), List.of(), knowledge, badTeamMembers, List.of(player), List.of(), null, List.of(), null,
+            List.of(), List.of(), knowledge, badTeamMembers, List.of(player), List.of(), null, null,
             new NominationView(false, 3, net.methanium.veiled.game.ability.TargetSpec.publicPlayer(true, true), List.of()),
             new TableLayoutView(1, 0), new MeetingPublicView(MeetingState.VOTING, null, List.of(), 0L, 0L), null, null);
     }

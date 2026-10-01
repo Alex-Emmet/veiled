@@ -85,7 +85,7 @@ public final class GameSettingsScreen extends Screen {
             graphics.text(font, Component.translatable("screen.veiled.game_settings.effective", entry.effectiveValue()),
                 width / 2 + 12, y + 34, 0xFFAAAAAA, false);
         }
-        Component status = Component.translatable(view.valid() ? "screen.veiled.game_settings.valid" : "screen.veiled.game_settings.invalid");
+        Component status = Component.translatable(view.valid() ? "validation.veiled.configuration.valid" : "validation.veiled.configuration.invalid");
         graphics.text(font, status, width / 2 - 150, height - 91, view.valid() ? 0xFF55FF55 : 0xFFFF5555, false);
         if (!view.valid() && !view.errors().isEmpty()) graphics.text(font,
             Component.literal(view.errors().getFirst()), width / 2 - 150, height - 80, 0xFFFF5555, false);

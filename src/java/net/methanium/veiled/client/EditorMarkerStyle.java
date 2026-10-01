@@ -12,6 +12,7 @@ public final class EditorMarkerStyle {
             case SEAT -> ParticleTypes.END_ROD;
             case EXECUTION -> ParticleTypes.FLAME;
             case DAY -> ParticleTypes.SOUL_FIRE_FLAME;
+            case MEETING -> ParticleTypes.END_ROD;
             case PLAY_AREA -> ParticleTypes.WAX_ON;
             case WARNING -> ParticleTypes.WAX_OFF;
             case INVALID -> ParticleTypes.CRIT;
@@ -24,6 +25,7 @@ public final class EditorMarkerStyle {
             case SEAT -> 0x55FFFF;
             case EXECUTION -> 0xFF5555;
             case DAY -> 0xFFFF55;
+            case MEETING -> 0xBB88FF;
             case PLAY_AREA -> 0xFFFFFF;
             case WARNING -> 0xFFAA00;
             case INVALID -> 0xFF3333;

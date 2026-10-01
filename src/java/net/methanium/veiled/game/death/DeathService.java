@@ -2,6 +2,8 @@ package net.methanium.veiled.game.death;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
+import java.util.AbstractMap.SimpleImmutableEntry;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -12,6 +14,8 @@ import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.history.RoleSnapshot;
 import net.methanium.veiled.game.role.RoleModifierBinding;
+import net.methanium.veiled.game.action.RoleMemoryEffect;
+import net.methanium.veiled.game.event.GameEvent;
 
 public final class DeathService {
     private final GameSession session;
@@ -45,18 +49,7 @@ public final class DeathService {
             if (request == null) continue;
             GamePlayer victim = session.player(request.victim());
             if (!victim.alive()) continue;
-            DeathRequest previous = merged.get(victim.id());
-            if (previous == null) {
-                merged.put(victim.id(), request);
-            } else {
-                List<DeathSource> sources = new ArrayList<>(previous.sources());
-                sources.addAll(request.sources());
-                List<net.methanium.veiled.game.action.LethalAttempt> attempts =
-                    new ArrayList<>(previous.attempts());
-                attempts.addAll(request.attempts());
-                merged.put(victim.id(), new DeathRequest(victim.id(), previous.cause(), sources,
-                    previous.replaceable() && request.replaceable(), attempts));
-            }
+            merged.merge(victim.id(), request, DeathRequest::merge);
         }
 
         List<GamePlayer> victims = merged.keySet().stream()
@@ -92,21 +85,72 @@ public final class DeathService {
     private DeathRequest applyInterceptors(DeathRequest initial) {
         if (!initial.replaceable()) return initial;
         DeathRequest current = initial;
-        for (GamePlayer player : session.players()) {
-            if (player.role() == null) continue;
-            for (RoleModifierBinding<DeathInterceptor> binding : player.role().definition().deathInterceptors()) {
-                if (!binding.active(session, player)) continue;
-                DeathInterception result = binding.modifier().intercept(
-                    new DeathInterceptionContext(session, player, player.role()), current);
-                current = switch (result) {
-                    case DeathInterception.Unchanged unchanged -> unchanged.request();
-                    case DeathInterception.Redirected redirected -> redirected.request();
-                    case DeathInterception.Cancelled ignored -> null;
-                };
-                if (current == null) return null;
-                if (!current.victim().equals(initial.victim())) return current;
-            }
+        var interceptors = session.playersBySeat().stream().filter(player -> player.role() != null)
+            .flatMap(player -> player.role().definition().deathInterceptors().stream()
+                .map(binding -> new SimpleImmutableEntry<>(player, binding)))
+            .sorted(Comparator.comparingInt(entry -> entry.getValue().modifier().priority()))
+            .toList();
+        for (var entry : interceptors) {
+            GamePlayer player = entry.getKey();
+            RoleModifierBinding<DeathInterceptor> binding = entry.getValue();
+            if (!binding.active(session, player)) continue;
+            DeathInterception result = binding.modifier().intercept(
+                new DeathInterceptionContext(session, player, player.role()), current);
+            current = switch (result) {
+                case DeathInterception.Unchanged unchanged -> unchanged.request();
+                case DeathInterception.Redirected redirected -> redirected.request();
+                case DeathInterception.Cancelled ignored -> null;
+            };
+            if (current == null) return null;
+            if (!current.victim().equals(initial.victim())) return current;
         }
         return current;
+    }
+
+    public List<DeathRequest> replaceFinalLethal(List<DeathRequest> requests,
+            List<GameEvent> events) {
+        record BoundRule(GamePlayer owner, int roleGeneration, RoleModifierBinding<LethalReplacementRule> binding) {}
+        List<DeathRequest> finalRequests = new ArrayList<>();
+        Map<UUID, DeathRequest> merged = new LinkedHashMap<>();
+        for (DeathRequest request : requests) merged.merge(request.victim(), request, DeathRequest::merge);
+        for (DeathRequest initial : merged.values()) {
+            DeathRequest current = initial;
+            if (!current.replaceable()) {
+                finalRequests.add(current);
+                continue;
+            }
+            var rules = session.playersBySeat().stream().filter(player -> player.role() != null)
+                .flatMap(player -> player.role().definition().lethalReplacements().stream()
+                    .map(binding -> new BoundRule(player, player.roleGeneration(), binding)))
+                .sorted(Comparator.comparingInt(entry -> entry.binding().modifier().priority()))
+                .toList();
+            for (var entry : rules) {
+                var owner = entry.owner();
+                var binding = entry.binding();
+                if (owner.roleGeneration() != entry.roleGeneration() || !binding.active(session, owner)) continue;
+                LethalReplacement replacement = binding.modifier().resolve(
+                    new LethalReplacementContext(session, owner, owner.role()), current);
+                for (var transform : replacement.transformations()) {
+                    events.add(session.roles().transform(transform.target(), session.content().role(transform.newRoleId())));
+                }
+                for (var effect : replacement.roleMemory()) {
+                    switch (effect) {
+                        case RoleMemoryEffect.Set<?> set -> setReplacementMemory(set);
+                        case RoleMemoryEffect.Remove remove ->
+                            session.player(remove.target()).role().memory().remove(remove.key());
+                    }
+                }
+                replacement.matchMemory().forEach(effect -> effect.apply(session.memory()));
+                finalRequests.addAll(replacement.additionalDeaths());
+                current = replacement.request();
+                if (current == null || !current.replaceable()) break;
+            }
+            if (current != null) finalRequests.add(current);
+        }
+        return List.copyOf(finalRequests);
+    }
+
+    private <T> void setReplacementMemory(RoleMemoryEffect.Set<T> effect) {
+        session.player(effect.target()).role().memory().set(effect.key(), effect.value());
     }
 }

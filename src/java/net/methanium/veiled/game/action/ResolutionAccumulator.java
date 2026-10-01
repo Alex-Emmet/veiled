@@ -33,6 +33,13 @@ public final class ResolutionAccumulator {
     private final List<RoleMemoryRemoveEffect> roleMemoryRemovals = new ArrayList<>();
     private final List<AbilityMemoryEffect> abilityMemoryEffects = new ArrayList<>();
     private final List<NominationPlacementEffect> nominationPlacementEffects = new ArrayList<>();
+    private final List<net.methanium.veiled.game.ability.AbilitySuppression> suppressions = new ArrayList<>();
+    private final List<PrivateAbilityFeedback> privateFeedback = new ArrayList<>();
+
+    public void suppress(net.methanium.veiled.game.ability.AbilitySuppression suppression) { suppressions.add(suppression); }
+    public void feedback(PrivateAbilityFeedback feedback) { privateFeedback.add(feedback); }
+    public List<net.methanium.veiled.game.ability.AbilitySuppression> suppressions() { return List.copyOf(suppressions); }
+    public List<PrivateAbilityFeedback> privateFeedback() { return List.copyOf(privateFeedback); }
 
     public void lethal(
         LethalAttempt attempt
@@ -84,7 +91,8 @@ public final class ResolutionAccumulator {
     public boolean hasWorldEffects() {
         return !lethalAttempts.isEmpty() || !protections.isEmpty() || !statusApplications.isEmpty()
             || !knowledgeGrants.isEmpty() || !executions.isEmpty() || !transformations.isEmpty()
-            || !revivals.isEmpty() || !statusRemovals.isEmpty() || !nominationPlacementEffects.isEmpty();
+            || !revivals.isEmpty() || !statusRemovals.isEmpty() || !nominationPlacementEffects.isEmpty()
+            || !suppressions.isEmpty() || !privateFeedback.isEmpty();
     }
 
     public boolean hasUnsafeMechanicalEffects() { return hasWorldEffects(); }
@@ -106,6 +114,8 @@ public final class ResolutionAccumulator {
         roleMemoryRemovals.addAll(other.roleMemoryRemovals);
         abilityMemoryEffects.addAll(other.abilityMemoryEffects);
         nominationPlacementEffects.addAll(other.nominationPlacementEffects);
+        suppressions.addAll(other.suppressions);
+        privateFeedback.addAll(other.privateFeedback);
         forceUnreliableInformation |= other.forceUnreliableInformation;
         registrationTrace = java.util.stream.Stream.concat(registrationTrace.stream(), other.registrationTrace.stream()).toList();
         unreliabilityCauses = java.util.stream.Stream.concat(unreliabilityCauses.stream(), other.unreliabilityCauses.stream()).collect(java.util.stream.Collectors.toUnmodifiableSet());

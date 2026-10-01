@@ -98,11 +98,13 @@ class MapStoreTest {
         PositionRegion position = new PositionRegion(0, 64, 0, 0, 0, 1);
         return new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id,
             new CircularPlayArea(0, 0, 32), position,
-            List.of(new PlayerSlot(position, position)), List.of(position), GameConfigs.standard(), revision);
+            List.of(new PlayerSlot(position, position)), List.of(position), GameConfigs.standard(), revision,
+            new PositionRegion(0, 64, 0, 0, 0, 16));
     }
 
     private static MapDefinition withDefaults(MapDefinition map, GameConfig defaults) {
         return new MapDefinition(map.schemaVersion(), map.id(), map.displayName(), map.worldTemplateId(),
-            map.playArea(), map.daySpawn(), map.playerSlots(), map.executionPositions(), defaults, map.revision());
+            map.playArea(), map.daySpawn(), map.playerSlots(), map.executionPositions(), defaults, map.revision(),
+            map.meetingArea());
     }
 }

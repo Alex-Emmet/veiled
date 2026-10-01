@@ -2,5 +2,6 @@ package net.methanium.veiled.game.meeting;
 
 public enum HandState {
     DOWN,
-    UP
+    UP,
+    POINTING
 }

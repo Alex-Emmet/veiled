@@ -1,6 +1,9 @@
 package net.methanium.veiled.journal;
 
+import net.methanium.veiled.game.information.InformationSubject;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -36,14 +39,14 @@ class NarrativeDossierTest {
         List<net.methanium.veiled.game.history.PlayerInitialState> initial = java.util.stream.IntStream.range(0, 3)
             .mapToObj(index -> new net.methanium.veiled.game.history.PlayerInitialState(ids.get(index), "VeiledDev" + index,
                 index, actualRoles.get(index), actualRoles.get(index))).toList();
-        var outcome = new net.methanium.veiled.game.history.MatchOutcomeRecord(
-            new net.methanium.veiled.game.GameOutcome(Team.BAD, "standard_bad_final_three", "test_reason"), 4,
-            List.of(new net.methanium.veiled.game.history.PlayerFinalState(ids.get(0), true, actualRoles.get(0)),
-                new net.methanium.veiled.game.history.PlayerFinalState(ids.get(1), true, actualRoles.get(1)),
-                new net.methanium.veiled.game.history.PlayerFinalState(ids.get(2), true, actualRoles.get(2))));
-        var dossier = new NarrativeDossier(initial, List.of(), List.of(), List.of(), outcome,
-            Set.of("imp", "ravenkeeper", "godfather"));
         net.methanium.veiled.game.role.RoleRegistry.initialize();
+        var format = new JournalFormatter(Map.of());
+        var outcome = new NarrativeOutcome("Evil", EnglishCatalog.plainText("win.veiled.bad.final_three"),
+            initial.stream().map(player -> new NarrativeFinalPlayer(player.player(), true,
+                format.role(player.actualRole().roleId()))).toList());
+        var players = initial.stream().map(player -> new NarrativePlayerTruth(player.player(),
+            format.role(player.actualRole().roleId()), format.role(player.apparentRole().roleId()))).toList();
+        var dossier = new NarrativeDossier(players, List.of(), List.of(), List.of(), List.of(), List.of(), outcome, "");
 
         String rendered = new NarrativeDossierRenderer().render(dossier, new JournalFormatter(Map.of(
             ids.get(0), "VeiledDev0", ids.get(1), "VeiledDev1", ids.get(2), "VeiledDev2")));
@@ -51,7 +54,8 @@ class NarrativeDossierTest {
         assertTrue(rendered.contains("VeiledDev0: Imp"));
         assertTrue(rendered.contains("VeiledDev1: Ravenkeeper"));
         assertTrue(rendered.contains("VeiledDev2: Godfather"));
-        assertTrue(rendered.contains("standard_bad_final_three"));
+        assertFalse(rendered.contains("standard_bad_final_three"));
+        assertTrue(rendered.contains("living Instigator"));
     }
 
     @Test
@@ -75,7 +79,7 @@ class NarrativeDossierTest {
         UUID observer = UUID.randomUUID();
         var actual = new RegistrationIdentity("recluse", Team.GOOD, RoleArchetype.BURDENER);
         var registered = new RegistrationIdentity("scarlet_woman", Team.BAD, RoleArchetype.ACCOMPLICE);
-        Observation observation = new Observation(ObservationType.CUSTOM, observer, null,
+        Observation observation = new Observation(ObservationType.CUSTOM, observer, new InformationSubject.None(),
             InformationValue.candidateRole(List.of(observer, subject), "scarlet_woman"),
             InformationValue.candidateRole(List.of(observer, subject), "scarlet_woman"),
             InformationRecipientPolicy.ALIVE_ONLY, 1, MatchPhase.NIGHT_RESOLUTION, "investigator_info", false,

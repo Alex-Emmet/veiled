@@ -27,8 +27,25 @@ public record RoleDefinition(
     RoleScores scores,
     RoleSetupHook setupHook,
     List<RoleWinRule> winRules,
-    List<WinSuppressionRule> winSuppressions
+    List<WinSuppressionRule> winSuppressions,
+    List<RoleModifierBinding<net.methanium.veiled.game.death.LethalReplacementRule>> lethalReplacements
 ) {
+    public RoleDefinition(String id, RoleTextKeys text, Team team, RoleArchetype archetype,
+            List<String> abilityIds, RosterModifier rosterModifier, List<RoleModifierBinding<VoteModifier>> votes,
+            List<RoleModifierBinding<BoardQualificationRule>> boardRules,
+            List<RoleModifierBinding<DeathInterceptor>> deaths, List<RoleModifierBinding<RegistrationModifier>> registrations,
+            List<RoleModifierBinding<LethalImmunityRule>> immunities, RoleScores scores, RoleSetupHook setup,
+            List<RoleWinRule> winRules, List<WinSuppressionRule> winSuppressions) {
+        this(id, text, team, archetype, abilityIds, rosterModifier, votes, boardRules, deaths, registrations,
+            immunities, scores, setup, winRules, winSuppressions, List.of());
+    }
+
+    public RoleDefinition withLethalReplacements(
+            List<RoleModifierBinding<net.methanium.veiled.game.death.LethalReplacementRule>> rules) {
+        return new RoleDefinition(id, text, team, archetype, abilityIds, rosterModifier, voteModifiers,
+            boardQualificationRules, deathInterceptors, registrationModifiers, lethalImmunities, scores,
+            setupHook, winRules, winSuppressions, rules);
+    }
     public String nameTranslationKey() { return text.name(); }
     public String timingTranslationKey() { return text.timing(); }
     public String abilityTranslationKey() { return text.ability(); }
@@ -125,6 +142,7 @@ public record RoleDefinition(
         deathInterceptors = List.copyOf(deathInterceptors);
         registrationModifiers = List.copyOf(registrationModifiers);
         lethalImmunities = List.copyOf(lethalImmunities);
+        lethalReplacements = List.copyOf(lethalReplacements);
         winRules = List.copyOf(winRules);
         winSuppressions = List.copyOf(winSuppressions);
         if (setupHook == null) setupHook = RoleSetupHooks.NONE;

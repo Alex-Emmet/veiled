@@ -1,5 +1,7 @@
 package net.methanium.veiled.game;
 
+import net.methanium.veiled.game.information.InformationSubject;
+
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -23,8 +25,8 @@ class InformationDysfunctionTest {
         InformationDomain returnsTruth = (ignoredSession, request) -> java.util.List.of(truth);
 
         assertThrows(IllegalStateException.class, () -> session.information().resolve(
-            ObservationRequest.modifiable(player.id(), null, ObservationType.BOOLEAN_RESULT,
-                truth, InformationRecipientPolicy.ALIVE_ONLY, returnsTruth).forcedUnreliable(), DeliveryTiming.IMMEDIATE));
+            ObservationRequest.modifiable(player.id(), new InformationSubject.None(), ObservationType.BOOLEAN_RESULT,
+                truth, InformationRecipientPolicy.ALIVE_ONLY, returnsTruth).forcedUnreliable(), DeliveryTiming.IMMEDIATE, "test_info"));
     }
 
     @Test
@@ -33,7 +35,7 @@ class InformationDysfunctionTest {
         var player = session.players().getFirst();
         InformationValue truth = InformationValue.yesNo(true);
         InformationDomain domain = net.methanium.veiled.game.information.InformationDomains.booleanResult();
-        var request = ObservationRequest.modifiable(player.id(), null, ObservationType.BOOLEAN_RESULT,
+        var request = ObservationRequest.modifiable(player.id(), new InformationSubject.None(), ObservationType.BOOLEAN_RESULT,
             truth, InformationRecipientPolicy.ALIVE_ONLY, domain).forcedUnreliable();
 
         assertTrue(domain.validatedUnreliableCandidates(session, request).containsAll(java.util.List.of(
@@ -44,17 +46,17 @@ class InformationDysfunctionTest {
     void informationDomainCannotChangeValueType() {
         GameSession session = TestSessionFactory.create(1);
         var player = session.players().getFirst();
-        var request = ObservationRequest.modifiable(player.id(), null, ObservationType.COUNT_RESULT,
+        var request = ObservationRequest.modifiable(player.id(), new InformationSubject.None(), ObservationType.COUNT_RESULT,
             InformationValue.integer(1), InformationRecipientPolicy.ALIVE_ONLY,
             (ignoredSession, ignoredRequest) -> java.util.List.of(InformationValue.yesNo(true))).forcedUnreliable();
 
         assertThrows(IllegalStateException.class,
-            () -> session.information().resolve(request, DeliveryTiming.IMMEDIATE));
+            () -> session.information().resolve(request, DeliveryTiming.IMMEDIATE, "test_info"));
     }
 
     @Test
     void fixedObservationCannotBeForcedUnreliable() {
-        var request = ObservationRequest.fixed(UUID.randomUUID(), null, ObservationType.CUSTOM,
+        var request = ObservationRequest.fixed(UUID.randomUUID(), new InformationSubject.None(), ObservationType.CUSTOM,
             InformationValue.integer(1), InformationRecipientPolicy.ALIVE_ONLY);
         assertThrows(IllegalStateException.class, request::forcedUnreliable);
     }

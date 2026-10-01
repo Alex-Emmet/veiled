@@ -14,6 +14,10 @@ public final class TargetRules {
         (context, target) -> target instanceof AbilityTarget.PlayerTarget player
             && context.session().findPlayer(player.playerId()) != null;
 
+    public static final TargetRule DEAD_PLAYER =
+        (context, target) -> target instanceof AbilityTarget.PlayerTarget player
+            && context.session().findPlayer(player.playerId()) != null && !context.alive(player.playerId());
+
     public static final TargetRule LIVING_PLAYER =
         (context, target) -> {
             if (!(target instanceof

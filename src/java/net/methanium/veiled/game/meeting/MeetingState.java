@@ -7,5 +7,6 @@ public enum MeetingState {
     VOTING,
     EXECUTION_POSITIONING,
     EXECUTING,
-    FINISHED
+    FINISHED,
+    RETURNING_TO_SEATS
 }

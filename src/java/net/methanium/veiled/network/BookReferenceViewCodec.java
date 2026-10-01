@@ -1,0 +1,48 @@
+package net.methanium.veiled.network;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import net.methanium.veiled.network.view.BookReferenceView;
+import net.methanium.veiled.network.view.RolePublicView;
+import net.methanium.veiled.network.view.RosterConfigurationView;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+
+public final class BookReferenceViewCodec {
+    private BookReferenceViewCodec() {}
+
+    public static final StreamCodec<RegistryFriendlyByteBuf, BookReferenceView> CODEC =
+        StreamCodec.of(BookReferenceViewCodec::write, BookReferenceViewCodec::read);
+
+    private static void write(RegistryFriendlyByteBuf buffer, BookReferenceView view) {
+        buffer.writeVarLong(view.revision());
+        var roster = view.baseRoster();
+        buffer.writeVarInt(roster.villagers());
+        buffer.writeVarInt(roster.burdeners());
+        buffer.writeVarInt(roster.accomplices());
+        buffer.writeVarInt(roster.instigators());
+        buffer.writeVarInt(view.availableRoleIds().size());
+        for (String id : view.availableRoleIds()) buffer.writeUtf(id);
+        buffer.writeVarInt(view.roles().size());
+        for (RolePublicView role : view.roles()) RolePublicViewCodec.write(buffer, role);
+    }
+
+    private static BookReferenceView read(RegistryFriendlyByteBuf buffer) {
+        long revision = buffer.readVarLong();
+        var roster = new RosterConfigurationView(buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt());
+        int availableCount = readSize(buffer, "available role");
+        List<String> available = new ArrayList<>(availableCount);
+        for (int i = 0; i < availableCount; i++) available.add(buffer.readUtf());
+        int roleCount = readSize(buffer, "role");
+        List<RolePublicView> roles = new ArrayList<>(roleCount);
+        for (int i = 0; i < roleCount; i++) roles.add(RolePublicViewCodec.read(buffer));
+        return new BookReferenceView(revision, roster, available, roles);
+    }
+
+    private static int readSize(RegistryFriendlyByteBuf buffer, String kind) {
+        int size = buffer.readVarInt();
+        if (size < 0 || size > 4096) throw new IllegalArgumentException("Invalid book-reference " + kind + " count: " + size);
+        return size;
+    }
+}

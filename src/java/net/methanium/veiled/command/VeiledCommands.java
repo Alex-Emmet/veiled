@@ -21,7 +21,27 @@ public final class VeiledCommands {
             AuditCommands.register(root);
             CleanupCommands.register(root);
 
+            root.then(Commands.literal("help").executes(context -> showHelp(dispatcher, context, ""))
+                .then(Commands.argument("path", com.mojang.brigadier.arguments.StringArgumentType.greedyString())
+                    .executes(context -> showHelp(dispatcher, context,
+                        com.mojang.brigadier.arguments.StringArgumentType.getString(context, "path")))));
             dispatcher.register(root);
+        });
+    }
+
+    private static int showHelp(com.mojang.brigadier.CommandDispatcher<net.minecraft.commands.CommandSourceStack> dispatcher,
+            com.mojang.brigadier.context.CommandContext<net.minecraft.commands.CommandSourceStack> context, String path) {
+        return CommandRunner.run(context, "Show command help", () -> {
+            var source = context.getSource();
+            var node = dispatcher.getRoot().getChild("veiled");
+            String prefix = "/veiled";
+            for (String name : path.trim().split("\\s+")) {
+                if (name.isEmpty()) continue;
+                node = node.getChild(name);
+                if (node == null || !node.canUse(source)) throw new IllegalArgumentException("Command branch is unavailable: " + name);
+                prefix += " " + name;
+            }
+            for (String usage : dispatcher.getSmartUsage(node, source).values()) CommandOutput.send(source, prefix + " " + usage);
         });
     }
 }

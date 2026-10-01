@@ -25,7 +25,8 @@ public final class RuleResolutionCoordinator {
     public boolean blocked() { return session.prompts().hasPending(); }
 
     public boolean stable() {
-        return !pumping && eventBatches.isEmpty() && promptCandidates.isEmpty() && !session.prompts().hasPending();
+        return !pumping && eventBatches.isEmpty() && promptCandidates.isEmpty() && !session.prompts().hasPending()
+            && !session.execution().hasPending();
     }
 
     public void pump() {
@@ -50,6 +51,11 @@ public final class RuleResolutionCoordinator {
             }
         } finally {
             pumping = false;
+        }
+        if (!blocked() && eventBatches.isEmpty() && promptCandidates.isEmpty() && session.execution().hasPending()) {
+            enqueueBatch(session.execution().drainResolved());
+            pump();
+            return;
         }
         if (stable()) session.onResolutionStable();
     }

@@ -16,6 +16,7 @@ final class RosterCommands {
         root.then(Commands.literal("roster").requires(VeiledPermissions::canAdminister)
             .then(Commands.literal("show").executes(context -> {
                 var gameManager = manager(context.getSource());
+                CommandOutput.send(context.getSource(), "Next match roster configuration");
                 var roster = gameManager.waitingConfig().roster();
                 var configuration = roster.configuration();
                 CommandOutput.send(context.getSource(), "Source: " + (roster.sourcePresetId() == null
@@ -27,7 +28,7 @@ final class RosterCommands {
                 CommandOutput.send(context.getSource(), "Possible roles: " + configuration.possibleRoleIds().stream().sorted().toList());
                 return 1;
             }))
-            .then(Commands.literal("counts").requires(CommandAvailability::adminCanConfigure)
+            .then(Commands.literal("counts").requires(CommandAvailability.capability(CommandCapability.CONFIGURE_WAITING))
                 .then(Commands.argument("villagers", IntegerArgumentType.integer(0))
                     .then(Commands.argument("burdeners", IntegerArgumentType.integer(0))
                         .then(Commands.argument("accomplices", IntegerArgumentType.integer(0))

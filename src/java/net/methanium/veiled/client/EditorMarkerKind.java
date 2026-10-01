@@ -5,6 +5,7 @@ public enum EditorMarkerKind {
     SEAT,
     EXECUTION,
     DAY,
+    MEETING,
     PLAY_AREA,
     WARNING,
     INVALID

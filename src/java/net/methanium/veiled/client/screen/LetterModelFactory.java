@@ -1,0 +1,74 @@
+package net.methanium.veiled.client.screen;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import net.methanium.veiled.game.MatchPhase;
+import net.methanium.veiled.network.view.BookReferenceView;
+import net.methanium.veiled.network.view.PlayerGameView;
+import net.minecraft.network.chat.Component;
+
+final class LetterModelFactory {
+    static final int MAX_LETTERS = 4;
+    private LetterModelFactory() {}
+
+    static List<LetterModel> build(BookReferenceView reference, PlayerGameView game) {
+        List<LetterModel> result = new ArrayList<>();
+        if (game != null) result.add(roleLetter(reference, game));
+        result.add(rosterLetter(reference));
+        if (game != null) {
+            var gained = game.knowledge().stream().filter(entry -> entry.phase() != MatchPhase.STARTING).toList();
+            if (!gained.isEmpty()) {
+                var paragraphs = KnowledgeSentenceFormatter.format(reference, game, gained);
+                result.add(new LetterModel(game.matchId() + ":information", LetterKind.ROLE_INFORMATION, paragraphs));
+            }
+        }
+        if (result.size() > MAX_LETTERS) throw new IllegalStateException("Book screen supports at most four letters");
+        return List.copyOf(result);
+    }
+
+    private static LetterModel roleLetter(BookReferenceView reference, PlayerGameView game) {
+        List<LetterParagraph> paragraphs = new ArrayList<>();
+        paragraphs.add(LetterTextTemplate.translated("letter.veiled.role.you_are", Map.of("role", LetterText.role(reference, game.ownRole().id()))));
+        paragraphs.addAll(KnowledgeSentenceFormatter.format(reference, game,
+            game.knowledge().stream().filter(entry -> entry.phase() == MatchPhase.STARTING).toList()));
+        var teammates = game.badTeamMembers().stream().filter(member -> !member.playerId().equals(game.selfId())).toList();
+        for (var archetype : teammates.stream().map(member -> member.archetype()).distinct().toList()) {
+            String key = switch (archetype) {
+                case INSTIGATOR -> "letter.veiled.role.bad_team.instigator";
+                case ACCOMPLICE -> "letter.veiled.role.bad_team.accomplice";
+                case VILLAGER, BURDENER -> throw new IllegalStateException(
+                    "Bad-team member projected with non-Evil archetype " + archetype);
+            };
+            var players = teammates.stream().filter(member -> member.archetype() == archetype)
+                .map(member -> LetterText.player(game, member.playerId())).toList();
+            paragraphs.add(players.size() == 1 ? LetterTextTemplate.translated(key, Map.of("player", players.getFirst()))
+                : LetterTextTemplate.translatedList(key + ".plural", players, "letter.veiled.list.join"));
+        }
+        return new LetterModel(game.matchId() + ":role", LetterKind.ROLE, paragraphs);
+    }
+
+    private static LetterModel rosterLetter(BookReferenceView reference) {
+        List<LetterParagraph> paragraphs = new ArrayList<>();
+        var counts = reference.baseRoster();
+        paragraphs.add(LetterTextTemplate.translated("letter.veiled.roster.summary", Map.of(
+            "villagers", LetterText.rosterCount("villager", counts.villagers()), "burdeners", LetterText.rosterCount("burdener", counts.burdeners()),
+            "accomplices", LetterText.rosterCount("accomplice", counts.accomplices()), "instigators", LetterText.rosterCount("instigator", counts.instigators()))));
+        Set<String> available = Set.copyOf(reference.availableRoleIds());
+        for (String archetype : List.of("villager", "burdener", "accomplice", "instigator")) {
+            var roles = reference.roles().stream().filter(role -> available.contains(role.id())
+                && role.archetype().equalsIgnoreCase(archetype)).toList();
+            if (roles.isEmpty()) continue;
+            for (int index = 0; index < roles.size(); index++) {
+                List<LetterSpan> spans = new ArrayList<>();
+                spans.add(LetterText.role(reference, roles.get(index).id()));
+                if (index + 1 < roles.size()) spans.add(LetterSpan.text(Component.literal(",")));
+                paragraphs.add(new LetterParagraph(spans, 1));
+            }
+            paragraphs.add(LetterTextTemplate.translated("letter.veiled.roster.available." + archetype, Map.of()));
+        }
+        return new LetterModel("roster", LetterKind.ROSTER, paragraphs);
+    }
+}

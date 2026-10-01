@@ -17,6 +17,27 @@ public interface WorldHost {
     RuntimeMap createNewEditorWorldFrom(String templateId, UUID editor, double initialRadius, WorldSource source);
     RuntimeMap createForkEditorWorld(MapDefinition source, String newId, UUID editor);
     RuntimeMap createMigrationWorld(MapDefinition legacyMap, UUID administrator);
+    default CompletableFuture<RuntimeMap> createMatchWorldAsync(MapDefinition map, MatchId matchId) {
+        return CompletableFuture.completedFuture(createMatchWorld(map, matchId));
+    }
+    default CompletableFuture<RuntimeMap> createEditorWorldAsync(MapDefinition map, UUID editor) {
+        return CompletableFuture.completedFuture(createEditorWorld(map, editor));
+    }
+    default CompletableFuture<RuntimeMap> createPreviewWorldAsync(MapDefinition map, UUID viewer) {
+        return CompletableFuture.completedFuture(createPreviewWorld(map, viewer));
+    }
+    default CompletableFuture<RuntimeMap> createNewEditorWorldAsync(String templateId, UUID editor, double radius, WorldSource source) {
+        return CompletableFuture.completedFuture(createNewEditorWorldFrom(templateId, editor, radius, source));
+    }
+    default CompletableFuture<RuntimeMap> createNewEditorWorldAsync(String templateId, UUID editor, double radius) {
+        return CompletableFuture.completedFuture(createNewEditorWorld(templateId, editor, radius));
+    }
+    default CompletableFuture<RuntimeMap> createForkEditorWorldAsync(MapDefinition source, String newId, UUID editor) {
+        return CompletableFuture.completedFuture(createForkEditorWorld(source, newId, editor));
+    }
+    default CompletableFuture<RuntimeMap> createMigrationWorldAsync(MapDefinition map, UUID administrator) {
+        return CompletableFuture.completedFuture(createMigrationWorld(map, administrator));
+    }
     CompletableFuture<Void> prepareEditorWorld(RuntimeMap runtime);
     PositionRegion finishNewEditorWorld(RuntimeMap runtime);
     CompletableFuture<Void> prepareMatchWorld(RuntimeMap runtime);

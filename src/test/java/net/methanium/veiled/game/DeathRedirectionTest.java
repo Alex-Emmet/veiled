@@ -163,7 +163,11 @@ class DeathRedirectionTest {
                 counts, TestSessionFactory.allRoleIds());
             var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1);
             Map<UUID, GamePlayer> players = new LinkedHashMap<>();
-            ids.forEach(id -> players.put(id, new GamePlayer(id, 1)));
+            for (UUID id : ids) {
+                GamePlayer player = new GamePlayer(id, 1);
+                player.setSeatIndex(players.size());
+                players.put(id, player);
+            }
             var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "death-redirection", "Death redirection",
                 "minecraft:overworld", null, null,
                 java.util.stream.IntStream.range(0, 5).mapToObj(index -> new PlayerSlot(

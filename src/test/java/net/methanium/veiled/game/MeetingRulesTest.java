@@ -84,20 +84,23 @@ class MeetingRulesTest {
     }
 
     @Test
-    void acceptedNominationCancelsEarlyEndAndStartsTwentySecondDefence() {
+    void acceptedNominationCancelsEarlyEndAndReturnsToSeatsBeforeDefence() {
         session.callEarlyEnd(id(0));
         assertTrue(session.meeting().earlyEndVoteActive());
         assertTrue(new PlayerViewService().build(session, id(1)).nomination().available());
         session.nominate(id(1), id(2));
         assertFalse(session.meeting().earlyEndVoteActive());
-        assertEquals(MeetingState.NOMINATION_PENDING, session.meeting().state());
+        assertEquals(MeetingState.RETURNING_TO_SEATS, session.meeting().state());
         assertEquals(id(2), session.meeting().currentNominee());
         assertEquals(400, session.meeting().remainingTicks(100));
         session.meeting().tick(499);
-        assertEquals(MeetingState.NOMINATION_PENDING, session.meeting().state());
+        assertEquals(MeetingState.RETURNING_TO_SEATS, session.meeting().state());
         session.meeting().tick(500);
+        assertEquals(MeetingState.NOMINATION_PENDING, session.meeting().state());
+        assertEquals(400, session.meeting().remainingTicks(500));
+        session.meeting().tick(900);
         assertEquals(MeetingState.VOTING, session.meeting().state());
-        long voterTicks = session.meeting().remainingTicks(500);
+        long voterTicks = session.meeting().remainingTicks(900);
         assertTrue(voterTicks >= 40 && voterTicks <= 80);
         assertEquals(0, voterTicks % 5);
     }
@@ -116,7 +119,7 @@ class MeetingRulesTest {
         session.callEarlyEnd(id(0));
         session.nominate(id(1), id(2));
         assertFalse(session.meeting().earlyEndVoteActive());
-        assertEquals(MeetingState.NOMINATION_PENDING, session.meeting().state());
+        assertEquals(MeetingState.RETURNING_TO_SEATS, session.meeting().state());
     }
 
     @Test
@@ -261,6 +264,7 @@ class MeetingRulesTest {
 
     private void nominateAndFinishVote(int nominator, int nominee) {
         session.nominate(id(nominator), id(nominee));
+        session.tick(session.currentTick() + session.meeting().remainingTicks(session.currentTick()));
         long tick = session.meeting().nominationEndTick();
         session.tick(tick);
         for (int index = 0; index < session.players().size(); index++) {

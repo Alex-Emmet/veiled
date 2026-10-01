@@ -84,9 +84,9 @@ class ShabalothTest {
         assertTrue(resolver.complete());
         assertFalse(victimA.alive());
         assertFalse(victimB.alive());
-        assertFalse(oldVictim.alive());
-        assertEquals(3, session.players().stream().filter(net.methanium.veiled.game.player.GamePlayer::alive).count());
-        assertNotNull(session.outcome());
+        assertTrue(oldVictim.alive());
+        assertEquals(4, session.players().stream().filter(net.methanium.veiled.game.player.GamePlayer::alive).count());
+        assertNull(session.outcome());
     }
 
     @Test

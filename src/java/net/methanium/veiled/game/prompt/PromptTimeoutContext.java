@@ -8,5 +8,10 @@ public record PromptTimeoutContext(
     GameSession session,
     PendingAbilityPrompt prompt,
     GamePlayer actor,
-    AbilityInstance ability
-) {}
+    AbilityInstance ability,
+    boolean administrativeRecovery
+) {
+    public PromptTimeoutContext(GameSession session, PendingAbilityPrompt prompt, GamePlayer actor, AbilityInstance ability) {
+        this(session, prompt, actor, ability, false);
+    }
+}

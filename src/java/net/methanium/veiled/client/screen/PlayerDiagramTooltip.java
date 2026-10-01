@@ -72,13 +72,13 @@ final class PlayerDiagramTooltip {
     }
 
     private static Component roleName(PlayerGameView view, String roleId) {
-        return view.roleGuide().stream().map(net.methanium.veiled.network.view.RoleGuideEntryView::role).toList().stream().filter(role -> role.id().equals(roleId))
+        return net.methanium.veiled.client.ClientBookReferenceState.role(roleId)
             .<Component>map(role -> Component.translatable(role.name()))
-            .findFirst().orElseGet(() -> Component.translatable("role.veiled." + roleId + ".name"));
+            .orElseGet(() -> Component.translatable("role.veiled." + roleId + ".name"));
     }
 
     private static boolean referencesPlayer(KnowledgeView entry, UUID playerId) {
-        if (playerId.equals(entry.targetPlayer())) return true;
+        if (entry.subject().players().contains(playerId)) return true;
         var value = entry.value();
         return switch (value.type()) {
             case PLAYER -> playerId.equals(value.player());

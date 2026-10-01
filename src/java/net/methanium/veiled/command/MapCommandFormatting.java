@@ -30,6 +30,7 @@ final class MapCommandFormatting {
             "Undo: " + status.canUndo() + ", redo: " + status.canRedo(),
             "Play area: " + (draft.playArea() == null ? "missing" : draft.playArea().radius()),
             "Day: " + regionState(draft.daySpawn()),
+            "Meeting area: " + regionState(draft.meetingArea()),
             "Player slots: " + draft.playerSlots().size(),
             "Execution positions: " + draft.executionPositions().size(),
             "Validation: " + errors + " error(s), " + warnings + " warning(s)"));
@@ -77,6 +78,7 @@ final class MapCommandFormatting {
         lines.add("World template: " + map.worldTemplateId());
         lines.add("Play area radius: " + (map.playArea() == null ? "missing" : map.playArea().radius()));
         lines.add("Day spawn: " + regionState(map.daySpawn()));
+        lines.add("Meeting area: " + regionState(map.meetingArea()));
         lines.add("Player slots: " + map.playerSlots().size());
         lines.add("Execution positions: " + (map.executionPositions() == null ? 0 : map.executionPositions().size()));
         lines.add("Player capacity: " + map.capacity());

@@ -16,21 +16,27 @@ public final class VeiledClient
         VeiledClientNetworking.register();
         VeiledKeyMappings.register();
         VeiledScreenHooks.register();
+        VeiledMenuInput.register();
         PauseMenuTweaks.init();
         VeiledHud.register();
         PositionMarkerParticles.register();
-        MapEditorMarkerParticles.register();
+        MapEditorGeometryRenderer.register();
+        MapEditorHud.register();
+        MapEditorTools.register();
         MapEditorLabelRenderer.register();
         ClientTickEvents.END_CLIENT_TICK.register(ClientUiState::tick);
         VeiledHandAnimations.register();
+        PointingNomination.register();
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             ClientUiState.clear(client);
             ClientGameState.clear();
             ClientRoleSetupState.clear();
+            ClientBookReferenceState.clear();
             ClientGameSettingsState.clear();
             ClientMapEditorState.clear();
             ClientHandState.clear();
             VeiledHandAnimations.clear();
+            PointingNomination.clear();
         });
     }
 }

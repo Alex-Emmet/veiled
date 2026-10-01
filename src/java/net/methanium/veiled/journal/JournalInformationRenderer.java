@@ -11,25 +11,37 @@ public final class JournalInformationRenderer {
     }
 
     public String render(Observation observation, InformationValue value) {
-        if (observation.sourceAbilityId() == null) return format.informationValue(value);
-        return switch (observation.sourceAbilityId()) {
-            case "oracle_info" -> count(value, "dead player", "dead players");
-            case "empath_info" -> count(value, "living neighbour", "living neighbours");
-            case "chef_info" -> count(value, "adjacent Bad pair", "exists");
+        return render(observation.sourceAbilityId(), value);
+    }
+
+    public String render(String sourceAbilityId, InformationValue value) {
+        if (sourceAbilityId == null) return generic(value);
+        return switch (sourceAbilityId) {
+            case "oracle_info" -> evilCount(value, "dead player", "dead players");
+            case "empath_info" -> evilCount(value, "living neighbour", "living neighbours");
+            case "chef_info" -> chef(value);
             case "clockmaker_info" -> clockmaker(value);
-            case "town_crier_info" -> bool(value, "an Accomplice nominated today", "no Accomplice nominated today");
-            case "flowergirl_info" -> bool(value, "an Instigator cast a YES vote today", "no Instigator cast a YES vote today");
+            case "town_crier_info" -> bool(value, "an Accomplice registered as having made a valid nomination today",
+                "no Accomplice registered as having made a valid nomination today");
+            case "flowergirl_info" -> bool(value, "an Instigator registered as having cast a YES vote today",
+                "no Instigator registered as having cast a YES vote today");
             case "coroner_info" -> bool(value,
                 "at least one player who died tonight was killed by a Good ability",
                 "no player who died tonight was killed by a Good ability");
-            case "washerwoman_info", "librarian_info", "investigator_info" -> candidate(observation, value);
-            default -> format.informationValue(value);
+            case "washerwoman_info", "librarian_info", "investigator_info" -> candidate(value);
+            default -> generic(value);
         };
     }
 
-    private static String count(InformationValue value, String singular, String plural) {
+    private static String evilCount(InformationValue value, String singular, String plural) {
         int count = value.integerValue();
-        return count + " " + (count == 1 ? singular : plural) + (count == 1 ? " registers" : " register") + " as Evil";
+        return count + " " + (count == 1 ? singular : plural) + " registered as Evil";
+    }
+
+    private static String chef(InformationValue value) {
+        int count = value.integerValue();
+        return count + " neighbouring " + (count == 1 ? "pair" : "pairs")
+            + " in which both players registered as Evil";
     }
 
     private static String clockmaker(InformationValue value) {
@@ -42,14 +54,30 @@ public final class JournalInformationRenderer {
         return Boolean.TRUE.equals(value.booleanValue()) ? yes : no;
     }
 
-    private String candidate(Observation observation, InformationValue value) {
-        String archetype = switch (observation.sourceAbilityId()) {
-            case "washerwoman_info" -> "Villager";
-            case "librarian_info" -> "Burdener";
-            default -> "Accomplice";
-        };
+    private String candidate(InformationValue value) {
         var candidate = value.candidateRole();
-        if (candidate.noneInPlay()) return "nobody registered as an " + archetype + " for this reading";
-        return "one of " + format.players(candidate.players()) + " is the " + format.role(candidate.roleId());
+        if (candidate.noneInPlay()) return "no player registered as a matching role for this reading";
+        var players = candidate.players();
+        String subjects = players.size() == 2
+            ? "either " + format.player(players.get(0)) + " or " + format.player(players.get(1))
+            : "one of " + format.players(players);
+        return subjects + " registered as the " + format.role(candidate.roleId());
+    }
+
+    private String generic(InformationValue value) {
+        return switch (value.type()) {
+            case CANDIDATE_ROLE -> candidate(value);
+            case PLAYER_ROLE_PAIRS -> JournalFormatter.join(value.playerRoles().stream()
+                .map(pair -> format.player(pair.player()) + " registered as the " + format.role(pair.roleId())).toList());
+            case TEAM -> switch (value.roleId()) {
+                case "GOOD" -> "Good";
+                case "BAD" -> "Evil";
+                case "NEUTRAL" -> "Neutral";
+                default -> throw new IllegalArgumentException("Unknown information team");
+            };
+            case ARCHETYPE -> format.archetype(net.methanium.veiled.game.role.RoleArchetype.valueOf(value.roleId()));
+            case TEXT -> net.methanium.veiled.text.VeiledMarkup.parse(value.textValue()).plainText();
+            default -> format.informationValue(value);
+        };
     }
 }

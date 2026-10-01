@@ -114,13 +114,29 @@ public final class MapStore {
                         continue;
                     }
                     var report = validation.validateDefinition(map);
-                    if (!report.valid()) Veiled.LOGGER.warn("Rejected map {}: {}", path, report.issues());
+                    // Older maps remain editable, but match validation requires an explicit meeting area.
+                    boolean editable = report.issues().stream().noneMatch(issue ->
+                        issue.severity() == net.methanium.veiled.map.validation.IssueSeverity.ERROR
+                            && !issue.code().equals("map.meeting_area.missing"));
+                    if (!editable) Veiled.LOGGER.warn("Rejected map {}: {}", path, report.issues());
                     else maps.add(map);
                 } catch (IOException | RuntimeException exception) {
                     Veiled.LOGGER.warn("Rejected map {}: {}", path, exception.getMessage());
                 }
             }
             return new LoadedMaps(List.copyOf(maps), List.copyOf(legacy));
+        }
+    }
+
+    public void delete(String id) throws IOException {
+        if (!id.matches("[a-z0-9_-]+")) throw new IllegalArgumentException("Invalid map ID");
+        Path mapDirectory = directory.resolve(id);
+        Files.deleteIfExists(mapDirectory.resolve("map.json"));
+        Files.deleteIfExists(mapDirectory.resolve("map.json.tmp"));
+        if (Files.isDirectory(mapDirectory)) {
+            try (var entries = Files.list(mapDirectory)) {
+                if (entries.findAny().isEmpty()) Files.delete(mapDirectory);
+            }
         }
     }
 

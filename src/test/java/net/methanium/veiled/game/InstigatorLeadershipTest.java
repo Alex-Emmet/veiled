@@ -35,8 +35,8 @@ class InstigatorLeadershipTest {
             .filter(player -> player.role().definition().archetype()
                 == net.methanium.veiled.game.role.RoleArchetype.INSTIGATOR)
             .filter(player -> !player.id().equals(leader.id())).findFirst().orElseThrow();
-        assertTrue(leader.knowledge().entries().stream().anyMatch(entry -> entry.source().equals("instigator_safe_claim")));
+        assertTrue(leader.knowledge().entries().stream().anyMatch(entry -> entry.source().equals("instigator_safe_claims")));
         assertFalse(otherInstigator.knowledge().entries().stream()
-            .anyMatch(entry -> entry.source().equals("instigator_safe_claim")));
+            .anyMatch(entry -> entry.source().equals("instigator_safe_claims")));
     }
 }

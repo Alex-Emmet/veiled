@@ -91,10 +91,8 @@ public final class GameEventBus {
             case GameEvent.GameStarted ignored -> trigger == AbilityTrigger.START_OF_GAME;
             case GameEvent.MorningStarted ignored -> trigger == AbilityTrigger.ON_MORNING;
             case GameEvent.EveningStarted ignored -> trigger == AbilityTrigger.ON_EVENING;
-            case GameEvent.PlayerDied death -> trigger == AbilityTrigger.ON_DEATH
-                || (trigger == AbilityTrigger.ON_EXECUTION
-                    && death.cause() == net.methanium.veiled.game.DeathCause.EXECUTION);
-            case GameEvent.PlayerExecuted ignored -> trigger == AbilityTrigger.ON_EXECUTION;
+            case GameEvent.PlayerDied death -> trigger == AbilityTrigger.ON_DEATH;
+            case GameEvent.ExecutionResolved ignored -> trigger == AbilityTrigger.ON_EXECUTION;
             case GameEvent.PlayerNominated ignored -> trigger == AbilityTrigger.ON_NOMINATION;
             case GameEvent.VoteLocked ignored -> trigger == AbilityTrigger.ON_VOTE_LOCK;
             case GameEvent.VoteProgressed ignored -> trigger == AbilityTrigger.ON_VOTE_PROGRESS;

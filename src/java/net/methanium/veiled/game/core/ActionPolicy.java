@@ -30,6 +30,15 @@ public record ActionPolicy(
             TargetValidationPolicy.SELECTION_AND_RESOLUTION);
     }
 
+    public static ActionPolicy lockedInformation() {
+        return information().withPendingDeathPolicy(PendingActionDeathPolicy.RESOLVE_AFTER_DEATH)
+            .withTargetValidation(TargetValidationPolicy.SELECTION_ONLY);
+    }
+
+    public static ActionPolicy lockedDeferred(ResolutionStep step) {
+        return deferred(step).withTargetValidation(TargetValidationPolicy.SELECTION_ONLY);
+    }
+
     public static ActionPolicy immediate(ResolutionStep step) {
         return new ActionPolicy(ResolutionTiming.IMMEDIATE, step, DeliveryTiming.IMMEDIATE,
             ConsumptionTiming.ON_SUCCESS, OwnerLifePolicy.ALIVE_ONLY, PendingActionDeathPolicy.RESOLVE_AFTER_DEATH,

@@ -55,6 +55,10 @@ public final class MinecraftMatchHost implements MatchHost {
         return runtimeMap.level();
     }
 
+    public boolean isMeetingArea(PositionRegion region) {
+        return region.equals(runtimeMap.definition().meetingArea());
+    }
+
     public void teleport(ServerPlayer player, PositionRegion region) {
         MinecraftPlayerAdapter.teleport(player, levelFor(region), region);
     }

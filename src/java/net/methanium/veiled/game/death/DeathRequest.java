@@ -16,4 +16,12 @@ public record DeathRequest(UUID victim, DeathCause cause, List<DeathSource> sour
     public DeathRequest(UUID victim, DeathCause cause, List<DeathSource> sources, boolean replaceable) {
         this(victim, cause, sources, replaceable, List.of());
     }
+
+    public DeathRequest merge(DeathRequest other) {
+        if (!victim.equals(other.victim)) throw new IllegalArgumentException("Cannot merge different victims");
+        return new DeathRequest(victim, cause,
+            java.util.stream.Stream.concat(sources.stream(), other.sources.stream()).toList(),
+            replaceable && other.replaceable,
+            java.util.stream.Stream.concat(attempts.stream(), other.attempts.stream()).toList());
+    }
 }

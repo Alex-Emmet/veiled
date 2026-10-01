@@ -1,5 +1,7 @@
 package net.methanium.veiled.game;
 
+import net.methanium.veiled.game.information.InformationSubject;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -82,7 +84,7 @@ class SpyGrimoireTest {
             poisoner.id(), ability.instanceId(), "poisoner_poison", actualTarget.id(), CoreStatuses.POISONED.id()));
 
         InformationValue truth = session.grimoire().snapshot();
-        var request = ObservationRequest.modifiable(poisoner.id(), null, ObservationType.CUSTOM, truth,
+        var request = ObservationRequest.modifiable(poisoner.id(), new InformationSubject.None(), ObservationType.CUSTOM, truth,
             InformationRecipientPolicy.ALIVE_ONLY, GrimoireInformationDomains.plausibleSnapshot());
         List<InformationValue> candidates = request.domain().validatedCandidates(session, request);
 
@@ -143,7 +145,7 @@ class SpyGrimoireTest {
         GameSession session = TestSessionFactory.createConfiguredRoles("spy", "imp", "washerwoman", "monk");
         var spy = session.playersBySeat().getFirst();
         var truth = session.grimoire().snapshot();
-        var request = ObservationRequest.modifiable(spy.id(), null, ObservationType.CUSTOM, truth,
+        var request = ObservationRequest.modifiable(spy.id(), new InformationSubject.None(), ObservationType.CUSTOM, truth,
             InformationRecipientPolicy.ALIVE_ONLY, GrimoireInformationDomains.plausibleSnapshot());
         var candidates = request.domain().validatedUnreliableCandidates(session, request);
 

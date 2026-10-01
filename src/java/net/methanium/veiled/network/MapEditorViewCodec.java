@@ -24,6 +24,11 @@ public final class MapEditorViewCodec {
         buffer.writeUtf(view.levelId());
         writeArea(buffer, view.playArea());
         writeRegion(buffer, view.daySpawn());
+        writeRegion(buffer, view.meetingArea());
+        buffer.writeBoolean(view.dirty());
+        buffer.writeBoolean(view.canUndo());
+        buffer.writeBoolean(view.canRedo());
+        buffer.writeUtf(view.selectedMarker());
         buffer.writeVarInt(view.slots().size());
         for (MapEditorSlotView slot : view.slots()) {
             buffer.writeVarInt(slot.index());
@@ -37,6 +42,7 @@ public final class MapEditorViewCodec {
             buffer.writeUtf(issue.severity().name());
             buffer.writeUtf(issue.path());
             buffer.writeUtf(issue.message());
+            buffer.writeUtf(issue.category());
         }
     }
 
@@ -47,6 +53,11 @@ public final class MapEditorViewCodec {
         String levelId = buffer.readUtf();
         MapEditorAreaView area = readArea(buffer);
         MapEditorRegionView day = readRegion(buffer);
+        MapEditorRegionView meeting = readRegion(buffer);
+        boolean dirty = buffer.readBoolean();
+        boolean canUndo = buffer.readBoolean();
+        boolean canRedo = buffer.readBoolean();
+        String selectedMarker = buffer.readUtf();
         int slotCount = readSize(buffer);
         List<MapEditorSlotView> slots = new ArrayList<>(slotCount);
         for (int index = 0; index < slotCount; index++) {
@@ -59,9 +70,10 @@ public final class MapEditorViewCodec {
         List<MapEditorIssueView> issues = new ArrayList<>(issueCount);
         for (int index = 0; index < issueCount; index++) {
             issues.add(new MapEditorIssueView(net.methanium.veiled.map.validation.IssueSeverity.valueOf(
-                buffer.readUtf()), buffer.readUtf(), buffer.readUtf()));
+                buffer.readUtf()), buffer.readUtf(), buffer.readUtf(), buffer.readUtf()));
         }
-        return new MapEditorView(sessionId, revision, mapId, levelId, area, day, slots, executions, issues);
+        return new MapEditorView(sessionId, revision, mapId, levelId, area, day, slots, executions, issues,
+            meeting, dirty, canUndo, canRedo, selectedMarker);
     }
 
     private static void writeRegion(RegistryFriendlyByteBuf buffer, MapEditorRegionView region) {
@@ -71,12 +83,15 @@ public final class MapEditorViewCodec {
         buffer.writeDouble(region.y());
         buffer.writeDouble(region.z());
         buffer.writeDouble(region.radius());
+        buffer.writeFloat(region.yaw());
+        buffer.writeFloat(region.pitch());
+        buffer.writeDouble(region.verticalTolerance());
     }
 
     private static MapEditorRegionView readRegion(RegistryFriendlyByteBuf buffer) {
         if (!buffer.readBoolean()) return null;
         return new MapEditorRegionView(buffer.readDouble(), buffer.readDouble(),
-            buffer.readDouble(), buffer.readDouble());
+            buffer.readDouble(), buffer.readDouble(), buffer.readFloat(), buffer.readFloat(), buffer.readDouble());
     }
 
     private static void writeArea(RegistryFriendlyByteBuf buffer, MapEditorAreaView area) {

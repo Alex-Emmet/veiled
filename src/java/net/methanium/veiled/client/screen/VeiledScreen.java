@@ -8,9 +8,13 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.Player;
 import net.methanium.veiled.client.ClientGameState;
+import net.methanium.veiled.client.ClientText;
+import net.methanium.veiled.client.VeiledKeyMappings;
 import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.game.action.NightDecisionState;
 import net.methanium.veiled.game.ability.TargetInputKind;
@@ -19,6 +23,8 @@ import net.methanium.veiled.network.view.PendingPromptView;
 
 public final class VeiledScreen
         extends HotbarInventoryScreen implements LiveVeiledScreen {
+    private static final Identifier BOOK_AND_LETTERS = Identifier.fromNamespaceAndPath("veiled", "ui/book_letters");
+    private static final Identifier BOOK_AND_LETTERS_HIGHLIGHTED = Identifier.fromNamespaceAndPath("veiled", "ui/book_letters_highlighted");
     private final PlayerDiagramRenderer diagram = new PlayerDiagramRenderer();
     private final DiagramInteractionController interaction = new DiagramInteractionController();
     private final List<ActionBarSlot> actionBarSlots = new ArrayList<>();
@@ -49,14 +55,23 @@ public final class VeiledScreen
         if (view == null) return;
 
         VeiledScreenLayout layout = screenLayout();
-        UiRect roles = layout.rolesButton();
-        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.roles"), ignored ->
-            minecraft.gui.setScreen(new RoleGuideScreen(this, 0)))
-            .bounds(roles.left(), roles.top(), roles.width(), roles.height()).build());
-        UiRect knowledge = layout.knowledgeButton();
-        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.knowledge"), ignored ->
-            minecraft.gui.setScreen(new KnowledgeScreen(this)))
-            .bounds(knowledge.left(), knowledge.top(), knowledge.width(), knowledge.height()).build());
+        UiRect bookAndLetters = layout.bookAndLettersButton();
+        Component bookTooltip = Component.translatable("screen.veiled.open_book_and_letters")
+            .append("\n").append(Component.translatable("screen.veiled.book_and_letters_hotkey",
+                VeiledKeyMappings.OPEN_BOOK_AND_LETTER.getTranslatedKeyMessage()));
+        Button bookButton = new Button(bookAndLetters.left(), bookAndLetters.top(),
+            bookAndLetters.width(), bookAndLetters.height(), bookTooltip,
+            ignored -> minecraft.gui.setScreen(new BookAndLetterScreen(this)), narration -> narration.get()) {
+            @Override
+            public void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+                boolean highlighted = isHoveredOrFocused();
+                graphics.blitSprite(RenderPipelines.GUI_TEXTURED,
+                    highlighted ? BOOK_AND_LETTERS_HIGHLIGHTED : BOOK_AND_LETTERS,
+                    getX(), getY() - (highlighted ? 1 : 0), getWidth(), getHeight() + (highlighted ? 2 : 0));
+            }
+        };
+        bookButton.setTooltip(Tooltip.create(bookTooltip));
+        addRenderableWidget(bookButton);
 
         List<ActionBarEntry> entries = actionBarEntries(view);
         for (int index = 0; index < entries.size(); index++) {
@@ -104,9 +119,10 @@ public final class VeiledScreen
         }
 
         if (interaction.rolePickerOpen()) {
-            var candidates = view.roleGuide().stream()
-                .filter(net.methanium.veiled.network.view.RoleGuideEntryView::guessable)
-                .map(net.methanium.veiled.network.view.RoleGuideEntryView::role)
+            var reference = net.methanium.veiled.client.ClientBookReferenceState.view();
+            var candidates = (reference == null ? java.util.stream.Stream.<String>empty() : reference.availableRoleIds().stream())
+                .map(net.methanium.veiled.client.ClientBookReferenceState::role)
+                .flatMap(java.util.Optional::stream)
                 .sorted(java.util.Comparator.comparing(role -> Component.translatable(role.name()).getString(),
                     String.CASE_INSENSITIVE_ORDER)).toList();
             UiRect picker = screenLayout().rolePicker();
@@ -176,7 +192,7 @@ public final class VeiledScreen
             case AbilityActionBarEntry abilityEntry -> {
                 AbilityView ability = abilityEntry.ability();
                 text.append(Component.literal("\n\n"));
-                text.append(Component.translatable("gui.veiled.uses_remaining", ability.usesRemaining())
+                text.append(ClientText.count(ability.usesRemaining(), "gui.veiled.uses_remaining")
                     .withStyle(net.minecraft.ChatFormatting.GRAY));
                 text.append(Component.literal("\n"));
                 boolean required = ability.choiceRequirement() == net.methanium.veiled.game.ability.ChoiceRequirement.REQUIRED;
@@ -196,8 +212,7 @@ public final class VeiledScreen
             }
             case NominationActionBarEntry nomination -> {
                 text.append(Component.literal("\n\n"));
-                text.append(Component.translatable("gui.veiled.nominations_remaining",
-                    nomination.nomination().remainingNominations()).withStyle(net.minecraft.ChatFormatting.GRAY));
+                text.append(ClientText.count(nomination.nomination().remainingNominations(), "gui.veiled.nominations_remaining").withStyle(net.minecraft.ChatFormatting.GRAY));
             }
             case EarlyEndActionBarEntry ignored -> { }
         }
@@ -371,7 +386,7 @@ public final class VeiledScreen
                 && (view.phase() == MatchPhase.NIGHT_SELECTION || view.phase() == MatchPhase.NIGHT_RESOLUTION)) {
             long unresolved = unresolvedOwnChoices(view);
             Component center = view.nightReady() ? Component.translatable("gui.veiled.night_ready")
-                : unresolved > 0 ? Component.translatable("gui.veiled.choices_remaining", unresolved)
+                : unresolved > 0 ? ClientText.count(unresolved, "gui.veiled.choices_remaining")
                 : Component.translatable("gui.veiled.ready_when_finished");
             graphics.text(font, center, (int) Math.round(centerX - font.width(center) / 2.0),
                 (int) Math.round(centerY - 5), 0xFFFFFFFF, true);
@@ -411,9 +426,9 @@ public final class VeiledScreen
             counts.accomplices(), counts.instigators());
         graphics.text(font, phase, width - 10 - font.width(phase), 10, 0xFFFFFFFF, true);
         graphics.text(font, preset, width - 10 - font.width(preset), 10 + font.lineHeight + 3, 0xFFFFFFFF, true);
-        long possible = view.roleGuide().stream()
-            .filter(net.methanium.veiled.network.view.RoleGuideEntryView::guessable).count();
-        Component roleCount = Component.translatable("screen.veiled.role_count", possible);
+        var reference = net.methanium.veiled.client.ClientBookReferenceState.view();
+        int possible = reference == null ? 0 : reference.availableRoleIds().size();
+        Component roleCount = ClientText.count(possible, "screen.veiled.role_count");
         graphics.text(font, roleCount, width - 10 - font.width(roleCount), 10 + 2 * (font.lineHeight + 3),
             0xFFFFFFFF, true);
         graphics.text(

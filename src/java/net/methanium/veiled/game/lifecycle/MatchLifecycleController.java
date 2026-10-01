@@ -15,6 +15,7 @@ import net.methanium.veiled.game.status.StatusExpiry;
 import net.methanium.veiled.map.PositionKind;
 import net.methanium.veiled.position.PositionAssignment;
 import net.methanium.veiled.position.PositionTiming;
+import net.methanium.veiled.server.VeiledOperationException;
 
 public final class MatchLifecycleController {
     private final GameSession session;
@@ -122,6 +123,39 @@ public final class MatchLifecycleController {
         session.audit("admin_force_night_selection", "decisions=" + forcedDecisions + ",ready=" + forcedReady);
     }
 
+    public void skipPhase() {
+        switch (phase()) {
+            case FREE_DAY -> {
+                if (session.prompts().hasPending()) {
+                    throw new VeiledOperationException("Resolve pending ability prompts before skipping the phase.");
+                }
+                session.audit("admin_skip_phase", "FREE_DAY");
+                startMeetingPositioning(currentTick, 0);
+            }
+            case MEETING -> session.meeting().skipPhase();
+            case RETURN_HOME -> {
+                if (session.prompts().hasPending()) {
+                    throw new VeiledOperationException("Resolve pending ability prompts before skipping the phase.");
+                }
+                session.audit("admin_skip_phase", "RETURN_HOME");
+                session.positionController().forceAllIntoPosition();
+                startNight(currentTick);
+            }
+            case NIGHT_SELECTION, NIGHT_RESOLUTION -> {
+                session.audit("admin_skip_phase", phase().name());
+                recoverPendingPrompts();
+                if (phase() == MatchPhase.NIGHT_SELECTION) forceCloseNightSelection();
+                while (phase() == MatchPhase.NIGHT_RESOLUTION) {
+                    resolveNight();
+                    recoverPendingPrompts();
+                }
+                if (phase() == MatchPhase.MORNING) startFreeDay(currentTick);
+            }
+            default -> throw new VeiledOperationException("The current phase cannot be skipped.");
+        }
+        session.views().publishAll();
+    }
+
     private void resolveNight() {
         if (!nightResolver.started()) nightResolver.begin(session.actions().lockAllAndSnapshot());
         nightResolver.tick(currentTick);
@@ -136,6 +170,14 @@ public final class MatchLifecycleController {
         startMorning();
     }
 
+    private void recoverPendingPrompts() {
+        while (session.prompts().hasPending()) {
+            if (session.prompts().forceResolveAccordingToPolicy() == 0) {
+                throw new VeiledOperationException("The prompt recovery policy requires a player choice.");
+            }
+        }
+    }
+
     private void startMorning() {
         session.journal().beginMorning();
         session.journal().morningDeaths(session.ledger().deathsTonight(round - 1));
@@ -144,19 +186,23 @@ public final class MatchLifecycleController {
         phases.begin(MatchPhase.MORNING, currentTick, session.config().morningTicks());
         session.presentation().revealAllLifeStates();
         for (Observation observation : queuedMorningObservations) {
-            session.information().deliverStored(observation, "night_information");
+            session.information().deliverStored(observation);
         }
         queuedMorningObservations.clear();
         session.statuses().expire(StatusExpiry.START_OF_MORNING);
         session.statuses().advanceRound();
         session.resolveEvent(new GameEvent.MorningStarted(round));
-        session.presentation().splashAll("splash.veiled.day.title", "splash.veiled.day.subtitle", Integer.toString(round));
+        session.presentation().splashAll("time.veiled.day", "splash.veiled.day.subtitle", Integer.toString(round));
         if (session.checkWinConditions()) beginGameEnd();
         session.views().publishAll();
     }
 
     private void tickMorning(long tick) {
         if (!phases.expired(tick)) return;
+        startFreeDay(tick);
+    }
+
+    private void startFreeDay(long tick) {
         session.journal().beginDay();
         phases.begin(MatchPhase.FREE_DAY, tick, session.config().freeDayTicks());
         for (GamePlayer player : session.players()) {
@@ -170,20 +216,19 @@ public final class MatchLifecycleController {
     private void tickFreeDay(long tick) {
         if (session.positionController().allConnectedPlayersInsideTargets(
                 session.players(), player -> session.slot(player).meetingSeat()) || phases.expired(tick)) {
-            startMeetingPositioning(tick);
+            startMeetingPositioning(tick, phases.remaining(tick));
         }
     }
 
-    private void startMeetingPositioning(long tick) {
+    private void startMeetingPositioning(long tick, long carriedDayTicks) {
         if (phase() != MatchPhase.FREE_DAY) {
             throw new IllegalStateException("Meeting positioning can only start during free day");
         }
         session.journal().beginMeeting();
-        long carriedDayTicks = phases.remaining(tick);
         phases.beginOpenEnded(MatchPhase.MEETING, tick);
         session.resetAbilityUses(UseResetPolicy.EACH_MEETING);
         session.meeting().begin(tick, carriedDayTicks);
-        session.presentation().splashAll("splash.veiled.meeting.title", "splash.veiled.meeting.subtitle");
+        session.presentation().splashAll("phase.veiled.meeting", "splash.veiled.meeting.subtitle");
         session.views().publishAll();
     }
 

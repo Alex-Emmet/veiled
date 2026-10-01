@@ -1,0 +1,35 @@
+package net.methanium.veiled.client.screen;
+
+import net.methanium.veiled.text.GameTerm;
+import net.methanium.veiled.text.VeiledMarkup;
+
+import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.network.chat.MutableComponent;
+
+final class RoleBookText {
+    private RoleBookText() {}
+
+    static Component translated(String key) {
+        return parse(Component.translatable(key).getString());
+    }
+
+    static Component parse(String input) {
+        MutableComponent result = Component.empty().withStyle(style -> style
+            .withColor(ChatFormatting.DARK_GRAY).withoutShadow());
+        for (var token : VeiledMarkup.parse(input).tokens()) {
+            switch (token.kind()) {
+                case TEXT -> result.append(token.visible());
+                case TERM -> result.append(RoleBookTermStyle.style(GameTerm.require(token.id()), Component.literal(token.visible())));
+                case CHANCE -> {
+                    var chance = RoleBookChances.require(token.id());
+                    result.append(Component.literal(token.visible()).withStyle(style -> style.withColor(ChatFormatting.GOLD)
+                        .withHoverEvent(new HoverEvent.ShowText(Component.translatable("tooltip.veiled.chance",
+                            chance.numerator(), chance.denominator())))));
+                }
+            }
+        }
+        return result;
+    }
+}

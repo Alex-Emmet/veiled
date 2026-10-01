@@ -13,9 +13,17 @@ public record MapDefinition(
     List<PlayerSlot> playerSlots,
     List<PositionRegion> executionPositions,
     GameConfig gameDefaults,
-    long revision
+    long revision,
+    PositionRegion meetingArea
 ) {
     public static final int CURRENT_SCHEMA = 4;
+
+    public MapDefinition(int schemaVersion, String id, String displayName, String worldTemplateId,
+            CircularPlayArea playArea, PositionRegion daySpawn, List<PlayerSlot> playerSlots,
+            List<PositionRegion> executionPositions, GameConfig gameDefaults, long revision) {
+        this(schemaVersion, id, displayName, worldTemplateId, playArea, daySpawn, playerSlots,
+            executionPositions, gameDefaults, revision, null);
+    }
 
     public MapDefinition {
         playerSlots = List.copyOf(playerSlots == null ? List.of() : playerSlots);

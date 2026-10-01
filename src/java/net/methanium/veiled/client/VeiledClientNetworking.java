@@ -20,6 +20,18 @@ public final class VeiledClientNetworking {
     private VeiledClientNetworking() {}
 
     public static void register() {
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.MapEditorOverlayPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> {
+                var view = ClientMapEditorState.view();
+                if (view != null && view.sessionId().equals(payload.sessionId())) ClientMapEditorState.overlay(payload.overlay(), payload.enabled());
+            }));
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.BookReferencePayload.TYPE,
+            (payload, context) -> context.client().execute(() -> {
+                if (!ClientBookReferenceState.update(payload.view())) return;
+                if (context.client().gui.screen() instanceof net.methanium.veiled.client.screen.BookAndLetterScreen screen) {
+                    screen.refreshFromView();
+                }
+            }));
         ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.MapEditorViewPayload.TYPE,
             (payload, context) -> context.client().execute(() -> ClientMapEditorState.update(payload.view())));
         ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.MapEditorClosedPayload.TYPE,
@@ -37,7 +49,7 @@ public final class VeiledClientNetworking {
                 Screen current = context.client().gui.screen();
                 if (payload.open()) context.client().gui.setScreen(new RoleSetupScreen());
                 else if (current instanceof RoleSetupScreen screen) screen.refresh();
-                else if (current instanceof RoleInfoScreen info && info.roleSetupMode()) info.refreshFromView();
+                else if (current instanceof RoleInfoScreen info) info.refreshFromView();
             }));
         ClientPlayNetworking.registerGlobalReceiver(
             HandStatePayload.TYPE,

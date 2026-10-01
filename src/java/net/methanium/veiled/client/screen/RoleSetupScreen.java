@@ -6,6 +6,7 @@ import java.util.Locale;
 
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.ClientRoleSetupState;
+import net.methanium.veiled.client.ClientText;
 import net.methanium.veiled.network.payload.RolePoolOperation;
 import net.methanium.veiled.network.payload.RolePoolOperationPayload;
 import net.methanium.veiled.network.payload.SetRoleEnabledPayload;
@@ -74,7 +75,7 @@ public final class RoleSetupScreen extends Screen {
             if (entry.guaranteed()) roleName = roleName.copy().append(Component.translatable("screen.veiled.role_setup.guaranteed"));
             else if (entry.impossible()) roleName = roleName.copy().append(Component.translatable("screen.veiled.role_setup.impossible"));
             addRenderableWidget(Button.builder(roleName, ignored -> minecraft.gui.setScreen(
-                    new RoleInfoScreen(this, entry.role(), net.methanium.veiled.client.screen.RoleInfoMode.PREMATCH_SETUP)))
+                    new RoleInfoScreen(this, entry.role())))
                 .bounds(width / 2 - 116, y, 266, 20).build());
             y += 22;
         }
@@ -161,13 +162,13 @@ public final class RoleSetupScreen extends Screen {
                 ? Component.translatable("screen.veiled.role_setup.custom")
                 : Component.translatable("screen.veiled.role_setup.based_on", view.sourcePresetId());
             graphics.text(font, source, width / 2 - font.width(source) / 2, 22, 0xFFFFFFFF, true);
-            Component players = Component.translatable("screen.veiled.role_setup.players", view.playerCount());
+            Component players = ClientText.count(view.playerCount(), "screen.veiled.role_setup.players");
             graphics.text(font, players, width / 2 - font.width(players) / 2, 34, 0xFFFFFFFF, false);
             int summaryY = 48;
             for (var summary : view.archetypes()) {
                 Component line = archetypeName(summary.archetype()).copy().append(Component.literal("  " + summary.configuredCount()));
                 graphics.text(font, line, width / 2 - 150, summaryY + 5, 0xFFFFFFFF, false);
-                graphics.text(font, Component.translatable("screen.veiled.role_setup.enabled_candidates", summary.enabledCandidates()), width / 2 + 55,
+                graphics.text(font, ClientText.count(summary.enabledCandidates(), "screen.veiled.role_setup.enabled_candidates"), width / 2 + 55,
                     summaryY + 5, 0xFFFFFFFF, false);
                 summaryY += 22;
             }
@@ -181,8 +182,8 @@ public final class RoleSetupScreen extends Screen {
                 }
             }
             Component status = view.valid()
-                ? Component.translatable("screen.veiled.role_setup.valid")
-                : Component.translatable("screen.veiled.role_setup.invalid");
+                ? Component.translatable("validation.veiled.configuration.valid")
+                : Component.translatable("validation.veiled.configuration.invalid");
             int validationY = validationTop();
             graphics.text(font, status, width / 2 - 150, validationY,
                 view.valid() ? 0xFF55FF55 : 0xFFFF5555, false);

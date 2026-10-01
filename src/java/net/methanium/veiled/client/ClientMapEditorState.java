@@ -6,6 +6,14 @@ import net.methanium.veiled.network.view.MapEditorView;
 
 public final class ClientMapEditorState {
     private static MapEditorView view;
+    private static final java.util.Set<String> hiddenOverlays = new java.util.HashSet<>(java.util.Set.of("order", "pairing"));
+
+    public static boolean overlay(String name) { return !hiddenOverlays.contains(name); }
+
+    public static void overlay(String name, boolean enabled) {
+        if (enabled) hiddenOverlays.remove(name);
+        else hiddenOverlays.add(name);
+    }
 
     private ClientMapEditorState() {}
 
@@ -25,5 +33,7 @@ public final class ClientMapEditorState {
 
     public static void clear() {
         view = null;
+        hiddenOverlays.clear();
+        hiddenOverlays.addAll(java.util.Set.of("order", "pairing"));
     }
 }

@@ -1,13 +1,10 @@
 package net.methanium.veiled.server;
 
-public record CommandVisibility(
-        boolean waitingOperational,
-        boolean canStart,
-        boolean canStop,
-        boolean pendingCleanup,
-        boolean canCleanupMapRuntimes,
-        boolean canMigrateMapWorld,
-        boolean canForceNight,
-        boolean canEnableRole,
-        boolean canDisableRole,
-        boolean canClearConfig) {}
+import java.util.Set;
+import net.methanium.veiled.command.CommandCapability;
+
+public record CommandVisibility(Set<CommandCapability> capabilities) {
+    public CommandVisibility { capabilities = Set.copyOf(capabilities); }
+
+    public boolean waitingOperational() { return capabilities.contains(CommandCapability.CONFIGURE_WAITING); }
+}

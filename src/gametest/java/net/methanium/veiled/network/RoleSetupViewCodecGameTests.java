@@ -45,7 +45,7 @@ public final class RoleSetupViewCodecGameTests {
             java.util.UUID.randomUUID(), java.util.UUID.randomUUID(), net.methanium.veiled.game.MatchPhase.NIGHT_SELECTION,
             0, 0L, new RolePublicView("test", "test", "test", "test", "test", "BAD", "ACCOMPLICE", 0, 0, 0), List.of(),
             true, false, false, 0, List.of(), List.of(), List.of(), List.of(member), List.of(), List.of(),
-            new net.methanium.veiled.network.view.RosterConfigurationView(1, 1, 1, 1), List.of(), null,
+            new net.methanium.veiled.network.view.RosterConfigurationView(1, 1, 1, 1), null,
             new net.methanium.veiled.network.view.NominationView(false, 3,
                 net.methanium.veiled.game.ability.TargetSpec.publicPlayer(true, true), List.of()),
             new net.methanium.veiled.network.view.TableLayoutView(0, 0),

@@ -64,6 +64,11 @@ public final class ActionEngine {
         passedNightAbilities.remove(ability.instanceId());
 
         if (ability.definition().resolutionTiming() == ResolutionTiming.IMMEDIATE) {
+            if (ability.definition().actionWindow() == ActionWindow.NIGHT) {
+                session.ledger().abilityDecision(session.factContext(), new net.methanium.veiled.game.history.AbilityDecisionRecord(
+                    player.id(), ability.instanceId(), ability.definition().id(),
+                    net.methanium.veiled.game.history.AbilityDecisionRecord.DecisionKind.SELECTED, target));
+            }
             if (ability.definition().consumptionTiming() == ConsumptionTiming.ON_SELECTION) {
                 ability.consume();
             }
@@ -96,11 +101,14 @@ public final class ActionEngine {
     private void finalizePlayer(GamePlayer player) {
         if (!finalizedPlayers.add(player.id())) return;
         for (AbilityInstance ability : player.abilities()) {
+            if (ability.definition().actionWindow() != ActionWindow.NIGHT) continue;
             AbilityTarget target = selectedTarget(player.id(), ability.instanceId());
             if (target != null) {
-                session.ledger().abilityDecision(session.factContext(), new net.methanium.veiled.game.history.AbilityDecisionRecord(
-                    player.id(), ability.instanceId(), ability.definition().id(),
-                    net.methanium.veiled.game.history.AbilityDecisionRecord.DecisionKind.SELECTED, target));
+                if (!completedImmediateNightSelections.containsKey(ability.instanceId())) {
+                    session.ledger().abilityDecision(session.factContext(), new net.methanium.veiled.game.history.AbilityDecisionRecord(
+                        player.id(), ability.instanceId(), ability.definition().id(),
+                        net.methanium.veiled.game.history.AbilityDecisionRecord.DecisionKind.SELECTED, target));
+                }
                 if (session.journal() != null) session.journal().abilityChoice(player.id(), ability.definition().id(), target);
             } else if (passedNightAbilities.contains(ability.instanceId())) {
                 session.ledger().abilityDecision(session.factContext(), new net.methanium.veiled.game.history.AbilityDecisionRecord(

@@ -16,7 +16,7 @@ final class MapEditCommandBuilders {
     private MapEditCommandBuilders() {}
 
     static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> mapAreaCommands() {
-        return Commands.literal("area").requires(CommandAvailability::adminCanUseEditor)
+        return Commands.literal("area").requires(CommandAvailability.capability(CommandCapability.USE_EDITOR))
             .then(Commands.literal("center").executes(context -> execute(context, "Set map area center", () -> {
                 var source = context.getSource();
                 manager(source).mapAdmin().setPlayAreaCenter(source.getPlayerOrException());
@@ -33,7 +33,7 @@ final class MapEditCommandBuilders {
     }
 
     static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> slotCommands() {
-        var root = Commands.literal("slot").requires(CommandAvailability::adminCanUseEditor);
+        var root = Commands.literal("slot").requires(CommandAvailability.capability(CommandCapability.USE_EDITOR));
         root.then(Commands.literal("add").executes(context -> execute(context, "Add player slot", () -> {
             var source = context.getSource();
             int index = manager(source).mapAdmin().addSlot(source.getPlayerOrException());
@@ -73,7 +73,7 @@ final class MapEditCommandBuilders {
 
     static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> slotPositionCommand(
         String name, boolean house) {
-        var root = Commands.literal(name).requires(CommandAvailability::adminCanUseEditor);
+        var root = Commands.literal(name).requires(CommandAvailability.capability(CommandCapability.USE_EDITOR));
         root.then(Commands.argument("index", IntegerArgumentType.integer(0)).suggests(MapCommandSuggestions::slotIndices)
             .then(Commands.argument("radius", DoubleArgumentType.doubleArg(0.1)).executes(context -> execute(context,
                 "Set slot " + name, () -> {
@@ -117,7 +117,7 @@ final class MapEditCommandBuilders {
 
     static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> positionListCommand(
         String name, PositionAction add, ClearAction clear, IndexedPositionAction set, RemovePositionAction remove) {
-        var root = Commands.literal(name).requires(CommandAvailability::adminCanUseEditor);
+        var root = Commands.literal(name).requires(CommandAvailability.capability(CommandCapability.USE_EDITOR));
         root.then(Commands.literal("add").then(Commands.argument("radius", DoubleArgumentType.doubleArg(0.1))
             .executes(context -> execute(context, "Add " + name + " position", () -> {
                 var source = context.getSource();
@@ -156,7 +156,7 @@ final class MapEditCommandBuilders {
     }
 
     static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> mapSettingsCommands() {
-        return Commands.literal("settings").requires(CommandAvailability::adminCanUseEditor)
+        return Commands.literal("settings").requires(CommandAvailability.capability(CommandCapability.USE_EDITOR))
             .then(Commands.literal("show").executes(context -> execute(context, "Show map settings", () -> {
                 var source = context.getSource();
                 var draft = manager(source).mapAdmin().draft(source.getPlayerOrException().getUUID());

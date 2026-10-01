@@ -142,12 +142,12 @@ class PromptServiceTest {
     }
 
     @Test
-    void forceResolvesRequiredPrompt() {
+    void administrativeAbortClearsRequiredPrompt() {
         useRequiredAbility(PromptTimeoutPolicies.WAIT_CONNECTED_RANDOM_DISCONNECTED_OR_SKIP_IF_NONE);
         session.prompts().openBatch(List.of(prompt(UUID.randomUUID())));
         assertTrue(session.prompts().hasPending());
 
-        int forced = session.prompts().forceResolvePending();
+        int forced = session.prompts().abortPendingResolution();
 
         assertEquals(1, forced);
         assertFalse(session.prompts().hasPending());

@@ -17,10 +17,10 @@ class CommandVisibilityTrackerTest {
     @Test
     void adminOnlyChangeRefreshesAdministrators() {
         var tracker = new CommandVisibilityTracker();
-        var before = new CommandVisibility(true, true, false, false, false, false,
-            false, true, true, false);
-        var after = new CommandVisibility(true, true, false, false, false, false,
-            false, true, false, false);
+        var before = new CommandVisibility(java.util.Set.of(
+            net.methanium.veiled.command.CommandCapability.CONFIGURE_WAITING,
+            net.methanium.veiled.command.CommandCapability.DISABLE_ROLE));
+        var after = state(true, false);
         tracker.reset(before);
 
         assertEquals(CommandVisibilityTracker.RefreshScope.ADMINISTRATORS, tracker.update(after));
@@ -35,7 +35,9 @@ class CommandVisibilityTrackerTest {
     }
 
     private static CommandVisibility state(boolean waiting, boolean canEnableRole) {
-        return new CommandVisibility(waiting, false, false, false, false, false,
-            false, canEnableRole, false, false);
+        var capabilities = java.util.EnumSet.noneOf(net.methanium.veiled.command.CommandCapability.class);
+        if (waiting) capabilities.add(net.methanium.veiled.command.CommandCapability.CONFIGURE_WAITING);
+        if (canEnableRole) capabilities.add(net.methanium.veiled.command.CommandCapability.ENABLE_ROLE);
+        return new CommandVisibility(capabilities);
     }
 }

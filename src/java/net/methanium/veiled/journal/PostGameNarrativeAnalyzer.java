@@ -2,6 +2,8 @@ package net.methanium.veiled.journal;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import net.methanium.veiled.text.GameTerm;
 
 import net.methanium.veiled.game.history.MatchLedger;
 import net.methanium.veiled.game.history.RecordedFact;
@@ -15,11 +17,20 @@ import net.methanium.veiled.game.history.MatchOutcomeRecord;
 
 public final class PostGameNarrativeAnalyzer {
     private final JournalFormatter format;
+    private final NarrativeSourceLabeler labels;
 
-    public PostGameNarrativeAnalyzer(JournalFormatter format) { this.format = format; }
+    public PostGameNarrativeAnalyzer(JournalFormatter format) { this(format, null); }
+
+    PostGameNarrativeAnalyzer(JournalFormatter format, NarrativeSourceLabeler labels) {
+        this.format = format;
+        this.labels = labels;
+    }
 
     public List<StoryThread> analyze(MatchLedger ledger) {
         List<StoryThread> threads = new ArrayList<>();
+        var index = new NarrativeFactIndex(ledger);
+        var deaths = new NarrativeDeathAnalyzer(format, labels);
+        var information = new JournalInformationRenderer(format);
         for (RecordedFact<?> fact : ledger.timeline()) {
             if (fact.value() instanceof Observation observation) {
                 var changed = observation.provenance().registrations().stream()
@@ -27,28 +38,27 @@ public final class PostGameNarrativeAnalyzer {
                 boolean distorted = !observation.mechanicalValue().equals(observation.deliveredValue());
                 if (changed.isEmpty() && !observation.unreliable()) continue;
                 StringBuilder hint = new StringBuilder(format.player(observation.observer()))
-                    .append(" received ").append(format.informationValue(observation.deliveredValue())).append('.');
+                    .append(" received ").append(information.render(observation, observation.deliveredValue())).append('.');
                 for (var registration : changed) {
                     hint.append(' ').append(format.player(registration.subject())).append(" was actually ")
                         .append(format.role(registration.actualIdentity().roleId())).append(" and registered as ")
                         .append(format.role(registration.registeredIdentity().roleId())).append(" for this query.");
                 }
                 if (distorted) hint.append(" The undistorted mechanical result was ")
-                    .append(format.informationValue(observation.mechanicalValue())).append('.');
-                if (observation.unreliable()) hint.append(" Information dysfunction applied.");
+                    .append(information.render(observation, observation.mechanicalValue())).append('.');
+                var unreliability = new NarrativeUnreliabilityRenderer();
+                String reliability = unreliability.describe(observation.provenance().unreliabilityCauses());
+                if (observation.unreliable()) hint.append(" Reliability context: ")
+                    .append(reliability == null ? "the recorded information was unreliable; no cause was recorded" : reliability).append('.');
+                var terms = new java.util.LinkedHashSet<>(unreliability.terminology(observation.provenance().unreliabilityCauses()));
+                if (observation.unreliable()) terms.add(GameTerm.UNRELIABLE_INFORMATION);
+                if (!changed.isEmpty()) terms.addAll(Set.of(GameTerm.REGISTRATION, GameTerm.TRUE_IDENTITY));
                 threads.add(new StoryThread(StoryThread.Kind.INFORMATION_INTERACTION,
-                    StoryThread.Relationship.EXPLANATORY, StoryThread.Importance.NOTABLE, List.of(fact.id()), hint.toString()));
-            } else if (fact.value() instanceof VoteOutcomeRecord vote && vote.qualified()) {
-                analyzeVote(ledger, fact, vote, threads);
+                    StoryThread.Relationship.EXPLANATORY, StoryThread.Importance.NOTABLE, List.of(fact.id()), hint.toString(), terms));
+            } else if (fact.value() instanceof VoteOutcomeRecord vote) {
+                analyzeVote(ledger, index, fact, vote, threads);
             } else if (fact.value() instanceof DeathRecord death) {
-                String sources = death.sources().isEmpty() ? "" : "; recorded source(s): "
-                    + JournalFormatter.join(death.sources().stream().map(source -> format.player(source.actor())
-                        + " using " + EnglishCatalog.abilityName(source.abilityId())).toList());
-                StoryThread.Kind kind = death.cause() == net.methanium.veiled.game.DeathCause.EXECUTION
-                    ? StoryThread.Kind.EXECUTION : StoryThread.Kind.NIGHT_DEATH;
-                threads.add(new StoryThread(kind, StoryThread.Relationship.EXPLANATORY,
-                    StoryThread.Importance.NOTABLE, List.of(fact.id()), format.player(death.victim())
-                        + " died from " + death.cause().toString().toLowerCase() + sources + "."));
+                threads.add(deaths.analyze(ledger, index, fact, death));
             } else if (fact.value() instanceof RoleChangeRecord change) {
                 threads.add(new StoryThread(StoryThread.Kind.ROLE_CHANGE, StoryThread.Relationship.CAUSAL,
                     StoryThread.Importance.NOTABLE, List.of(fact.id()), format.player(change.player()) + " changed from "
@@ -56,19 +66,21 @@ public final class PostGameNarrativeAnalyzer {
             } else if (fact.value() instanceof NightProtectionRecord protection) {
                 threads.add(new StoryThread(StoryThread.Kind.PROTECTION, StoryThread.Relationship.EXPLANATORY,
                     StoryThread.Importance.NOTABLE, List.of(fact.id()), format.player(protection.target())
-                        + " received protection from " + format.player(protection.actor()) + "'s "
-                        + EnglishCatalog.abilityName(protection.abilityId()) + " effect."));
+                        + " received protection from " + format.player(protection.actor()) + ".", Set.of(GameTerm.SAFE)));
             } else if (fact.value() instanceof MatchOutcomeRecord outcome) {
                 threads.add(new StoryThread(StoryThread.Kind.OUTCOME, StoryThread.Relationship.OUTCOME_BOUNDARY,
-                    StoryThread.Importance.TURNING_POINT, List.of(fact.id()), "Victory rule "
-                        + outcome.outcome().ruleId() + " evaluated after fact #" + outcome.evaluatedAfterFactId()
-                        + " and awarded " + outcome.outcome().winningTeam() + " the win."));
+                    StoryThread.Importance.TURNING_POINT, List.of(fact.id()), "Victory was evaluated after fact #"
+                        + outcome.evaluatedAfterFactId() + " and awarded "
+                        + (outcome.outcome().winningTeam() == net.methanium.veiled.game.role.Team.BAD ? "Evil"
+                            : format.team(outcome.outcome().winningTeam())) + " the win."
+                        + (outcome.outcome().reasonTranslationKey() == null ? "" : " "
+                            + EnglishCatalog.plainText(outcome.outcome().reasonTranslationKey()))));
             }
         }
         return List.copyOf(threads);
     }
 
-    private void analyzeVote(MatchLedger ledger, RecordedFact<?> fact, VoteOutcomeRecord outcome,
+    private void analyzeVote(MatchLedger ledger, NarrativeFactIndex index, RecordedFact<?> fact, VoteOutcomeRecord outcome,
             List<StoryThread> threads) {
         List<VoteRecord> votes = ledger.votes().stream()
             .filter(vote -> vote.nominationId() == outcome.nominationId()).toList();
@@ -76,21 +88,43 @@ public final class PostGameNarrativeAnalyzer {
             .filter(VoteRecord::consumedDeadYes).filter(VoteRecord::effectiveYes).toList();
         boolean simple = !outcome.thresholdBypassed() && outcome.qualificationBlockSources().isEmpty()
             && outcome.placementScore() == outcome.yesVotes();
+        Set<GameTerm> terms = Set.of(GameTerm.EFFECTIVE_VOTE, GameTerm.PASSING_THRESHOLD, GameTerm.NOMINATION);
+        if (outcome.thresholdBypassed() || !outcome.qualificationBlockSources().isEmpty()
+                || outcome.placementScore() != outcome.yesVotes()) {
+            String hint = format.player(outcome.nominee()) + "'s nomination "
+                + (outcome.thresholdBypassed() ? "bypassed the passing threshold."
+                    : !outcome.qualificationBlockSources().isEmpty() ? "was blocked from qualification."
+                    : "used a placement score different from its effective YES total.");
+            threads.add(new StoryThread(StoryThread.Kind.VOTE_QUALIFICATION, StoryThread.Relationship.EXPLANATORY,
+                StoryThread.Importance.NOTABLE, List.of(fact.id()), hint, terms));
+        }
+        if (!outcome.qualified()) return;
         if (!ghostYes.isEmpty() && simple) {
-            int withoutGhost = outcome.yesVotes() - ghostYes.size();
-            int required = Math.max(0, outcome.qualificationScore() - withoutGhost);
+            boolean stillQualifies = VoteCounterfactuals.wouldQualifyWithout(ghostYes, outcome).orElseThrow();
             String names = JournalFormatter.join(ghostYes.stream().map(vote -> format.player(vote.voter())).toList());
             String hint = names + " spent a ghost YES on " + format.player(outcome.nominee()) + "'s nomination, "
-                + (required == 0 ? "but it would still have qualified without it." : "and ghost voting was required for qualification.");
+                + (stillQualifies ? "but it would still have qualified without it." : "and ghost voting was required for qualification.");
             threads.add(new StoryThread(StoryThread.Kind.GHOST_VOTE,
-                required == 0 ? StoryThread.Relationship.COINCIDENCE : StoryThread.Relationship.CAUSAL,
-                required == 0 ? StoryThread.Importance.NOTABLE : StoryThread.Importance.TURNING_POINT,
-                List.of(fact.id()), hint));
+                stillQualifies ? StoryThread.Relationship.COINCIDENCE : StoryThread.Relationship.CAUSAL,
+                stillQualifies ? StoryThread.Importance.NOTABLE : StoryThread.Importance.TURNING_POINT,
+                java.util.stream.Stream.concat(java.util.stream.Stream.of(fact.id()), ghostYes.stream().map(index::requireId)).toList(),
+                hint, terms));
         } else if (simple && outcome.yesVotes() == outcome.qualificationScore()) {
+            boolean executed = ledger.deaths().stream().anyMatch(death -> death.round() == outcome.round()
+                && death.victim().equals(outcome.nominee()) && death.cause() == net.methanium.veiled.game.DeathCause.EXECUTION)
+                && ledger.nominations().stream().anyMatch(value -> value.nominationId() == outcome.nominationId())
+                && ledger.executions().stream().anyMatch(value -> value.round() == outcome.round()
+                    && value.player().equals(outcome.nominee()));
+            if (executed) return;
             threads.add(new StoryThread(StoryThread.Kind.VOTE_QUALIFICATION,
                 StoryThread.Relationship.CAUSAL, StoryThread.Importance.TURNING_POINT,
                 List.of(fact.id()), format.player(outcome.nominee()) + " qualified with exactly "
-                    + outcome.yesVotes() + " effective YES votes."));
+                    + outcome.yesVotes() + " effective YES votes.", terms));
+        } else if (simple && outcome.qualificationScore() > outcome.requiredVotes()) {
+            threads.add(new StoryThread(StoryThread.Kind.VOTE_QUALIFICATION, StoryThread.Relationship.EXPLANATORY,
+                StoryThread.Importance.NOTABLE, List.of(fact.id()), format.player(outcome.nominee())
+                    + "'s nomination qualified against an existing execution-board placement score.",
+                Set.of(GameTerm.NOMINATION, GameTerm.EXECUTION_BOARD, GameTerm.PLACEMENT_SCORE)));
         }
     }
 }

@@ -16,6 +16,9 @@
   "client": [
     "client.SlotPositionMixin",
     "client.InventoryScreenMixin",
+    "client.PointingNominationMixin",
+    "client.PointingGlowColorMixin",
+    "client.PlayerNameVisibilityMixin",
     "client.AbstractContainerScreenAccessor"
   ],
   "injectors": {

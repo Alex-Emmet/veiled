@@ -24,7 +24,7 @@ class PlayerGameViewCodecTest {
             PlayerGameView original = new PlayerGameView(UUID.randomUUID(), UUID.randomUUID(), MatchPhase.MEETING,
                 4, 852, new RolePublicView("test", "test", "test", "test", "test", "GOOD", "VILLAGER", 0, 0, 0),
                 List.of(), true, false, false, 2, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
-                new RosterConfigurationView(5, 1, 1, 1), List.of(), null,
+                new RosterConfigurationView(5, 1, 1, 1), null,
                 new NominationView(true, 2, TargetSpec.publicPlayer(true, true), List.of(nominee)), earlyEnd,
                 new TableLayoutView(8, 2), new MeetingPublicView(MeetingState.DISCUSSION, null, List.of(nominee), 852, 0),
                 new PrivateVoteView(false, 0), new ClientTimingView(20, 40),

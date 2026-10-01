@@ -41,6 +41,15 @@ public final class EffectResolver {
             }));
         removeStatuses(results);
         applyStatuses(results);
+        for (AbilityResolution result : results) {
+            result.effects().suppressions().forEach(session.suppressions()::apply);
+            for (PrivateAbilityFeedback feedback : result.effects().privateFeedback()) {
+                String key = feedback.kind().name().toLowerCase(java.util.Locale.ROOT);
+                session.presentation().splash(feedback.recipient(), "splash.veiled.ability_feedback.title",
+                    "splash.veiled.ability_feedback." + key);
+                session.audit("private_ability_feedback", feedback.toString());
+            }
+        }
         applyNominationPlacementEffects(results);
         applyTransforms(results, events);
         applyRevivals(results, events);
@@ -202,7 +211,7 @@ public final class EffectResolver {
             if (resolved != null) requests.add(resolved);
         }
         if (!requests.isEmpty()) {
-            var records = session.deaths().finalizeResolved(requests);
+            var records = session.deaths().finalizeResolved(session.deaths().replaceFinalLethal(requests, events));
             records.forEach(record -> events.add(new GameEvent.PlayerDied(record)));
         }
         return events;
@@ -258,12 +267,12 @@ public final class EffectResolver {
             DeathRequest intercepted = session.deaths().interceptOnce(request);
             if (intercepted == null) return null;
             if (intercepted.victim().equals(victim)) {
-                return deathRequest(victim, surviving, intercepted.cause(), false);
+                return deathRequest(victim, surviving, intercepted.cause(), true);
             }
             UUID redirectedVictim = intercepted.victim();
             if (visited.contains(redirectedVictim)) {
                 session.audit("death_redirect_cycle", victim + " -> " + redirectedVictim);
-                return deathRequest(victim, surviving, request.cause(), false);
+                return deathRequest(victim, surviving, request.cause(), true);
             }
             session.audit("death_redirect", victim + " -> " + redirectedVictim);
             victim = redirectedVictim;

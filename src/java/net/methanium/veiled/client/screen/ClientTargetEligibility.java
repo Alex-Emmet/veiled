@@ -4,7 +4,7 @@ import net.methanium.veiled.game.ability.TargetLifeView;
 import net.methanium.veiled.network.view.PlayerGameView;
 import net.methanium.veiled.network.view.PlayerPublicView;
 
-enum ClientTargetBlock { NONE, SELF_NOT_ALLOWED, PUBLICLY_DEAD, ALREADY_ON_EXECUTION_BOARD, NOMINATION_RULE_BLOCKED }
+enum ClientTargetBlock { NONE, SELF_NOT_ALLOWED, PUBLICLY_DEAD, PUBLICLY_ALIVE, EXCLUDED, ALREADY_ON_EXECUTION_BOARD, NOMINATION_RULE_BLOCKED }
 
 record ClientTargetEligibility(ClientTargetBlock block) {
     boolean selectable() { return block == ClientTargetBlock.NONE; }
@@ -15,9 +15,10 @@ record ClientTargetEligibility(ClientTargetBlock block) {
         if (spec == null) return new ClientTargetEligibility(ClientTargetBlock.NONE);
         if (!spec.allowSelf() && player.id().equals(view.selfId()))
             return new ClientTargetEligibility(ClientTargetBlock.SELF_NOT_ALLOWED);
-        if (spec.livingOnly()) {
-            boolean known = player.id().equals(view.selfId()) || spec.lifeView() == TargetLifeView.PUBLIC;
-            if (known && !player.alive()) return new ClientTargetEligibility(ClientTargetBlock.PUBLICLY_DEAD);
+        if (spec.excludedPlayers().contains(player.id())) return new ClientTargetEligibility(ClientTargetBlock.EXCLUDED);
+        boolean known = player.id().equals(view.selfId()) || spec.lifeView() == TargetLifeView.PUBLIC;
+        if (known && !spec.life().allows(player.alive())) {
+            return new ClientTargetEligibility(player.alive() ? ClientTargetBlock.PUBLICLY_ALIVE : ClientTargetBlock.PUBLICLY_DEAD);
         }
         if (interaction.nomination() && view.meeting().boardOccupants().contains(player.id()))
             return new ClientTargetEligibility(ClientTargetBlock.ALREADY_ON_EXECUTION_BOARD);

@@ -70,7 +70,7 @@ public final class CoreRoles {
         villager("flowergirl", scores(1, 2, 3), "flowergirl_info");
         villager("dreamer", scores(2, 2, 2), "dreamer_info");
         villager("coroner", scores(1, 4, 3), "coroner_info");
-        RoleRegistry.register(new RoleDefinition("advocate", RoleTextKeys.veiled("advocate"),
+        RoleRegistry.register(new RoleDefinition("advocate", text("advocate"),
             Team.GOOD, RoleArchetype.VILLAGER, List.of("advocate_choose"), RosterModifiers.NONE, List.of(),
             List.of(RoleModifierBinding.persistsAfterDeath(advocateProtection())), List.of(), List.of(), List.of(),
             scores(2, 2, 2), RoleSetupHooks.NONE, List.of(), List.of()));
@@ -131,7 +131,7 @@ public final class CoreRoles {
             }
             var replacement = context.session().players().stream()
                 .filter(player -> player.alive() && !player.id().equals(context.owner().id())).toList();
-            if (replacement.isEmpty() || !context.session().random().chance(CoreRoleParameters.MAYOR_REDIRECT_CHANCE)) {
+            if (replacement.isEmpty() || !context.session().random().chance(CoreRoleParameters.MAYOR_REDIRECT.asDouble())) {
                 return new DeathInterception.Unchanged(request);
             }
             return new DeathInterception.Redirected(new DeathRequest(context.session().random().choose(replacement).id(),
@@ -162,7 +162,7 @@ public final class CoreRoles {
                 .filter(candidate -> !session.roster().containsRole(candidate.id()))
                 .toList();
             if (possible.isEmpty()) return;
-            RoleDefinition apparent = session.random().choose(possible);
+            RoleDefinition apparent = session.random(net.methanium.veiled.game.RandomDomain.SETUP_INFORMATION).choose(possible);
             role.setApparentDefinition(apparent);
             player.nextRoleGeneration();
             player.abilities().clear();
@@ -200,6 +200,41 @@ public final class CoreRoles {
                 .forEach(possibilities::add);
             return List.copyOf(possibilities);
         };
+    }
+
+    private static RoleTextKeys text(String id) {
+        String timing = switch (id) {
+            case "washerwoman", "librarian", "investigator", "chef", "clockmaker" -> "timing.veiled.start";
+            case "empath", "fortune_teller", "dreamer", "poisoner" -> "timing.veiled.each_night";
+            case "undertaker", "monk", "gambler", "oracle", "town_crier", "flowergirl", "coroner" ->
+                "timing.veiled.each_night_except_first";
+            case "ravenkeeper" -> "timing.veiled.when_die_at_night";
+            case "virgin" -> "timing.veiled.first_nomination";
+            case "slayer" -> "timing.veiled.once_per_game_day";
+            case "soldier", "recluse", "saint" -> "timing.veiled.passive";
+            case "mayor" -> "timing.veiled.passive_final_three";
+            case "grandmother" -> "timing.veiled.start_passive";
+            case "juggler" -> "timing.veiled.first_day_following_night";
+            case "sage" -> "timing.veiled.when_instigator_kills_you";
+            case "advocate", "butler", "witch", "agitator" -> "timing.veiled.each_night_following_day";
+            case "drunk" -> "timing.veiled.always";
+            case "moonchild" -> "timing.veiled.when_die";
+            case "spy" -> "timing.veiled.each_night_passive";
+            case "scarlet_woman" -> "timing.veiled.when_instigator_dies";
+            case "baron" -> "timing.veiled.roster_setup";
+            case "godfather" -> "timing.veiled.start_conditional_night";
+            case "assassin" -> "timing.veiled.once_per_game_night";
+            case "harridan" -> "timing.veiled.every_second_night_following_day";
+            case "imp", "shabaloth", "po", "greater_imp" -> "timing.veiled.start_each_night_except_first";
+            default -> throw new IllegalArgumentException("Missing timing text for core role " + id);
+        };
+
+        String afterDeath = switch (id) {
+            case "washerwoman", "librarian", "investigator", "chef" ->
+                "role.veiled.common.after_death.starting_information_only";
+            default -> "role.veiled." + id + ".after_death";
+        };
+        return RoleTextKeys.veiled(id, timing, afterDeath);
     }
 
     private static void villager(String id, RoleScores scores, String... abilities) {
@@ -258,7 +293,7 @@ public final class CoreRoles {
             List<RoleModifierBinding<LethalImmunityRule>> immunities, RoleSetupHook setup,
             List<RoleWinRule> extraWinRules, List<WinSuppressionRule> winSuppressions) {
         List<RoleWinRule> winRules = List.copyOf(extraWinRules);
-        RoleRegistry.register(new RoleDefinition(id, RoleTextKeys.veiled(id),
+        RoleRegistry.register(new RoleDefinition(id, text(id),
             team, archetype, abilities, modifier, votes, deaths, registrations, immunities, scores,
             setup, winRules, winSuppressions));
     }

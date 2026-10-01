@@ -3,6 +3,7 @@ package net.methanium.veiled.journal;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import net.methanium.veiled.game.ContentCatalog;
 
 import net.methanium.veiled.game.ability.AbilityTarget;
 import net.methanium.veiled.game.information.InformationValue;
@@ -12,9 +13,15 @@ import net.methanium.veiled.game.role.Team;
 
 public final class JournalFormatter {
     private final Map<UUID, String> names;
+    private final ContentCatalog content;
 
     public JournalFormatter(Map<UUID, String> names) {
+        this(names, null);
+    }
+
+    public JournalFormatter(Map<UUID, String> names, ContentCatalog content) {
         this.names = Map.copyOf(names);
+        this.content = content;
     }
 
     public String player(UUID id) {
@@ -26,7 +33,8 @@ public final class JournalFormatter {
     }
 
     public String role(String id) {
-        return EnglishCatalog.roleName(id);
+        return content == null ? EnglishCatalog.roleName(id)
+            : EnglishCatalog.requireText(content.role(id).nameTranslationKey());
     }
 
     public String team(Team team) {
@@ -47,7 +55,7 @@ public final class JournalFormatter {
     }
 
     public String roleIdentity(RoleDefinition role) {
-        return role(role.id()) + " [" + team(role.team()) + ", " + archetype(role.archetype()) + "]";
+        return EnglishCatalog.requireText(role.nameTranslationKey()) + " [" + team(role.team()) + ", " + archetype(role.archetype()) + "]";
     }
 
     public String target(AbilityTarget target) {

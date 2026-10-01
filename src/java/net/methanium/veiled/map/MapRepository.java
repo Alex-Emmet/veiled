@@ -101,4 +101,11 @@ public final class MapRepository {
         }
     }
 
+    public void delete(String id) {
+        require(id);
+        try { store.delete(id); }
+        catch (IOException failure) { throw new IllegalStateException("Unable to delete map " + id, failure); }
+        maps.remove(id);
+    }
+
 }

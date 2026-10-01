@@ -51,14 +51,23 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public RuntimeMap createMatchWorld(MapDefinition map, MatchId matchId) {
+        return await(createMatchWorldAsync(map, matchId));
+    }
+
+    @Override
+    public CompletableFuture<RuntimeMap> createMatchWorldAsync(MapDefinition map, MatchId matchId) {
         String runtimeId = "match_" + matchId.value().toString().replace("-", "") + "_" + safeId(map.id());
-        ServerLevel level = acquire(runtimeId, WorldPurpose.MATCH, null, map,
+        return acquireAsync(runtimeId, WorldPurpose.MATCH, null, map,
             new WorldSource.Template(map.worldTemplateId(), map.revision()));
-        return new RuntimeMap(map, runtimeId, level, WorldPurpose.MATCH);
     }
 
     @Override
     public RuntimeMap createEditorWorld(MapDefinition map, UUID editor) {
+        return await(createEditorWorldAsync(map, editor));
+    }
+
+    @Override
+    public CompletableFuture<RuntimeMap> createEditorWorldAsync(MapDefinition map, UUID editor) {
         UUID previous = templateEditors.putIfAbsent(map.worldTemplateId(), editor);
         if (previous != null && !previous.equals(editor)) {
             throw new IllegalStateException("Template is already being edited");
@@ -70,9 +79,8 @@ public final class MinecraftWorldHost implements WorldHost {
                     && map.worldTemplateId().equals(lease.templateId()))) {
                 throw new IllegalStateException("Template already has an editor world");
             }
-            ServerLevel level = acquire(runtimeId, WorldPurpose.EDIT, editor, map,
+            return acquireAsync(runtimeId, WorldPurpose.EDIT, editor, map,
                 new WorldSource.Template(map.worldTemplateId(), map.revision()));
-            return new RuntimeMap(map, runtimeId, level, WorldPurpose.EDIT);
         } catch (RuntimeException failure) {
             templateEditors.remove(map.worldTemplateId(), editor);
             throw failure;
@@ -81,11 +89,15 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public RuntimeMap createPreviewWorld(MapDefinition map, UUID viewer) {
+        return await(createPreviewWorldAsync(map, viewer));
+    }
+
+    @Override
+    public CompletableFuture<RuntimeMap> createPreviewWorldAsync(MapDefinition map, UUID viewer) {
         String runtimeId = "preview_" + viewer.toString().replace("-", "") + "_" + safeId(map.id())
             + "_" + UUID.randomUUID().toString().replace("-", "");
-        ServerLevel level = acquire(runtimeId, WorldPurpose.PREVIEW, viewer, map,
+        return acquireAsync(runtimeId, WorldPurpose.PREVIEW, viewer, map,
             new WorldSource.Template(map.worldTemplateId(), map.revision()));
-        return new RuntimeMap(map, runtimeId, level, WorldPurpose.PREVIEW);
     }
 
     @Override
@@ -94,7 +106,17 @@ public final class MinecraftWorldHost implements WorldHost {
     }
 
     @Override
+    public CompletableFuture<RuntimeMap> createNewEditorWorldAsync(String templateId, UUID editor, double initialRadius) {
+        return createNewEditorWorldAsync(templateId, editor, initialRadius, new WorldSource.Generated(config.newMapStemId()));
+    }
+
+    @Override
     public RuntimeMap createNewEditorWorldFrom(String templateId, UUID editor, double initialRadius, WorldSource source) {
+        return await(createNewEditorWorldAsync(templateId, editor, initialRadius, source));
+    }
+
+    @Override
+    public CompletableFuture<RuntimeMap> createNewEditorWorldAsync(String templateId, UUID editor, double initialRadius, WorldSource source) {
         UUID previous = templateEditors.putIfAbsent(templateId, editor);
         if (previous != null && !editor.equals(previous)) {
             throw new IllegalStateException("Template is already being edited");
@@ -106,25 +128,14 @@ public final class MinecraftWorldHost implements WorldHost {
         }
         String runtimeId = "newmap_" + editor.toString().replace("-", "") + "_" + safeId(templateId)
             + "_" + UUID.randomUUID().toString().replace("-", "");
-        ServerLevel level = null;
         try {
-            level = backend.cloneWorld(source, runtimeId);
             var editorSpawn = config.lobbySpawn();
             MapDefinition draft = new MapDefinition(MapDefinition.CURRENT_SCHEMA, templateId, templateId,
                 templateId, new CircularPlayArea(editorSpawn.x(), editorSpawn.z(), initialRadius),
                 editorSpawn, java.util.List.of(), java.util.List.of(),
                 net.methanium.veiled.config.GameConfigs.standard(), 0L);
-            leases.put(runtimeId, new WorldLease(runtimeId, WorldPurpose.EDIT, editor, templateId, level));
-            return new RuntimeMap(draft, runtimeId, level, WorldPurpose.EDIT);
+            return acquireAsync(runtimeId, WorldPurpose.EDIT, editor, draft, source);
         } catch (RuntimeException failure) {
-            if (level != null) {
-                try {
-                    backend.deleteWorld(runtimeId);
-                } catch (RuntimeException cleanup) {
-                    failure.addSuppressed(cleanup);
-                }
-            }
-            leases.remove(runtimeId);
             templateEditors.remove(templateId, editor);
             throw failure;
         }
@@ -156,6 +167,11 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public RuntimeMap createForkEditorWorld(MapDefinition source, String newId, UUID editor) {
+        return await(createForkEditorWorldAsync(source, newId, editor));
+    }
+
+    @Override
+    public CompletableFuture<RuntimeMap> createForkEditorWorldAsync(MapDefinition source, String newId, UUID editor) {
         if (templateEditors.putIfAbsent(newId, editor) != null) {
             throw new IllegalStateException("Template is already being edited");
         }
@@ -164,10 +180,9 @@ public final class MinecraftWorldHost implements WorldHost {
         try {
             MapDefinition definition = new MapDefinition(MapDefinition.CURRENT_SCHEMA, newId, source.displayName(),
                 newId, source.playArea(), source.daySpawn(), source.playerSlots(), source.executionPositions(),
-                source.gameDefaults(), 0L);
-            ServerLevel level = acquire(runtimeId, WorldPurpose.EDIT, editor, definition,
+                source.gameDefaults(), 0L, source.meetingArea());
+            return acquireAsync(runtimeId, WorldPurpose.EDIT, editor, definition,
                 new WorldSource.Template(source.worldTemplateId(), source.revision()));
-            return new RuntimeMap(definition, runtimeId, level, WorldPurpose.EDIT);
         } catch (RuntimeException failure) {
             templateEditors.remove(newId, editor);
             throw failure;
@@ -176,6 +191,11 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public RuntimeMap createMigrationWorld(MapDefinition legacyMap, UUID administrator) {
+        return await(createMigrationWorldAsync(legacyMap, administrator));
+    }
+
+    @Override
+    public CompletableFuture<RuntimeMap> createMigrationWorldAsync(MapDefinition legacyMap, UUID administrator) {
         String templateId = legacyMap.id();
         UUID previous = templateEditors.putIfAbsent(templateId, administrator);
         if (previous != null && !previous.equals(administrator)) {
@@ -188,23 +208,14 @@ public final class MinecraftWorldHost implements WorldHost {
         }
         String runtimeId = "migration_" + administrator.toString().replace("-", "") + "_" + safeId(templateId)
             + "_" + UUID.randomUUID().toString().replace("-", "");
-        ServerLevel level = null;
         try {
-            level = backend.cloneWorld(new WorldSource.ExistingLevel(legacyMap.worldTemplateId()), runtimeId);
             MapDefinition runtimeDefinition = new MapDefinition(MapDefinition.CURRENT_SCHEMA, legacyMap.id(),
                 legacyMap.displayName(), templateId, legacyMap.playArea(), legacyMap.daySpawn(),
-                legacyMap.playerSlots(), legacyMap.executionPositions(), legacyMap.gameDefaults(), legacyMap.revision());
-            leases.put(runtimeId, new WorldLease(runtimeId, WorldPurpose.EDIT, administrator, templateId, level));
-            return new RuntimeMap(runtimeDefinition, runtimeId, level, WorldPurpose.EDIT);
+                legacyMap.playerSlots(), legacyMap.executionPositions(), legacyMap.gameDefaults(), legacyMap.revision(),
+                legacyMap.meetingArea());
+            return acquireAsync(runtimeId, WorldPurpose.EDIT, administrator, runtimeDefinition,
+                new WorldSource.ExistingLevel(legacyMap.worldTemplateId()));
         } catch (RuntimeException failure) {
-            if (level != null) {
-                try {
-                    backend.deleteWorld(runtimeId);
-                } catch (RuntimeException cleanup) {
-                    failure.addSuppressed(cleanup);
-                }
-            }
-            leases.remove(runtimeId);
             templateEditors.remove(templateId, administrator);
             throw failure;
         }
@@ -263,11 +274,19 @@ public final class MinecraftWorldHost implements WorldHost {
         }
     }
 
-    private ServerLevel acquire(String id, WorldPurpose purpose, UUID owner, MapDefinition map, WorldSource source) {
+    private CompletableFuture<RuntimeMap> acquireAsync(String id, WorldPurpose purpose, UUID owner, MapDefinition map, WorldSource source) {
         if (leases.containsKey(id)) throw new IllegalStateException("World already leased: " + id);
-        ServerLevel level = backend.cloneWorld(source, id);
-        leases.put(id, new WorldLease(id, purpose, owner, map.worldTemplateId(), level));
-        return level;
+        return backend.cloneWorldAsync(source, id).thenApply(level -> {
+            leases.put(id, new WorldLease(id, purpose, owner, map.worldTemplateId(), level));
+            return new RuntimeMap(map, id, level, purpose);
+        }).whenComplete((runtime, failure) -> {
+            if (failure != null && purpose == WorldPurpose.EDIT) templateEditors.remove(map.worldTemplateId(), owner);
+        });
+    }
+
+    private RuntimeMap await(CompletableFuture<RuntimeMap> ready) {
+        server.managedBlock(ready::isDone);
+        return ready.join();
     }
 
     private WorldLease requireLease(RuntimeMap runtime, WorldPurpose expected) {

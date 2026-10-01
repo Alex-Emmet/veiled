@@ -9,7 +9,8 @@ public record MapDraftState(
     PositionRegion daySpawn,
     List<PlayerSlot> playerSlots,
     List<PositionRegion> executionPositions,
-    GameConfig gameDefaults
+    GameConfig gameDefaults,
+    PositionRegion meetingArea
 ) {
     public MapDraftState {
         playerSlots = List.copyOf(playerSlots);

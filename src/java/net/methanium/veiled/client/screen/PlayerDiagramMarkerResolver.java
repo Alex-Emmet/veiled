@@ -30,6 +30,7 @@ final class PlayerDiagramMarkerResolver {
     private static void addNominationMarker(List<DiagramMarker> markers, PlayerGameView view, UUID playerId) {
         var meeting = view.meeting();
         boolean nominated = (meeting.state() == MeetingState.NOMINATION_PENDING
+                || meeting.state() == MeetingState.RETURNING_TO_SEATS
                 || meeting.state() == MeetingState.VOTING)
             && playerId.equals(meeting.currentNominee());
         if (nominated) markers.add(new DiagramMarker(DiagramMarkerType.NOMINATED,

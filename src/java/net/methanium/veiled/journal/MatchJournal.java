@@ -166,6 +166,9 @@ public final class MatchJournal implements AutoCloseable {
 
     public void informationDelivered(Observation observation) {
         String recipient = format.player(observation.observer());
+        if (!observation.subject().players().isEmpty()) {
+            line("Information subject: " + format.players(observation.subject().players()) + ".");
+        }
         String ability = observation.sourceAbilityId() == null ? "" : EnglishCatalog.abilityName(observation.sourceAbilityId()) + " information: ";
         line(recipient + (ability.isEmpty() ? " is told: " : "'s " + ability)
             + information.render(observation, observation.deliveredValue()) + ".");

@@ -6,7 +6,7 @@ import net.methanium.veiled.game.MatchPhase;
 public record Observation(
     ObservationType type,
     UUID observer,
-    UUID target,
+    InformationSubject subject,
 
     InformationValue mechanicalValue,
     InformationValue deliveredValue,
@@ -17,10 +17,12 @@ public record Observation(
     boolean unreliable,
     InformationProvenance provenance
 ) {
+    public Observation { java.util.Objects.requireNonNull(subject); }
+
     public Observation(ObservationType type, UUID observer, UUID target, InformationValue mechanicalValue,
             InformationValue deliveredValue, InformationRecipientPolicy recipientPolicy, int sourceRound,
             MatchPhase sourcePhase, String sourceAbilityId, boolean unreliable) {
-        this(type, observer, target, mechanicalValue, deliveredValue, recipientPolicy, sourceRound, sourcePhase,
+        this(type, observer, InformationSubject.of(target), mechanicalValue, deliveredValue, recipientPolicy, sourceRound, sourcePhase,
             sourceAbilityId, unreliable, InformationProvenance.empty());
     }
     public Observation(ObservationType type, UUID observer, UUID target,
@@ -50,17 +52,17 @@ public record Observation(
     }
 
     public Observation withDeliveredValue(InformationValue newValue) {
-        return new Observation(type, observer, target, mechanicalValue, newValue, recipientPolicy, sourceRound, sourcePhase,
+        return new Observation(type, observer, subject, mechanicalValue, newValue, recipientPolicy, sourceRound, sourcePhase,
             sourceAbilityId, unreliable, provenance);
     }
 
     public Observation withSourceAbility(String abilityId, boolean isUnreliable) {
-        return new Observation(type, observer, target, mechanicalValue, deliveredValue, recipientPolicy, sourceRound,
+        return new Observation(type, observer, subject, mechanicalValue, deliveredValue, recipientPolicy, sourceRound,
             sourcePhase, abilityId, isUnreliable, provenance);
     }
 
     public Observation withProvenance(InformationProvenance value) {
-        return new Observation(type, observer, target, mechanicalValue, deliveredValue, recipientPolicy, sourceRound,
+        return new Observation(type, observer, subject, mechanicalValue, deliveredValue, recipientPolicy, sourceRound,
             sourcePhase, sourceAbilityId, unreliable, value);
     }
 }

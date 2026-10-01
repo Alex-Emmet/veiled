@@ -1,0 +1,100 @@
+package net.methanium.veiled.client.screen;
+
+import net.methanium.veiled.game.information.InformationSubject;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import net.methanium.veiled.game.MatchPhase;
+import net.methanium.veiled.game.information.InformationValue;
+import net.methanium.veiled.game.information.PlayerRoleValue;
+import net.methanium.veiled.game.information.ObservationType;
+import net.methanium.veiled.network.view.KnowledgeView;
+
+class KnowledgeSentenceFormatterTest {
+    @Test
+    void everyCurrentSourceAcceptsItsDeliveredShapeInBothLanguages() throws Exception {
+        Map<String, InformationValue> readings = Map.ofEntries(
+            Map.entry("instigator_safe_claims", InformationValue.role("monk")),
+            Map.entry("washerwoman_info", InformationValue.candidateRole(List.of(LetterTestViews.ALICE, LetterTestViews.BOB), "chef")),
+            Map.entry("librarian_info", InformationValue.candidateNone()),
+            Map.entry("investigator_info", InformationValue.candidateRole(List.of(LetterTestViews.ALICE, LetterTestViews.BOB), "baron")),
+            Map.entry("chef_info", InformationValue.integer(0)),
+            Map.entry("grandmother_setup", InformationValue.playerRoles(List.of(new PlayerRoleValue(LetterTestViews.BOB, "chef")))),
+            Map.entry("clockmaker_info", InformationValue.integer(1)),
+            Map.entry("godfather_info", InformationValue.roles(List.of("drunk"))),
+            Map.entry("empath_info", InformationValue.integer(2)),
+            Map.entry("undertaker_info", InformationValue.role("chef")),
+            Map.entry("oracle_info", InformationValue.integer(3)),
+            Map.entry("town_crier_info", InformationValue.yesNo(true)),
+            Map.entry("flowergirl_info", InformationValue.yesNo(false)),
+            Map.entry("coroner_info", InformationValue.yesNo(true)),
+            Map.entry("spy_grimoire", InformationValue.grimoire(List.of())),
+            Map.entry("juggler_result", InformationValue.integer(4)),
+            Map.entry("fortune_teller_info", InformationValue.yesNo(false)),
+            Map.entry("dreamer_info", InformationValue.roles(List.of("chef", "imp"))),
+            Map.entry("ravenkeeper_info", InformationValue.role("imp")),
+            Map.entry("sage_info", InformationValue.players(List.of(LetterTestViews.ALICE, LetterTestViews.BOB))));
+        var reference = LetterTestViews.reference();
+        var game = LetterTestViews.game(reference, List.of());
+        for (String locale : List.of("en_us", "de_de")) {
+            try (var ignored = new LetterTranslations(locale)) {
+                for (var reading : readings.entrySet()) {
+                    var entry = entry(reading.getKey(), reading.getValue());
+                    var formatted = KnowledgeSentenceFormatter.format(reference, game, entry);
+                    String sentence = text(formatted);
+                    assertFalse(sentence.isBlank(), reading.getKey());
+                    assertFalse(sentence.contains("letter.veiled."), reading.getKey());
+                    assertFalse(sentence.contains("[["), reading.getKey());
+                    var presentation = net.methanium.veiled.game.information.InformationPresentations.require(reading.getKey());
+                    if (presentation.deliveryTiming() == net.methanium.veiled.game.ability.DeliveryTiming.NEXT_MORNING) {
+                        assertTrue(sentence.contains(locale.equals("en_us") ? "night 2" : "Nacht 2"), reading.getKey());
+                    }
+                    assertThrows(IllegalArgumentException.class, () -> KnowledgeSentenceFormatter.format(reference, game,
+                        entry(reading.getKey(), InformationValue.text("wrong shape"))));
+                }
+                var dreamer = KnowledgeSentenceFormatter.format(reference, game, entry("dreamer_info", readings.get("dreamer_info")));
+                assertEquals(List.of(new LetterAction.OpenRole("chef"), new LetterAction.OpenRole("imp")), actions(dreamer));
+                for (String source : List.of("undertaker_info", "ravenkeeper_info")) {
+                    assertTrue(text(KnowledgeSentenceFormatter.format(reference, game, entry(source, readings.get(source)))).contains("Bob"));
+                }
+                assertInstanceOf(LetterAction.OpenGrimoire.class, actions(KnowledgeSentenceFormatter.format(reference, game,
+                    entry("spy_grimoire", readings.get("spy_grimoire")))).getFirst());
+                for (String source : List.of("town_crier_info", "flowergirl_info", "coroner_info", "fortune_teller_info")) {
+                    assertNotEquals(text(KnowledgeSentenceFormatter.format(reference, game, entry(source, InformationValue.yesNo(true)))),
+                        text(KnowledgeSentenceFormatter.format(reference, game, entry(source, InformationValue.yesNo(false)))));
+                }
+                assertThrows(IllegalArgumentException.class, () -> KnowledgeSentenceFormatter.format(reference, game,
+                    entry("unknown_info", InformationValue.yesNo(true))));
+            }
+        }
+    }
+
+    @Test
+    void reorderedArgumentsRetainIndependentActionsAndTermTooltips() {
+        var reference = LetterTestViews.reference();
+        var paragraph = LetterTextTemplate.parse("[[arg:second]] then [[term:registration|registered]] as [[arg:first]].",
+            Map.of("first", LetterText.role(reference, "chef"), "second", LetterText.role(reference, "imp")));
+        assertEquals(List.of(new LetterAction.OpenRole("imp"), new LetterAction.OpenRole("chef")), actions(List.of(paragraph)));
+        assertTrue(paragraph.spans().stream().anyMatch(span -> span.text().getString().equals("registered")
+            && span.text().getStyle().getHoverEvent() != null));
+        assertThrows(IllegalArgumentException.class, () -> LetterTextTemplate.parse("[[arg:missing]]", Map.of()));
+    }
+
+    private static KnowledgeView entry(String source, InformationValue value) {
+        return new KnowledgeView(ObservationType.CUSTOM, new InformationSubject.Player(LetterTestViews.BOB),
+            value, source, 1, MatchPhase.NIGHT_RESOLUTION);
+    }
+
+    static String text(List<LetterParagraph> paragraphs) {
+        return paragraphs.stream().flatMap(paragraph -> paragraph.spans().stream()).map(span -> span.text().getString())
+            .collect(java.util.stream.Collectors.joining());
+    }
+
+    static List<LetterAction> actions(List<LetterParagraph> paragraphs) {
+        return paragraphs.stream().flatMap(paragraph -> paragraph.spans().stream()).map(LetterSpan::action)
+            .filter(java.util.Objects::nonNull).toList();
+    }
+}

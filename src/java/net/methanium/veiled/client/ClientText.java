@@ -5,6 +5,7 @@ import java.util.UUID;
 
 import net.methanium.veiled.network.view.PlayerGameView;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 
 public final class ClientText {
     private ClientText() {}
@@ -27,6 +28,11 @@ public final class ClientText {
 
     public static Component archetype(String name) {
         return Component.translatable("archetype.veiled." + name.toLowerCase(Locale.ROOT));
+    }
+
+    public static MutableComponent count(long count, String keyRoot) {
+        String suffix = count == 1 ? ".one" : ".many";
+        return Component.translatable(keyRoot + suffix, count);
     }
 
     public static String playerName(PlayerGameView view, UUID id) {

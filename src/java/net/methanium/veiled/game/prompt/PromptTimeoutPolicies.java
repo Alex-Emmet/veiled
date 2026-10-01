@@ -41,7 +41,7 @@ public final class PromptTimeoutPolicies {
         java.util.Set.of(TargetInputKind.PLAYER), context -> {
         var candidates = validPlayerCandidates(context);
         if (candidates.isEmpty()) return Optional.of(new PromptAnswer.Skipped());
-        if (context.actor().connected()) return Optional.empty();
+        if (context.actor().connected() && !context.administrativeRecovery()) return Optional.empty();
         return Optional.of(new PromptAnswer.Target(context.session().random().choose(candidates)));
     });
 

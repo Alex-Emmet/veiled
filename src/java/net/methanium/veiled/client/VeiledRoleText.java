@@ -12,8 +12,8 @@ public final class VeiledRoleText {
 
     public static ChatFormatting archetypeColor(String archetype) {
         return switch (archetype) {
-            case "VILLAGER" -> ChatFormatting.AQUA;
-            case "BURDENER" -> ChatFormatting.YELLOW;
+            case "VILLAGER" -> ChatFormatting.DARK_AQUA;
+            case "BURDENER" -> ChatFormatting.GOLD;
             case "ACCOMPLICE" -> ChatFormatting.RED;
             case "INSTIGATOR" -> ChatFormatting.DARK_RED;
             default -> ChatFormatting.WHITE;
@@ -22,7 +22,7 @@ public final class VeiledRoleText {
 
     public static ChatFormatting teamColor(String team) {
         return switch (team) {
-            case "GOOD" -> ChatFormatting.GREEN;
+            case "GOOD" -> ChatFormatting.DARK_GREEN;
             case "BAD" -> ChatFormatting.RED;
             default -> ChatFormatting.WHITE;
         };

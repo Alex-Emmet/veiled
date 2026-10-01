@@ -27,6 +27,10 @@ public final class VeiledNetworking {
     private VeiledNetworking() {}
 
     public static void registerPayloadTypes() {
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.MapEditorOverlayPayload.TYPE,
+            net.methanium.veiled.network.payload.MapEditorOverlayPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.BookReferencePayload.TYPE,
+            net.methanium.veiled.network.payload.BookReferencePayload.CODEC);
         PayloadTypeRegistry
             .serverboundPlay()
             .register(
@@ -213,7 +217,7 @@ public final class VeiledNetworking {
                         );
 
                     try {
-                        manager.toggleHand(context.player().getUUID());
+                        manager.toggleHand(context.player().getUUID(), payload.gesture());
                     } catch (GameRuleException exception) {
                         sendFailure(context.player(), "toggle_hand", exception);
                         manager.resynchronize(context.player().getUUID());

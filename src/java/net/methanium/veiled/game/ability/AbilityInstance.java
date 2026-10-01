@@ -8,6 +8,7 @@ public final class AbilityInstance {
     private final UUID instanceId;
 
     private final AbilityDefinition definition;
+    private final int roleGeneration;
 
     private int usesRemaining;
 
@@ -21,8 +22,13 @@ public final class AbilityInstance {
     }
 
     public AbilityInstance(UUID instanceId, AbilityDefinition definition) {
+        this(instanceId, definition, 0);
+    }
+
+    public AbilityInstance(UUID instanceId, AbilityDefinition definition, int roleGeneration) {
         this.instanceId = instanceId;
         this.definition = definition;
+        this.roleGeneration = roleGeneration;
         this.usesRemaining =
             definition.maximumUses();
     }
@@ -30,6 +36,8 @@ public final class AbilityInstance {
     public UUID instanceId() {
         return instanceId;
     }
+
+    public int roleGeneration() { return roleGeneration; }
 
     public AbilityDefinition definition() {
         return definition;

@@ -4,6 +4,7 @@ import java.util.UUID;
 
 import java.util.Objects;
 import net.methanium.veiled.game.information.InformationDomain;
+import net.methanium.veiled.game.information.InformationSubject;
 import net.methanium.veiled.game.information.InformationModificationPolicy;
 import net.methanium.veiled.game.information.InformationRecipientPolicy;
 import net.methanium.veiled.game.information.InformationValue;
@@ -11,7 +12,7 @@ import net.methanium.veiled.game.information.ObservationType;
 
 public record ObservationRequest(
     UUID observer,
-    UUID subject,
+    InformationSubject subject,
     ObservationType type,
     InformationValue mechanicalValue,
     InformationRecipientPolicy recipientPolicy,
@@ -21,6 +22,7 @@ public record ObservationRequest(
 ) {
     public ObservationRequest {
         Objects.requireNonNull(observer);
+        Objects.requireNonNull(subject);
         Objects.requireNonNull(type);
         Objects.requireNonNull(mechanicalValue);
         Objects.requireNonNull(recipientPolicy);
@@ -30,15 +32,13 @@ public record ObservationRequest(
         }
     }
 
-    public UUID target() { return subject; }
-
-    public static ObservationRequest modifiable(UUID observer, UUID subject, ObservationType type,
+    public static ObservationRequest modifiable(UUID observer, InformationSubject subject, ObservationType type,
             InformationValue truth, InformationRecipientPolicy recipient, InformationDomain domain) {
         return new ObservationRequest(observer, subject, type, truth, recipient,
             InformationModificationPolicy.MODIFIABLE, domain, false);
     }
 
-    public static ObservationRequest fixed(UUID observer, UUID subject, ObservationType type,
+    public static ObservationRequest fixed(UUID observer, InformationSubject subject, ObservationType type,
             InformationValue truth, InformationRecipientPolicy recipient) {
         return new ObservationRequest(observer, subject, type, truth, recipient,
             InformationModificationPolicy.FIXED, null, false);

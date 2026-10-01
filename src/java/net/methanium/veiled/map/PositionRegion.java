@@ -1,24 +1,20 @@
 package net.methanium.veiled.map;
 
-public record PositionRegion(
-    double x,
-    double y,
-    double z,
+/** Persisted marker compatibility type. Movement uses its target; boundaries use its horizontal region. */
+@com.google.gson.annotations.JsonAdapter(PositionRegionJsonAdapter.class)
+public record PositionRegion(PositionTarget target) {
+    public PositionRegion { java.util.Objects.requireNonNull(target); }
 
-    float yaw,
-    float pitch,
-
-    double radius
-) {
-    public PositionRegion {
-        if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)) {
-            throw new IllegalArgumentException("Position coordinates must be finite");
-        }
-        if (!Float.isFinite(yaw) || !Float.isFinite(pitch)) {
-            throw new IllegalArgumentException("Position rotation must be finite");
-        }
-        if (!Double.isFinite(radius) || radius <= 0.0) {
-            throw new IllegalArgumentException("Position radius must be positive");
-        }
+    public PositionRegion(double x, double y, double z, float yaw, float pitch, double radius) {
+        this(new PositionTarget(new PositionAnchor(x, y, z, yaw, pitch), radius, 2.0));
     }
+
+    public PositionAnchor anchor() { return target.anchor(); }
+    public HorizontalRegion horizontalRegion() { return target.horizontalRegion(); }
+    public double x() { return anchor().x(); }
+    public double y() { return anchor().y(); }
+    public double z() { return anchor().z(); }
+    public float yaw() { return anchor().yaw(); }
+    public float pitch() { return anchor().pitch(); }
+    public double radius() { return target.horizontalRadius(); }
 }

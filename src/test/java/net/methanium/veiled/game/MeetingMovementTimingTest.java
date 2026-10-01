@@ -2,6 +2,7 @@ package net.methanium.veiled.game;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.UUID;
 
@@ -41,7 +42,8 @@ class MeetingMovementTimingTest {
             .toList();
         var map = new net.methanium.veiled.map.MapDefinition(net.methanium.veiled.map.MapDefinition.CURRENT_SCHEMA,
             "timing", "timing", "minecraft:overworld", null, null, slots,
-            java.util.List.of(new net.methanium.veiled.map.PositionRegion(2, 0, 2, 0, 0, 1)), config, 0);
+            java.util.List.of(new net.methanium.veiled.map.PositionRegion(2, 0, 2, 0, 0, 1)), config, 0,
+            new net.methanium.veiled.map.PositionRegion(0, 0, 0, 0, 0, 10));
         var players = new java.util.LinkedHashMap<UUID, GamePlayer>();
         base.players().forEach(player -> players.put(player.id(), player));
         session = new GameSession(base.matchId(), new FakeMatchHost(), config, base.rosterConfiguration(),
@@ -58,7 +60,7 @@ class MeetingMovementTimingTest {
     }
 
     @Test
-    void boardPlacementUsesExecutionTimingInsteadOfGenericGrace() {
+    void boardPlacementUsesExecutionTimingWhileOtherPlayersMoveFreely() {
         GamePlayer nominator = session.players().getFirst();
         GamePlayer nominee = session.players().get(1);
 
@@ -68,7 +70,9 @@ class MeetingMovementTimingTest {
         hands.set(nominator.id(), HandState.UP);
         hands.set(session.players().get(2).id(), HandState.UP);
 
-        long tick = 101;
+        long tick = 500;
+        meetingTick(tick);
+        tick++;
         meetingTick(tick);
         while (session.meeting().state() == MeetingState.VOTING) {
             meetingTick(++tick);
@@ -76,12 +80,27 @@ class MeetingMovementTimingTest {
 
         var transition = session.positionController().transition(nominee.id());
         assertEquals(PositionKind.EXECUTION_SLOT, session.positionFor(nominee.id()).kind());
-        assertEquals(100 + EXECUTION_TICKS, transition.graceEndTick());
-        assertNotEquals(100 + GENERIC_GRACE_TICKS, transition.graceEndTick());
+        assertEquals(tick + EXECUTION_TICKS, transition.graceEndTick());
+        assertNotEquals(tick + GENERIC_GRACE_TICKS, transition.graceEndTick());
+        assertEquals(PositionKind.FREE, session.positionFor(nominator.id()).kind());
+        assertEquals(session.map().meetingArea(), session.positionFor(nominator.id()).region());
+
+        var block = session.positionFor(nominee.id());
+        session.tick(tick);
+        var blockTransition = session.positionController().transition(nominee.id());
+        session.nominate(nominator.id(), session.players().get(2).id());
+        assertEquals(block, session.positionFor(nominee.id()));
+        assertEquals(blockTransition, session.positionController().transition(nominee.id()));
+        session.tick(tick + 400);
+        assertEquals(MeetingState.NOMINATION_PENDING, session.meeting().state());
+        assertEquals(block, session.positionFor(nominee.id()));
+        session.tick(tick + 401);
+        assertEquals(MeetingState.VOTING, session.meeting().state());
+        assertEquals(block, session.positionFor(nominee.id()));
     }
 
     @Test
-    void displacedBoardOccupantReturnsToSeatWithExecutionTiming() {
+    void deadBoardOccupantKeepsFreeMovementDuringDiscussion() {
         GamePlayer nominator = session.players().getFirst();
         GamePlayer nominee = session.players().get(1);
 
@@ -91,20 +110,21 @@ class MeetingMovementTimingTest {
         hands.set(nominator.id(), HandState.UP);
         hands.set(session.players().get(2).id(), HandState.UP);
 
-        long tick = 101;
+        long tick = 500;
+        meetingTick(tick);
+        tick++;
         meetingTick(tick);
         while (session.meeting().state() == MeetingState.VOTING) {
             meetingTick(++tick);
         }
 
-        session.tick(150);
+        session.tick(tick + 1);
         nominee.markDead();
         session.meeting().removeDeadExecutionBoardOccupants();
 
         var transition = session.positionController().transition(nominee.id());
-        assertEquals(PositionKind.MEETING_SEAT, session.positionFor(nominee.id()).kind());
-        assertEquals(150 + EXECUTION_TICKS, transition.graceEndTick());
-        assertNotEquals(150 + GENERIC_GRACE_TICKS, transition.graceEndTick());
+        assertEquals(PositionKind.FREE, session.positionFor(nominee.id()).kind());
+        assertNull(transition);
     }
 
     private void meetingTick(long tick) {

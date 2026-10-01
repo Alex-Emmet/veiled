@@ -12,6 +12,10 @@ public final class NarratorInstructions {
     Never claim a player knew a server-truth fact unless the dossier records that it was delivered to them.
     Learning that a role is in play does not reveal its holder. A candidate result does not identify which candidate matched.
     Registration-based information is not automatically unreliable. Use the recorded registration provenance.
+    Describe what information established, not how useful, strong, convincing, suspicious, or informative it seemed.
+    Do not say that a candidate result pointed to one candidate unless another recorded fact actually identified which candidate matched.
+    Use Veiled terminology from the terminology section when describing game mechanics.
+    Do not reproduce or interpret engine identifiers. Narrator input is expected to contain player-facing terminology only.
     Do not infer beliefs, suspicions, intentions, reasoning, strategy, or motivation from a player's actions.
     Do not call an action a mistake, bluff, deception, deduction, sacrifice, or deliberate setup unless the dossier establishes it.
     Do not claim a vote caused qualification when the recorded arithmetic says the nomination would still qualify without it.

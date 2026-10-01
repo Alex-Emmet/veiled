@@ -20,6 +20,7 @@ public final class NightResolver {
     private final GameSession session;
     private final AbilityExecutor executor;
     private Map<UUID, AbilityIntent> intents = Map.of();
+    private Map<UUID, AbilityInstance> lockedAbilities = Map.of();
     private int stepIndex;
     private boolean started;
     private boolean complete;
@@ -52,6 +53,9 @@ public final class NightResolver {
 
     public void begin(Map<UUID, AbilityIntent> intents) {
         this.intents = Map.copyOf(intents);
+        this.lockedAbilities = intents.values().stream().collect(java.util.stream.Collectors.toUnmodifiableMap(
+            AbilityIntent::abilityInstanceId,
+            intent -> session.findAbility(session.player(intent.actorId()), intent.abilityInstanceId())));
         stepIndex = 0;
         started = true;
         complete = false;
@@ -126,6 +130,7 @@ public final class NightResolver {
         complete = false;
         state = NightResolutionState.IDLE;
         intents = Map.of();
+        lockedAbilities = Map.of();
         stepIndex = 0;
     }
 
@@ -133,7 +138,8 @@ public final class NightResolver {
         List<AbilityResolution> results = new ArrayList<>();
         for (AbilityIntent intent : orderedIntents(intents)) {
             GamePlayer actor = session.player(intent.actorId());
-            AbilityInstance ability = session.findAbility(actor, intent.abilityInstanceId());
+            AbilityInstance ability = lockedAbilities.get(intent.abilityInstanceId());
+            if (!actor.abilities().contains(ability)) continue;
             AbilityDefinition definition = ability.definition();
             if (definition.resolutionStep() != step) continue;
             if (!actor.alive() && definition.pendingDeathPolicy() == PendingActionDeathPolicy.CANCEL_ON_DEATH) continue;
@@ -147,7 +153,7 @@ public final class NightResolver {
     private List<AbilityIntent> orderedIntents(Map<UUID, AbilityIntent> intents) {
         return intents.values().stream()
             .sorted(Comparator.comparingInt((AbilityIntent intent) -> session.player(intent.actorId()).seatIndex())
-                .thenComparing(intent -> session.findAbility(session.player(intent.actorId()), intent.abilityInstanceId())
+                .thenComparing(intent -> lockedAbilities.get(intent.abilityInstanceId())
                     .definition().id())
                 .thenComparing(AbilityIntent::abilityInstanceId))
             .toList();

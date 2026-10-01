@@ -1,12 +1,10 @@
 package net.methanium.veiled.game;
 
 import java.util.Comparator;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 import net.methanium.veiled.config.GameConfig;
 import net.methanium.veiled.debug.MatchAuditLog;
@@ -17,34 +15,24 @@ import net.methanium.veiled.game.ability.AbilityInstance;
 import net.methanium.veiled.game.ability.AbilityIntent;
 import net.methanium.veiled.game.ability.UseResetPolicy;
 import net.methanium.veiled.game.ability.AbilityTarget;
-import net.methanium.veiled.game.ability.AbilityTrigger;
 import net.methanium.veiled.game.action.ActionEngine;
 import net.methanium.veiled.game.action.AbilityExecutor;
 import net.methanium.veiled.game.action.AbilityResolution;
 import net.methanium.veiled.game.action.EffectResolver;
-import net.methanium.veiled.game.action.LethalAttempt;
 import net.methanium.veiled.game.action.NightResolver;
-import net.methanium.veiled.game.action.ObservationRequest;
-import net.methanium.veiled.game.action.ResolutionAccumulator;
-import net.methanium.veiled.game.action.ResolutionContext;
-import net.methanium.veiled.game.death.DeathRequest;
 import net.methanium.veiled.game.death.DeathRecord;
 import net.methanium.veiled.game.death.DeathService;
 import net.methanium.veiled.game.death.LifeService;
 import net.methanium.veiled.game.death.ExecutionService;
 import net.methanium.veiled.game.event.GameEventBus;
 import net.methanium.veiled.game.event.GameEvent;
-import net.methanium.veiled.game.event.TriggerDispatch;
 import net.methanium.veiled.game.resolution.RuleResolutionCoordinator;
-import net.methanium.veiled.game.information.KnowledgeEntry;
 import net.methanium.veiled.game.information.Observation;
 import net.methanium.veiled.game.information.InformationService;
 import net.methanium.veiled.game.information.GrimoireService;
 import net.methanium.veiled.game.lifecycle.MatchLifecycleController;
 import net.methanium.veiled.game.information.registration.RegistrationService;
-import net.methanium.veiled.game.history.ExecutionRecord;
 import net.methanium.veiled.game.history.MatchLedger;
-import net.methanium.veiled.game.history.MeetingRecord;
 import net.methanium.veiled.game.meeting.MeetingController;
 import net.methanium.veiled.game.meeting.MeetingState;
 import net.methanium.veiled.game.player.GamePlayer;
@@ -57,14 +45,10 @@ import net.methanium.veiled.game.role.RosterCounts;
 import net.methanium.veiled.game.role.RosterPlanner;
 import net.methanium.veiled.game.role.RosterScenario;
 import net.methanium.veiled.game.role.RoleKnowledgeService;
-import net.methanium.veiled.game.role.RoleArchetype;
-import net.methanium.veiled.game.win.WinConditionEvaluator;
 import net.methanium.veiled.game.status.StatusService;
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.position.PositionController;
 import net.methanium.veiled.position.PositionAssignment;
-import net.methanium.veiled.map.PositionKind;
-import net.methanium.veiled.game.setup.MatchSetupService;
 import net.methanium.veiled.server.GameRuleException;
 import net.methanium.veiled.server.HandStateService;
 
@@ -76,17 +60,14 @@ public final class GameSession {
     private final GameConfig config;
     private final MapDefinition map;
 
-    private final Map<
-        UUID,
-        GamePlayer
-    > players;
+    private final Map<UUID, GamePlayer> players;
 
     private final ActionEngine actions;
-    private final NightResolver nightResolver;
     private final StatusService statusService;
+    private final net.methanium.veiled.game.ability.AbilitySuppressionService suppressions;
     private final MeetingController meeting;
     private final PositionController positions;
-    private final WinConditionEvaluator winConditions;
+    private final SessionOutcome outcome;
     private final AbilityExecutor abilityExecutor;
     private final EffectResolver effectResolver;
     private final InformationService information;
@@ -95,6 +76,7 @@ public final class GameSession {
     private final MatchAuditStore auditStore;
     private MatchJournal journal;
     private final MatchLedger ledger = new MatchLedger();
+    private final net.methanium.veiled.game.memory.RuntimeMemory memory = new net.methanium.veiled.game.memory.RuntimeMemory();
     private final DeathService deathService;
     private final LifeService lifeService;
     private final ExecutionService executionService;
@@ -106,25 +88,15 @@ public final class GameSession {
     private final RuleResolutionCoordinator resolutionCoordinator;
     private final MatchViews views;
     private final MatchHost host;
-    private final MatchSetupService setup;
+    private final SessionShutdown shutdown;
+    private final SessionParticipants participants;
     private final MatchLifecycleController lifecycle;
-    private final GameRandom random;
+    private final java.util.EnumMap<RandomDomain, GameRandom> randomStreams = new java.util.EnumMap<>(RandomDomain.class);
     private final long seed;
     private final HandStateService hands;
     private final MatchPresentation presentation;
 
-    private RoleRoster roster;
-
-    private GameOutcome outcome;
-    private boolean closed;
-    private boolean presentationStarted;
-    private boolean journalClosed;
-    private boolean auditSaved;
-    private boolean transientStateCleared;
-    private boolean presentationEnded;
-    private boolean positionsCleared;
-    private final Set<UUID> releasedParticipants = new java.util.HashSet<>();
-    private final Set<UUID> endedViews = new java.util.HashSet<>();
+    private final RoleRoster roster;
 
     public GameSession(MatchId matchId, MatchHost host, GameConfig config, RosterConfiguration rosterConfiguration,
             MapDefinition map, Map<UUID, GamePlayer> players, RoleRoster preparedRoster, long seed,
@@ -144,7 +116,7 @@ public final class GameSession {
         this.seed = seed;
         this.hands = hands;
         this.host = java.util.Objects.requireNonNull(host);
-        this.random = new GameRandom(seed);
+        for (RandomDomain domain : RandomDomain.values()) randomStreams.put(domain, new GameRandom(domain.seed(seed)));
 
         this.auditLog = new MatchAuditLog();
         this.auditStore = auditStore;
@@ -153,11 +125,12 @@ public final class GameSession {
         this.abilityExecutor = new AbilityExecutor(this);
         this.effectResolver = new EffectResolver(this);
         this.actions = new ActionEngine(this, abilityExecutor, effectResolver);
-        this.nightResolver = new NightResolver(this, abilityExecutor, effectResolver);
+        NightResolver nightResolver = new NightResolver(this, abilityExecutor, effectResolver);
         this.statusService = new StatusService(this);
+        this.suppressions = new net.methanium.veiled.game.ability.AbilitySuppressionService(this);
         this.meeting = new MeetingController(this);
         this.positions = new PositionController(config, host.movement(), views::publish);
-        this.winConditions = new WinConditionEvaluator(this);
+        this.outcome = new SessionOutcome(this);
         this.information = new InformationService(this);
         this.events = new GameEventBus(this, abilityExecutor);
         this.deathService = new DeathService(this);
@@ -169,8 +142,9 @@ public final class GameSession {
         this.registrationService = new RegistrationService(this);
         this.promptService = new PromptService(this);
         this.resolutionCoordinator = new RuleResolutionCoordinator(this);
-        this.setup = new MatchSetupService(this);
         this.lifecycle = new MatchLifecycleController(this, nightResolver);
+        shutdown = new SessionShutdown(this, lifecycle, auditStore, auditLog);
+        participants = new SessionParticipants(this, lifecycle, shutdown);
     }
 
     public GameConfig config() {
@@ -194,7 +168,10 @@ public final class GameSession {
         return publicRosterScenarios;
     }
 
-    public GameRandom random() { return random; }
+    public GameRandom random() {
+        return random(phase() == MatchPhase.STARTING ? RandomDomain.SETUP_INFORMATION : RandomDomain.NIGHT_RESOLUTION);
+    }
+    public GameRandom random(RandomDomain domain) { return randomStreams.get(domain); }
     public long seed() { return seed; }
 
     public MapDefinition map() {
@@ -224,11 +201,7 @@ public final class GameSession {
     public GamePlayer player(UUID id) {
         GamePlayer player = players.get(id);
 
-        if (player == null) {
-            throw new IllegalArgumentException(
-                "No such player: " + id
-            );
-        }
+        if (player == null) throw new IllegalArgumentException("No such player: " + id);
 
         return player;
     }
@@ -253,11 +226,7 @@ public final class GameSession {
 
     public List<GamePlayer> playersBySeat() {
         return players().stream()
-            .sorted(
-                Comparator.comparingInt(
-                    GamePlayer::seatIndex
-                )
-            )
+            .sorted(Comparator.comparingInt(GamePlayer::seatIndex).thenComparing(GamePlayer::id))
             .toList();
     }
 
@@ -282,10 +251,12 @@ public final class GameSession {
     public PositionController positionController() { return positions; }
 
     public StatusService statuses() { return statusService; }
+    public net.methanium.veiled.game.ability.AbilitySuppressionService suppressions() { return suppressions; }
 
     public InformationService information() { return information; }
 
     public MatchLedger ledger() { return ledger; }
+    public net.methanium.veiled.game.memory.RuntimeMemory memory() { return memory; }
     public MatchJournal journal() { return journal; }
 
     public DeathService deaths() { return deathService; }
@@ -311,7 +282,8 @@ public final class GameSession {
     public AbilityInstance newAbilityInstance(GamePlayer player, AbilityDefinition definition) {
         String id = matchId.value() + ":ability:" + player.id() + ":" + player.roleGeneration()
             + ":" + player.abilities().size() + ":" + definition.id();
-        return new AbilityInstance(UUID.nameUUIDFromBytes(id.getBytes(java.nio.charset.StandardCharsets.UTF_8)), definition);
+        return new AbilityInstance(UUID.nameUUIDFromBytes(id.getBytes(java.nio.charset.StandardCharsets.UTF_8)), definition,
+            player.roleGeneration());
     }
 
     public List<net.methanium.veiled.debug.AuditEntry> auditEntries() { return auditLog.entries(); }
@@ -326,27 +298,14 @@ public final class GameSession {
         return host.playerName(id);
     }
 
-    public AbilityInstance findAbility(
-        GamePlayer player,
-        UUID abilityInstanceId
-    ) {
+    public AbilityInstance findAbility(GamePlayer player, UUID abilityInstanceId) {
         return player.abilities().stream()
-            .filter(ability ->
-                ability.instanceId()
-                    .equals(abilityInstanceId)
-            )
+            .filter(ability -> ability.instanceId().equals(abilityInstanceId))
             .findFirst()
-            .orElseThrow(() ->
-                new IllegalArgumentException(
-                    "No such ability "
-                    + abilityInstanceId
-                )
-            );
+            .orElseThrow(() -> new IllegalArgumentException("No such ability " + abilityInstanceId));
     }
 
-    public void tick(
-        long currentTick
-    ) {
+    public void tick(long currentTick) {
         lifecycle.tick(currentTick);
     }
 
@@ -369,27 +328,9 @@ public final class GameSession {
         lifecycle.beginGameEnd();
     }
 
-    public void onDeathsFinalized(List<DeathRecord> deaths) {
-        boolean publicNow = !concealLifeChanges();
-        for (DeathRecord death : deaths) {
-            presentation.splash(death.victim(), "splash.veiled.death.title", "splash.veiled.death.subtitle");
-            if (publicNow) presentation.revealLifeState(death.victim());
-        }
-        if (publicNow && !deaths.isEmpty()) views.publishAll();
-    }
+    public void onDeathsFinalized(List<DeathRecord> deaths) { outcome.onDeathsFinalized(deaths); }
 
-    private boolean concealLifeChanges() {
-        return switch (phase()) {
-            case RETURN_HOME, NIGHT_SELECTION, NIGHT_RESOLUTION -> true;
-            default -> false;
-        };
-    }
-
-    public void onPlayerRevived(UUID playerId) {
-        if (concealLifeChanges()) return;
-        presentation.revealLifeState(playerId);
-        views.publishAll();
-    }
+    public void onPlayerRevived(UUID playerId) { outcome.onPlayerRevived(playerId); }
 
     public void queueMorningObservation(
         Observation observation
@@ -419,6 +360,10 @@ public final class GameSession {
         views.publishAll();
     }
 
+    public void skipPhase() {
+        lifecycle.skipPhase();
+    }
+
     public void forceCloseNightSelection() {
         lifecycle.forceCloseNightSelection();
         views.publishAll();
@@ -442,32 +387,12 @@ public final class GameSession {
         views.publishAll();
     }
 
-    public void start() {
-        lifecycle.initializeTick(host.currentTick());
-        setup.initialize(roster);
-        captureInitialPlayerState();
+    void openJournal() {
         journal = MatchJournal.open(this);
         journal.writeIntroduction(this);
-        initializeParticipants();
-        presentationStarted = true;
-        presentation.beginMatch();
-        audit("match_seed", Long.toString(seed));
-        audit("role_assignment", roster.assignments().toString());
-        journal.beginInitialInformation();
-        resolveEvent(new GameEvent.GameStarted());
-        lifecycle.beginInitialNight();
     }
 
-    private void captureInitialPlayerState() {
-        for (GamePlayer player : playersBySeat()) {
-            var actual = player.role().startingDefinition();
-            var apparent = player.role().apparentDefinition();
-            ledger.initialPlayer(factContext(), new net.methanium.veiled.game.history.PlayerInitialState(
-                player.id(), playerName(player.id()), player.seatIndex(),
-                new net.methanium.veiled.game.history.RoleSnapshot(actual.id(), actual.team(), actual.archetype()),
-                new net.methanium.veiled.game.history.RoleSnapshot(apparent.id(), apparent.team(), apparent.archetype())));
-        }
-    }
+    public void start() { participants.start(); }
 
     void beginInitialNightForTesting(long tick) {
         lifecycle.initializeTick(tick);
@@ -496,31 +421,7 @@ public final class GameSession {
         lifecycle.beginMeetingForTesting(tick);
     }
 
-    private void initializeParticipants() {
-        for (GamePlayer gamePlayer : players.values()) {
-            positions.assign(gamePlayer.id(), new PositionAssignment(PositionKind.HOUSE, slot(gamePlayer).house(), true));
-            host.initializeParticipant(gamePlayer.id(), slot(gamePlayer).house());
-        }
-    }
-
-    public void restoreMatchState(UUID playerId) {
-        GamePlayer gamePlayer =
-            findPlayer(playerId);
-
-        if (gamePlayer == null) {
-            return;
-        }
-
-        host.prepareReconnectedParticipant(gamePlayer.id());
-
-        positions.teleportToAssignment(gamePlayer.id());
-
-        presentation.restoreParticipant(playerId);
-        presentation.setNomineeGlow(gamePlayer.id(), phase() == MatchPhase.MEETING
-            && gamePlayer.id().equals(meeting.currentNominee()));
-        host.enforceRestrictedInventory(gamePlayer.id());
-        views.publish(gamePlayer.id());
-    }
+    public void restoreMatchState(UUID playerId) { participants.restoreMatchState(playerId); }
 
     public void resolveEvent(GameEvent event) {
         resolveEvents(List.of(event));
@@ -553,43 +454,11 @@ public final class GameSession {
         }
     }
 
-    public boolean checkWinConditions() {
-        if (outcome != null) return true;
-        if (!resolutionCoordinator.stable()) return false;
-        var result = winConditions.evaluate();
+    public boolean checkWinConditions() { return outcome.checkWinConditions(); }
 
-        if (result.isPresent()) {
-            this.outcome = result.get();
-            long evaluatedAfter = ledger.latestFactId();
-            List<net.methanium.veiled.game.history.PlayerFinalState> finalPlayers = playersBySeat().stream()
-                .map(player -> {
-                    var role = player.role().definition();
-                    return new net.methanium.veiled.game.history.PlayerFinalState(player.id(), player.alive(),
-                        new net.methanium.veiled.game.history.RoleSnapshot(role.id(), role.team(), role.archetype()));
-                }).toList();
-            ledger.outcome(factContext(), new net.methanium.veiled.game.history.MatchOutcomeRecord(
-                outcome, evaluatedAfter, finalPlayers));
-            if (journal != null && journal.path() != null) {
-                try {
-                    java.nio.file.Files.writeString(
-                        net.methanium.veiled.journal.JournalPaths.narrativeBeside(journal.path()),
-                        new net.methanium.veiled.journal.NarrativeDossierRenderer().render(this),
-                        java.nio.charset.StandardCharsets.UTF_8);
-                } catch (java.io.IOException exception) {
-                    throw new IllegalStateException("Could not write narrative dossier", exception);
-                }
-            }
-            if (journal != null) journal.gameEnded(outcome);
-            audit("game_outcome", outcome.winningTeam() + ":" + outcome.ruleId());
-            return true;
-        }
-
-        return false;
-    }
-
-    public GameOutcome outcome() {
-        return outcome;
-    }
+    public GameOutcome outcome() { return outcome.outcome(); }
+    boolean narrativePending() { return outcome.narrativePending(); }
+    void saveNarrative() throws java.io.IOException { outcome.saveNarrative(); }
 
     public void onResolutionStable() {
         if (phase() == MatchPhase.GAME_END) return;
@@ -606,134 +475,31 @@ public final class GameSession {
         }
     }
     public boolean executePlayer(UUID playerId) {
+        return executePlayerRecord(playerId) != null;
+    }
+
+    public net.methanium.veiled.game.history.ExecutionRecord executePlayerRecord(UUID playerId) {
         List<DeathRecord> records = executionService.execute(
             new net.methanium.veiled.game.action.ExecutionEffect(playerId, playerId, true));
+        var execution = records.isEmpty() ? null : ledger.executions().getLast();
         resolutionCoordinator.enqueueBatch(records.stream().map(record -> (GameEvent) new GameEvent.PlayerDied(record)).toList());
         resolutionCoordinator.pump();
         if (!records.isEmpty()) presentation.splashAll("splash.veiled.execution.title",
             "splash.veiled.execution.subtitle", playerName(playerId));
         audit("execution", playerId.toString());
-        return !records.isEmpty();
+        return execution;
     }
 
-    public ShutdownProgress attemptShutdown() {
-        if (closed) return new ShutdownProgress(true, true, null, null);
-        RuntimeException worldFailure = null;
-        RuntimeException ancillaryFailure = null;
-        if (!journalClosed) {
-            try {
-                if (journal != null) {
-                    if (outcome == null) {
-                        journal.section("Match End");
-                        journal.line("The match ended without a resolved winner.");
-                    }
-                    journal.close();
-                }
-                journalClosed = true;
-            } catch (RuntimeException exception) {
-                ancillaryFailure = appendFailure(ancillaryFailure, exception);
-            }
-        }
-        if (!auditSaved) {
-            try {
-                auditStore.save(matchId, seed, auditLog);
-                auditSaved = true;
-            } catch (java.io.IOException exception) {
-                ancillaryFailure = appendFailure(ancillaryFailure,
-                    new IllegalStateException("Could not save audit log for match " + matchId, exception));
-            } catch (RuntimeException exception) {
-                ancillaryFailure = appendFailure(ancillaryFailure, exception);
-            }
-        }
-        if (!transientStateCleared) {
-            try {
-                lifecycle.clearTransientState();
-                meeting.clearPendingNomineePresentation();
-                transientStateCleared = true;
-            } catch (RuntimeException exception) {
-                ancillaryFailure = appendFailure(ancillaryFailure, exception);
-            }
-        }
-        if (!presentationEnded) {
-            try {
-                if (presentationStarted) presentation.endMatch();
-                presentationEnded = true;
-            } catch (RuntimeException exception) {
-                ancillaryFailure = appendFailure(ancillaryFailure, exception);
-            }
-        }
-        if (!positionsCleared) {
-            try {
-                positions.clear();
-                positionsCleared = true;
-            } catch (RuntimeException exception) {
-                ancillaryFailure = appendFailure(ancillaryFailure, exception);
-            }
-        }
-        for (GamePlayer gamePlayer : players()) {
-            UUID id = gamePlayer.id();
-            if (!releasedParticipants.contains(id)) {
-                try {
-                    host.releaseParticipant(id);
-                    releasedParticipants.add(id);
-                } catch (RuntimeException exception) {
-                    worldFailure = appendFailure(worldFailure, exception);
-                    continue;
-                }
-            }
-            if (!endedViews.contains(id)) {
-                try {
-                    views.sessionEnded(id);
-                    endedViews.add(id);
-                } catch (RuntimeException exception) {
-                    ancillaryFailure = appendFailure(ancillaryFailure, exception);
-                }
-            }
-        }
-        closed = shutdownComplete();
-        return new ShutdownProgress(readyForWorldRelease(), ancillaryShutdownComplete(), worldFailure,
-            ancillaryFailure);
-    }
+    public ShutdownProgress attemptShutdown() { return shutdown.attemptShutdown(); }
 
-    private static RuntimeException appendFailure(RuntimeException current, RuntimeException next) {
-        if (next == null) return current;
-        if (current == null) return next;
-        current.addSuppressed(next);
-        return current;
-    }
+    public void shutdown() { shutdown.shutdown(); }
 
-    public void shutdown() {
-        ShutdownProgress progress = attemptShutdown();
-        RuntimeException failure = appendFailure(progress.worldFailure(), progress.ancillaryFailure());
-        if (failure != null) throw failure;
-    }
+    public boolean readyForWorldRelease() { return shutdown.readyForWorldRelease(); }
 
-    public boolean readyForWorldRelease() {
-        return releasedParticipants.size() == players().size();
-    }
+    public boolean ancillaryShutdownComplete() { return shutdown.ancillaryShutdownComplete(); }
 
-    public boolean ancillaryShutdownComplete() {
-        return journalClosed && auditSaved && transientStateCleared && presentationEnded
-            && positionsCleared && endedViews.size() == players().size();
-    }
+    public List<String> pendingAncillaryShutdownSteps() { return shutdown.pendingAncillaryShutdownSteps(); }
 
-    public List<String> pendingAncillaryShutdownSteps() {
-        List<String> pending = new java.util.ArrayList<>();
-        if (!journalClosed) pending.add("journal");
-        if (!auditSaved) pending.add("audit");
-        if (!transientStateCleared) pending.add("transient-state");
-        if (!presentationEnded) pending.add("presentation");
-        if (!positionsCleared) pending.add("positions");
-        int missingViews = players().size() - endedViews.size();
-        if (missingViews > 0) pending.add("session-ended-views:" + missingViews);
-        return List.copyOf(pending);
-    }
+    public boolean shutdownComplete() { return shutdown.shutdownComplete(); }
 
-    public boolean shutdownComplete() {
-        return readyForWorldRelease() && ancillaryShutdownComplete();
-    }
-
-    public void abort() {
-        shutdown();
-    }
 }

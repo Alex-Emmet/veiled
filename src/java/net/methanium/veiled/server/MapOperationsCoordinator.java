@@ -1,0 +1,167 @@
+package net.methanium.veiled.server;
+
+import java.util.Map;
+
+import net.methanium.veiled.config.GameConfig;
+import net.methanium.veiled.config.GameConfigResolver;
+import net.methanium.veiled.config.GameConfigValidator;
+import net.methanium.veiled.config.GameSettingKey;
+import net.methanium.veiled.map.MapDefinition;
+import net.minecraft.server.level.ServerPlayer;
+
+
+final class MapOperationsCoordinator {
+    private final GameManager manager;
+
+    MapOperationsCoordinator(GameManager manager) { this.manager = manager; }
+
+    boolean hasUsableMapWorld(MapDefinition map) {
+        return !net.methanium.veiled.map.MapDefinitionMigration.isLegacyWorldReference(map)
+            && manager.worldHost.templateState(map) == net.methanium.veiled.world.WorldState.AVAILABLE;
+    }
+
+    boolean canOpenMapEditor(MapDefinition map) {
+        return hasUsableMapWorld(map)
+            && !manager.mapAdmin.hasActiveSessionFor(map.id())
+            && !manager.editorWorlds.hasPendingPreparationForMap(map.id());
+    }
+
+    boolean hasDeferredMapCleanup() {
+        return manager.editorWorlds.hasDeferredCleanup();
+    }
+
+    void setMapGameDefault(ServerPlayer admin, GameSettingKey key, String raw) {
+        applyMapGameDefaults(admin, java.util.Map.of(key, raw));
+    }
+
+    void applyMapGameDefaults(ServerPlayer admin, java.util.Map<GameSettingKey, String> changes) {
+        var draft = manager.mapAdmin.draft(admin.getUUID());
+        if (draft == null) throw new VeiledOperationException("No map edit in progress.");
+        GameConfig updated = net.methanium.veiled.config.GameConfigEditor.apply(draft.gameDefaults(), changes);
+        if (draft.id().equals(manager.configuration.waitingConfig.mapId())) {
+            GameConfigValidator.validate(GameConfigResolver.resolve(updated, manager.configuration.waitingConfig.gameOverrides()));
+        }
+        manager.mapAdmin.setGameDefaults(admin, updated);
+    }
+
+    void openMapEditor(ServerPlayer editor, String mapId) {
+        requireNoMapPreview(editor);
+        manager.editorWorlds.open(editor, mapId);
+    }
+
+    void migrateLegacyMap(ServerPlayer administrator, String mapId) {
+        requireMapMigrationAvailable();
+        try {
+            manager.editorWorlds.migrateLegacy(administrator, mapId);
+        } finally {
+            manager.syncCommandVisibility();
+        }
+    }
+
+    void requireMapMigrationAvailable() {
+        manager.requireWaiting();
+        if (manager.mapAdmin.hasActiveSessions() || manager.editorWorlds.hasPendingPreparation()
+                || manager.editorWorlds.hasRegisteredRuntimes() || !manager.previews.mapPreviews.isEmpty() || !manager.previews.pendingPreviews.isEmpty()
+                || !manager.previews.deferredPreviewCleanup.isEmpty()) {
+            throw new VeiledOperationException("Finish loading or close active map editors "
+                + "and clean up their runtimes before migrating a map.");
+        }
+    }
+
+    void requireNoMapPreview(ServerPlayer editor) {
+        if (manager.previews.hasMapPreview(editor.getUUID())) throw new VeiledOperationException("Exit your map preview before opening an editor.");
+    }
+
+    void createMapEditor(ServerPlayer editor, String mapId, double radius) {
+        requireNoMapPreview(editor);
+        manager.editorWorlds.create(editor, mapId, radius);
+    }
+
+    void importMapEditor(ServerPlayer editor, String mapId, String directory, double radius) {
+        requireNoMapPreview(editor);
+        java.nio.file.Path path = java.nio.file.Path.of(directory);
+        if (path.isAbsolute() || path.normalize().startsWith("..")) {
+            throw new IllegalArgumentException("Use a world directory inside the server folder");
+        }
+        manager.editorWorlds.create(editor, mapId, radius,
+            new net.methanium.veiled.world.WorldSource.Directory(path, "minecraft:overworld"));
+    }
+
+    void cloneMapEditor(ServerPlayer editor, String mapId, String dimension, double radius) {
+        requireNoMapPreview(editor);
+        manager.editorWorlds.create(editor, mapId, radius, new net.methanium.veiled.world.WorldSource.ExistingLevel(dimension));
+    }
+
+    void forkMap(ServerPlayer editor, String sourceId, String targetId) {
+        requireNoMapPreview(editor);
+        manager.editorWorlds.cloneMap(editor, sourceId, targetId);
+    }
+
+    void saveMapEditor(ServerPlayer editor) {
+        MapDefinition definition = manager.mapAdmin.prepareSave(editor);
+        boolean selected = definition.id().equals(manager.configuration.waitingConfig.mapId());
+        if (selected) manager.configuration.resolveGameConfig(definition, manager.configuration.waitingConfig.gameOverrides());
+        try {
+            manager.editorWorlds.savePrepared(editor, definition);
+        } catch (RuntimeException failure) {
+            if (selected && wasCommitted(definition)) manager.configuration.gameSettingsChanged();
+            throw failure;
+        }
+        if (selected) manager.configuration.gameSettingsChanged();
+    }
+
+    boolean wasCommitted(MapDefinition definition) {
+        MapDefinition current = manager.maps.get(definition.id());
+        return current != null && current.revision() == definition.revision();
+    }
+
+    void cancelMapEditor(ServerPlayer editor) { manager.editorWorlds.cancel(editor); }
+
+    int cleanupMapRuntimes() {
+        manager.requireWaiting();
+        return manager.editorWorlds.retryDeferredCleanup();
+    }
+
+    void reloadMaps() {
+        manager.requireWaiting();
+        if (manager.mapAdmin.hasActiveSessions() || manager.editorWorlds.hasPendingPreparation()) {
+            throw new VeiledOperationException("Cannot reload maps while a map editor is loading or active.");
+        }
+        manager.maps.reload();
+        if (manager.configuration.waitingConfig.mapId() != null) {
+            manager.configuration.resolveGameConfig(manager.maps.require(manager.configuration.waitingConfig.mapId()), manager.configuration.waitingConfig.gameOverrides());
+            manager.configuration.gameSettingsChanged();
+        }
+        manager.syncCommandVisibility();
+    }
+
+    boolean canDeleteMapNow() {
+        return manager.isWaitingOperational() && !manager.mapAdmin.hasActiveSessions() && !manager.editorWorlds.hasPendingPreparation()
+            && !manager.editorWorlds.hasRegisteredRuntimes() && !manager.editorWorlds.hasDeferredCleanup()
+            && manager.previews.mapPreviews.isEmpty() && manager.previews.pendingPreviews.isEmpty() && manager.previews.deferredPreviewCleanup.isEmpty()
+            && !manager.shutdown.hasPendingCleanup() && manager.maps.all().stream().anyMatch(map -> !map.id().equals(manager.configuration.waitingConfig.mapId())
+                && !manager.maps.templateUsedByOtherMap(map.worldTemplateId(), map.id()));
+    }
+
+    void deleteMap(String id) {
+        manager.requireWaiting();
+        MapDefinition map = manager.maps.require(id);
+        if (id.equals(manager.configuration.waitingConfig.mapId())) throw new VeiledOperationException("Select another map before deleting this one.");
+        if (!canDeleteMapNow()) {
+            throw new VeiledOperationException("Close editors and previews and finish cleanup before deleting a map.");
+        }
+        if (manager.maps.templateUsedByOtherMap(map.worldTemplateId(), id)) throw new VeiledOperationException("Another map shares this template.");
+        for (long revision : manager.templateStore.revisions(map.worldTemplateId())) manager.templateStore.delete(map.worldTemplateId(), revision);
+        manager.maps.delete(id);
+        manager.syncCommandVisibility();
+    }
+
+    boolean canMigrateMapWorldNow() {
+        return manager.isWaitingOperational()
+            && manager.maps.hasLegacyMaps()
+            && !manager.mapAdmin.hasActiveSessions()
+            && !manager.editorWorlds.hasPendingPreparation()
+            && !manager.editorWorlds.hasRegisteredRuntimes()
+            && manager.previews.mapPreviews.isEmpty() && manager.previews.pendingPreviews.isEmpty() && manager.previews.deferredPreviewCleanup.isEmpty();
+    }
+}

@@ -38,8 +38,9 @@ public final class AbilityExecutor {
         AbilityDefinition definition = ability.definition();
         if (!ownerMayResolve(actor, definition, event, false) || !ability.hasUses()) return false;
         if (!definition.availabilityRule().available(new AbilityAvailabilityContext(session, actor, ability, event))) return false;
-        return !session.statuses().hasFlag(actor, StatusFlag.BLOCK_ACTIVE_ABILITIES)
-            || definition.actionWindow() == net.methanium.veiled.game.ability.ActionWindow.NONE;
+        return !session.suppressions().blocked(actor, ability)
+            && (!session.statuses().hasFlag(actor, StatusFlag.BLOCK_ACTIVE_ABILITIES)
+                || definition.actionWindow() == net.methanium.veiled.game.ability.ActionWindow.NONE);
     }
 
     private AbilityResolution executeInternal(AbilityIntent intent, GameEvent event, boolean pending) {
@@ -57,9 +58,13 @@ public final class AbilityExecutor {
             return failed(ability, intent);
         }
 
-        if (session.statuses().hasFlag(actor, StatusFlag.BLOCK_ACTIVE_ABILITIES)
-                && definition.actionWindow() != net.methanium.veiled.game.ability.ActionWindow.NONE) {
-            return failed(ability, intent);
+        if (session.suppressions().blocked(actor, ability)
+                || session.statuses().hasFlag(actor, StatusFlag.BLOCK_ACTIVE_ABILITIES)
+                    && definition.actionWindow() != net.methanium.veiled.game.ability.ActionWindow.NONE) {
+            consumeAttemptIfNeeded(ability);
+            ResolutionAccumulator output = new ResolutionAccumulator();
+            output.feedback(new PrivateAbilityFeedback(actor.id(), PrivateAbilityFeedback.Kind.INTERFERED));
+            return new AbilityResolution(ability, intent, output, false);
         }
 
         if (definition.targetValidationPolicy() == TargetValidationPolicy.SELECTION_AND_RESOLUTION
@@ -137,7 +142,8 @@ public final class AbilityExecutor {
             case DEAD_ONLY -> !actor.alive();
             case ALIVE_OR_DEAD -> true;
             case ON_DEATH_ONLY -> event instanceof GameEvent.PlayerDied died
-                && died.player().equals(actor.id());
+                && died.player().equals(actor.id())
+                || event instanceof GameEvent.ExecutionResolved resolved && resolved.execution().player().equals(actor.id());
         };
     }
 
