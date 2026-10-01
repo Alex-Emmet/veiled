@@ -52,10 +52,6 @@ public final class RosterConfigurationValidator {
                     "Role '" + roleId + "' is enabled but cannot appear in any legal roster."));
             } else if (planner.findExcluding(configuration, playerCount, roleId).isEmpty()) {
                 guaranteed.add(roleId);
-                if (!roleId.equals("imp")) {
-                    issues.add(new Issue("roster.guaranteed." + roleId,
-                        "Role '" + roleId + "' is guaranteed by the public configuration."));
-                }
             }
         }
         for (RosterInformationSafetyValidator.Issue issue : informationSafety.validate(configuration, playerCount)) {

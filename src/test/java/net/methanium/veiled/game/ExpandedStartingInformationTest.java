@@ -82,7 +82,7 @@ class ExpandedStartingInformationTest {
     @Test
     void dysfunctionalStartingReadingsHaveGenuineAlternatives() {
         for (String role : List.of("steward", "knight", "noble", "shugenja")) {
-            var session = session(role, "monk", "chef", "imp", "poisoner", "soldier");
+            var session = session(role, "monk", "chef", "imp", "poisoner");
             ability(session.players().getFirst(), role + "_info").setExecutionMode(AbilityExecutionMode.DUD);
             var result = resolve(session, 0, role + "_info", new AbilityTarget.NoTarget());
             assertTrue(result.effects().unreliableInformationForced());

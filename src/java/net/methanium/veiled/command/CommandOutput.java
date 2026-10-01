@@ -11,6 +11,10 @@ public final class CommandOutput {
         source.sendSuccess(() -> Component.literal(message), false);
     }
 
+    public static void send(CommandSourceStack source, Component message) {
+        source.sendSuccess(() -> message, false);
+    }
+
     public static void send(CommandSourceStack source, List<String> lines) {
         send(source, String.join("\n", lines));
     }

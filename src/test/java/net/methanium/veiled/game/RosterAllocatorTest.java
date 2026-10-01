@@ -168,15 +168,20 @@ class RosterAllocatorTest {
     }
 
     @Test
-    void drunkApparentRoleMayOverlapInstigatorClaim() {
+    void preflightReservesDrunkApparentRoleBeforeInstigatorClaims() {
         var preset = new net.methanium.veiled.game.role.RosterConfiguration(new RosterCounts(2, 1, 0, 1),
-            Set.of("washerwoman", "chef", "monk", "empath", "fortune_teller", "drunk", "butler", "imp"));
+            Set.of("washerwoman", "chef", "monk", "empath", "drunk", "butler", "imp"));
         var roster = new RoleRoster(Map.of(), List.of(
             RoleRegistry.get("washerwoman"), RoleRegistry.get("chef"),
             RoleRegistry.get("drunk"), RoleRegistry.get("imp")
         ), new RosterCounts(2, 1, 0, 1));
 
-        assertTrue(RosterPreflight.validate(preset, roster, ContentCatalog.fromRegistries()).isEmpty());
+        assertTrue(RosterPreflight.validate(preset, roster, ContentCatalog.fromRegistries()).stream()
+            .anyMatch(error -> error.contains("Instigator safe claims")));
+        var enough = new java.util.HashSet<>(preset.possibleRoleIds());
+        enough.add("fortune_teller");
+        assertTrue(RosterPreflight.validate(preset.withPossibleRoleIds(enough), roster,
+            ContentCatalog.fromRegistries()).isEmpty());
     }
 
     @Test

@@ -32,7 +32,7 @@ public final class ExecutionBoard {
 
     public BoardUpdate consider(BoardEntry candidate) {
         if (contains(candidate.nominee())) {
-            return new BoardUpdate.Rejected();
+            return new BoardUpdate.Rejected(BoardUpdate.RejectionReason.ALREADY_ON_BOARD, null);
         }
         if (entries.size() < capacity) {
             entries.add(candidate);
@@ -43,7 +43,8 @@ public final class ExecutionBoard {
             .min(Comparator.comparingInt(BoardEntry::placementScore)
                 .thenComparing(BoardEntry::nominationId, Comparator.reverseOrder()))
             .orElseThrow();
-        if (candidate.placementScore() <= weakest.placementScore()) return new BoardUpdate.Rejected();
+        if (candidate.placementScore() <= weakest.placementScore()) return new BoardUpdate.Rejected(
+            BoardUpdate.RejectionReason.PLACEMENT_SCORE_TOO_LOW, weakest.placementScore() + 1);
         entries.remove(weakest);
         entries.add(candidate);
         return new BoardUpdate.Replaced(weakest, candidate);

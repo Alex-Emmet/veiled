@@ -28,8 +28,20 @@ public record RoleDefinition(
     RoleSetupHook setupHook,
     List<RoleWinRule> winRules,
     List<WinSuppressionRule> winSuppressions,
-    List<RoleModifierBinding<net.methanium.veiled.game.death.LethalReplacementRule>> lethalReplacements
+    List<RoleModifierBinding<net.methanium.veiled.game.death.LethalReplacementRule>> lethalReplacements,
+    List<RoleSetupConstraint> setupConstraints
 ) {
+    public RoleDefinition(String id, RoleTextKeys text, Team team, RoleArchetype archetype,
+            List<String> abilityIds, RosterModifier rosterModifier, List<RoleModifierBinding<VoteModifier>> votes,
+            List<RoleModifierBinding<BoardQualificationRule>> boardRules,
+            List<RoleModifierBinding<DeathInterceptor>> deaths, List<RoleModifierBinding<RegistrationModifier>> registrations,
+            List<RoleModifierBinding<LethalImmunityRule>> immunities, RoleScores scores, RoleSetupHook setup,
+            List<RoleWinRule> winRules, List<WinSuppressionRule> winSuppressions,
+            List<RoleModifierBinding<net.methanium.veiled.game.death.LethalReplacementRule>> replacements) {
+        this(id, text, team, archetype, abilityIds, rosterModifier, votes, boardRules, deaths, registrations,
+            immunities, scores, setup, winRules, winSuppressions, replacements, List.of());
+    }
+
     public RoleDefinition(String id, RoleTextKeys text, Team team, RoleArchetype archetype,
             List<String> abilityIds, RosterModifier rosterModifier, List<RoleModifierBinding<VoteModifier>> votes,
             List<RoleModifierBinding<BoardQualificationRule>> boardRules,
@@ -44,7 +56,13 @@ public record RoleDefinition(
             List<RoleModifierBinding<net.methanium.veiled.game.death.LethalReplacementRule>> rules) {
         return new RoleDefinition(id, text, team, archetype, abilityIds, rosterModifier, voteModifiers,
             boardQualificationRules, deathInterceptors, registrationModifiers, lethalImmunities, scores,
-            setupHook, winRules, winSuppressions, rules);
+            setupHook, winRules, winSuppressions, rules, setupConstraints);
+    }
+
+    public RoleDefinition withSetupConstraints(RoleSetupConstraint... constraints) {
+        return new RoleDefinition(id, text, team, archetype, abilityIds, rosterModifier, voteModifiers,
+            boardQualificationRules, deathInterceptors, registrationModifiers, lethalImmunities, scores,
+            setupHook, winRules, winSuppressions, lethalReplacements, List.of(constraints));
     }
     public String nameTranslationKey() { return text.name(); }
     public String timingTranslationKey() { return text.timing(); }
@@ -143,6 +161,7 @@ public record RoleDefinition(
         registrationModifiers = List.copyOf(registrationModifiers);
         lethalImmunities = List.copyOf(lethalImmunities);
         lethalReplacements = List.copyOf(lethalReplacements);
+        setupConstraints = List.copyOf(setupConstraints);
         winRules = List.copyOf(winRules);
         winSuppressions = List.copyOf(winSuppressions);
         if (setupHook == null) setupHook = RoleSetupHooks.NONE;

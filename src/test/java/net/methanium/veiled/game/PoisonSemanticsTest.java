@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -50,7 +51,8 @@ class PoisonSemanticsTest {
         var players = session.players();
         players.forEach(player -> player.setRole(new RoleInstance(RoleRegistry.get("empath"))));
         var empath = players.getFirst();
-        session.statuses().apply(new StatusApplication(null, empath.id(), StatusRegistry.POISONED, 1));
+        session.statuses().apply(new StatusApplication(empath.id(), empath.id(), StatusRegistry.POISONED, 1),
+            new net.methanium.veiled.game.action.EffectProvenance(empath.id(), UUID.randomUUID(), "test_poison"));
         var ability = new AbilityInstance(AbilityRegistry.get("empath_info"));
         empath.abilities().add(ability);
 
@@ -67,7 +69,8 @@ class PoisonSemanticsTest {
         var target = session.players().get(1);
         actor.setRole(new RoleInstance(RoleRegistry.get("mayor")));
         target.setRole(new RoleInstance(RoleRegistry.get("empath")));
-        session.statuses().apply(new StatusApplication(null, actor.id(), StatusRegistry.POISONED, 1));
+        session.statuses().apply(new StatusApplication(actor.id(), actor.id(), StatusRegistry.POISONED, 1),
+            new net.methanium.veiled.game.action.EffectProvenance(actor.id(), UUID.randomUUID(), "test_poison"));
         var definition = new AbilityDefinition("poison_test_mechanical", "", "", AbilityTrigger.ACTIVE_NIGHT,
             ActionWindow.NIGHT, ResolutionTiming.IMMEDIATE, ResolutionStep.CONTROL, DeliveryTiming.IMMEDIATE,
             ConsumptionTiming.ON_SUCCESS, UseResetPolicy.NEVER, OwnerLifePolicy.ALIVE_ONLY,
@@ -93,7 +96,8 @@ class PoisonSemanticsTest {
         var attacker = session.players().get(1);
         soldier.setRole(new RoleInstance(RoleRegistry.get("soldier")));
         attacker.setRole(new RoleInstance(RoleRegistry.get("imp")));
-        session.statuses().apply(new StatusApplication(null, soldier.id(), StatusRegistry.POISONED, 1));
+        session.statuses().apply(new StatusApplication(soldier.id(), soldier.id(), StatusRegistry.POISONED, 1),
+            new net.methanium.veiled.game.action.EffectProvenance(soldier.id(), UUID.randomUUID(), "test_poison"));
         var ability = new AbilityInstance(AbilityRegistry.get("test_kill"));
         ResolutionAccumulator effects = new ResolutionAccumulator();
         effects.lethal(new LethalAttempt(attacker.id(), soldier.id(), "test_kill", AttackKind.DEMON_NIGHT_KILL,
@@ -113,7 +117,8 @@ class PoisonSemanticsTest {
         saint.setRole(new RoleInstance(RoleRegistry.get("saint")));
         session.players().get(1).setRole(new RoleInstance(RoleRegistry.get("empath")));
         session.players().get(2).setRole(new RoleInstance(RoleRegistry.get("empath")));
-        session.statuses().apply(new StatusApplication(null, saint.id(), StatusRegistry.POISONED, 1));
+        session.statuses().apply(new StatusApplication(saint.id(), saint.id(), StatusRegistry.POISONED, 1),
+            new net.methanium.veiled.game.action.EffectProvenance(saint.id(), UUID.randomUUID(), "test_poison"));
         saint.markDead();
         session.ledger().execution(new ExecutionRecord(1, 0, saint.id()));
 

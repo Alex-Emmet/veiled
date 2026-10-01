@@ -28,6 +28,6 @@ class ClientBookReferenceStateTest {
     }
 
     private static BookReferenceView view(long revision) {
-        return new BookReferenceView(revision, new RosterConfigurationView(5, 0, 1, 1), List.of(), List.of());
+        return new BookReferenceView(revision, new RosterConfigurationView(5, 0, 1, 1), List.of(), List.of(), List.of());
     }
 }

@@ -20,9 +20,10 @@ final class MatchCommands {
     private MatchCommands() {}
 
     static void register(com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> root) {
-        root.then(admin("status").executes(context -> CommandRunner.run(context, "Show status",
+        var match = admin("match");
+        match.then(admin("status").executes(context -> CommandRunner.run(context, "Show status",
             () -> showGameInfo(context.getSource()))));
-        root.then(admin("check").requires(CommandAvailability.capability(CommandCapability.INSPECT_START)).executes(context -> CommandRunner.run(context, "Check game", () -> {
+        match.then(admin("check").executes(context -> CommandRunner.run(context, "Check game", () -> {
             GameStartCheck check = manager(context.getSource()).checkStart();
             if (check.ready()) {
                 var lines = new ArrayList<String>();
@@ -36,32 +37,33 @@ final class MatchCommands {
                     .map(ValidationIssue::message).toList());
             }
         })));
-        root.then(admin("start").requires(CommandAvailability.capability(CommandCapability.START_MATCH))
+        match.then(admin("start")
             .executes(context -> CommandRunner.run(context, "Start game", () -> {
                 manager(context.getSource()).startGame();
                 CommandOutput.send(context.getSource(), "Loading the match map. Veiled will start when it is ready.");
             })));
-        root.then(admin("stop").requires(CommandAvailability.capability(CommandCapability.STOP_MATCH))
+        match.then(admin("stop")
             .executes(context -> CommandRunner.run(context, "Stop game", () -> {
                 boolean stopped = manager(context.getSource()).stopGame();
                 CommandOutput.send(context.getSource(), stopped ? "Veiled stopped." : "No Veiled game is running.");
             })));
-        root.then(admin("phase").requires(CommandAvailability.capability(CommandCapability.SKIP_PHASE)).then(Commands.literal("skip")
+        match.then(admin("phase").then(Commands.literal("skip")
             .executes(context -> CommandRunner.run(context, "Skip phase", () -> {
                 manager(context.getSource()).skipPhase();
                 CommandOutput.send(context.getSource(), "Skipped the current Veiled phase.");
             }))));
-        root.then(admin("night").requires(CommandAvailability.capability(CommandCapability.INSPECT_NIGHT)).then(Commands.literal("force").requires(CommandAvailability.capability(CommandCapability.FORCE_NIGHT))
+        match.then(admin("night").then(Commands.literal("force")
             .executes(context -> CommandRunner.run(context, "Force night progress", () -> {
                 manager(context.getSource()).forceNightProgress();
                 CommandOutput.send(context.getSource(), "Forced the current night input barrier to resolve.");
             }))).then(Commands.literal("status")
                 .executes(context -> CommandRunner.run(context, "Show night status",
                     () -> showNightStatus(context.getSource())))));
+        root.then(match);
     }
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> admin(String name) {
-        return Commands.literal(name).requires(VeiledPermissions::canAdminister);
+        return Commands.literal(name).requires(CommandAccess::administrator);
     }
 
     private static int showGameInfo(CommandSourceStack source) {

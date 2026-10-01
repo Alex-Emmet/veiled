@@ -80,9 +80,9 @@ public final class MatchLedger {
             .map(RecordedFact::value).filter(AbilityDecisionRecord.class::isInstance)
             .map(AbilityDecisionRecord.class::cast).toList();
     }
-    public Optional<AbilityDecisionRecord> selectedAbilityDecision(int round, UUID actor, String abilityId) {
+    public Optional<AbilityDecisionRecord> selectedAbilityDecision(int round, UUID actor, UUID abilityInstance) {
         return abilityDecisionsInRound(round).stream().filter(record -> record.actor().equals(actor))
-            .filter(record -> record.abilityId().equals(abilityId))
+            .filter(record -> record.abilityInstanceId().equals(abilityInstance))
             .filter(record -> record.kind() == AbilityDecisionRecord.DecisionKind.SELECTED).findFirst();
     }
 
@@ -97,27 +97,13 @@ public final class MatchLedger {
     public List<PlayerInitialState> initialPlayers() { return List.copyOf(initialPlayers); }
     public void outcome(FactContext context, MatchOutcomeRecord value) { outcome = value; append(context, value); }
     public Optional<MatchOutcomeRecord> outcome() { return Optional.ofNullable(outcome); }
-    public VoteOutcomeRecord voteOutcome(int round, long tick, UUID nominee, List<UUID> shownYes,
-            List<UUID> effectiveYes, int yesVotes, int requiredVotes, int qualificationScore,
-            boolean qualified) {
-        return voteOutcome(round, tick, nominee, shownYes, effectiveYes, yesVotes, requiredVotes,
-            qualificationScore, qualified, yesVotes, false, List.of());
-    }
-
-    public VoteOutcomeRecord voteOutcome(int round, long tick, UUID nominee, List<UUID> shownYes,
-            List<UUID> effectiveYes, int yesVotes, int requiredVotes, int qualificationScore,
-            boolean qualified, int placementScore, boolean thresholdBypassed, List<UUID> blockSources) {
-        return voteOutcome(round, 0, tick, nominee, shownYes, effectiveYes, yesVotes, requiredVotes,
-            qualificationScore, qualified, placementScore, thresholdBypassed, blockSources);
-    }
-
     public VoteOutcomeRecord voteOutcome(int round, long nominationId, long tick, UUID nominee,
             List<UUID> shownYes, List<UUID> effectiveYes, int yesVotes, int requiredVotes,
-            int qualificationScore, boolean qualified, int placementScore, boolean thresholdBypassed,
-            List<UUID> blockSources) {
+            Integer scoreRequiredForBoard, boolean qualified, int placementScore, boolean thresholdBypassed,
+            List<QualificationBlockRecord> qualificationBlocks, VoteBoardRejectionReason rejectionReason) {
         var record = new VoteOutcomeRecord(round, nominationId, tick, nominee,
-            shownYes, effectiveYes, yesVotes, requiredVotes, qualificationScore, qualified,
-            placementScore, thresholdBypassed, blockSources);
+            shownYes, effectiveYes, yesVotes, requiredVotes, scoreRequiredForBoard, qualified,
+            placementScore, thresholdBypassed, qualificationBlocks, rejectionReason);
         voteOutcomes.add(record);
         append(new FactContext(round, MatchPhase.MEETING, tick), record);
         return record;

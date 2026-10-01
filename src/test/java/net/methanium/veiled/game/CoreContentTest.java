@@ -43,19 +43,19 @@ class CoreContentTest {
             Map.entry("oracle_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
             Map.entry("spy_grimoire", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
             Map.entry("sage_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
-            Map.entry("town_crier_info", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
-            Map.entry("flowergirl_info", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
-            Map.entry("coroner_info", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
-            Map.entry("juggler_result", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
-            Map.entry("juggler_guesses", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
-            Map.entry("steward_info", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
-            Map.entry("knight_info", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
-            Map.entry("noble_info", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
-            Map.entry("shugenja_info", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
-            Map.entry("seamstress_info", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
-            Map.entry("chambermaid_info", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
-            Map.entry("nightwatchman_info", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE),
-            Map.entry("fortune_teller_info", net.methanium.veiled.game.information.InformationSafetyMode.INTRINSIC_MULTI_VALUE));
+            Map.entry("town_crier_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
+            Map.entry("flowergirl_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
+            Map.entry("coroner_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
+            Map.entry("juggler_result", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
+            Map.entry("juggler_guesses", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
+            Map.entry("steward_info", net.methanium.veiled.game.information.InformationSafetyMode.STATIC_CONFIGURATION),
+            Map.entry("knight_info", net.methanium.veiled.game.information.InformationSafetyMode.STATIC_CONFIGURATION),
+            Map.entry("noble_info", net.methanium.veiled.game.information.InformationSafetyMode.STATIC_CONFIGURATION),
+            Map.entry("shugenja_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
+            Map.entry("seamstress_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
+            Map.entry("chambermaid_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
+            Map.entry("nightwatchman_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
+            Map.entry("fortune_teller_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY));
     @Test
     void plannedContentRegistersAndValidates() {
         AbilityRegistry.initialize();

@@ -13,14 +13,18 @@ final class CleanupCommands {
     private CleanupCommands() {}
 
     static void register(com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> root) {
-        root.then(Commands.literal("cleanup").requires(VeiledPermissions::canAdminister)
+        root.then(tree());
+    }
+
+    static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> tree() {
+        return Commands.literal("cleanup").requires(CommandAccess::administrator)
             .then(Commands.literal("status").executes(context -> CommandRunner.run(context, "Show cleanup status",
                 () -> showStatus(context.getSource()))))
-            .then(Commands.literal("retry").requires(CommandAvailability.capability(CommandCapability.RETRY_CLEANUP))
+            .then(Commands.literal("retry")
                 .executes(context -> CommandRunner.run(context, "Retry cleanup", () -> {
                 int attempted = manager(context.getSource()).retryCleanupNow();
                 CommandOutput.send(context.getSource(), "Retried " + attempted + " pending cleanup operation(s).");
-            }))));
+            })));
     }
 
     private static void showStatus(CommandSourceStack source) {

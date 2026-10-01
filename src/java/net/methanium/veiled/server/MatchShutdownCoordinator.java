@@ -83,7 +83,6 @@ final class MatchShutdownCoordinator {
         }
         manager.worldHost.release(active.runtimeMap());
         manager.startup.activeMatch = null;
-        manager.refreshAllCommandTreesNow();
         try {
             manager.connections.resetHands();
         } catch (RuntimeException exception) {
@@ -135,7 +134,6 @@ final class MatchShutdownCoordinator {
         FailedStartCleanupAttempt attempt = attemptFailedStartCleanup(pending);
         if (attempt.complete()) {
             pendingFailedStartCleanup = null;
-            manager.refreshAllCommandTreesNow();
             net.methanium.veiled.Veiled.LOGGER.info(
                 "Completed cleanup of failed match startup {} runtime {} after {} retry failure(s)",
                 pending.matchId, pending.runtimeMap.runtimeId(), pending.failures);

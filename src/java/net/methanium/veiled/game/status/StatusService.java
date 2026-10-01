@@ -4,6 +4,7 @@ import java.util.Iterator;
 
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.action.StatusApplication;
+import net.methanium.veiled.game.action.EffectProvenance;
 import net.methanium.veiled.game.player.GamePlayer;
 import java.util.Optional;
 
@@ -14,11 +15,14 @@ public final class StatusService {
         this.session = session;
     }
 
-    public void apply(StatusApplication application) {
+    public void apply(StatusApplication application, EffectProvenance provenance) {
+        if (!application.source().equals(provenance.actor())) {
+            throw new IllegalArgumentException("Status source does not match effect provenance");
+        }
         GamePlayer target = session.player(application.target());
         target.statuses().removeIf(status -> status.definition().equals(application.status())
-            && java.util.Objects.equals(status.source(), application.source()));
-        target.statuses().add(new StatusInstance(application.status(), application.source(), session.round(), application.duration()));
+            && status.source().actor().equals(application.source()));
+        target.statuses().add(new StatusInstance(application.status(), provenance, session.round(), application.duration()));
         session.audit("status_applied", application.target() + ":" + application.status().id());
     }
 
@@ -28,7 +32,7 @@ public final class StatusService {
 
     public Optional<StatusInstance> find(GamePlayer player, StatusDefinition definition, java.util.UUID source) {
         return player.statuses().stream().filter(status -> status.definition().equals(definition)
-            && java.util.Objects.equals(status.source(), source)).findFirst();
+            && status.source().actor().equals(source)).findFirst();
     }
 
     public void remove(GamePlayer player, StatusDefinition definition) {
@@ -37,7 +41,7 @@ public final class StatusService {
 
     public void remove(GamePlayer player, StatusDefinition definition, java.util.UUID source) {
         player.statuses().removeIf(status -> status.definition().equals(definition)
-            && java.util.Objects.equals(status.source(), source));
+            && status.source().actor().equals(source));
     }
 
     public boolean hasFlag(GamePlayer player, StatusFlag flag) {

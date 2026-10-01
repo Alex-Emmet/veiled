@@ -13,6 +13,51 @@ import net.methanium.veiled.game.role.*;
 
 class FangGuTest {
     @Test
+    void fullNightJumpReplacesOnlyFangGuContribution() {
+        for (boolean independentAttack : List.of(false, true)) {
+            var session = session("fang_gu", "butler", "assassin", "chef", "soldier");
+            session.beginLaterNightForTesting(0);
+            var predecessor = session.players().getFirst();
+            var successor = session.players().get(1);
+            session.actions().select(predecessor.id(), ability(predecessor, "fang_gu_kill").instanceId(), target(session, 1));
+            if (independentAttack) {
+                var assassin = session.players().get(2);
+                session.actions().select(assassin.id(), ability(assassin, "assassin_kill").instanceId(), target(session, 1));
+            }
+            session.forceCloseNightSelection();
+            var intents = session.actions().lockAllAndSnapshot();
+            new NightResolver(session, new AbilityExecutor(session), session.effects()).resolve(intents);
+            assertFalse(predecessor.alive());
+            assertEquals(!independentAttack, successor.alive());
+            assertEquals("fang_gu", successor.role().definition().id());
+            assertTrue(successor.role().memory().getOrDefault(CoreMemoryKeys.FANG_GU_LINEAGE_SPENT, false));
+            assertEquals(1, session.ledger().timeline().stream().filter(fact -> fact.value() instanceof
+                net.methanium.veiled.game.history.LethalReplacementRecord).count());
+            if (independentAttack) assertEquals("assassin_kill", session.ledger().latestDeath(successor.id())
+                .orElseThrow().sources().getFirst().abilityId());
+        }
+    }
+
+    @Test
+    void evaluatingReplacementDoesNotMutateLedgerOrRoleState() {
+        var session = session("fang_gu", "butler", "monk", "chef", "poisoner");
+        var owner = session.players().getFirst();
+        var victim = session.players().get(1);
+        var attempt = new LethalAttempt(owner.id(), victim.id(), "fang_gu_kill", AttackKind.DEMON_NIGHT_KILL,
+            LethalPolicy.NORMAL).withSourceRole(new LethalAttempt.SourceRole("fang_gu", Team.BAD, RoleArchetype.INSTIGATOR));
+        var request = new DeathRequest(victim.id(), DeathCause.NIGHT_KILL, List.of(), true, List.of(attempt));
+        var rule = owner.role().definition().lethalReplacements().getFirst().modifier();
+        var timeline = session.ledger().timeline();
+        var replacement = rule.resolve(new LethalReplacementContext(session, owner, owner.role()), request);
+        assertEquals(timeline, session.ledger().timeline());
+        assertEquals("butler", victim.role().definition().id());
+        assertTrue(owner.alive());
+        assertFalse(owner.role().memory().getOrDefault(CoreMemoryKeys.FANG_GU_LINEAGE_SPENT, false));
+        assertEquals(2, replacement.causalFacts().size());
+        assertEquals(replacement, rule.resolve(new LethalReplacementContext(session, owner, owner.role()), request));
+    }
+
+    @Test
     void rosterAddsOneBurdenerAndRemovesOneVillager() {
         var session = session("fang_gu", "butler", "monk", "chef", "poisoner");
         assertEquals(new RosterCounts(2, 2, 1, 1), session.content().role("fang_gu").rosterModifier()

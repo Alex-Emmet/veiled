@@ -64,6 +64,9 @@ final class KnowledgeSentenceFormatter {
             throw new IllegalArgumentException(entry.source() + " expected " + presentation.valueType() + ", got " + value.type());
         }
         Map<String, LetterSpan> args = new HashMap<>();
+        if (entry.source().equals("snitch_safe_claims") || entry.source().equals("snitch_identity")) {
+            args.put("snitch", LetterText.role(reference, "snitch"));
+        }
         args.put("night", LetterText.number(entry.round() + 1));
         args.put("timing", LetterSpan.text(Component.translatable("letter.veiled.info.timing."
             + presentation.deliveryTiming().name().toLowerCase(java.util.Locale.ROOT), entry.round() + 1)));
@@ -120,7 +123,7 @@ final class KnowledgeSentenceFormatter {
                     String joinKey = "letter.veiled.info." + presentation.sentenceKey() + ".join";
                     if (!net.minecraft.locale.Language.getInstance().has(joinKey + ".pair")) joinKey = "letter.veiled.list.join";
                     return List.of(LetterTextTemplate.translatedList("letter.veiled.info." + key + ".plural",
-                        value.roleIds().stream().map(id -> LetterText.role(reference, id)).toList(), joinKey));
+                        value.roleIds().stream().map(id -> LetterText.role(reference, id)).toList(), joinKey, args));
                 }
                 args.put("role", LetterText.role(reference, value.roleIds().getFirst()));
             }

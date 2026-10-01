@@ -51,11 +51,7 @@ final class MapOperationsCoordinator {
 
     void migrateLegacyMap(ServerPlayer administrator, String mapId) {
         requireMapMigrationAvailable();
-        try {
-            manager.editorWorlds.migrateLegacy(administrator, mapId);
-        } finally {
-            manager.syncCommandVisibility();
-        }
+        manager.editorWorlds.migrateLegacy(administrator, mapId);
     }
 
     void requireMapMigrationAvailable() {
@@ -132,7 +128,6 @@ final class MapOperationsCoordinator {
             manager.configuration.resolveGameConfig(manager.maps.require(manager.configuration.waitingConfig.mapId()), manager.configuration.waitingConfig.gameOverrides());
             manager.configuration.gameSettingsChanged();
         }
-        manager.syncCommandVisibility();
     }
 
     boolean canDeleteMapNow() {
@@ -153,7 +148,6 @@ final class MapOperationsCoordinator {
         if (manager.maps.templateUsedByOtherMap(map.worldTemplateId(), id)) throw new VeiledOperationException("Another map shares this template.");
         for (long revision : manager.templateStore.revisions(map.worldTemplateId())) manager.templateStore.delete(map.worldTemplateId(), revision);
         manager.maps.delete(id);
-        manager.syncCommandVisibility();
     }
 
     boolean canMigrateMapWorldNow() {

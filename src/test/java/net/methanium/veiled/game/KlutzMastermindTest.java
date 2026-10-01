@@ -14,6 +14,61 @@ import net.methanium.veiled.game.role.*;
 
 class KlutzMastermindTest {
     @Test
+    void mastermindFollowingExecutionResolvesThroughMeetingVoting() {
+        var base = session("mastermind", "imp", "monk", "chef", "soldier", "slayer", "steward");
+        var players = new java.util.LinkedHashMap<java.util.UUID, net.methanium.veiled.game.player.GamePlayer>();
+        base.players().forEach(player -> players.put(player.id(), player));
+        var hands = new net.methanium.veiled.server.HandStateService();
+        var session = new GameSession(base.matchId(), new FakeMatchHost(), base.config(), base.rosterConfiguration(),
+            base.map(), players, base.roster(), 0, hands, new net.methanium.veiled.debug.InMemoryMatchAuditStore(),
+            ContentCatalog.fromRegistries());
+        session.players().forEach(player -> assign(session, player, player.role().definition()));
+        session.executePlayer(session.players().get(1).id());
+        assertTrue(session.winConditions().evaluate().isEmpty());
+        session.advanceRound();
+        session.beginMeetingForTesting(100);
+        session.beginMeetingDiscussion();
+        var nominee = session.players().get(2);
+        session.players().forEach(player -> hands.set(player.id(), net.methanium.veiled.game.meeting.HandState.UP));
+        session.nominate(session.players().get(3).id(), nominee.id());
+        session.tick(session.currentTick() + session.meeting().remainingTicks(session.currentTick()));
+        long tick = session.meeting().nominationEndTick();
+        session.tick(tick);
+        for (int index = 0; index < session.players().size(); index++) {
+            tick += session.meeting().remainingTicks(tick);
+            session.tick(tick);
+        }
+        assertEquals(net.methanium.veiled.game.meeting.MeetingState.DISCUSSION, session.meeting().state());
+        for (int step = 0; step < 10 && nominee.alive(); step++) {
+            tick += Math.max(1, session.meeting().remainingTicks(tick));
+            session.tick(tick);
+        }
+        assertFalse(nominee.alive());
+        assertEquals(Team.BAD, session.outcome().winningTeam());
+        assertEquals("mastermind_execution", session.outcome().ruleId());
+        assertEquals(2, session.ledger().executions().size());
+    }
+
+    @Test
+    void higherPriorityWinningClaimPreventsMastermindActivation() {
+        var session = session("mastermind", "imp", "monk", "chef", "soldier");
+        var monk = session.players().get(2);
+        var role = monk.role().definition();
+        assign(session, monk, new RoleDefinition(role.id(), role.text(), role.team(), role.archetype(), role.abilityIds(),
+            RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), role.scores(), RoleSetupHooks.NONE,
+            List.of(new net.methanium.veiled.game.win.RoleWinRule("competing_override", "win.veiled.klutz.chose_evil",
+                net.methanium.veiled.game.win.WinPriority.ROLE_OVERRIDE,
+                net.methanium.veiled.game.win.WinRecipient.BAD, context -> true)), List.of()));
+        session.executePlayer(session.players().get(1).id());
+        assertTrue(session.players().getFirst().role().memory().get(CoreMemoryKeys.MASTERMIND_ACTIVATION_ROUND).isEmpty());
+        assertEquals("competing_override", session.winConditions().evaluateIgnoringSuppressions(java.util.Set.of("mastermind_hold"))
+            .orElseThrow().ruleId());
+        assertEquals("competing_override", session.winConditions().evaluate().orElseThrow().ruleId());
+        assertTrue(session.ledger().timeline().stream().noneMatch(fact -> fact.value() instanceof
+            net.methanium.veiled.game.history.WinSuppressionRecord));
+    }
+
+    @Test
     void klutzExecutionWaitsForPublicChoiceAndResolvesRegistrationExactlyOnce() {
         for (boolean evil : List.of(true, false)) {
             var session = session("klutz", "monk", "chef", "imp", "poisoner");

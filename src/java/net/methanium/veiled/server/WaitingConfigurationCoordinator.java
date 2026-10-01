@@ -73,7 +73,6 @@ final class WaitingConfigurationCoordinator {
         roleSetupRevision++;
         validationCache.clear();
         publishRoleSetup();
-        manager.syncCommandVisibility();
         publishBookReference();
     }
 
@@ -139,8 +138,8 @@ final class WaitingConfigurationCoordinator {
                 counts.villagers(), counts.burdeners(), counts.accomplices(), counts.instigators());
             var available = configuration.possibleRoleIds().stream().sorted().toList();
             if (!roster.equals(cachedBookReference.baseRoster()) || !available.equals(cachedBookReference.availableRoleIds())) {
-                cachedBookReference = new net.methanium.veiled.network.view.BookReferenceView(
-                    cachedBookReference.revision() + 1, roster, available, cachedBookReference.roles());
+                cachedBookReference = net.methanium.veiled.network.BookReferenceProjector.project(
+                    cachedBookReference.revision() + 1, manager.content, configuration);
             }
         }
         return cachedBookReference;
@@ -259,7 +258,6 @@ final class WaitingConfigurationCoordinator {
         for (ServerPlayer player : manager.server.getPlayerList().getPlayers()) {
             if (VeiledPermissions.canAdminister(player.createCommandSourceStack())) ServerPlayNetworking.send(player, payload);
         }
-        manager.syncCommandVisibility();
     }
 
     GameConfig resolveGameConfig(MapDefinition map, GameConfigOverrides overrides) {

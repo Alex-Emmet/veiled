@@ -5,16 +5,11 @@ import java.util.UUID;
 
 public record VoteOutcomeRecord(int round, long nominationId, long tick, UUID nominee,
         List<UUID> shownYes, List<UUID> effectiveYes, int yesVotes, int requiredVotes,
-        int qualificationScore, boolean qualified, int placementScore, boolean thresholdBypassed,
-        List<UUID> qualificationBlockSources) {
-    public VoteOutcomeRecord(int round, long tick, UUID nominee, List<UUID> shownYes,
-            List<UUID> effectiveYes, int yesVotes, int requiredVotes, int qualificationScore, boolean qualified) {
-        this(round, 0, tick, nominee, shownYes, effectiveYes, yesVotes, requiredVotes,
-            qualificationScore, qualified, yesVotes, false, List.of());
-    }
+        Integer scoreRequiredForBoard, boolean qualified, int placementScore, boolean thresholdBypassed,
+        List<QualificationBlockRecord> qualificationBlocks, VoteBoardRejectionReason rejectionReason) {
     public VoteOutcomeRecord {
         shownYes = List.copyOf(shownYes);
         effectiveYes = List.copyOf(effectiveYes);
-        qualificationBlockSources = List.copyOf(qualificationBlockSources);
+        qualificationBlocks = List.copyOf(qualificationBlocks);
     }
 }

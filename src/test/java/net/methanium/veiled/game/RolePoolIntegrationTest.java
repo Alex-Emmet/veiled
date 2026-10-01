@@ -28,7 +28,6 @@ import net.methanium.veiled.game.ability.TargetSpecContext;
 import net.methanium.veiled.game.role.RoleRoster;
 import net.methanium.veiled.game.role.RosterCounts;
 import net.methanium.veiled.game.role.RoleRegistry;
-import net.methanium.veiled.game.information.ObservationType;
 import net.methanium.veiled.network.BookReferenceProjector;
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.PositionRegion;
@@ -88,13 +87,13 @@ class RolePoolIntegrationTest {
     }
 
     @Test
-    void drunkApparentIdentityCanAlsoBeInstigatorSafeClaim() {
-        Set<String> pool = Set.of("washerwoman", "chef", "drunk", "butler", "poisoner", "imp", "monk", "empath");
-        var counts = new RosterCounts(2, 1, 1, 1);
-        List<UUID> ids = java.util.stream.IntStream.range(0, 5).mapToObj(ignored -> UUID.randomUUID()).toList();
+    void drunkApparentIdentityCannotBeInstigatorOrSnitchSafeClaim() {
+        Set<String> pool = Set.of("washerwoman", "chef", "drunk", "snitch", "butler", "poisoner", "imp", "monk", "empath", "soldier");
+        var counts = new RosterCounts(2, 2, 1, 1);
+        List<UUID> ids = java.util.stream.IntStream.range(0, 6).mapToObj(ignored -> UUID.randomUUID()).toList();
         List<net.methanium.veiled.game.role.RoleDefinition> selected = List.of(
             RoleRegistry.get("washerwoman"), RoleRegistry.get("chef"), RoleRegistry.get("drunk"),
-            RoleRegistry.get("poisoner"), RoleRegistry.get("imp"));
+            RoleRegistry.get("poisoner"), RoleRegistry.get("imp"), RoleRegistry.get("snitch"));
         Map<UUID, net.methanium.veiled.game.role.RoleDefinition> assignments = new LinkedHashMap<>();
         for (int index = 0; index < ids.size(); index++) assignments.put(ids.get(index), selected.get(index));
         var configuration = new net.methanium.veiled.game.role.RosterConfiguration(counts, pool);
@@ -103,7 +102,7 @@ class RolePoolIntegrationTest {
         ids.forEach(id -> players.put(id, new GamePlayer(id, 1)));
         var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "claim-overlap", "Claim overlap",
             "minecraft:overworld", null, null,
-            java.util.stream.IntStream.range(0, 5).mapToObj(index ->
+            java.util.stream.IntStream.range(0, 6).mapToObj(index ->
                 new net.methanium.veiled.map.PlayerSlot(new PositionRegion(index, 0, 0, 0, 0, 1),
                     new PositionRegion(index, 0, 0, 0, 0, 1))).toList(),
             List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), net.methanium.veiled.config.GameConfigs.standard(), 1);
@@ -115,11 +114,19 @@ class RolePoolIntegrationTest {
 
         GamePlayer drunk = session.players().stream().filter(player -> player.role().definition().id().equals("drunk"))
             .findFirst().orElseThrow();
-        assertTrue(Set.of("monk", "empath").contains(drunk.role().apparentDefinition().id()));
+        assertTrue(Set.of("monk", "empath", "soldier").contains(drunk.role().apparentDefinition().id()));
         GamePlayer imp = session.players().stream().filter(player -> player.role().definition().id().equals("imp"))
             .findFirst().orElseThrow();
-        assertTrue(imp.knowledge().entries().stream().filter(entry -> entry.type() == ObservationType.ROLE_ABSENT)
-            .anyMatch(entry -> entry.value().roleIds().contains(drunk.role().apparentDefinition().id())));
+        var instigatorClaims = imp.knowledge().entries().stream()
+            .filter(entry -> entry.source().equals("instigator_safe_claims")).findFirst().orElseThrow().value().roleIds();
+        assertEquals(2, Set.copyOf(instigatorClaims).size());
+        assertFalse(instigatorClaims.contains(drunk.role().apparentDefinition().id()));
+        GamePlayer poisoner = session.players().stream().filter(player -> player.role().definition().id().equals("poisoner"))
+            .findFirst().orElseThrow();
+        var snitchClaims = poisoner.knowledge().entries().stream()
+            .filter(entry -> entry.source().equals("snitch_safe_claims")).findFirst().orElseThrow().value().roleIds();
+        assertEquals(3, Set.copyOf(snitchClaims).size());
+        assertFalse(snitchClaims.contains(drunk.role().apparentDefinition().id()));
     }
 
     private static GameSession sessionWithPool(Set<String> pool) {

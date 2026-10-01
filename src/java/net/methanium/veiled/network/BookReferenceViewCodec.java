@@ -24,6 +24,8 @@ public final class BookReferenceViewCodec {
         buffer.writeVarInt(roster.instigators());
         buffer.writeVarInt(view.availableRoleIds().size());
         for (String id : view.availableRoleIds()) buffer.writeUtf(id);
+        buffer.writeVarInt(view.guaranteedRoleIds().size());
+        for (String id : view.guaranteedRoleIds()) buffer.writeUtf(id);
         buffer.writeVarInt(view.roles().size());
         for (RolePublicView role : view.roles()) RolePublicViewCodec.write(buffer, role);
     }
@@ -34,10 +36,13 @@ public final class BookReferenceViewCodec {
         int availableCount = readSize(buffer, "available role");
         List<String> available = new ArrayList<>(availableCount);
         for (int i = 0; i < availableCount; i++) available.add(buffer.readUtf());
+        int guaranteedCount = readSize(buffer, "guaranteed role");
+        List<String> guaranteed = new ArrayList<>(guaranteedCount);
+        for (int i = 0; i < guaranteedCount; i++) guaranteed.add(buffer.readUtf());
         int roleCount = readSize(buffer, "role");
         List<RolePublicView> roles = new ArrayList<>(roleCount);
         for (int i = 0; i < roleCount; i++) roles.add(RolePublicViewCodec.read(buffer));
-        return new BookReferenceView(revision, roster, available, roles);
+        return new BookReferenceView(revision, roster, available, guaranteed, roles);
     }
 
     private static int readSize(RegistryFriendlyByteBuf buffer, String kind) {

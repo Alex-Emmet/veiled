@@ -34,7 +34,7 @@ class InformationDysfunctionTest {
         GameSession session = TestSessionFactory.create(1);
         var player = session.players().getFirst();
         InformationValue truth = InformationValue.yesNo(true);
-        InformationDomain domain = net.methanium.veiled.game.information.InformationDomains.booleanResult();
+        InformationDomain domain = net.methanium.veiled.game.information.InformationDomains.booleans(true, true);
         var request = ObservationRequest.modifiable(player.id(), new InformationSubject.None(), ObservationType.BOOLEAN_RESULT,
             truth, InformationRecipientPolicy.ALIVE_ONLY, domain).forcedUnreliable();
 

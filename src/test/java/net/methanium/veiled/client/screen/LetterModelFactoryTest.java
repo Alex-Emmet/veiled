@@ -36,7 +36,7 @@ class LetterModelFactoryTest {
                 for (int count : List.of(0, 1, 2)) {
                     var roster = new net.methanium.veiled.network.view.BookReferenceView(reference.revision(),
                         new net.methanium.veiled.network.view.RosterConfigurationView(count, count, count, count),
-                        List.of(), reference.roles());
+                        List.of(), List.of(), reference.roles());
                     String text = KnowledgeSentenceFormatterTest.text(LetterModelFactory.build(roster, null).getFirst().paragraphs());
                     String expected = locale.equals("en_us")
                         ? count + (count == 1 ? " x Villager, 1 x Burdener, 1 x Accomplice and 1 x Instigator." : " x Villagers, " + count + " x Burdeners, " + count + " x Accomplices and " + count + " x Instigators.")

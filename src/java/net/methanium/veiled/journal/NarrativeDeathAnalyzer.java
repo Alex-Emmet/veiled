@@ -39,7 +39,7 @@ final class NarrativeDeathAnalyzer {
         supporting.add(fact.id());
         String sources = death.sources().isEmpty() ? "" : " Recorded sources: "
             + JournalFormatter.join(death.sources().stream().map(source -> format.player(source.actor()) + " through "
-                + (labels == null ? "a recorded game effect" : labels.effect(source.abilityId()))).toList()) + ".";
+                + (labels == null ? EnglishCatalog.abilityName(source.abilityId()) : labels.effect(source.abilityId()))).toList()) + ".";
         return new StoryThread(death.cause() == DeathCause.EXECUTION ? StoryThread.Kind.EXECUTION : StoryThread.Kind.NIGHT_DEATH,
             supporting.size() > 1 ? StoryThread.Relationship.CAUSAL : StoryThread.Relationship.EXPLANATORY,
             StoryThread.Importance.NOTABLE, supporting,
@@ -136,7 +136,8 @@ final class NarrativeDeathAnalyzer {
             index.requireId(execution.get()), fact.id()));
         String hint = format.player(nomination.get().nominator()) + " nominated " + format.player(death.victim())
             + ". The nomination qualified, and " + format.player(death.victim()) + " was later executed.";
-        if (!vote.thresholdBypassed() && vote.yesVotes() == vote.qualificationScore())
+        if (!vote.thresholdBypassed() && vote.scoreRequiredForBoard() != null
+                && vote.yesVotes() == vote.scoreRequiredForBoard())
             hint += " The vote reached the threshold exactly.";
         return Optional.of(new StoryThread(StoryThread.Kind.EXECUTION, StoryThread.Relationship.CAUSAL,
             StoryThread.Importance.TURNING_POINT, supporting, hint,

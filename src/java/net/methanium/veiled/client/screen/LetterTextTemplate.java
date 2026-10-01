@@ -18,7 +18,11 @@ final class LetterTextTemplate {
     }
 
     static LetterParagraph translatedList(String key, List<LetterSpan> values, String joinKey) {
-        Map<String, LetterSpan> args = new HashMap<>();
+        return translatedList(key, values, joinKey, Map.of());
+    }
+
+    static LetterParagraph translatedList(String key, List<LetterSpan> values, String joinKey, Map<String, LetterSpan> arguments) {
+        Map<String, LetterSpan> args = new HashMap<>(arguments);
         var tokens = new StringBuilder();
         for (int index = 0; index < values.size(); index++) {
             String argument = "item_" + index;

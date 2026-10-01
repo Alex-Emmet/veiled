@@ -50,14 +50,17 @@ public final class RosterPreflight {
             errors.add("Not enough absent Villager roles for Drunk apparent identities: "
                 + absentVillagers + " available, " + drunkClaims + " required.");
         }
-        if (absentVillagers < instigatorClaims) {
+        long availableVillagerClaims = absentVillagers - drunkClaims;
+        if (availableVillagerClaims < instigatorClaims) {
             errors.add("Not enough absent Villager roles for Instigator safe claims: "
-                + absentVillagers + " available, " + instigatorClaims + " required.");
+                + availableVillagerClaims + " available after reserving Drunk apparent identities, "
+                + instigatorClaims + " required.");
         }
-        if (roster.containsRole("snitch")) {
-            long absentGood = rolePool.stream().map(content::role).filter(role -> role.team() == Team.GOOD)
-                .filter(role -> !roster.containsRole(role.id())).count();
-            if (absentGood < 3) errors.add("Not enough absent Good roles for Snitch safe claims: " + absentGood);
+        for (RoleDefinition role : roster.selectedRoles()) {
+            var context = new RoleSetupConstraintContext(role, configuration, roster, content, drunkClaims);
+            for (RoleSetupConstraint constraint : role.setupConstraints()) {
+                constraint.validate(context).ifPresent(errors::add);
+            }
         }
         return List.copyOf(errors);
     }

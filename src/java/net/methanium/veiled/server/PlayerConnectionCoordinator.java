@@ -64,10 +64,6 @@ final class PlayerConnectionCoordinator {
         boolean changed = manager.waitingRoster.setState(playerId, knownName, state);
         boolean after = manager.waitingRoster.participates(playerId, online);
         if (changed) manager.waitingRosterStore.save(manager.waitingRoster);
-        if (changed) {
-            ServerPlayer player = manager.server.getPlayerList().getPlayer(playerId);
-            if (player != null) manager.commandTreeSync.refresh(player);
-        }
         if (before != after) manager.configuration.markRoleSetupDirty();
     }
 

@@ -27,6 +27,11 @@ public final class ContentValidator {
         net.methanium.veiled.game.core.CoreRoleParameters.validate();
         for (RoleDefinition role : RoleRegistry.all()) {
             for (String abilityId : role.abilityIds()) AbilityRegistry.get(abilityId);
+            var identity = new net.methanium.veiled.game.information.registration.RegistrationIdentity(role.id(), role.team(), role.archetype());
+            for (var binding : role.registrationModifiers()) {
+                if (binding.modifier().publicPossibilities(java.util.List.copyOf(RoleRegistry.all()), identity).isEmpty())
+                    throw new IllegalArgumentException("Registration modifier has no public possibilities: " + role.id());
+            }
             if (role.scores() == null
                     || role.scores().complexity() < 0 || role.scores().stability() < 1
                     || role.scores().mimicry() < RoleScores.MIMICRY_NOT_APPLICABLE) {

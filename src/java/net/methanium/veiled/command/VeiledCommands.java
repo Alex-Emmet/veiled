@@ -13,13 +13,14 @@ public final class VeiledCommands {
             ParticipationCommands.register(root);
             MatchCommands.register(root);
             PlayerAdminCommands.register(root);
-            PresetCommands.register(root);
-            RoleCommands.register(root);
             RosterCommands.register(root);
+            RoleCommands.register(root);
+            SettingsCommands.register(root);
             MapCommands.register(root);
+            EditorCommands.register(root);
             ConfigCommands.register(root);
             AuditCommands.register(root);
-            CleanupCommands.register(root);
+            MaintenanceCommands.register(root);
 
             root.then(Commands.literal("help").executes(context -> showHelp(dispatcher, context, ""))
                 .then(Commands.argument("path", com.mojang.brigadier.arguments.StringArgumentType.greedyString())

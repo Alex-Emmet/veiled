@@ -104,9 +104,6 @@ final class MapPreviewCoordinator {
     void exitMapPreview(UUID playerId) {
         if (pendingPreviews.containsKey(playerId)) cancelledPreviews.add(playerId);
         else releaseMapPreview(playerId);
-        ServerPlayer player = manager.server.getPlayerList().getPlayer(playerId);
-        if (player != null) manager.commandTreeSync.refresh(player);
-        manager.syncCommandVisibility();
     }
 
     void releaseMapPreview(UUID playerId) {

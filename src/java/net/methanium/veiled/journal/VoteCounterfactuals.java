@@ -14,8 +14,9 @@ final class VoteCounterfactuals {
     }
 
     static Optional<Boolean> wouldQualifyWithout(List<VoteRecord> votes, VoteOutcomeRecord outcome) {
-        if (outcome.thresholdBypassed() || !outcome.qualificationBlockSources().isEmpty()) return Optional.empty();
+        if (outcome.thresholdBypassed() || !outcome.qualificationBlocks().isEmpty()
+                || outcome.scoreRequiredForBoard() == null) return Optional.empty();
         long removed = votes.stream().filter(VoteRecord::effectiveYes).count();
-        return Optional.of(outcome.yesVotes() - removed >= outcome.qualificationScore());
+        return Optional.of(outcome.yesVotes() - removed >= outcome.scoreRequiredForBoard());
     }
 }

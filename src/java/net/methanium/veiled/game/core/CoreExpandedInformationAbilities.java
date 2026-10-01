@@ -79,8 +79,10 @@ final class CoreExpandedInformationAbilities {
             }
             if (clockwise == Integer.MAX_VALUE) throw new IllegalStateException("Shugenja has no Evil registration");
             boolean result = clockwise == anticlockwise ? context.session().random().chance(0.5) : clockwise < anticlockwise;
-            observe(out, intent.actorId(), InformationSubject.none(), InformationValue.yesNo(result),
-                InformationRecipientPolicy.ALIVE_ONLY, InformationDomains.booleanResult());
+            var request = net.methanium.veiled.game.action.ObservationRequest.modifiable(intent.actorId(), InformationSubject.none(),
+                ObservationType.BOOLEAN_RESULT, InformationValue.yesNo(result), InformationRecipientPolicy.ALIVE_ONLY,
+                net.methanium.veiled.game.information.PublicBooleanDomains.nearestEvilDirection(intent.actorId()));
+            net.methanium.veiled.game.information.InformationSafety.observeIfAmbiguous(context, out, request);
             return true;
         });
         AbilityBuilders.nightAction("seamstress_info", TargetRules.exactlyLivingPlayers(2, false),
@@ -89,8 +91,10 @@ final class CoreExpandedInformationAbilities {
             (context, intent, out) -> {
                 var players = ((AbilityTarget.PlayerListTarget) intent.target()).players();
                 boolean same = context.registration().resolve(players.get(0)).team() == context.registration().resolve(players.get(1)).team();
-                observe(out, intent.actorId(), InformationSubject.players(players), InformationValue.yesNo(same),
-                    InformationRecipientPolicy.ALIVE_OR_DEAD, InformationDomains.booleanResult());
+                var request = net.methanium.veiled.game.action.ObservationRequest.modifiable(intent.actorId(), InformationSubject.players(players),
+                    ObservationType.BOOLEAN_RESULT, InformationValue.yesNo(same), InformationRecipientPolicy.ALIVE_OR_DEAD,
+                    net.methanium.veiled.game.information.PublicBooleanDomains.sameTeam(intent.actorId(), "seamstress", players.get(0), players.get(1)));
+                net.methanium.veiled.game.information.InformationSafety.observeIfAmbiguous(context, out, request);
                 return true;
             });
         AbilityBuilders.requiredNightAction("chambermaid_info", TargetRules.exactlyLivingPlayers(2, false),
@@ -113,10 +117,16 @@ final class CoreExpandedInformationAbilities {
             });
         AbilityBuilders.startInfo("snitch_safe_claims", (context, intent, out) -> {
             for (var recipient : context.session().playersBySeat()) {
-                if (recipient.role().startingDefinition().archetype() != RoleArchetype.ACCOMPLICE) continue;
+                var archetype = recipient.role().startingDefinition().archetype();
+                if (archetype == RoleArchetype.INSTIGATOR) {
+                    out.knowledge(new KnowledgeGrant(recipient.id(), new KnowledgeEntry(ObservationType.CUSTOM,
+                        InformationSubject.none(), InformationValue.player(intent.actorId()), "snitch_identity",
+                        0, net.methanium.veiled.game.MatchPhase.STARTING)));
+                }
+                if (archetype != RoleArchetype.ACCOMPLICE) continue;
                 var claims = context.session().roleKnowledge().randomAbsentRoles(3, role -> role.team() == Team.GOOD, context.session().random());
                 out.knowledge(new KnowledgeGrant(recipient.id(), new KnowledgeEntry(ObservationType.ROLE_ABSENT,
-                    InformationSubject.none(), InformationValue.roles(claims.stream().map(RoleDefinition::id).toList()), "snitch_safe_claims",
+                    InformationSubject.player(intent.actorId()), InformationValue.roles(claims.stream().map(RoleDefinition::id).toList()), "snitch_safe_claims",
                     0, net.methanium.veiled.game.MatchPhase.STARTING)));
             }
             return true;

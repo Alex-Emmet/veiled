@@ -8,8 +8,7 @@ final class MapEditCommands {
     private MapEditCommands() {}
 
     static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> tree() {
-        var root = Commands.literal("edit").requires(source -> CommandPolicy.allowed(source, CommandCapability.OPEN_EDITOR)
-            || CommandPolicy.allowed(source, CommandCapability.USE_EDITOR) || CommandPolicy.allowed(source, CommandCapability.CANCEL_EDITOR))
+        var root = Commands.literal("edit").requires(CommandAccess::administratorPlayer)
             .then(Commands.argument("id", StringArgumentType.word()).requires(CommandAvailability.capability(CommandCapability.OPEN_EDITOR))
                 .suggests(MapCommandSuggestions::suggestEditableMapIds)
                 .executes(context -> CommandRunner.run(context, "Edit map", () -> {

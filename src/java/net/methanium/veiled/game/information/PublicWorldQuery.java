@@ -1,0 +1,96 @@
+package net.methanium.veiled.game.information;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.Predicate;
+import net.methanium.veiled.game.GameSession;
+import net.methanium.veiled.game.information.registration.RegistrationIdentity;
+import net.methanium.veiled.game.role.RoleDefinition;
+import net.methanium.veiled.game.role.RoleModifierLifePolicy;
+
+/** Searches complete legal rosters, without using other players' server-side identities. */
+public final class PublicWorldQuery {
+    private final GameSession session;
+    private final UUID observer;
+    private final Map<UUID, Predicate<RoleDefinition>> roles = new LinkedHashMap<>();
+    private record RegistrationSubject(UUID player, boolean alive) {}
+    private final Map<RegistrationSubject, Predicate<RegistrationIdentity>> registrations = new LinkedHashMap<>();
+    private record RoleWitness(List<UUID> players, Predicate<RoleDefinition> predicate) {}
+    private final List<RoleWitness> witnesses = new java.util.ArrayList<>();
+
+    public PublicWorldQuery(GameSession session, UUID observer, String observerRole) {
+        this.session = session;
+        this.observer = observer;
+        role(observer, candidate -> candidate.id().equals(observerRole));
+    }
+
+    public PublicWorldQuery role(UUID player, Predicate<RoleDefinition> predicate) {
+        roles.merge(player, predicate, Predicate::and);
+        return this;
+    }
+
+    public PublicWorldQuery somePlayer(List<UUID> players, Predicate<RoleDefinition> predicate) {
+        witnesses.add(new RoleWitness(List.copyOf(players), predicate));
+        return this;
+    }
+
+    public PublicWorldQuery registration(UUID player, Predicate<RegistrationIdentity> predicate) {
+        return registration(player, session.player(player).alive(), predicate);
+    }
+
+    public PublicWorldQuery registration(UUID player, boolean alive, Predicate<RegistrationIdentity> predicate) {
+        registrations.merge(new RegistrationSubject(player, alive), predicate, Predicate::and);
+        return this;
+    }
+
+    public boolean possible() {
+        var configuration = session.rosterConfiguration();
+        var absent = new java.util.HashSet<String>();
+        for (var entry : session.player(observer).knowledge().entries()) {
+            if (entry.source().equals("instigator_safe_claims") || entry.source().equals("snitch_safe_claims"))
+                absent.addAll(entry.value().roleIds());
+        }
+        var pool = configuration.possibleRoleIds().stream().map(session.content()::role).toList();
+        var constraints = session.playersBySeat().stream().map(player -> {
+            Predicate<RoleDefinition> predicate = roles.getOrDefault(player.id(), role -> true);
+            for (var entry : registrations.entrySet()) {
+                if (entry.getKey().player().equals(player.id())) predicate = predicate.and(role ->
+                    identities(role, entry.getKey().alive()).stream().anyMatch(entry.getValue()));
+            }
+            return pool.stream().filter(role -> !absent.contains(role.id())).filter(predicate)
+                .map(RoleDefinition::id).collect(java.util.stream.Collectors.toSet());
+        }).toList();
+        return possibleWithWitnesses(configuration, constraints, 0);
+    }
+
+    private boolean possibleWithWitnesses(net.methanium.veiled.game.role.RosterConfiguration configuration,
+            List<java.util.Set<String>> constraints, int index) {
+        if (index == witnesses.size()) return session.information().publicWorldPossible(configuration, constraints);
+        var witness = witnesses.get(index);
+        var players = session.playersBySeat();
+        for (UUID player : witness.players()) {
+            int seat = java.util.stream.IntStream.range(0, players.size()).filter(slot -> players.get(slot).id().equals(player))
+                .findFirst().orElseThrow();
+            var allowed = constraints.get(seat).stream().filter(id -> witness.predicate().test(session.content().role(id)))
+                .collect(java.util.stream.Collectors.toSet());
+            if (allowed.isEmpty()) continue;
+            var narrowed = new java.util.ArrayList<>(constraints);
+            narrowed.set(seat, allowed);
+            if (possibleWithWitnesses(configuration, narrowed, index + 1)) return true;
+        }
+        return false;
+    }
+
+    private List<RegistrationIdentity> identities(RoleDefinition role, boolean alive) {
+        var pool = session.possibleRoleIds().stream().map(session.content()::role).toList();
+        List<RegistrationIdentity> values = List.of(new RegistrationIdentity(role.id(), role.team(), role.archetype()));
+        for (var binding : role.registrationModifiers()) {
+            if (!alive && binding.lifePolicy() != RoleModifierLifePolicy.ALIVE_OR_DEAD) continue;
+            values = values.stream().flatMap(identity -> binding.modifier().publicPossibilities(pool, identity).stream())
+                .distinct().toList();
+        }
+        return values;
+    }
+}

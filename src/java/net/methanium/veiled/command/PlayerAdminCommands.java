@@ -16,10 +16,11 @@ final class PlayerAdminCommands {
     private PlayerAdminCommands() {}
 
     static void register(com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> root) {
-        root.then(Commands.literal("player").requires(VeiledPermissions::canAdminister)
-            .then(Commands.argument("player", EntityArgument.player())
-                .executes(context -> CommandRunner.run(context, "Show player", () ->
-                    showPlayerInfo(context.getSource(), EntityArgument.getPlayer(context, "player"))))));
+        root.then(Commands.literal("player").requires(CommandAccess::administrator)
+            .then(Commands.literal("show")
+                .then(Commands.argument("player", EntityArgument.player())
+                    .executes(context -> CommandRunner.run(context, "Show player", () ->
+                        showPlayerInfo(context.getSource(), EntityArgument.getPlayer(context, "player")))))));
     }
 
     private static int showPlayerInfo(CommandSourceStack source, ServerPlayer target) {

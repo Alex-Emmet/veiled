@@ -2,7 +2,6 @@ package net.methanium.veiled.game.core;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.LinkedHashSet;
 import java.util.UUID;
 
 import net.methanium.veiled.game.ability.AbilityExecutionMode;
@@ -13,7 +12,6 @@ import net.methanium.veiled.game.death.DeathInterception;
 import net.methanium.veiled.game.death.DeathRequest;
 import net.methanium.veiled.game.death.LethalImmunityRule;
 import net.methanium.veiled.game.information.registration.RegistrationContext;
-import net.methanium.veiled.game.information.registration.RegistrationIdentity;
 import net.methanium.veiled.game.information.registration.RegistrationModifier;
 import net.methanium.veiled.game.meeting.VoteModifier;
 import net.methanium.veiled.game.meeting.BoardQualificationRule;
@@ -70,10 +68,18 @@ public final class CoreRoles {
         villager("flowergirl", scores(1, 2, 3), "flowergirl_info");
         villager("dreamer", scores(2, 2, 2), "dreamer_info");
         villager("coroner", scores(1, 4, 3), "coroner_info");
-        villager("steward", scores(1, 4, 4), "steward_info");
-        villager("knight", scores(1, 4, 4), "knight_info");
-        villager("noble", scores(1, 4, 4), "noble_info");
-        villager("shugenja", scores(1, 4, 4), "shugenja_info");
+        startingVillager("steward", scores(1, 4, 4), "steward_info",
+            net.methanium.veiled.game.role.RoleSetupConstraints.alternativeSubjects(1),
+            net.methanium.veiled.game.role.RoleSetupConstraints.otherRegistrations(1, role -> role.team() == Team.GOOD));
+        startingVillager("knight", scores(1, 4, 4), "knight_info",
+            net.methanium.veiled.game.role.RoleSetupConstraints.alternativeSubjects(2),
+            net.methanium.veiled.game.role.RoleSetupConstraints.otherRegistrations(2, role -> role.archetype() != RoleArchetype.INSTIGATOR));
+        startingVillager("noble", scores(1, 4, 4), "noble_info",
+            net.methanium.veiled.game.role.RoleSetupConstraints.alternativeSubjects(3),
+            net.methanium.veiled.game.role.RoleSetupConstraints.otherRegistrations(2, role -> role.team() == Team.GOOD),
+            net.methanium.veiled.game.role.RoleSetupConstraints.otherRegistrations(1, role -> role.team() == Team.BAD));
+        startingVillager("shugenja", scores(1, 4, 4), "shugenja_info",
+            net.methanium.veiled.game.role.RoleSetupConstraints.otherRegistrations(1, role -> role.team() == Team.BAD));
         villager("seamstress", scores(2, 3, 4), "seamstress_info");
         villager("chambermaid", scores(2, 2, 3), "chambermaid_info");
         villager("nightwatchman", scores(1, 3, 1), "nightwatchman_info");
@@ -87,7 +93,9 @@ public final class CoreRoles {
 
         burdener("butler", scores(1, 4, 4), List.of("butler_pick_master", "butler_clear_master"), RosterModifiers.NONE,
             List.of(RoleModifierBinding.aliveOnly(butlerVote())), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
-        burdener("drunk", scores(2, 4, 2), List.of(), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), drunkSetup());
+        RoleRegistry.register(new RoleDefinition("drunk", text("drunk"), Team.GOOD, RoleArchetype.BURDENER,
+            List.of(), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), scores(2, 4, 2), drunkSetup(), List.of(), List.of())
+            .withSetupConstraints(net.methanium.veiled.game.role.RoleSetupConstraints.apparentVillager()));
         register("recluse", RoleArchetype.BURDENER, Team.GOOD, scores(2, 4, 4), List.of(), RosterModifiers.NONE,
             List.of(), List.of(), List.of(RoleModifierBinding.persistsAfterDeath(recluseRegistration())), List.of(),
             RoleSetupHooks.NONE, List.of(), List.of());
@@ -95,7 +103,10 @@ public final class CoreRoles {
             List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE,
             List.of(StandardWinRules.SAINT_EXECUTED), List.of());
         burdener("moonchild", scores(2, 3, 2), "moonchild_choice", "moonchild_resolve");
-        burdener("snitch", scores(0, 4, 4), "snitch_safe_claims");
+        RoleRegistry.register(new RoleDefinition("snitch", text("snitch"), Team.GOOD, RoleArchetype.BURDENER,
+            List.of("snitch_safe_claims"), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), scores(0, 4, 4),
+            RoleSetupHooks.NONE, List.of(), List.of())
+            .withSetupConstraints(net.methanium.veiled.game.role.RoleSetupConstraints.absentClaims("Snitch safe claims", 3, role -> role.team() == Team.GOOD)));
         burdener("zealot", scores(1, 4, 4), List.of(), RosterModifiers.NONE,
             List.of(RoleModifierBinding.aliveOnly(CoreExpandedRoleRules.zealotVote())), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
         register("klutz", RoleArchetype.BURDENER, Team.GOOD, scores(1, 4, 2), List.of("klutz_choice"), RosterModifiers.NONE,
@@ -133,10 +144,14 @@ public final class CoreRoles {
     private static BoardQualificationRule advocateProtection() {
         return context -> {
             var nominee = context.session().player(context.nomination().nominee());
-            boolean protectedTarget = context.session().statuses()
-                .find(nominee, CoreStatuses.ADVOCATE_PROTECTION, context.owner().id()).isPresent();
-            if (!protectedTarget || context.baseYes(context.owner().id())) return java.util.Optional.empty();
-            return java.util.Optional.of(new BoardQualificationBlock(context.owner().id(), "advocate"));
+            var protection = context.session().statuses()
+                .find(nominee, CoreStatuses.ADVOCATE_PROTECTION, context.owner().id());
+            if (protection.isEmpty() || context.baseYes(context.owner().id())) return java.util.Optional.empty();
+            var status = protection.get();
+            var source = status.source();
+            return java.util.Optional.of(new BoardQualificationBlock(source.actor(),
+                context.owner().role().definition().id(), "advocate_requires_base_yes",
+                source.abilityInstanceId(), source.abilityId(), status.definition().id(), status.appliedRound()));
         };
     }
 
@@ -177,10 +192,14 @@ public final class CoreRoles {
 
     private static RoleSetupHook drunkSetup() {
         return (session, player, role) -> {
+            var context = new net.methanium.veiled.game.role.RoleSetupConstraintContext(role.definition(),
+                session.rosterConfiguration(), session.roster(), session.content(),
+                session.roster().selectedRoles().stream().filter(selected -> selected.id().equals("drunk")).count());
             List<RoleDefinition> possible = session.possibleRoleIds().stream()
                 .map(session.content()::role)
                 .filter(candidate -> candidate.archetype() == RoleArchetype.VILLAGER)
                 .filter(candidate -> !session.roster().containsRole(candidate.id()))
+                .filter(candidate -> net.methanium.veiled.game.role.RoleSetupConstraints.canAppearAs(context, candidate))
                 .toList();
             if (possible.isEmpty()) return;
             RoleDefinition apparent = session.random(net.methanium.veiled.game.RandomDomain.SETUP_INFORMATION).choose(possible);
@@ -196,42 +215,25 @@ public final class CoreRoles {
     }
 
     private static RegistrationModifier recluseRegistration() {
-        return (context, current) -> {
-            var possibilities = new LinkedHashSet<RegistrationIdentity>();
-            possibilities.add(current);
-            context.session().possibleRoleIds().stream()
-                .map(context.session().content()::role)
-                .filter(role -> role.team() == Team.BAD)
-                .filter(role -> role.archetype() == RoleArchetype.ACCOMPLICE
-                    || role.archetype() == RoleArchetype.INSTIGATOR)
-                .map(role -> new RegistrationIdentity(role.id(), role.team(), role.archetype()))
-                .forEach(possibilities::add);
-            return List.copyOf(possibilities);
-        };
+        return RegistrationModifier.alternatives(role -> role.team() == Team.BAD
+            && (role.archetype() == RoleArchetype.ACCOMPLICE || role.archetype() == RoleArchetype.INSTIGATOR));
     }
 
     private static RegistrationModifier spyRegistration() {
-        return (context, current) -> {
-            var possibilities = new LinkedHashSet<RegistrationIdentity>();
-            possibilities.add(current);
-            context.session().possibleRoleIds().stream()
-                .map(context.session().content()::role)
-                .filter(role -> role.team() == Team.GOOD && role.archetype() == RoleArchetype.VILLAGER)
-                .map(role -> new RegistrationIdentity(role.id(), role.team(), role.archetype()))
-                .forEach(possibilities::add);
-            return List.copyOf(possibilities);
-        };
+        return RegistrationModifier.alternatives(role -> role.team() == Team.GOOD && role.archetype() == RoleArchetype.VILLAGER);
     }
 
     private static RoleTextKeys text(String id) {
         String timing = switch (id) {
-            case "washerwoman", "librarian", "investigator", "chef", "clockmaker", "steward", "knight", "noble", "shugenja", "snitch" -> "timing.veiled.start";
+            case "washerwoman", "librarian", "investigator", "chef", "clockmaker", "steward", "knight", "noble", "shugenja" -> "timing.veiled.start";
+            case "snitch" -> "timing.veiled.game_start";
             case "seamstress", "nightwatchman" -> "timing.veiled.once_per_game_night";
             case "professor" -> "timing.veiled.once_per_game_night_except_first";
             case "chambermaid" -> "timing.veiled.each_night";
             case "exorcist" -> "timing.veiled.each_night_except_first";
             case "farmer" -> "timing.veiled.when_die_at_night";
-            case "zealot", "mastermind" -> "timing.veiled.passive";
+            case "zealot" -> "timing.veiled.passive";
+            case "mastermind" -> "timing.veiled.instigator_executed";
             case "klutz" -> "timing.veiled.when_die";
             case "fang_gu" -> "timing.veiled.start_each_night_except_first";
             case "empath", "fortune_teller", "dreamer", "poisoner" -> "timing.veiled.each_night";
@@ -268,6 +270,13 @@ public final class CoreRoles {
 
     private static void villager(String id, RoleScores scores, String... abilities) {
         villager(id, scores, List.of(abilities), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
+    }
+
+    private static void startingVillager(String id, RoleScores scores, String ability,
+            net.methanium.veiled.game.role.RoleSetupConstraint... constraints) {
+        RoleRegistry.register(new RoleDefinition(id, text(id), Team.GOOD, RoleArchetype.VILLAGER,
+            List.of(ability), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), scores,
+            RoleSetupHooks.NONE, List.of(), List.of()).withSetupConstraints(constraints));
     }
 
     private static void villager(String id, RoleScores scores, List<String> abilities, RosterModifier modifier,

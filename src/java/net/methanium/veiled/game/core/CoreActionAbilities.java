@@ -121,8 +121,11 @@ final class CoreActionAbilities {
                 boolean instigator = targets.stream().anyMatch(target ->
                     context.registration().resolve(target).archetype() == RoleArchetype.INSTIGATOR
                     || target.equals(redHerring));
-                observe(effects, intent.actorId(), null, ObservationType.BOOLEAN_RESULT, InformationValue.yesNo(instigator),
-                    InformationRecipientPolicy.ALIVE_ONLY, InformationDomains.booleanResult());
+                var request = net.methanium.veiled.game.action.ObservationRequest.modifiable(intent.actorId(),
+                    new net.methanium.veiled.game.information.InformationSubject.None(), ObservationType.BOOLEAN_RESULT,
+                    InformationValue.yesNo(instigator), InformationRecipientPolicy.ALIVE_ONLY,
+                    net.methanium.veiled.game.information.PublicBooleanDomains.fortuneTeller(intent.actorId(), targets));
+                net.methanium.veiled.game.information.InformationSafety.observeIfAmbiguous(context, effects, request);
                 return true;
             });
         AbilityBuilders.requiredNightAction("monk_protect", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),

@@ -24,7 +24,7 @@ class MapEditorWorldControllerCleanupTest {
         registry.bind(editor, runtime);
         WorldHost worldHost = new FailingReleaseWorldHost();
         MapEditorWorldController controller = new MapEditorWorldController(
-            null, null, null, null, worldHost, null, registry, () -> {});
+            null, null, null, null, worldHost, null, registry);
 
         assertFalse(controller.releaseOrDefer(runtime, editor, "Cancelled map edit"));
 

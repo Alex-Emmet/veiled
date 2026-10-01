@@ -25,7 +25,6 @@ public final class MapEditorWorldController {
     private final WorldHost worlds;
     private final MapRevisionCommitter revisionCommitter;
     private final EditorRuntimeRegistry runtimes;
-    private final Runnable availabilityChanged;
     private final Map<String, RuntimeMap> deferredCleanup = new HashMap<>();
     private final Map<UUID, PendingEditor> pending = new HashMap<>();
 
@@ -51,8 +50,7 @@ public final class MapEditorWorldController {
 
     public MapEditorWorldController(MinecraftServer server, ServerNextTickQueue nextTick,
             MapAdministrationService maps, MapRepository repository, WorldHost worlds,
-            MapRevisionCommitter revisionCommitter, EditorRuntimeRegistry runtimes,
-            Runnable availabilityChanged) {
+            MapRevisionCommitter revisionCommitter, EditorRuntimeRegistry runtimes) {
         this.server = server;
         this.nextTick = nextTick;
         this.maps = maps;
@@ -60,7 +58,6 @@ public final class MapEditorWorldController {
         this.worlds = worlds;
         this.revisionCommitter = revisionCommitter;
         this.runtimes = runtimes;
-        this.availabilityChanged = availabilityChanged;
     }
 
     public void open(ServerPlayer editor, String mapId) {
@@ -197,7 +194,6 @@ public final class MapEditorWorldController {
             });
             return ready;
         });
-        availabilityChanged.run();
     }
 
     public void tick() {
@@ -205,13 +201,11 @@ public final class MapEditorWorldController {
             if (work.ready == null) continue;
             if (!work.ready.isDone()) continue;
             pending.remove(work.editor.getUUID(), work);
-            availabilityChanged.run();
             try {
                 work.ready.getNow(null);
                 if (!work.cancelled && work.editor.level().getServer().getPlayerList()
                         .getPlayer(work.editor.getUUID()) == work.editor) {
                     work.open.accept(work.runtime);
-                    availabilityChanged.run();
                     if (work.prepare) continue;
                 }
             } catch (RuntimeException failure) {
@@ -222,7 +216,6 @@ public final class MapEditorWorldController {
             if (work.runtime == null) continue;
             runtimes.remove(work.editor.getUUID(), work.runtime);
             maps.abandonStaleSession(work.editor.getUUID());
-            availabilityChanged.run();
             try { discard(work.editor, work.runtime); }
             catch (RuntimeException cleanup) {
                 deferredCleanup.put(work.runtime.runtimeId(), work.runtime);
@@ -250,7 +243,6 @@ public final class MapEditorWorldController {
     public void savePrepared(ServerPlayer editor, MapDefinition definition) {
         RuntimeMap runtime = runtimes.require(editor.getUUID());
         revisionCommitter.commit(runtime, definition, () -> maps.commitSave(editor, definition));
-        availabilityChanged.run();
         if (!evacuateAndReleaseOrDefer(editor, runtime, "Saved map " + definition.id())) {
             throw new VeiledOperationException("Map was saved, but its editor runtime could not be released. The runtime was queued for cleanup.");
         }
@@ -260,7 +252,6 @@ public final class MapEditorWorldController {
         PendingEditor work = pending.get(editor.getUUID());
         if (work != null) {
             work.cancelled = true;
-            availabilityChanged.run();
             return;
         }
         RuntimeMap runtime = runtimes.get(editor.getUUID());
@@ -284,7 +275,6 @@ public final class MapEditorWorldController {
             }
         } finally {
             maps.cancel(editor);
-            availabilityChanged.run();
         }
         if (cleanupFailure != null) throw cleanupFailure;
     }
@@ -299,7 +289,6 @@ public final class MapEditorWorldController {
         if (existing != null && existing != runtime) {
             throw new IllegalStateException("Editor runtime cleanup collision: " + runtime.runtimeId());
         }
-        availabilityChanged.run();
     }
 
     private boolean releaseDeferredIfEmpty(RuntimeMap runtime) {
@@ -320,7 +309,6 @@ public final class MapEditorWorldController {
         for (RuntimeMap runtime : java.util.List.copyOf(deferredCleanup.values())) {
             if (releaseDeferredIfEmpty(runtime)) released++;
         }
-        if (released > 0) availabilityChanged.run();
         return released;
     }
 
@@ -342,7 +330,6 @@ public final class MapEditorWorldController {
                 else failure.addSuppressed(exception);
             }
         }
-        if (released > 0) availabilityChanged.run();
         if (failure != null) throw failure;
         return released;
     }

@@ -129,6 +129,7 @@ public final class DeathService {
                 if (owner.roleGeneration() != entry.roleGeneration() || !binding.active(session, owner)) continue;
                 LethalReplacement replacement = binding.modifier().resolve(
                     new LethalReplacementContext(session, owner, owner.role()), current);
+                replacement.causalFacts().forEach(fact -> session.ledger().causalFact(session.factContext(), fact));
                 for (var transform : replacement.transformations()) {
                     events.add(session.roles().transform(transform.target(), session.content().role(transform.newRoleId())));
                 }

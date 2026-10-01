@@ -61,17 +61,17 @@ final class CoreExpandedRoleRules {
             var succession = new DeathRequest(source, DeathCause.ABILITY,
                 List.of(new DeathSource(source, "fang_gu_succession", AttackKind.SPECIAL,
                     attack.get().sourceRole().team(), attack.get().sourceRole().archetype())), false);
-            context.session().ledger().causalFact(context.session().factContext(), new LethalReplacementRecord(
-                context.session().round(), source, "fang_gu", "fang_gu_kill", victim.id(), "fang_gu_succession"));
+            var replacementFact = new LethalReplacementRecord(
+                context.session().round(), source, "fang_gu", "fang_gu_kill", victim.id(), "fang_gu_succession");
             var ability = context.owner().abilities().stream().filter(instance -> instance.definition().id().equals("fang_gu_kill"))
                 .findFirst().orElse(null);
-            context.session().ledger().causalFact(context.session().factContext(), new RoleChangeCauseRecord(
+            var roleChangeFact = new RoleChangeCauseRecord(
                 context.session().round(), context.session().currentTick(), victim.id(), source, ability == null ? null : ability.instanceId(),
-                "fang_gu_kill", victim.role().definition().id(), "fang_gu"));
+                "fang_gu_kill", victim.role().definition().id(), "fang_gu");
             return new LethalReplacement(remainder, List.of(new RoleTransformEffect(source, victim.id(), "fang_gu")),
                 List.of(new RoleMemoryEffect.Set<>(source, CoreMemoryKeys.FANG_GU_LINEAGE_SPENT, true),
                     new RoleMemoryEffect.Set<>(victim.id(), CoreMemoryKeys.FANG_GU_LINEAGE_SPENT, true)),
-                List.of(), List.of(succession));
+                List.of(), List.of(replacementFact, roleChangeFact), List.of(succession));
         };
     }
 }

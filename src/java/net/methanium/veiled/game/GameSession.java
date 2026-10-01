@@ -448,6 +448,7 @@ public final class GameSession {
 
     public void resetAbilityUses(UseResetPolicy policy) {
         for (GamePlayer player : players()) {
+            if (!player.alive()) continue;
             for (AbilityInstance ability : player.abilities()) {
                 if (ability.definition().resetPolicy() == policy) ability.resetUses();
             }

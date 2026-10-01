@@ -196,8 +196,8 @@ public final class MatchJournal implements AutoCloseable {
         if (vote.placementScore() != vote.yesVotes()) {
             line("The nomination has " + vote.yesVotes() + " actual effective YES votes and a placement score of " + vote.placementScore() + ".");
         }
-        for (UUID source : vote.qualificationBlockSources()) {
-            line(format.player(source) + " blocks this nominee from qualifying for the execution board.");
+        for (var block : vote.qualificationBlocks()) {
+            line(QualificationNarrativeFormatter.describeBlock(format, block, vote.nominee()));
         }
         switch (update) {
             case BoardUpdate.Rejected ignored -> line(format.player(vote.nominee()) + " does not enter the execution board.");

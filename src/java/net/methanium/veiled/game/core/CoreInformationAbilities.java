@@ -170,8 +170,15 @@ final class CoreInformationAbilities {
             boolean value = context.session().ledger().nominationsToday(context.session().round()).stream()
                 .anyMatch(record -> record.nominatorRegistration() != null
                     && record.nominatorRegistration().archetype() == RoleArchetype.ACCOMPLICE);
-            observe(effects, intent.actorId(), null, ObservationType.BOOLEAN_RESULT, InformationValue.yesNo(value),
-                InformationRecipientPolicy.ALIVE_ONLY, InformationDomains.booleanResult());
+            var subjects = context.session().ledger().nominationsToday(context.session().round()).stream()
+                .map(record -> new net.methanium.veiled.game.information.PublicBooleanDomains.HistoricalSubject(
+                    record.nominator(), net.methanium.veiled.game.information.PublicBooleanDomains.aliveAt(
+                        context.session(), record.nominator(), record.round(), record.tick()))).distinct().toList();
+            var request = ObservationRequest.modifiable(intent.actorId(), InformationSubject.none(), ObservationType.BOOLEAN_RESULT,
+                InformationValue.yesNo(value), InformationRecipientPolicy.ALIVE_ONLY,
+                net.methanium.veiled.game.information.PublicBooleanDomains.anyRegistration(intent.actorId(), "town_crier", subjects,
+                    RoleArchetype.ACCOMPLICE));
+            net.methanium.veiled.game.information.InformationSafety.observeIfAmbiguous(context, effects, request);
             return true;
         });
         AbilityBuilders.nightlyInfo("flowergirl_info", AbilityAvailability.NOT_FIRST_NIGHT, DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
@@ -179,15 +186,23 @@ final class CoreInformationAbilities {
                 .anyMatch(record -> record.lockedIntent() == VoteIntent.YES
                     && record.voterRegistration() != null
                     && record.voterRegistration().archetype() == RoleArchetype.INSTIGATOR);
-            observe(effects, intent.actorId(), null, ObservationType.BOOLEAN_RESULT, InformationValue.yesNo(value),
-                InformationRecipientPolicy.ALIVE_ONLY, InformationDomains.booleanResult());
+            var subjects = context.session().ledger().votesToday(context.session().round()).stream()
+                .filter(record -> record.lockedIntent() == VoteIntent.YES)
+                .map(record -> new net.methanium.veiled.game.information.PublicBooleanDomains.HistoricalSubject(
+                    record.voter(), record.aliveAtLock())).distinct().toList();
+            var request = ObservationRequest.modifiable(intent.actorId(), InformationSubject.none(), ObservationType.BOOLEAN_RESULT,
+                InformationValue.yesNo(value), InformationRecipientPolicy.ALIVE_ONLY,
+                net.methanium.veiled.game.information.PublicBooleanDomains.anyRegistration(intent.actorId(), "flowergirl", subjects,
+                    RoleArchetype.INSTIGATOR));
+            net.methanium.veiled.game.information.InformationSafety.observeIfAmbiguous(context, effects, request);
             return true;
         });
         AbilityBuilders.nightlyInfo("coroner_info", AbilityAvailability.NOT_FIRST_NIGHT, DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
             boolean value = context.session().ledger().deathsTonight(context.session().round()).stream()
                 .anyMatch(record -> record.causedByGoodAbility());
-            observe(effects, intent.actorId(), null, ObservationType.BOOLEAN_RESULT, InformationValue.yesNo(value),
-                InformationRecipientPolicy.ALIVE_ONLY, InformationDomains.booleanResult());
+            var request = ObservationRequest.modifiable(intent.actorId(), InformationSubject.none(), ObservationType.BOOLEAN_RESULT,
+                InformationValue.yesNo(value), InformationRecipientPolicy.ALIVE_ONLY, CorePublicNightHistory.coroner(intent.actorId()));
+            net.methanium.veiled.game.information.InformationSafety.observeIfAmbiguous(context, effects, request);
             return true;
         });
         AbilityBuilders.nightlyImmediateInfo("spy_grimoire", AbilityAvailability.ALWAYS,

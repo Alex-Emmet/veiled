@@ -52,18 +52,17 @@ final class MapCommands {
                     int released = CommandManagers.require(context.getSource()).cleanupMapRuntimes();
                     CommandOutput.send(context.getSource(), "Released " + released + " deferred map runtime(s).");
                 })))
-            .then(Commands.literal("copy").requires(CommandAvailability.capability(CommandCapability.OPEN_EDITOR))
-                .then(Commands.argument("source-map", StringArgumentType.word()).suggests(MapCommandSuggestions::suggestCloneSourceIds)
-                    .then(Commands.argument("new-map", StringArgumentType.word())
+            .then(Commands.literal("clone").requires(CommandAccess::administratorPlayer)
+                .then(Commands.argument("source", StringArgumentType.word()).suggests(MapCommandSuggestions::suggestCloneSourceIds)
+                    .then(Commands.argument("new", StringArgumentType.word())
                         .executes(context -> CommandRunner.run(context, "Clone map", () -> {
                             var source = context.getSource();
                             CommandManagers.require(source).forkMap(source.getPlayerOrException(),
-                                StringArgumentType.getString(context, "source-map"),
-                                StringArgumentType.getString(context, "new-map"));
+                                StringArgumentType.getString(context, "source"),
+                                StringArgumentType.getString(context, "new"));
                             CommandOutput.send(source, "Loading the map clone for editing.");
                         })))))
-            .then(Commands.literal("preview").requires(source -> CommandPolicy.allowed(source, CommandCapability.OPEN_PREVIEW)
-                    || CommandPolicy.allowed(source, CommandCapability.CLOSE_PREVIEW))
+            .then(Commands.literal("preview").requires(CommandAccess::administratorPlayer)
                 .then(Commands.literal("exit").requires(CommandAvailability.capability(CommandCapability.CLOSE_PREVIEW))
                     .executes(context -> CommandRunner.run(context, "Exit map preview", () -> {
                         var source = context.getSource();
@@ -94,7 +93,7 @@ final class MapCommands {
                         CommandManagers.require(context.getSource()).deleteMap(StringArgumentType.getString(context, "id"));
                         CommandOutput.send(context.getSource(), "Map metadata and template deleted.");
                     })))))
-            .then(MapEditCommands.tree()));
+            .then(MapEditorOpenCommand.tree()));
     }
 
     private static MapDefinition selectedMap(CommandSourceStack source) {

@@ -130,22 +130,30 @@ final class MeetingVotingCoordinator {
                 voteRegistrationSnapshots.get(voter)));
         }
         BoardPlacementResolution placement = new BoardPlacementResolver().resolve(session, currentVote);
-        BoardUpdate update = nominee.alive() && placement.qualifies()
-            ? meeting.executionBoard.consider(new BoardEntry(nominee.id(), placement.placementScore(), currentVote.nomination().nominationId()))
-            : new BoardUpdate.Rejected();
+        BoardUpdate update;
+        if (!nominee.alive()) update = new BoardUpdate.Rejected(BoardUpdate.RejectionReason.NOMINEE_NOT_LIVING, null);
+        else if (!placement.blocks().isEmpty()) update = new BoardUpdate.Rejected(BoardUpdate.RejectionReason.QUALIFICATION_BLOCKED, null);
+        else if (!placement.ordinaryThresholdMet() && !placement.thresholdBypassed())
+            update = new BoardUpdate.Rejected(BoardUpdate.RejectionReason.PASSING_THRESHOLD_NOT_MET, resolution.requiredCount());
+        else update = meeting.executionBoard.consider(new BoardEntry(nominee.id(), placement.placementScore(),
+            currentVote.nomination().nominationId()));
         List<UUID> shownYes = currentVote.lockedIntents().entrySet().stream()
             .filter(entry -> entry.getValue() == VoteIntent.YES).map(Map.Entry::getKey).toList();
         List<UUID> countedYes = resolution.effectiveVotes().entrySet().stream()
             .filter(entry -> entry.getValue() == EffectiveVoteState.YES).map(Map.Entry::getKey).toList();
-        int qualificationScore = switch (update) {
+        Integer scoreRequiredForBoard = switch (update) {
             case BoardUpdate.Added ignored -> resolution.requiredCount();
             case BoardUpdate.Replaced replaced -> Math.max(resolution.requiredCount(), replaced.removed().placementScore() + 1);
-            case BoardUpdate.Rejected ignored -> Integer.MAX_VALUE;
+            case BoardUpdate.Rejected rejected -> rejected.requiredPlacementScore();
         };
+        var rejectionReason = update instanceof BoardUpdate.Rejected rejected
+            ? net.methanium.veiled.game.history.VoteBoardRejectionReason.valueOf(rejected.reason().name()) : null;
         VoteOutcomeRecord outcome = session.ledger().voteOutcome(session.round(), currentVote.nomination().nominationId(), session.currentTick(),
             nominee.id(), shownYes, countedYes, resolution.yesCount(), resolution.requiredCount(),
-            qualificationScore, !(update instanceof BoardUpdate.Rejected), placement.placementScore(),
-            placement.thresholdBypassed(), placement.blocks().stream().map(BoardQualificationBlock::source).toList());
+            scoreRequiredForBoard, !(update instanceof BoardUpdate.Rejected), placement.placementScore(),
+            placement.thresholdBypassed(), placement.blocks().stream().map(block -> new net.methanium.veiled.game.history.QualificationBlockRecord(
+                block.sourceActor(), block.sourceRoleId(), block.ruleId(), block.sourceAbilityInstanceId(),
+                block.sourceAbilityId(), block.statusId(), block.statusAppliedRound())).toList(), rejectionReason);
         if (session.journal() != null) {
             session.journal().voteResolved(outcome, update);
         }

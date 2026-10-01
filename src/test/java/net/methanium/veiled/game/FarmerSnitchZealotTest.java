@@ -56,9 +56,10 @@ class FarmerSnitchZealotTest {
         var session = session("snitch", "poisoner", "assassin", "monk", "imp");
         session.roles().transform(session.players().get(3).id(), RoleRegistry.get("baron"));
         var result = resolve(session, 0, "snitch_safe_claims", new AbilityTarget.NoTarget());
-        assertEquals(Set.of(session.players().get(1).id(), session.players().get(2).id()), result.effects().knowledgeGrants().stream()
+        var claims = result.effects().knowledgeGrants().stream().filter(grant -> grant.entry().source().equals("snitch_safe_claims")).toList();
+        assertEquals(Set.of(session.players().get(1).id(), session.players().get(2).id()), claims.stream()
             .map(KnowledgeGrant::recipient).collect(java.util.stream.Collectors.toSet()));
-        for (var grant : result.effects().knowledgeGrants()) {
+        for (var grant : claims) {
             var ids = grant.entry().value().roleIds();
             assertEquals(3, Set.copyOf(ids).size());
             assertTrue(ids.stream().allMatch(id -> session.possibleRoleIds().contains(id) && !session.roster().containsRole(id)
@@ -68,7 +69,8 @@ class FarmerSnitchZealotTest {
         boolean overlap = false;
         for (int sample = 0; sample < 100; sample++) {
             ability(session.players().getFirst(), "snitch_safe_claims").resetUses();
-            var grants = resolve(session, 0, "snitch_safe_claims", new AbilityTarget.NoTarget()).effects().knowledgeGrants();
+            var grants = resolve(session, 0, "snitch_safe_claims", new AbilityTarget.NoTarget()).effects().knowledgeGrants().stream()
+                .filter(grant -> grant.entry().source().equals("snitch_safe_claims")).toList();
             seen.addAll(grants.getFirst().entry().value().roleIds());
             overlap |= grants.getFirst().entry().value().roleIds().stream().anyMatch(grants.getLast().entry().value().roleIds()::contains);
         }
@@ -85,6 +87,18 @@ class FarmerSnitchZealotTest {
             .anyMatch(error -> error.contains("Snitch safe claims")));
         Set<String> enough = new java.util.HashSet<>(tooSmall);
         enough.add("steward");
+        assertTrue(RosterPreflight.validate(configuration.withPossibleRoleIds(enough), session.roster(), session.content()).isEmpty());
+    }
+
+    @Test
+    void snitchPreflightReservesDrunkApparentRoleBeforeSafeClaims() {
+        var session = session("snitch", "drunk", "poisoner", "imp");
+        Set<String> tooSmall = Set.of("snitch", "drunk", "poisoner", "imp", "soldier", "slayer", "steward");
+        var configuration = new RosterConfiguration(session.roster().actualCounts(), tooSmall);
+        assertTrue(RosterPreflight.validate(configuration, session.roster(), session.content()).stream()
+            .anyMatch(error -> error.contains("Snitch safe claims")));
+        Set<String> enough = new java.util.HashSet<>(tooSmall);
+        enough.add("butler");
         assertTrue(RosterPreflight.validate(configuration.withPossibleRoleIds(enough), session.roster(), session.content()).isEmpty());
     }
 

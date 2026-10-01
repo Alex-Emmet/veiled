@@ -51,7 +51,7 @@ final class CoreExpandedActionAbilities {
 
     static void initialize() {
         AbilityBuilders.requiredNightAction("exorcist_choose", (context, target) ->
-                TargetRules.LIVING_PLAYER.valid(context, target) && previousExorcistTarget(context.session(), context.actor().id())
+                TargetRules.LIVING_PLAYER.valid(context, target) && previousExorcistTarget(context.session(), context.actor().id(), context.ability())
                     .map(previous -> !previous.equals(((AbilityTarget.PlayerTarget) target).playerId())).orElse(true),
             TargetSpec.player(TargetLifeRequirement.LIVING, true), CoreExpandedActionAbilities::exorcistTargetSpec,
             AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT, ActionPolicy.deferred(ResolutionStep.CONTROL)
@@ -108,15 +108,15 @@ final class CoreExpandedActionAbilities {
             });
     }
 
-    private static Optional<UUID> previousExorcistTarget(GameSession session, UUID actor) {
-        return session.ledger().selectedAbilityDecision(session.round() - 1, actor, "exorcist_choose")
+    private static Optional<UUID> previousExorcistTarget(GameSession session, UUID actor, AbilityInstance ability) {
+        return session.ledger().selectedAbilityDecision(session.round() - 1, actor, ability.instanceId())
             .flatMap(record -> record.target() instanceof AbilityTarget.PlayerTarget target
                 ? Optional.of(target.playerId()) : Optional.empty());
     }
 
     private static TargetSpec exorcistTargetSpec(TargetSpecContext context) {
         return TargetSpec.player(TargetLifeRequirement.LIVING, true).withExclusions(
-            previousExorcistTarget(context.session(), context.actor().id())
+            previousExorcistTarget(context.session(), context.actor().id(), context.ability())
                 .map(previous -> List.of(new TargetExclusion(previous, "tooltip.veiled.target.exorcist_previous")))
                 .orElseGet(List::of));
     }
@@ -126,7 +126,9 @@ final class CoreExpandedActionAbilities {
             (session, owner, ability, event) -> event instanceof GameEvent.PlayerExecuted executed
                 && owner.alive() && owner.role().memory().get(CoreMemoryKeys.MASTERMIND_ACTIVATION_ROUND).isEmpty()
                 && executed.execution().executedRole().archetype() == RoleArchetype.INSTIGATOR
-                && session.winConditions().wouldRuleProduceOutcome(StandardWinRules.GOOD_NO_INSTIGATOR_ID, Set.of("mastermind_hold")),
+                && session.winConditions().evaluateIgnoringSuppressions(Set.of("mastermind_hold"))
+                    .filter(outcome -> outcome.winningTeam() == Team.GOOD)
+                    .filter(outcome -> outcome.ruleId().equals(StandardWinRules.GOOD_NO_INSTIGATOR_ID)).isPresent(),
             OwnerLifePolicy.ALIVE_ONLY, -1, UseResetPolicy.NEVER, (context, intent, out) -> {
                 var execution = ((GameEvent.PlayerExecuted) context.event()).execution();
                 out.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), CoreMemoryKeys.MASTERMIND_ACTIVATION_ROUND, context.session().round()));

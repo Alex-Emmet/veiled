@@ -15,7 +15,9 @@ final class JournalKnowledgePresentations {
             JournalFormatter.join(value.roleIds().stream().map(id -> "the " + format.role(id)).toList())
                 + (value.roleIds().size() == 1 ? " was" : " were") + " not selected for this game";
         presentations = Map.ofEntries(
-            Map.entry("instigator_safe_claims", safeClaims), Map.entry("snitch_safe_claims", safeClaims),
+            Map.entry("instigator_safe_claims", safeClaims),
+            Map.entry("snitch_safe_claims", (subject, value) -> value.type() == net.methanium.veiled.game.information.InformationValueType.PLAYER
+                ? "information identifying " + format.player(value.player()) + " as the Snitch" : safeClaims.apply(subject, value)),
             Map.entry("steward_info", (subject, value) -> format.player(value.player()) + " registers as Good"),
             Map.entry("knight_info", (subject, value) -> "neither " + format.player(value.players().get(0)) + " nor "
                 + format.player(value.players().get(1)) + " registers as an Instigator"),

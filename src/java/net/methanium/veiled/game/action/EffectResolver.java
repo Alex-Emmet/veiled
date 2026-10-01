@@ -89,8 +89,10 @@ public final class EffectResolver {
 
     private void applyStatuses(List<AbilityResolution> results) {
         for (AbilityResolution result : results) {
+            EffectProvenance provenance = new EffectProvenance(result.intent().actorId(),
+                result.ability().instanceId(), result.ability().definition().id());
             for (StatusApplication status : result.effects().statusApplications()) {
-                session.statuses().apply(status);
+                session.statuses().apply(status, provenance);
                 if (session.phase() == MatchPhase.NIGHT_RESOLUTION) {
                     session.ledger().statusApplication(session.factContext(), new NightStatusApplicationRecord(
                         session.round(), session.currentTick(), result.intent().actorId(),

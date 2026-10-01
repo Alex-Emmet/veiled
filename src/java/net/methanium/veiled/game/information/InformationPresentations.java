@@ -9,7 +9,8 @@ import net.methanium.veiled.game.role.RoleArchetype;
 public final class InformationPresentations {
     private static final Map<String, InformationPresentation> PRESENTATIONS = Map.ofEntries(
         Map.entry("instigator_safe_claims", new InformationPresentation(InformationValueType.ROLES, ROLE_LIST, "safe_claim", IMMEDIATE, false, null)),
-        Map.entry("snitch_safe_claims", new InformationPresentation(InformationValueType.ROLES, ROLE_LIST, "safe_claim", IMMEDIATE, false, null)),
+        Map.entry("snitch_safe_claims", new InformationPresentation(InformationValueType.ROLES, ROLE_LIST, "snitch_safe_claim", IMMEDIATE, true, null)),
+        Map.entry("snitch_identity", new InformationPresentation(InformationValueType.PLAYER, PLAYER, "snitch_identity", IMMEDIATE, false, null)),
         Map.entry("steward_info", new InformationPresentation(InformationValueType.PLAYER, PLAYER, "steward", IMMEDIATE, false, null)),
         Map.entry("knight_info", new InformationPresentation(InformationValueType.PLAYERS, PLAYER_PAIR, "knight", IMMEDIATE, false, null)),
         Map.entry("noble_info", new InformationPresentation(InformationValueType.PLAYERS, PLAYER_TRIPLE, "noble", IMMEDIATE, false, null)),

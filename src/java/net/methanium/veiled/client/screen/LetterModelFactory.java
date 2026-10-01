@@ -57,9 +57,17 @@ final class LetterModelFactory {
             "villagers", LetterText.rosterCount("villager", counts.villagers()), "burdeners", LetterText.rosterCount("burdener", counts.burdeners()),
             "accomplices", LetterText.rosterCount("accomplice", counts.accomplices()), "instigators", LetterText.rosterCount("instigator", counts.instigators()))));
         Set<String> available = Set.copyOf(reference.availableRoleIds());
+        Set<String> guaranteed = Set.copyOf(reference.guaranteedRoleIds());
         for (String archetype : List.of("villager", "burdener", "accomplice", "instigator")) {
-            var roles = reference.roles().stream().filter(role -> available.contains(role.id())
+            var archetypeRoles = reference.roles().stream().filter(role -> available.contains(role.id())
                 && role.archetype().equalsIgnoreCase(archetype)).toList();
+            for (var role : archetypeRoles) {
+                if (guaranteed.contains(role.id())) {
+                    paragraphs.add(LetterTextTemplate.translated("letter.veiled.roster.guaranteed." + archetype,
+                        Map.of("role", LetterText.role(reference, role.id()))));
+                }
+            }
+            var roles = archetypeRoles.stream().filter(role -> !guaranteed.contains(role.id())).toList();
             if (roles.isEmpty()) continue;
             for (int index = 0; index < roles.size(); index++) {
                 List<LetterSpan> spans = new ArrayList<>();

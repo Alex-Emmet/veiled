@@ -26,6 +26,8 @@ public final class KnowledgePresentations {
         }, entry.subject().players()));
         register("instigator_safe_claims", KnowledgePresentations::safeClaims);
         register("snitch_safe_claims", KnowledgePresentations::safeClaims);
+        register("snitch_identity", (game, entry) -> Component.translatable("knowledge.veiled.snitch_identity",
+            KnowledgeTextFormatter.player(game, entry.value().player())));
     }
 
     private KnowledgePresentations() {}
@@ -44,12 +46,20 @@ public final class KnowledgePresentations {
     }
 
     private static Component safeClaims(PlayerGameView game, KnowledgeView entry) {
+        boolean snitch = entry.source().equals("snitch_safe_claims");
         var roles = entry.value().roleIds();
         var list = Component.empty();
         for (int index = 0; index < roles.size(); index++) {
-            if (index > 0) list.append(Component.literal(index == roles.size() - 1 ? (roles.size() == 2 ? " and " : ", and ") : ", "));
-            list.append(Component.translatable("knowledge.veiled.role_article", KnowledgeTextFormatter.role(game, roles.get(index))));
+            if (index > 0) {
+                String suffix = index < roles.size() - 1 ? "middle" : roles.size() == 2 ? "pair" : "last";
+                String prefix = snitch ? "letter.veiled.info.snitch_safe_claim.join." : "knowledge.veiled.safe_claim.join.";
+                list.append(Component.translatable(prefix + suffix));
+            }
+            var role = KnowledgeTextFormatter.role(game, roles.get(index));
+            list.append(snitch ? role : Component.translatable("knowledge.veiled.role_article", role));
         }
+        if (snitch) return Component.translatable("knowledge.veiled.snitch_safe_claim",
+            KnowledgeTextFormatter.player(game, entry.subject().players().getFirst()), list);
         return Component.translatable(roles.size() == 1 ? "knowledge.veiled.safe_claim.one" : "knowledge.veiled.safe_claim.many", list);
     }
 }

@@ -44,6 +44,8 @@ public final class EnglishCatalog {
     }
 
     public static String abilityName(String abilityId) {
+        String key = "ability.veiled." + abilityId + ".name";
+        if (hasText(key)) return text(key);
         return text(AbilityRegistry.get(abilityId).nameTranslationKey());
     }
 

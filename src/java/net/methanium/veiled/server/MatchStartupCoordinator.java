@@ -75,7 +75,6 @@ final class MatchStartupCoordinator {
                 return manager.worldHost.prepareMatchWorld(runtime);
             });
             pendingMatchStart = pending;
-            manager.refreshAllCommandTreesNow();
         } catch (RuntimeException failure) {
             pendingMatchStart = null;
             RuntimeException cleanupFailure = manager.shutdown.cleanupFailedStart(
@@ -104,7 +103,6 @@ final class MatchStartupCoordinator {
             manager.shutdown.finishRetryNotBeforeTick = 0;
             activeMatch = new ActiveMatch(pending.session(), pending.runtime());
             pending.session().start();
-            manager.refreshAllCommandTreesNow();
         } catch (RuntimeException failure) {
             activeMatch = null;
             RuntimeException cleanup = manager.shutdown.cleanupFailedStart(
@@ -112,8 +110,6 @@ final class MatchStartupCoordinator {
             if (cleanup != null && cleanup != failure) failure.addSuppressed(cleanup);
             net.methanium.veiled.Veiled.LOGGER.error("Could not start match {} after map preparation",
                 pending.matchId(), failure);
-        } finally {
-            manager.refreshAllCommandTreesNow();
         }
     }
 

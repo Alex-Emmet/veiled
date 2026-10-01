@@ -53,7 +53,8 @@ final class NarrativeSourceLabeler {
     }
 
     String effect(String abilityId) {
+        String abilityName = EnglishCatalog.abilityName(abilityId);
         var owners = content.allRoles().stream().filter(role -> role.abilityIds().contains(abilityId)).toList();
-        return owners.size() == 1 ? format.role(owners.getFirst().id()) + " ability" : "a recorded game effect";
+        return owners.size() == 1 ? format.role(owners.getFirst().id()) + " ability " + abilityName : abilityName;
     }
 }

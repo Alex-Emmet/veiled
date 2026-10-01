@@ -70,13 +70,13 @@ class ExpandedLockedInformationTest {
 
     @Test
     void lockedInformationCanDeliverUnreliableAlternativesAndConsumesOneUseAtLock() {
-        for (String role : List.of("seamstress", "nightwatchman")) {
+        for (String role : List.of("seamstress", "chambermaid", "nightwatchman")) {
             var session = session(role, "monk", "chef", "imp", "poisoner");
             var actor = session.players().getFirst();
             var ability = ability(actor, role + "_info");
             ability.setExecutionMode(AbilityExecutionMode.DUD);
             session.beginInitialNightForTesting(0);
-            var target = role.equals("seamstress") ? pair(session, 1, 2) : target(session, 1);
+            var target = role.equals("nightwatchman") ? target(session, 1) : pair(session, 1, 2);
             session.actions().select(actor.id(), ability.instanceId(), target);
             session.actions().forceResolveNightDecisions();
             session.actions().lockAllAndSnapshot();

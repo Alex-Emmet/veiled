@@ -15,10 +15,6 @@ import net.methanium.veiled.game.role.Team;
 public final class InformationDomains {
     private InformationDomains() {}
 
-    public static InformationDomain booleanResult() {
-        return booleans(true, true);
-    }
-
     public static InformationDomain values(Collection<InformationValue> values) {
         List<InformationValue> copy = List.copyOf(values);
         if (copy.isEmpty()) throw new IllegalArgumentException("Information domain cannot be empty");

@@ -3,15 +3,18 @@ package net.methanium.veiled.journal;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import net.methanium.veiled.game.information.InformationUnreliabilityCause;
+import net.methanium.veiled.game.information.Observation;
 import net.methanium.veiled.text.GameTerm;
 
 public final class NarrativeUnreliabilityRenderer {
-    public String describe(Set<InformationUnreliabilityCause> causes) {
+    public String describe(Observation observation) {
+        var causes = observation.provenance().unreliabilityCauses();
         if (causes.isEmpty()) return null;
         return String.join("; ", causes.stream().sorted().map(cause -> switch (cause) {
             case DUD_ABILITY -> "the information came from a Dud Ability";
             case POISONED -> "the source player was Poisoned";
-            case FORCED -> "another game effect allowed the information to be unreliable";
+            case FORCED -> EnglishCatalog.abilityName(observation.sourceAbilityId())
+                + " was recorded as producing unreliable information";
         }).toList());
     }
 

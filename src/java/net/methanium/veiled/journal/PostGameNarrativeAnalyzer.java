@@ -53,7 +53,7 @@ public final class PostGameNarrativeAnalyzer {
                 if (distorted) hint.append(" The undistorted mechanical result was ")
                     .append(information.render(observation, observation.mechanicalValue())).append('.');
                 var unreliability = new NarrativeUnreliabilityRenderer();
-                String reliability = unreliability.describe(observation.provenance().unreliabilityCauses());
+                String reliability = unreliability.describe(observation);
                 if (observation.unreliable()) hint.append(" Reliability context: ")
                     .append(reliability == null ? "the recorded information was unreliable; no cause was recorded" : reliability).append('.');
                 var terms = new java.util.LinkedHashSet<>(unreliability.terminology(observation.provenance().unreliabilityCauses()));
@@ -92,15 +92,19 @@ public final class PostGameNarrativeAnalyzer {
             .filter(vote -> vote.nominationId() == outcome.nominationId()).toList();
         List<VoteRecord> ghostYes = votes.stream()
             .filter(VoteRecord::consumedDeadYes).filter(VoteRecord::effectiveYes).toList();
-        boolean simple = !outcome.thresholdBypassed() && outcome.qualificationBlockSources().isEmpty()
+        boolean simple = !outcome.thresholdBypassed() && outcome.qualificationBlocks().isEmpty()
             && outcome.placementScore() == outcome.yesVotes();
         Set<GameTerm> terms = Set.of(GameTerm.EFFECTIVE_VOTE, GameTerm.PASSING_THRESHOLD, GameTerm.NOMINATION);
-        if (outcome.thresholdBypassed() || !outcome.qualificationBlockSources().isEmpty()
+        if (outcome.thresholdBypassed() || !outcome.qualificationBlocks().isEmpty()
                 || outcome.placementScore() != outcome.yesVotes()) {
-            String hint = format.player(outcome.nominee()) + "'s nomination "
-                + (outcome.thresholdBypassed() ? "bypassed the passing threshold."
-                    : !outcome.qualificationBlockSources().isEmpty() ? "was blocked from qualification."
-                    : "used a placement score different from its effective YES total.");
+            var nomination = index.requireNomination(outcome.nominationId());
+            String hint = format.player(nomination.nominator()) + " nominated " + format.player(nomination.nominee()) + ". "
+                + (outcome.thresholdBypassed() ? "The nomination bypassed the passing threshold."
+                    : !outcome.qualificationBlocks().isEmpty()
+                        ? outcome.qualificationBlocks().stream().map(block ->
+                            QualificationNarrativeFormatter.describeBlock(format, block, nomination.nominee()))
+                            .collect(java.util.stream.Collectors.joining(" "))
+                    : "The nomination used a placement score different from its effective YES total.");
             threads.add(new StoryThread(StoryThread.Kind.VOTE_QUALIFICATION, StoryThread.Relationship.EXPLANATORY,
                 StoryThread.Importance.NOTABLE, List.of(fact.id()), hint, terms));
         }
@@ -115,7 +119,7 @@ public final class PostGameNarrativeAnalyzer {
                 stillQualifies ? StoryThread.Importance.NOTABLE : StoryThread.Importance.TURNING_POINT,
                 java.util.stream.Stream.concat(java.util.stream.Stream.of(fact.id()), ghostYes.stream().map(index::requireId)).toList(),
                 hint, terms));
-        } else if (simple && outcome.yesVotes() == outcome.qualificationScore()) {
+        } else if (simple && outcome.scoreRequiredForBoard() != null && outcome.yesVotes() == outcome.scoreRequiredForBoard()) {
             boolean executed = ledger.deaths().stream().anyMatch(death -> death.round() == outcome.round()
                 && death.victim().equals(outcome.nominee()) && death.cause() == net.methanium.veiled.game.DeathCause.EXECUTION)
                 && ledger.nominations().stream().anyMatch(value -> value.nominationId() == outcome.nominationId())
@@ -126,7 +130,7 @@ public final class PostGameNarrativeAnalyzer {
                 StoryThread.Relationship.CAUSAL, StoryThread.Importance.TURNING_POINT,
                 List.of(fact.id()), format.player(outcome.nominee()) + " qualified with exactly "
                     + outcome.yesVotes() + " effective YES votes.", terms));
-        } else if (simple && outcome.qualificationScore() > outcome.requiredVotes()) {
+        } else if (simple && outcome.scoreRequiredForBoard() != null && outcome.scoreRequiredForBoard() > outcome.requiredVotes()) {
             threads.add(new StoryThread(StoryThread.Kind.VOTE_QUALIFICATION, StoryThread.Relationship.EXPLANATORY,
                 StoryThread.Importance.NOTABLE, List.of(fact.id()), format.player(outcome.nominee())
                     + "'s nomination qualified against an existing execution-board placement score.",

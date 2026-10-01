@@ -18,9 +18,17 @@ public final class WinConditionEvaluator {
     public WinConditionEvaluator(GameSession session) { this.session = session; }
 
     public Optional<GameOutcome> evaluate() {
+        return evaluateIgnoringSuppressions(Set.of());
+    }
+
+    public Optional<GameOutcome> evaluateIgnoringSuppressions(Set<String> ignoredSuppressionIds) {
         Set<String> suppressed = collectSuppressions().stream()
+            .filter(rule -> !ignoredSuppressionIds.contains(rule.id()))
             .flatMap(rule -> rule.suppressedRuleIds().stream()).collect(Collectors.toSet());
-        List<WinClaim> claims = collectClaims(suppressed);
+        return resolveClaims(collectClaims(suppressed));
+    }
+
+    private Optional<GameOutcome> resolveClaims(List<WinClaim> claims) {
         if (claims.isEmpty()) return Optional.empty();
         int priority = claims.stream().mapToInt(claim -> claim.priority().value()).max().orElseThrow();
         List<WinClaim> highest = claims.stream().filter(claim -> claim.priority().value() == priority).toList();
@@ -28,13 +36,6 @@ public final class WinConditionEvaluator {
         if (teams.size() != 1) throw new WinRuleConflictException(highest);
         WinClaim reason = highest.getFirst();
         return Optional.of(new GameOutcome(teams.iterator().next(), reason.ruleId(), reason.descriptionTranslationKey()));
-    }
-
-    public boolean wouldRuleProduceOutcome(String ruleId, Set<String> ignoredSuppressionIds) {
-        Set<String> suppressed = collectSuppressions().stream()
-            .filter(rule -> !ignoredSuppressionIds.contains(rule.id()))
-            .flatMap(rule -> rule.suppressedRuleIds().stream()).collect(Collectors.toSet());
-        return collectClaims(suppressed).stream().anyMatch(claim -> claim.ruleId().equals(ruleId));
     }
 
     private List<WinSuppressionRule> collectSuppressions() {

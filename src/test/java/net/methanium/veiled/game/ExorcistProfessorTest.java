@@ -16,6 +16,45 @@ import net.methanium.veiled.game.status.StatusExpiry;
 
 class ExorcistProfessorTest {
     @Test
+    void freshExorcistInstanceDoesNotInheritPreviousTarget() {
+        var session = session("exorcist", "imp", "monk", "chef", "poisoner");
+        session.advanceRound();
+        var actor = session.players().getFirst();
+        var old = ability(actor, "exorcist_choose");
+        session.ledger().abilityDecision(session.factContext(), new AbilityDecisionRecord(actor.id(), old.instanceId(),
+            "exorcist_choose", AbilityDecisionRecord.DecisionKind.SELECTED, target(session, 1)));
+        session.roles().transform(actor.id(), RoleRegistry.get("monk"));
+        session.roles().transform(actor.id(), RoleRegistry.get("exorcist"));
+        session.advanceRound();
+        var fresh = ability(actor, "exorcist_choose");
+        assertNotEquals(old.instanceId(), fresh.instanceId());
+        var spec = fresh.definition().effectiveTargetSpec(new TargetSpecContext(session, actor, fresh));
+        assertTrue(spec.exclusions().isEmpty());
+        assertTrue(AbilityTargetValidator.valid(session, actor, fresh, spec, target(session, 1)));
+    }
+
+    @Test
+    void professorRevivesMonkWithUsesFrozenAcrossNightReset() {
+        var session = session("professor", "monk", "imp", "chef", "poisoner");
+        session.beginLaterNightForTesting(0);
+        var monk = session.players().get(1);
+        var protect = ability(monk, "monk_protect");
+        protect.consume();
+        session.deaths().resolve(monk.id(), DeathCause.NIGHT_KILL);
+        var role = monk.role();
+        session.beginLaterNightForTesting(0);
+        session.resetAbilityUses(UseResetPolicy.EACH_NIGHT);
+        assertFalse(protect.hasUses());
+        session.effects().apply(List.of(resolve(session, 0, "professor_revive", target(session, 1))), DeathCause.NIGHT_KILL);
+        assertTrue(monk.alive());
+        assertSame(role, monk.role());
+        assertSame(protect, ability(monk, "monk_protect"));
+        assertFalse(protect.hasUses());
+        session.resetAbilityUses(UseResetPolicy.EACH_NIGHT);
+        assertTrue(protect.hasUses());
+    }
+
+    @Test
     void exorcistPreviousChoiceComesFromLedgerEvenWhenDysfunctional() {
         var session = session("exorcist", "imp", "monk", "chef", "poisoner");
         session.advanceRound();
@@ -71,6 +110,22 @@ class ExorcistProfessorTest {
                 List.of(new RegistrationIdentity("imp", Team.BAD, RoleArchetype.INSTIGATOR)))), List.of(),
             original.scores(), RoleSetupHooks.NONE, List.of(), List.of()));
         assertTrue(resolve(session, 0, "exorcist_choose", target(session, 1)).effects().suppressions().isEmpty());
+    }
+
+    @Test
+    void fullNightChambermaidCountsSelectedButExorcisedAction() {
+        var session = session("exorcist", "imp", "chambermaid", "chef", "soldier");
+        session.beginLaterNightForTesting(0);
+        var exorcist = session.players().getFirst();
+        var imp = session.players().get(1);
+        var chambermaid = session.players().get(2);
+        session.actions().select(exorcist.id(), ability(exorcist, "exorcist_choose").instanceId(), target(session, 1));
+        session.actions().select(imp.id(), ability(imp, "imp_kill").instanceId(), target(session, 3));
+        session.actions().select(chambermaid.id(), ability(chambermaid, "chambermaid_info").instanceId(), pair(session, 1, 3));
+        session.skipPhase();
+        assertTrue(session.players().get(3).alive());
+        assertEquals(1, chambermaid.knowledge().entries().getLast().value().integerValue());
+        assertTrue(session.auditEntries().stream().anyMatch(entry -> entry.type().equals("private_ability_feedback")));
     }
 
     @Test

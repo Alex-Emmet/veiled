@@ -1,10 +1,12 @@
 package net.methanium.veiled.network;
 
 import java.util.Comparator;
+import java.util.List;
 
 import net.methanium.veiled.game.ContentCatalog;
 import net.methanium.veiled.game.role.RoleDefinition;
 import net.methanium.veiled.game.role.RosterConfiguration;
+import net.methanium.veiled.game.role.RosterPlanner;
 import net.methanium.veiled.network.view.BookReferenceView;
 import net.methanium.veiled.network.view.RosterConfigurationView;
 
@@ -13,9 +15,14 @@ public final class BookReferenceProjector {
 
     public static BookReferenceView project(long revision, ContentCatalog content, RosterConfiguration configuration) {
         var counts = configuration.publicCounts();
+        var planner = new RosterPlanner(content);
+        List<String> guaranteed = planner.findAny(configuration, counts.total()).isEmpty() ? List.of()
+            : configuration.possibleRoleIds().stream().sorted()
+                .filter(id -> planner.findExcluding(configuration, counts.total(), id).isEmpty()).toList();
         return new BookReferenceView(revision,
             new RosterConfigurationView(counts.villagers(), counts.burdeners(), counts.accomplices(), counts.instigators()),
             configuration.possibleRoleIds().stream().sorted().toList(),
+            guaranteed,
             content.allRoles().stream().sorted(Comparator.comparing(RoleDefinition::archetype)
                 .thenComparing(RoleDefinition::id)).map(RoleViewProjector::project).toList());
     }

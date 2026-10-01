@@ -1,0 +1,54 @@
+package net.methanium.veiled.game;
+
+import static org.junit.jupiter.api.Assertions.*;
+import java.util.List;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import net.methanium.veiled.game.core.CoreContent;
+import net.methanium.veiled.game.role.*;
+
+class RoleSetupConstraintTest {
+    @Test
+    void plannerNeverSelectsStartingRolesWithoutGuaranteedSubjects() {
+        CoreContent.initialize();
+        var content = ContentCatalog.fromRegistries();
+        var planner = new RosterPlanner(content);
+        for (String role : List.of("steward", "knight", "noble")) {
+            var configuration = new RosterConfiguration(new RosterCounts(1, 0, 0, 2),
+                Set.of(role, "imp", "po", "chef", "monk", "soldier"));
+            assertTrue(planner.findIncluding(configuration, 3, role).isEmpty(), role);
+            var plan = planner.findAny(configuration, 3).orElseThrow();
+            assertFalse(plan.selectedRoles().stream().anyMatch(selected -> selected.id().equals(role)), role);
+            assertTrue(RosterPreflight.validate(configuration, new RoleRoster(java.util.Map.of(), plan.selectedRoles(), plan.actualCounts()), content).isEmpty());
+        }
+        for (String role : List.of("noble", "shugenja")) {
+            var configuration = new RosterConfiguration(new RosterCounts(4, 0, 0, 0),
+                Set.of(role, "chef", "monk", "soldier", "slayer"));
+            assertTrue(planner.findIncluding(configuration, 4, role).isEmpty(), role);
+        }
+    }
+
+    @Test
+    void setupConstraintsAccountForEveryAllowedStartingRegistration() {
+        CoreContent.initialize();
+        var content = ContentCatalog.fromRegistries();
+        var planner = new RosterPlanner(content);
+        var noble = new RosterConfiguration(new RosterCounts(2, 1, 1, 0), Set.of("noble", "monk", "recluse", "spy"));
+        assertTrue(planner.findIncluding(noble, 4, "noble").isEmpty());
+        var knight = new RosterConfiguration(new RosterCounts(3, 0, 1, 0), Set.of("knight", "monk", "chef", "spy"));
+        assertTrue(planner.findIncluding(knight, 4, "knight").isPresent());
+    }
+
+    @Test
+    void drunkCannotBorrowAnUnsafeStartingRole() {
+        var session = ExpandedRoleTestSupport.session("drunk", "monk", "imp", "poisoner");
+        var actual = session.content().role("drunk");
+        var context = new RoleSetupConstraintContext(actual, session.rosterConfiguration(), session.roster(), session.content(), 1);
+        assertFalse(RoleSetupConstraints.canAppearAs(context, session.content().role("noble")));
+        assertTrue(RoleSetupConstraints.canAppearAs(context, session.content().role("steward")));
+        for (int attempt = 0; attempt < 30; attempt++) {
+            actual.setupHook().initialSetup(session, session.players().getFirst(), session.players().getFirst().role());
+            assertTrue(RoleSetupConstraints.canAppearAs(context, session.players().getFirst().role().apparentDefinition()));
+        }
+    }
+}

@@ -30,19 +30,20 @@ final class NarrativeFactProjector {
     }
 
     List<NarrativeFact> project(MatchLedger ledger, List<StoryThread> threads) {
+        var index = new NarrativeFactIndex(ledger);
         var selected = threads.stream().flatMap(thread -> thread.supportingFacts().stream()).collect(Collectors.toSet());
         return ledger.timeline().stream().filter(fact -> selected.contains(fact.id()))
-            .map(this::project).flatMap(Optional::stream).toList();
+            .map(fact -> project(index, fact)).flatMap(Optional::stream).toList();
     }
 
-    private Optional<NarrativeFact> project(RecordedFact<?> fact) {
-        String description = describe(fact.value());
+    private Optional<NarrativeFact> project(NarrativeFactIndex index, RecordedFact<?> fact) {
+        String description = describe(index, fact.value());
         if (description == null) return Optional.empty();
         return Optional.of(new NarrativeFact(fact.id(), fact.context().round(),
             NarrativeVocabulary.phase(fact.context().phase()), description));
     }
 
-    private String describe(Object value) {
+    private String describe(NarrativeFactIndex index, Object value) {
         var causal = CausalFactDescriptions.describe(value, format);
         if (causal != null) return causal.text();
         if (value instanceof Observation observation) return format.player(observation.observer()) + " received "
@@ -55,12 +56,16 @@ final class NarrativeFactProjector {
             + (vote.effectiveYes() ? " cast an effective YES vote" : " did not cast an effective YES vote")
             + " on " + format.player(vote.nominee()) + "'s nomination."
             + (vote.consumedDeadYes() ? " Their ghost vote was spent." : "");
-        if (value instanceof VoteOutcomeRecord vote) return format.player(vote.nominee()) + "'s nomination "
-            + (vote.qualified() ? "qualified" : "did not qualify") + " with " + vote.yesVotes() + " effective YES votes"
-            + (vote.thresholdBypassed() ? "; the passing threshold was bypassed"
-                : "; the qualification score was " + vote.qualificationScore())
-            + (!vote.qualificationBlockSources().isEmpty() ? "; a game effect blocked qualification" : "")
-            + (vote.placementScore() != vote.yesVotes() ? "; the placement score was " + vote.placementScore() : "") + ".";
+        if (value instanceof VoteOutcomeRecord vote) {
+            var nomination = index.requireNomination(vote.nominationId());
+            StringBuilder description = new StringBuilder(format.player(nomination.nominator()))
+                .append(" nominated ").append(format.player(nomination.nominee())).append(". The nomination")
+                .append(vote.qualified() ? " qualified" : " did not qualify")
+                .append(" with ").append(vote.yesVotes()).append(" effective YES votes.");
+            for (var block : vote.qualificationBlocks()) description.append(' ').append(
+                QualificationNarrativeFormatter.describeBlock(format, block, nomination.nominee()));
+            return description.toString();
+        }
         if (value instanceof ExecutionRecord execution) return format.player(execution.player()) + " was executed.";
         if (value instanceof DeathRecord death) return format.player(death.victim()) + " died from "
             + NarrativeVocabulary.deathCause(death.cause()) + ".";

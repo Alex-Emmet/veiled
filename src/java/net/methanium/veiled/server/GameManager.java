@@ -3,7 +3,6 @@ package net.methanium.veiled.server;
 import java.util.List;
 import java.util.UUID;
 import java.util.Map;
-import java.util.Set;
 
 import net.methanium.veiled.config.WaitingRosterConfigurationEditor;
 import net.methanium.veiled.config.ConfigStore;
@@ -23,8 +22,6 @@ import net.methanium.veiled.game.role.RosterConfigurationValidator;
 import net.methanium.veiled.game.role.RosterPlanner;
 import net.methanium.veiled.network.payload.RolePoolOperation;
 import net.methanium.veiled.server.match.MinecraftPresentation;
-import net.methanium.veiled.command.CommandTreeSync;
-import net.methanium.veiled.command.CommandCapability;
 import net.methanium.veiled.map.MapAdministrationService;
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.MapEditorService;
@@ -52,8 +49,6 @@ public final class GameManager {
     final MapPreviewCoordinator previews = new MapPreviewCoordinator(this);
     final MapOperationsCoordinator mapOperations = new MapOperationsCoordinator(this);
     final MinecraftServer server;
-    final CommandTreeSync commandTreeSync;
-    private final CommandVisibilityTracker commandVisibilityTracker = new CommandVisibilityTracker();
 
     final HandStateService hands = new HandStateService();
     final WaitingRosterStore waitingRosterStore;
@@ -78,7 +73,6 @@ public final class GameManager {
 
     public GameManager(MinecraftServer server, ServerNextTickQueue nextTick) {
         this.server = server;
-        commandTreeSync = new CommandTreeSync(server);
         waitingRosterStore = WaitingRosterStore.defaultStore();
         waitingRoster = waitingRosterStore.load();
         MinecraftPresentation.clearStaleMatchTeam(server);
@@ -119,26 +113,14 @@ public final class GameManager {
         sessions = new GameSessionFactory(server, hands, worldHost, MatchAuditStore.defaultStore(), content);
         var editorRegistry = new EditorRuntimeRegistry();
         var editorPublisher = new net.methanium.veiled.network.MapEditorViewPublisher(server, editorRegistry);
-        var commandStateListener = new net.methanium.veiled.map.MapEditorListener() {
-            @Override
-            public void changed(UUID administrator, net.methanium.veiled.map.MapEditorStatus status) {
-                ServerPlayer player = server.getPlayerList().getPlayer(administrator);
-                if (player != null) commandTreeSync.refresh(player);
-            }
-        };
-        var editorListeners = net.methanium.veiled.map.MapEditorListeners.combine(
-            editorPublisher, commandStateListener);
-        mapAdmin = new MapAdministrationService(new MapEditorService(maps, editorRegistry, editorListeners),
+        mapAdmin = new MapAdministrationService(new MapEditorService(maps, editorRegistry, editorPublisher),
             this::isWaitingOperational);
         editorWorlds = new MapEditorWorldController(server, nextTick, mapAdmin, maps, worldHost,
-            new MapRevisionCommitter(worldHost, transactionStore), editorRegistry,
-            commandTreeSync::refreshAdministrators);
-        commandVisibilityTracker.reset(commandVisibility());
+            new MapRevisionCommitter(worldHost, transactionStore), editorRegistry);
     }
 
     public void tick() {
-        try {
-            long tick = server.getTickCount();
+        long tick = server.getTickCount();
             editorWorlds.tick();
             if (tick % 40 == 0) mapAdmin.refreshWorldValidation();
             startup.finishPendingMatchStart(tick);
@@ -157,65 +139,7 @@ public final class GameManager {
             }
             if (!active.finished()) active.tick(tick);
             if (!active.finished() && startup.activeMatch != null) MapBoundaryController.enforce(server, active, startup.activeMatch.runtimeMap());
-            if (active.finished()) shutdown.tryFinishAutomatically(active, tick);
-        } finally {
-            syncCommandVisibility();
-        }
-    }
-
-    public CommandVisibility commandVisibility() {
-        return new CommandVisibility(commandCapabilities());
-    }
-
-    public Set<CommandCapability> commandCapabilities() {
-        var capabilities = java.util.EnumSet.noneOf(CommandCapability.class);
-        boolean waiting = isWaitingOperational();
-        var administration = administrationAvailability(null);
-        if (waiting) capabilities.add(CommandCapability.CONFIGURE_WAITING);
-        if (administration.canStart()) capabilities.add(CommandCapability.START_MATCH);
-        if (administration.canStop()) capabilities.add(CommandCapability.STOP_MATCH);
-        if (shutdown.hasPendingCleanup()) capabilities.add(CommandCapability.RETRY_CLEANUP);
-        if (waiting && mapOperations.hasDeferredMapCleanup()) capabilities.add(CommandCapability.CLEANUP_MAP_RUNTIMES);
-        if (mapOperations.canMigrateMapWorldNow()) capabilities.add(CommandCapability.MIGRATE_MAP_WORLD);
-        if (mapOperations.canDeleteMapNow()) capabilities.add(CommandCapability.DELETE_MAP);
-        if (canForceNightProgress()) capabilities.add(CommandCapability.FORCE_NIGHT);
-        if (waiting && configuration.hasRolesToEnable()) capabilities.add(CommandCapability.ENABLE_ROLE);
-        if (waiting && configuration.hasRolesToDisable()) capabilities.add(CommandCapability.DISABLE_ROLE);
-        if (waiting && configuration.hasGameOverrides()) capabilities.add(CommandCapability.CLEAR_CONFIG);
-        if (session() == null) capabilities.add(CommandCapability.INSPECT_START);
-        else {
-            capabilities.add(CommandCapability.INSPECT_AUDIT);
-            switch (session().phase()) {
-                case NIGHT_SELECTION, NIGHT_RESOLUTION -> {
-                    capabilities.add(CommandCapability.INSPECT_NIGHT);
-                    capabilities.add(CommandCapability.SKIP_PHASE);
-                }
-                case MEETING -> {
-                    if (!session().prompts().hasPending()) switch (session().meeting().state()) {
-                        case POSITIONING, DISCUSSION, RETURNING_TO_SEATS -> capabilities.add(CommandCapability.SKIP_PHASE);
-                        default -> { }
-                    }
-                }
-                case FREE_DAY, RETURN_HOME -> {
-                    if (!session().prompts().hasPending()) capabilities.add(CommandCapability.SKIP_PHASE);
-                }
-                default -> { }
-            }
-        }
-        return Set.copyOf(capabilities);
-    }
-
-    void syncCommandVisibility() {
-        switch (commandVisibilityTracker.update(commandVisibility())) {
-            case NONE -> { }
-            case ADMINISTRATORS -> commandTreeSync.refreshAdministrators();
-            case ALL_PLAYERS -> commandTreeSync.refreshAll();
-        }
-    }
-
-    void refreshAllCommandTreesNow() {
-        commandVisibilityTracker.reset(commandVisibility());
-        commandTreeSync.refreshAll();
+        if (active.finished()) shutdown.tryFinishAutomatically(active, tick);
     }
 
     public void startGame() { startup.startGame(); }

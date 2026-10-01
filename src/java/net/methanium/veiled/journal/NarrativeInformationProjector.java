@@ -44,7 +44,7 @@ final class NarrativeInformationProjector {
             terms.add(GameTerm.REGISTRATION);
             terms.add(GameTerm.TRUE_IDENTITY);
         }
-        String reliability = unreliability.describe(observation.provenance().unreliabilityCauses());
+        String reliability = unreliability.describe(observation);
         if (observation.unreliable() && reliability == null)
             reliability = "the recorded information was unreliable; no cause was recorded";
         return new NarrativeInformation(fact.id(), observation.observer(), NarrativeVocabulary.phase(fact.context().phase()),
