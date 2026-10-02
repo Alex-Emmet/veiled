@@ -96,6 +96,9 @@ public final class DeathService {
             if (!binding.active(session, player)) continue;
             DeathInterception result = binding.modifier().intercept(
                 new DeathInterceptionContext(session, player, player.role()), current);
+            if (current.cause() == DeathCause.EXECUTION && result instanceof DeathInterception.Redirected) {
+                throw new IllegalStateException("Execution death may be cancelled but not redirected");
+            }
             current = switch (result) {
                 case DeathInterception.Unchanged unchanged -> unchanged.request();
                 case DeathInterception.Redirected redirected -> redirected.request();

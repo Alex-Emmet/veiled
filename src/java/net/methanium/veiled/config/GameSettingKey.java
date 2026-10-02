@@ -29,7 +29,8 @@ public enum GameSettingKey {
     MAX_NOMINATIONS_BY_PLAYER("maxNominationsByPlayer", SettingType.INTEGER, GameConfig::maxNominationsByPlayer, GameConfigOverrides::maxNominationsByPlayer) { public void set(GameConfigBuilder b, String raw) { b.maxNominationsByPlayer = Integer.parseInt(raw); } },
     MAX_NOMINATIONS_OF_PLAYER("maxNominationsOfPlayer", SettingType.INTEGER, GameConfig::maxNominationsOfPlayer, GameConfigOverrides::maxNominationsOfPlayer) { public void set(GameConfigBuilder b, String raw) { b.maxNominationsOfPlayer = Integer.parseInt(raw); } },
     MAX_EARLY_END_CALLS_BY_PLAYER("maxEarlyEndCallsByPlayer", SettingType.INTEGER, GameConfig::maxEarlyEndCallsByPlayer, GameConfigOverrides::maxEarlyEndCallsByPlayer) { public void set(GameConfigBuilder b, String raw) { b.maxEarlyEndCallsByPlayer = Integer.parseInt(raw); } },
-    EARLY_END_VOTE_TICKS("earlyEndVoteTicks", SettingType.TICKS, GameConfig::earlyEndVoteTicks, GameConfigOverrides::earlyEndVoteTicks) { public void set(GameConfigBuilder b, String raw) { b.earlyEndVoteTicks = ticks(raw); } };
+    EARLY_END_VOTE_TICKS("earlyEndVoteTicks", SettingType.TICKS, GameConfig::earlyEndVoteTicks, GameConfigOverrides::earlyEndVoteTicks) { public void set(GameConfigBuilder b, String raw) { b.earlyEndVoteTicks = ticks(raw); } },
+    GENERAL_DAY_NUMBER("generalDayNumber", SettingType.INTEGER, GameConfig::generalDayNumber, GameConfigOverrides::generalDayNumber) { public void set(GameConfigBuilder b, String raw) { b.generalDayNumber = Integer.parseInt(raw); } };
 
     public enum SettingType { TICKS, INTEGER, DECIMAL }
     private final String id;
@@ -86,6 +87,7 @@ public enum GameSettingKey {
             case MAX_NOMINATIONS_OF_PLAYER -> b.maxNominationsOfPlayer = (Integer) v;
             case MAX_EARLY_END_CALLS_BY_PLAYER -> b.maxEarlyEndCallsByPlayer = (Integer) v;
             case EARLY_END_VOTE_TICKS -> b.earlyEndVoteTicks = (Long) v;
+            case GENERAL_DAY_NUMBER -> b.generalDayNumber = (Integer) v;
         }
     }
     public String format(Object value) {

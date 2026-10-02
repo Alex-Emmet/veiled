@@ -48,7 +48,8 @@ class SpyGrimoireTest {
         var monkAbility = new AbilityInstance(AbilityRegistry.get("monk_protect"));
         var impAbility = new AbilityInstance(AbilityRegistry.get("imp_kill"));
         session.ledger().protection(new NightProtectionRecord(session.round(), 1, monk.id(),
-            monkAbility.instanceId(), "monk_protect", target.id(), java.util.Set.of(AttackKind.DEMON_NIGHT_KILL)));
+            monkAbility.instanceId(), "monk_protect", target.id(),
+            net.methanium.veiled.game.death.LethalAttackScope.INSTIGATOR_NIGHT_KILL));
         session.ledger().lethalAttempt(new NightLethalAttemptRecord(session.round(), 1, imp.id(),
             impAbility.instanceId(), "imp_kill", target.id(), AttackKind.DEMON_NIGHT_KILL,
             Team.BAD, imp.role().definition().archetype()));
@@ -131,7 +132,7 @@ class SpyGrimoireTest {
         session.grimoire().captureNightOpportunities();
         session.ledger().protection(new NightProtectionRecord(session.round(), 1, monk.id(),
             ability.instanceId(), "monk_protect", players.get(1).id(),
-            java.util.Set.of(AttackKind.DEMON_NIGHT_KILL)));
+            net.methanium.veiled.game.death.LethalAttackScope.INSTIGATOR_NIGHT_KILL));
 
         List<InformationValue> candidates = session.grimoire()
             .plausibleSnapshots(session.grimoire().snapshot());

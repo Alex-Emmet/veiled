@@ -24,6 +24,10 @@ public record LethalAttempt(
         return new LethalAttempt(source, target, abilityId, attackKind, policy, role);
     }
 
+    public LethalAttempt targeting(UUID newTarget) {
+        return new LethalAttempt(source, newTarget, abilityId, attackKind, policy, sourceRole);
+    }
+
     public LethalAttempt(UUID source, UUID target, String abilityId) {
         this(source, target, abilityId, AttackKind.ABILITY_KILL, LethalPolicy.NORMAL);
     }

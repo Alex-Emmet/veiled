@@ -16,5 +16,6 @@ public final class CoreAbilities {
         CoreEventAbilities.eventAbilities();
         CoreExpandedInformationAbilities.initialize();
         CoreExpandedActionAbilities.initialize();
+        CoreAdditionalRoleAbilities.initialize();
     }
 }

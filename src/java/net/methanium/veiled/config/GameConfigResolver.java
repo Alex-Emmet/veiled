@@ -35,7 +35,8 @@ public final class GameConfigResolver {
             value(overrides.maxNominationsByPlayer(), defaults.maxNominationsByPlayer()),
             value(overrides.maxNominationsOfPlayer(), defaults.maxNominationsOfPlayer()),
             value(overrides.maxEarlyEndCallsByPlayer(), defaults.maxEarlyEndCallsByPlayer()),
-            value(overrides.earlyEndVoteTicks(), defaults.earlyEndVoteTicks()));
+            value(overrides.earlyEndVoteTicks(), defaults.earlyEndVoteTicks()),
+            value(overrides.generalDayNumber(), defaults.generalDayNumber()));
     }
 
     private static long value(Long override, long fallback) { return override == null ? fallback : override; }

@@ -15,6 +15,7 @@ public final class ResolutionAccumulator {
 
     private final List<ProtectionEffect>
         protections = new ArrayList<>();
+    private final List<LethalRedirectEffect> lethalRedirects = new ArrayList<>();
 
     private final List<ObservationRequest>
         observations = new ArrayList<>();
@@ -57,6 +58,9 @@ public final class ResolutionAccumulator {
         protections.add(effect);
     }
 
+    public void redirectLethal(LethalRedirectEffect effect) { lethalRedirects.add(effect); }
+    public List<LethalRedirectEffect> lethalRedirects() { return List.copyOf(lethalRedirects); }
+
     public void observe(
         ObservationRequest request
     ) {
@@ -94,7 +98,7 @@ public final class ResolutionAccumulator {
     public boolean unreliableInformationForced() { return forceUnreliableInformation; }
     public boolean hasWorldEffects() {
         return !lethalAttempts.isEmpty() || !protections.isEmpty() || !statusApplications.isEmpty()
-            || !knowledgeGrants.isEmpty() || !executions.isEmpty() || !transformations.isEmpty()
+            || !lethalRedirects.isEmpty() || !knowledgeGrants.isEmpty() || !executions.isEmpty() || !transformations.isEmpty()
             || !revivals.isEmpty() || !statusRemovals.isEmpty() || !nominationPlacementEffects.isEmpty()
             || !suppressions.isEmpty() || !notices.isEmpty();
     }
@@ -106,6 +110,7 @@ public final class ResolutionAccumulator {
     public void merge(ResolutionAccumulator other) {
         lethalAttempts.addAll(other.lethalAttempts);
         protections.addAll(other.protections);
+        lethalRedirects.addAll(other.lethalRedirects);
         observations.addAll(other.observations);
         statusApplications.addAll(other.statusApplications);
         knowledgeGrants.addAll(other.knowledgeGrants);

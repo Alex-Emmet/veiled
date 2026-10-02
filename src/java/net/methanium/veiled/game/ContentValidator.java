@@ -9,7 +9,6 @@ import net.methanium.veiled.game.ability.AbilityRegistry;
 import net.methanium.veiled.game.ability.ActionWindow;
 import net.methanium.veiled.game.ability.ConsumptionTiming;
 import net.methanium.veiled.game.ability.ResolutionTiming;
-import net.methanium.veiled.game.ability.TargetInputKind;
 import net.methanium.veiled.game.ability.UseResetPolicy;
 import net.methanium.veiled.game.ability.TriggerInteraction;
 import net.methanium.veiled.game.ability.AbilityTrigger;
@@ -92,10 +91,6 @@ public final class ContentValidator {
             if (ability.targetSpec().minimumPlayers() < 0
                     || ability.targetSpec().maximumPlayers() < ability.targetSpec().minimumPlayers()) {
                 throw invalid(ability, "invalid target player count");
-            }
-            if (ability.triggerInteraction() == TriggerInteraction.PROMPTED
-                    && ability.targetSpec().kind() == TargetInputKind.NONE) {
-                throw invalid(ability, "prompted ability requires target input");
             }
             if (ability.triggerInteraction() == TriggerInteraction.PROMPTED
                     && ability.promptTimeoutPolicy() == null) {

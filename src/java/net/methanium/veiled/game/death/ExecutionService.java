@@ -14,19 +14,24 @@ public final class ExecutionService {
     private final java.util.Deque<ExecutionRecord> pending = new java.util.ArrayDeque<>();
     public ExecutionService(GameSession session) { this.session = session; }
 
-    public List<DeathRecord> execute(ExecutionEffect effect) {
+    public ExecutionResolution execute(ExecutionEffect effect) {
+        var target = session.player(effect.victim());
+        if (!target.alive()) return new ExecutionResolution(null, List.of());
+        var role = target.role().definition();
+        var roleBeforeExecution = new net.methanium.veiled.game.history.RoleSnapshot(
+            role.id(), role.team(), role.archetype());
         List<DeathRecord> deaths = session.deaths().resolve(List.of(
-            new DeathRequest(effect.victim(), DeathCause.EXECUTION, List.of(), false)));
-        if (deaths.isEmpty()) return List.of();
+            new DeathRequest(effect.victim(), DeathCause.EXECUTION, List.of(), true)));
         ExecutionRecord execution = new ExecutionRecord(session.round(), session.currentTick(), effect.victim(),
-            deaths.getFirst().victimRole(), deaths.getFirst().batchId());
+            roleBeforeExecution,
+            deaths.isEmpty() ? -1L : deaths.getFirst().batchId(), effect.nominationId());
         session.ledger().execution(session.factContext(), execution);
         pending.addLast(execution);
         if (session.phase() == net.methanium.veiled.game.MatchPhase.MEETING
                 && effect.countsTowardMeetingLimit()) {
             session.meeting().registerExecution();
         }
-        return deaths;
+        return new ExecutionResolution(execution, deaths);
     }
 
     public boolean hasPending() { return !pending.isEmpty(); }

@@ -133,7 +133,7 @@ final class CoreActionAbilities {
             (context, intent, effects) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
                 effects.protect(new ProtectionEffect(intent.actorId(), target, "monk_protect",
-                    java.util.Set.of(AttackKind.DEMON_NIGHT_KILL)));
+                    net.methanium.veiled.game.death.LethalAttackScope.INSTIGATOR_NIGHT_KILL));
                 return true;
             });
         AbilityBuilders.requiredNightAction("gambler_guess", TargetRules.playerRoleGuess(false),

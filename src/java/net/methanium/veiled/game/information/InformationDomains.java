@@ -136,4 +136,43 @@ public final class InformationDomains {
             .filter(predicate)
             .map(RoleDefinition::id).toList();
     }
+
+    public static InformationDomain lookoutTriples() {
+        return (session, request) -> {
+            var roles = session.possibleRoleIds().stream().collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new));
+            request.mechanicalValue().roleIds().forEach(roles::add);
+            List<String> ids = List.copyOf(roles);
+            List<InformationValue> values = new ArrayList<>();
+            for (int first = 0; first < ids.size(); first++) {
+                for (int second = first + 1; second < ids.size(); second++) {
+                    for (int third = second + 1; third < ids.size(); third++) {
+                        List<String> triple = List.of(ids.get(first), ids.get(second), ids.get(third));
+                        boolean good = triple.stream().map(session.content()::role)
+                            .anyMatch(role -> role.team() == Team.GOOD);
+                        boolean bad = triple.stream().map(session.content()::role)
+                            .anyMatch(role -> role.team() == Team.BAD);
+                        if (!good || !bad) continue;
+                        permuteRoles(triple, new ArrayList<>(), new boolean[3], values);
+                    }
+                }
+            }
+            return List.copyOf(values);
+        };
+    }
+
+    private static void permuteRoles(List<String> triple, List<String> current, boolean[] used,
+            List<InformationValue> result) {
+        if (current.size() == triple.size()) {
+            result.add(InformationValue.roles(current));
+            return;
+        }
+        for (int index = 0; index < triple.size(); index++) {
+            if (used[index]) continue;
+            used[index] = true;
+            current.add(triple.get(index));
+            permuteRoles(triple, current, used, result);
+            current.removeLast();
+            used[index] = false;
+        }
+    }
 }

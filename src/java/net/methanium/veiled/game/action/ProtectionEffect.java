@@ -1,23 +1,20 @@
 package net.methanium.veiled.game.action;
 
 import java.util.UUID;
-import java.util.Set;
-
-import net.methanium.veiled.game.death.AttackKind;
+import net.methanium.veiled.game.DeathCause;
+import net.methanium.veiled.game.death.LethalAttackScope;
 
 public record ProtectionEffect(
     UUID source,
     UUID target,
     String abilityId,
-    Set<AttackKind> blockedKinds
+    LethalAttackScope scope
 ) {
     public ProtectionEffect(UUID source, UUID target, String abilityId) {
-        this(source, target, abilityId, Set.of(AttackKind.values()));
+        this(source, target, abilityId, LethalAttackScope.ANY);
     }
 
-    public ProtectionEffect {
-        blockedKinds = Set.copyOf(blockedKinds);
+    public boolean blocks(DeathCause cause, LethalAttempt attempt) {
+        return scope.matches(cause, attempt);
     }
-
-    public boolean blocks(AttackKind kind) { return blockedKinds.contains(kind); }
 }

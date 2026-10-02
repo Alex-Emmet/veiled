@@ -349,7 +349,7 @@ public final class MeetingController {
             return;
         }
         session.positionController().forceIntoPosition(List.of(next.nominee()));
-        pendingExecution = session.executePlayerRecord(next.nominee());
+        pendingExecution = session.executePlayerRecord(next.nominee(), next.nominationId());
         if (pendingExecution == null) {
             executionBoard.remove(next.nominee());
             return;

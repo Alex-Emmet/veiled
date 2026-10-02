@@ -23,7 +23,9 @@ public enum GameTerm {
     DEAD("dead", "status.veiled.dead"), EFFECTIVE_VOTE("effective_vote"),
     INSTIGATOR_NIGHT_KILL("instigator_night_kill"), APPARENT_ROLE("apparent_role"),
     POSSIBLE_ROLE("possible_role"), DUD_ABILITY("dud_ability"), ACTIVE_NIGHT_ABILITY("active_night_ability"),
-    PASS("pass"), SAFE_CLAIM("safe_claim"), LINEAGE("lineage"), ROLE_STATE("role_state");
+    PASS("pass"), SAFE_CLAIM("safe_claim"), LINEAGE("lineage"), ROLE_STATE("role_state"),
+    PROTECTION("protection"), NIGHT_KILL("night_kill"), EVIL_NIGHT_KILL("evil_night_kill"),
+    REDIRECTION("redirection");
 
     private static final Map<String, GameTerm> BY_ID = Arrays.stream(values())
         .collect(Collectors.toUnmodifiableMap(GameTerm::id, Function.identity()));

@@ -20,4 +20,8 @@ public final class CoreStatuses {
         "advocate_protection", "status.veiled.advocate_protection", StatusExpiry.END_OF_DAY, Set.of());
     public static final StatusDefinition AGITATOR_MARK = new StatusDefinition(
         "agitator_mark", "status.veiled.agitator_mark", StatusExpiry.END_OF_DAY, Set.of());
+    public static final StatusDefinition PARDONER_PROTECTION = new StatusDefinition(
+        "pardoner_protection", "status.veiled.pardoner_protection", StatusExpiry.END_OF_DAY, Set.of());
+    public static final StatusDefinition FEARMONGER_MARK = new StatusDefinition(
+        "fearmonger_mark", "status.veiled.fearmonger_mark", StatusExpiry.END_OF_DAY, Set.of());
 }

@@ -55,7 +55,8 @@ class CoreContentTest {
             Map.entry("seamstress_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
             Map.entry("chambermaid_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
             Map.entry("nightwatchman_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
-            Map.entry("fortune_teller_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY));
+            Map.entry("fortune_teller_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
+            Map.entry("lookout_info", net.methanium.veiled.game.information.InformationSafetyMode.STATIC_CONFIGURATION));
     @Test
     void plannedContentRegistersAndValidates() {
         AbilityRegistry.initialize();

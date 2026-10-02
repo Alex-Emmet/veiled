@@ -36,6 +36,7 @@ public final class GameConfigValidator {
         if (config.maxNominationsOfPlayer() < 1) errors.add("Nomination limit per nominee must be at least one");
         if (config.maxEarlyEndCallsByPlayer() < 1) errors.add("Early-end call limit must be at least one");
         if (config.earlyEndVoteTicks() <= 0) errors.add("Early-end vote duration must be positive");
+        if (config.generalDayNumber() < 0) errors.add("generalDayNumber must be 0 or positive");
         return List.copyOf(errors);
     }
 }

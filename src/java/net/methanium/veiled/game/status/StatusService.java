@@ -22,7 +22,7 @@ public final class StatusService {
         GamePlayer target = session.player(application.target());
         target.statuses().removeIf(status -> status.definition().equals(application.status())
             && status.source().actor().equals(application.source()));
-        target.statuses().add(new StatusInstance(application.status(), provenance, session.round(), application.duration()));
+        target.statuses().add(new StatusInstance(application.status(), provenance, session.round(), application.duration(), application.lifetime()));
         session.audit("status_applied", application.target() + ":" + application.status().id());
     }
 
@@ -44,6 +44,11 @@ public final class StatusService {
             && status.source().actor().equals(source));
     }
 
+    public void remove(GamePlayer player, StatusDefinition definition, java.util.UUID source, int appliedRound) {
+        player.statuses().removeIf(status -> status.definition().equals(definition)
+            && status.source().actor().equals(source) && status.appliedRound() == appliedRound);
+    }
+
     public boolean hasFlag(GamePlayer player, StatusFlag flag) {
         return player.statuses().stream()
             .anyMatch(status -> status.definition().flags().contains(flag));
@@ -52,8 +57,25 @@ public final class StatusService {
     public void expire(StatusExpiry expiry) {
         session.suppressions().expire(expiry);
         for (GamePlayer player : session.players()) {
-            boolean removed = player.statuses().removeIf(status -> status.definition().expiry() == expiry);
+            boolean removed = player.statuses().removeIf(status -> status.lifetime() instanceof StatusLifetime.DefinitionDefault
+                && status.definition().expiry() == expiry);
             if (removed) session.audit("status_expired", player.id() + ":" + expiry);
+        }
+    }
+
+    public void expireEndOfDay(int round) {
+        for (GamePlayer player : session.players()) {
+            boolean removed = player.statuses().removeIf(status -> status.lifetime() instanceof StatusLifetime.EndOfDay end
+                && end.round() == round);
+            if (removed) session.audit("status_expired", player.id() + ":END_OF_DAY:" + round);
+        }
+    }
+
+    public void expireAfterNightStep(int round, net.methanium.veiled.game.ability.ResolutionStep step) {
+        for (GamePlayer player : session.players()) {
+            boolean removed = player.statuses().removeIf(status -> status.lifetime() instanceof StatusLifetime.AfterNightStep after
+                && after.round() == round && after.step() == step);
+            if (removed) session.audit("status_expired", player.id() + ":" + step + ":" + round);
         }
     }
 

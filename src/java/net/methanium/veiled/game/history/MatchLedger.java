@@ -86,6 +86,16 @@ public final class MatchLedger {
             .filter(record -> record.kind() == AbilityDecisionRecord.DecisionKind.SELECTED).findFirst();
     }
 
+    public Optional<AbilityDecisionRecord> selectedAbilityDecision(int round, UUID actor, String abilityId) {
+        return abilityDecisionsInRound(round).stream().filter(record -> record.actor().equals(actor))
+            .filter(record -> record.abilityId().equals(abilityId))
+            .filter(record -> record.kind() == AbilityDecisionRecord.DecisionKind.SELECTED).findFirst();
+    }
+
+    public Optional<NominationRecord> nomination(long nominationId) {
+        return nominations.stream().filter(record -> record.nominationId() == nominationId).findFirst();
+    }
+
     public void causalFact(FactContext context, Object record) { append(context, record); }
     public boolean madeActiveNightDecision(UUID player, int round) {
         return timeline.stream().anyMatch(fact -> fact.context().round() == round

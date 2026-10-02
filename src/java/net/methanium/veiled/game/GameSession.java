@@ -481,10 +481,17 @@ public final class GameSession {
     }
 
     public net.methanium.veiled.game.history.ExecutionRecord executePlayerRecord(UUID playerId) {
-        List<DeathRecord> records = executionService.execute(
-            new net.methanium.veiled.game.action.ExecutionEffect(playerId, playerId, true));
-        var execution = records.isEmpty() ? null : ledger.executions().getLast();
-        resolutionCoordinator.enqueueBatch(records.stream().map(record -> (GameEvent) new GameEvent.PlayerDied(record)).toList());
+        return executePlayerRecord(playerId, null);
+    }
+
+    public net.methanium.veiled.game.history.ExecutionRecord executePlayerRecord(UUID playerId, Long nominationId) {
+        var resolution = executionService.execute(
+            new net.methanium.veiled.game.action.ExecutionEffect(playerId, playerId, true, nominationId));
+        var records = resolution.deaths();
+        var execution = resolution.execution();
+        if (execution != null) {
+            resolutionCoordinator.enqueueBatch(records.stream().map(record -> (GameEvent) new GameEvent.PlayerDied(record)).toList());
+        }
         resolutionCoordinator.pump();
         if (!records.isEmpty()) presentation.splashAll("splash.veiled.execution.title",
             "splash.veiled.execution.subtitle", playerName(playerId));

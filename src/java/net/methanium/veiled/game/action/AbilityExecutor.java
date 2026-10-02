@@ -75,8 +75,14 @@ public final class AbilityExecutor {
 
         consumeAttemptIfNeeded(ability);
         boolean dud = ability.executionMode() == AbilityExecutionMode.DUD;
+        boolean poisoned = session.statuses().hasFlag(actor, StatusFlag.POISONED);
+        if (poisoned && definition.dysfunctionPolicy() == DysfunctionPolicy.NO_EFFECT) {
+            if (definition.consumptionTiming() == ConsumptionTiming.ON_SUCCESS) ability.consume();
+            session.audit("ability_resolution", intent.abilityInstanceId() + ":poisoned");
+            return new AbilityResolution(ability, intent, new ResolutionAccumulator(), true);
+        }
         boolean unreliableInformation = definition.dysfunctionPolicy() == DysfunctionPolicy.UNRELIABLE_INFORMATION
-            && (dud || session.statuses().hasFlag(actor, StatusFlag.POISONED));
+            && (dud || poisoned);
         if (dud && definition.dysfunctionPolicy() == DysfunctionPolicy.NO_EFFECT) {
             if (definition.consumptionTiming() == ConsumptionTiming.ON_SUCCESS) ability.consume();
             return new AbilityResolution(ability, intent, new ResolutionAccumulator(), true);
@@ -85,7 +91,7 @@ public final class AbilityExecutor {
         if (unreliableInformation) {
             java.util.Set<net.methanium.veiled.game.information.InformationUnreliabilityCause> causes = new java.util.LinkedHashSet<>();
             if (dud) causes.add(net.methanium.veiled.game.information.InformationUnreliabilityCause.DUD_ABILITY);
-            if (session.statuses().hasFlag(actor, StatusFlag.POISONED)) causes.add(net.methanium.veiled.game.information.InformationUnreliabilityCause.POISONED);
+            if (poisoned) causes.add(net.methanium.veiled.game.information.InformationUnreliabilityCause.POISONED);
             output.forceUnreliableInformation(causes);
         }
         ResolutionContext context = new ResolutionContext(session, ability, event, intent.actorId(), unreliableInformation);

@@ -61,7 +61,7 @@ class DeathRedirectionTest {
         Fixture fixture = new Fixture("redirect-a", "ordinary");
         fixture.resolve(fixture.a, AttackKind.ABILITY_KILL, List.of(
             new ProtectionEffect(fixture.protector.id(), fixture.a.id(), "test",
-                Set.of(AttackKind.ABILITY_KILL))));
+                net.methanium.veiled.game.death.LethalAttackScope.ANY)));
 
         assertTrue(fixture.a.alive());
         assertTrue(fixture.b.alive());
@@ -72,7 +72,7 @@ class DeathRedirectionTest {
         Fixture fixture = new Fixture("redirect-b", "ordinary");
         fixture.resolve(fixture.a, AttackKind.ABILITY_KILL, List.of(
             new ProtectionEffect(fixture.protector.id(), fixture.b.id(), "test",
-                Set.of(AttackKind.ABILITY_KILL))));
+                net.methanium.veiled.game.death.LethalAttackScope.ANY)));
 
         assertTrue(fixture.a.alive());
         assertTrue(fixture.b.alive());
@@ -93,7 +93,7 @@ class DeathRedirectionTest {
         Fixture fixture = new Fixture("redirect-b", "ordinary");
         fixture.resolve(fixture.a, AttackKind.ABILITY_KILL, List.of(
             new ProtectionEffect(fixture.protector.id(), fixture.b.id(), "test",
-                Set.of(AttackKind.ABILITY_KILL))));
+                net.methanium.veiled.game.death.LethalAttackScope.ANY)));
 
         assertTrue(fixture.a.alive());
         assertTrue(fixture.b.alive());
@@ -105,7 +105,7 @@ class DeathRedirectionTest {
         Fixture fixture = new Fixture("redirect-b", "ordinary");
         fixture.resolve(fixture.a, AttackKind.ABILITY_KILL, List.of(
             new ProtectionEffect(fixture.protector.id(), fixture.c.id(), "test",
-                Set.of(AttackKind.ABILITY_KILL))));
+                net.methanium.veiled.game.death.LethalAttackScope.ANY)));
 
         assertTrue(fixture.a.alive());
         assertTrue(fixture.b.alive());
@@ -117,7 +117,7 @@ class DeathRedirectionTest {
         Fixture fixture = new Fixture("ordinary", "ordinary");
         ResolutionAccumulator effects = new ResolutionAccumulator();
         effects.protect(new ProtectionEffect(fixture.protector.id(), fixture.a.id(), "test",
-            Set.of(AttackKind.DEMON_NIGHT_KILL)));
+            net.methanium.veiled.game.death.LethalAttackScope.INSTIGATOR_NIGHT_KILL));
         effects.lethal(new LethalAttempt(fixture.source.id(), fixture.a.id(), "demon",
             AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
         effects.lethal(new LethalAttempt(fixture.source.id(), fixture.a.id(), "ability",
@@ -137,6 +137,29 @@ class DeathRedirectionTest {
         assertTrue(fixture.b.alive());
         assertFalse(fixture.c.alive());
         assertEquals(1, fixture.session.ledger().deaths().size());
+    }
+
+    @Test
+    void transientGuardRedirectsOnlyMatchingLethalContribution() {
+        Fixture fixture = new Fixture("ordinary", "ordinary");
+        fixture.a.setRole(new RoleInstance(RoleRegistry.get("washerwoman")));
+        ResolutionAccumulator effects = new ResolutionAccumulator();
+        effects.redirectLethal(new net.methanium.veiled.game.action.LethalRedirectEffect(
+            fixture.protector.id(), fixture.a.id(), fixture.protector.id(), "bodyguard_guard",
+            net.methanium.veiled.game.death.LethalAttackScope.INSTIGATOR_NIGHT_KILL));
+        effects.lethal(new LethalAttempt(fixture.source.id(), fixture.a.id(), "imp_kill",
+            AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
+        effects.lethal(new LethalAttempt(fixture.source.id(), fixture.a.id(), "special_kill",
+            AttackKind.SPECIAL, LethalPolicy.NORMAL));
+
+        fixture.apply(effects);
+
+        assertFalse(fixture.a.alive());
+        assertFalse(fixture.protector.alive());
+        var redirectedDeath = fixture.session.ledger().latestDeath(fixture.protector.id()).orElseThrow();
+        assertEquals(fixture.source.id(), redirectedDeath.sources().getFirst().actor());
+        assertEquals("special_kill", fixture.session.ledger().latestDeath(fixture.a.id()).orElseThrow()
+            .sources().getFirst().abilityId());
     }
 
     private static RoleDefinition redirectRole(String id, UUID replacement) {

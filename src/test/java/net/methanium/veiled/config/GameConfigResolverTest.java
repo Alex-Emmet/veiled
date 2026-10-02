@@ -55,4 +55,15 @@ class GameConfigResolverTest {
                 GameSettingKey.EARLY_END_VOTE_TICKS)) key.clearOverride(builder);
         assertEquals(defaults, GameConfigResolver.resolve(defaults, builder.build()));
     }
+
+    @Test
+    void generalDeadlineOverridePassesThroughSettingBuilders() {
+        GameConfig defaults = GameConfigs.standard();
+        var overrides = GameConfigOverridesBuilder.from(GameConfigOverrides.none());
+        GameSettingKey.GENERAL_DAY_NUMBER.setOverride(overrides, "6");
+        GameConfig effective = GameConfigResolver.resolve(defaults, overrides.build());
+        assertEquals(6, effective.generalDayNumber());
+        assertEquals(effective, GameConfigBuilder.from(effective).build());
+        assertEquals(6, GameConfigResolver.resolve(defaults, GameConfigOverrides.all(effective)).generalDayNumber());
+    }
 }

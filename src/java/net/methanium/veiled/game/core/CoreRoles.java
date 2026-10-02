@@ -135,6 +135,32 @@ public final class CoreRoles {
         instigator("greater_imp", scores(2, 2, -1), "greater_imp_kill", "greater_imp_succession");
         instigator("fang_gu", scores(3, 2, -1), RosterModifiers.EXTRA_BURDENER,
             List.of(RoleModifierBinding.persistsAfterDeath(CoreExpandedRoleRules.fangGuJump())), "fang_gu_kill");
+
+        villager("hostess", scores(1, 3, 4), "hostess_protection");
+        burdener("taster", scores(2, 3, 3), "taster_choose");
+        villager("innkeeper", scores(2, 3, 4), "innkeeper_choose");
+        burdener("mourner", scores(1, 3, 4), "mourner_poison");
+        burdener("beloved", scores(1, 3, 4), "beloved_poison");
+        villager("bodyguard", scores(2, 3, 4), "bodyguard_guard");
+        RoleRegistry.register(new RoleDefinition("pardoner", text("pardoner"), Team.GOOD,
+            RoleArchetype.BURDENER, List.of("pardoner_choose"), RosterModifiers.NONE, List.of(),
+            List.of(RoleModifierBinding.persistsAfterDeath(pardonerProtection())), List.of(), List.of(),
+            scores(2, 3, RoleScores.MIMICRY_NOT_APPLICABLE), RoleSetupHooks.NONE, List.of(), List.of()));
+        register("fearmonger", RoleArchetype.ACCOMPLICE, Team.BAD,
+            scores(3, 3, RoleScores.MIMICRY_NOT_APPLICABLE), List.of("fearmonger_choose"), RosterModifiers.NONE,
+            List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE,
+            List.of(CoreAdditionalRoleRules.FEARMONGER_WIN), List.of());
+        register("goblin", RoleArchetype.ACCOMPLICE, Team.BAD,
+            scores(2, 3, RoleScores.MIMICRY_NOT_APPLICABLE), List.of("goblin_activate"), RosterModifiers.NONE,
+            List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE,
+            List.of(CoreAdditionalRoleRules.GOBLIN_WIN), List.of());
+        instigator("adder", scores(3, 3, RoleScores.MIMICRY_NOT_APPLICABLE), "adder_poison", "adder_attack");
+        instigator("general", scores(4, 1, RoleScores.MIMICRY_NOT_APPLICABLE),
+            List.of(CoreAdditionalRoleRules.GENERAL_WIN));
+        RoleRegistry.register(new RoleDefinition("lookout", text("lookout"), Team.GOOD, RoleArchetype.VILLAGER,
+            List.of("lookout_info"), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(),
+            scores(2, 3, 3), RoleSetupHooks.NONE, List.of(), List.of())
+            .withSetupConstraints(CoreAdditionalRoleRules.lookoutRolePool()));
     }
 
     private static RoleScores scores(int complexity, int stability, int mimicry) {
@@ -172,6 +198,24 @@ public final class CoreRoles {
             }
             return new DeathInterception.Redirected(new DeathRequest(context.session().random().choose(replacement).id(),
                 request.cause(), request.sources(), request.replaceable(), request.attempts()));
+        };
+    }
+
+    private static DeathInterceptor pardonerProtection() {
+        return (context, request) -> {
+            if (request.cause() != net.methanium.veiled.game.DeathCause.EXECUTION)
+                return new DeathInterception.Unchanged(request);
+            var protection = context.session().statuses().find(context.session().player(request.victim()),
+                CoreStatuses.PARDONER_PROTECTION, context.owner().id());
+            if (protection.isEmpty()) return new DeathInterception.Unchanged(request);
+            var query = context.session().registration().beginQuery(context.owner().id());
+            var identity = query.resolve(request.victim());
+            var source = protection.get().source();
+            for (var trace : query.trace()) context.session().ledger().causalFact(context.session().factContext(),
+                new net.methanium.veiled.game.history.RegistrationCheckRecord(source.actor(),
+                    source.abilityInstanceId(), source.abilityId(), trace.subject(), trace));
+            return identity.team() == Team.GOOD
+                ? new DeathInterception.Cancelled() : new DeathInterception.Unchanged(request);
         };
     }
 
@@ -257,6 +301,15 @@ public final class CoreRoles {
             case "assassin" -> "timing.veiled.once_per_game_night";
             case "harridan" -> "timing.veiled.every_second_night_following_day";
             case "imp", "shabaloth", "po", "greater_imp" -> "timing.veiled.start_each_night_except_first";
+            case "hostess" -> "timing.veiled.passive";
+            case "taster", "innkeeper", "bodyguard" -> "timing.veiled.each_night";
+            case "mourner" -> "timing.veiled.when_accomplice_executed";
+            case "beloved" -> "timing.veiled.when_die";
+            case "pardoner", "fearmonger" -> "timing.veiled.each_night_following_day";
+            case "goblin" -> "timing.veiled.once_when_nominated";
+            case "adder" -> "timing.veiled.each_night_following_night";
+            case "general" -> "timing.veiled.deadline";
+            case "lookout" -> "timing.veiled.once_per_game_night";
             default -> throw new IllegalArgumentException("Missing timing text for core role " + id);
         };
 
@@ -321,13 +374,23 @@ public final class CoreRoles {
         instigator(id, scores, RosterModifiers.NONE, List.of(), abilities);
     }
 
+    private static void instigator(String id, RoleScores scores, List<RoleWinRule> winRules, String... abilities) {
+        instigator(id, scores, RosterModifiers.NONE, List.of(), winRules, List.of(), abilities);
+    }
+
     private static void instigator(String id, RoleScores scores, RosterModifier modifier,
             List<RoleModifierBinding<net.methanium.veiled.game.death.LethalReplacementRule>> replacements, String... abilities) {
+        instigator(id, scores, modifier, replacements, List.of(), List.of(), abilities);
+    }
+
+    private static void instigator(String id, RoleScores scores, RosterModifier modifier,
+            List<RoleModifierBinding<net.methanium.veiled.game.death.LethalReplacementRule>> replacements,
+            List<RoleWinRule> winRules, List<WinSuppressionRule> suppressions, String... abilities) {
         List<String> all = new ArrayList<>();
         all.add("instigator_safe_claims");
         all.addAll(List.of(abilities));
         RoleRegistry.register(new RoleDefinition(id, text(id), Team.BAD, RoleArchetype.INSTIGATOR, all, modifier,
-            List.of(), List.of(), List.of(), List.of(), scores, RoleSetupHooks.NONE, List.of(), List.of())
+            List.of(), List.of(), List.of(), List.of(), scores, RoleSetupHooks.NONE, winRules, suppressions)
             .withLethalReplacements(replacements));
     }
 

@@ -74,7 +74,11 @@ public final class EffectResolver {
     private void removeStatuses(List<AbilityResolution> results) {
         for (AbilityResolution result : results) {
             for (StatusRemoval removal : result.effects().statusRemovals()) {
-                session.statuses().remove(session.player(removal.target()), removal.status(), removal.source());
+                if (removal.appliedRound() == null) {
+                    session.statuses().remove(session.player(removal.target()), removal.status(), removal.source());
+                } else {
+                    session.statuses().remove(session.player(removal.target()), removal.status(), removal.source(), removal.appliedRound());
+                }
             }
         }
     }
@@ -188,7 +192,8 @@ public final class EffectResolver {
     private void applyExecutions(List<AbilityResolution> results, List<GameEvent> events) {
         for (AbilityResolution result : results) {
             for (ExecutionEffect execution : result.effects().executions()) {
-                session.execution().execute(execution).forEach(death -> events.add(new GameEvent.PlayerDied(death)));
+                session.execution().execute(execution).deaths()
+                    .forEach(death -> events.add(new GameEvent.PlayerDied(death)));
             }
         }
     }
@@ -197,15 +202,17 @@ public final class EffectResolver {
             Map<java.util.UUID, LethalAttempt.SourceRole> sourceRoles) {
         List<GameEvent> events = new ArrayList<>();
         List<ProtectionEffect> protections = new ArrayList<>();
+        List<LethalRedirectEffect> redirects = new ArrayList<>();
         for (AbilityResolution result : results) {
             for (ProtectionEffect protection : result.effects().protections()) {
                 protections.add(protection);
                 if (session.phase() == MatchPhase.NIGHT_RESOLUTION) {
                     session.ledger().protection(session.factContext(), new NightProtectionRecord(session.round(),
                         session.currentTick(), result.intent().actorId(), result.ability().instanceId(),
-                        result.ability().definition().id(), protection.target(), protection.blockedKinds()));
+                        result.ability().definition().id(), protection.target(), protection.scope()));
                 }
             }
+            redirects.addAll(result.effects().lethalRedirects());
         }
         Map<java.util.UUID, List<LethalAttempt>> grouped = new java.util.LinkedHashMap<>();
         for (AbilityResolution result : results) {
@@ -224,30 +231,58 @@ public final class EffectResolver {
                             != net.methanium.veiled.game.role.Team.BAD) {
                     throw new IllegalStateException("Instigator night kill used by non-Bad role " + attempt.source());
                 }
-                grouped.computeIfAbsent(attempt.target(), ignored -> new ArrayList<>()).add(attempt);
+                RoutedAttempt routed = routeAttempt(attempt, cause, protections, redirects);
+                if (routed != null) grouped.computeIfAbsent(routed.victim(), ignored -> new ArrayList<>()).add(routed.attempt());
             }
         }
         List<DeathRequest> requests = new ArrayList<>();
         for (var entry : grouped.entrySet()) {
-            DeathRequest resolved = resolveLethalChain(entry.getKey(), entry.getValue(), cause, protections);
+            DeathRequest resolved = resolveLethalChain(entry.getKey(), entry.getValue(), cause, protections, true);
             if (resolved != null) requests.add(resolved);
         }
         if (!requests.isEmpty()) {
             var records = session.deaths().finalizeResolved(session.deaths().replaceFinalLethal(requests, events));
             records.forEach(record -> events.add(new GameEvent.PlayerDied(record)));
         }
+        if (session.phase() == MatchPhase.NIGHT_RESOLUTION && cause == DeathCause.NIGHT_KILL) {
+            session.statuses().expireAfterNightStep(session.round(),
+                net.methanium.veiled.game.ability.ResolutionStep.PROTECTION_AND_LETHAL);
+        }
         return events;
     }
 
+    private record RoutedAttempt(UUID victim, LethalAttempt attempt) {}
+
+    private RoutedAttempt routeAttempt(LethalAttempt attempt, DeathCause cause,
+            List<ProtectionEffect> protections, List<LethalRedirectEffect> redirects) {
+        UUID victim = attempt.target();
+        LethalAttempt routed = attempt;
+        Set<UUID> visited = new LinkedHashSet<>();
+        while (visited.add(victim)) {
+            List<LethalAttempt> surviving = survivingAgainstDefenses(victim, List.of(routed), cause, protections);
+            if (surviving.isEmpty()) return null;
+            routed = surviving.getFirst();
+            UUID currentVictim = victim;
+            LethalAttempt currentAttempt = routed;
+            LethalRedirectEffect redirect = redirects.stream()
+                .filter(effect -> effect.matches(cause, currentAttempt, currentVictim)).findFirst().orElse(null);
+            if (redirect == null) return new RoutedAttempt(victim, routed);
+            victim = redirect.redirectTarget();
+            routed = routed.targeting(victim);
+        }
+        session.audit("death_redirect_cycle", visited.toString());
+        return null;
+    }
+
     private List<LethalAttempt> survivingAgainstDefenses(UUID victim, List<LethalAttempt> attempts,
-            List<ProtectionEffect> protections) {
+            DeathCause batchCause, List<ProtectionEffect> protections) {
         GamePlayer target = session.player(victim);
         if (!target.alive()) return List.of();
         List<LethalAttempt> surviving = new ArrayList<>();
         for (LethalAttempt attempt : attempts) {
             boolean protectedTarget = !attempt.policy().ignoresProtection() && protections.stream()
                 .anyMatch(protection -> protection.target().equals(victim)
-                    && protection.blocks(attempt.attackKind()));
+                    && protection.blocks(batchCause, attempt));
             if (protectedTarget) continue;
             boolean roleImmune = target.role().definition().lethalImmunities().stream()
                 .filter(binding -> binding.active(session, target))
@@ -270,18 +305,21 @@ public final class EffectResolver {
     }
 
     private DeathRequest resolveLethalChain(UUID originalVictim, List<LethalAttempt> originalAttempts,
-            DeathCause batchCause, List<ProtectionEffect> protections) {
+            DeathCause batchCause, List<ProtectionEffect> protections, boolean defensesAlreadyChecked) {
         /* Lethal precedence is protection, immunity, redirect, then repeat for each new victim. */
         UUID victim = originalVictim;
         List<LethalAttempt> attempts = List.copyOf(originalAttempts);
         Set<UUID> visited = new LinkedHashSet<>();
+        boolean checkDefenses = !defensesAlreadyChecked;
         while (true) {
             if (!session.player(victim).alive()) return null;
             if (!visited.add(victim)) {
                 session.audit("death_redirect_cycle", visited.toString());
                 return null;
             }
-            List<LethalAttempt> surviving = survivingAgainstDefenses(victim, attempts, protections);
+            List<LethalAttempt> surviving = checkDefenses
+                ? survivingAgainstDefenses(victim, attempts, batchCause, protections) : attempts;
+            checkDefenses = true;
             if (surviving.isEmpty()) return null;
             boolean replaceable = surviving.stream().allMatch(attempt -> attempt.policy().replaceable());
             DeathRequest request = deathRequest(victim, surviving, batchCause, replaceable);

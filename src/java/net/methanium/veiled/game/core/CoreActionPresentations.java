@@ -29,6 +29,10 @@ final class CoreActionPresentations {
         ActionPresentationRegistry.register("klutz_choice", new net.methanium.veiled.game.presentation.ActionPresentation(
             ActionPresentationRegistry.KLUTZ_CHOICE, "public.veiled.klutz.choice"));
         register(PROTECT, "professor_revive");
+        register(PROTECT, "taster_choose", "innkeeper_choose", "pardoner_choose", "bodyguard_guard");
+        register(POISON, "adder_poison");
+        register(INVESTIGATE, "lookout_info");
+        register(NOMINATION_CANDIDATE, "fearmonger_choose");
     }
 
     private static void register(String presentation, String... abilityIds) {

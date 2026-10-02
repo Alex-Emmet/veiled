@@ -36,7 +36,8 @@ public final class InformationPresentations {
         Map.entry("dreamer_info", new InformationPresentation(InformationValueType.ROLES, ROLE_PAIR, "dreamer", NEXT_MORNING, true, null)),
         Map.entry("ravenkeeper_info", new InformationPresentation(InformationValueType.ROLE, ROLE, "ravenkeeper", IMMEDIATE, true, null)),
         Map.entry("sage_info", new InformationPresentation(InformationValueType.PLAYERS, PLAYER_PAIR, "sage", IMMEDIATE, false, null)),
-        Map.entry("spy_grimoire", new InformationPresentation(InformationValueType.GRIMOIRE, GRIMOIRE, "grimoire", IMMEDIATE, false, null))
+        Map.entry("spy_grimoire", new InformationPresentation(InformationValueType.GRIMOIRE, GRIMOIRE, "grimoire", IMMEDIATE, false, null)),
+        Map.entry("lookout_info", new InformationPresentation(InformationValueType.ROLES, ROLE_LIST, "lookout", NEXT_MORNING, true, null))
     );
 
     private InformationPresentations() {}

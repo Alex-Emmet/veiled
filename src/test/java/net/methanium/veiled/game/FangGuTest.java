@@ -72,7 +72,8 @@ class FangGuTest {
         var victim = session.players().get(1);
         var effects = new ResolutionAccumulator();
         effects.lethal(new LethalAttempt(old.id(), victim.id(), "fang_gu_kill", AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
-        effects.protect(new ProtectionEffect(session.players().get(2).id(), old.id(), "monk_protect", Set.of(AttackKind.SPECIAL)));
+        effects.protect(new ProtectionEffect(session.players().get(2).id(), old.id(), "monk_protect",
+            net.methanium.veiled.game.death.LethalAttackScope.ANY));
         apply(session, effects);
         assertFalse(old.alive());
         assertTrue(victim.alive());
