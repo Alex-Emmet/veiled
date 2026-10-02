@@ -30,4 +30,14 @@ public final class RosterPresetScreen extends Screen {
         addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), ignored -> minecraft.gui.setScreen(parent))
             .bounds(width / 2 - 100, height - 30, 200, 20).build());
     }
+
+    @Override
+    public void extractRenderState(net.minecraft.client.gui.GuiGraphicsExtractor graphics,
+            int mouseX, int mouseY, float delta) {
+        super.extractRenderState(graphics, mouseX, mouseY, delta);
+        VeiledScreenText.title(graphics, font, title, width);
+    }
+
+    @Override
+    public void onClose() { minecraft.gui.setScreen(parent); }
 }

@@ -26,8 +26,7 @@ public final class RosterSetupViewCodecGameTests {
             List.of(new RosterPresetOptionView("auto_standard", true)),
             List.of(new RoleSetupArchetypeView("VILLAGER", 6, 11)),
             List.of(new RoleSetupEntryView(role, true, false, false)),
-            List.of(new RoleSetupIssueView(RoleSetupIssueSeverity.ERROR, "role_pool.test",
-                "Example validation problem")));
+            List.of(new RoleSetupIssueView(RoleSetupIssueSeverity.ERROR, "roster.player_count", List.of("6", "5"))));
         RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(),
             helper.getLevel().registryAccess());
 

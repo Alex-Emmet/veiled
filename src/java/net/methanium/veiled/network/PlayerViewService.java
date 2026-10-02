@@ -78,6 +78,7 @@ public final class PlayerViewService {
                 AbilityTargetData.from(record.target())
             )).toList(),
             rosterConfiguration(session),
+            new net.methanium.veiled.network.view.PublicMatchParametersView(session.matchParameters().generalDeadlineDay()),
             position(session, viewerId),
             new net.methanium.veiled.network.view.NominationView(
                 session.phase() == MatchPhase.MEETING && session.meeting().state() == MeetingState.DISCUSSION

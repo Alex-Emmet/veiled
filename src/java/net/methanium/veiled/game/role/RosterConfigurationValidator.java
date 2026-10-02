@@ -7,7 +7,10 @@ import java.util.Set;
 import net.methanium.veiled.game.ContentCatalog;
 
 public final class RosterConfigurationValidator {
-    public record Issue(String code, String message) {}
+    public record Issue(String code, List<String> arguments) {
+        public Issue(String code, String... arguments) { this(code, List.of(arguments)); }
+        public Issue { arguments = List.copyOf(arguments); }
+    }
     public record Result(List<Issue> issues, Set<String> impossibleRoles, Set<String> guaranteedRoles) {
         public Result {
             issues = List.copyOf(issues);
@@ -32,15 +35,14 @@ public final class RosterConfigurationValidator {
         Set<String> rolePool = configuration.possibleRoleIds();
         RosterCounts counts = configuration.publicCounts();
         if (counts.total() != playerCount) issues.add(new Issue("roster.player_count",
-            "Configured archetype counts total " + counts.total() + " but the waiting roster contains " + playerCount + " players."));
-        if (counts.instigators() == 0) issues.add(new Issue("roster.instigator.required",
-            "The current standard win conditions require at least one Instigator."));
+            Integer.toString(counts.total()), Integer.toString(playerCount)));
+        if (counts.instigators() == 0) issues.add(new Issue("roster.instigator_required"));
         for (String roleId : rolePool.stream().sorted().toList()) {
-            if (!content.roles().containsKey(roleId)) issues.add(new Issue("roster.unknown_role", "Unknown role '" + roleId + "'."));
+            if (!content.roles().containsKey(roleId)) issues.add(new Issue("roster.unknown_role", roleId));
         }
         if (!issues.isEmpty()) return new Result(issues, Set.of(), Set.of());
         if (planner.findAny(configuration, playerCount).isEmpty()) {
-            issues.add(new Issue("roster.no_valid_roster", "No legal roster can be produced by this configuration."));
+            issues.add(new Issue("roster.no_valid_roster"));
             return new Result(issues, Set.of(), Set.of());
         }
         Set<String> impossible = new LinkedHashSet<>();
@@ -48,14 +50,13 @@ public final class RosterConfigurationValidator {
         for (String roleId : rolePool.stream().sorted().toList()) {
             if (planner.findIncluding(configuration, playerCount, roleId).isEmpty()) {
                 impossible.add(roleId);
-                issues.add(new Issue("roster.impossible." + roleId,
-                    "Role '" + roleId + "' is enabled but cannot appear in any legal roster."));
+                issues.add(new Issue("roster.impossible", roleId));
             } else if (planner.findExcluding(configuration, playerCount, roleId).isEmpty()) {
                 guaranteed.add(roleId);
             }
         }
         for (RosterInformationSafetyValidator.Issue issue : informationSafety.validate(configuration, playerCount)) {
-            issues.add(new Issue(issue.code(), issue.message()));
+            issues.add(new Issue(issue.code()));
         }
         return new Result(issues, impossible, guaranteed);
     }

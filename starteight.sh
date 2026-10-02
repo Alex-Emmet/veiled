@@ -51,12 +51,15 @@ readonly server_host="127.0.0.1"
 readonly server_port=25565
 readonly server_log="server.log"
 
+# Each client Gradle invocation is started with setsid. The PID stored here is
+# therefore also the session ID inherited by the Java processes it launches.
 declare -A client_by_pid
 
 server_pid=""
 server_input_pid=""
 server_input_fd=""
 runtime_dir=""
+hyprland_watcher_pid=""
 
 stopping=0
 interrupted=0
@@ -133,10 +136,108 @@ stream_server_logs() {
 }
 
 # ---------------------------------------------------------------------------
+# Hyprland placement
+# ---------------------------------------------------------------------------
+
+running_on_hyprland() {
+    [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]] && \
+        command -v hyprctl >/dev/null 2>&1
+}
+
+move_hyprland_window_to_workspace_1() {
+    local address="$1"
+    local selector
+
+    address="${address#0x}"
+    selector="address:0x${address}"
+
+    # Hyprland 0.55+ Lua dispatcher syntax.
+    if hyprctl dispatch \
+        "hl.dsp.window.move({ workspace = \"1\", follow = false, window = \"$selector\" })" \
+        >/dev/null 2>&1
+    then
+        return 0
+    fi
+
+    # Hyprland <= 0.54 dispatcher syntax.
+    hyprctl dispatch movetoworkspacesilent "1,$selector" >/dev/null 2>&1
+}
+
+watch_hyprland_client_windows() {
+    local -A pending_sessions=()
+    local address=""
+    local window_pid=""
+    local session_id=""
+    local clients_output=""
+
+    # This function runs in a background subshell after all clients have been
+    # started, so it gets a complete snapshot of their session IDs.
+    for session_id in "${!client_by_pid[@]}"; do
+        pending_sessions["$session_id"]=1
+    done
+
+    while ((${#pending_sessions[@]} > 0)); do
+        if ! clients_output="$(hyprctl clients 2>/dev/null)"; then
+            sleep 0.25
+            continue
+        fi
+
+        # hyprctl's plain clients output contains one "Window <address>" line
+        # and one indented "pid:" line per window. No jq dependency is needed.
+        while read -r address window_pid; do
+            [[ -n "$address" && -n "$window_pid" ]] || continue
+
+            session_id="$(ps -o sid= -p "$window_pid" 2>/dev/null || true)"
+            session_id="${session_id//[[:space:]]/}"
+
+            [[ -n "$session_id" ]] || continue
+            [[ -n "${pending_sessions[$session_id]+x}" ]] || continue
+
+            if move_hyprland_window_to_workspace_1 "$address"; then
+                unset 'pending_sessions[$session_id]'
+            fi
+        done < <(
+            awk '
+                /^Window[[:space:]]+/ {
+                    address = $2
+                    next
+                }
+
+                /^[[:space:]]*pid:[[:space:]]*[0-9]+/ {
+                    pid = $0
+                    sub(/^[[:space:]]*pid:[[:space:]]*/, "", pid)
+
+                    if (address != "") {
+                        print address, pid
+                    }
+                }
+            ' <<<"$clients_output"
+        )
+
+        # Do not keep the watcher alive for a client that exited before
+        # creating a window.
+        for session_id in "${!pending_sessions[@]}"; do
+            if ! kill -0 "$session_id" 2>/dev/null; then
+                unset 'pending_sessions[$session_id]'
+            fi
+        done
+
+        if ((${#pending_sessions[@]} > 0)); then
+            sleep 0.25
+        fi
+    done
+}
+
+# ---------------------------------------------------------------------------
 # Cleanup
 # ---------------------------------------------------------------------------
 
 cleanup() {
+    if [[ -n "$hyprland_watcher_pid" ]]; then
+        kill -TERM "$hyprland_watcher_pid" 2>/dev/null || true
+        wait "$hyprland_watcher_pid" 2>/dev/null || true
+    fi
+
     if [[ -n "$server_input_pid" ]]; then
         kill -TERM "$server_input_pid" 2>/dev/null || true
         wait "$server_input_pid" 2>/dev/null || true
@@ -164,6 +265,11 @@ stop_all() {
         stopping "Stopping clients..."
     fi
 
+    if [[ -n "$hyprland_watcher_pid" ]]; then
+        kill -TERM "$hyprland_watcher_pid" 2>/dev/null || true
+        hyprland_watcher_pid=""
+    fi
+
     if [[ -n "$server_input_pid" ]]; then
         kill -TERM "$server_input_pid" 2>/dev/null || true
         server_input_pid=""
@@ -172,7 +278,7 @@ stop_all() {
     local pid
 
     for pid in "${!client_by_pid[@]}"; do
-        # Every Gradle invocation runs in its own process group.
+        # Every Gradle invocation runs in its own process group/session.
         kill -TERM -- "-$pid" 2>/dev/null || true
     done
 
@@ -260,41 +366,9 @@ if (( start_server )); then
 
     server_pid=$!
 
-    starting "Waiting for server to accept connections..."
-
-    # Wait until the Minecraft server has bound its port.
-    while ! (echo >"/dev/tcp/$server_host/$server_port") 2>/dev/null; do
-        if (( interrupted )); then
-            wait "$server_pid" 2>/dev/null || true
-            server_pid=""
-            exit 130
-        fi
-
-        if ! kill -0 "$server_pid" 2>/dev/null; then
-            wait "$server_pid"
-            status=$?
-
-            server_pid=""
-
-            if (( status == 0 )); then
-                status=1
-            fi
-
-            crashing \
-                "Server exited before becoming ready with exit code $status."
-
-            printf '\nLast server log lines:\n'
-            tail -n 50 "$server_log" 2>/dev/null || true
-
-            exit "$status"
-        fi
-
-        sleep 1
-    done
-
-    starting "Server ready."
-
-    # Forward complete terminal input lines into the Minecraft server.
+    # Forward complete terminal input lines into the Minecraft server while it
+    # starts. Input written before the server console is ready remains on the
+    # FIFO until Gradle/the server reads it.
     #
     # Examples:
     #   stop
@@ -316,7 +390,11 @@ fi
 # Clients
 # ---------------------------------------------------------------------------
 
-starting "Starting $clients clients..."
+if (( start_server )); then
+    starting "Starting $clients clients in parallel with the server..."
+else
+    starting "Starting $clients clients..."
+fi
 
 for ((i = 1; i <= clients; i++)); do
     client_args="--username VeiledDev$i"
@@ -337,6 +415,12 @@ for ((i = 1; i <= clients; i++)); do
 
     starting "Client $i started."
 done
+
+if running_on_hyprland; then
+    starting "Hyprland detected. Moving client windows to workspace 1."
+    watch_hyprland_client_windows &
+    hyprland_watcher_pid=$!
+fi
 
 # ---------------------------------------------------------------------------
 # Process monitoring
@@ -383,7 +467,6 @@ while ((${#client_by_pid[@]} > 0)); do
             stop_all
         else
             crashing "Server crashed with exit code $status."
-
             exit_code=1
             stop_all
         fi

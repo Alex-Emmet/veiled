@@ -108,7 +108,7 @@ public final class MapEditorService {
         }
         var report = validation(map, admin.getUUID());
         if (!report.valid()) throw new IllegalArgumentException(
-            "Cannot save map: " + report.issues().stream().map(issue -> issue.message()).toList());
+            "Cannot save map: " + report.issues().stream().map(issue -> issue.diagnostic()).toList());
         return map;
     }
 

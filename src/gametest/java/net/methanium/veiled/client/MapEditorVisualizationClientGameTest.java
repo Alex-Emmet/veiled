@@ -30,7 +30,7 @@ public final class MapEditorVisualizationClientGameTest implements FabricClientG
                         new MapEditorSlotView(1, new MapEditorRegionView(x + 3, y, z + 3, 1, 180, 0),
                             new MapEditorRegionView(x, y, z + 3, 1, 180, 0))),
                     List.of(new MapEditorRegionView(x, y, z + 2, 1, 180, 0)),
-                    List.of(new MapEditorIssueView(IssueSeverity.WARNING, "playerSlots[0].meetingSeat", "Terrain warning", "world")),
+                    List.of(new MapEditorIssueView(IssueSeverity.WARNING, "map.world.terrain", "playerSlots[0].meetingSeat", List.of(), "world", null)),
                      meeting, true, true, false));
                 ClientMapEditorState.overlay("pairing", true);
                 ClientMapEditorState.overlay("order", true);

@@ -25,7 +25,7 @@ final class MapGeometryValidatorTest {
         assertFalse(hasIssue(map(List.of(region(0, -10), region(10, 0), region(0, 10), region(-10, 0)),
             List.of(region(0, -15))), "map.seat_order.on_execution_direction"));
         assertTrue(hasIssue(map(List.of(region(10, -10), region(10, 10), region(-10, 10), region(-10, -10)),
-            List.of(region(10, -10))), "map.position.overlap"));
+            List.of(region(10, -10))), "map.position.seat_execution_overlap"));
     }
 
     @Test

@@ -44,7 +44,7 @@ public final class RosterSetupViewCodec {
         for (RoleSetupIssueView issue : view.issues()) {
             buffer.writeEnum(issue.severity());
             buffer.writeUtf(issue.code());
-            buffer.writeUtf(issue.message());
+            TranslationArgumentsCodec.write(buffer, issue.arguments());
         }
     }
 
@@ -70,7 +70,7 @@ public final class RosterSetupViewCodec {
         List<RoleSetupIssueView> issues = new ArrayList<>(issueCount);
         for (int index = 0; index < issueCount; index++) {
             issues.add(new RoleSetupIssueView(buffer.readEnum(net.methanium.veiled.network.view.RoleSetupIssueSeverity.class),
-                buffer.readUtf(), buffer.readUtf()));
+                buffer.readUtf(), TranslationArgumentsCodec.read(buffer)));
         }
         return new RosterSetupView(revision, presetId, playerCount, presets, archetypes, roles, issues);
     }

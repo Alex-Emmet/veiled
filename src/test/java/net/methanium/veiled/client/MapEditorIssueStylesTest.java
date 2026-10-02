@@ -17,7 +17,7 @@ class MapEditorIssueStylesTest {
     @Test
     void warningUsesWarningMarker() {
         assertEquals(EditorMarkerKind.WARNING, MapEditorIssueStyles.kind(
-            view(new MapEditorIssueView(IssueSeverity.WARNING, "playerSlots[0].house", "overlap", "geometry",
+            view(new MapEditorIssueView(IssueSeverity.WARNING, "map.position.meeting_seat_overlap", "playerSlots[0].house", List.of("1", "2"), "geometry",
                 new EditorTarget(EditorTargetKind.HOUSE, 0))),
             new EditorTarget(EditorTargetKind.HOUSE, 0), EditorMarkerKind.HOUSE));
     }
@@ -26,9 +26,9 @@ class MapEditorIssueStylesTest {
     void errorTakesPriorityOverWarning() {
         assertEquals(EditorMarkerKind.INVALID, MapEditorIssueStyles.kind(
             view(
-                new MapEditorIssueView(IssueSeverity.WARNING, "playerSlots[0].house", "overlap", "geometry",
+                new MapEditorIssueView(IssueSeverity.WARNING, "map.position.meeting_seat_overlap", "playerSlots[0].house", List.of("1", "2"), "geometry",
                     new EditorTarget(EditorTargetKind.HOUSE, 0)),
-                new MapEditorIssueView(IssueSeverity.ERROR, "playerSlots[0].house", "outside", "geometry",
+                new MapEditorIssueView(IssueSeverity.ERROR, "map.position.outside_play_area", "playerSlots[0].house", List.of(), "geometry",
                     new EditorTarget(EditorTargetKind.HOUSE, 0))),
             new EditorTarget(EditorTargetKind.HOUSE, 0), EditorMarkerKind.HOUSE));
     }

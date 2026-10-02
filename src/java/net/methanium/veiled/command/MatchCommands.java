@@ -29,12 +29,12 @@ final class MatchCommands {
                 var lines = new ArrayList<String>();
                 lines.add("Game is ready to start with " + check.players().size() + " players.");
                 check.issues().stream().filter(issue -> issue.severity() == IssueSeverity.WARNING)
-                    .map(ValidationIssue::message).forEach(warning -> lines.add("Warning: " + warning));
+                    .map(ValidationIssue::diagnostic).forEach(warning -> lines.add("Warning: " + warning));
                 CommandOutput.send(context.getSource(), lines);
             } else {
                 throw new VeiledOperationException(check.issues().stream()
                     .filter(issue -> issue.severity() == IssueSeverity.ERROR)
-                    .map(ValidationIssue::message).toList());
+                    .map(ValidationIssue::diagnostic).toList());
             }
         })));
         match.then(admin("start")

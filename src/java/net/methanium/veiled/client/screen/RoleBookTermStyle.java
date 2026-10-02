@@ -9,12 +9,18 @@ final class RoleBookTermStyle {
     private RoleBookTermStyle() {}
 
     static Component style(GameTerm term, Component visible) {
+        return style(term, visible, null);
+    }
+
+    static Component style(GameTerm term, Component visible, Component actionHint) {
         ChatFormatting color = color(term);
+        var tooltip = Component.empty()
+            .append(Component.translatable(term.nameTranslationKey()).withStyle(color, ChatFormatting.BOLD))
+            .append("\n")
+            .append(Component.translatable(term.descriptionTranslationKey()).withStyle(ChatFormatting.GRAY));
+        if (actionHint != null) tooltip.append("\n\n").append(actionHint.copy().withStyle(ChatFormatting.GRAY));
         return visible.copy().withStyle(style -> style.withColor(color)
-            .withHoverEvent(new HoverEvent.ShowText(Component.empty()
-                .append(Component.translatable(term.nameTranslationKey()).withStyle(color, ChatFormatting.BOLD))
-                .append("\n")
-                .append(Component.translatable(term.descriptionTranslationKey()).withStyle(ChatFormatting.GRAY)))));
+            .withHoverEvent(new HoverEvent.ShowText(tooltip)));
     }
 
     private static ChatFormatting color(GameTerm term) {

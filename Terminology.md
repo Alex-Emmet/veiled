@@ -34,3 +34,11 @@ Instigator Night Kill - A night attack caused by an Instigator's primary killing
 Apparent Role - The role shown to a player, which may differ from their true role.
 Possible Role - A role allowed by the current game configuration. It need not be in the actual roster.
 Dud Ability - An apparent ability whose ordinary effects do not function. Its unreliable-information abilities can still return unreliable information.
+
+## Role scores
+
+Complexity ranges from 0 to 4 and measures how complex the role is to play. A higher score means a more complex role.
+
+Stability ranges from 0 to 4 and measures how well the role fits into the base game. A higher score means a better fit.
+
+Mimicry ranges from 0 to 4 and applies only to Good roles. It measures how easy it is for an Evil player to mimic the role. A higher score means the role is easier to mimic. Evil roles display "Not applicable" instead of a Mimicry score.

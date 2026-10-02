@@ -143,18 +143,16 @@ public final class CoreRoles {
         burdener("beloved", scores(1, 3, 4), "beloved_poison");
         villager("bodyguard", scores(2, 3, 4), "bodyguard_guard");
         RoleRegistry.register(new RoleDefinition("pardoner", text("pardoner"), Team.GOOD,
-            RoleArchetype.BURDENER, List.of("pardoner_choose"), RosterModifiers.NONE, List.of(),
-            List.of(RoleModifierBinding.persistsAfterDeath(pardonerProtection())), List.of(), List.of(),
+            RoleArchetype.VILLAGER, List.of("pardoner_choose"), RosterModifiers.NONE, List.of(),
+            List.of(), List.of(), List.of(),
             scores(2, 3, RoleScores.MIMICRY_NOT_APPLICABLE), RoleSetupHooks.NONE, List.of(), List.of()));
         register("fearmonger", RoleArchetype.ACCOMPLICE, Team.BAD,
-            scores(3, 3, RoleScores.MIMICRY_NOT_APPLICABLE), List.of("fearmonger_choose"), RosterModifiers.NONE,
-            List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE,
-            List.of(CoreAdditionalRoleRules.FEARMONGER_WIN), List.of());
+            scores(3, 3, RoleScores.MIMICRY_NOT_APPLICABLE), List.of("fearmonger_choose", "fearmonger_bind_nomination"), RosterModifiers.NONE,
+            List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE, List.of(), List.of());
         register("goblin", RoleArchetype.ACCOMPLICE, Team.BAD,
             scores(2, 3, RoleScores.MIMICRY_NOT_APPLICABLE), List.of("goblin_activate"), RosterModifiers.NONE,
-            List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE,
-            List.of(CoreAdditionalRoleRules.GOBLIN_WIN), List.of());
-        instigator("adder", scores(3, 3, RoleScores.MIMICRY_NOT_APPLICABLE), "adder_poison", "adder_attack");
+            List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE, List.of(), List.of());
+        instigator("adder", scores(3, 3, RoleScores.MIMICRY_NOT_APPLICABLE), "adder_poison");
         instigator("general", scores(4, 1, RoleScores.MIMICRY_NOT_APPLICABLE),
             List.of(CoreAdditionalRoleRules.GENERAL_WIN));
         RoleRegistry.register(new RoleDefinition("lookout", text("lookout"), Team.GOOD, RoleArchetype.VILLAGER,
@@ -198,24 +196,6 @@ public final class CoreRoles {
             }
             return new DeathInterception.Redirected(new DeathRequest(context.session().random().choose(replacement).id(),
                 request.cause(), request.sources(), request.replaceable(), request.attempts()));
-        };
-    }
-
-    private static DeathInterceptor pardonerProtection() {
-        return (context, request) -> {
-            if (request.cause() != net.methanium.veiled.game.DeathCause.EXECUTION)
-                return new DeathInterception.Unchanged(request);
-            var protection = context.session().statuses().find(context.session().player(request.victim()),
-                CoreStatuses.PARDONER_PROTECTION, context.owner().id());
-            if (protection.isEmpty()) return new DeathInterception.Unchanged(request);
-            var query = context.session().registration().beginQuery(context.owner().id());
-            var identity = query.resolve(request.victim());
-            var source = protection.get().source();
-            for (var trace : query.trace()) context.session().ledger().causalFact(context.session().factContext(),
-                new net.methanium.veiled.game.history.RegistrationCheckRecord(source.actor(),
-                    source.abilityInstanceId(), source.abilityId(), trace.subject(), trace));
-            return identity.team() == Team.GOOD
-                ? new DeathInterception.Cancelled() : new DeathInterception.Unchanged(request);
         };
     }
 

@@ -43,7 +43,7 @@ class RosterConfigurationValidatorTest {
 
     @Test void rejectsZeroInstigatorBaseSlots() {
         var result = validator.validate(new RosterConfiguration(new RosterCounts(4, 1, 0, 0), validRolePool()), 5);
-        assertTrue(result.issues().stream().anyMatch(issue -> issue.code().equals("roster.instigator.required")));
+        assertTrue(result.issues().stream().anyMatch(issue -> issue.code().equals("roster.instigator_required")));
     }
 
     @Test void rejectsChefWithSingletonPublicDomain() {

@@ -72,8 +72,8 @@ public final class RosterSetupScreen extends Screen {
                 .bounds(width / 2 - 150, y, 30, 20).build();
             addRenderableWidget(checkbox);
             Component roleName = net.methanium.veiled.client.VeiledRoleText.roleName(entry.role());
-            if (entry.guaranteed()) roleName = roleName.copy().append(Component.translatable("screen.veiled.roster_setup.guaranteed"));
-            else if (entry.impossible()) roleName = roleName.copy().append(Component.translatable("screen.veiled.roster_setup.impossible"));
+            if (entry.guaranteed()) roleName = roleName.copy().append(" · ").append(Component.translatable("screen.veiled.roster_setup.guaranteed"));
+            else if (entry.impossible()) roleName = roleName.copy().append(" · ").append(Component.translatable("screen.veiled.roster_setup.impossible"));
             addRenderableWidget(Button.builder(roleName, ignored -> minecraft.gui.setScreen(
                     new RoleInfoScreen(this, entry.role())))
                 .bounds(width / 2 - 116, y, 266, 20).build());
@@ -156,6 +156,7 @@ public final class RosterSetupScreen extends Screen {
     @Override
     public void extractRenderState(net.minecraft.client.gui.GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
         super.extractRenderState(graphics, mouseX, mouseY, delta);
+        VeiledScreenText.title(graphics, font, title, width);
         RosterSetupView view = ClientRosterSetupState.view();
         if (view != null) {
             Component source = view.sourcePresetId() == null
@@ -189,7 +190,7 @@ public final class RosterSetupScreen extends Screen {
                 view.valid() ? 0xFF55FF55 : 0xFFFF5555, false);
             if (!view.issues().isEmpty()) {
                 issuePage = Math.min(issuePage, view.issues().size() - 1);
-                graphics.text(font, validationIssue(view.issues().get(issuePage).message()), width / 2 - 150,
+                graphics.text(font, validationIssue(net.methanium.veiled.client.RoleSetupIssueText.message(view.issues().get(issuePage)).getString()), width / 2 - 150,
                     validationY + font.lineHeight + 2, 0xFFFF5555, false);
                 if (view.issues().size() > 1) graphics.text(font,
                     Component.literal((issuePage + 1) + "/" + view.issues().size()), width / 2 + 126,

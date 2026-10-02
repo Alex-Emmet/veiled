@@ -142,7 +142,7 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
         for (var role : rolePages.get(roleListPage)) {
             Component label = RoleBookRoleList.label(role, role.id().equals(selectedRoleId));
             int textHeight = font.split(label, bounds.width()).size() * font.lineHeight;
-            addRenderableWidget(new PlainTextButton(bounds.left(), y, bounds.width(), textHeight,
+            var button = addRenderableWidget(new PlainTextButton(bounds.left(), y, bounds.width(), textHeight,
                 label, ignored -> selectRole(role.id()), font) {
                 @Override
                 public void playDownSound(SoundManager soundManager) {
@@ -156,6 +156,7 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
                     RoleBookTextRenderer.drawWrapped(graphics, font, text, getX(), getY(), getWidth());
                 }
             });
+            button.setTooltip(Tooltip.create(Component.translatable("tooltip.veiled.role.open")));
             y += RoleBookRoleList.height(role, font, bounds.width());
         }
     }
@@ -197,7 +198,17 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
         super.extractRenderState(graphics, mouseX, mouseY, delta);
         if (bookLayout == null) return;
         if (detailPages != null) detailRenderer.extract(graphics, font, detailPages, detailPage, bookLayout.rightBody());
-        letters.extract(graphics, font);
+        letters.extract(graphics, font, mouseX, mouseY);
+        String hoveredLetter = letters.exposedLetterAt(mouseX, mouseY);
+        if (hoveredLetter != null && letters.actionAt(mouseX, mouseY) == null) {
+            String hint = !letters.isFront(hoveredLetter) ? "tooltip.veiled.letter.bring_forward"
+                : letters.frontScrollable() ? "tooltip.veiled.letter.scroll" : null;
+            if (hint != null) graphics.setComponentTooltipForNextFrame(font,
+                List.of(Component.translatable(hint)), mouseX, mouseY);
+        }
+        RoleArchetype hoveredChapter = markerRenderer.at(bookLayout.book(), chapter, mouseX, mouseY);
+        if (hoveredLetter == null && hoveredChapter != null) graphics.setComponentTooltipForNextFrame(font,
+            List.of(Component.translatable("archetype.veiled." + hoveredChapter.name().toLowerCase(java.util.Locale.ROOT))), mouseX, mouseY);
     }
 
     @Override

@@ -26,11 +26,11 @@ final class RoleBookDetailRenderer {
         lines.addAll(font.split(ink(VeiledRoleText.timing(role)), width));
         appendBlock(lines, font, width, "screen.veiled.role.ability", role.ability());
         appendBlock(lines, font, width, "screen.veiled.role.after_death", role.afterDeath());
-        lines.addAll(font.split(ink(Component.translatable("screen.veiled.role.complexity", role.complexity())), width));
-        lines.addAll(font.split(ink(Component.translatable("screen.veiled.role.stability", role.stability())), width));
-        Component mimicry = role.mimicry() < 0 ? Component.translatable("screen.veiled.role.not_applicable")
+        lines.addAll(font.split(ink(RoleScoreText.metric("complexity", role.complexity())), width));
+        lines.addAll(font.split(ink(RoleScoreText.metric("stability", role.stability())), width));
+        Component mimicry = role.mimicry() < 0 || !role.team().equals("GOOD") ? Component.translatable("screen.veiled.role.not_applicable")
             : Component.literal(Integer.toString(role.mimicry()));
-        lines.addAll(font.split(ink(Component.translatable("screen.veiled.role.mimicry", mimicry)), width));
+        lines.addAll(font.split(ink(RoleScoreText.metric("mimicry", mimicry)), width));
 
         // At extremely small GUI sizes, paginate the heading too so no description lines are lost.
         int capacity = bounds.height() / font.lineHeight;

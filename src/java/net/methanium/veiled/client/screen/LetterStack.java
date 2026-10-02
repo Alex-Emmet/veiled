@@ -30,6 +30,10 @@ final class LetterStack {
         if (zOrder.remove(id)) zOrder.add(id);
     }
 
+    boolean isFront(String id) { return !zOrder.isEmpty() && zOrder.getLast().equals(id); }
+
+    boolean frontScrollable() { return !placements.isEmpty() && placements.getLast().letter().scrollable(); }
+
     void bringKindToFront(LetterKind kind) {
         models.values().stream().filter(model -> model.kind() == kind).findFirst().ifPresent(model -> bringToFront(model.id()));
     }
@@ -79,7 +83,8 @@ final class LetterStack {
         return Math.max(0, placed.letter().text().lines() - textBounds(placed).height() / lineHeight);
     }
 
-    void extract(GuiGraphicsExtractor graphics, Font font) {
+    void extract(GuiGraphicsExtractor graphics, Font font, int mouseX, int mouseY) {
+        String hovered = exposedLetterAt(mouseX, mouseY);
         for (var placed : placements) {
             var paper = placed.bounds();
             float centerX = (paper.left() + paper.right()) / 2f;
@@ -89,6 +94,8 @@ final class LetterStack {
             graphics.pose().rotate(rotation(placed));
             graphics.pose().translate(-centerX, -centerY);
             renderer.extract(graphics, placed.model(), placed.bounds());
+            if (placed.model().id().equals(hovered) && (!isFront(hovered) || actionAt(mouseX, mouseY) != null))
+                graphics.outline(paper.left(), paper.top(), paper.width(), paper.height(), 0xFFCCAA66);
             var visible = visibleTextBounds(placed);
             var collector = graphics.textRenderer(GuiGraphicsExtractor.HoveredTextEffects.TOOLTIP_ONLY);
             for (var span : placed.letter().text().spans()) {

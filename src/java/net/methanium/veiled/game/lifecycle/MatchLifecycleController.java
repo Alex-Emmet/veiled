@@ -235,6 +235,7 @@ public final class MatchLifecycleController {
     public void onMeetingFinished() {
         session.statuses().expire(StatusExpiry.END_OF_DAY);
         session.statuses().expireEndOfDay(round);
+        session.committedEffects().expireEndOfDay(round);
         session.resolveEvent(new GameEvent.EveningStarted(round));
         if (session.checkWinConditions()) {
             beginGameEnd();

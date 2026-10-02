@@ -84,7 +84,8 @@ public final class DeathService {
 
     private DeathRequest applyInterceptors(DeathRequest initial) {
         if (!initial.replaceable()) return initial;
-        DeathRequest current = initial;
+        DeathRequest current = session.committedEffects().interceptExecution(initial);
+        if (current == null) return null;
         var interceptors = session.playersBySeat().stream().filter(player -> player.role() != null)
             .flatMap(player -> player.role().definition().deathInterceptors().stream()
                 .map(binding -> new SimpleImmutableEntry<>(player, binding)))

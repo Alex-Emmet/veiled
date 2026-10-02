@@ -57,7 +57,14 @@ public enum GameSettingKey {
     }
     public void setOverride(GameConfigOverridesBuilder b, String raw) { assignOverride(b, parse(raw)); }
     public void clearOverride(GameConfigOverridesBuilder b) { assignOverride(b, null); }
-    public String inputValue(Object value) { return value == null ? "" : value.toString(); }
+    public String inputValue(Object value) {
+        if (value == null) return "";
+        if (type != SettingType.TICKS) return value.toString();
+        long ticks = (Long) value;
+        if (ticks % VeiledTicks.seconds(60) == 0) return (ticks / VeiledTicks.seconds(60)) + "m";
+        if (ticks % VeiledTicks.SECOND == 0) return (ticks / VeiledTicks.SECOND) + "s";
+        return ticks + "t";
+    }
     private void assignOverride(GameConfigOverridesBuilder b, Object v) {
         switch (this) {
             case MORNING_TICKS -> b.morningTicks = (Long) v;

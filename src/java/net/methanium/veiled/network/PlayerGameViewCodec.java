@@ -185,6 +185,14 @@ public final class PlayerGameViewCodec {
         return new RosterConfigurationView(buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt());
     }
 
+    private static void publicParameters(RegistryFriendlyByteBuf buffer, PublicMatchParametersView value) {
+        buffer.writeVarInt(value.generalDeadlineDay());
+    }
+
+    private static PublicMatchParametersView publicParameters(RegistryFriendlyByteBuf buffer) {
+        return new PublicMatchParametersView(buffer.readVarInt());
+    }
+
     private static void position(RegistryFriendlyByteBuf buffer, PositionView value) {
         buffer.writeEnum(value.kind());
         string(buffer, value.levelId());
@@ -305,6 +313,7 @@ public final class PlayerGameViewCodec {
         list(buffer, view.players(), PlayerGameViewCodec::player);
         list(buffer, view.publicActions(), PlayerGameViewCodec::publicAction);
         roster(buffer, view.publicRoster());
+        publicParameters(buffer, view.publicParameters());
         optional(buffer, view.requiredPosition(), PlayerGameViewCodec::position);
         nomination(buffer, view.nomination());
         earlyEndVote(buffer, view.earlyEndVote());
@@ -322,7 +331,7 @@ public final class PlayerGameViewCodec {
             list(buffer, PlayerGameViewCodec::ability), list(buffer, PlayerGameViewCodec::prompt),
             list(buffer, PlayerGameViewCodec::knowledge), list(buffer, PlayerGameViewCodec::badTeamMember),
             list(buffer, PlayerGameViewCodec::player),
-            list(buffer, PlayerGameViewCodec::publicAction), roster(buffer),
+            list(buffer, PlayerGameViewCodec::publicAction), roster(buffer), publicParameters(buffer),
             optional(buffer, PlayerGameViewCodec::position),
             nomination(buffer), earlyEndVote(buffer), tableLayout(buffer), meeting(buffer), vote(buffer), clientTiming(buffer),
             optional(buffer, PlayerGameViewCodec::result));

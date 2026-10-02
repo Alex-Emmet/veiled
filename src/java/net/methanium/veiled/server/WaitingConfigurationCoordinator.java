@@ -91,7 +91,7 @@ final class WaitingConfigurationCoordinator {
         var validation = validateRosterConfiguration(configuration, playerCount);
         List<net.methanium.veiled.network.view.RoleSetupIssueView> issues = validation.issues().stream()
             .map(issue -> new net.methanium.veiled.network.view.RoleSetupIssueView(
-                net.methanium.veiled.network.view.RoleSetupIssueSeverity.ERROR, issue.code(), issue.message()))
+                net.methanium.veiled.network.view.RoleSetupIssueSeverity.ERROR, issue.code(), issue.arguments()))
             .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
         List<net.methanium.veiled.network.view.RoleSetupArchetypeView> summaries = new ArrayList<>();
         for (var archetype : net.methanium.veiled.game.role.RoleArchetype.values()) {

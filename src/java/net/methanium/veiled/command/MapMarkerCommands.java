@@ -57,7 +57,8 @@ final class MapMarkerCommands {
                     " | x %.2f y %.2f z %.2f | radius %.2f | yaw %.1f pitch %.1f",
                     region.x(), region.y(), region.z(), region.radius(), region.yaw(), region.pitch()));
                 admin.validateDraftReport(player).issues().stream().filter(issue -> issue.path().startsWith(marker.validationPath()))
-                    .forEach(issue -> CommandOutput.send(source, issue.severity() + ": " + issue.message()));
+                    .forEach(issue -> CommandOutput.send(source, net.minecraft.network.chat.Component.translatable(
+                        issue.translationKey(), issue.arguments().toArray())));
             })));
     }
 

@@ -1,0 +1,15 @@
+package net.methanium.veiled.client;
+
+import net.methanium.veiled.network.view.RoleSetupIssueView;
+import net.minecraft.network.chat.Component;
+
+public final class RoleSetupIssueText {
+    private RoleSetupIssueText() {}
+
+    public static Component message(RoleSetupIssueView issue) {
+        Object[] arguments = issue.arguments().toArray();
+        if ((issue.code().equals("roster.unknown_role") || issue.code().equals("roster.impossible"))
+                && arguments.length > 0) arguments[0] = ClientText.role(issue.arguments().getFirst());
+        return Component.translatable("validation.veiled." + issue.code(), arguments);
+    }
+}

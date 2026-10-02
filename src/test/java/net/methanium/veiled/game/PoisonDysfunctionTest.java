@@ -1,6 +1,7 @@
 package net.methanium.veiled.game;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
@@ -53,5 +54,48 @@ class PoisonDysfunctionTest {
 
         assertTrue(resolution.effects().unreliableInformationForced());
         assertFalse(resolution.effects().observations().isEmpty());
+    }
+
+    @Test
+    void poisonedAdderDoesNotCommitItsDelayedAttack() {
+        var session = TestSessionFactory.createConfiguredRoles("adder", "monk", "saint");
+        var adder = session.players().stream().filter(player -> player.role().definition().id().equals("adder"))
+            .findFirst().orElseThrow();
+        var target = session.players().stream().filter(player -> player.role().definition().id().equals("monk"))
+            .findFirst().orElseThrow();
+        TestSessionFactory.applyStatus(session, new StatusApplication(target.id(), adder.id(), CoreStatuses.POISONED,
+            1, new StatusLifetime.EndOfDay(1)));
+        var ability = new AbilityInstance(AbilityRegistry.get("adder_poison"));
+        adder.abilities().add(ability);
+
+        var resolution = new AbilityExecutor(session).execute(new AbilityIntent(adder.id(), ability.instanceId(),
+            new AbilityTarget.PlayerTarget(target.id())), null);
+
+        assertTrue(resolution.successful());
+        assertTrue(resolution.effects().statusApplications().isEmpty());
+        assertTrue(resolution.effects().scheduledLethals().isEmpty());
+        session.applyAbilityResolutions(java.util.List.of(resolution));
+        assertTrue(session.committedEffects().scheduledLethals().isEmpty());
+    }
+
+    @Test
+    void successfulAdderPoisonCommitsAnAttackThatSurvivesTransformation() {
+        var session = TestSessionFactory.createConfiguredRoles("adder", "monk", "saint");
+        var adder = session.players().stream().filter(player -> player.role().definition().id().equals("adder"))
+            .findFirst().orElseThrow();
+        var target = session.players().stream().filter(player -> player.role().definition().id().equals("monk"))
+            .findFirst().orElseThrow();
+        var ability = new AbilityInstance(AbilityRegistry.get("adder_poison"));
+        adder.abilities().add(ability);
+        var resolution = new AbilityExecutor(session).execute(new AbilityIntent(adder.id(), ability.instanceId(),
+            new AbilityTarget.PlayerTarget(target.id())), null);
+
+        session.applyAbilityResolutions(java.util.List.of(resolution));
+        session.roles().transform(adder.id(), session.content().role("saint"));
+
+        var strike = session.committedEffects().scheduledLethals().getFirst();
+        assertEquals(target.id(), strike.target());
+        assertEquals(adder.id(), strike.source().actor());
+        assertEquals("adder", strike.source().roleId());
     }
 }

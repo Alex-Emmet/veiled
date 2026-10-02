@@ -14,6 +14,8 @@ import net.methanium.veiled.client.VeiledRoleText;
 
 public final class RoleInfoScreen extends VeiledSubScreen {
     private final RolePublicView role;
+    private final VerticalScrollState scroll = new VerticalScrollState();
+    private int contentHeight;
     public RoleInfoScreen(Screen back, RolePublicView role) {
         super(back, net.methanium.veiled.client.VeiledRoleText.roleName(role));
         this.role = role;
@@ -32,20 +34,10 @@ public final class RoleInfoScreen extends VeiledSubScreen {
     private void addSetupControls() {
         RoleSetupEntryView entry = ClientRosterSetupState.entry(role.id()).orElse(null);
         if (entry == null) return;
-        Button checkbox = Button.builder(Component.literal(entry.enabled() ? "[x]" : "[ ]"), ignored ->
-            ClientPlayNetworking.send(new SetRoleEnabledPayload(role.id(), !entry.enabled())))
-            .bounds(width / 2 - 150, 28, 30, 20).build();
-        addRenderableWidget(checkbox);
-        String stateKey = entry.guaranteed() ? "screen.veiled.roster_setup.guaranteed"
-            : entry.impossible() ? "screen.veiled.roster_setup.impossible" : "screen.veiled.roster_setup.possible";
-        Button state = Button.builder(Component.translatable(stateKey), ignored -> {})
-            .bounds(width / 2 - 116, 28, 156, 20).build();
-        state.active = false;
-        addRenderableWidget(state);
         Button toggle = Button.builder(Component.translatable(entry.enabled()
                 ? "screen.veiled.roster_setup.disable" : "screen.veiled.roster_setup.enable"), ignored ->
             ClientPlayNetworking.send(new SetRoleEnabledPayload(role.id(), !entry.enabled())))
-            .bounds(width / 2 + 46, 28, 104, 20).build();
+            .bounds(width / 2 + 46, 32, 104, 20).build();
         addRenderableWidget(toggle);
     }
 
@@ -53,7 +45,14 @@ public final class RoleInfoScreen extends VeiledSubScreen {
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
         super.extractRenderState(graphics, mouseX, mouseY, delta);
         int left = width / 2 - 150;
-        int y = 64;
+        RoleSetupEntryView entry = ClientRosterSetupState.entry(role.id()).orElse(null);
+        if (entry != null) graphics.text(font, Component.translatable(entry.guaranteed()
+                ? "screen.veiled.roster_setup.guaranteed" : entry.impossible()
+                ? "screen.veiled.roster_setup.impossible" : "screen.veiled.roster_setup.possible"),
+            left, 38, entry.impossible() ? 0xFFFF5555 : entry.guaranteed() ? 0xFF55FF55 : 0xFFAAAAAA, false);
+        scroll.clamp(contentHeight, Math.max(0, height - 108));
+        graphics.enableScissor(left, 64, left + 300, height - 44);
+        int y = 64 - scroll.offset();
         Component identity = Component.empty().append(VeiledRoleText.archetype(role))
             .append(Component.literal(" · ").withStyle(ChatFormatting.DARK_GRAY)).append(VeiledRoleText.team(role));
         graphics.text(font, identity, left, y, 0xFFFFFFFF, true);
@@ -71,15 +70,24 @@ public final class RoleInfoScreen extends VeiledSubScreen {
             RoleBookText.translated(role.afterDeath()).copy().withStyle(ChatFormatting.GRAY), left, y, 300);
         y += 9;
         drawScores(graphics, left, y);
+        contentHeight = y + 3 * (font.lineHeight + 4) - 64 + scroll.offset();
+        graphics.disableScissor();
+    }
+
+    @Override
+    public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
+        return scroll.scroll(vertical, contentHeight, Math.max(0, height - 108))
+            || super.mouseScrolled(x, y, horizontal, vertical);
     }
 
     private void drawScores(GuiGraphicsExtractor graphics, int x, int y) {
-        graphics.text(font, Component.translatable("screen.veiled.role.complexity", role.complexity()), x, y, 0xFFAAAAAA, true);
-        graphics.text(font, Component.translatable("screen.veiled.role.stability", role.stability()), x + 95, y, 0xFFAAAAAA, true);
-        Component mimicry = role.mimicry() < 0
-            ? Component.translatable("screen.veiled.role.mimicry", Component.translatable("screen.veiled.role.not_applicable")
-                .withStyle(ChatFormatting.GRAY))
-            : Component.translatable("screen.veiled.role.mimicry", role.mimicry());
-        graphics.text(font, mimicry, x + 185, y, 0xFFAAAAAA, true);
+        var collector = graphics.textRenderer(GuiGraphicsExtractor.HoveredTextEffects.TOOLTIP_ONLY);
+        collector.accept(x, y, RoleScoreText.metric("complexity", role.complexity()).withStyle(ChatFormatting.GRAY).getVisualOrderText());
+        collector.accept(x, y + font.lineHeight + 4,
+            RoleScoreText.metric("stability", role.stability()).withStyle(ChatFormatting.GRAY).getVisualOrderText());
+        Object mimicry = role.mimicry() < 0 || !role.team().equals("GOOD")
+            ? Component.translatable("screen.veiled.role.not_applicable") : role.mimicry();
+        collector.accept(x, y + 2 * (font.lineHeight + 4),
+            RoleScoreText.metric("mimicry", mimicry).withStyle(ChatFormatting.GRAY).getVisualOrderText());
     }
 }

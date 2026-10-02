@@ -19,6 +19,7 @@ public final class RoleService {
         player.role().memory().clear();
         player.nextRoleGeneration();
         player.abilities().clear();
+        // Committed effects belong to match state and survive role changes.
         for (String abilityId : newRole.abilityIds()) player.abilities().add(
             session.newAbilityInstance(player, session.content().ability(abilityId)));
         newRole.setupHook().onTransformInto(session, player, player.role());

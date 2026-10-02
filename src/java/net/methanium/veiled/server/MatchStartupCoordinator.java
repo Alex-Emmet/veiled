@@ -45,7 +45,7 @@ final class MatchStartupCoordinator {
         manager.requireWaiting();
         GameStartCheck check = checkStart();
         if (!check.ready()) throw new VeiledOperationException(check.issues().stream()
-            .filter(issue -> issue.severity() == IssueSeverity.ERROR).map(ValidationIssue::message).toList());
+            .filter(issue -> issue.severity() == IssueSeverity.ERROR).map(ValidationIssue::diagnostic).toList());
         manager.connections.resetHands();
         List<UUID> participants = List.copyOf(check.players());
         Set<UUID> connectedParticipants = Set.copyOf(check.connectedPlayers());
@@ -120,42 +120,39 @@ final class MatchStartupCoordinator {
         List<ValidationIssue> issues = new ArrayList<>();
         for (UUID participant : participants) {
             if (!roster.connectedParticipants().contains(participant)) issues.add(new ValidationIssue(
-                IssueSeverity.WARNING, "player.roster.offline_explicit", "players", "Player "
-                    + roster.names().getOrDefault(participant, participant.toString())
-                    + " is explicitly included but currently offline."));
+                IssueSeverity.WARNING, "player.roster.offline_explicit", "players",
+                    List.of(roster.names().getOrDefault(participant, participant.toString()))));
         }
-        if (manager.shutdown.pendingFailedStartCleanup != null) issues.add(error("game.cleanup.pending", "runtime",
-            "A failed match startup is still being cleaned up: " + manager.shutdown.failedStartCleanupStatus().orElseThrow().runtimeId()));
-        if (pendingMatchStart != null) issues.add(error("game.start.pending", "runtime", "A match map is still loading."));
-        if (!manager.previews.pendingPreviews.isEmpty()) issues.add(error("map.preview.pending", "runtime", "A map preview is still loading."));
-        if (!manager.previews.mapPreviews.isEmpty()) issues.add(error("map.preview.active", "runtime", "Exit active map previews before starting a match."));
-        if (!manager.previews.deferredPreviewCleanup.isEmpty()) issues.add(error("map.preview.cleanup", "runtime", "Map preview cleanup is pending."));
-        ConfigValidator.errors(manager.configuration.waitingConfig).forEach(message -> issues.add(error("game.config.invalid", "config", message)));
+        if (manager.shutdown.pendingFailedStartCleanup != null) issues.add(error("game.cleanup.pending", "runtime"));
+        if (pendingMatchStart != null) issues.add(error("game.start.pending", "runtime"));
+        if (!manager.previews.pendingPreviews.isEmpty()) issues.add(error("map.preview.pending", "runtime"));
+        if (!manager.previews.mapPreviews.isEmpty()) issues.add(error("map.preview.active", "runtime"));
+        if (!manager.previews.deferredPreviewCleanup.isEmpty()) issues.add(error("map.preview.cleanup", "runtime"));
+        if (!ConfigValidator.errors(manager.configuration.waitingConfig).isEmpty()) issues.add(error("game.config.invalid", "config"));
         MapDefinition map = manager.configuration.waitingConfig.mapId() == null ? null : manager.maps.get(manager.configuration.waitingConfig.mapId());
-        if (map == null) issues.add(error("map.selection.missing", "mapId", "No map selected."));
+        if (map == null) issues.add(error("map.selection.missing", "mapId"));
         if (manager.mapAdmin.hasActiveSessions()) {
-            issues.add(error("map.edit.active", "map", "Finish or cancel map editing before starting a match."));
+            issues.add(error("map.edit.active", "map"));
         }
         if (manager.editorWorlds.hasRegisteredRuntimes() && !manager.mapAdmin.hasActiveSessions()) {
-            issues.add(error("map.edit.runtime_registered", "runtime", "A map editor runtime is still registered. "
-                + "Clean it up before starting a match."));
+            issues.add(error("map.edit.runtime_registered", "runtime"));
         }
         if (manager.editorWorlds.hasDeferredCleanup()) {
-            issues.add(error("map.cleanup.pending", "runtime", "A map editor runtime is still awaiting cleanup."));
+            issues.add(error("map.cleanup.pending", "runtime"));
         }
         if (manager.editorWorlds.hasPendingPreparation()) {
-            issues.add(error("map.edit.pending", "runtime", "A map editor world is still loading."));
+            issues.add(error("map.edit.pending", "runtime"));
         }
 
         int playerCount = participants.size();
         RosterConfiguration rosterConfiguration = manager.configuration.waitingConfig.roster().configuration();
         manager.configuration.validateRosterConfiguration(rosterConfiguration, playerCount).issues().forEach(issue ->
-            issues.add(error(issue.code(), "roster", issue.message())));
+            issues.add(new ValidationIssue(IssueSeverity.ERROR, issue.code(), "roster", issue.arguments())));
         if (map != null) {
             net.methanium.veiled.world.WorldState state = manager.configuration.mapWorldState(map);
             if (net.methanium.veiled.map.MapDefinitionMigration.isLegacyWorldReference(map)) {
-                issues.add(error("map.world.legacy", "worldTemplateId", "Map '" + map.id()
-                    + "' still uses legacy world '" + map.worldTemplateId() + "'. Migrate it before starting."));
+                issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.world.legacy", "worldTemplateId",
+                    List.of(map.id(), map.worldTemplateId())));
             } else {
                 issues.addAll(manager.configuration.analyzeMap(map, playerCount, state).validation().issues());
             }
@@ -165,10 +162,10 @@ final class MatchStartupCoordinator {
 
     List<String> startErrors() {
         return checkStart().issues().stream().filter(issue -> issue.severity() == IssueSeverity.ERROR)
-            .map(ValidationIssue::message).toList();
+            .map(ValidationIssue::diagnostic).toList();
     }
 
-    static ValidationIssue error(String code, String path, String message) {
-        return new ValidationIssue(IssueSeverity.ERROR, code, path, message);
+    static ValidationIssue error(String code, String path) {
+        return new ValidationIssue(IssueSeverity.ERROR, code, path);
     }
 }

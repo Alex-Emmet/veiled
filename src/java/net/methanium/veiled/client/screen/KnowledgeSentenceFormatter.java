@@ -141,7 +141,8 @@ final class KnowledgeSentenceFormatter {
             case GRIMOIRE -> {
                 var spans = new ArrayList<>(sentence(key, args).spans());
                 spans.add(LetterSpan.text(Component.literal(" ")));
-                spans.add(new LetterSpan(RoleBookTermStyle.style(GameTerm.GRIMOIRE, Component.translatable("ui.veiled.open_grimoire")),
+                spans.add(new LetterSpan(RoleBookTermStyle.style(GameTerm.GRIMOIRE, Component.translatable("ui.veiled.open_grimoire"),
+                    Component.translatable("tooltip.veiled.grimoire.open")),
                     new LetterAction.OpenGrimoire(value.grimoire())));
                 return List.of(new LetterParagraph(spans));
             }

@@ -67,6 +67,7 @@ public final class WinConditionEvaluator {
                     rule.id(), rule.descriptionTranslationKey(), player.id(), role.id()));
             }
         }
+        claims.addAll(session.committedEffects().activeWinClaims());
         return claims;
     }
 }

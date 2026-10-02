@@ -56,6 +56,8 @@ public final class GameSession {
     private final MatchId matchId;
     private final ContentCatalog content;
     private final RosterConfiguration rosterConfiguration;
+    private final MatchParameters matchParameters;
+    private final net.methanium.veiled.game.effect.CommittedEffectService committedEffects;
     private final List<RosterScenario> publicRosterScenarios;
     private final GameConfig config;
     private final MapDefinition map;
@@ -104,6 +106,8 @@ public final class GameSession {
         this.matchId = java.util.Objects.requireNonNull(matchId);
         this.content = java.util.Objects.requireNonNull(content);
         this.rosterConfiguration = java.util.Objects.requireNonNull(rosterConfiguration);
+        this.matchParameters = MatchParameters.snapshot(config, rosterConfiguration);
+        this.committedEffects = new net.methanium.veiled.game.effect.CommittedEffectService(this);
         this.publicRosterScenarios = new RosterPlanner(content)
             .publicScenarios(rosterConfiguration, players.size());
         if (publicRosterScenarios.isEmpty()) {
@@ -162,6 +166,8 @@ public final class GameSession {
     }
 
     public RosterConfiguration rosterConfiguration() { return rosterConfiguration; }
+    public MatchParameters matchParameters() { return matchParameters; }
+    public net.methanium.veiled.game.effect.CommittedEffectService committedEffects() { return committedEffects; }
     public RosterCounts publicRosterCounts() { return rosterConfiguration.publicCounts(); }
 
     public List<RosterScenario> publicRosterScenarios() {

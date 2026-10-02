@@ -7,6 +7,7 @@ import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.VeiledOperationException;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.network.chat.Component;
 
 final class MapCommandValidation {
     private MapCommandValidation() {}
@@ -27,7 +28,7 @@ final class MapCommandValidation {
                 return;
             }
             throw new VeiledOperationException(report.issues().stream()
-                .map(issue -> "Map '" + id + "': " + issue.message()).toList());
+                .map(issue -> "Map '" + id + "': " + issue.diagnostic()).toList());
         });
     }
 
@@ -39,7 +40,7 @@ final class MapCommandValidation {
             return;
         }
         for (var issue : status.validation().issues()) {
-            CommandOutput.send(source, issue.severity() + " " + issue.path() + ": " + issue.message());
+            CommandOutput.send(source, Component.translatable(issue.translationKey(), issue.arguments().toArray()));
         }
     }
 }

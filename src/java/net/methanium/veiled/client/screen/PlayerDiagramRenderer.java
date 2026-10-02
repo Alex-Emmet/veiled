@@ -66,7 +66,7 @@ final class PlayerDiagramRenderer {
             int x = left(point, layout.nodeSize());
             int y = top(point, layout.nodeSize());
             if (occupant != null) {
-                extractInteractionBackdrop(graphics, x, y, layout.nodeSize(), occupant, interaction);
+                extractInteractionBackdrop(graphics, view, x, y, layout.nodeSize(), occupant, interaction);
             }
             Identifier relationship = badTeamTexture(occupant, badTeamMembers);
             if (execution && relationship != null) {
@@ -121,7 +121,7 @@ final class PlayerDiagramRenderer {
         };
     }
 
-    private static void extractInteractionBackdrop(GuiGraphicsExtractor graphics, int x, int y, int size,
+    private void extractInteractionBackdrop(GuiGraphicsExtractor graphics, PlayerGameView view, int x, int y, int size,
             DiagramPlayer player, DiagramInteractionSnapshot interaction) {
         if (!interaction.active()) return;
         UUID id = player.player().id();
@@ -129,8 +129,14 @@ final class PlayerDiagramRenderer {
             graphics.outline(x - 3, y - 3, size + 6, size + 6, 0xFFFFFF55);
             return;
         }
-        if (interaction.selected(id)) graphics.outline(x - 2, y - 2, size + 4, size + 4,
-            interaction.pendingSubmission() ? 0xFFFFFFFF : 0xFF55FFFF);
+        if (interaction.selected(id)) {
+            graphics.outline(x - 2, y - 2, size + 4, size + 4,
+                interaction.pendingSubmission() ? 0xFFFFFFFF : 0xFF55FFFF);
+            return;
+        }
+        if (id.equals(hoveredPlayer) && !interaction.pendingSubmission()
+                && ClientTargetEligibility.evaluate(view, interaction, player.player()).selectable())
+            graphics.outline(x - 2, y - 2, size + 4, size + 4, 0xFFFFFFFF);
     }
 
     private static void extractClockwise(GuiGraphicsExtractor graphics, DiagramLayout layout) {
@@ -161,6 +167,16 @@ final class PlayerDiagramRenderer {
             var publicPlayer = view.players().stream().filter(player -> player.id().equals(hovered.player().id())).findFirst().orElse(null);
             if (publicPlayer != null) {
                 ClientTargetEligibility eligibility = ClientTargetEligibility.evaluate(view, interaction, publicPlayer);
+                if (eligibility.selectable() && !interaction.pendingSubmission()) {
+                    Component hint = switch (interaction.targetSpec().kind()) {
+                        case PLAYER -> Component.translatable("tooltip.veiled.target.click_select");
+                        case PLAYER_LIST -> Component.translatable(interaction.selected(publicPlayer.id())
+                            ? "tooltip.veiled.target.click_remove" : "tooltip.veiled.target.click_select");
+                        case PLAYER_ROLE_GUESS, GUESS_LIST -> Component.translatable("tooltip.veiled.target.click_role");
+                        case NONE, TEXT -> null;
+                    };
+                    if (hint != null) lines.add(hint.copy().withStyle(net.minecraft.ChatFormatting.GRAY));
+                }
                 Component reason = switch (eligibility.block()) {
                     case NONE -> null;
                     case SELF_NOT_ALLOWED -> Component.translatable("tooltip.veiled.target.self_not_allowed");

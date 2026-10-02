@@ -1,3 +1,7 @@
 package net.methanium.veiled.network.view;
 
-public record RoleSetupIssueView(RoleSetupIssueSeverity severity, String code, String message) {}
+import java.util.List;
+
+public record RoleSetupIssueView(RoleSetupIssueSeverity severity, String code, List<String> arguments) {
+    public RoleSetupIssueView { arguments = List.copyOf(arguments); }
+}

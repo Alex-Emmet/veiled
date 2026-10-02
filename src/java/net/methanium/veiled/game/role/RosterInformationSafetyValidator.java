@@ -8,7 +8,7 @@ import net.methanium.veiled.game.information.PublicRosterModel;
 import net.methanium.veiled.game.information.PublicRosterPossibilities;
 
 public final class RosterInformationSafetyValidator {
-    public record Issue(String code, String message) {}
+    public record Issue(String code) {}
 
     private final RosterPlanner planner;
 
@@ -21,16 +21,16 @@ public final class RosterInformationSafetyValidator {
         if (model.scenarios().isEmpty()) return List.of();
         List<Issue> issues = new ArrayList<>();
         if (model.roleCanAppear("chef") && PublicRosterPossibilities.possibleChefCounts(model).size() < 2) {
-            issues.add(new Issue("roster.information.chef_singleton", "Chef can appear, but its public information domain contains only one possible result."));
+            issues.add(new Issue("roster.information.chef_singleton"));
         }
         if (model.roleCanAppear("clockmaker") && PublicRosterPossibilities.possibleClockmakerDistances(model).size() < 2) {
-            issues.add(new Issue("roster.information.clockmaker_singleton", "Clockmaker can appear, but its public information domain contains only one possible result."));
+            issues.add(new Issue("roster.information.clockmaker_singleton"));
         }
         if (model.roleCanAppear("sage") && playerCount < 4) {
-            issues.add(new Issue("roster.information.sage_singleton", "Sage requires at least four players so its two-player information can have an alternative."));
+            issues.add(new Issue("roster.information.sage_singleton"));
         }
         if (model.roleCanAppear("spy") && !spyHasAlternative(configuration, playerCount)) {
-            issues.add(new Issue("roster.information.spy_fixed", "Spy can appear, but knowing that the player is Spy leaves no alternative legal roster for a dysfunctional grimoire."));
+            issues.add(new Issue("roster.information.spy_fixed"));
         }
         return List.copyOf(issues);
     }

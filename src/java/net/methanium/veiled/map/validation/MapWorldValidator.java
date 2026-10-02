@@ -25,20 +25,11 @@ public final class MapWorldValidator {
     private static void check(ServerLevel level, PositionRegion region, String path, List<ValidationIssue> issues) {
         if (region == null) return;
         if (region.y() < level.getMinY() || region.y() + 1.8 >= level.getMaxY()) {
-            issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.world.height", path, "Teleport position is outside usable build height"));
+            issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.world.height", path));
             return;
         }
         if (!safe(level, region.x(), region.y(), region.z())) {
-            issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.world.unsafe_anchor", path,
-                "Teleport position has collision, insufficient headroom, hazardous fluid, or no supporting floor"));
-        }
-        for (int i = 0; i < 8; i++) {
-            double angle = i * Math.PI / 4;
-            if (!safe(level, region.x() + Math.cos(angle) * region.radius(), region.y(), region.z() + Math.sin(angle) * region.radius())) {
-                issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.world.terrain", path,
-                    "Configured radius crosses terrain with collision, hazardous fluid, or missing floor"));
-                break;
-            }
+            issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.world.unsafe_anchor", path));
         }
     }
 
@@ -52,7 +43,7 @@ public final class MapWorldValidator {
             if (hazard(level.getBlockState(pos))) return false;
         }
         if (hazard(level.getBlockState(BlockPos.containing(x, y - 0.1, z)))) return false;
-        return !level.noCollision(new AABB(x - 0.25, y - 0.15, z - 0.25, x + 0.25, y, z + 0.25));
+        return !level.noCollision(new AABB(x - 0.25, y - 1.01, z - 0.25, x + 0.25, y, z + 0.25));
     }
 
     private static boolean hazard(net.minecraft.world.level.block.state.BlockState block) {

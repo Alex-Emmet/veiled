@@ -37,6 +37,10 @@ class ExecutionSurvivalTest {
         mourner.abilities().add(new AbilityInstance(AbilityRegistry.get("mourner_poison")));
         TestSessionFactory.applyStatus(session, new StatusApplication(pardoner.id(), saint.id(),
             CoreStatuses.PARDONER_PROTECTION, 1, new StatusLifetime.EndOfDay(1)));
+        session.committedEffects().addPardon(new net.methanium.veiled.game.effect.ExecutionPardonEffect(
+            new net.methanium.veiled.game.effect.CommittedEffectSource(pardoner.id(), pardoner.roleGeneration(),
+                java.util.UUID.randomUUID(), "pardoner", "pardoner_choose", Team.GOOD, RoleArchetype.VILLAGER),
+            saint.id(), 1));
 
         var execution = session.executePlayerRecord(saint.id());
 

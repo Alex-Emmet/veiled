@@ -24,20 +24,20 @@ public final class MapGeometryValidator {
                 "playerSlots[" + index + "].meetingSeat", issues);
         }
         warnOverlaps(map.playerSlots().stream().map(slot -> slot == null ? null : slot.meetingSeat()).toList(),
-            index -> "playerSlots[" + index + "].meetingSeat", "Meeting seat", issues);
+            index -> "playerSlots[" + index + "].meetingSeat", "map.position.meeting_seat_overlap", issues);
         for (int index = 0; index < map.executionPositions().size(); index++) {
             requireInside(area, map.executionPositions().get(index), "executionPositions[" + index + "]", issues);
             requireInsideMeetingArea(map.meetingArea(), map.executionPositions().get(index),
                 "executionPositions[" + index + "]", issues);
         }
-        warnOverlaps(map.executionPositions(), index -> "executionPositions[" + index + "]", "Execution position", issues);
+        warnOverlaps(map.executionPositions(), index -> "executionPositions[" + index + "]", "map.position.execution_overlap", issues);
         warnSeatExecutionOverlaps(map, issues);
         return new ValidationReport(issues);
     }
 
     private static void requireInside(CircularPlayArea area, PositionRegion region, String path, List<ValidationIssue> issues) {
         if (region != null && !area.contains(region)) {
-            issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.position.outside_play_area", path, "Position region extends outside the play area"));
+            issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.position.outside_play_area", path));
         }
     }
 
@@ -45,23 +45,21 @@ public final class MapGeometryValidator {
             List<ValidationIssue> issues) {
         if (area == null || region == null) return;
         if (!area.horizontalRegion().contains(region.horizontalRegion())) {
-            issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.position.outside_meeting_area", path,
-                "Position region extends outside the meeting area"));
+            issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.position.outside_meeting_area", path));
         }
     }
 
     private static void warnOverlaps(List<PositionRegion> regions, IntFunction<String> path,
-            String description, List<ValidationIssue> issues) {
+            String code, List<ValidationIssue> issues) {
         for (int first = 0; first < regions.size(); first++) {
             PositionRegion a = regions.get(first);
             if (a == null) continue;
             for (int second = first + 1; second < regions.size(); second++) {
                 PositionRegion b = regions.get(second);
                 if (b != null && overlaps(a, b)) {
-                    issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.position.overlap", path.apply(first),
-                        description + " " + first + " overlaps " + second));
-                    issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.position.overlap", path.apply(second),
-                        description + " " + second + " overlaps " + first));
+                    List<String> arguments = List.of(Integer.toString(first + 1), Integer.toString(second + 1));
+                    issues.add(new ValidationIssue(IssueSeverity.WARNING, code, path.apply(first), arguments));
+                    issues.add(new ValidationIssue(IssueSeverity.WARNING, code, path.apply(second), arguments));
                 }
             }
         }
@@ -74,12 +72,11 @@ public final class MapGeometryValidator {
             for (int executionIndex = 0; executionIndex < map.executionPositions().size(); executionIndex++) {
                 PositionRegion execution = map.executionPositions().get(executionIndex);
                 if (execution != null && overlaps(slot.meetingSeat(), execution)) {
-                    issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.position.overlap",
-                        "playerSlots[" + seatIndex + "].meetingSeat", "Meeting seat " + seatIndex
-                            + " overlaps execution position " + executionIndex));
-                    issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.position.overlap",
-                        "executionPositions[" + executionIndex + "]", "Execution position " + executionIndex
-                            + " overlaps meeting seat " + seatIndex));
+                    List<String> arguments = List.of(Integer.toString(seatIndex + 1), Integer.toString(executionIndex + 1));
+                    issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.position.seat_execution_overlap",
+                        "playerSlots[" + seatIndex + "].meetingSeat", arguments));
+                    issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.position.seat_execution_overlap",
+                        "executionPositions[" + executionIndex + "]", arguments));
                 }
             }
         }

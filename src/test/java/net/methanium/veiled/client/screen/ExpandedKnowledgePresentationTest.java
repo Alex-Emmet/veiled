@@ -82,7 +82,7 @@ class ExpandedKnowledgePresentationTest {
                         var subject = snitch ? InformationSubject.player(LetterTestViews.ALICE) : InformationSubject.none();
                         var entry = new KnowledgeView(ObservationType.ROLE_ABSENT, subject, InformationValue.roles(roles),
                             source, 0, MatchPhase.STARTING);
-                        String expected = snitch ? "The Snitch Alice told you that Monk, Chef and Steward are roles, not appearing in this game." : switch (roles.size()) {
+                         String expected = snitch ? "The Snitch Alice told you that Monk, Chef and Steward do not appear in this game." : switch (roles.size()) {
                             case 1 -> "You learn that the Monk was not selected for this game.";
                             case 2 -> "You learn that the Monk and the Chef were not selected for this game.";
                             default -> "You learn that the Monk, the Chef, and the Steward were not selected for this game.";

@@ -24,20 +24,18 @@ public final class MapValidationService {
 
     public ValidationReport validateMatch(MapDefinition map, int playerCount, GameConfig config, WorldState worldState) {
         List<ValidationIssue> issues = new ArrayList<>(validateDefinition(map).issues());
-        if (config == null) error(issues, "game.config.missing", "gameConfig", "Effective game configuration is missing");
-        else for (String message : GameConfigValidator.errors(config)) {
-            error(issues, "game.config.invalid", "gameConfig", message);
-        }
+        if (config == null) error(issues, "game.config.missing", "gameConfig");
+        else if (!GameConfigValidator.errors(config).isEmpty()) error(issues, "game.config.invalid", "gameConfig");
         if (map != null && map.playerSlots().size() < playerCount) {
-            error(issues, "map.capacity.players", "playerSlots", "Map has fewer player slots than required");
+            error(issues, "map.capacity.players", "playerSlots");
         }
         if (worldState != WorldState.AVAILABLE) {
-            error(issues, "map.world.unavailable", "worldTemplateId", "Map world is unavailable");
+            error(issues, "map.world.unavailable", "worldTemplateId");
         }
         return new ValidationReport(issues);
     }
 
-    private static void error(List<ValidationIssue> issues, String code, String path, String message) {
-        issues.add(new ValidationIssue(IssueSeverity.ERROR, code, path, message));
+    private static void error(List<ValidationIssue> issues, String code, String path) {
+        issues.add(new ValidationIssue(IssueSeverity.ERROR, code, path));
     }
 }

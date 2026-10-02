@@ -28,4 +28,14 @@ public abstract class VeiledSubScreen extends Screen implements LiveVeiledScreen
     protected final Screen backScreen() {
         return back;
     }
+
+    @Override
+    public void onClose() { goBack(); }
+
+    @Override
+    public void extractRenderState(net.minecraft.client.gui.GuiGraphicsExtractor graphics,
+            int mouseX, int mouseY, float delta) {
+        super.extractRenderState(graphics, mouseX, mouseY, delta);
+        VeiledScreenText.title(graphics, font, title, width);
+    }
 }

@@ -8,7 +8,6 @@ import java.util.Set;
 import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.network.view.BookReferenceView;
 import net.methanium.veiled.network.view.PlayerGameView;
-import net.minecraft.network.chat.Component;
 
 final class LetterModelFactory {
     static final int MAX_LETTERS = 4;
@@ -17,7 +16,7 @@ final class LetterModelFactory {
     static List<LetterModel> build(BookReferenceView reference, PlayerGameView game) {
         List<LetterModel> result = new ArrayList<>();
         if (game != null) result.add(roleLetter(reference, game));
-        result.add(rosterLetter(reference));
+        result.add(rosterLetter(reference, game));
         if (game != null) {
             var gained = game.knowledge().stream().filter(entry -> entry.phase() != MatchPhase.STARTING).toList();
             if (!gained.isEmpty()) {
@@ -50,7 +49,7 @@ final class LetterModelFactory {
         return new LetterModel(game.matchId() + ":role", LetterKind.ROLE, paragraphs);
     }
 
-    private static LetterModel rosterLetter(BookReferenceView reference) {
+    private static LetterModel rosterLetter(BookReferenceView reference, PlayerGameView game) {
         List<LetterParagraph> paragraphs = new ArrayList<>();
         var counts = reference.baseRoster();
         paragraphs.add(LetterTextTemplate.translated("letter.veiled.roster.summary", Map.of(
@@ -69,13 +68,15 @@ final class LetterModelFactory {
             }
             var roles = archetypeRoles.stream().filter(role -> !guaranteed.contains(role.id())).toList();
             if (roles.isEmpty()) continue;
-            for (int index = 0; index < roles.size(); index++) {
-                List<LetterSpan> spans = new ArrayList<>();
-                spans.add(LetterText.role(reference, roles.get(index).id()));
-                if (index + 1 < roles.size()) spans.add(LetterSpan.text(Component.literal(",")));
-                paragraphs.add(new LetterParagraph(spans, 1));
-            }
-            paragraphs.add(LetterTextTemplate.translated("letter.veiled.roster.available." + archetype, Map.of()));
+            paragraphs.add(LetterTextTemplate.translatedList("letter.veiled.roster.available." + archetype,
+                roles.stream().map(role -> LetterText.role(reference, role.id())).toList(), "letter.veiled.list.join"));
+        }
+        if (available.contains("general") && game != null) {
+            boolean isGuaranteed = guaranteed.contains("general");
+            paragraphs.add(LetterTextTemplate.translated(
+                "letter.veiled.roster.general_deadline." + (isGuaranteed ? "guaranteed" : "possible"),
+                Map.of("general", LetterText.role(reference, "general"), "day",
+                    LetterText.number(game.publicParameters().generalDeadlineDay()))));
         }
         return new LetterModel("roster", LetterKind.ROSTER, paragraphs);
     }

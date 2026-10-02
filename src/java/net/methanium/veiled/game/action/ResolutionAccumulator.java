@@ -27,6 +27,9 @@ public final class ResolutionAccumulator {
         knowledgeGrants = new ArrayList<>();
     private final List<ExecutionEffect> executions = new ArrayList<>();
     private final List<RoleTransformEffect> transformations = new ArrayList<>();
+    private final List<ScheduledLethalCommitment> scheduledLethals = new ArrayList<>();
+    private final List<ExecutionWinCommitment> executionWins = new ArrayList<>();
+    private final List<ExecutionPardonCommitment> executionPardons = new ArrayList<>();
     private final List<ReviveEffect> revivals = new ArrayList<>();
     private final List<StatusRemoval> statusRemovals = new ArrayList<>();
     private final List<RoleMemoryEffect> roleMemoryEffects = new ArrayList<>();
@@ -77,6 +80,9 @@ public final class ResolutionAccumulator {
 
     public void execution(ExecutionEffect effect) { executions.add(effect); }
     public void transform(RoleTransformEffect effect) { transformations.add(effect); }
+    public void scheduleLethal(ScheduledLethalCommitment effect) { scheduledLethals.add(effect); }
+    public void executionWin(ExecutionWinCommitment effect) { executionWins.add(effect); }
+    public void executionPardon(ExecutionPardonCommitment effect) { executionPardons.add(effect); }
     public void revive(ReviveEffect effect) { revivals.add(effect); }
     public void removeStatus(StatusRemoval removal) { statusRemovals.add(removal); }
     public void roleMemory(RoleMemoryEffect effect) { roleMemoryEffects.add(effect); }
@@ -100,7 +106,8 @@ public final class ResolutionAccumulator {
         return !lethalAttempts.isEmpty() || !protections.isEmpty() || !statusApplications.isEmpty()
             || !lethalRedirects.isEmpty() || !knowledgeGrants.isEmpty() || !executions.isEmpty() || !transformations.isEmpty()
             || !revivals.isEmpty() || !statusRemovals.isEmpty() || !nominationPlacementEffects.isEmpty()
-            || !suppressions.isEmpty() || !notices.isEmpty();
+            || !suppressions.isEmpty() || !notices.isEmpty() || !scheduledLethals.isEmpty()
+            || !executionWins.isEmpty() || !executionPardons.isEmpty();
     }
 
     public boolean hasUnsafeMechanicalEffects() { return hasWorldEffects(); }
@@ -116,6 +123,9 @@ public final class ResolutionAccumulator {
         knowledgeGrants.addAll(other.knowledgeGrants);
         executions.addAll(other.executions);
         transformations.addAll(other.transformations);
+        scheduledLethals.addAll(other.scheduledLethals);
+        executionWins.addAll(other.executionWins);
+        executionPardons.addAll(other.executionPardons);
         revivals.addAll(other.revivals);
         statusRemovals.addAll(other.statusRemovals);
         roleMemoryEffects.addAll(other.roleMemoryEffects);
@@ -156,6 +166,9 @@ public final class ResolutionAccumulator {
 
     public List<ExecutionEffect> executions() { return List.copyOf(executions); }
     public List<RoleTransformEffect> transformations() { return List.copyOf(transformations); }
+    public List<ScheduledLethalCommitment> scheduledLethals() { return List.copyOf(scheduledLethals); }
+    public List<ExecutionWinCommitment> executionWins() { return List.copyOf(executionWins); }
+    public List<ExecutionPardonCommitment> executionPardons() { return List.copyOf(executionPardons); }
     public List<ReviveEffect> revivals() { return List.copyOf(revivals); }
     public List<StatusRemoval> statusRemovals() { return List.copyOf(statusRemovals); }
     public List<RoleMemoryEffect> roleMemoryEffects() { return List.copyOf(roleMemoryEffects); }

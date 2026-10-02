@@ -21,7 +21,7 @@ class LetterModelFactoryTest {
             assertEquals(LetterKind.ROSTER, letters.getFirst().kind());
             var roster = letters.getFirst();
             assertTrue(KnowledgeSentenceFormatterTest.text(roster.paragraphs()).startsWith(
-                "The base roster uses 5 x Villagers, 0 x Burdeners, 1 x Accomplice and 1 x Instigator."));
+                "The base roster contains 5 Villagers, 0 Burdeners, 1 Accomplice, and 1 Instigator."));
             assertEquals(reference.availableRoleIds().stream().sorted().toList(),
                 KnowledgeSentenceFormatterTest.actions(roster.paragraphs()).stream()
                     .map(action -> ((LetterAction.OpenRole) action).roleId()).sorted().toList());
@@ -39,8 +39,8 @@ class LetterModelFactoryTest {
                         List.of(), List.of(), reference.roles());
                     String text = KnowledgeSentenceFormatterTest.text(LetterModelFactory.build(roster, null).getFirst().paragraphs());
                     String expected = locale.equals("en_us")
-                        ? count + (count == 1 ? " x Villager, 1 x Burdener, 1 x Accomplice and 1 x Instigator." : " x Villagers, " + count + " x Burdeners, " + count + " x Accomplices and " + count + " x Instigators.")
-                        : count + (count == 1 ? " x Dorfbewohner, 1 x Belaster, 1 x Komplizen und 1 x Anstifter." : " x Dorfbewohnern, " + count + " x Belastern, " + count + " x Komplizen und " + count + " x Anstiftern.");
+                        ? count + (count == 1 ? " Villager, 1 Burdener, 1 Accomplice, and 1 Instigator." : " Villagers, " + count + " Burdeners, " + count + " Accomplices, and " + count + " Instigators.")
+                        : count + (count == 1 ? " Dorfbewohner, 1 Belaster, 1 Komplizen und 1 Anstifter." : " Dorfbewohnern, " + count + " Belastern, " + count + " Komplizen und " + count + " Anstiftern.");
                     assertTrue(text.endsWith(expected), text);
                 }
             }

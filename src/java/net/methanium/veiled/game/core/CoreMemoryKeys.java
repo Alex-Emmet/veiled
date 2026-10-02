@@ -23,6 +23,5 @@ public final class CoreMemoryKeys {
     public static final MemoryKey<Boolean> MASTERMIND_EXECUTION_OCCURRED = new MemoryKey<>("mastermind_execution_occurred", Boolean.class);
     public static final MemoryKey<Long> MASTERMIND_TRIGGER_EXECUTION = new MemoryKey<>("mastermind_trigger_execution", Long.class);
     public static final MemoryKey<Boolean> FANG_GU_LINEAGE_SPENT = new MemoryKey<>("fang_gu_lineage_spent", Boolean.class);
-    public static final MemoryKey<Long> GOBLIN_ACTIVE_NOMINATION = new MemoryKey<>("goblin_active_nomination", Long.class);
 
 }

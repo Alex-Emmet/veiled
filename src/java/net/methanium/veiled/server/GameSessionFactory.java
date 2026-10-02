@@ -41,6 +41,7 @@ public final class GameSessionFactory {
     public GameSession create(MatchId matchId, GameConfig config, RosterConfiguration rosterConfiguration, List<UUID> participants,
             Set<UUID> connectedParticipants, Map<UUID, String> participantNames, RuntimeMap runtimeMap,
             RoleRoster roster, long seed) {
+        net.methanium.veiled.game.core.GeneralRules.validate(config, rosterConfiguration);
         var players = new LinkedHashMap<UUID, GamePlayer>();
         for (UUID id : participants) {
             GamePlayer player = new GamePlayer(id, config.deadYesVoteLimit());

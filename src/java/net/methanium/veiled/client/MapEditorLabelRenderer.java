@@ -31,8 +31,9 @@ public final class MapEditorLabelRenderer {
             var kind = ClientMapEditorState.overlay("issues") ? MapEditorIssueStyles.kind(view, marker.target(), marker.kind()) : marker.kind();
             renderLabel(context, minecraft, marker.label(), region, kind, 0.025F);
             if (marker.equals(focus) || marker.target().equals(ClientMapEditorState.selectedTarget())) {
-                String detail = String.format(java.util.Locale.ROOT, "%s  r = %.1f  yaw = %.0f°",
-                    marker.label(), region.radius(), region.yaw());
+                Component detail = Component.translatable("hud.veiled.map_editor.marker_detail", marker.label(),
+                    String.format(java.util.Locale.ROOT, "%.1f", region.radius()),
+                    String.format(java.util.Locale.ROOT, "%.0f", region.yaw()));
                 renderLabel(context, minecraft, detail,
                     new MapEditorRegionView(region.x(), region.y() + 0.45, region.z(), region.radius()), kind, 0.012F);
             }
@@ -40,7 +41,7 @@ public final class MapEditorLabelRenderer {
     }
 
     private static void renderLabel(LevelRenderContext context, Minecraft minecraft,
-            String label, MapEditorRegionView region, EditorMarkerKind kind, float scale) {
+            Component label, MapEditorRegionView region, EditorMarkerKind kind, float scale) {
         var camera = context.levelState().cameraRenderState;
         if (!MapEditorMarkers.visible(minecraft, region)
                 || camera == null || camera.pos == null) return;
@@ -53,7 +54,7 @@ public final class MapEditorLabelRenderer {
             pose.mulPose(new Matrix4f().rotation(camera.orientation));
             pose.scale(scale, -scale, scale);
 
-            var text = Component.literal(label).getVisualOrderText();
+            var text = label.getVisualOrderText();
             float x = -minecraft.font.width(text) / 2.0F;
             int textColor = 0xFF000000 | EditorMarkerStyle.textColor(kind);
             context.submitNodeCollector().submitText(pose, x, 0.0F, text, false,

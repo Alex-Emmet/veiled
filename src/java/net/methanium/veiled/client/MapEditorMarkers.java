@@ -7,9 +7,10 @@ import net.methanium.veiled.network.view.MapEditorView;
 import net.methanium.veiled.map.EditorTarget;
 import net.methanium.veiled.map.EditorTargetKind;
 import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
 
 public final class MapEditorMarkers {
-    public record Marker(String label, EditorTarget target, String overlay, EditorMarkerKind kind, MapEditorRegionView region) {
+    public record Marker(Component label, EditorTarget target, String overlay, EditorMarkerKind kind, MapEditorRegionView region) {
         public String path() { return target.validationPath(); }
     }
 
@@ -25,21 +26,21 @@ public final class MapEditorMarkers {
 
     public static List<Marker> markers(MapEditorView view) {
         List<Marker> markers = new ArrayList<>();
-        add(markers, "Day", EditorTarget.daySpawn(), "day", EditorMarkerKind.DAY, view.daySpawn());
-        add(markers, "Meeting", EditorTarget.meetingArea(), "meeting", EditorMarkerKind.MEETING, view.meetingArea());
+        add(markers, EditorTarget.daySpawn(), "day", EditorMarkerKind.DAY, view.daySpawn());
+        add(markers, EditorTarget.meetingArea(), "meeting", EditorMarkerKind.MEETING, view.meetingArea());
         for (var slot : view.slots()) {
-            add(markers, "H" + slot.index(), new EditorTarget(EditorTargetKind.HOUSE, slot.index()), "houses", EditorMarkerKind.HOUSE, slot.house());
-            add(markers, "S" + slot.index(), new EditorTarget(EditorTargetKind.SEAT, slot.index()), "seats", EditorMarkerKind.SEAT, slot.seat());
+            add(markers, new EditorTarget(EditorTargetKind.HOUSE, slot.index()), "houses", EditorMarkerKind.HOUSE, slot.house());
+            add(markers, new EditorTarget(EditorTargetKind.SEAT, slot.index()), "seats", EditorMarkerKind.SEAT, slot.seat());
         }
         for (int i = 0; i < view.executionPositions().size(); i++) {
-            add(markers, "E" + i, new EditorTarget(EditorTargetKind.EXECUTION, i), "execution", EditorMarkerKind.EXECUTION, view.executionPositions().get(i));
+            add(markers, new EditorTarget(EditorTargetKind.EXECUTION, i), "execution", EditorMarkerKind.EXECUTION, view.executionPositions().get(i));
         }
         return List.copyOf(markers);
     }
 
-    private static void add(List<Marker> markers, String label, EditorTarget target, String overlay,
+    private static void add(List<Marker> markers, EditorTarget target, String overlay,
             EditorMarkerKind kind, MapEditorRegionView region) {
-        if (region != null) markers.add(new Marker(label, target, overlay, kind, region));
+        if (region != null) markers.add(new Marker(MapEditorTargetText.label(target), target, overlay, kind, region));
     }
 
     public static Marker focused(Minecraft minecraft, MapEditorView view) {

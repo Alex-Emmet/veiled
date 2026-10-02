@@ -29,7 +29,7 @@ public final class MapEditorViewProjector {
             area(map.playArea()), region(map.daySpawn()), slots,
             map.executionPositions().stream().map(MapEditorViewProjector::region).toList(),
             status.validation().issues().stream().map(issue ->
-                new MapEditorIssueView(issue.severity(), issue.path(), issue.message(),
+                new MapEditorIssueView(issue.severity(), issue.code(), issue.path(), issue.arguments(),
                     issue.code().startsWith("map.world.") ? "world" : issue.code().startsWith("map.position.") ? "geometry" : "definition",
                     EditorTargetProjection.fromValidationPath(issue.path()))).toList(),
             region(map.meetingArea()), status.dirty(), status.canUndo(), status.canRedo(),

@@ -93,7 +93,7 @@ public final class MapAdministrationService {
     }
 
     public List<String> validateDraft(ServerPlayer admin) {
-        return validateDraftReport(admin).issues().stream().map(issue -> issue.message()).toList();
+        return validateDraftReport(admin).issues().stream().map(issue -> issue.diagnostic()).toList();
     }
 
     public net.methanium.veiled.map.validation.ValidationReport validateDraftReport(ServerPlayer admin) {

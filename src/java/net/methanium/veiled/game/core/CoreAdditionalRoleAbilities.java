@@ -14,6 +14,9 @@ import net.methanium.veiled.game.ability.TargetSpec;
 import net.methanium.veiled.game.ability.UseResetPolicy;
 import net.methanium.veiled.game.action.ProtectionEffect;
 import net.methanium.veiled.game.action.StatusApplication;
+import net.methanium.veiled.game.action.ScheduledLethalCommitment;
+import net.methanium.veiled.game.action.ExecutionWinCommitment;
+import net.methanium.veiled.game.action.ExecutionPardonCommitment;
 import net.methanium.veiled.game.death.LethalAttackScope;
 import net.methanium.veiled.game.event.GameEvent;
 import net.methanium.veiled.game.role.Team;
@@ -105,6 +108,7 @@ final class CoreAdditionalRoleAbilities {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
                 out.status(new StatusApplication(intent.actorId(), target, CoreStatuses.PARDONER_PROTECTION, 1,
                     new StatusLifetime.EndOfDay(context.session().round() + 1)));
+                out.executionPardon(new ExecutionPardonCommitment(target, context.session().round() + 1));
                 return true;
             });
 
@@ -117,6 +121,23 @@ final class CoreAdditionalRoleAbilities {
                 return true;
             });
 
+        AbilityBuilders.eventTrigger("fearmonger_bind_nomination", AbilityTrigger.ON_NOMINATION,
+            (session, owner, ability, event) -> event instanceof GameEvent.PlayerNominated nomination
+                && nomination.nominator().equals(owner.id())
+                && session.statuses().find(session.player(nomination.nominee()), CoreStatuses.FEARMONGER_MARK, owner.id()).isPresent(),
+            TargetRules.NONE, TargetSpec.none(), OwnerLifePolicy.ALIVE_ONLY,
+            net.methanium.veiled.game.ability.TriggerInteraction.AUTOMATIC,
+            net.methanium.veiled.game.ability.PromptVisibility.PRIVATE,
+            net.methanium.veiled.game.ability.ActionVisibility.PRIVATE,
+            net.methanium.veiled.game.ability.ChoiceRequirement.OPTIONAL,
+            net.methanium.veiled.game.ability.DysfunctionPolicy.NO_EFFECT, (context, intent, out) -> {
+                var nomination = (GameEvent.PlayerNominated) context.event();
+                out.executionWin(new ExecutionWinCommitment(nomination.nominee(), nomination.nominationId(),
+                    context.session().round(), Team.BAD, net.methanium.veiled.game.win.WinPriority.ROLE_OVERRIDE,
+                    "fearmonger_execution", "win.veiled.fearmonger.execution"));
+                return true;
+            });
+
         AbilityBuilders.eventTrigger("goblin_activate", AbilityTrigger.ON_NOMINATION,
             (session, owner, ability, event) -> event instanceof GameEvent.PlayerNominated nomination
                 && nomination.nominee().equals(owner.id()), TargetRules.NONE, TargetSpec.none(),
@@ -126,8 +147,9 @@ final class CoreAdditionalRoleAbilities {
             net.methanium.veiled.game.ability.ChoiceRequirement.OPTIONAL,
             net.methanium.veiled.game.ability.DysfunctionPolicy.NO_EFFECT, (context, intent, out) -> {
                 var nomination = (GameEvent.PlayerNominated) context.event();
-                out.roleMemory(new net.methanium.veiled.game.action.RoleMemoryEffect.Set<>(intent.actorId(),
-                    CoreMemoryKeys.GOBLIN_ACTIVE_NOMINATION, nomination.nominationId()));
+                out.executionWin(new ExecutionWinCommitment(intent.actorId(), nomination.nominationId(),
+                    context.session().round(), Team.BAD, net.methanium.veiled.game.win.WinPriority.ROLE_OVERRIDE,
+                    "goblin_execution", "win.veiled.goblin.execution"));
                 return true;
             });
 
@@ -137,18 +159,8 @@ final class CoreAdditionalRoleAbilities {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
                 out.status(new StatusApplication(intent.actorId(), target, CoreStatuses.POISONED, 1,
                     new StatusLifetime.AfterNightStep(context.session().round() + 1, ResolutionStep.PROTECTION_AND_LETHAL)));
-                return true;
-            });
-
-        AbilityBuilders.nightlyEvent("adder_attack", EventRules.ANY, ResolutionStep.PROTECTION_AND_LETHAL,
-            OwnerLifePolicy.ALIVE_ONLY, (context, intent, out) -> {
-                int priorRound = context.session().round() - 1;
-                if (priorRound < 0) return true;
-                var prior = context.session().ledger().selectedAbilityDecision(priorRound, intent.actorId(), "adder_poison");
-                if (prior.isEmpty() || !(prior.get().target() instanceof AbilityTarget.PlayerTarget selected)) return true;
-                if (!context.session().player(selected.playerId()).alive()) return true;
-                out.lethal(new net.methanium.veiled.game.action.LethalAttempt(intent.actorId(), selected.playerId(),
-                    "adder_attack", net.methanium.veiled.game.death.AttackKind.DEMON_NIGHT_KILL,
+                out.scheduleLethal(new ScheduledLethalCommitment(target, context.session().round() + 1,
+                    ResolutionStep.PROTECTION_AND_LETHAL, net.methanium.veiled.game.death.AttackKind.DEMON_NIGHT_KILL,
                     net.methanium.veiled.game.action.LethalPolicy.NORMAL));
                 return true;
             });
