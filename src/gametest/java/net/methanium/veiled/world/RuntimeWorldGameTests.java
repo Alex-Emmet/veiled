@@ -195,17 +195,24 @@ public final class RuntimeWorldGameTests {
         var host = new MinecraftWorldHost(server, backend,
             new VeiledWorldConfig("minecraft:overworld", origin, "minecraft:overworld"), artifacts);
         helper.onEachTick(host::tick);
-        var editor = host.createNewEditorWorld(id, UUID.randomUUID(), 1);
+        var editor = host.createNewEditorWorld(id, UUID.randomUUID(), 5);
         host.prepareEditorWorld(editor).whenComplete((ignored, failure) -> helper.runAfterDelay(1, () -> {
             try {
                 if (failure != null) throw new IllegalStateException("Editor preparation failed", failure);
                 PositionRegion spawn = host.finishNewEditorWorld(editor);
                 BlockPos marker = BlockPos.containing(spawn.x(), spawn.y() - 1, spawn.z());
+                var anchor = marker.above();
+                for (var pos : BlockPos.betweenClosed(anchor.offset(-1, -1, -1), anchor.offset(3, 2, 1)))
+                    editor.level().setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState());
+                for (int y = 0; y <= 1; y++) {
+                    editor.level().setBlockAndUpdate(anchor.above(y), Blocks.AIR.defaultBlockState());
+                    editor.level().setBlockAndUpdate(anchor.east(2).above(y), Blocks.AIR.defaultBlockState());
+                    editor.level().setBlockAndUpdate(anchor.east().above(y), net.methanium.veiled.block.VeiledBlocks.ROOM_BORDER.defaultBlockState());
+                }
                 editor.level().setBlock(marker, Blocks.GOLD_BLOCK.defaultBlockState(), 2);
                 BlockPos border = marker.above().east();
-                editor.level().setBlockAndUpdate(border, net.methanium.veiled.block.VeiledBlocks.ROOM_BORDER.defaultBlockState());
                 MapDefinition map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id,
-                    new CircularPlayArea(spawn.x(), spawn.z(), 1), spawn,
+                    new CircularPlayArea(spawn.x(), spawn.z(), 5), spawn,
                     List.of(new PlayerSlot(spawn, spawn)), List.of(spawn),
                     net.methanium.veiled.config.GameConfigs.standard(), 1);
                 host.compileEditorAcoustics(editor, map,

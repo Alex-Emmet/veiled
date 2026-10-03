@@ -58,7 +58,11 @@ public final class MapPublicationGameTests {
         var runtime = new RuntimeMap(definition, id, helper.getLevel(), WorldPurpose.EDIT);
         runtimes.bind(player.getUUID(), runtime);
         admin.create(player, MapDraft.from(definition));
-        helper.getLevel().setBlockAndUpdate(BlockPos.containing(house.x(), house.y(), house.z()), Blocks.AIR.defaultBlockState());
+        var anchor = BlockPos.containing(house.x(), house.y(), house.z());
+        for (var pos : BlockPos.betweenClosed(anchor.offset(-1, -1, -1), anchor.offset(1, 2, 1)))
+            helper.getLevel().setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState());
+        helper.getLevel().setBlockAndUpdate(anchor, Blocks.AIR.defaultBlockState());
+        helper.getLevel().setBlockAndUpdate(anchor.above(), Blocks.AIR.defaultBlockState());
         var compiler = new AcousticCompilationJob(helper.getLevel(), definition, Runnable::run);
         while (!compiler.future().isDone()) compiler.step(new AcousticCompilationBudget(1000, 1_000_000_000));
         var controller = new MapEditorWorldController(helper.getLevel().getServer(), new ServerNextTickQueue(), admin,

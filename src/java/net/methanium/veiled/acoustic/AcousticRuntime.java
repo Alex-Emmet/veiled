@@ -10,6 +10,7 @@ import net.methanium.veiled.voice.VeiledVoiceRouting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.phys.Vec3;
 
 public final class AcousticRuntime {
     private final ServerLevel level;
@@ -67,6 +68,21 @@ public final class AcousticRuntime {
         // No voice-locator doorway fallback here: boundary cells are invalid at night.
         BlockPos body = player.blockPosition();
         return topology.nightRooms().roomAt(body);
+    }
+
+    public boolean occupiesNightRoom(ServerPlayer player, AcousticRoomId required) {
+        if (player.level() != level) return false;
+        return NightMovementBoundary.belongsToRoom(topology, BlockPos.containing(player.position()), required)
+            && NightMovementBoundary.belongsToRoom(topology,
+                BlockPos.containing(player.position().add(0, nightBodyOffset(player), 0)), required);
+    }
+
+    public boolean movementStayedInNightRoom(Vec3 from, Vec3 to, AcousticRoomId required) {
+        return NightMovementBoundary.segmentStaysInRoom(topology, from, to, required);
+    }
+
+    public static double nightBodyOffset(ServerPlayer player) {
+        return Math.min(player.getBbHeight() * 0.75, player.getEyeHeight());
     }
     public AcousticTopology topology() { return topology; }
     public AcousticVoiceSnapshot voiceSnapshot() { return voiceSnapshot; }

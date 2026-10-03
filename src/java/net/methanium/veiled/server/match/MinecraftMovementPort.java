@@ -1,6 +1,8 @@
 package net.methanium.veiled.server.match;
 
 import java.util.UUID;
+import net.methanium.veiled.acoustic.AcousticRoomId;
+import net.methanium.veiled.acoustic.AcousticRuntime;
 import net.methanium.veiled.map.PositionRegion;
 import net.methanium.veiled.position.PlayerMovementPort;
 import net.methanium.veiled.position.PositionConstraint;
@@ -29,9 +31,18 @@ public final class MinecraftMovementPort implements PlayerMovementPort {
         if (player == null) return false;
         return switch (constraint) {
             case PositionConstraint.Region region -> insideRegion(player, region.region());
-            case PositionConstraint.Room room -> player.level() == host.runtimeLevel()
-                && room.room().equals(host.acoustics().locateNightRoom(player));
+            case PositionConstraint.Room room -> insideNightRoom(id, player, room.room());
         };
+    }
+
+    private boolean insideNightRoom(UUID id, ServerPlayer player, AcousticRoomId required) {
+        if (player.level() != host.runtimeLevel() || !host.acoustics().occupiesNightRoom(player, required)) return false;
+        Vec3 previous = lastValidPositions.get(id);
+        if (previous == null) return true;
+        double upper = AcousticRuntime.nightBodyOffset(player);
+        return host.acoustics().movementStayedInNightRoom(previous, player.position(), required)
+            && host.acoustics().movementStayedInNightRoom(previous.add(0, upper, 0),
+                player.position().add(0, upper, 0), required);
     }
 
     private boolean insideRegion(ServerPlayer player, PositionRegion region) {

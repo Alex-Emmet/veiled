@@ -67,7 +67,7 @@ final class LetterRenderer {
         graphics.pose().rotate(quarterTurns * (float) (Math.PI / 2));
         graphics.pose().translate(-size / 2f, -size / 2f);
         graphics.blit(RenderPipelines.GUI_TEXTURED, TEXTURE, cropX, cropY, patch.u() + cropX, patch.v() + cropY,
-            cropWidth, cropHeight, cropWidth, cropHeight, 48, 48, 0xFFFFFFFF);
+            cropWidth, cropHeight, cropWidth, cropHeight, 64, 64, 0xFFFFFFFF);
         graphics.pose().popMatrix();
     }
 }

@@ -4,6 +4,8 @@ Build maps in the disposable editor world. `veiled:room_border` is a visible, no
 
 Place borders across semantic room exits, including openings without doors. A border must span every traversable cell of an exit. Doors, gates and trapdoors automatically form night boundaries. Walls, ceilings and solid floors must enclose houses, otherwise air can connect around a boundary.
 
+Placing a room border during an editor session also places one above it if that cell is replaceable. Sneak while placing to create a single cell for horizontal or custom-shaped boundaries. Map validation rejects house rooms that reach the vertical grid limits or circular play-area boundary. Borders and portal cells must have at least two distinct adjacent night rooms, otherwise validation reports a possible bypass.
+
 Full map saves compile acoustic topology over the map's configured horizontal play area and explicit vertical bounds. Compilation is incremental on the server thread for Minecraft world reads, while night-room component construction runs on the acoustic worker. A successful full save publishes the map definition, template revision, and compiled acoustic artifact together.
 
 Normal match startup does not rescan map blocks. It clones the published template, loads the corresponding acoustic artifact, validates runtime house assignments, and constructs the acoustic runtime. Each house anchor must resolve to a distinct air room. Anchors in water, solid blocks, portals or borders, and houses sharing a room, fail validation.
@@ -12,7 +14,7 @@ The saved template keeps marker blocks. Match preparation removes them only from
 
 Voice uses six face-adjacent neighbours. Each step costs one point. Entering a room border or open portal adds five points. Closed portals and solids block sound. Air and water never connect. The maximum weighted path is 30, inclusive. Portal changes update voice permissions without rediscovering night rooms.
 
-At night, every portal and room border is a movement boundary, even when the portal is open. Players can move anywhere in their assigned room. Leaving the room immediately restores their last valid position, with the house anchor as fallback. Return-home arrival still uses the house circle. Meeting locks retain their grace, pull and teleport correction.
+At night, every portal and room border is a movement boundary, even when the portal is open. Players can move anywhere in their assigned room. Both feet and upper body must occupy air or water cells in that room. Voxel traversal checks both movement segments since the last valid position, so crossing a border, portal or solid restores that position even if both endpoints belong to the same room through another route. Leaving the room also immediately restores the last valid position, with the house anchor as fallback. Return-home arrival still uses the house circle. Meeting locks retain their grace, pull and teleport correction.
 
 ## Diagnostics
 
