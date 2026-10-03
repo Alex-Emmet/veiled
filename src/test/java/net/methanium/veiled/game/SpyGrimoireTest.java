@@ -232,12 +232,33 @@ class SpyGrimoireTest {
     }
 
     @Test
+    void firstNightCandidatesIncludeJointMonkChefSwap() {
+        var session = TestSessionFactory.createConfiguredRoles("spy", "imp", "monk", "chef");
+        var spy = session.players().getFirst();
+        assertTrue(spyCandidates(session, spy.id()).stream().anyMatch(value ->
+            entryFor(value, session.players().get(2).id()).roleId().equals("chef")
+                && entryFor(value, session.players().get(3).id()).roleId().equals("monk")));
+    }
+
+    @Test
+    void candidatesRemainPossibleAfterBadTeammateSucceedsInstigator() {
+        var session = TestSessionFactory.createConfiguredRoles("spy", "imp", "poisoner", "monk", "chef");
+        session.players().get(1).markDead();
+        session.roles().transform(session.players().get(2).id(), session.content().role("imp"));
+        var candidates = spyCandidates(session, session.players().getFirst().id());
+        assertTrue(candidates.size() > 1);
+        assertTrue(candidates.stream().allMatch(value ->
+            entryFor(value, session.players().get(2).id()).archetype().equals("INSTIGATOR")));
+    }
+
+    @Test
     void singletonSpyDomainReturnsTruth() {
         var base = TestSessionFactory.createConfiguredRoles("spy", "imp", "monk", "chef");
         var configuration = base.rosterConfiguration().withPossibleRoleIds(Set.of("spy", "imp", "monk", "chef", "soldier", "slayer"));
         var session = TestSessionFactory.create(base.matchId(), base.config(), configuration,
             base.playersBySeat().stream().map(net.methanium.veiled.game.player.GamePlayer::id).toList(), base.map(), base.roster());
         session.playersBySeat().forEach(player -> player.setRole(new RoleInstance(base.player(player.id()).role().definition())));
+        session.advanceRound();
         var spy = session.players().getFirst();
         spy.knowledge().add(new net.methanium.veiled.game.information.KnowledgeEntry(ObservationType.ROLE_ABSENT,
             InformationSubject.none(), InformationValue.roles(List.of("soldier", "slayer")), "snitch_safe_claims", 0, MatchPhase.STARTING));

@@ -39,7 +39,7 @@ class PublicBooleanDomainTest {
     void seamstressPairCoveringAllOtherPlayersRespectsRosterTeams() {
         var session = restrictedSession("seamstress", "monk", "imp");
         var actor = session.players().getFirst();
-        var domain = PublicBooleanDomains.sameTeam(actor.id(), "seamstress", session.players().get(1).id(), session.players().get(2).id());
+        var domain = PublicBooleanDomains.sameTeam(actor.id(), session.players().get(1).id(), session.players().get(2).id());
         assertEquals(List.of(InformationValue.yesNo(false)), domain.candidates(session, null));
         ability(actor, "seamstress_info").setExecutionMode(AbilityExecutionMode.DUD);
         assertReading(resolve(session, 0, "seamstress_info", pair(session, 1, 2)), false);
@@ -54,7 +54,7 @@ class PublicBooleanDomainTest {
                 .map(player -> new PublicBooleanDomains.HistoricalSubject(player.id(), true)).toList();
             var archetype = role.equals("town_crier") ? net.methanium.veiled.game.role.RoleArchetype.ACCOMPLICE
                 : net.methanium.veiled.game.role.RoleArchetype.INSTIGATOR;
-            var domain = PublicBooleanDomains.anyRegistration(actor.id(), role, subjects, archetype);
+            var domain = PublicBooleanDomains.anyRegistration(actor.id(), subjects, archetype);
             assertEquals(List.of(InformationValue.yesNo(true)), domain.candidates(session, null), role);
         }
     }
@@ -66,11 +66,11 @@ class PublicBooleanDomainTest {
         var subjects = session.players().stream().skip(1)
             .map(player -> new PublicBooleanDomains.HistoricalSubject(player.id(), true)).toList();
         session.players().stream().skip(1).forEach(player -> player.markDead());
-        var domain = PublicBooleanDomains.anyRegistration(actor.id(), "town_crier", subjects,
+        var domain = PublicBooleanDomains.anyRegistration(actor.id(), subjects,
             net.methanium.veiled.game.role.RoleArchetype.ACCOMPLICE);
         assertEquals(List.of(InformationValue.yesNo(false), InformationValue.yesNo(true)), domain.candidates(session, null));
         var deadSubjects = subjects.stream().map(subject -> new PublicBooleanDomains.HistoricalSubject(subject.player(), false)).toList();
-        assertEquals(List.of(InformationValue.yesNo(true)), PublicBooleanDomains.anyRegistration(actor.id(), "town_crier", deadSubjects,
+        assertEquals(List.of(InformationValue.yesNo(true)), PublicBooleanDomains.anyRegistration(actor.id(), deadSubjects,
             net.methanium.veiled.game.role.RoleArchetype.ACCOMPLICE).candidates(session, null));
     }
 

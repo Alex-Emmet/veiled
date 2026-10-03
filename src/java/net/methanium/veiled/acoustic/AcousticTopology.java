@@ -14,12 +14,14 @@ public final class AcousticTopology {
     public AcousticTopology(AcousticGrid grid, NightRoomIndex nightRooms,
             List<BlockPos> roomBorders, List<PortalDescriptor> portals) {
         this.grid = Objects.requireNonNull(grid);
+        grid.seal();
         this.nightRooms = Objects.requireNonNull(nightRooms);
         this.roomBorders = List.copyOf(roomBorders);
         this.portals = List.copyOf(portals);
     }
 
     public AcousticCellType typeAt(BlockPos pos) { return grid.typeAt(pos); }
+    public AcousticGrid grid() { return grid; }
     public NightRoomIndex nightRooms() { return nightRooms; }
     public List<PortalDescriptor> portals() { return portals; }
     public List<BlockPos> roomBorderPositions() { return roomBorders; }

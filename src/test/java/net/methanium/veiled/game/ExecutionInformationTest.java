@@ -99,13 +99,11 @@ class ExecutionInformationTest {
 
     @Test
     void sageCanNameDeadDecoysInLateGame() {
-        var session = TestSessionFactory.create(4);
+        var session = TestSessionFactory.createConfiguredRoles("sage", "imp", "monk", "chef");
         var sage = session.players().get(0);
         var instigator = session.players().get(1);
         var alice = session.players().get(2);
         var bob = session.players().get(3);
-        sage.setRole(new RoleInstance(session.content().role("sage")));
-        instigator.setRole(new RoleInstance(session.content().role("imp")));
         alice.markDead();
         bob.markDead();
         sage.markDead();

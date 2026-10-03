@@ -283,8 +283,6 @@ final class MatchShutdownCoordinator {
         try {
             stopGame();
             if (manager.startup.pendingMatchStart != null) {
-                var pending = manager.startup.pendingMatchStart;
-                manager.server.managedBlock(pending.ready()::isDone);
                 manager.startup.finishPendingMatchStart(manager.server.getTickCount());
             }
         } catch (RuntimeException exception) {

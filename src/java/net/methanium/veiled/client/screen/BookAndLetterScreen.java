@@ -214,26 +214,26 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         if (bookLayout == null || event.button() != InputConstants.MOUSE_BUTTON_LEFT) return super.mouseClicked(event, doubleClick);
-        var action = letters.actionAt(event.x(), event.y());
-        if (action != null) {
-            switch (action) {
-                case LetterAction.OpenRole role -> openRole(role.roleId());
-                case LetterAction.OpenGrimoire grimoire -> {
-                    playPageTurnSound();
-                    minecraft.gui.setScreen(new GrimoireScreen(this, grimoire.entries()));
+        var letterHit = letters.hitAt(event.x(), event.y());
+        if (letterHit != null) {
+            var action = letterHit.action();
+            if (action != null) {
+                switch (action) {
+                    case LetterAction.OpenRole role -> openRole(role.roleId());
+                    case LetterAction.OpenGrimoire grimoire -> {
+                        playPageTurnSound();
+                        minecraft.gui.setScreen(new GrimoireScreen(this, grimoire.entries()));
+                    }
                 }
+            } else if (!letters.isFront(letterHit.letterId())) {
+                letters.bringToFront(letterHit.letterId());
+                rebuildWidgets();
             }
             return true;
         }
         var marker = markerRenderer.at(bookLayout.book(), chapter, event.x(), event.y());
         if (marker != null) {
             selectChapter(marker);
-            return true;
-        }
-        String letterId = letters.exposedLetterAt(event.x(), event.y());
-        if (letterId != null) {
-            letters.bringToFront(letterId);
-            rebuildWidgets();
             return true;
         }
         return super.mouseClicked(event, doubleClick);

@@ -59,6 +59,10 @@ public final class EffectResolver {
                 session.presentation().splash(notice.recipient(), "splash.veiled.ability_feedback.title", notice.translationKey());
                 session.audit("private_ability_feedback", notice.toString());
             }
+            for (PublicNoticeEffect notice : result.effects().publicNotices()) {
+                session.presentation().splashAll(notice.titleTranslationKey(), notice.subtitleTranslationKey());
+                session.audit("public_ability_feedback", result.ability().definition().id());
+            }
         }
         applyNominationPlacementEffects(results);
         applyCommittedEffects(results);

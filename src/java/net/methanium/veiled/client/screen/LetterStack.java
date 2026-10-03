@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.function.LongSupplier;
 import java.util.stream.Collectors;
 
 import net.minecraft.client.gui.Font;
@@ -12,18 +13,30 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import org.joml.Vector2d;
 
 final class LetterStack {
+    private static final float HOVER_LIFT = 4.0f;
+    private static final float HOVER_TURN = (float) Math.toRadians(1.25);
     private final LetterRenderer renderer = new LetterRenderer();
     private final List<String> zOrder = new ArrayList<>();
     private final Map<String, Integer> scrollLines = new HashMap<>();
+    private final Map<String, LetterHoverAnimation> hoverAnimations = new HashMap<>();
+    private final LongSupplier nanoTime;
     private Map<String, LetterModel> models = Map.of();
     private List<LetterStackLayout.Placement> placements = List.of();
     private int lineHeight;
+
+    LetterStack() { this(System::nanoTime); }
+
+    LetterStack(LongSupplier nanoTime) { this.nanoTime = nanoTime; }
 
     void reconcile(List<LetterModel> incoming) {
         models = incoming.stream().collect(Collectors.toMap(LetterModel::id, model -> model));
         zOrder.removeIf(id -> !models.containsKey(id));
         scrollLines.keySet().retainAll(models.keySet());
-        for (var model : incoming) if (!zOrder.contains(model.id())) zOrder.add(model.id());
+        hoverAnimations.keySet().retainAll(models.keySet());
+        for (var model : incoming) {
+            if (!zOrder.contains(model.id())) zOrder.add(model.id());
+            hoverAnimations.computeIfAbsent(model.id(), ignored -> new LetterHoverAnimation());
+        }
     }
 
     void bringToFront(String id) {
@@ -84,47 +97,79 @@ final class LetterStack {
     }
 
     void extract(GuiGraphicsExtractor graphics, Font font, int mouseX, int mouseY) {
-        String hovered = exposedLetterAt(mouseX, mouseY);
+        updateHover(mouseX, mouseY);
+        var exposed = topmostAt(mouseX, mouseY);
         for (var placed : placements) {
             var paper = placed.bounds();
-            float centerX = (paper.left() + paper.right()) / 2f;
-            float centerY = (paper.top() + paper.bottom()) / 2f;
+            var pose = pose(placed);
+            var localMouse = pose.toLocal(paper, mouseX, mouseY);
             graphics.pose().pushMatrix();
-            graphics.pose().translate(centerX, centerY);
-            graphics.pose().rotate(rotation(placed));
-            graphics.pose().translate(-centerX, -centerY);
-            renderer.extract(graphics, placed.model(), placed.bounds());
-            if (placed.model().id().equals(hovered) && (!isFront(hovered) || actionAt(mouseX, mouseY) != null))
-                graphics.outline(paper.left(), paper.top(), paper.width(), paper.height(), 0xFFCCAA66);
+            pose.apply(graphics, paper);
+            renderer.extract(graphics, placed.model(), paper);
             var visible = visibleTextBounds(placed);
-            var collector = graphics.textRenderer(GuiGraphicsExtractor.HoveredTextEffects.TOOLTIP_ONLY);
+            var collector = graphics.textRenderer(placed == exposed
+                ? GuiGraphicsExtractor.HoveredTextEffects.TOOLTIP_ONLY : GuiGraphicsExtractor.HoveredTextEffects.NONE);
             for (var span : placed.letter().text().spans()) {
                 int y = visible.top() + (span.line() - scroll(placed)) * lineHeight;
-                if (y >= visible.top() && y + lineHeight <= visible.bottom()) collector.accept(visible.left() + span.x(), y, span.text());
+                if (y < visible.top() || y + lineHeight > visible.bottom()) continue;
+                boolean actionHovered = placed == exposed && span.action() != null
+                    && spanBounds(placed, span).contains(localMouse.x, localMouse.y);
+                collector.accept(visible.left() + span.x(), y, span.rendered(actionHovered));
             }
             graphics.pose().popMatrix();
         }
     }
 
-    private float rotation(LetterStackLayout.Placement placed) {
+    private float restRotation(LetterStackLayout.Placement placed) {
         if (placed == placements.getLast()) return 0;
         var random = new Random(placed.model().id().hashCode());
         float degrees = 0.75f + random.nextFloat() * 1.75f;
         return (float) Math.toRadians(random.nextBoolean() ? degrees : -degrees);
     }
 
+    private LetterPose pose(LetterStackLayout.Placement placed) {
+        var animation = hoverAnimations.get(placed.model().id());
+        float progress = animation == null ? 0.0f : animation.value();
+        float direction = (placed.model().id().hashCode() & 1) == 0 ? 1.0f : -1.0f;
+        return new LetterPose(-HOVER_LIFT * progress, restRotation(placed) + direction * HOVER_TURN * progress);
+    }
+
+    private LetterStackLayout.Placement topmostRestingAt(double x, double y) {
+        for (var placed : placements.reversed()) {
+            var point = new LetterPose(0.0f, restRotation(placed)).toLocal(placed.bounds(), x, y);
+            if (placed.bounds().contains(point.x, point.y)) return placed;
+        }
+        return null;
+    }
+
+    void updateHover(double mouseX, double mouseY) {
+        // Resting geometry owns hover so the lift cannot move the paper out of its own target.
+        var hovered = topmostRestingAt(mouseX, mouseY);
+        long now = nanoTime.getAsLong();
+        for (var placed : placements) {
+            hoverAnimations.get(placed.model().id()).update(now, placed == hovered);
+        }
+    }
+
+    private UiRect spanBounds(LetterStackLayout.Placement placed, LetterTextLayout.PositionedSpan span) {
+        var visible = visibleTextBounds(placed);
+        int top = visible.top() + (span.line() - scroll(placed)) * lineHeight;
+        return new UiRect(visible.left() + span.x(), top, visible.left() + span.x() + span.width(), top + lineHeight);
+    }
+
     LetterAction actionAt(double x, double y) {
         var placed = topmostAt(x, y);
         if (placed == null) return null;
+        var span = actionSpanAt(placed, x, y);
+        return span == null ? null : span.action();
+    }
+
+    private LetterTextLayout.PositionedSpan actionSpanAt(LetterStackLayout.Placement placed, double x, double y) {
         var point = localPoint(placed, x, y);
-        x = point.x;
-        y = point.y;
         var visible = visibleTextBounds(placed);
-        if (!visible.contains(x, y)) return null;
+        if (!visible.contains(point.x, point.y)) return null;
         for (var span : placed.letter().text().spans()) {
-            int top = visible.top() + (span.line() - scroll(placed)) * lineHeight;
-            if (span.action() != null && new UiRect(visible.left() + span.x(), top,
-                    visible.left() + span.x() + span.width(), top + lineHeight).contains(x, y)) return span.action();
+            if (span.action() != null && spanBounds(placed, span).contains(point.x, point.y)) return span;
         }
         return null;
     }
@@ -138,14 +183,16 @@ final class LetterStack {
     }
 
     private Vector2d localPoint(LetterStackLayout.Placement placed, double x, double y) {
-        var paper = placed.bounds();
-        double centerX = (paper.left() + paper.right()) / 2.0;
-        double centerY = (paper.top() + paper.bottom()) / 2.0;
-        double angle = rotation(placed);
-        double cos = Math.cos(angle);
-        double sin = Math.sin(angle);
-        return new Vector2d(centerX + cos * (x - centerX) + sin * (y - centerY),
-            centerY - sin * (x - centerX) + cos * (y - centerY));
+        return pose(placed).toLocal(placed.bounds(), x, y);
+    }
+
+    record Hit(String letterId, LetterAction action) {}
+
+    Hit hitAt(double x, double y) {
+        var placed = topmostAt(x, y);
+        if (placed == null) return null;
+        var span = actionSpanAt(placed, x, y);
+        return new Hit(placed.model().id(), span == null ? null : span.action());
     }
 
     String exposedLetterAt(double x, double y) {

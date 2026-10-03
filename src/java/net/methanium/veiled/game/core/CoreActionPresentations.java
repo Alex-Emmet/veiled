@@ -17,6 +17,7 @@ final class CoreActionPresentations {
 
     static void initialize() {
         register(KILL, "slayer_shot", "godfather_kill", "assassin_kill", "imp_kill", "shabaloth_kill", "po_kill", "greater_imp_kill", "fang_gu_kill");
+        ActionPresentationRegistry.registerCollective("hydra_consensus", KILL);
         ActionPresentationRegistry.register("monk_protect", PROTECT);
         register(POISON, "poisoner_poison");
         register(CURSE, "witch_curse", "vote_curse");

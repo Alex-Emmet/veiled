@@ -9,6 +9,20 @@ import net.methanium.veiled.game.MatchId;
 
 public interface WorldHost {
     default void tick() {}
+    default void shutdown() {}
+    default PreparationTimeouts preparationTimeouts() { return VeiledWorldConfig.DEFAULT_TIMEOUTS; }
+    default boolean hasCompiledAcoustics(MapDefinition map) { return false; }
+    default void publishCompiledAcoustics(MapDefinition definition, net.methanium.veiled.acoustic.AcousticTopology topology) {}
+    default void invalidatePublishedAcoustics(String templateId, long revision) {}
+    default java.util.Optional<MatchPreparationProgress> editorAcousticProgress(net.methanium.veiled.acoustic.AcousticCompilationKey key) {
+        return java.util.Optional.empty();
+    }
+    default CompletableFuture<net.methanium.veiled.acoustic.AcousticTopology> compileEditorAcoustics(
+            RuntimeMap runtime, MapDefinition definition, net.methanium.veiled.acoustic.AcousticCompilationKey key) {
+        return inspectEditorAcoustics(runtime, definition, key);
+    }
+    default void cancelPreparation(RuntimeMap runtime) { releasePreparation(runtime); }
+    default void cancelMatchWorldCreation(MatchId matchId) {}
     default CompletableFuture<net.methanium.veiled.acoustic.AcousticTopology> inspectEditorAcoustics(
             RuntimeMap runtime, MapDefinition definition, net.methanium.veiled.acoustic.AcousticCompilationKey key) {
         return CompletableFuture.failedFuture(new UnsupportedOperationException("Acoustic inspection is unavailable"));
@@ -50,6 +64,10 @@ public interface WorldHost {
     CompletableFuture<Void> prepareEditorWorld(RuntimeMap runtime);
     PositionRegion finishNewEditorWorld(RuntimeMap runtime);
     CompletableFuture<PreparedMatchRuntime> prepareMatchWorld(RuntimeMap runtime);
+    default CompletableFuture<PreparedMatchRuntime> prepareMatchWorld(RuntimeMap runtime,
+            java.util.function.Consumer<MatchPreparationProgress> progress) {
+        return prepareMatchWorld(runtime);
+    }
     CompletableFuture<Void> preparePreviewWorld(RuntimeMap runtime);
     void publishEditorWorld(RuntimeMap editorWorld, MapDefinition definition);
     void discardPublishedRevision(MapDefinition definition);

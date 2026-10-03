@@ -1,7 +1,7 @@
 package net.methanium.veiled.acoustic;
 
-public record AcousticCompilationBudget(int scanCells, int roomCells) {
+public record AcousticCompilationBudget(int maxScanCells, long scanNanosPerTick) {
     public AcousticCompilationBudget {
-        if (scanCells <= 0 || roomCells <= 0) throw new IllegalArgumentException("Acoustic work budgets must be positive");
+        if (maxScanCells <= 0 || scanNanosPerTick <= 0) throw new IllegalArgumentException("Acoustic work budgets must be positive");
     }
 }

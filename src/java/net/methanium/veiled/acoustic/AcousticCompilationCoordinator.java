@@ -12,16 +12,27 @@ import net.minecraft.server.level.ServerLevel;
 
 public final class AcousticCompilationCoordinator {
     private final AcousticCompilationBudget budget;
+    private final java.util.concurrent.Executor worker;
     private final Map<AcousticCompilationKey, AcousticCompilationJob> jobs = new LinkedHashMap<>();
     private final Map<AcousticCompilationKey, AcousticTopology> cache = new HashMap<>();
 
-    public AcousticCompilationCoordinator(AcousticCompilationBudget budget) { this.budget = budget; }
+    public AcousticCompilationCoordinator(AcousticCompilationBudget budget) {
+        this(budget, java.util.concurrent.ForkJoinPool.commonPool());
+    }
+    public AcousticCompilationCoordinator(AcousticCompilationBudget budget, java.util.concurrent.Executor worker) {
+        this.budget = budget;
+        this.worker = worker;
+    }
+    public Optional<AcousticCompilationProgress> progress(AcousticCompilationKey key) {
+        var job = jobs.get(key);
+        return job == null ? Optional.empty() : Optional.of(job.progress());
+    }
     public int jobCount() { return jobs.size(); }
     public int cacheCount() { return cache.size(); }
     public Optional<AcousticTopology> cached(AcousticCompilationKey key) { return Optional.ofNullable(cache.get(key)); }
 
     public CompletableFuture<AcousticTopology> submit(AcousticCompilationKey key, ServerLevel level, MapDefinition map) {
-        return submit(key, () -> new AcousticCompilationJob(level, map));
+        return submit(key, () -> new AcousticCompilationJob(level, map, worker));
     }
 
     CompletableFuture<AcousticTopology> submit(AcousticCompilationKey key, java.util.function.Supplier<AcousticCompilationJob> factory) {

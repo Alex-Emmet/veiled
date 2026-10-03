@@ -19,6 +19,8 @@ import net.methanium.veiled.map.validation.ValidationIssue;
 import net.methanium.veiled.map.RuntimeMap;
 import net.methanium.veiled.world.PreparedMatchRuntime;
 import net.methanium.veiled.world.WorldHost;
+import net.methanium.veiled.world.MatchPreparationProgress;
+import net.methanium.veiled.world.MatchPreparationStage;
 
 
 final class MatchStartupCoordinator {
@@ -31,12 +33,28 @@ final class MatchStartupCoordinator {
     }
     static final class PendingMatchStart {
         private final MatchId matchId;
+        private final UUID initiatedBy;
+        private MatchPreparationProgress progress = MatchPreparationProgress.stage(MatchPreparationStage.CREATING_RUNTIME);
+        private long stageStartedTick;
+        private boolean stopped;
         private GameSession session;
         private RuntimeMap runtime;
         private PreparedMatchRuntime prepared;
         private CompletableFuture<Void> ready;
 
-        PendingMatchStart(MatchId matchId) { this.matchId = matchId; }
+        PendingMatchStart(MatchId matchId) { this(matchId, null, 0); }
+        PendingMatchStart(MatchId matchId, UUID initiatedBy, long tick) {
+            this.matchId = matchId;
+            this.initiatedBy = initiatedBy;
+            stageStartedTick = tick;
+        }
+        void updateProgress(MatchPreparationProgress value, long tick) {
+            if (stopped) return;
+            if (value.stage() != progress.stage()) stageStartedTick = tick;
+            progress = value;
+        }
+        MatchPreparationProgress progress() { return progress; }
+        long stageStartedTick() { return stageStartedTick; }
         MatchId matchId() { return matchId; }
         GameSession session() { return session; }
         RuntimeMap runtime() { return runtime; }
@@ -45,12 +63,27 @@ final class MatchStartupCoordinator {
         void prepare(WorldHost worlds, MapDefinition map,
                 java.util.function.BooleanSupplier cancelled, java.util.concurrent.Executor executor,
                 java.util.function.Function<PreparedMatchRuntime, GameSession> createSession) {
-            ready = worlds.createMatchWorldAsync(map, matchId).thenCompose(world -> {
+            prepare(worlds, map, cancelled, executor, createSession, () -> 0);
+        }
+
+        void prepare(WorldHost worlds, MapDefinition map,
+                java.util.function.BooleanSupplier cancelled, java.util.concurrent.Executor executor,
+                java.util.function.Function<PreparedMatchRuntime, GameSession> createSession,
+                java.util.function.LongSupplier currentTick) {
+            ready = worlds.createMatchWorldAsync(map, matchId).thenComposeAsync(world -> {
                 runtime = world;
-                return cancelled.getAsBoolean() ? CompletableFuture.completedFuture(null) : worlds.prepareMatchWorld(world);
-            }).thenAcceptAsync(result -> {
-                if (result == null || cancelled.getAsBoolean()) return;
+                if (stopped) {
+                    worlds.cancelPreparation(world);
+                    worlds.release(world);
+                    return CompletableFuture.completedFuture(null);
+                }
+                updateProgress(MatchPreparationProgress.stage(MatchPreparationStage.LOADING_CHUNKS), currentTick.getAsLong());
+                return cancelled.getAsBoolean() ? CompletableFuture.completedFuture(null) : worlds.prepareMatchWorld(world,
+                    value -> executor.execute(() -> updateProgress(value, currentTick.getAsLong())));
+            }, executor).thenAcceptAsync(result -> {
+                if (result == null || stopped || cancelled.getAsBoolean()) return;
                 prepared = result;
+                updateProgress(MatchPreparationProgress.stage(MatchPreparationStage.PREPARING_SESSION), currentTick.getAsLong());
                 session = createSession.apply(result);
             }, executor);
         }
@@ -58,7 +91,9 @@ final class MatchStartupCoordinator {
 
     MatchStartupCoordinator(GameManager manager) { this.manager = manager; }
 
-    void startGame() {
+    void startGame() { startGame(null); }
+
+    void startGame(UUID initiatedBy) {
         manager.requireWaiting();
         GameStartCheck check = checkStart();
         if (!check.ready()) throw new VeiledOperationException(check.issues().stream()
@@ -78,7 +113,7 @@ final class MatchStartupCoordinator {
         MatchId matchId = MatchId.create();
         MapDefinition map = manager.maps.require(manager.configuration.waitingConfig.mapId());
         GameConfig effectiveConfig = manager.configuration.resolveGameConfig(map, manager.configuration.waitingConfig.gameOverrides());
-        PendingMatchStart pending = new PendingMatchStart(matchId);
+        PendingMatchStart pending = new PendingMatchStart(matchId, initiatedBy, manager.server.getTickCount());
         cancelPendingMatchStart = false;
         try {
             pending.prepare(manager.worldHost, map, () -> cancelPendingMatchStart, manager.server, prepared -> {
@@ -88,7 +123,7 @@ final class MatchStartupCoordinator {
                     participant.setConnected(manager.server.getPlayerList().getPlayer(participant.id()) != null);
                 }
                 return session;
-            });
+            }, () -> manager.server.getTickCount());
             pendingMatchStart = pending;
         } catch (RuntimeException failure) {
             pendingMatchStart = null;
@@ -101,7 +136,14 @@ final class MatchStartupCoordinator {
 
     void finishPendingMatchStart(long tick) {
         PendingMatchStart pending = pendingMatchStart;
-        if (pending == null || !pending.ready().isDone()) return;
+        if (pending == null) return;
+        if (!pending.ready().isDone()) {
+            long limit = manager.worldHost.preparationTimeouts().forStage(pending.progress().stage());
+            if (cancelPendingMatchStart || tick - pending.stageStartedTick() > limit) {
+                abortPreparation(pending, tick, cancelPendingMatchStart);
+            }
+            return;
+        }
         pendingMatchStart = null;
         boolean cancelled = cancelPendingMatchStart;
         cancelPendingMatchStart = false;
@@ -128,9 +170,38 @@ final class MatchStartupCoordinator {
             RuntimeException cleanup = manager.shutdown.cleanupFailedStart(
                 pending.matchId(), pending.session(), pending.runtime(), tick);
             if (cleanup != null && cleanup != failure) failure.addSuppressed(cleanup);
-            net.methanium.veiled.Veiled.LOGGER.error("Could not start match {} after map preparation",
-                pending.matchId(), failure);
+            reportStartFailure(pending, failure);
         }
+    }
+
+    private void abortPreparation(PendingMatchStart pending, long tick, boolean cancelled) {
+        pendingMatchStart = null;
+        cancelPendingMatchStart = false;
+        pending.stopped = true;
+        manager.worldHost.cancelMatchWorldCreation(pending.matchId());
+        if (pending.runtime() != null) manager.worldHost.cancelPreparation(pending.runtime());
+        // Cancelling the dependent future leaves the creation continuation available for late cleanup.
+        pending.ready().cancel(false);
+        RuntimeException cleanup = manager.shutdown.cleanupFailedStart(
+            pending.matchId(), pending.session(), pending.runtime(), tick);
+        String message = (cancelled ? "Map preparation cancelled" : "Map preparation timed out")
+            + " during " + pending.progress().stage();
+        notifyInitiator(pending, message);
+        if (cleanup != null) net.methanium.veiled.Veiled.LOGGER.error(message, cleanup);
+        else if (!cancelled) net.methanium.veiled.Veiled.LOGGER.error(message);
+    }
+
+    private void notifyInitiator(PendingMatchStart pending, String message) {
+        if (pending.initiatedBy == null) return;
+        var player = manager.server.getPlayerList().getPlayer(pending.initiatedBy);
+        if (player != null) player.sendSystemMessage(net.minecraft.network.chat.Component.literal(message));
+    }
+
+    private void reportStartFailure(PendingMatchStart pending, Throwable failure) {
+        Throwable root = failure;
+        while (root instanceof java.util.concurrent.CompletionException && root.getCause() != null) root = root.getCause();
+        notifyInitiator(pending, "Could not start match during " + pending.progress().stage() + ": " + root.getMessage());
+        net.methanium.veiled.Veiled.LOGGER.error("Could not start match {} during {}", pending.matchId(), pending.progress().stage(), root);
     }
 
     GameStartCheck checkStart() {
@@ -151,6 +222,8 @@ final class MatchStartupCoordinator {
         if (!ConfigValidator.errors(manager.configuration.waitingConfig).isEmpty()) issues.add(error("game.config.invalid", "config"));
         MapDefinition map = manager.configuration.waitingConfig.mapId() == null ? null : manager.maps.get(manager.configuration.waitingConfig.mapId());
         if (map == null) issues.add(error("map.selection.missing", "mapId"));
+        if (map != null && !manager.worldHost.hasCompiledAcoustics(map)) issues.add(new ValidationIssue(
+            IssueSeverity.ERROR, "map.acoustic.missing", "map", List.of(map.id(), Long.toString(map.revision()))));
         if (manager.mapAdmin.hasActiveSessions()) {
             issues.add(error("map.edit.active", "map"));
         }

@@ -6,6 +6,8 @@ import java.util.UUID;
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.game.action.NightDecisionState;
+import net.methanium.veiled.game.action.CollectiveNightActionService;
+import net.methanium.veiled.game.ability.ChoiceRequirement;
 import net.methanium.veiled.game.ability.AbilityInstance;
 import net.methanium.veiled.game.ability.AbilityAvailabilityContext;
 import net.methanium.veiled.game.ability.ActionWindow;
@@ -64,7 +66,9 @@ public final class PlayerViewService {
             RoleViewProjector.project(role), role.winRules().stream().map(value -> value.descriptionTranslationKey()).toList(),
             viewer.alive(), session.actions().nightReady(viewer.id()),
             viewer.voting().deadYesVotesRemaining(),
-            viewer.abilities().stream().map(ability -> ability(session, viewer, ability)).toList(),
+            java.util.stream.Stream.concat(
+                viewer.abilities().stream().map(ability -> ability(session, viewer, ability)),
+                session.collectiveNightActions().viewsFor(viewer.id()).stream().map(this::collectiveAbility)).toList(),
             prompts(session, viewer),
             viewer.knowledge().entries().stream().map(entry -> new KnowledgeView(
                 entry.type(), entry.subject(), entry.value(), entry.source(), entry.round(), entry.phase()
@@ -107,7 +111,7 @@ public final class PlayerViewService {
                 )
                 : PrivateVoteView.inactive(),
             new net.methanium.veiled.network.view.ClientTimingView(
-                session.config().votingPopupTicks(), session.config().actionRejectedPopupTicks()),
+                session.config().eventSplashTicks(), session.config().votingPopupTicks(), session.config().actionRejectedPopupTicks()),
             result(session)
         );
     }
@@ -171,6 +175,15 @@ public final class PlayerViewService {
             case NIGHT -> phase == MatchPhase.NIGHT_SELECTION;
             case NONE -> false;
         };
+    }
+
+    private AbilityView collectiveAbility(CollectiveNightActionService.CollectiveDecisionView decision) {
+        return new AbilityView(decision.instanceId(), "hydra_consensus", "ability.veiled.hydra_consensus.name",
+            "ability.veiled.hydra_consensus.description", ActionPresentationRegistry.KILL, 1,
+            CollectiveNightActionService.HYDRA_TARGETS,
+            decision.target() == null ? null : AbilityTargetData.from(decision.target()),
+            ChoiceRequirement.REQUIRED, decision.state(), decision.locked(), true,
+            decision.available());
     }
 
     private List<PendingPromptView> prompts(GameSession session, GamePlayer viewer) {

@@ -23,6 +23,11 @@ public final class InstigatorSuccessionRules {
                     || "greater_imp_kill".equals(source.abilityId())));
     }
 
+    static boolean hasDedicatedExecutionSuccession(DeathRecord death) {
+        return death.cause() == net.methanium.veiled.game.DeathCause.EXECUTION
+            && death.victimRole() != null && death.victimRole().roleId().equals("hydra");
+    }
+
     public static boolean isFirstSelfSuccessionDeathInBatch(GameSession session, DeathRecord death) {
         Optional<DeathRecord> first = session.ledger().deaths().stream()
             .filter(record -> record.batchId() == death.batchId())
@@ -45,6 +50,7 @@ public final class InstigatorSuccessionRules {
             .filter(record -> record.victimRole() != null)
             .filter(record -> record.victimRole().archetype() == RoleArchetype.INSTIGATOR)
             .filter(record -> !isSelfSuccessionDeath(record))
+            .filter(record -> !hasDedicatedExecutionSuccession(record))
             .findFirst();
     }
 

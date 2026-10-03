@@ -25,6 +25,10 @@ public record VerticalPlayBounds(int minY, int maxY) {
             Math.max(maxY, blockY + DEFAULT_MARGIN));
     }
 
+    public VerticalPlayBounds union(VerticalPlayBounds other) {
+        return new VerticalPlayBounds(Math.min(minY, other.minY), Math.max(maxY, other.maxY));
+    }
+
     public VerticalPlayBounds clampedTo(int worldMinY, int worldMaxY) {
         return new VerticalPlayBounds(Mth.clamp(minY, worldMinY, worldMaxY),
             Mth.clamp(maxY, worldMinY, worldMaxY));

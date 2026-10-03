@@ -61,6 +61,7 @@ public final class GameManager {
     final EditorRuntimeRegistry editorRuntimes;
     final WorldHost worldHost;
     final WorldTemplateStore templateStore;
+    final net.methanium.veiled.acoustic.AcousticArtifactStore acousticArtifacts;
     final GameSessionFactory sessions;
     final ContentCatalog content;
     final RosterAllocator rosterAllocator;
@@ -95,14 +96,15 @@ public final class GameManager {
             .getConfigDir().resolve("veiled").resolve("world.properties"), server.overworld());
         var worldRoot = net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("veiled-worlds");
         templateStore = new WorldTemplateStore(worldRoot.resolve("templates"));
+        acousticArtifacts = new net.methanium.veiled.acoustic.AcousticArtifactStore(worldRoot.resolve("acoustics"));
         var transactionStore = new MapSaveTransactionStore(net.fabricmc.loader.api.FabricLoader.getInstance()
             .getConfigDir().resolve("veiled").resolve("map-transactions"));
-        new MapSaveRecovery(maps, templateStore, transactionStore).recover();
+        new MapSaveRecovery(maps, templateStore, acousticArtifacts, transactionStore).recover();
         var levelLifecycle = new net.methanium.veiled.world.MinecraftServerLevelLifecycle(server);
         worldHost = new MinecraftWorldHost(server,
             new MinecraftDynamicDimensionBackend(server, levelLifecycle,
                 templateStore,
-                worldRoot.resolve("runtime")), worldConfig);
+                worldRoot.resolve("runtime")), worldConfig, acousticArtifacts);
         worldHost.lobby();
         var playerStorage = ((net.methanium.veiled.mixin.PlayerListDataAccess) server.getPlayerList())
             .veiled$playerDataStorage();
@@ -119,7 +121,7 @@ public final class GameManager {
         mapAdmin = new MapAdministrationService(new MapEditorService(maps, editorRuntimes, editorPublisher),
             this::isWaitingOperational);
         editorWorlds = new MapEditorWorldController(server, nextTick, mapAdmin, maps, worldHost,
-            new MapRevisionCommitter(worldHost, transactionStore), editorRuntimes);
+            new MapRevisionCommitter(worldHost, acousticArtifacts, transactionStore), editorRuntimes);
     }
 
     public void tick() {
@@ -151,6 +153,12 @@ public final class GameManager {
     }
 
     public void startGame() { startup.startGame(); }
+    public void startGame(UUID initiatedBy) { startup.startGame(initiatedBy); }
+
+    public java.util.Optional<net.methanium.veiled.world.MatchPreparationProgress> matchPreparationProgress() {
+        return startup.pendingMatchStart == null ? java.util.Optional.empty()
+            : java.util.Optional.of(startup.pendingMatchStart.progress());
+    }
 
     public List<String> memoryDiagnostics() {
         List<String> lines = new java.util.ArrayList<>(net.methanium.veiled.debug.MemoryDiagnostics.jvmLines());
@@ -161,6 +169,8 @@ public final class GameManager {
         lines.add("match active=" + (session() != null) + ", pending-start=" + (startup.pendingMatchStart != null)
             + ", failed-start-cleanup=" + (shutdown.pendingFailedStartCleanup != null));
         lines.add("shutdown detached-cleanups=" + shutdown.pendingDetachedCleanupCount());
+        matchPreparationProgress().ifPresent(progress -> lines.add("match preparation stage=" + progress.stage()
+            + ", progress=" + progress.completed() + "/" + progress.total() + ", detail=" + progress.detail()));
         lines.add("world-host leases=" + worlds.leases() + ", match=" + worlds.matchLeases()
             + ", editor=" + worlds.editorLeases() + ", preview=" + worlds.previewLeases()
             + ", preparation=" + worlds.preparationLeases());
@@ -169,6 +179,7 @@ public final class GameManager {
             + ", snapshots=" + backend.sourceSnapshots() + ", registered-runtime-levels="
             + backend.registeredRuntimeLevels() + ", released-awaiting-gc=" + backend.releasedAwaitingCollection());
         lines.add("editor pending=" + editors.pending() + ", active=" + editors.active() + ", deferred=" + editors.deferred());
+        lines.addAll(editorWorlds.saveDiagnostics());
         lines.add("preview pending=" + preview.pending() + ", active=" + preview.active()
             + ", deferred=" + preview.deferred() + ", cancelled=" + preview.cancelled());
         lines.add("next-tick queued=" + queuedNextTickTasks());
@@ -292,28 +303,48 @@ public final class GameManager {
     public void markEditorWorldChanged(ServerPlayer player) { editorRuntimes.markWorldChanged(player.getUUID()); }
 
     public java.util.concurrent.CompletableFuture<List<String>> inspectEditorAcoustics(ServerPlayer player) {
+        return compileCurrentEditorAcoustics(player).thenApply(topology ->
+            AcousticDiagnostics.inspectEditor(mapAdmin.status(player.getUUID()).definition(), topology, player.blockPosition()));
+    }
+
+    public java.util.concurrent.CompletableFuture<Void> showEditorRoom(ServerPlayer player) {
+        var selectedPosition = player.blockPosition().immutable();
+        return compileCurrentEditorAcoustics(player).thenAccept(topology -> {
+            int rendered = net.methanium.veiled.acoustic.AcousticEditorTools.showRoom(player, topology, selectedPosition);
+            player.sendSystemMessage(net.minecraft.network.chat.Component.literal("Rendered " + rendered
+                + " nearby room faces. Blue: boundary, orange: room border, green: portal, purple: vertical limit."));
+        });
+    }
+
+    public java.util.concurrent.CompletableFuture<net.methanium.veiled.map.VerticalPlayBounds> fitEditorVerticalBounds(ServerPlayer player) {
+        return compileCurrentEditorAcoustics(player).thenApply(topology ->
+            net.methanium.veiled.acoustic.AcousticEditorTools.fitVerticalBounds(mapAdmin.status(player.getUUID()).definition(), topology));
+    }
+
+    private java.util.concurrent.CompletableFuture<net.methanium.veiled.acoustic.AcousticTopology> compileCurrentEditorAcoustics(ServerPlayer player) {
         if (!canModifyEditorWorld(player)) throw new VeiledOperationException("Enter your active editor world first.");
         var runtime = editorRuntimes.requireCurrent(player);
         var status = mapAdmin.status(player.getUUID());
         if (status == null) throw new VeiledOperationException("No active editor session.");
         long draftRevision = status.draftRevision();
         long worldRevision = editorRuntimes.worldRevision(player.getUUID());
-        var requestedAt = player.blockPosition().immutable();
         var definition = status.definition();
         var key = net.methanium.veiled.acoustic.AcousticCompilationKey.editor(runtime.runtimeId(), draftRevision, worldRevision);
-        return worldHost.inspectEditorAcoustics(runtime, definition, key).thenApply(topology -> {
+        return worldHost.compileEditorAcoustics(runtime, definition, key).thenApply(topology -> {
             var current = mapAdmin.status(player.getUUID());
             if (current == null || !current.sessionId().equals(status.sessionId())
                     || editorRuntimes.get(player.getUUID()) != runtime || current.draftRevision() != draftRevision
                     || editorRuntimes.worldRevision(player.getUUID()) != worldRevision) {
                 throw new VeiledOperationException("The map changed while acoustics were being inspected.");
             }
-            return AcousticDiagnostics.inspectEditor(definition, topology, requestedAt);
+            if (!canModifyEditorWorld(player)) throw new VeiledOperationException("Enter your active editor world first.");
+            return topology;
         });
     }
     public List<String> acousticDistanceDiagnostics(ServerPlayer speaker, ServerPlayer listener) {
         return AcousticDiagnostics.distance(this, speaker, listener);
     }
+    public List<String> voiceRoutingDiagnostics() { return AcousticDiagnostics.voiceRouting(); }
 
     public void selectMap(String id) { configuration.selectMap(id); }
 
@@ -379,8 +410,8 @@ public final class GameManager {
     public void importMapEditor(ServerPlayer editor, String mapId, String directory, double radius) { mapOperations.importMapEditor(editor, mapId, directory, radius); }
     public void cloneMapEditor(ServerPlayer editor, String mapId, String dimension, double radius) { mapOperations.cloneMapEditor(editor, mapId, dimension, radius); }
     public void forkMap(ServerPlayer editor, String sourceId, String targetId) { mapOperations.forkMap(editor, sourceId, targetId); }
-    public void saveMapEditor(ServerPlayer editor) { mapOperations.saveMapEditor(editor); }
-    public void saveAndExitMapEditor(ServerPlayer editor) { mapOperations.saveAndExitMapEditor(editor); }
+    public java.util.concurrent.CompletableFuture<Void> saveMapEditor(ServerPlayer editor) { return mapOperations.saveMapEditor(editor); }
+    public java.util.concurrent.CompletableFuture<Void> saveAndExitMapEditor(ServerPlayer editor) { return mapOperations.saveAndExitMapEditor(editor); }
 
     public void cancelMapEditor(ServerPlayer editor) { mapOperations.cancelMapEditor(editor); }
     public void saveMapDraft(ServerPlayer editor) { mapOperations.saveMapDraft(editor); }
@@ -485,6 +516,7 @@ public final class GameManager {
         try {
             shutdown.shutdown();
         } finally {
+            worldHost.shutdown();
             net.methanium.veiled.voice.VeiledVoiceRouting.clear();
             int discarded = nextTick.clear(server);
             if (discarded != 0) {

@@ -18,7 +18,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.levelgen.Heightmap;
 
 public final class WorldPreparationService {
-    private static final int PREPARATION_TICKET_RADIUS = 2;
+    private static final int PREPARATION_TICKET_RADIUS = 0;
     private static TicketType preparationTicket;
     private final java.util.Map<ServerLevel, java.util.Map<Long, Integer>> ticketOwners = new java.util.IdentityHashMap<>();
 
@@ -44,51 +44,62 @@ public final class WorldPreparationService {
             preferredOrigin.radius());
     }
 
-    public CompletableFuture<PreparedChunkLease> prepareNewEditorAsync(ServerLevel level, PositionRegion origin) {
+    public ChunkPreparationHandle prepareNewEditorAsync(ServerLevel level, PositionRegion origin) {
         if (origin == null) origin = new PositionRegion(0.5, 64, 0.5, 0, 0, 1.5);
         return loadChunks(level, Set.of(ChunkPos.pack(
             SectionPos.blockToSectionCoord(Mth.floor(origin.x())),
             SectionPos.blockToSectionCoord(Mth.floor(origin.z())))));
     }
 
-    private CompletableFuture<PreparedChunkLease> loadChunks(ServerLevel level, Set<Long> requiredChunks) {
-        Set<Long> centers = ticketCenters(requiredChunks, PREPARATION_TICKET_RADIUS);
+    private ChunkPreparationHandle loadChunks(ServerLevel level, Set<Long> requiredChunks) {
+        return loadChunks(level, requiredChunks, pos -> level.getChunkSource().addTicketAndLoadWithRadius(
+            preparationTicket, pos, PREPARATION_TICKET_RADIUS));
+    }
+
+    ChunkPreparationHandle loadChunks(ServerLevel level, Set<Long> requiredChunks,
+            java.util.function.Function<ChunkPos, CompletableFuture<?>> request) {
         Set<Long> added = new HashSet<>();
+        var completed = new java.util.concurrent.atomic.AtomicInteger();
         java.util.List<CompletableFuture<?>> loads = new java.util.ArrayList<>();
         try {
-            for (long packed : centers) {
+            for (long packed : requiredChunks) {
                 ChunkPos pos = new ChunkPos(ChunkPos.getX(packed), ChunkPos.getZ(packed));
                 ticketOwners.computeIfAbsent(level, ignored -> new java.util.HashMap<>()).merge(packed, 1, Integer::sum);
                 added.add(packed);
-                var loading = level.getChunkSource().addTicketAndLoadWithRadius(
-                    preparationTicket, pos, PREPARATION_TICKET_RADIUS);
+                var loading = request.apply(pos);
                 loads.add(loading
                 .thenAccept(result -> {
                     if (result instanceof ChunkResult<?> chunk && !chunk.isSuccess()) {
                         throw new IllegalStateException("Could not prepare map chunk " + pos + ": " + chunk.getError());
                     }
+                    completed.incrementAndGet();
                 }));
             }
         } catch (RuntimeException failure) {
-            new PreparedChunkLease(level, added, PREPARATION_TICKET_RADIUS, packed -> releaseTicket(level, packed)).release();
+            releaseAll(level, added);
             throw failure;
         }
         PreparedChunkLease lease = new PreparedChunkLease(level, added, PREPARATION_TICKET_RADIUS, packed -> releaseTicket(level, packed));
-        var result = CompletableFuture.allOf(loads.toArray(CompletableFuture[]::new))
-            .handleAsync((ignored, failure) -> {
-                if (failure != null) {
-                    lease.release();
-                    throw new java.util.concurrent.CompletionException(failure);
-                }
-                return lease;
-            }, level.getServer());
-        result.whenComplete((ignored, failure) -> {
-            if (result.isCancelled()) {
-                if (level.getServer().isSameThread()) lease.release();
-                else level.getServer().execute(lease::release);
-            }
+        var result = new CompletableFuture<PreparedChunkLease>();
+        for (var load : loads) load.whenComplete((ignored, failure) -> {
+            if (failure != null) result.completeExceptionally(failure);
         });
-        return result;
+        CompletableFuture.allOf(loads.toArray(CompletableFuture[]::new))
+            // Server.execute may run inline inside chunk generation. Always queue readiness after that callback returns.
+            .thenRun(() -> level.getServer().schedule(new net.minecraft.server.TickTask(level.getServer().getTickCount(),
+                () -> result.complete(lease))));
+        result.whenCompleteAsync((ignored, failure) -> {
+            if (failure != null) lease.release();
+        }, level.getServer());
+        return new ChunkPreparationHandle(requiredChunks.size(), completed, lease, result);
+    }
+
+    private void releaseAll(ServerLevel level, java.util.Collection<Long> chunks) {
+        for (long packed : chunks) releaseTicket(level, packed);
+    }
+
+    int ticketOwnerCount(ServerLevel level) {
+        return ticketOwners.getOrDefault(level, java.util.Map.of()).values().stream().mapToInt(Integer::intValue).sum();
     }
 
     private void releaseTicket(ServerLevel level, long packed) {
@@ -103,37 +114,15 @@ public final class WorldPreparationService {
         if (owners.isEmpty()) ticketOwners.remove(level);
     }
 
-    public CompletableFuture<PreparedChunkLease> prepareAcousticAreaAsync(ServerLevel level, MapDefinition map) {
+    public ChunkPreparationHandle prepareAcousticAreaAsync(ServerLevel level, MapDefinition map) {
         return loadChunks(level, matchChunks(map));
     }
 
-    private record ChunkCoordinate(int x, int z) implements Comparable<ChunkCoordinate> {
-        @Override
-        public int compareTo(ChunkCoordinate other) {
-            int xCompare = Integer.compare(x, other.x);
-            return xCompare != 0 ? xCompare : Integer.compare(z, other.z);
-        }
-    }
-
-    static Set<Long> ticketCenters(Set<Long> required, int radius) {
-        if (radius < 0) throw new IllegalArgumentException("Ticket radius must be nonnegative");
-        var uncovered = new java.util.TreeSet<ChunkCoordinate>();
-        for (long packed : required) uncovered.add(new ChunkCoordinate(ChunkPos.getX(packed), ChunkPos.getZ(packed)));
-        Set<Long> centers = new java.util.LinkedHashSet<>();
-        while (!uncovered.isEmpty()) {
-            var center = uncovered.first();
-            centers.add(ChunkPos.pack(center.x(), center.z()));
-            uncovered.removeIf(candidate -> Math.abs((long) candidate.x() - center.x()) <= radius
-                && Math.abs((long) candidate.z() - center.z()) <= radius);
-        }
-        return java.util.Collections.unmodifiableSet(centers);
-    }
-
-    public CompletableFuture<PreparedChunkLease> prepareMatchAsync(ServerLevel level, MapDefinition map) {
+    public ChunkPreparationHandle prepareMatch(ServerLevel level, MapDefinition map) {
         return loadChunks(level, matchChunks(map));
     }
 
-    public CompletableFuture<PreparedChunkLease> preparePreviewAsync(ServerLevel level, MapDefinition map) {
+    public ChunkPreparationHandle preparePreviewAsync(ServerLevel level, MapDefinition map) {
         return prepareNewEditorAsync(level, map.daySpawn());
     }
 

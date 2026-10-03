@@ -6,10 +6,13 @@ public final class MapSaveRecovery {
     private final MapRepository maps;
     private final WorldTemplateStore templates;
     private final MapSaveTransactionStore transactions;
+    private final net.methanium.veiled.acoustic.AcousticArtifactStore acoustics;
 
-    public MapSaveRecovery(MapRepository maps, WorldTemplateStore templates, MapSaveTransactionStore transactions) {
+    public MapSaveRecovery(MapRepository maps, WorldTemplateStore templates,
+            net.methanium.veiled.acoustic.AcousticArtifactStore acoustics, MapSaveTransactionStore transactions) {
         this.maps = maps;
         this.templates = templates;
+        this.acoustics = java.util.Objects.requireNonNull(acoustics);
         this.transactions = transactions;
     }
 
@@ -28,6 +31,11 @@ public final class MapSaveRecovery {
             }
             if (!committed) {
                 templates.delete(transaction.templateId(), transaction.targetRevision());
+                acoustics.delete(transaction.templateId(), transaction.targetRevision());
+            } else if (transaction.kind() == MapSaveTransaction.SaveKind.PUBLISHED
+                    && !acoustics.exists(transaction.templateId(), transaction.targetRevision())) {
+                throw new IllegalStateException("Committed map " + transaction.mapId()
+                    + " is missing compiled acoustics " + transaction.targetRevision());
             }
             transactions.delete(transaction.mapId());
         }

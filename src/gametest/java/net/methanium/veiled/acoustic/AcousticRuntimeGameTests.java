@@ -31,6 +31,10 @@ public final class AcousticRuntimeGameTests {
         try {
             runtime.tick(List.of(speaker, listener));
             helper.assertTrue(runtime.voiceSnapshot().canHear(speaker.getUUID(), listener.getUUID()), "Open portal must transmit voice");
+            helper.assertFalse(runtime.voiceSnapshot().canHear(speaker.getUUID(), speaker.getUUID()), "Speakers must not hear themselves");
+            helper.assertFalse(runtime.voiceSnapshot().canHear(listener.getUUID(), listener.getUUID()), "Listeners must not hear themselves");
+            helper.assertTrue(runtime.trace(speaker.getUUID(), listener.getUUID()).cost() == runtime.cost(speaker.getUUID(), listener.getUUID()),
+                "Trace must match the cached distance field");
             var initial = runtime.voiceSnapshot();
             var rooms = topology.nightRooms();
             long revision = runtime.portalRevision();
@@ -38,6 +42,7 @@ public final class AcousticRuntimeGameTests {
             runtime.tick(List.of(speaker, listener));
             helper.assertTrue(runtime.portalRevision() > revision, "Closed portal must invalidate source fields");
             helper.assertFalse(runtime.voiceSnapshot().canHear(speaker.getUUID(), listener.getUUID()), "Closed portal must block voice");
+            helper.assertFalse(runtime.trace(speaker.getUUID(), listener.getUUID()).reachable(), "Closed portal must block the trace");
             helper.assertTrue(initial.canHear(speaker.getUUID(), listener.getUUID()), "Published snapshots must remain immutable");
             level.setBlockAndUpdate(door, level.getBlockState(door).setValue(BlockStateProperties.OPEN, true));
             runtime.tick(List.of(speaker, listener));

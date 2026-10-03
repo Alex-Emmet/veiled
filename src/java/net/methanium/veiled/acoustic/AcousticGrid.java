@@ -7,6 +7,7 @@ public final class AcousticGrid {
     private final int minX, minY, minZ;
     private final int sizeX, sizeY, sizeZ;
     private final byte[] cells;
+    private boolean sealed;
 
     public AcousticGrid(int minX, int maxX, int minY, int maxY, int minZ, int maxZ) {
         if (maxX < minX || maxY < minY || maxZ < minZ) throw new IllegalArgumentException("Invalid acoustic grid bounds");
@@ -63,6 +64,7 @@ public final class AcousticGrid {
     }
 
     void set(int index, AcousticCellType type) {
+        if (sealed) throw new IllegalStateException("Acoustic grid is sealed");
         if (index < 0) return;
         cells[index] = switch (type) {
             case SOLID -> 0;
@@ -71,5 +73,18 @@ public final class AcousticGrid {
             case ROOM_BORDER -> 3;
             case PORTAL -> 4;
         };
+    }
+
+    void seal() { sealed = true; }
+    byte[] copyEncodedCells() { return cells.clone(); }
+
+    static AcousticGrid fromEncoded(int minX, int minY, int minZ, int sizeX, int sizeY, int sizeZ, byte[] cells) {
+        AcousticGrid grid = new AcousticGrid(minX, Math.addExact(minX, sizeX - 1),
+            minY, Math.addExact(minY, sizeY - 1), minZ, Math.addExact(minZ, sizeZ - 1));
+        if (grid.cellCount() != cells.length) throw new IllegalArgumentException("Acoustic cell count does not match bounds");
+        for (byte cell : cells) if (cell < 0 || cell > 4) throw new IllegalArgumentException("Invalid acoustic cell encoding");
+        System.arraycopy(cells, 0, grid.cells, 0, cells.length);
+        grid.seal();
+        return grid;
     }
 }

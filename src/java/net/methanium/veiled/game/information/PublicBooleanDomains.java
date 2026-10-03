@@ -11,7 +11,7 @@ public final class PublicBooleanDomains {
 
     public record HistoricalSubject(UUID player, boolean alive) {}
 
-    public static InformationDomain anyRegistration(UUID observer, String role, List<HistoricalSubject> subjects, RoleArchetype archetype) {
+    public static InformationDomain anyRegistration(UUID observer, List<HistoricalSubject> subjects, RoleArchetype archetype) {
         return (session, request) -> {
             var no = new PublicWorldQuery(session, observer);
             subjects.forEach(subject -> no.registration(subject.player(), subject.alive(), identity -> identity.archetype() != archetype));
@@ -31,7 +31,7 @@ public final class PublicBooleanDomains {
         return alive;
     }
 
-    public static InformationDomain sameTeam(UUID observer, String role, UUID first, UUID second) {
+    public static InformationDomain sameTeam(UUID observer, UUID first, UUID second) {
         return (session, request) -> {
             boolean same = false;
             boolean different = false;

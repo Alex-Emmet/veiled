@@ -8,31 +8,30 @@ import org.junit.jupiter.api.Test;
 import net.methanium.veiled.game.ability.AbilityTarget;
 import net.methanium.veiled.game.ability.AbilityExecutionMode;
 import net.methanium.veiled.game.information.InformationValue;
-import net.methanium.veiled.game.information.registration.RegistrationIdentity;
 import net.methanium.veiled.game.role.*;
 
 class ExpandedStartingInformationTest {
     @Test
     void stewardAndKnightUseRegistrationAndExcludeSelf() {
         for (String role : List.of("steward", "knight")) {
-            var session = session(role, "imp", "poisoner", "assassin", "baron");
-            for (int index = 1; index < 5; index++) {
-                var player = session.players().get(index);
-                var original = player.role().definition();
-                var registeredGood = new RoleDefinition(original.id(), original.text(), original.team(), original.archetype(),
-                    original.abilityIds(), original.rosterModifier(), List.of(), List.of(),
-                    List.of(RoleModifierBinding.persistsAfterDeath((context, identity) ->
-                        List.of(new RegistrationIdentity("monk", Team.GOOD, RoleArchetype.VILLAGER)))), List.of(),
-                    original.scores(), RoleSetupHooks.NONE, List.of(), List.of());
-                assign(session, player, registeredGood);
+            var session = session(role, "imp", "poisoner", "spy", "monk");
+            boolean returnedBadPlayer = false;
+            for (int sample = 0; sample < 100; sample++) {
+                ability(session.players().getFirst(), role + "_info").resetUses();
+                var result = resolve(session, 0, role + "_info", new AbilityTarget.NoTarget());
+                var request = result.effects().observations().getFirst();
+                var ids = role.equals("steward") ? List.of(request.mechanicalValue().player()) : request.mechanicalValue().players();
+                assertEquals(role.equals("steward") ? 1 : 2, Set.copyOf(ids).size());
+                assertFalse(ids.contains(session.players().getFirst().id()));
+                for (var id : ids) {
+                    var registration = result.effects().registrationTrace().stream()
+                        .filter(check -> check.subject().equals(id)).findFirst().orElseThrow().registeredIdentity();
+                    if (role.equals("steward")) assertEquals(Team.GOOD, registration.team());
+                    else assertNotEquals(RoleArchetype.INSTIGATOR, registration.archetype());
+                    returnedBadPlayer |= session.player(id).role().definition().team() == Team.BAD;
+                }
             }
-            var result = resolve(session, 0, role + "_info", new AbilityTarget.NoTarget());
-            var request = result.effects().observations().getFirst();
-            var ids = role.equals("steward") ? List.of(request.mechanicalValue().player()) : request.mechanicalValue().players();
-            assertEquals(role.equals("steward") ? 1 : 2, Set.copyOf(ids).size());
-            assertFalse(ids.contains(session.players().getFirst().id()));
-            assertTrue(ids.stream().allMatch(id -> session.player(id).role().definition().team() == Team.BAD));
-            assertTrue(result.effects().registrationTrace().stream().allMatch(check -> check.registeredIdentity().team() == Team.GOOD));
+            assertTrue(returnedBadPlayer);
         }
     }
 
@@ -87,7 +86,8 @@ class ExpandedStartingInformationTest {
             var result = resolve(session, 0, role + "_info", new AbilityTarget.NoTarget());
             assertTrue(result.effects().unreliableInformationForced());
             var request = result.effects().observations().getFirst();
-            assertTrue(request.domain().hasAlternative(session, request));
+            assertTrue(request.domain().validatedCandidates(session, request).stream()
+                .anyMatch(value -> !value.equals(request.mechanicalValue())));
             if (role.equals("steward")) assertTrue(request.domain().candidates(session, request)
                 .contains(InformationValue.player(session.players().get(3).id())));
         }

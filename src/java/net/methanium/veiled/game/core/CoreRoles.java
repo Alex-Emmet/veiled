@@ -4,6 +4,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
+import net.methanium.veiled.game.GameSession;
+import net.methanium.veiled.game.player.GamePlayer;
+import net.methanium.veiled.game.role.RoleInstance;
+
 import net.methanium.veiled.game.ability.AbilityExecutionMode;
 import net.methanium.veiled.game.ability.AbilityInstance;
 import net.methanium.veiled.game.death.AttackKind;
@@ -128,6 +132,7 @@ public final class CoreRoles {
             List.of(CoreExpandedRoleRules.MASTERMIND_WIN), List.of(CoreExpandedRoleRules.MASTERMIND_HOLD));
 
         instigator("imp", scores(2, 4, -1), "imp_kill", "imp_succession");
+        instigator("hydra", RoleScores.UNSCORED, hydraSetup(), "hydra_resolve", "hydra_execution_succession");
         instigator("shabaloth", scores(2, 1, -1), "shabaloth_kill", "shabaloth_revival");
         instigator("po", scores(3, 1, -1), "po_kill", "po_charge_expiry");
         instigator("greater_imp", scores(2, 2, -1), "greater_imp_kill", "greater_imp_succession");
@@ -277,7 +282,7 @@ public final class CoreRoles {
             case "godfather" -> "timing.veiled.start_conditional_night";
             case "assassin" -> "timing.veiled.once_per_game_night";
             case "harridan" -> "timing.veiled.every_second_night_following_day";
-            case "imp", "shabaloth", "po", "greater_imp" -> "timing.veiled.start_each_night_except_first";
+            case "imp", "shabaloth", "po", "greater_imp", "hydra" -> "timing.veiled.start_each_night_except_first";
             case "hostess" -> "timing.veiled.passive";
             case "taster", "innkeeper", "bodyguard" -> "timing.veiled.each_night";
             case "mourner" -> "timing.veiled.when_accomplice_executed";
@@ -352,22 +357,26 @@ public final class CoreRoles {
     }
 
     private static void instigator(String id, RoleScores scores, List<RoleWinRule> winRules, String... abilities) {
-        instigator(id, scores, RosterModifiers.NONE, List.of(), winRules, List.of(), abilities);
+        instigator(id, scores, RosterModifiers.NONE, List.of(), winRules, List.of(), RoleSetupHooks.NONE, abilities);
+    }
+
+    private static void instigator(String id, RoleScores scores, RoleSetupHook setup, String... abilities) {
+        instigator(id, scores, RosterModifiers.NONE, List.of(), List.of(), List.of(), setup, abilities);
     }
 
     private static void instigator(String id, RoleScores scores, RosterModifier modifier,
             List<RoleModifierBinding<net.methanium.veiled.game.death.LethalReplacementRule>> replacements, String... abilities) {
-        instigator(id, scores, modifier, replacements, List.of(), List.of(), abilities);
+        instigator(id, scores, modifier, replacements, List.of(), List.of(), RoleSetupHooks.NONE, abilities);
     }
 
     private static void instigator(String id, RoleScores scores, RosterModifier modifier,
             List<RoleModifierBinding<net.methanium.veiled.game.death.LethalReplacementRule>> replacements,
-            List<RoleWinRule> winRules, List<WinSuppressionRule> suppressions, String... abilities) {
+            List<RoleWinRule> winRules, List<WinSuppressionRule> suppressions, RoleSetupHook setup, String... abilities) {
         List<String> all = new ArrayList<>();
         all.add("instigator_safe_claims");
         all.addAll(List.of(abilities));
         RoleRegistry.register(new RoleDefinition(id, text(id), Team.BAD, RoleArchetype.INSTIGATOR, all, modifier,
-            List.of(), List.of(), List.of(), List.of(), scores, RoleSetupHooks.NONE, winRules, suppressions)
+            List.of(), List.of(), List.of(), List.of(), scores, setup, winRules, suppressions)
             .withLethalReplacements(replacements));
     }
 
@@ -380,5 +389,19 @@ public final class CoreRoles {
         RoleRegistry.register(new RoleDefinition(id, text(id),
             team, archetype, abilities, modifier, votes, deaths, registrations, immunities, scores,
             setup, winRules, winSuppressions));
+    }
+
+    private static RoleSetupHook hydraSetup() {
+        return new RoleSetupHook() {
+            @Override
+            public void initialSetup(GameSession session, GamePlayer player, RoleInstance role) {
+                session.memory().set(CoreMemoryKeys.HYDRA_ACTIVE_HOLDER, player.id());
+            }
+
+            @Override
+            public void onTransformInto(GameSession session, GamePlayer player, RoleInstance role) {
+                session.memory().set(CoreMemoryKeys.HYDRA_ACTIVE_HOLDER, player.id());
+            }
+        };
     }
 }

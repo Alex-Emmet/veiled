@@ -37,18 +37,46 @@ public final class PublicWorldQuery {
     }
 
     public PublicWorldQuery role(UUID player, Predicate<RoleDefinition> predicate) {
-        roles.merge(player, predicate, Predicate::and);
+        roles.merge(player, starting -> predicate.test(currentRole(player, starting)), Predicate::and);
+        return this;
+    }
+
+    /** Replay role changes over a candidate starting identity, rather than consuming another starting slot. */
+    private RoleDefinition currentRole(UUID player, RoleDefinition starting) {
+        return roleAt(player, starting, false);
+    }
+
+    private RoleDefinition roleAt(UUID player, RoleDefinition starting, boolean beforeNight) {
+        var role = starting;
+        for (var fact : session.ledger().timeline()) {
+            if (beforeNight && fact.context().round() == session.round()
+                    && fact.context().phase() == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION) continue;
+            if (fact.value() instanceof net.methanium.veiled.game.history.RoleChangeRecord change
+                    && change.player().equals(player) && change.previousRole().equals(role.id())) {
+                role = session.content().role(change.newRole());
+            }
+        }
+        return role;
+    }
+
+    public PublicWorldQuery roleBeforeNight(UUID player, Predicate<RoleDefinition> predicate) {
+        roles.merge(player, starting -> predicate.test(roleAt(player, starting, true)), Predicate::and);
         return this;
     }
 
     public PublicWorldQuery somePlayer(List<UUID> players, Predicate<RoleDefinition> predicate) {
-        witnesses.add(new RoleWitness(List.copyOf(players), (player, role) -> predicate.test(role)));
+        witnesses.add(new RoleWitness(List.copyOf(players), (player, role) -> predicate.test(currentRole(player, role))));
+        return this;
+    }
+
+    public PublicWorldQuery somePlayerBeforeNight(List<UUID> players, Predicate<RoleDefinition> predicate) {
+        witnesses.add(new RoleWitness(List.copyOf(players), (player, role) -> predicate.test(roleAt(player, role, true))));
         return this;
     }
 
     public PublicWorldQuery someRegistration(List<UUID> players, Predicate<RegistrationIdentity> predicate) {
         witnesses.add(new RoleWitness(List.copyOf(players), (player, role) ->
-            identities(role, session.player(player).alive()).stream().anyMatch(predicate)));
+            identities(currentRole(player, role), session.player(player).alive()).stream().anyMatch(predicate)));
         return this;
     }
 
@@ -73,7 +101,7 @@ public final class PublicWorldQuery {
             Predicate<RoleDefinition> predicate = roles.getOrDefault(player.id(), role -> true);
             for (var entry : registrations.entrySet()) {
                 if (entry.getKey().player().equals(player.id())) predicate = predicate.and(role ->
-                    identities(role, entry.getKey().alive()).stream().anyMatch(entry.getValue()));
+                    identities(currentRole(player.id(), role), entry.getKey().alive()).stream().anyMatch(entry.getValue()));
             }
             return pool.stream().filter(role -> !absent.contains(role.id())).filter(predicate)
                 .map(RoleDefinition::id).collect(java.util.stream.Collectors.toSet());

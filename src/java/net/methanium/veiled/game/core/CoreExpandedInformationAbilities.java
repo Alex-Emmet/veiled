@@ -37,7 +37,7 @@ final class CoreExpandedInformationAbilities {
                 .filter(player -> context.registration().resolve(player.id()).team() == Team.GOOD).toList();
             if (good.isEmpty()) throw new IllegalStateException("Steward has no valid Good registration");
             observe(out, intent.actorId(), InformationSubject.none(), InformationValue.player(context.session().random().choose(good).id()),
-                InformationRecipientPolicy.ALIVE_ONLY, InformationDomains.player(player -> !player.id().equals(intent.actorId())));
+                InformationRecipientPolicy.ALIVE_ONLY, net.methanium.veiled.game.information.PublicInformationDomains.steward(intent.actorId()));
             return true;
         });
         AbilityBuilders.startInfo("knight_info", DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, out) -> {
@@ -47,7 +47,7 @@ final class CoreExpandedInformationAbilities {
             if (candidates.size() < 2) throw new IllegalStateException("Knight has fewer than two valid players");
             observe(out, intent.actorId(), InformationSubject.none(),
                 InformationValue.players(context.session().random().shuffled(candidates).subList(0, 2)),
-                InformationRecipientPolicy.ALIVE_ONLY, InformationDomains.playerList(2, player -> !player.id().equals(intent.actorId())));
+                InformationRecipientPolicy.ALIVE_ONLY, net.methanium.veiled.game.information.PublicInformationDomains.knight(intent.actorId()));
             return true;
         });
         AbilityBuilders.startInfo("noble_info", DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, out) -> {
@@ -64,7 +64,7 @@ final class CoreExpandedInformationAbilities {
             List<UUID> result = new ArrayList<>(context.session().random().shuffled(good).subList(0, 2));
             result.add(context.session().random().choose(evil));
             observe(out, intent.actorId(), InformationSubject.none(), InformationValue.players(context.session().random().shuffled(result)),
-                InformationRecipientPolicy.ALIVE_ONLY, InformationDomains.playerList(3, player -> !player.id().equals(intent.actorId())));
+                InformationRecipientPolicy.ALIVE_ONLY, net.methanium.veiled.game.information.PublicInformationDomains.noble(intent.actorId()));
             return true;
         });
         AbilityBuilders.startInfo("shugenja_info", DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, out) -> {
@@ -93,7 +93,7 @@ final class CoreExpandedInformationAbilities {
                 boolean same = context.registration().resolve(players.get(0)).team() == context.registration().resolve(players.get(1)).team();
                 var request = net.methanium.veiled.game.action.ObservationRequest.modifiable(intent.actorId(), InformationSubject.players(players),
                     ObservationType.BOOLEAN_RESULT, InformationValue.yesNo(same), InformationRecipientPolicy.ALIVE_OR_DEAD,
-                    net.methanium.veiled.game.information.PublicBooleanDomains.sameTeam(intent.actorId(), "seamstress", players.get(0), players.get(1)));
+                    net.methanium.veiled.game.information.PublicBooleanDomains.sameTeam(intent.actorId(), players.get(0), players.get(1)));
                 out.observe(request);
                 return true;
             });
@@ -104,7 +104,8 @@ final class CoreExpandedInformationAbilities {
                 var players = ((AbilityTarget.PlayerListTarget) intent.target()).players();
                 int count = (int) players.stream().filter(player -> selectedActiveNightAbility(context.session(), player)).count();
                 observe(out, intent.actorId(), InformationSubject.players(players), InformationValue.integer(count),
-                    InformationRecipientPolicy.ALIVE_OR_DEAD, InformationDomains.integerRange(0, 2));
+                    InformationRecipientPolicy.ALIVE_OR_DEAD,
+                    net.methanium.veiled.game.information.PublicNightActionDomains.chambermaid(intent.actorId(), players));
                 return true;
             });
         AbilityBuilders.nightAction("nightwatchman_info", TargetRules.OTHER_LIVING_PLAYER,
@@ -139,7 +140,8 @@ final class CoreExpandedInformationAbilities {
     private static boolean selectedActiveNightAbility(GameSession session, UUID player) {
         return session.ledger().abilityDecisionsInRound(session.round()).stream()
             .filter(record -> record.actor().equals(player) && record.kind() == AbilityDecisionRecord.DecisionKind.SELECTED)
-            .anyMatch(record -> session.content().ability(record.abilityId()).trigger() == AbilityTrigger.ACTIVE_NIGHT);
+            .anyMatch(record -> record.abilityId().equals("hydra_consensus")
+                || session.content().ability(record.abilityId()).trigger() == AbilityTrigger.ACTIVE_NIGHT);
     }
 
     private static void observe(ResolutionAccumulator out, UUID observer, InformationSubject subject,

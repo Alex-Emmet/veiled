@@ -1,6 +1,7 @@
 package net.methanium.veiled.client.hud;
 
 import net.methanium.veiled.client.ClientGameState;
+import net.methanium.veiled.client.ClientNightInput;
 import net.methanium.veiled.network.view.PlayerGameView;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
@@ -17,9 +18,9 @@ public final class ClientUiState {
     private static long earlyEndSyncClientTick;
     private static Popup popup;
     private static Splash splash;
-    private static String lastActionBarText;
+    private static TimedActionBar timedActionBar;
+    private static boolean nightInputSplashPending;
     private static boolean ownsActionBar;
-    private static PositionKind lastPositionPrompt;
 
     private ClientUiState() {}
 
@@ -37,12 +38,27 @@ public final class ClientUiState {
         if (isMyVoteTurn(current) && !isMyVoteTurn(previous)) {
             showPopup(Component.translatable("hud.veiled.you_are_voting"), current.clientTiming().votingPopupTicks());
         }
+
+        ClientNightInput before = ClientNightInput.from(previous);
+        ClientNightInput after = ClientNightInput.from(current);
+        if (after.pending() && after.hasNewInputComparedTo(before)) {
+            nightInputSplashPending = true;
+            // New input takes precedence over a stale completion acknowledgement.
+            timedActionBar = null;
+        }
+        if (before.pending() && !after.pending() && isNightPhase(current)) {
+            timedActionBar = new TimedActionBar(Component.translatable("hud.veiled.night_decisions_complete"),
+                net.methanium.veiled.game.TickMath.deadline(clientTick, current.clientTiming().eventSplashTicks()));
+        }
+        if (!after.pending()) nightInputSplashPending = false;
     }
 
     public static void tick(Minecraft minecraft) {
         clientTick++;
         if (popup != null && clientTick >= popup.endTick()) popup = null;
         if (splash != null && clientTick >= splash.endTick()) splash = null;
+        if (timedActionBar != null && clientTick >= timedActionBar.endTick()) timedActionBar = null;
+        showPendingNightInputSplash();
         updateActionBar(minecraft);
     }
 
@@ -72,6 +88,32 @@ public final class ClientUiState {
     public static Component splashTitle() { return splash == null ? null : splash.title(); }
     public static Component splashSubtitle() { return splash == null ? null : splash.subtitle(); }
 
+    private static void showPendingNightInputSplash() {
+        if (!nightInputSplashPending || splash != null) return;
+        PlayerGameView view = ClientGameState.view();
+        ClientNightInput input = ClientNightInput.from(view);
+        // Input may have disappeared while another event splash was visible.
+        if (view == null || !input.pending()) {
+            nightInputSplashPending = false;
+            return;
+        }
+        Component title = Component.translatable(input.hasRequiredChoice()
+            ? "splash.veiled.night_decision.required" : "splash.veiled.night_decision.pending");
+        Component subtitle = Component.translatable("splash.veiled.open_inventory", inventoryKey());
+        showSplash(title, subtitle, view.clientTiming().eventSplashTicks());
+        nightInputSplashPending = false;
+    }
+
+    private static Component inventoryKey() {
+        return Minecraft.getInstance().options.keyInventory.getTranslatedKeyMessage();
+    }
+
+    private static boolean isNightPhase(PlayerGameView view) {
+        return view != null
+            && (view.phase() == net.methanium.veiled.game.MatchPhase.NIGHT_SELECTION
+                || view.phase() == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION);
+    }
+
     private static boolean isMyVoteTurn(PlayerGameView view) {
         return view != null
             && view.vote() != null
@@ -90,23 +132,25 @@ public final class ClientUiState {
                 Component.translatable("hud.veiled.early_end_countdown", formatDuration(earlyEndRemainingTicks())));
             return;
         }
+        ClientNightInput nightInput = ClientNightInput.from(view);
+        if (nightInput.pending()) {
+            showOwnedActionBar(minecraft, Component.translatable(nightInput.hasRequiredChoice()
+                ? "hud.veiled.night_decision_required" : "hud.veiled.night_decision_pending", inventoryKey()));
+            return;
+        }
+        if (timedActionBar != null) {
+            showOwnedActionBar(minecraft, timedActionBar.text());
+            return;
+        }
         if (view != null && view.requiredPosition() != null && view.requiredPosition().kind() != PositionKind.FREE) {
-            PositionKind kind = view.requiredPosition().kind();
-            if (kind != lastPositionPrompt) {
-                showOwnedActionBar(minecraft, positionMessage(kind));
-                lastPositionPrompt = kind;
-            }
+            showOwnedActionBar(minecraft, positionMessage(view.requiredPosition().kind()));
             return;
         }
         clearActionBar(minecraft);
     }
 
     private static void showOwnedActionBar(Minecraft minecraft, Component component) {
-        String text = component.getString();
-        if (text.equals(lastActionBarText)) return;
-        lastActionBarText = text;
         ownsActionBar = true;
-        lastPositionPrompt = null;
         minecraft.player.sendOverlayMessage(component);
     }
 
@@ -138,15 +182,11 @@ public final class ClientUiState {
 
     private static void clearActionBar(Minecraft minecraft) {
         if (!ownsActionBar || minecraft.player == null) {
-            lastActionBarText = null;
-            lastPositionPrompt = null;
             ownsActionBar = false;
             return;
         }
         minecraft.player.sendOverlayMessage(Component.empty());
         ownsActionBar = false;
-        lastActionBarText = null;
-        lastPositionPrompt = null;
     }
 
     public static void clear(Minecraft minecraft) {
@@ -159,9 +199,11 @@ public final class ClientUiState {
         earlyEndSyncClientTick = clientTick;
         popup = null;
         splash = null;
-        lastActionBarText = null;
+        timedActionBar = null;
+        nightInputSplashPending = false;
     }
 
     private record Popup(Component text, long endTick) {}
     private record Splash(Component title, Component subtitle, long endTick) {}
+    private record TimedActionBar(Component text, long endTick) {}
 }

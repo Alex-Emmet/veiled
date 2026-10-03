@@ -41,6 +41,24 @@ final class CoreActionAbilities {
     private CoreActionAbilities() {}
 
     static void nightlyEvents() {
+        AbilityBuilders.nightlyEvent("hydra_resolve", EventRules.ANY, ResolutionStep.PROTECTION_AND_LETHAL,
+            OwnerLifePolicy.ALIVE_OR_DEAD, context -> context.session().round() > 0
+                && HydraRules.isActiveHolder(context.session(), context.actor().id())
+                && context.session().collectiveNightActions().lockedHydra()
+                    .filter(decision -> decision.round() == context.session().round()
+                        && decision.hydra().equals(context.actor().id())).isPresent(),
+            (context, intent, effects) -> {
+                var decision = context.session().collectiveNightActions().lockedHydra().orElseThrow();
+                for (UUID target : decision.hydraSelection().stream().sorted().toList()) {
+                    if (decision.unanimous()) {
+                        effects.lethal(new LethalAttempt(intent.actorId(), target, "hydra_resolve",
+                            AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
+                    } else {
+                        effects.status(new StatusApplication(intent.actorId(), target, CoreStatuses.POISONED, 1));
+                    }
+                }
+                return true;
+            });
         AbilityBuilders.nightlyEvent("moonchild_resolve", EventRules.ANY,
             ResolutionStep.PROTECTION_AND_LETHAL, OwnerLifePolicy.DEAD_ONLY, MOONCHILD_PENDING,
             (context, intent, effects) -> {

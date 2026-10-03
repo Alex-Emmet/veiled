@@ -17,6 +17,10 @@ public final class DimensionSnapshotCopier {
     private static final List<String> DIMENSION_DIRECTORIES = List.of("region", "entities", "poi");
 
     public void copyDimension(Path sourceDimension, Path targetDimension) throws IOException {
+        copyDimension(sourceDimension, targetDimension, () -> false);
+    }
+
+    public void copyDimension(Path sourceDimension, Path targetDimension, java.util.function.BooleanSupplier cancelled) throws IOException {
         Path sourceRegion = sourceDimension.resolve("region");
         if (!Files.isDirectory(sourceRegion)) {
             throw new IllegalArgumentException("Dimension has no region directory: " + sourceDimension);
@@ -25,13 +29,14 @@ public final class DimensionSnapshotCopier {
         for (String name : DIMENSION_DIRECTORIES) {
             Path source = sourceDimension.resolve(name);
             if (!Files.exists(source)) continue;
-            copyTree(source, targetDimension.resolve(name));
+            copyTree(source, targetDimension.resolve(name), cancelled);
         }
     }
 
-    private static void copyTree(Path source, Path target) throws IOException {
+    private static void copyTree(Path source, Path target, java.util.function.BooleanSupplier cancelled) throws IOException {
         try (var paths = Files.walk(source)) {
             for (Path path : paths.toList()) {
+                if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException("Runtime creation cancelled");
                 Path destination = target.resolve(source.relativize(path));
                 if (Files.isDirectory(path)) {
                     Files.createDirectories(destination);

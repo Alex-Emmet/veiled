@@ -67,7 +67,8 @@ public record PlayerGameView(
         this(matchId, selfId, phase, round, ticksRemaining, ownRole, ownWinConditions, alive, nightReady,
             deadYesVotesRemaining, abilities, prompts, knowledge, badTeamMembers, players,
             publicActions, publicRoster, new PublicMatchParametersView(1), requiredPosition, nomination, EarlyEndVoteView.inactive(), tableLayout, meeting, vote,
-            new ClientTimingView(net.methanium.veiled.config.VeiledTicks.seconds(1),
+            new ClientTimingView(net.methanium.veiled.config.VeiledTicks.seconds(3),
+                net.methanium.veiled.config.VeiledTicks.seconds(1),
                 net.methanium.veiled.config.VeiledTicks.seconds(2)), result);
     }
 }

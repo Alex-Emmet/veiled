@@ -32,8 +32,9 @@ public final class ContentValidator {
                     throw new IllegalArgumentException("Registration modifier has no public possibilities: " + role.id());
             }
             if (role.scores() == null
-                    || role.scores().complexity() < 0 || role.scores().stability() < 1
-                    || role.scores().mimicry() < RoleScores.MIMICRY_NOT_APPLICABLE) {
+                    || !role.scores().equals(RoleScores.UNSCORED)
+                        && (role.scores().complexity() < 0 || role.scores().stability() < 1
+                            || role.scores().mimicry() < RoleScores.MIMICRY_NOT_APPLICABLE)) {
                 throw new IllegalArgumentException("Role has invalid scores: " + role.id());
             }
         }

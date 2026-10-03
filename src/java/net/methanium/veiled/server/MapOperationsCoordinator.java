@@ -93,34 +93,26 @@ final class MapOperationsCoordinator {
         manager.editorWorlds.cloneMap(editor, sourceId, targetId);
     }
 
-    void saveMapEditor(ServerPlayer editor) {
+    java.util.concurrent.CompletableFuture<Void> saveMapEditor(ServerPlayer editor) {
         MapDefinition definition = manager.mapAdmin.prepareSave(editor);
         boolean selected = definition.id().equals(manager.configuration.waitingConfig.mapId());
         if (selected) manager.configuration.resolveGameConfig(definition, manager.configuration.waitingConfig.gameOverrides());
-        try {
-            manager.editorWorlds.checkpoint(editor, definition);
-        } catch (RuntimeException failure) {
+        return manager.editorWorlds.checkpoint(editor, definition).whenComplete((ignored, failure) -> {
             if (selected && wasCommitted(definition)) manager.configuration.gameSettingsChanged();
-            throw failure;
-        }
-        if (selected) manager.configuration.gameSettingsChanged();
+        });
     }
 
     void saveMapDraft(ServerPlayer editor) {
         manager.editorWorlds.checkpointDraft(editor, manager.mapAdmin.prepareDraftSave(editor));
     }
 
-    void saveAndExitMapEditor(ServerPlayer editor) {
+    java.util.concurrent.CompletableFuture<Void> saveAndExitMapEditor(ServerPlayer editor) {
         MapDefinition definition = manager.mapAdmin.prepareSave(editor);
         boolean selected = definition.id().equals(manager.configuration.waitingConfig.mapId());
         if (selected) manager.configuration.resolveGameConfig(definition, manager.configuration.waitingConfig.gameOverrides());
-        try {
-            manager.editorWorlds.saveAndExitPrepared(editor, definition);
-        } catch (RuntimeException failure) {
+        return manager.editorWorlds.saveAndExitPrepared(editor, definition).whenComplete((ignored, failure) -> {
             if (selected && wasCommitted(definition)) manager.configuration.gameSettingsChanged();
-            throw failure;
-        }
-        if (selected) manager.configuration.gameSettingsChanged();
+        });
     }
 
     boolean wasCommitted(MapDefinition definition) {
@@ -163,7 +155,11 @@ final class MapOperationsCoordinator {
             throw new VeiledOperationException("Close editors and previews and finish cleanup before deleting a map.");
         }
         if (manager.maps.templateUsedByOtherMap(map.worldTemplateId(), id)) throw new VeiledOperationException("Another map shares this template.");
-        for (long revision : manager.templateStore.revisions(map.worldTemplateId())) manager.templateStore.delete(map.worldTemplateId(), revision);
+        for (long revision : manager.templateStore.revisions(map.worldTemplateId())) {
+            manager.templateStore.delete(map.worldTemplateId(), revision);
+            manager.acousticArtifacts.delete(map.worldTemplateId(), revision);
+            manager.worldHost.invalidatePublishedAcoustics(map.worldTemplateId(), revision);
+        }
         manager.maps.delete(id);
     }
 

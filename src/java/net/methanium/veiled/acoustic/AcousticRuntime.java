@@ -51,7 +51,9 @@ public final class AcousticRuntime {
             var field = fields.get(new SourceKey(source, portals.revision()));
             Set<UUID> listeners = new HashSet<>();
             locations.forEach((listener, target) -> {
-                if (source.medium() == target.medium() && field.costAt(target.pos()) <= AcousticConstants.MAX_HEARING_COST)
+                if (speaker.equals(listener)) return;
+                if (source.medium() != target.medium()) return;
+                if (field.costAt(target.pos()) <= AcousticConstants.MAX_HEARING_COST)
                     listeners.add(listener);
             });
             audible.put(speaker, listeners);
@@ -69,6 +71,12 @@ public final class AcousticRuntime {
     public AcousticTopology topology() { return topology; }
     public AcousticVoiceSnapshot voiceSnapshot() { return voiceSnapshot; }
     public long portalRevision() { return portals.revision(); }
+    public AcousticPathTrace trace(UUID speaker, UUID listener) {
+        var source = locations.get(speaker);
+        var target = locations.get(listener);
+        if (source == null || target == null) return AcousticPathTrace.blocked();
+        return pathfinder.trace(source, target);
+    }
     public int cost(UUID speaker, UUID listener) {
         var source = locations.get(speaker);
         var target = locations.get(listener);

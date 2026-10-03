@@ -44,9 +44,23 @@ final class MeetingEarlyEndCoordinator {
 
     boolean earlyEndConsensusReached() {
         List<GamePlayer> electorate = session.players().stream()
-            .filter(GamePlayer::alive).filter(GamePlayer::connected).toList();
-        return !electorate.isEmpty()
-            && electorate.stream().allMatch(player -> session.handState(player.id()) == HandState.UP);
+            .filter(GamePlayer::alive)
+            .filter(GamePlayer::connected)
+            .toList();
+
+        if (electorate.isEmpty()) {
+            return false;
+        }
+
+        int required = EarlyEndThresholds.requiredApprovals(electorate.size());
+        UUID caller = earlyEndVote.caller();
+
+        long approvals = electorate.stream()
+            .filter(player -> player.id().equals(caller)
+                || session.handState(player.id()) == HandState.UP)
+            .count();
+
+        return approvals >= required;
     }
 
     void completeEarlyEnd(long tick) {

@@ -12,12 +12,16 @@
 			"net.methanium.veiled.acoustic.NightMovementGameTests",
 			"net.methanium.veiled.world.RuntimeWorldGameTests",
 			"net.methanium.veiled.world.EditorAcousticCompilationGameTests",
+			"net.methanium.veiled.world.ChunkPreparationGameTests",
+			"net.methanium.veiled.world.PublishedAcousticsGameTests",
+			"net.methanium.veiled.map.MapPublicationGameTests",
             "net.methanium.veiled.network.RosterSetupViewCodecGameTests",
 			"net.methanium.veiled.network.BookReferenceViewCodecGameTests"
 		],
 		"fabric-client-gametest": [
 			"net.methanium.veiled.server.PlayerDataRecoveryClientGameTest",
 			"net.methanium.veiled.server.RuntimePlayerSaveClientGameTest",
+			"net.methanium.veiled.server.MatchPreparationMessagesClientGameTest",
 			"net.methanium.veiled.server.AttachedRuntimeLoginClientGameTest",
 			"net.methanium.veiled.server.RuntimeMatchShutdownClientGameTest",
 			"net.methanium.veiled.client.screen.BookAndLetterClientGameTest",

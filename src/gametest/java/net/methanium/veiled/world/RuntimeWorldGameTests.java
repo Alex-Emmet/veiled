@@ -50,10 +50,10 @@ public final class RuntimeWorldGameTests {
     public void preparationLeaseReleaseIsIdempotent(GameTestHelper helper) {
         var level = helper.getLevel();
         new WorldPreparationService().prepareNewEditorAsync(level,
-            new PositionRegion(0.5, 80, 0.5, 0, 0, 1)).whenComplete((lease, failure) ->
+            new PositionRegion(0.5, 80, 0.5, 0, 0, 1)).future().whenComplete((lease, failure) ->
                 helper.runAfterDelay(1, () -> {
                     if (failure != null) throw new IllegalStateException("Preparation failed: " + failure, failure);
-                    if (lease.ticketCenterCount() != 1 || lease.released())
+                    if (lease.chunkCount() != 1 || lease.released())
                         throw new AssertionError("Unexpected preparation lease state");
                     lease.release();
                     lease.release();
@@ -191,8 +191,9 @@ public final class RuntimeWorldGameTests {
         var backend = new MinecraftDynamicDimensionBackend(server, new MinecraftServerLevelLifecycle(server),
             new WorldTemplateStore(root.resolve("templates")), root.resolve("runtime"));
         PositionRegion origin = new PositionRegion(0.5, 80, 0.5, 0, 0, 1);
+        var artifacts = new net.methanium.veiled.acoustic.AcousticArtifactStore(root.resolve("acoustics"));
         var host = new MinecraftWorldHost(server, backend,
-            new VeiledWorldConfig("minecraft:overworld", origin, "minecraft:overworld"));
+            new VeiledWorldConfig("minecraft:overworld", origin, "minecraft:overworld"), artifacts);
         helper.onEachTick(host::tick);
         var editor = host.createNewEditorWorld(id, UUID.randomUUID(), 1);
         host.prepareEditorWorld(editor).whenComplete((ignored, failure) -> helper.runAfterDelay(1, () -> {
@@ -207,12 +208,17 @@ public final class RuntimeWorldGameTests {
                     new CircularPlayArea(spawn.x(), spawn.z(), 1), spawn,
                     List.of(new PlayerSlot(spawn, spawn)), List.of(spawn),
                     net.methanium.veiled.config.GameConfigs.standard(), 1);
-                host.publishEditorWorld(editor, map);
-                host.release(editor);
-                var match = host.createMatchWorld(map, MatchId.create());
-                host.prepareMatchWorld(match).whenComplete((ignoredMatch, matchFailure) -> helper.runAfterDelay(1, () -> {
+                host.compileEditorAcoustics(editor, map,
+                    net.methanium.veiled.acoustic.AcousticCompilationKey.editor(editor.runtimeId(), 0, 0))
+                    .thenCompose(topology -> {
+                        artifacts.save(map.worldTemplateId(), map.revision(), topology);
+                        host.publishEditorWorld(editor, map);
+                        host.release(editor);
+                        return host.createMatchWorldAsync(map, MatchId.create());
+                    }).thenCompose(host::prepareMatchWorld).whenComplete((ignoredMatch, matchFailure) -> helper.runAfterDelay(1, () -> {
                     try {
                         if (matchFailure != null) throw new IllegalStateException("Match preparation failed", matchFailure);
+                        var match = ignoredMatch.world();
                         if (!match.level().getBlockState(marker).is(Blocks.GOLD_BLOCK))
                             throw new AssertionError("Match did not restore the editor block");
                         if (!match.level().getBlockState(border).isAir()
@@ -235,6 +241,7 @@ public final class RuntimeWorldGameTests {
                                     if (!preview.level().getBlockState(border).is(net.methanium.veiled.block.VeiledBlocks.ROOM_BORDER))
                                         throw new AssertionError("Match preparation modified the saved template marker");
                                     host.release(preview);
+                                    host.shutdown();
                                     helper.succeed();
                                 } catch (Throwable error) { helper.fail(error.getMessage()); }
                             }));

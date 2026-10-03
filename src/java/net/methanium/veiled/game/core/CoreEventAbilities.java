@@ -23,6 +23,10 @@ import net.methanium.veiled.game.action.LethalPolicy;
 import net.methanium.veiled.game.action.RoleTransformEffect;
 import net.methanium.veiled.game.action.RoleMemoryEffect;
 import net.methanium.veiled.game.action.StatusRemoval;
+import net.methanium.veiled.game.action.KnowledgeGrant;
+import net.methanium.veiled.game.action.PublicNoticeEffect;
+import net.methanium.veiled.game.action.ResolutionContext;
+import net.methanium.veiled.game.action.ResolutionAccumulator;
 import net.methanium.veiled.game.death.AttackKind;
 import net.methanium.veiled.game.event.GameEvent;
 import net.methanium.veiled.game.GameSession;
@@ -31,6 +35,8 @@ import net.methanium.veiled.game.information.InformationDomains;
 import net.methanium.veiled.game.information.InformationRecipientPolicy;
 import net.methanium.veiled.game.information.InformationValue;
 import net.methanium.veiled.game.information.ObservationType;
+import net.methanium.veiled.game.information.KnowledgeEntry;
+import net.methanium.veiled.game.information.InformationSubject;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.game.role.Team;
@@ -39,6 +45,25 @@ final class CoreEventAbilities {
     private CoreEventAbilities() {}
 
     static void eventAbilities() {
+        AbilityBuilders.eventTrigger("hydra_execution_succession", AbilityTrigger.ON_EXECUTION,
+            (session, owner, ability, event) -> event instanceof GameEvent.PlayerExecuted executed
+                && executed.player().equals(owner.id()) && executed.executedRole().roleId().equals("hydra")
+                && HydraRules.isActiveHolder(session, owner.id()),
+            TargetRules.NONE, TargetSpec.none(), OwnerLifePolicy.ON_DEATH_ONLY, TriggerInteraction.AUTOMATIC,
+            PromptVisibility.PRIVATE, DysfunctionPolicy.UNAFFECTED, (context, intent, effects) -> {
+                var executed = (GameEvent.PlayerExecuted) context.event();
+                var successors = HydraRules.livingAccomplices(context.session());
+                var scarletWoman = successors.stream()
+                    .filter(player -> player.role().definition().id().equals("scarlet_woman")).findFirst();
+                if (scarletWoman.isPresent()) {
+                    effects.transform(new RoleTransformEffect(intent.actorId(), scarletWoman.get().id(), "hydra"));
+                    return true;
+                }
+                revealHydra(context, effects, executed.player());
+                if (!successors.isEmpty()) effects.transform(new RoleTransformEffect(intent.actorId(),
+                    context.session().random().choose(successors).id(), "hydra"));
+                return true;
+            });
         AbilityBuilders.eventTrigger("po_charge_expiry", AbilityTrigger.ON_MORNING, EventRules.ANY,
             OwnerLifePolicy.ALIVE_OR_DEAD, -1, UseResetPolicy.NEVER, (context, intent, effects) -> {
                 context.session().player(intent.actorId()).abilities().stream()
@@ -65,7 +90,9 @@ final class CoreEventAbilities {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
                 observe(effects, intent.actorId(), target, ObservationType.PLAYER_ROLE,
                     InformationQueries.registeredRole(context.registration(), target),
-                    InformationRecipientPolicy.ALIVE_OR_DEAD, InformationDomains.anyPublicRole());
+                    InformationRecipientPolicy.ALIVE_OR_DEAD,
+                    net.methanium.veiled.game.information.PublicInformationDomains.possibleRegisteredRole(
+                        intent.actorId(), target, context.player(target).alive()));
                 return true;
             });
         AbilityBuilders.eventTrigger("virgin_trigger", AbilityTrigger.ON_NOMINATION,
@@ -111,8 +138,9 @@ final class CoreEventAbilities {
                     .sorted(java.util.Comparator.comparingInt(id -> context.session().player(id).seatIndex()))
                     .toList();
                 observe(effects, intent.actorId(), null, ObservationType.CUSTOM, InformationValue.players(pair),
-                    InformationRecipientPolicy.ALIVE_OR_DEAD, InformationDomains.playerList(2,
-                        player -> !player.id().equals(intent.actorId())));
+                    InformationRecipientPolicy.ALIVE_OR_DEAD,
+                    net.methanium.veiled.game.information.PublicInformationDomains.sagePairs(
+                        intent.actorId()));
                 return true;
             });
         AbilityBuilders.eventTrigger("moonchild_choice", AbilityTrigger.ON_DEATH, EventRules.OWNER_DEATH,
@@ -237,6 +265,16 @@ final class CoreEventAbilities {
         return session.players().stream().filter(GamePlayer::alive)
             .filter(player -> session.statuses().find(player, CoreStatuses.VOTE_CURSE, owner).isPresent())
             .map(GamePlayer::id).findFirst();
+    }
+
+    private static void revealHydra(ResolutionContext context, ResolutionAccumulator effects, UUID executedHydra) {
+        for (GamePlayer recipient : context.session().players()) {
+            effects.knowledge(new KnowledgeGrant(recipient.id(), new KnowledgeEntry(ObservationType.PLAYER_ROLE,
+                InformationSubject.of(executedHydra), InformationValue.role("hydra"), "hydra_execution_reveal",
+                context.session().round(), context.session().phase())));
+        }
+        effects.publicNotice(new PublicNoticeEffect(
+            "splash.veiled.hydra_revealed.title", "splash.veiled.hydra_revealed.subtitle"));
     }
 
 }

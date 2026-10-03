@@ -84,7 +84,8 @@ class ExpandedLockedInformationTest {
             var result = resolve(session, 0, role + "_info", target);
             assertTrue(result.effects().unreliableInformationForced());
             var request = result.effects().observations().getFirst();
-            assertTrue(request.domain().hasAlternative(session, request));
+            assertTrue(request.domain().validatedCandidates(session, request).stream()
+                .anyMatch(value -> !value.equals(request.mechanicalValue())));
             if (role.equals("nightwatchman")) assertTrue(request.domain().candidates(session, request).stream()
                 .anyMatch(value -> !value.player().equals(actor.id())));
         }

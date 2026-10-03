@@ -61,12 +61,14 @@ class MapSaveRecoveryTest {
         final MapRepository maps;
         final WorldTemplateStore templates;
         final MapSaveTransactionStore transactions;
+        final net.methanium.veiled.acoustic.AcousticArtifactStore acoustics;
 
         Fixture(Path root) {
             this.root = root;
             maps = new MapRepository(new MapStore(root.resolve("maps")), new MapValidationService());
             templates = new WorldTemplateStore(root.resolve("templates"));
             transactions = new MapSaveTransactionStore(root.resolve("transactions"));
+            acoustics = new net.methanium.veiled.acoustic.AcousticArtifactStore(root.resolve("acoustics"));
         }
 
         void prepare(long revision) {
@@ -81,6 +83,44 @@ class MapSaveRecoveryTest {
             templates.publish("village", revision, dimension.getParent(), "minecraft:overworld");
         }
 
-        void recover() { new MapSaveRecovery(maps, templates, transactions).recover(); }
+        void recover() { new MapSaveRecovery(maps, templates, acoustics, transactions).recover(); }
+    }
+
+    @Test void publishedMapMissingAcousticsStopsRecovery() throws Exception {
+        var fixture = new Fixture(root);
+        var map = MapStoreTest.map("village", 1);
+        fixture.transactions.write(new MapSaveTransaction(map.id(), map.worldTemplateId(), 1, map,
+            MapSaveTransaction.SaveKind.PUBLISHED, MapSaveTransaction.Stage.TEMPLATE_PUBLISHED));
+        fixture.publish(1);
+        fixture.maps.save(map);
+        assertThrows(IllegalStateException.class, fixture::recover);
+        assertFalse(fixture.transactions.loadAll().isEmpty());
+    }
+
+    @Test void publishedRecoveryKeepsCommittedArtifactsAndDeletesOrphans() throws Exception {
+        for (boolean committed : new boolean[]{false, true}) {
+            var fixture = new Fixture(root.resolve(Boolean.toString(committed)));
+            var map = MapStoreTest.map("village", 1);
+            fixture.transactions.write(new MapSaveTransaction(map.id(), map.worldTemplateId(), 1, map,
+                MapSaveTransaction.SaveKind.PUBLISHED, MapSaveTransaction.Stage.ACOUSTICS_PUBLISHED));
+            fixture.publish(1);
+            var grid = new net.methanium.veiled.acoustic.AcousticGrid(0, 0, 0, 0, 0, 0);
+            fixture.acoustics.save("village", 1, net.methanium.veiled.acoustic.AcousticTestGrid.topology(grid));
+            if (committed) fixture.maps.save(map);
+            fixture.recover();
+            org.junit.jupiter.api.Assertions.assertEquals(committed, fixture.templates.exists("village", 1));
+            org.junit.jupiter.api.Assertions.assertEquals(committed, fixture.acoustics.exists("village", 1));
+            assertTrue(fixture.transactions.loadAll().isEmpty());
+        }
+    }
+
+    @Test void committedDraftNeedsOnlyTemplate() throws Exception {
+        var fixture = new Fixture(root);
+        fixture.prepare(1);
+        fixture.publish(1);
+        fixture.maps.saveDraft(MapStoreTest.map("village", 1));
+        fixture.recover();
+        assertTrue(fixture.templates.exists("village", 1));
+        assertTrue(fixture.transactions.loadAll().isEmpty());
     }
 }

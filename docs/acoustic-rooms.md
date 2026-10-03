@@ -4,7 +4,9 @@ Build maps in the disposable editor world. `veiled:room_border` is a visible, no
 
 Place borders across semantic room exits, including openings without doors. A border must span every traversable cell of an exit. Doors, gates and trapdoors automatically form night boundaries. Walls, ceilings and solid floors must enclose houses, otherwise air can connect around a boundary.
 
-Match preparation scans the configured play area over the world's complete build height. It resolves each house anchor to a distinct air room before constructing a session. Preparation rejects anchors in water, solid blocks, portals or borders, and houses sharing a room. Markers outside the play area in the scanned map chunks also cause validation errors.
+Full map saves compile acoustic topology over the map's configured horizontal play area and explicit vertical bounds. Compilation is incremental on the server thread for Minecraft world reads, while night-room component construction runs on the acoustic worker. A successful full save publishes the map definition, template revision, and compiled acoustic artifact together.
+
+Normal match startup does not rescan map blocks. It clones the published template, loads the corresponding acoustic artifact, validates runtime house assignments, and constructs the acoustic runtime. Each house anchor must resolve to a distinct air room. Anchors in water, solid blocks, portals or borders, and houses sharing a room, fail validation.
 
 The saved template keeps marker blocks. Match preparation removes them only from the match clone, after recording their positions in the immutable topology.
 
@@ -14,14 +16,35 @@ At night, every portal and room border is a movement boundary, even when the por
 
 ## Diagnostics
 
-Use the editor's "Inspect acoustic room" action, or `/veiled editor inspect-acoustic`, to report the current cell, night room, nearest portal and acoustic validation errors. This recompiles the editor world on demand.
+Use the editor's "Inspect acoustic room" action, or `/veiled editor inspect-acoustic`, to report the current cell, night room, nearest portal and acoustic validation errors. Editor acoustic inspection uses the same cached incremental compiler as map saving. If neither the editor draft nor physical world revision changed, the compiled topology may be reused.
 
-Administrators can run `/veiled debug acoustic <player-a> <player-b>` during a match to inspect the cached weighted cost, hearability and portal revision. Ordinary players cannot run these commands.
+Administrators can run `/veiled debug acoustic <player-a> <player-b>` during a match to inspect the cached weighted cost, hearability, portal revision, shortest-path cell count, and counts of room borders and portals on that path. The debug trace uses the same traversal costs and maximum range as normal pathfinding. A finite cost can indicate a legitimate route around an apparent wall. A blocked cost with `audible: no` means the acoustic runtime denies that pair.
+
+`/veiled debug voice` reports plugin registration, participants, audible directed pairs, proximity events by packet type, allowed and cancelled proximity packets, cancelled bypass packets, and unhandled sources touching match participants. Normal speech involving match participants should increment `entity proximity events`. If that counter stays unchanged while speaking, investigate the SVC plugin entrypoint or version compatibility. For a blocked pair, speech should increase `proximity cancelled`. If packets are cancelled but audio still arrives, inspect bypass and unhandled-source counters. Counters reset when routing is cleared, while plugin registration remains recorded. Audible directed pairs exclude sender-to-self connections. Ordinary players cannot run these commands.
 
 ## Voice installation
 
 Install Simple Voice Chat Fabric `2.6.24+26.3` on the server and clients. Veiled requires `voicechat_api` version 2.6.24 or newer. Install Sound Physics Remastered Fabric `1.5.1+26.3` on clients for acoustic rendering. Veiled only decides who receives proximity packets.
 
-Deploy `config/voicechat/voicechat-server.properties` with `enable_groups=false`. Preserve other server-specific voice settings. Groups bypass proximity permissions and must remain disabled. Gradle development runs enforce this setting in their own run directories. Development dependencies include Simple Voice Chat, its Fabric API stub and client-side Sound Physics Remastered.
+Normal Simple Voice Chat proximity speech is filtered per sender/receiver through `EntitySoundPacketEvent`. Locational proximity packets are filtered through the same policy. Veiled cancels group and spectator packet paths involving match participants so they cannot bypass room acoustics. Unrelated players' proximity chat remains untouched. Plugin-produced audio remains untouched, with unknown sources recorded when they involve a match participant.
+
+`VoiceDistanceEvent` limits initial proximity candidates to Veiled's maximum acoustic range. The immutable `AcousticVoiceSnapshot` then provides the authoritative per-listener allow/deny decision. Sound Physics Remastered only renders packets Veiled permits. Match startup claims the participant roster with no audible pairs before starting the session, so voice stays blocked until the first acoustic tick.
+
+Deploy `config/voicechat/voicechat-server.properties` with `enable_groups=false`. Preserve other server-specific voice settings. Keep groups disabled even though Veiled also rejects group packets involving match participants in code. Gradle development runs enforce this setting in their own run directories. Development dependencies include Simple Voice Chat, its Fabric API stub and client-side Sound Physics Remastered.
+
+## Live voice verification
+
+Use two voice-enabled clients in a match to check these cases:
+
+| Route | Voice | Night movement across boundary |
+| --- | --- | --- |
+| Same open room, within range | Allowed | Allowed within assigned room |
+| Solid wall, no alternate route | Blocked | Blocked |
+| Closed door, no alternate route | Blocked | Blocked |
+| Open door, weighted path within range | Allowed | Blocked |
+| Open door, weighted path beyond range | Blocked | Blocked |
+| Manual room border | Allowed only within weighted range, with border penalty | Blocked |
+
+During wall and closed-door checks, run both debug commands. Expect `cost: blocked`, `audible: no`, increasing `entity proximity events`, and increasing `proximity cancelled`. Automated client GameTests disable voice and do not replace this live audio check.
 
 Run verification inside the Nix development shell with `nix develop -c bash ./gradlew verifyVeiled`. This includes compilation, unit tests, server GameTests and client GameTests.

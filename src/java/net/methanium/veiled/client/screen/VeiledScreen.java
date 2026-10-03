@@ -13,6 +13,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.Player;
 import net.methanium.veiled.client.ClientGameState;
+import net.methanium.veiled.client.ClientNightInput;
 import net.methanium.veiled.client.ClientText;
 import net.methanium.veiled.client.VeiledKeyMappings;
 import net.methanium.veiled.game.MatchPhase;
@@ -166,7 +167,8 @@ public final class VeiledScreen
         List<ActionBarEntry> result = new ArrayList<>();
         view.abilities().stream().filter(AbilityView::manual)
             .filter(ability -> ability.availableNow() || ability.selectedTarget() != null
-                || ability.nightDecisionState() == NightDecisionState.PASSED)
+                || ability.nightDecisionState() == NightDecisionState.PASSED
+                || ability.nightDecisionState() == NightDecisionState.UNRESOLVED)
             .map(AbilityActionBarEntry::new).forEach(result::add);
         view.prompts().stream().filter(PendingPromptView::canAnswer)
             .map(PromptActionBarEntry::new).forEach(result::add);
@@ -389,7 +391,7 @@ public final class VeiledScreen
                 0xFFFFFFFF, true);
         } else if (view != null
                 && (view.phase() == MatchPhase.NIGHT_SELECTION || view.phase() == MatchPhase.NIGHT_RESOLUTION)) {
-            long unresolved = unresolvedOwnChoices(view);
+            long unresolved = ClientNightInput.from(view).total();
             Component center = unresolved > 0 ? ClientText.count(unresolved, "gui.veiled.choices_remaining")
                 : Component.translatable("gui.veiled.night_choices_complete");
             graphics.text(font, center, (int) Math.round(centerX - font.width(center) / 2.0),
@@ -411,13 +413,6 @@ public final class VeiledScreen
             graphics.text(font, marker, bounds.right() - font.width(marker) - 1,
                 bounds.top() - 2, 0xFFFFFFFF, true);
         }
-    }
-
-    private long unresolvedOwnChoices(net.methanium.veiled.network.view.PlayerGameView view) {
-        long abilityChoices = view.abilities().stream()
-            .filter(ability -> ability.nightDecisionState() == NightDecisionState.UNRESOLVED).count();
-        long prompts = view.prompts().stream().filter(PendingPromptView::canAnswer).count();
-        return abilityChoices + prompts;
     }
 
     private void renderSummary(

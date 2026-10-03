@@ -66,6 +66,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     private final Map<String, RuntimeLevel> active = new java.util.HashMap<>();
     private final DimensionSnapshotCopier dimensionCopier = new DimensionSnapshotCopier();
     private final java.util.Set<String> preparing = new java.util.HashSet<>();
+    private final java.util.Map<String, java.util.concurrent.atomic.AtomicBoolean> cloneCancellations = new java.util.HashMap<>();
     private final Map<ServerLevel, SourceSnapshot> sourceSnapshots = new java.util.IdentityHashMap<>();
 
     private static final class SourceSnapshot {
@@ -110,6 +111,8 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         if (active.containsKey(targetId) || !preparing.add(targetId)) {
             throw new IllegalStateException("Runtime dimension already exists: " + targetId);
         }
+        var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        cloneCancellations.put(targetId, cancelled);
         try {
             Veiled.LOGGER.info("Creating runtime {} from {}", targetId, describe(source));
             TemplateSource template = source instanceof WorldSource.Template managed
@@ -148,8 +151,9 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
                     try {
                         Files.createDirectories(root);
                         storage = runtimeStorage.createAccess(targetId);
+                        if (cancelled.get()) throw new java.util.concurrent.CancellationException("Runtime creation cancelled");
                         if (sourceDimension != null) dimensionCopier.copyDimension(
-                            sourceDimension, storage.getDimensionPath(targetKey));
+                            sourceDimension, storage.getDimensionPath(targetKey), cancelled::get);
                         return storage;
                     } catch (Throwable failure) {
                         if (storage != null) {
@@ -160,21 +164,40 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
                         catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
                         throw new java.util.concurrent.CompletionException(failure);
                     }
-                }).thenApplyAsync(storage -> attachRuntime(targetId, storage, targetKey, stem, root, stemSourceId), server);
+                }).thenApplyAsync(storage -> {
+                    if (cancelled.get()) {
+                        var failure = new java.util.concurrent.CancellationException("Runtime creation cancelled");
+                        try { storage.safeClose(); }
+                        catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
+                        try { deleteTree(root); }
+                        catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
+                        throw failure;
+                    }
+                    return attachRuntime(targetId, storage, targetKey, stem, root, stemSourceId);
+                }, server);
             } catch (Throwable failure) {
                 if (snapshotSource != null) releaseSourceSnapshot(snapshotSource);
                 throw failure;
             }
             return ready.whenCompleteAsync((level, failure) -> {
                 preparing.remove(targetId);
+                cloneCancellations.remove(targetId);
                 if (snapshotSource != null) releaseSourceSnapshot(snapshotSource);
             }, server);
         } catch (Throwable failure) {
             preparing.remove(targetId);
+            cloneCancellations.remove(targetId);
             if (failure instanceof RuntimeException runtimeFailure) throw runtimeFailure;
             if (failure instanceof Error error) throw error;
             throw new IllegalStateException(failure);
         }
+    }
+
+    @Override
+    public void cancelClone(String runtimeId) {
+        requireServerThread();
+        var cancelled = cloneCancellations.get(runtimeId);
+        if (cancelled != null) cancelled.set(true);
     }
 
     private ServerLevel attachRuntime(String targetId, LevelStorageSource.LevelStorageAccess storage,

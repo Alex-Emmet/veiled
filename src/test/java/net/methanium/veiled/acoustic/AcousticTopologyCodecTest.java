@@ -1,0 +1,61 @@
+package net.methanium.veiled.acoustic;
+
+import static org.junit.jupiter.api.Assertions.*;
+import java.io.*;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import net.minecraft.core.BlockPos;
+
+class AcousticTopologyCodecTest {
+    private static AcousticTopology topology() {
+        var grid = new AcousticGrid(-2, 5, -1, 1, 0, 0);
+        for (int x = -2; x <= 5; x++) grid.set(grid.index(x, 0, 0), AcousticCellType.AIR);
+        grid.set(grid.index(-1, 0, 0), AcousticCellType.WATER);
+        grid.set(grid.index(0, 0, 0), AcousticCellType.ROOM_BORDER);
+        var portals = List.of(new PortalDescriptor(new BlockPos(1, 0, 0), PortalKind.DOOR),
+            new PortalDescriptor(new BlockPos(2, 0, 0), PortalKind.FENCE_GATE),
+            new PortalDescriptor(new BlockPos(3, 0, 0), PortalKind.TRAPDOOR));
+        for (var portal : portals) grid.set(grid.index(portal.position()), AcousticCellType.PORTAL);
+        return AcousticTestGrid.topology(grid, portals);
+    }
+
+    @Test void roundTripPreservesCellsRoomsBoundsBordersAndPortalKinds() throws Exception {
+        var original = topology();
+        var bytes = new ByteArrayOutputStream();
+        AcousticTopologyCodec.write(bytes, original);
+        var decoded = AcousticTopologyCodec.read(new ByteArrayInputStream(bytes.toByteArray()));
+        var grid = original.grid();
+        assertEquals(grid.minX(), decoded.grid().minX());
+        assertEquals(grid.minY(), decoded.grid().minY());
+        assertEquals(grid.minZ(), decoded.grid().minZ());
+        assertEquals(grid.cellCount(), decoded.grid().cellCount());
+        for (int i = 0; i < grid.cellCount(); i++) {
+            assertEquals(grid.typeAt(i), decoded.grid().typeAt(i));
+            assertEquals(original.nightRooms().roomAtIndex(i), decoded.nightRooms().roomAtIndex(i));
+        }
+        assertEquals(original.roomBorderPositions(), decoded.roomBorderPositions());
+        assertEquals(original.portals(), decoded.portals());
+        assertThrows(IllegalStateException.class, () -> decoded.grid().set(0, AcousticCellType.AIR));
+    }
+
+    @Test void corruptHeadersLengthsKindsAndTruncationAreRejected() throws Exception {
+        for (String problem : List.of("magic", "version", "cells", "rooms", "borders", "kind", "encoding")) {
+            var bytes = new ByteArrayOutputStream();
+            var data = new DataOutputStream(bytes);
+            data.writeUTF(problem.equals("magic") ? "OTHER" : "VEILED_ACOUSTICS");
+            data.writeInt(problem.equals("version") ? 99 : 1);
+            for (int i = 0; i < 3; i++) data.writeInt(0);
+            for (int i = 0; i < 3; i++) data.writeInt(1);
+            data.writeInt(problem.equals("cells") ? -1 : 1);
+            data.writeByte(problem.equals("encoding") ? 99 : 4);
+            data.writeInt(problem.equals("rooms") ? 0 : 1);
+            data.writeInt(-1);
+            data.writeInt(problem.equals("borders") ? -1 : 0);
+            data.writeInt(1);
+            data.writeLong(0);
+            data.writeUTF(problem.equals("kind") ? "UNKNOWN" : "DOOR");
+            assertThrows(IOException.class, () -> AcousticTopologyCodec.read(new ByteArrayInputStream(bytes.toByteArray())), problem);
+        }
+        assertThrows(IOException.class, () -> AcousticTopologyCodec.read(new ByteArrayInputStream(new byte[0])));
+    }
+}

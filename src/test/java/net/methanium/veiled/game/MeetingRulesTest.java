@@ -139,23 +139,92 @@ class MeetingRulesTest {
     }
 
     @Test
-    void ghostHandDoesNotReplaceAMissingLivingHand() {
+    void ghostHandDoesNotContributeToEarlyEndThreshold() {
         player(1).markDead();
-        session.players().forEach(player -> hands.set(player.id(), HandState.UP));
-        hands.set(id(2), HandState.DOWN);
         session.callEarlyEnd(id(0));
-        session.meeting().tick(101);
-        assertTrue(session.meeting().earlyEndVoteActive());
+        hands.set(id(2), HandState.UP);
+        hands.set(id(3), HandState.UP);
+        hands.set(id(1), HandState.UP);
+        session.meeting().tick(200);
+        assertFalse(session.meeting().earlyEndVoteActive());
         assertEquals(MeetingState.DISCUSSION, session.meeting().state());
     }
 
     @Test
-    void ghostsAndDisconnectedPlayersAreExcludedFromConsensus() {
+    void earlyEndGhostHandDoesNotConsumeDeadYesVote() {
+        player(1).markDead();
+        int before = player(1).voting().deadYesVotesRemaining();
+        session.callEarlyEnd(id(0));
+        hands.set(id(1), HandState.UP);
+        session.meeting().tick(200);
+        assertEquals(before, player(1).voting().deadYesVotesRemaining());
+    }
+
+    @Test
+    void earlyEndCallerCountsAsAnApprovalWithoutRaisingHand() {
+        session.callEarlyEnd(id(0));
+        hands.set(id(1), HandState.UP);
+        hands.set(id(2), HandState.UP);
+        hands.set(id(3), HandState.UP);
+        hands.set(id(4), HandState.UP);
+        assertEquals(HandState.DOWN, session.handState(id(0)));
+        session.meeting().tick(200);
+        assertFalse(session.meeting().earlyEndVoteActive());
+        assertNotEquals(MeetingState.DISCUSSION, session.meeting().state());
+    }
+
+    @Test
+    void earlyEndFailsOneApprovalBelowTwoThirds() {
+        session.callEarlyEnd(id(0));
+        hands.set(id(1), HandState.UP);
+        hands.set(id(2), HandState.UP);
+        hands.set(id(3), HandState.UP);
+        session.meeting().tick(200);
+        assertFalse(session.meeting().earlyEndVoteActive());
+        assertEquals(MeetingState.DISCUSSION, session.meeting().state());
+    }
+
+    @Test
+    void executionBoardOccupantRemainsInEarlyEndElectorate() {
+        session.players().forEach(player -> hands.set(player.id(), HandState.UP));
+        nominateAndFinishVote(0, 1);
+        assertTrue(session.meeting().boardOccupants().contains(id(1)));
+        session.players().forEach(player -> hands.set(player.id(), HandState.DOWN));
+        session.callEarlyEnd(id(0));
+        hands.set(id(2), HandState.UP);
+        hands.set(id(3), HandState.UP);
+        hands.set(id(4), HandState.UP);
+        long endTick = session.currentTick() + session.config().earlyEndVoteTicks();
+        session.tick(endTick);
+        assertFalse(session.meeting().earlyEndVoteActive());
+        assertEquals(MeetingState.DISCUSSION, session.meeting().state());
+    }
+
+    @Test
+    void executionBoardOccupantCanApproveEarlyEnd() {
+        session.players().forEach(player -> hands.set(player.id(), HandState.UP));
+        nominateAndFinishVote(0, 1);
+        assertTrue(session.meeting().boardOccupants().contains(id(1)));
+        session.players().forEach(player -> hands.set(player.id(), HandState.DOWN));
+        session.callEarlyEnd(id(0));
+        hands.set(id(1), HandState.UP);
+        hands.set(id(2), HandState.UP);
+        hands.set(id(3), HandState.UP);
+        hands.set(id(4), HandState.UP);
+        long endTick = session.currentTick() + session.config().earlyEndVoteTicks();
+        session.tick(endTick);
+        assertFalse(session.meeting().earlyEndVoteActive());
+        assertEquals(MeetingState.EXECUTION_POSITIONING, session.meeting().state());
+    }
+
+    @Test
+    void ghostsAndDisconnectedPlayersAreExcludedFromEarlyEndElectorate() {
         player(1).markDead();
         player(2).setConnected(false);
-        session.players().stream().filter(GamePlayer::alive).filter(GamePlayer::connected)
-            .forEach(player -> hands.set(player.id(), HandState.UP));
         session.callEarlyEnd(id(0));
+        hands.set(id(3), HandState.UP);
+        hands.set(id(4), HandState.UP);
+        hands.set(id(5), HandState.UP);
         assertTrue(session.meeting().earlyEndVoteActive());
         session.meeting().tick(199);
         assertEquals(MeetingState.DISCUSSION, session.meeting().state());
@@ -184,12 +253,13 @@ class MeetingRulesTest {
     @Test
     void earlyEndExpiresWithoutExtendingDiscussion() {
         session.callEarlyEnd(id(0));
-        session.players().forEach(player -> hands.set(player.id(), HandState.UP));
+        hands.set(id(1), HandState.UP);
+        hands.set(id(2), HandState.UP);
+        hands.set(id(3), HandState.UP);
         session.meeting().tick(150);
         assertTrue(session.meeting().earlyEndVoteActive());
         assertEquals(950, session.meeting().discussionRemainingTicks());
         assertEquals(50, session.meeting().earlyEndVoteRemainingTicks(150));
-        hands.set(id(1), HandState.DOWN);
         session.meeting().tick(200);
         assertFalse(session.meeting().earlyEndVoteActive());
         assertEquals(MeetingState.DISCUSSION, session.meeting().state());
@@ -197,12 +267,15 @@ class MeetingRulesTest {
     }
 
     @Test
-    void consensusOnFinalTickStillPasses() {
+    void thresholdReachedOnFinalTickStillPasses() {
         session.callEarlyEnd(id(0));
-        session.players().forEach(player -> hands.set(player.id(), HandState.UP));
+        hands.set(id(1), HandState.UP);
+        hands.set(id(2), HandState.UP);
+        hands.set(id(3), HandState.UP);
         session.meeting().tick(199);
         assertTrue(session.meeting().earlyEndVoteActive());
         assertEquals(MeetingState.DISCUSSION, session.meeting().state());
+        hands.set(id(4), HandState.UP);
         session.meeting().tick(200);
         assertFalse(session.meeting().earlyEndVoteActive());
         assertNotEquals(MeetingState.DISCUSSION, session.meeting().state());
@@ -240,8 +313,9 @@ class MeetingRulesTest {
         player(0).setConnected(true);
         session.callEarlyEnd(id(0));
         session.players().forEach(player -> player.setConnected(false));
-        session.meeting().tick(101);
-        assertTrue(session.meeting().earlyEndVoteActive());
+        session.meeting().tick(200);
+        assertFalse(session.meeting().earlyEndVoteActive());
+        assertEquals(MeetingState.DISCUSSION, session.meeting().state());
     }
 
     @Test

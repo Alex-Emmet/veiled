@@ -39,7 +39,9 @@ final class MatchCommands {
         }));
         match.then(admin("start")
             .executes(context -> CommandRunner.run(context, "Start game", () -> {
-                manager(context.getSource()).startGame();
+                var source = context.getSource();
+                manager(source).startGame(source.getEntity() instanceof net.minecraft.server.level.ServerPlayer player
+                    ? player.getUUID() : null);
                 CommandOutput.sendTranslated(context.getSource(), "command.veiled.match.loading");
             })));
         match.then(admin("stop")
@@ -69,6 +71,9 @@ final class MatchCommands {
     private static int showGameInfo(CommandSourceStack source) {
         GameManager manager = manager(source);
         CommandOutput.sendTranslated(source, "command.veiled.match.state", manager.state());
+        manager.matchPreparationProgress().ifPresent(progress -> CommandOutput.send(source,
+            net.minecraft.network.chat.Component.literal("Preparation: " + progress.stage() + " "
+                + progress.completed() + "/" + progress.total() + " " + progress.detail())));
         CommandOutput.sendTranslated(source, "command.veiled.match.participants", manager.waitingParticipants().size());
         CommandOutput.sendTranslated(source, "command.veiled.match.online", source.getServer().getPlayerList().getPlayers().size());
         var failedStart = manager.failedStartCleanupStatus();

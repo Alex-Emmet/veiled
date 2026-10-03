@@ -26,24 +26,85 @@ class AcousticPathfinderTest {
         var cells = line(4, AcousticCellType.AIR);
         cells.set(cells.index(2, 0, 0), AcousticCellType.ROOM_BORDER);
         assertEquals(9, search(cells, false, AcousticMedium.AIR).costAt(new BlockPos(4, 0, 0)));
+        cells = line(4, AcousticCellType.AIR);
+        cells.set(cells.index(2, 0, 0), AcousticCellType.ROOM_BORDER);
         cells.set(cells.index(1, 0, 0), AcousticCellType.ROOM_BORDER);
         assertEquals(14, search(cells, false, AcousticMedium.AIR).costAt(new BlockPos(4, 0, 0)));
     }
 
-    @Test void solidsAndClosedPortalsBlockButOpenPortalsCostSix() {
+    @Test void solidWallBlocksVoiceWithoutAlternateRoute() {
+        var cells = line(4, AcousticCellType.AIR);
+        cells.set(cells.index(2, 0, 0), AcousticCellType.SOLID);
+        assertEquals(AcousticConstants.IMPASSABLE, search(cells, true, AcousticMedium.AIR).costAt(new BlockPos(4, 0, 0)));
+        assertFalse(trace(cells, true, new BlockPos(4, 0, 0)).reachable());
+    }
+
+    @Test void closedPortalBlocksVoiceWithoutAlternateRoute() {
         var cells = line(2, AcousticCellType.AIR);
-        var middle = new BlockPos(1, 0, 0);
-        var end = new BlockPos(2, 0, 0);
-        cells.set(cells.index(middle), AcousticCellType.SOLID);
-        assertEquals(AcousticConstants.IMPASSABLE, search(cells, true, AcousticMedium.AIR).costAt(end));
-        cells.set(cells.index(middle), AcousticCellType.PORTAL);
-        assertEquals(AcousticConstants.IMPASSABLE, search(cells, false, AcousticMedium.AIR).costAt(end));
-        assertEquals(7, search(cells, true, AcousticMedium.AIR).costAt(end));
+        cells.set(cells.index(1, 0, 0), AcousticCellType.PORTAL);
+        assertEquals(AcousticConstants.IMPASSABLE, search(cells, false, AcousticMedium.AIR).costAt(new BlockPos(2, 0, 0)));
+        assertFalse(trace(cells, false, new BlockPos(2, 0, 0)).reachable());
+    }
+
+    @Test void openPortalAppliesBorderPenalty() {
+        var cells = line(2, AcousticCellType.AIR);
+        cells.set(cells.index(1, 0, 0), AcousticCellType.PORTAL);
+        int expectedCost = 2 * AcousticConstants.STEP_COST + AcousticConstants.ROOM_BORDER_PENALTY;
+        assertEquals(expectedCost, search(cells, true, AcousticMedium.AIR).costAt(new BlockPos(2, 0, 0)));
+        assertEquals(expectedCost, trace(cells, true, new BlockPos(2, 0, 0)).cost());
+    }
+
+    private static AcousticPathTrace trace(AcousticGrid cells, boolean open, BlockPos target) {
+        var topology = AcousticTestGrid.topology(cells);
+        var tracker = new PortalStateTracker(topology.portals(), ignored -> open);
+        tracker.tick();
+        var pathfinder = new AcousticPathfinder(topology, tracker);
+        var source = new AcousticLocation(BlockPos.ZERO, AcousticMedium.AIR);
+        var trace = pathfinder.trace(source, new AcousticLocation(target, AcousticMedium.AIR));
+        assertEquals(pathfinder.search(source).costAt(target), trace.cost());
+        for (BlockPos pos : trace.path()) assertNotEquals(AcousticCellType.SOLID, topology.typeAt(pos));
+        return trace;
+    }
+
+    @Test void traceUsesTheSameCostAsDistanceField() {
+        var cells = line(4, AcousticCellType.AIR);
+        cells.set(cells.index(2, 0, 0), AcousticCellType.ROOM_BORDER);
+        var target = new BlockPos(4, 0, 0);
+        var trace = trace(cells, false, target);
+        assertTrue(trace.reachable());
+        assertEquals(BlockPos.ZERO, trace.path().getFirst());
+        assertEquals(target, trace.path().getLast());
+        assertThrows(UnsupportedOperationException.class, () -> trace.path().clear());
+        for (int i = 1; i < trace.path().size(); i++)
+            assertEquals(1, trace.path().get(i - 1).distManhattan(trace.path().get(i)));
+    }
+
+    @Test void traceFindsAlternateRouteAroundSolidWall() {
+        var cells = line(4, AcousticCellType.AIR);
+        cells.set(cells.index(2, 0, 0), AcousticCellType.SOLID);
+        for (int x = 0; x <= 4; x++) cells.set(cells.index(x, 0, 1), AcousticCellType.AIR);
+        var trace = trace(cells, false, new BlockPos(4, 0, 0));
+        assertTrue(trace.reachable());
+        assertEquals(6 * AcousticConstants.STEP_COST, trace.cost());
+        assertTrue(trace.path().stream().anyMatch(pos -> pos.getZ() == 1));
+    }
+
+    @Test void traceRejectsDifferentMediaInvalidSourcesAndOutOfRangeTargets() {
+        var cells = line(31, AcousticCellType.AIR);
+        var topology = AcousticTestGrid.topology(cells);
+        var pathfinder = new AcousticPathfinder(topology, new PortalStateTracker(topology.portals(), ignored -> false));
+        assertFalse(pathfinder.trace(new AcousticLocation(BlockPos.ZERO, AcousticMedium.AIR),
+            new AcousticLocation(BlockPos.ZERO, AcousticMedium.WATER)).reachable());
+        assertFalse(pathfinder.trace(new AcousticLocation(BlockPos.ZERO, AcousticMedium.WATER),
+            new AcousticLocation(new BlockPos(1, 0, 0), AcousticMedium.WATER)).reachable());
+        assertFalse(trace(cells, false, new BlockPos(31, 0, 0)).reachable());
+        assertTrue(trace(cells, false, new BlockPos(30, 0, 0)).reachable());
     }
 
     @Test void airAndWaterNeverConnect() {
         var cells = line(2, AcousticCellType.WATER);
         assertEquals(2, search(cells, false, AcousticMedium.WATER).costAt(new BlockPos(2, 0, 0)));
+        cells = line(2, AcousticCellType.WATER);
         cells.set(cells.index(BlockPos.ZERO), AcousticCellType.AIR);
         assertEquals(AcousticConstants.IMPASSABLE, search(cells, false, AcousticMedium.AIR).costAt(new BlockPos(2, 0, 0)));
         assertEquals(AcousticConstants.IMPASSABLE, search(cells, false, AcousticMedium.WATER).costAt(new BlockPos(2, 0, 0)));

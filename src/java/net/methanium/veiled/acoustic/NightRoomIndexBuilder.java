@@ -61,4 +61,14 @@ public final class NightRoomIndexBuilder {
         if (!complete()) throw new IllegalStateException("Night rooms are not complete");
         return new NightRoomIndex(grid, rooms);
     }
+
+    public static NightRoomIndex buildAll(AcousticGrid grid) {
+        var builder = new NightRoomIndexBuilder(grid);
+        while (!builder.complete()) {
+            if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException("Room build cancelled");
+            if (builder.queue.isEmpty()) builder.findNextSeed();
+            else builder.expandOne();
+        }
+        return builder.finish();
+    }
 }

@@ -151,7 +151,8 @@ final class CoreInformationAbilities {
                 UUID target = execution.get().player();
                 observe(effects, intent.actorId(), target, ObservationType.PLAYER_ROLE,
                     InformationQueries.registeredRole(context.registration(), target), InformationRecipientPolicy.ALIVE_ONLY,
-                    InformationDomains.anyPublicRole());
+                    net.methanium.veiled.game.information.PublicInformationDomains.possibleRegisteredRole(
+                        intent.actorId(), target, context.player(target).alive()));
             }
             return true;
         });
@@ -174,7 +175,7 @@ final class CoreInformationAbilities {
                         context.session(), record.nominator(), record.round(), record.tick()))).distinct().toList();
             var request = ObservationRequest.modifiable(intent.actorId(), InformationSubject.none(), ObservationType.BOOLEAN_RESULT,
                 InformationValue.yesNo(value), InformationRecipientPolicy.ALIVE_ONLY,
-                net.methanium.veiled.game.information.PublicBooleanDomains.anyRegistration(intent.actorId(), "town_crier", subjects,
+                net.methanium.veiled.game.information.PublicBooleanDomains.anyRegistration(intent.actorId(), subjects,
                     RoleArchetype.ACCOMPLICE));
             effects.observe(request);
             return true;
@@ -190,7 +191,7 @@ final class CoreInformationAbilities {
                     record.voter(), record.aliveAtLock())).distinct().toList();
             var request = ObservationRequest.modifiable(intent.actorId(), InformationSubject.none(), ObservationType.BOOLEAN_RESULT,
                 InformationValue.yesNo(value), InformationRecipientPolicy.ALIVE_ONLY,
-                net.methanium.veiled.game.information.PublicBooleanDomains.anyRegistration(intent.actorId(), "flowergirl", subjects,
+                net.methanium.veiled.game.information.PublicBooleanDomains.anyRegistration(intent.actorId(), subjects,
                     RoleArchetype.INSTIGATOR));
             effects.observe(request);
             return true;
@@ -213,16 +214,16 @@ final class CoreInformationAbilities {
         AbilityBuilders.nightlyInfo("juggler_result", context -> context.actor().role().memory()
                 .get(CoreMemoryKeys.JUGGLER_GUESSES).isPresent()
                 && !context.actor().role().memory().getOrDefault(CoreMemoryKeys.JUGGLER_RESULT_RESOLVED, false), DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
-            var guesses = context.player(intent.actorId()).role().memory().getOrDefault(
+            List<?> storedGuesses = context.player(intent.actorId()).role().memory().getOrDefault(
                 CoreMemoryKeys.JUGGLER_GUESSES, List.of());
+            var guesses = storedGuesses.stream().map(net.methanium.veiled.game.ability.PlayerRoleGuess.class::cast).toList();
             int correct = 0;
-            for (Object value : guesses) {
-                var guess = (net.methanium.veiled.game.ability.PlayerRoleGuess) value;
+            for (var guess : guesses) {
                 if (context.registration().resolve(guess.player()).roleId().equals(guess.roleId())) correct++;
             }
             ObservationRequest request = ObservationRequest.modifiable(intent.actorId(), new InformationSubject.None(),
                 ObservationType.COUNT_RESULT, InformationValue.integer(correct), InformationRecipientPolicy.ALIVE_ONLY,
-                InformationDomains.integerRange(0, guesses.size()));
+                net.methanium.veiled.game.information.PublicInformationDomains.jugglerCounts(intent.actorId(), guesses));
             if (context.player(intent.actorId()).role().memory()
                     .getOrDefault(CoreMemoryKeys.JUGGLER_RESULT_UNRELIABLE, false)) {
                 request = request.forcedUnreliable();

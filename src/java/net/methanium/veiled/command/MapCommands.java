@@ -82,7 +82,8 @@ final class MapCommands {
                         CommandManagers.require(context.getSource()).deleteMap(StringArgumentType.getString(context, "id"));
                         CommandOutput.sendTranslated(context.getSource(), "command.veiled.maps.deleted");
                     })))))
-            .then(MapEditorOpenCommand.tree()));
+            .then(MapEditorOpenCommand.tree())
+            .then(EditorCommands.tree()));
     }
 
     private static MapDefinition selectedMap(CommandSourceStack source) {

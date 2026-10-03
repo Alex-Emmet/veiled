@@ -21,10 +21,6 @@ import net.methanium.veiled.game.history.NightStatusApplicationRecord;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.role.Team;
 import net.methanium.veiled.game.role.RoleDefinition;
-import net.methanium.veiled.game.role.RoleRoster;
-import net.methanium.veiled.game.role.RosterCounts;
-import net.methanium.veiled.game.role.RosterPreflight;
-import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.game.status.StatusFlag;
 import net.methanium.veiled.game.status.StatusInstance;
 
@@ -84,47 +80,37 @@ public final class GrimoireService {
     private void addRosterAlternatives(Set<InformationValue> candidates, UUID observer) {
         Map<UUID, RoleDefinition> assignment = new LinkedHashMap<>();
         session.playersBySeat().forEach(player -> assignment.put(player.id(), player.role().definition()));
-        // Change one identity at a time. More complicated worlds need their own complete action history.
         for (var player : session.playersBySeat()) {
             if (player.id().equals(observer) || !player.alive()) continue;
             var actual = player.role().definition();
             for (String roleId : session.possibleRoleIds().stream().sorted().toList()) {
                 if (roleId.equals(actual.id())) continue;
                 assignment.put(player.id(), session.content().role(roleId));
-                if (plausibleToObserver(observer, assignment) && legalRoster(assignment) && preservesProjectedActions(assignment)) {
+                if (plausibleToObserver(observer, assignment) && preservesProjectedActions(assignment)) {
                     candidates.add(buildSnapshot(projectedTruth(), assignment));
                 }
             }
             assignment.put(player.id(), actual);
         }
-    }
-
-    private boolean legalRoster(Map<UUID, RoleDefinition> assignment) {
-        var roles = List.copyOf(assignment.values());
-        var counts = new RosterCounts(
-            (int) roles.stream().filter(role -> role.archetype() == RoleArchetype.VILLAGER).count(),
-            (int) roles.stream().filter(role -> role.archetype() == RoleArchetype.BURDENER).count(),
-            (int) roles.stream().filter(role -> role.archetype() == RoleArchetype.ACCOMPLICE).count(),
-            (int) roles.stream().filter(role -> role.archetype() == RoleArchetype.INSTIGATOR).count());
-        return RosterPreflight.validate(session.rosterConfiguration(), new RoleRoster(assignment, roles, counts),
-            session.content()).isEmpty();
+        var players = session.playersBySeat().stream().filter(GamePlayer::alive)
+            .filter(player -> !player.id().equals(observer)).toList();
+        for (int first = 0; first < players.size(); first++) for (int second = first + 1; second < players.size(); second++) {
+            var left = players.get(first);
+            var right = players.get(second);
+            assignment.put(left.id(), right.role().definition());
+            assignment.put(right.id(), left.role().definition());
+            if (plausibleToObserver(observer, assignment) && preservesProjectedActions(assignment)) {
+                candidates.add(buildSnapshot(projectedTruth(), assignment));
+            }
+            assignment.put(left.id(), left.role().definition());
+            assignment.put(right.id(), right.role().definition());
+        }
     }
 
     private boolean plausibleToObserver(UUID observer, Map<UUID, RoleDefinition> assignment) {
-        GamePlayer viewer = session.player(observer);
-        if (!assignment.get(observer).id().equals(viewer.role().apparentDefinition().id())) return false;
-        Set<String> knownAbsent = viewer.knowledge().entries().stream()
-            .filter(entry -> entry.source().equals("instigator_safe_claims") || entry.source().equals("snitch_safe_claims"))
-            .flatMap(entry -> entry.value().roleIds().stream()).collect(java.util.stream.Collectors.toSet());
-        if (assignment.values().stream().anyMatch(role -> knownAbsent.contains(role.id()))) return false;
-        if (viewer.role().definition().team() == Team.BAD) {
-            for (GamePlayer known : session.playersBySeat()) {
-                if (known.role().definition().team() != Team.BAD) continue;
-                RoleDefinition candidate = assignment.get(known.id());
-                if (candidate.team() != Team.BAD || candidate.archetype() != known.role().definition().archetype()) return false;
-            }
-        }
-        return true;
+        var world = new PublicWorldQuery(session, observer);
+        assignment.forEach((player, role) -> world.role(player, candidate -> candidate.id().equals(role.id())));
+        return world.possible();
     }
 
     private Set<String> projectedAbilityIds(java.util.Collection<RoleDefinition> roles) {
@@ -134,12 +120,16 @@ public final class GrimoireService {
 
     private Set<String> mechanicalAbilityIds(RoleDefinition role) {
         return role.abilityIds().stream().filter(id -> session.content().ability(id).dysfunctionPolicy()
-            == net.methanium.veiled.game.ability.DysfunctionPolicy.NO_EFFECT).collect(java.util.stream.Collectors.toSet());
+            == net.methanium.veiled.game.ability.DysfunctionPolicy.NO_EFFECT)
+            .filter(id -> session.round() > 0 || session.content().ability(id).availabilityRule()
+                != net.methanium.veiled.game.ability.AbilityAvailability.NOT_FIRST_NIGHT)
+            .collect(java.util.stream.Collectors.toSet());
     }
 
     /** Reuse marks only when their source actors and visible opportunities still exist in the displayed roster. */
     private boolean preservesProjectedActions(Map<UUID, RoleDefinition> assignment) {
-        if (!projectedAbilityIds(assignment.values()).equals(projectedAbilityIds(session.roster().selectedRoles()))) return false;
+        var currentRoles = session.playersBySeat().stream().map(player -> player.role().definition()).toList();
+        if (!projectedAbilityIds(assignment.values()).equals(projectedAbilityIds(currentRoles))) return false;
         for (var opportunity : session.ledger().grimoireOpportunitiesTonight(session.round())) {
             if (!assignment.get(opportunity.actor()).abilityIds().contains(opportunity.abilityId())) return false;
         }
@@ -148,7 +138,7 @@ public final class GrimoireService {
             // Some conditional poison sources have no target projection. Do not introduce or remove their actions either.
             if (!mechanicalAbilityIds(candidate).equals(mechanicalAbilityIds(player.role().definition()))) return false;
             // Keeping visible source actors fixed also preserves role-dependent target rules and availability.
-            if (!projectedAbilityIds(List.of(player.role().definition())).isEmpty()
+            if (session.round() > 0 && !projectedAbilityIds(List.of(player.role().definition())).isEmpty()
                     && !candidate.id().equals(player.role().definition().id())) return false;
             for (var target : session.playersBySeat()) {
                 for (var status : target.statuses()) {

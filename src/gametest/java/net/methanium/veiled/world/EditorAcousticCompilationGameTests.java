@@ -20,7 +20,7 @@ public final class EditorAcousticCompilationGameTests {
             new WorldTemplateStore(root.resolve("templates")), root.resolve("runtime"));
         var origin = new PositionRegion(0.5, 80, 0.5, 0, 0, 1);
         var host = new MinecraftWorldHost(server, backend,
-            new VeiledWorldConfig("minecraft:overworld", origin, "minecraft:overworld", new AcousticCompilationBudget(2, 2)));
+            new VeiledWorldConfig("minecraft:overworld", origin, "minecraft:overworld", new AcousticCompilationBudget(2, 2_000_000)));
         helper.onEachTick(host::tick);
         host.createNewEditorWorldAsync(id, UUID.randomUUID(), 2)
             .thenCompose(runtime -> host.prepareEditorWorld(runtime).thenApply(ignored -> runtime))
@@ -48,8 +48,9 @@ public final class EditorAcousticCompilationGameTests {
                             var changed = host.inspectEditorAcoustics(runtime, map, AcousticCompilationKey.editor(runtime.runtimeId(), 0, 1));
                             host.release(runtime);
                             helper.assertTrue(changed.isCompletedExceptionally(), "Runtime release must cancel inspection even while chunks load");
-                            helper.assertTrue(host.diagnostics().acousticCache() == 0 && host.diagnostics().acousticJobs() == 0,
-                                "Runtime release must clear all acoustic ownership");
+                             helper.assertTrue(host.diagnostics().acousticCache() == 0 && host.diagnostics().acousticJobs() == 0,
+                                 "Runtime release must clear all acoustic ownership");
+                             host.shutdown();
                             helper.succeed();
                         } catch (Throwable error) {
                             helper.fail(error.toString());

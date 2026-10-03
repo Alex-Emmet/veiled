@@ -13,6 +13,98 @@ import net.methanium.veiled.game.role.Team;
 
 class PublicInformationDomainTest {
     @Test
+    void deadRegisteredRolesExcludeObserversUniqueRoleEvenWithSpyInPool() {
+        var session = restrictedSession("undertaker", "spy", "chef", "poisoner", "imp");
+        var observer = session.players().getFirst();
+        var target = session.players().get(1);
+        target.markDead();
+        session.advanceRound();
+        session.ledger().execution(net.methanium.veiled.game.history.ExecutionRecord.successful(
+            session.round(), 100, target.id(), null, 1L, 1L));
+        var request = resolve(session, 0, "undertaker_info", new AbilityTarget.NoTarget()).effects().observations().getFirst();
+        var values = request.domain().validatedCandidates(session, request);
+        assertFalse(values.contains(InformationValue.role("undertaker")));
+        assertTrue(values.contains(InformationValue.role("spy")));
+        assertTrue(PublicInformationDomains.possibleRegisteredRole(observer.id(), target.id(), true)
+            .candidates(session, null).contains(InformationValue.role("undertaker")));
+    }
+
+    @Test
+    void livingRavenkeeperTargetCanRegisterAsObserverOnlyThroughSpy() {
+        var session = restrictedSession("ravenkeeper", "spy", "chef", "poisoner", "imp");
+        var observer = session.players().getFirst();
+        var target = session.players().get(1);
+        assertTrue(PublicInformationDomains.possibleRegisteredRole(observer.id(), target.id(), true)
+            .candidates(session, null).contains(InformationValue.role("ravenkeeper")));
+        var noSpy = restrictedSession("ravenkeeper", "monk", "chef", "poisoner", "imp");
+        assertFalse(PublicInformationDomains.possibleRegisteredRole(noSpy.players().getFirst().id(), noSpy.players().get(1).id(), true)
+            .candidates(noSpy, null).contains(InformationValue.role("ravenkeeper")));
+    }
+
+    @Test
+    void repeatedJugglerGuessesRespectJointRoleAndSpyUniqueness() {
+        for (boolean spyPossible : List.of(false, true)) {
+            var session = restrictedSession("juggler", "monk", "chef", spyPossible ? "spy" : "poisoner", "imp");
+            var observer = session.players().getFirst();
+            var guesses = List.of(new net.methanium.veiled.game.ability.PlayerRoleGuess(session.players().get(1).id(), "juggler"),
+                new net.methanium.veiled.game.ability.PlayerRoleGuess(session.players().get(2).id(), "juggler"));
+            observer.role().memory().set(net.methanium.veiled.game.core.CoreMemoryKeys.JUGGLER_GUESSES, guesses);
+            ability(observer, "juggler_result").setExecutionMode(AbilityExecutionMode.DUD);
+            var request = resolve(session, 0, "juggler_result", new AbilityTarget.NoTarget()).effects().observations().getFirst();
+            assertEquals(spyPossible ? List.of(InformationValue.integer(0), InformationValue.integer(1))
+                : List.of(InformationValue.integer(0)), request.domain().validatedCandidates(session, request));
+        }
+    }
+
+    @Test
+    void sagePairsRequireALivingPossibleKillerButAllowDeadDecoys() {
+        var session = restrictedSession("sage", "monk", "chef", "poisoner", "imp");
+        var observer = session.players().getFirst();
+        session.players().get(1).markDead();
+        session.players().get(2).markDead();
+        var values = PublicInformationDomains.sagePairs(observer.id()).candidates(session, null);
+        assertFalse(values.contains(InformationValue.players(pair(session, 1, 2).players())));
+        assertTrue(values.contains(InformationValue.players(pair(session, 1, 4).players())));
+    }
+
+    @Test
+    void nightwatchmanCanInformBadSuccessorWithoutRequiringTwoStartingInstigators() {
+        var session = restrictedSession("nightwatchman", "poisoner", "imp", "monk", "chef");
+        session.players().get(2).markDead();
+        session.roles().transform(session.players().get(1).id(), session.content().role("imp"));
+        var recipient = session.players().get(1);
+        assertTrue(new PublicWorldQuery(session, recipient.id()).possible());
+        ability(session.players().getFirst(), "nightwatchman_info").setExecutionMode(AbilityExecutionMode.DUD);
+        var request = resolve(session, 0, "nightwatchman_info", target(session, 1)).effects().observations().getFirst();
+        var values = request.domain().validatedCandidates(session, request);
+        assertTrue(values.contains(InformationValue.player(session.players().getFirst().id())));
+        assertFalse(values.contains(InformationValue.player(session.players().get(2).id())));
+        session.information().resolve(request.forcedUnreliable(), net.methanium.veiled.game.ability.DeliveryTiming.IMMEDIATE, "nightwatchman_info");
+        assertEquals(1, recipient.knowledge().entries().size());
+    }
+
+    @Test
+    void playerReadingsRespectKnownBadTeamAndRegistrationSemantics() {
+        var session = restrictedSession("spy", "poisoner", "imp", "monk", "chef");
+        var observer = session.players().getFirst();
+        var poisoner = session.players().get(1).id();
+        var imp = session.players().get(2).id();
+        assertFalse(PublicInformationDomains.steward(observer.id()).candidates(session, null)
+            .contains(InformationValue.player(poisoner)));
+        assertTrue(PublicInformationDomains.knight(observer.id()).candidates(session, null).stream()
+            .noneMatch(value -> value.players().contains(imp)));
+        assertTrue(PublicInformationDomains.noble(observer.id()).candidates(session, null).stream()
+            .noneMatch(value -> value.players().containsAll(List.of(poisoner, imp))));
+    }
+
+    @Test
+    void chambermaidCannotInventFirstNightSelectionsWithoutAvailableActiveRoles() {
+        var session = restrictedSession("chambermaid", "monk", "chef", "spy", "imp");
+        var request = resolve(session, 0, "chambermaid_info", pair(session, 1, 2)).effects().observations().getFirst();
+        assertEquals(List.of(InformationValue.integer(0)), request.domain().validatedCandidates(session, request));
+    }
+
+    @Test
     void dysfunctionalNightwatchmanCannotNameKnownBadTeammateAsNightwatchman() {
         var session = session("nightwatchman", "poisoner", "imp", "monk", "chef");
         var recipient = session.players().get(1);

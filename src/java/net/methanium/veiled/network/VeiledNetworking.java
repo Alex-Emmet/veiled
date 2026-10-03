@@ -139,9 +139,11 @@ public final class VeiledNetworking {
                         throw new GameRuleException("MAP_EDITOR_STALE_ACTION");
                     }
                     switch (payload.action()) {
-                        case net.methanium.veiled.map.MapEditorAction.Save ignored -> manager.saveMapEditor(player);
+                         case net.methanium.veiled.map.MapEditorAction.Save ignored ->
+                             reportMapSave(player, manager.saveMapEditor(player), "command.veiled.maps.saved");
                         case net.methanium.veiled.map.MapEditorAction.SaveDraft ignored -> manager.saveMapDraft(player);
-                        case net.methanium.veiled.map.MapEditorAction.SaveAndExit ignored -> manager.saveAndExitMapEditor(player);
+                         case net.methanium.veiled.map.MapEditorAction.SaveAndExit ignored ->
+                             reportMapSave(player, manager.saveAndExitMapEditor(player), "command.veiled.maps.saved_closed");
                         case net.methanium.veiled.map.MapEditorAction.Cancel ignored -> manager.cancelMapEditor(player);
                         case net.methanium.veiled.map.MapEditorAction.InspectAcoustic ignored ->
                             manager.inspectEditorAcoustics(player).whenCompleteAsync((lines, failure) -> {
@@ -150,6 +152,15 @@ public final class VeiledNetworking {
                                     sendFailure(player, "inspect_acoustic", failure instanceof RuntimeException exception
                                         ? exception : new RuntimeException(failure));
                                 } else lines.forEach(line -> player.sendSystemMessage(net.minecraft.network.chat.Component.literal(line)));
+                            }, context.server());
+                        case net.methanium.veiled.map.MapEditorAction.FitVerticalBounds ignored ->
+                            manager.fitEditorVerticalBounds(player).whenCompleteAsync((bounds, failure) -> {
+                                if (failure != null) {
+                                    while (failure instanceof java.util.concurrent.CompletionException && failure.getCause() != null) failure = failure.getCause();
+                                    sendFailure(player, "fit_vertical_bounds", new RuntimeException(failure));
+                                } else player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
+                                    "Proposed vertical bounds: " + bounds.minY() + " to " + bounds.maxY()
+                                        + ". Scanned the current bounded area. Apply these bounds in the editor."));
                             }, context.server());
                         default -> manager.mapAdmin().applyAction(
                             player, payload.sessionId(), payload.revision(), payload.action());
@@ -338,6 +349,17 @@ public final class VeiledNetworking {
                 }
             }
         );
+    }
+
+    private static void reportMapSave(net.minecraft.server.level.ServerPlayer player,
+            java.util.concurrent.CompletableFuture<Void> save, String successKey) {
+        save.whenCompleteAsync((ignored, failure) -> {
+            if (failure == null) player.sendSystemMessage(net.minecraft.network.chat.Component.translatable(successKey));
+            else {
+                while (failure instanceof java.util.concurrent.CompletionException && failure.getCause() != null) failure = failure.getCause();
+                sendFailure(player, "save_map", failure instanceof RuntimeException exception ? exception : new RuntimeException(failure));
+            }
+        }, player.level().getServer());
     }
 
     private static void sendFailure(net.minecraft.server.level.ServerPlayer player,

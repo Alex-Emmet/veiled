@@ -6,6 +6,8 @@ import net.methanium.veiled.map.PositionRegion;
 import net.methanium.veiled.position.PlayerMovementPort;
 
 final class FakeMatchHost implements MatchHost {
+    record PublicSplash(String title, String subtitle) {}
+    final java.util.List<PublicSplash> publicSplashes = new java.util.ArrayList<>();
     private final java.util.Set<UUID> revealed = new java.util.HashSet<>();
     private final PlayerMovementPort movement = new PlayerMovementPort() {
         public boolean online(UUID player) { return false; }
@@ -48,7 +50,7 @@ final class FakeMatchHost implements MatchHost {
             public void endMatch() {}
             public void setNomineeGlow(UUID playerId, boolean glowing) {}
             public void splash(UUID playerId, String title, String subtitle) {}
-            public void splashAll(String title, String subtitle) {}
+            public void splashAll(String title, String subtitle) { publicSplashes.add(new PublicSplash(title, subtitle)); }
             public void splashAll(String title, String subtitle, String argument) {}
         };
     }

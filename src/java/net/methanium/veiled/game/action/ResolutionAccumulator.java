@@ -39,6 +39,7 @@ public final class ResolutionAccumulator {
     private final List<NominationPlacementEffect> nominationPlacementEffects = new ArrayList<>();
     private final List<net.methanium.veiled.game.ability.AbilitySuppression> suppressions = new ArrayList<>();
     private final List<PlayerNoticeEffect> notices = new ArrayList<>();
+    private final List<PublicNoticeEffect> publicNotices = new ArrayList<>();
     private final List<Object> causalFacts = new ArrayList<>();
 
     public void causalFact(Object fact) { causalFacts.add(java.util.Objects.requireNonNull(fact)); }
@@ -48,6 +49,8 @@ public final class ResolutionAccumulator {
     public void notice(PlayerNoticeEffect notice) { notices.add(notice); }
     public List<net.methanium.veiled.game.ability.AbilitySuppression> suppressions() { return List.copyOf(suppressions); }
     public List<PlayerNoticeEffect> notices() { return List.copyOf(notices); }
+    public void publicNotice(PublicNoticeEffect notice) { publicNotices.add(notice); }
+    public List<PublicNoticeEffect> publicNotices() { return List.copyOf(publicNotices); }
 
     public void lethal(
         LethalAttempt attempt
@@ -107,7 +110,7 @@ public final class ResolutionAccumulator {
             || !lethalRedirects.isEmpty() || !knowledgeGrants.isEmpty() || !executions.isEmpty() || !transformations.isEmpty()
             || !revivals.isEmpty() || !statusRemovals.isEmpty() || !nominationPlacementEffects.isEmpty()
             || !suppressions.isEmpty() || !notices.isEmpty() || !scheduledLethals.isEmpty()
-            || !executionWins.isEmpty() || !executionPardons.isEmpty();
+            || !executionWins.isEmpty() || !executionPardons.isEmpty() || !publicNotices.isEmpty();
     }
 
     public boolean hasUnsafeMechanicalEffects() { return hasWorldEffects(); }
@@ -135,6 +138,7 @@ public final class ResolutionAccumulator {
         nominationPlacementEffects.addAll(other.nominationPlacementEffects);
         suppressions.addAll(other.suppressions);
         notices.addAll(other.notices);
+        publicNotices.addAll(other.publicNotices);
         causalFacts.addAll(other.causalFacts);
         forceUnreliableInformation |= other.forceUnreliableInformation;
         registrationTrace = java.util.stream.Stream.concat(registrationTrace.stream(), other.registrationTrace.stream()).toList();

@@ -31,13 +31,21 @@ public final class ActionPresentationRegistry {
     }
 
     public static void register(String abilityId, ActionPresentation presentation) {
+        AbilityRegistry.get(abilityId);
+        registerPresentation(abilityId, presentation);
+    }
+
+    public static void registerCollective(String decisionId, String presentationId) {
+        registerPresentation(decisionId, new ActionPresentation(presentationId));
+    }
+
+    private static void registerPresentation(String abilityId, ActionPresentation presentation) {
         Objects.requireNonNull(abilityId, "abilityId");
         Objects.requireNonNull(presentation, "presentation");
         ActionPresentation existing = BY_ID.putIfAbsent(presentation.id(), presentation);
         if (existing != null && !existing.equals(presentation)) {
             throw new IllegalStateException("Conflicting action presentation " + presentation.id());
         }
-        AbilityRegistry.get(abilityId);
         if (!presentation.id().matches("[a-z0-9_./-]+")) {
             throw new IllegalArgumentException("Invalid action presentation ID: " + presentation.id());
         }

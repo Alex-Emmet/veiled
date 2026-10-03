@@ -174,7 +174,8 @@ public final class ActionEngine {
     public boolean nightComplete(GamePlayer player) {
         return player.abilities().stream()
             .map(ability -> nightDecisionState(player, ability))
-            .noneMatch(state -> state == NightDecisionState.UNRESOLVED);
+            .noneMatch(state -> state == NightDecisionState.UNRESOLVED)
+            && session.collectiveNightActions().nightComplete(player.id());
     }
 
     public boolean allNightDecisionsResolved() {
@@ -233,7 +234,10 @@ public final class ActionEngine {
     public List<NightBlocker> nightBlockers() {
         return session.players().stream().filter(player -> !nightReady(player.id()) || !nightComplete(player)).map(player -> new NightBlocker(
             player.id(), player.connected(),
-            unresolvedRequiredNightAbilities(player).stream().map(ability -> ability.definition().id()).sorted().toList(),
+            java.util.stream.Stream.concat(
+                unresolvedRequiredNightAbilities(player).stream().map(ability -> ability.definition().id()),
+                session.collectiveNightActions().unresolvedRequiredIds(player.id()).stream().map(UUID::toString))
+                .sorted().toList(),
             unresolvedOptionalNightAbilities(player).stream().map(ability -> ability.definition().id()).sorted().toList()
         )).toList();
     }

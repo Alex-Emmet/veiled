@@ -27,26 +27,36 @@ public final class WorldConfigStore {
             String newMapStem = values.getProperty("newMapStemId", "minecraft:overworld");
             var budget = new net.methanium.veiled.acoustic.AcousticCompilationBudget(
                 Integer.parseInt(values.getProperty("acousticScanCellsPerTick", Integer.toString(VeiledWorldConfig.DEFAULT_SCAN_CELLS))),
-                Integer.parseInt(values.getProperty("acousticRoomCellsPerTick", Integer.toString(VeiledWorldConfig.DEFAULT_ROOM_CELLS))));
+                Long.parseLong(values.getProperty("acousticScanNanosPerTick", Long.toString(VeiledWorldConfig.DEFAULT_SCAN_NANOS))));
             PositionRegion spawn = new PositionRegion(
                 Double.parseDouble(values.getProperty("lobbyX", Double.toString(defaultSpawn.x()))),
                 Double.parseDouble(values.getProperty("lobbyY", Double.toString(defaultSpawn.y()))),
                 Double.parseDouble(values.getProperty("lobbyZ", Double.toString(defaultSpawn.z()))),
                 0, 0, 2);
+            var defaults = VeiledWorldConfig.DEFAULT_TIMEOUTS;
+            var timeouts = new PreparationTimeouts(
+                Long.parseLong(values.getProperty("preparationCreateWorldTicks", Long.toString(defaults.createWorldTicks()))),
+                Long.parseLong(values.getProperty("preparationChunkLoadTicks", Long.toString(defaults.chunkLoadTicks()))),
+                Long.parseLong(values.getProperty("preparationAcousticTicks", Long.toString(defaults.acousticTicks()))),
+                Long.parseLong(values.getProperty("preparationSessionTicks", Long.toString(defaults.sessionTicks()))));
             if (!Files.exists(path)) {
                 Files.createDirectories(path.getParent());
                 values.setProperty("lobbyLevelId", level);
                 values.setProperty("newMapStemId", newMapStem);
-                values.setProperty("acousticScanCellsPerTick", Integer.toString(budget.scanCells()));
-                values.setProperty("acousticRoomCellsPerTick", Integer.toString(budget.roomCells()));
+                values.setProperty("acousticScanCellsPerTick", Integer.toString(budget.maxScanCells()));
+                values.setProperty("acousticScanNanosPerTick", Long.toString(budget.scanNanosPerTick()));
                 values.setProperty("lobbyX", Double.toString(spawn.x()));
                 values.setProperty("lobbyY", Double.toString(spawn.y()));
                 values.setProperty("lobbyZ", Double.toString(spawn.z()));
+                values.setProperty("preparationCreateWorldTicks", Long.toString(timeouts.createWorldTicks()));
+                values.setProperty("preparationChunkLoadTicks", Long.toString(timeouts.chunkLoadTicks()));
+                values.setProperty("preparationAcousticTicks", Long.toString(timeouts.acousticTicks()));
+                values.setProperty("preparationSessionTicks", Long.toString(timeouts.sessionTicks()));
                 try (var writer = Files.newBufferedWriter(path)) {
                     values.store(writer, "Veiled permanent lobby");
                 }
             }
-            return new VeiledWorldConfig(level, spawn, newMapStem, budget);
+            return new VeiledWorldConfig(level, spawn, newMapStem, budget, timeouts);
         } catch (IOException | NumberFormatException exception) {
             throw new IllegalStateException("Could not load Veiled world configuration at " + path, exception);
         }

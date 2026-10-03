@@ -12,6 +12,77 @@ import net.methanium.veiled.game.role.Team;
 public final class PublicInformationDomains {
     private PublicInformationDomains() {}
 
+    public static InformationDomain possibleRegisteredRole(UUID observer, UUID subject, boolean alive) {
+        return (session, request) -> session.possibleRoleIds().stream().sorted()
+            .filter(id -> new PublicWorldQuery(session, observer)
+                .registration(subject, alive, identity -> identity.roleId().equals(id)).possible())
+            .map(InformationValue::role).toList();
+    }
+
+    public static InformationDomain jugglerCounts(UUID observer,
+            List<net.methanium.veiled.game.ability.PlayerRoleGuess> guesses) {
+        return (session, request) -> {
+            var counts = new java.util.TreeSet<Integer>();
+            for (int mask = 0; mask < 1 << guesses.size(); mask++) {
+                var world = new PublicWorldQuery(session, observer);
+                for (int index = 0; index < guesses.size(); index++) {
+                    var guess = guesses.get(index);
+                    boolean correct = (mask & 1 << index) != 0;
+                    world.registration(guess.player(), identity -> identity.roleId().equals(guess.roleId()) == correct);
+                }
+                if (world.possible()) counts.add(Integer.bitCount(mask));
+            }
+            return counts.stream().map(InformationValue::integer).toList();
+        };
+    }
+
+    public static InformationDomain sagePairs(UUID observer) {
+        return (session, request) -> InformationDomains.playerList(2, player -> !player.id().equals(observer))
+            .candidates(session, request).stream().filter(value -> {
+                var killers = value.players().stream()
+                    .filter(player -> aliveBeforeNight(session, player)).toList();
+                return killers.stream().anyMatch(player -> new PublicWorldQuery(session, observer)
+                    .roleBeforeNight(player, role -> role.archetype() == RoleArchetype.INSTIGATOR).possible());
+            }).toList();
+    }
+
+    static boolean aliveBeforeNight(net.methanium.veiled.game.GameSession session, UUID player) {
+        boolean alive = session.player(player).alive();
+        for (var fact : session.ledger().timeline().reversed()) {
+            if (fact.context().round() != session.round()
+                    || fact.context().phase() != net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION) continue;
+            if (fact.value() instanceof net.methanium.veiled.game.death.DeathRecord death && death.victim().equals(player)) alive = true;
+            if (fact.value() instanceof net.methanium.veiled.game.history.RevivalRecord revival && revival.target().equals(player)) alive = false;
+        }
+        return alive;
+    }
+
+    public static InformationDomain steward(UUID observer) {
+        return (session, request) -> session.playersBySeat().stream().filter(player -> !player.id().equals(observer))
+            .filter(player -> new PublicWorldQuery(session, observer)
+                .registration(player.id(), identity -> identity.team() == Team.GOOD).possible())
+            .map(player -> InformationValue.player(player.id())).toList();
+    }
+
+    public static InformationDomain knight(UUID observer) {
+        return (session, request) -> InformationDomains.playerList(2, player -> !player.id().equals(observer))
+            .candidates(session, request).stream().filter(value -> {
+                var world = new PublicWorldQuery(session, observer);
+                value.players().forEach(player -> world.registration(player, identity -> identity.archetype() != RoleArchetype.INSTIGATOR));
+                return world.possible();
+            }).toList();
+    }
+
+    public static InformationDomain noble(UUID observer) {
+        return (session, request) -> InformationDomains.playerList(3, player -> !player.id().equals(observer))
+            .candidates(session, request).stream().filter(value -> value.players().stream().anyMatch(evil -> {
+                var world = new PublicWorldQuery(session, observer);
+                value.players().forEach(player -> world.registration(player,
+                    identity -> identity.team() == (player.equals(evil) ? Team.BAD : Team.GOOD)));
+                return world.possible();
+            })).toList();
+    }
+
     public static InformationDomain possibleRoleHolder(UUID observer, String roleId, Predicate<GamePlayer> eligible) {
         return (session, request) -> session.playersBySeat().stream().filter(eligible)
             .filter(player -> new PublicWorldQuery(session, observer)

@@ -34,28 +34,83 @@ class VeiledVoicechatPluginTest {
     @SuppressWarnings("unchecked")
     private static <T> void deliver(Class<T> type, T event) { ((Consumer<T>) events().get(type)).accept(event); }
 
-    private static boolean cancelled(UUID speaker, UUID listener, String source) {
+    private static <T extends SoundPacketEvent<?>> boolean cancelled(Class<T> type, UUID speaker, UUID listener, String source) {
         boolean[] cancelled = {false};
-        var event = proxy(LocationalSoundPacketEvent.class, (ignored, method, arguments) -> switch (method.getName()) {
+        var event = proxy(type, (ignored, method, arguments) -> switch (method.getName()) {
             case "getSenderConnection" -> connection(speaker);
             case "getReceiverConnection" -> connection(listener);
             case "getSource" -> source;
             case "cancel" -> { cancelled[0] = true; yield true; }
+            case "isCancelled" -> cancelled[0];
+            case "isCancellable" -> true;
             default -> throw new AssertionError("Unexpected voice-thread access: " + method.getName());
         });
-        deliver(LocationalSoundPacketEvent.class, event);
+        deliver(type, event);
         return cancelled[0];
     }
 
-    @Test void proximityIsFilteredPerListenerAndOtherPlayersKeepVanillaRouting() {
-        UUID speaker = UUID.randomUUID(), listener = UUID.randomUUID(), outsider = UUID.randomUUID();
+    @Test void registersEveryRequiredVoiceEvent() {
+        var handlers = events();
+        assertTrue(handlers.containsKey(VoiceDistanceEvent.class));
+        assertTrue(handlers.containsKey(EntitySoundPacketEvent.class));
+        assertTrue(handlers.containsKey(LocationalSoundPacketEvent.class));
+        assertTrue(handlers.containsKey(StaticSoundPacketEvent.class));
+    }
+
+    @Test void entityProximityUsesAcousticSnapshot() {
+        UUID speaker = UUID.randomUUID(), listener = UUID.randomUUID();
         VeiledVoiceRouting.publish(new AcousticVoiceSnapshot(Set.of(speaker, listener), Map.of(speaker, Set.of(listener))));
-        assertFalse(cancelled(speaker, listener, SoundPacketEvent.SOURCE_PROXIMITY));
-        assertTrue(cancelled(listener, speaker, SoundPacketEvent.SOURCE_PROXIMITY));
-        assertTrue(cancelled(speaker, outsider, SoundPacketEvent.SOURCE_PROXIMITY));
-        assertTrue(cancelled(outsider, listener, SoundPacketEvent.SOURCE_PROXIMITY));
-        assertFalse(cancelled(outsider, UUID.randomUUID(), SoundPacketEvent.SOURCE_PROXIMITY));
-        assertFalse(cancelled(speaker, outsider, SoundPacketEvent.SOURCE_PLUGIN));
+        assertFalse(cancelled(EntitySoundPacketEvent.class, speaker, listener, SoundPacketEvent.SOURCE_PROXIMITY));
+        assertTrue(cancelled(EntitySoundPacketEvent.class, listener, speaker, SoundPacketEvent.SOURCE_PROXIMITY));
+        assertEquals(2, VeiledVoiceRouting.metrics().entityProximityEvents());
+        assertEquals(1, VeiledVoiceRouting.metrics().proximityAllowed());
+        assertEquals(1, VeiledVoiceRouting.metrics().proximityCancelled());
+    }
+    @Test void matchParticipantsCannotBypassThroughOutsiders() {
+        UUID participant = UUID.randomUUID(), outsider = UUID.randomUUID();
+        VeiledVoiceRouting.publish(new AcousticVoiceSnapshot(Set.of(participant), Map.of()));
+        assertTrue(cancelled(EntitySoundPacketEvent.class, participant, outsider, SoundPacketEvent.SOURCE_PROXIMITY));
+        assertTrue(cancelled(EntitySoundPacketEvent.class, outsider, participant, SoundPacketEvent.SOURCE_PROXIMITY));
+        assertFalse(cancelled(EntitySoundPacketEvent.class, outsider, UUID.randomUUID(), SoundPacketEvent.SOURCE_PROXIMITY));
+    }
+    @Test void locationalProximityAlsoUsesSnapshot() {
+        UUID speaker = UUID.randomUUID(), listener = UUID.randomUUID();
+        VeiledVoiceRouting.publish(new AcousticVoiceSnapshot(Set.of(speaker, listener), Map.of()));
+        assertTrue(cancelled(LocationalSoundPacketEvent.class, speaker, listener, SoundPacketEvent.SOURCE_PROXIMITY));
+        assertEquals(1, VeiledVoiceRouting.metrics().locationalProximityEvents());
+    }
+    @Test void groupAndSpectatorVoiceCannotBypassMatchAcoustics() {
+        UUID speaker = UUID.randomUUID(), listener = UUID.randomUUID();
+        VeiledVoiceRouting.publish(new AcousticVoiceSnapshot(Set.of(speaker, listener), Map.of(speaker, Set.of(listener))));
+        assertTrue(cancelled(StaticSoundPacketEvent.class, speaker, listener, SoundPacketEvent.SOURCE_GROUP));
+        assertTrue(cancelled(LocationalSoundPacketEvent.class, speaker, listener, SoundPacketEvent.SOURCE_SPECTATOR));
+        for (String source : new String[]{SoundPacketEvent.SOURCE_GROUP, SoundPacketEvent.SOURCE_SPECTATOR}) {
+            UUID outsider = UUID.randomUUID();
+            assertTrue(cancelled(StaticSoundPacketEvent.class, speaker, outsider, source));
+            assertTrue(cancelled(StaticSoundPacketEvent.class, outsider, listener, source));
+            assertFalse(cancelled(StaticSoundPacketEvent.class, outsider, UUID.randomUUID(), source));
+        }
+        assertEquals(6, VeiledVoiceRouting.metrics().bypassCancelled());
+    }
+    @Test void pluginAudioIsNotArbitrarilyCancelled() {
+        UUID speaker = UUID.randomUUID(), listener = UUID.randomUUID();
+        VeiledVoiceRouting.publish(new AcousticVoiceSnapshot(Set.of(speaker, listener), Map.of()));
+        assertFalse(cancelled(EntitySoundPacketEvent.class, speaker, listener, SoundPacketEvent.SOURCE_PLUGIN));
+        assertEquals(1, VeiledVoiceRouting.metrics().unhandledMatchEvents());
+        assertEquals(SoundPacketEvent.SOURCE_PLUGIN, VeiledVoiceRouting.metrics().lastUnhandledSource());
+    }
+    @Test void metricsResetAcrossMatchesButPluginRemainsRegistered() {
+        UUID speaker = UUID.randomUUID(), listener = UUID.randomUUID();
+        VeiledVoiceRouting.publish(new AcousticVoiceSnapshot(Set.of(speaker, listener), Map.of(speaker, Set.of(listener))));
+        assertFalse(cancelled(EntitySoundPacketEvent.class, speaker, listener, SoundPacketEvent.SOURCE_PROXIMITY));
+        assertTrue(cancelled(LocationalSoundPacketEvent.class, listener, speaker, SoundPacketEvent.SOURCE_PROXIMITY));
+        assertFalse(cancelled(StaticSoundPacketEvent.class, speaker, listener, SoundPacketEvent.SOURCE_PROXIMITY));
+        assertTrue(cancelled(StaticSoundPacketEvent.class, speaker, listener, SoundPacketEvent.SOURCE_GROUP));
+        assertFalse(cancelled(EntitySoundPacketEvent.class, speaker, listener, null));
+        assertEquals(new VoiceRoutingMetrics(true, 1, 1, 1, 2, 1, 1, 1, "null"), VeiledVoiceRouting.metrics());
+        VeiledVoiceRouting.clear();
+        assertEquals(new VoiceRoutingMetrics(true, 0, 0, 0, 0, 0, 0, 0, "none"), VeiledVoiceRouting.metrics());
+        assertEquals(AcousticVoiceSnapshot.empty(), VeiledVoiceRouting.snapshot());
     }
     @Test void participantDistanceIsThirtyAndNonparticipantDistanceIsUntouched() {
         UUID speaker = UUID.randomUUID();
@@ -74,10 +129,11 @@ class VeiledVoicechatPluginTest {
     @Test void claimedRosterCannotUseVanillaVoiceBeforeTheFirstAcousticTick() {
         UUID speaker = UUID.randomUUID(), listener = UUID.randomUUID();
         VeiledVoiceRouting.publish(new AcousticVoiceSnapshot(Set.of(speaker, listener), Map.of()));
-        assertTrue(cancelled(speaker, listener, SoundPacketEvent.SOURCE_PROXIMITY));
-        assertTrue(cancelled(listener, speaker, SoundPacketEvent.SOURCE_PROXIMITY));
+        assertTrue(cancelled(EntitySoundPacketEvent.class, speaker, listener, SoundPacketEvent.SOURCE_PROXIMITY));
+        assertTrue(cancelled(EntitySoundPacketEvent.class, listener, speaker, SoundPacketEvent.SOURCE_PROXIMITY));
     }
     @Test void snapshotCopiesNestedCollectionsAndClearRemovesRouting() {
+        events();
         UUID speaker = UUID.randomUUID(), listener = UUID.randomUUID();
         var participants = new java.util.HashSet<>(Set.of(speaker, listener));
         var listeners = new java.util.HashSet<>(Set.of(listener));
@@ -91,5 +147,7 @@ class VeiledVoicechatPluginTest {
         assertSame(snapshot, VeiledVoiceRouting.snapshot());
         VeiledVoiceRouting.clear();
         assertEquals(AcousticVoiceSnapshot.empty(), VeiledVoiceRouting.snapshot());
+        assertTrue(VeiledVoiceRouting.metrics().pluginRegistered());
+        assertEquals(new VoiceRoutingMetrics(true, 0, 0, 0, 0, 0, 0, 0, "none"), VeiledVoiceRouting.metrics());
     }
 }

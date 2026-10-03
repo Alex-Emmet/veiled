@@ -17,7 +17,15 @@ public final class NightRoomIndex {
         return room == NO_ROOM ? null : new AcousticRoomId(room);
     }
 
-    int roomAtIndex(int index) {
+    public int roomAtIndex(int index) {
         return index < 0 || index >= roomByCell.length ? NO_ROOM : roomByCell[index];
+    }
+
+    int[] copyRooms() { return roomByCell.clone(); }
+
+    static NightRoomIndex fromRooms(AcousticGrid grid, int[] rooms) {
+        if (rooms.length != grid.cellCount()) throw new IllegalArgumentException("Room array size mismatch");
+        for (int room : rooms) if (room < NO_ROOM) throw new IllegalArgumentException("Invalid night room ID");
+        return new NightRoomIndex(grid, rooms.clone());
     }
 }

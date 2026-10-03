@@ -22,20 +22,8 @@ public interface InformationDomain {
         return values;
     }
 
-    default boolean hasAlternative(GameSession session, ObservationRequest request) {
-        InformationValue truth = request.mechanicalValue();
-        return validatedCandidates(session, request).stream().anyMatch(value -> !value.equals(truth));
-    }
-
     default List<InformationValue> validatedUnreliableCandidates(GameSession session, ObservationRequest request) {
         return validatedCandidates(session, request);
     }
 
-    default InformationValue sample(GameSession session, ObservationRequest request) {
-        return session.random().choose(validatedCandidates(session, request));
-    }
-
-    default InformationValue sampleUnreliable(GameSession session, ObservationRequest request) {
-        return session.random().choose(validatedUnreliableCandidates(session, request));
-    }
 }

@@ -16,6 +16,7 @@ import net.methanium.veiled.game.ability.AbilityIntent;
 import net.methanium.veiled.game.ability.UseResetPolicy;
 import net.methanium.veiled.game.ability.AbilityTarget;
 import net.methanium.veiled.game.action.ActionEngine;
+import net.methanium.veiled.game.action.CollectiveNightActionService;
 import net.methanium.veiled.game.action.AbilityExecutor;
 import net.methanium.veiled.game.action.AbilityResolution;
 import net.methanium.veiled.game.action.EffectResolver;
@@ -66,6 +67,7 @@ public final class GameSession {
     private final Map<UUID, GamePlayer> players;
 
     private final ActionEngine actions;
+    private final CollectiveNightActionService collectiveNightActions;
     private final StatusService statusService;
     private final net.methanium.veiled.game.ability.AbilitySuppressionService suppressions;
     private final MeetingController meeting;
@@ -130,6 +132,7 @@ public final class GameSession {
         this.abilityExecutor = new AbilityExecutor(this);
         this.effectResolver = new EffectResolver(this);
         this.actions = new ActionEngine(this, abilityExecutor, effectResolver);
+        this.collectiveNightActions = new CollectiveNightActionService(this);
         NightResolver nightResolver = new NightResolver(this, abilityExecutor, effectResolver);
         this.statusService = new StatusService(this);
         this.suppressions = new net.methanium.veiled.game.ability.AbilitySuppressionService(this);
@@ -280,6 +283,7 @@ public final class GameSession {
     public EffectResolver effects() { return effectResolver; }
     public GameEventBus events() { return events; }
     public ActionEngine actions() { return actions; }
+    public CollectiveNightActionService collectiveNightActions() { return collectiveNightActions; }
     public MatchViews views() { return views; }
     public MatchHost host() { return host; }
 
@@ -359,13 +363,21 @@ public final class GameSession {
 
     public void selectAbility(UUID actor, UUID abilityInstance, AbilityTarget target) {
         requireParticipant(actor);
-        actions.select(actor, abilityInstance, target);
+        if (collectiveNightActions.handles(abilityInstance)) {
+            collectiveNightActions.select(actor, abilityInstance, target);
+        } else {
+            actions.select(actor, abilityInstance, target);
+        }
         views.publishAll();
     }
 
     public void clearNightDecision(UUID actor, UUID abilityInstance) {
         requireParticipant(actor);
-        actions.clearNightDecision(actor, abilityInstance);
+        if (collectiveNightActions.handles(abilityInstance)) {
+            collectiveNightActions.clear(actor, abilityInstance);
+        } else {
+            actions.clearNightDecision(actor, abilityInstance);
+        }
         views.publishAll();
     }
 
@@ -380,6 +392,7 @@ public final class GameSession {
 
     public void passAbility(UUID actor, UUID abilityInstance) {
         requireParticipant(actor);
+        if (collectiveNightActions.handles(abilityInstance)) throw new GameRuleException("ABILITY_REQUIRES_CHOICE");
         actions.passNightAbility(actor, abilityInstance);
         views.publishAll();
     }

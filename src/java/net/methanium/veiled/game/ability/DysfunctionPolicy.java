@@ -5,5 +5,8 @@ public enum DysfunctionPolicy {
     NO_EFFECT,
 
     /** Informational output remains plausible but may not be truthful. */
-    UNRELIABLE_INFORMATION
+    UNRELIABLE_INFORMATION,
+
+    /** Structural rules resolve normally even when the owner is poisoned or the ability is a dud. */
+    UNAFFECTED
 }

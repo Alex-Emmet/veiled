@@ -1,0 +1,83 @@
+package net.methanium.veiled.acoustic;
+
+import java.io.*;
+import java.util.ArrayList;
+import net.minecraft.core.BlockPos;
+
+public final class AcousticTopologyCodec {
+    private static final String MAGIC = "VEILED_ACOUSTICS";
+    private static final int FORMAT_VERSION = 1;
+
+    private AcousticTopologyCodec() {}
+
+    public static void write(OutputStream output, AcousticTopology topology) throws IOException {
+        var data = new DataOutputStream(new BufferedOutputStream(output));
+        var grid = topology.grid();
+        data.writeUTF(MAGIC);
+        data.writeInt(FORMAT_VERSION);
+        data.writeInt(grid.minX());
+        data.writeInt(grid.minY());
+        data.writeInt(grid.minZ());
+        data.writeInt(grid.sizeX());
+        data.writeInt(grid.sizeY());
+        data.writeInt(grid.sizeZ());
+        byte[] cells = grid.copyEncodedCells();
+        data.writeInt(cells.length);
+        data.write(cells);
+        int[] rooms = topology.nightRooms().copyRooms();
+        data.writeInt(rooms.length);
+        for (int room : rooms) data.writeInt(room);
+        data.writeInt(topology.roomBorderPositions().size());
+        for (var border : topology.roomBorderPositions()) data.writeLong(border.asLong());
+        data.writeInt(topology.portals().size());
+        for (var portal : topology.portals()) {
+            data.writeLong(portal.position().asLong());
+            data.writeUTF(portal.kind().name());
+        }
+        data.flush();
+    }
+
+    public static AcousticTopology read(InputStream input) throws IOException {
+        var data = new DataInputStream(new BufferedInputStream(input));
+        if (!MAGIC.equals(data.readUTF())) throw new IOException("Incorrect acoustic artifact magic");
+        if (data.readInt() != FORMAT_VERSION) throw new IOException("Unsupported acoustic artifact version");
+        try {
+            int minX = data.readInt(), minY = data.readInt(), minZ = data.readInt();
+            int sizeX = data.readInt(), sizeY = data.readInt(), sizeZ = data.readInt();
+            if (sizeX <= 0 || sizeY <= 0 || sizeZ <= 0) throw new IOException("Invalid acoustic bounds");
+            int count = Math.multiplyExact(Math.multiplyExact(sizeX, sizeY), sizeZ);
+            if (data.readInt() != count) throw new IOException("Acoustic cell count mismatch");
+            // Read incrementally so a truncated file cannot allocate its claimed volume up front.
+            byte[] cells = data.readNBytes(count);
+            if (cells.length != count) throw new EOFException("Truncated acoustic cells");
+            var grid = AcousticGrid.fromEncoded(minX, minY, minZ, sizeX, sizeY, sizeZ, cells);
+            if (data.readInt() != count) throw new IOException("Acoustic room count mismatch");
+            int[] rooms = new int[count];
+            for (int i = 0; i < count; i++) rooms[i] = data.readInt();
+            int borderCount = readLength(data, count);
+            var borders = new ArrayList<BlockPos>();
+            for (int i = 0; i < borderCount; i++) {
+                var border = BlockPos.of(data.readLong());
+                if (grid.typeAt(border) != AcousticCellType.ROOM_BORDER) throw new IOException("Invalid acoustic border");
+                borders.add(border);
+            }
+            int portalCount = readLength(data, count);
+            var portals = new ArrayList<PortalDescriptor>();
+            for (int i = 0; i < portalCount; i++) {
+                var pos = BlockPos.of(data.readLong());
+                var kind = PortalKind.valueOf(data.readUTF());
+                if (grid.typeAt(pos) != AcousticCellType.PORTAL) throw new IOException("Invalid acoustic portal");
+                portals.add(new PortalDescriptor(pos, kind));
+            }
+            return new AcousticTopology(grid, NightRoomIndex.fromRooms(grid, rooms), borders, portals);
+        } catch (IllegalArgumentException | ArithmeticException failure) {
+            throw new IOException("Invalid acoustic topology", failure);
+        }
+    }
+
+    private static int readLength(DataInputStream data, int maximum) throws IOException {
+        int length = data.readInt();
+        if (length < 0 || length > maximum) throw new IOException("Invalid acoustic array length");
+        return length;
+    }
+}

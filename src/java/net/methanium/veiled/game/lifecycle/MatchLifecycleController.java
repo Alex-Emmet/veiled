@@ -91,6 +91,7 @@ public final class MatchLifecycleController {
         session.journal().beginNight();
         session.resetAbilityUses(UseResetPolicy.EACH_NIGHT);
         session.actions().beginNight();
+        session.collectiveNightActions().beginNight();
         session.host().freezeAtMidnight();
         phases.beginOpenEnded(MatchPhase.NIGHT_SELECTION, tick);
         session.grimoire().captureNightOpportunities();
@@ -111,6 +112,7 @@ public final class MatchLifecycleController {
         if (!session.actions().allNightDecisionsResolved()) {
             throw new IllegalStateException("Night closed with unresolved decisions");
         }
+        session.collectiveNightActions().lock();
         phases.begin(MatchPhase.NIGHT_RESOLUTION, currentTick, 0);
         session.views().publishAll();
     }
@@ -118,6 +120,7 @@ public final class MatchLifecycleController {
     public void forceCloseNightSelection() {
         if (phase() != MatchPhase.NIGHT_SELECTION) throw new IllegalStateException("Not during night selection");
         int forcedDecisions = session.actions().forceResolveNightDecisions();
+        forcedDecisions += session.collectiveNightActions().forceResolveUnresolved();
         int forcedReady = session.actions().forceReadyAll();
         closeNight();
         session.audit("admin_force_night_selection", "decisions=" + forcedDecisions + ",ready=" + forcedReady);

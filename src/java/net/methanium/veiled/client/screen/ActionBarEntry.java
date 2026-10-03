@@ -51,7 +51,7 @@ record PromptActionBarEntry(PendingPromptView prompt) implements ActionBarEntry 
     @Override public TargetSpec targetSpec() { return prompt.targetSpec(); }
     @Override public ActionBarVisualState visualState() {
         return prompt.choiceRequirement() == ChoiceRequirement.REQUIRED
-            ? ActionBarVisualState.BLOCKING_PROMPT : ActionBarVisualState.AVAILABLE;
+            ? ActionBarVisualState.BLOCKING_PROMPT : ActionBarVisualState.UNRESOLVED;
     }
     @Override public String shortLabel() {
         String id = prompt.abilityId();

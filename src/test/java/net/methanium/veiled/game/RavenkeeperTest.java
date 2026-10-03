@@ -16,13 +16,8 @@ import net.methanium.veiled.game.DeathCause;
 import net.methanium.veiled.game.event.GameEvent;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.prompt.PendingAbilityPrompt;
-import net.methanium.veiled.game.role.RoleArchetype;
-import net.methanium.veiled.game.role.RoleDefinition;
 import net.methanium.veiled.game.role.RoleInstance;
 import net.methanium.veiled.game.role.RoleRegistry;
-import net.methanium.veiled.game.role.RoleSetupHooks;
-import net.methanium.veiled.game.role.RosterModifiers;
-import net.methanium.veiled.game.role.Team;
 import net.methanium.veiled.game.death.DeathRecord;
 import net.methanium.veiled.server.GameRuleException;
 
@@ -39,7 +34,7 @@ class RavenkeeperTest {
         GamePlayer ravenkeeper = session.players().getFirst();
         GamePlayer target = session.players().get(1);
         ravenkeeper.setRole(new RoleInstance(RoleRegistry.get("ravenkeeper")));
-        target.setRole(new RoleInstance(role("target")));
+        target.setRole(new RoleInstance(RoleRegistry.get("chef")));
         ravenkeeper.abilities().add(new AbilityInstance(AbilityRegistry.get("ravenkeeper_info")));
         ravenkeeper.markDead();
 
@@ -65,8 +60,8 @@ class RavenkeeperTest {
         GamePlayer ravenkeeper = session.players().getFirst();
         GamePlayer deadTarget = session.players().get(1);
         ravenkeeper.setRole(new RoleInstance(RoleRegistry.get("ravenkeeper")));
-        deadTarget.setRole(new RoleInstance(role("dead_target")));
-        session.players().get(2).setRole(new RoleInstance(role("living_target")));
+        deadTarget.setRole(new RoleInstance(RoleRegistry.get("monk")));
+        session.players().get(2).setRole(new RoleInstance(RoleRegistry.get("chef")));
         ravenkeeper.abilities().add(new AbilityInstance(AbilityRegistry.get("ravenkeeper_info")));
         ravenkeeper.markDead();
         deadTarget.markDead();
@@ -86,8 +81,8 @@ class RavenkeeperTest {
         GamePlayer ravenkeeper = session.players().getFirst();
         GamePlayer deadTarget = session.players().get(1);
         ravenkeeper.setRole(new RoleInstance(RoleRegistry.get("ravenkeeper")));
-        deadTarget.setRole(new RoleInstance(role("dead_target")));
-        session.players().get(2).setRole(new RoleInstance(role("living_target")));
+        deadTarget.setRole(new RoleInstance(RoleRegistry.get("monk")));
+        session.players().get(2).setRole(new RoleInstance(RoleRegistry.get("chef")));
         ravenkeeper.abilities().add(new AbilityInstance(AbilityRegistry.get("ravenkeeper_info")));
         ravenkeeper.markDead();
         deadTarget.markDead();
@@ -107,7 +102,7 @@ class RavenkeeperTest {
         GamePlayer owner = session.players().getFirst();
         GamePlayer target = session.players().get(1);
         owner.setRole(new RoleInstance(RoleRegistry.get("ravenkeeper")));
-        target.setRole(new RoleInstance(role("target")));
+        target.setRole(new RoleInstance(RoleRegistry.get("chef")));
         owner.abilities().add(new AbilityInstance(AbilityRegistry.get("ravenkeeper_info")));
         owner.markDead();
         owner.setConnected(false);
@@ -125,7 +120,7 @@ class RavenkeeperTest {
     void connectedOwnerKeepsRequiredPromptAfterTimeout() {
         GameSession session = TestSessionFactory.create(2);
         GamePlayer owner = session.players().getFirst();
-        session.players().get(1).setRole(new RoleInstance(role("target")));
+        session.players().get(1).setRole(new RoleInstance(RoleRegistry.get("chef")));
         owner.setRole(new RoleInstance(RoleRegistry.get("ravenkeeper")));
         owner.abilities().add(new AbilityInstance(AbilityRegistry.get("ravenkeeper_info")));
         owner.markDead();
@@ -137,9 +132,4 @@ class RavenkeeperTest {
         assertTrue(session.prompts().hasPending());
     }
 
-    private static RoleDefinition role(String id) {
-        return new RoleDefinition(id, "", "", Team.GOOD, RoleArchetype.VILLAGER, List.of(),
-            RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE,
-            List.of(), List.of());
-    }
 }

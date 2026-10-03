@@ -1,0 +1,13 @@
+package net.methanium.veiled.voice;
+
+public record VoiceRoutingMetrics(
+    boolean pluginRegistered,
+    long entityProximityEvents,
+    long locationalProximityEvents,
+    long staticProximityEvents,
+    long proximityAllowed,
+    long proximityCancelled,
+    long bypassCancelled,
+    long unhandledMatchEvents,
+    String lastUnhandledSource
+) {}

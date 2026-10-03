@@ -27,7 +27,7 @@ class AcousticCompilationTest {
     @Test void boundedScanAndRoomsRequireMultipleStepsAndOutsideCylinderStaysSolid() {
         var reads = new AtomicInteger();
         var job = airJob(reads);
-        var budget = new AcousticCompilationBudget(2, 3);
+        var budget = new AcousticCompilationBudget(2, 1_000_000_000);
         assertEquals(AcousticCompilationJob.Phase.SCANNING, job.phase());
         job.step(budget);
         assertFalse(job.future().isDone());
@@ -59,7 +59,7 @@ class AcousticCompilationTest {
             if (pos.equals(gate)) return Blocks.OAK_FENCE_GATE.defaultBlockState();
             return Blocks.AIR.defaultBlockState();
         }, -64, 319);
-        while (!job.future().isDone()) job.step(new AcousticCompilationBudget(5, 5));
+        while (!job.future().isDone()) job.step(new AcousticCompilationBudget(5, 1_000_000_000));
         var topology = job.future().join();
         assertEquals(List.of(border), topology.roomBorderPositions());
         assertSame(topology.roomBorderPositions(), topology.roomBorderPositions());
@@ -71,20 +71,20 @@ class AcousticCompilationTest {
 
     @Test void failuresAndCancellationCompleteFuturesExceptionally() {
         var job = new AcousticCompilationJob(map(), pos -> { throw new IllegalStateException("read failed"); }, -64, 319);
-        job.step(new AcousticCompilationBudget(75, 1));
+        job.step(new AcousticCompilationBudget(75, 1_000_000_000));
         assertEquals(AcousticCompilationJob.Phase.FAILED, job.phase());
         assertTrue(job.future().isCompletedExceptionally());
         var reads = new AtomicInteger();
         var cancelled = airJob(reads);
         cancelled.cancel();
-        cancelled.step(new AcousticCompilationBudget(75, 1));
+        cancelled.step(new AcousticCompilationBudget(75, 1_000_000_000));
         assertEquals(AcousticCompilationJob.Phase.CANCELLED, cancelled.phase());
         assertTrue(cancelled.future().isCompletedExceptionally());
         assertEquals(0, reads.get());
     }
 
     @Test void editorRevisionsDeduplicateCacheAndRuntimeReleaseClearsAllWork() {
-        var compiler = new AcousticCompilationCoordinator(new AcousticCompilationBudget(5, 5));
+        var compiler = new AcousticCompilationCoordinator(new AcousticCompilationBudget(5, 1_000_000_000));
         var key = AcousticCompilationKey.editor("editor_test", 0, 0);
         var reads = new AtomicInteger();
         var first = compiler.submit(key, () -> airJob(reads));
@@ -106,5 +106,28 @@ class AcousticCompilationTest {
         int before = reads.get();
         compiler.tick();
         assertEquals(before, reads.get());
+    }
+
+    @Test void roomWorkerCannotCompletePublicTopologyUntilServerStepsAgain() {
+        var tasks = new java.util.ArrayList<Runnable>();
+        var job = new AcousticCompilationJob(map(), pos -> Blocks.AIR.defaultBlockState(), -64, 319, tasks::add);
+        job.step(new AcousticCompilationBudget(1000, 1_000_000_000));
+        assertEquals(AcousticCompilationJob.Phase.BUILDING_ROOMS, job.progress().phase());
+        assertEquals(1, tasks.size());
+        assertFalse(job.future().isDone());
+        tasks.getFirst().run();
+        assertFalse(job.future().isDone());
+        job.step(new AcousticCompilationBudget(1000, 1_000_000_000));
+        assertTrue(job.future().isDone());
+    }
+
+    @Test void cancelledQueuedRoomWorkerNeverPublishesTopology() {
+        var tasks = new java.util.ArrayList<Runnable>();
+        var job = new AcousticCompilationJob(map(), pos -> Blocks.AIR.defaultBlockState(), -64, 319, tasks::add);
+        job.step(new AcousticCompilationBudget(1000, 1_000_000_000));
+        job.cancel();
+        tasks.getFirst().run();
+        assertTrue(job.future().isCompletedExceptionally());
+        assertEquals(AcousticCompilationJob.Phase.CANCELLED, job.phase());
     }
 }

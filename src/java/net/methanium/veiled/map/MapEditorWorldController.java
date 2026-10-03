@@ -32,6 +32,33 @@ public final class MapEditorWorldController {
     private final EditorRuntimeRegistry runtimes;
     private final Map<String, RuntimeMap> deferredCleanup = new HashMap<>();
     private final Map<UUID, PendingEditor> pending = new HashMap<>();
+    private final Map<UUID, PendingMapSave> pendingSaves = new HashMap<>();
+
+    private static final class PendingMapSave {
+        final MapSaveRequest request;
+        final RuntimeMap runtime;
+        final long startedTick;
+        CompletableFuture<net.methanium.veiled.acoustic.AcousticTopology> compilation;
+        CompletableFuture<Void> result;
+
+        PendingMapSave(MapSaveRequest request, RuntimeMap runtime, long startedTick) {
+            this.request = request;
+            this.runtime = runtime;
+            this.startedTick = startedTick;
+        }
+    }
+
+    public boolean hasPendingSave(UUID editor) { return pendingSaves.containsKey(editor); }
+
+    public java.util.List<String> saveDiagnostics() {
+        return pendingSaves.values().stream().map(save -> {
+            var request = save.request;
+            var key = net.methanium.veiled.acoustic.AcousticCompilationKey.editor(save.runtime.runtimeId(),
+                request.draftRevision(), request.worldRevision());
+            var progress = worlds.editorAcousticProgress(key);
+            return "map save=" + request.definition().id() + ", progress=" + progress.map(Object::toString).orElse("finishing");
+        }).toList();
+    }
 
     private static final class PendingEditor {
         final ServerPlayer editor;
@@ -93,7 +120,7 @@ public final class MapEditorWorldController {
             Math.max(1L, legacy.revision() + 1L), legacy.meetingArea());
         queue(administrator, mapId, worlds.createMigrationWorldAsync(legacy, administrator.getUUID()),
             runtime -> {
-                revisionCommitter.commit(runtime, migrated, () -> repository.save(migrated));
+                revisionCommitter.commitDraft(runtime, migrated, () -> repository.save(migrated));
                 administrator.sendSystemMessage(Component.literal("Migrated map '" + mapId + "' to a Veiled template."));
             }, false);
     }
@@ -211,6 +238,12 @@ public final class MapEditorWorldController {
     }
 
     public void tick() {
+        for (var save : java.util.List.copyOf(pendingSaves.values())) {
+            if (server.getTickCount() - save.startedTick > worlds.preparationTimeouts().acousticTicks()) {
+                save.result.completeExceptionally(new VeiledOperationException("Map acoustic compilation timed out."));
+                worlds.cancelPreparation(save.runtime);
+            }
+        }
         for (PendingEditor work : java.util.List.copyOf(pending.values())) {
             if (work.ready == null) continue;
             if (!work.ready.isDone()) continue;
@@ -257,25 +290,76 @@ public final class MapEditorWorldController {
         saveAndExitPrepared(editor, maps.prepareSave(editor));
     }
 
-    public void checkpoint(ServerPlayer editor, MapDefinition definition) {
-        RuntimeMap runtime = runtimes.require(editor.getUUID());
-        revisionCommitter.commit(runtime, definition, () -> maps.commitCheckpoint(editor, definition));
+    public CompletableFuture<Void> checkpoint(ServerPlayer editor, MapDefinition definition) {
+        return beginPublishedSave(editor, definition, false);
     }
 
     public void checkpointDraft(ServerPlayer editor, MapDefinition definition) {
+        if (hasPendingSave(editor.getUUID())) throw new VeiledOperationException("A map save is already in progress.");
         RuntimeMap runtime = runtimes.require(editor.getUUID());
-        revisionCommitter.commit(runtime, definition, () -> maps.commitDraftCheckpoint(editor, definition));
+        revisionCommitter.commitDraft(runtime, definition, () -> maps.commitDraftCheckpoint(editor, definition));
     }
 
-    public void saveAndExitPrepared(ServerPlayer editor, MapDefinition definition) {
-        RuntimeMap runtime = runtimes.require(editor.getUUID());
-        revisionCommitter.commit(runtime, definition, () -> maps.commitSave(editor, definition));
-        if (!evacuateAndReleaseOrDefer(editor, runtime, "Saved map " + definition.id())) {
-            throw new VeiledOperationException("Map was saved, but its editor runtime could not be released. The runtime was queued for cleanup.");
+    public CompletableFuture<Void> saveAndExitPrepared(ServerPlayer editor, MapDefinition definition) {
+        return beginPublishedSave(editor, definition, true);
+    }
+
+    private CompletableFuture<Void> beginPublishedSave(ServerPlayer editor, MapDefinition definition, boolean exitAfterSave) {
+        UUID id = editor.getUUID();
+        if (hasPendingSave(id)) throw new VeiledOperationException("A map save is already in progress.");
+        RuntimeMap runtime = runtimes.require(id);
+        var status = maps.status(id);
+        long worldRevision = runtimes.worldRevision(id);
+        var request = new MapSaveRequest(id, status.sessionId(), status.draftRevision(), worldRevision, definition, exitAfterSave);
+        var save = new PendingMapSave(request, runtime, server.getTickCount());
+        pendingSaves.put(id, save);
+        try {
+            save.compilation = worlds.compileEditorAcoustics(runtime, definition,
+                net.methanium.veiled.acoustic.AcousticCompilationKey.editor(runtime.runtimeId(), status.draftRevision(), worldRevision));
+            save.result = save.compilation.thenAcceptAsync(topology -> {
+                if (pendingSaves.get(id) != save) throw new VeiledOperationException("Map save was cancelled.");
+                requireSaveStillCurrent(request);
+                var report = new net.methanium.veiled.acoustic.AcousticMapValidator().validate(definition, topology);
+                if (!report.valid()) throw new VeiledOperationException("Cannot publish map: " + report.issues().stream()
+                    .map(net.methanium.veiled.map.validation.ValidationIssue::diagnostic).toList());
+                revisionCommitter.commitPublished(runtime, definition, topology, () -> {
+                    if (exitAfterSave) maps.commitSave(editor, definition);
+                    else maps.commitCheckpoint(editor, definition);
+                });
+                if (exitAfterSave && !evacuateAndReleaseOrDefer(editor, runtime, "Saved map " + definition.id())) {
+                    throw new VeiledOperationException("Map was saved, but its editor runtime could not be released.");
+                }
+            }, server);
+            save.result.whenComplete((ignored, failure) -> pendingSaves.remove(id, save));
+            return save.result;
+        } catch (RuntimeException failure) {
+            pendingSaves.remove(id, save);
+            throw failure;
         }
     }
 
+    private void requireSaveStillCurrent(MapSaveRequest request) {
+        var current = maps.status(request.editor());
+        if (current == null || !current.sessionId().equals(request.sessionId())) {
+            throw new VeiledOperationException("The map editor session changed while the map was compiling.");
+        }
+        if (current.draftRevision() != request.draftRevision()) {
+            throw new VeiledOperationException("The map definition changed while saving. Save again.");
+        }
+        if (runtimes.worldRevision(request.editor()) != request.worldRevision()) {
+            throw new VeiledOperationException("Map blocks changed while saving. Save again.");
+        }
+    }
+
+    private void cancelSave(UUID editorId) {
+        var save = pendingSaves.remove(editorId);
+        if (save == null) return;
+        save.result.cancel(false);
+        worlds.cancelPreparation(save.runtime);
+    }
+
     public void cancel(ServerPlayer editor) {
+        cancelSave(editor.getUUID());
         PendingEditor work = pending.get(editor.getUUID());
         if (work != null) {
             work.cancelled = true;
@@ -307,6 +391,7 @@ public final class MapEditorWorldController {
     }
 
     public void deferDisconnected(UUID editorId) {
+        cancelSave(editorId);
         PendingEditor work = pending.get(editorId);
         if (work != null) work.cancelled = true;
         RuntimeMap runtime = runtimes.remove(editorId);
@@ -362,6 +447,7 @@ public final class MapEditorWorldController {
     }
 
     public void shutdown() {
+        for (UUID editorId : java.util.List.copyOf(pendingSaves.keySet())) cancelSave(editorId);
         for (PendingEditor work : java.util.List.copyOf(pending.values())) {
             work.cancelled = true;
             server.managedBlock(work.created::isDone);

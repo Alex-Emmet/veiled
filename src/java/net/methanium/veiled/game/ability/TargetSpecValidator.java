@@ -4,8 +4,15 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 
+import net.methanium.veiled.game.GameSession;
+import net.methanium.veiled.game.player.GamePlayer;
+
 public final class TargetSpecValidator {
     private TargetSpecValidator() {}
+
+    public static boolean valid(GameSession session, GamePlayer actor, TargetSpec spec, AbilityTarget target) {
+        return valid(new TargetValidationContext(session, actor, null, spec.lifeView()), spec, target);
+    }
 
     public static boolean valid(TargetValidationContext context, TargetSpec spec, AbilityTarget target) {
         if (spec == null || target == null) return false;

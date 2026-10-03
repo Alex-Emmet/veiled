@@ -20,6 +20,7 @@ class AcousticMapValidatorTest {
         var shared = AcousticTestGrid.topology(cells);
         assertTrue(assertThrows(IllegalStateException.class, () -> new RuntimePositionPlanBuilder().build(map(), shared))
             .getMessage().contains("Player slots 0 and 1 share the same night room"));
+        cells = AcousticPathfinderTest.line(2, AcousticCellType.AIR);
         cells.set(cells.index(BlockPos.ZERO), AcousticCellType.SOLID);
         assertFalse(new AcousticMapValidator().validate(map(), AcousticTestGrid.topology(cells)).valid());
     }

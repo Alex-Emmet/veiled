@@ -86,6 +86,7 @@ final class CorePublicNightHistory {
                 if (abilities.contains("imp_kill") || abilities.contains("fang_gu_kill")) attacks = 1;
                 if (abilities.contains("shabaloth_kill")) attacks = 2;
                 if (abilities.contains("greater_imp_kill")) attacks = 2;
+                if (abilities.contains("hydra_resolve")) attacks = 2;
                 if (abilities.contains("po_kill")) attacks = session.round() > 1 ? 3 : 1;
                 if (abilities.contains("godfather_kill") && !session.ledger().deathsToday(session.round()).isEmpty()) attacks = 1;
             }
