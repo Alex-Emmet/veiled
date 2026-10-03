@@ -141,6 +141,7 @@ public final class VeiledNetworking {
                     }
                     switch (payload.action()) {
                         case net.methanium.veiled.map.MapEditorAction.Save ignored -> manager.saveMapEditor(player);
+                        case net.methanium.veiled.map.MapEditorAction.SaveDraft ignored -> manager.saveMapDraft(player);
                         case net.methanium.veiled.map.MapEditorAction.SaveAndExit ignored -> manager.saveAndExitMapEditor(player);
                         case net.methanium.veiled.map.MapEditorAction.Cancel ignored -> manager.cancelMapEditor(player);
                         default -> manager.mapAdmin().applyAction(

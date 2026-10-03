@@ -19,6 +19,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
 
 public final class WorldPreparationService {
     public PositionRegion prepareNewEditor(ServerLevel level, PositionRegion preferredOrigin) {
+        if (preferredOrigin == null) preferredOrigin = new PositionRegion(0.5, 64, 0.5, 0, 0, 1.5);
         int x = Mth.floor(preferredOrigin.x());
         int z = Mth.floor(preferredOrigin.z());
         level.getChunk(SectionPos.blockToSectionCoord(x), SectionPos.blockToSectionCoord(z));
@@ -34,6 +35,7 @@ public final class WorldPreparationService {
     }
 
     public CompletableFuture<Void> prepareNewEditorAsync(ServerLevel level, PositionRegion origin) {
+        if (origin == null) origin = new PositionRegion(0.5, 64, 0.5, 0, 0, 1.5);
         return loadChunks(level, Set.of(ChunkPos.pack(
             SectionPos.blockToSectionCoord(Mth.floor(origin.x())),
             SectionPos.blockToSectionCoord(Mth.floor(origin.z())))));

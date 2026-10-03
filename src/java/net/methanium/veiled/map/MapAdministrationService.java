@@ -40,6 +40,8 @@ public final class MapAdministrationService {
     public void requireCanEdit(ServerPlayer admin, String id) { editor().requireCanEdit(admin, id); }
     public void save(ServerPlayer admin) { editor().save(admin); }
     public MapDefinition prepareSave(ServerPlayer admin) { return editor().prepareSave(admin); }
+    public MapDefinition prepareDraftSave(ServerPlayer admin) { return editor().prepareDraftSave(admin); }
+    public void commitDraftCheckpoint(ServerPlayer admin, MapDefinition definition) { editor().commitCheckpoint(admin, definition, true); }
     public void commitSave(ServerPlayer admin, MapDefinition definition) { editor().commitSave(admin, definition); }
     public void commitCheckpoint(ServerPlayer admin, MapDefinition definition) { editor().commitCheckpoint(admin, definition); }
     public void cancel(ServerPlayer admin) { editor().cancel(admin); }

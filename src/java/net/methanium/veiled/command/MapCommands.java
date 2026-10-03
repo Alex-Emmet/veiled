@@ -26,6 +26,8 @@ final class MapCommands {
             .then(Commands.literal("list").executes(context -> {
                 var maps = CommandManagers.require(context.getSource()).maps();
                 CommandOutput.send(context.getSource(), "Maps: " + maps.all().stream().map(MapDefinition::id).sorted().toList());
+                CommandOutput.send(context.getSource(), "Draft checkpoints: " + maps.editableMaps().stream()
+                    .filter(map -> maps.getDraft(map.id()) != null).map(MapDefinition::id).sorted().toList());
                 if (!maps.legacyMaps().isEmpty()) {
                     CommandOutput.send(context.getSource(), "Legacy maps requiring migration: " + maps.legacyMaps().stream()
                         .map(map -> map.id() + " -> " + map.worldTemplateId()).sorted().toList());
@@ -72,7 +74,7 @@ final class MapCommands {
             .then(Commands.literal("delete").requires(CommandAccess::administrator)
                 .then(Commands.argument("id", StringArgumentType.word()).suggests((context, builder) -> {
                     var manager = CommandManagers.require(context.getSource());
-                    return CommandSuggestions.suggest(builder, manager.maps().all().stream()
+                    return CommandSuggestions.suggest(builder, manager.maps().editableMaps().stream()
                         .filter(map -> !map.id().equals(manager.waitingConfig().mapId()))
                         .filter(map -> !manager.maps().templateUsedByOtherMap(map.worldTemplateId(), map.id())).map(MapDefinition::id));
                 })

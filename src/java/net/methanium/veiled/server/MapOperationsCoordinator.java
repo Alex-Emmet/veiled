@@ -106,6 +106,10 @@ final class MapOperationsCoordinator {
         if (selected) manager.configuration.gameSettingsChanged();
     }
 
+    void saveMapDraft(ServerPlayer editor) {
+        manager.editorWorlds.checkpointDraft(editor, manager.mapAdmin.prepareDraftSave(editor));
+    }
+
     void saveAndExitMapEditor(ServerPlayer editor) {
         MapDefinition definition = manager.mapAdmin.prepareSave(editor);
         boolean selected = definition.id().equals(manager.configuration.waitingConfig.mapId());
@@ -147,13 +151,13 @@ final class MapOperationsCoordinator {
         return manager.isWaitingOperational() && !manager.mapAdmin.hasActiveSessions() && !manager.editorWorlds.hasPendingPreparation()
             && !manager.editorWorlds.hasRegisteredRuntimes() && !manager.editorWorlds.hasDeferredCleanup()
             && manager.previews.mapPreviews.isEmpty() && manager.previews.pendingPreviews.isEmpty() && manager.previews.deferredPreviewCleanup.isEmpty()
-            && !manager.shutdown.hasPendingCleanup() && manager.maps.all().stream().anyMatch(map -> !map.id().equals(manager.configuration.waitingConfig.mapId())
+            && !manager.shutdown.hasPendingCleanup() && manager.maps.editableMaps().stream().anyMatch(map -> !map.id().equals(manager.configuration.waitingConfig.mapId())
                 && !manager.maps.templateUsedByOtherMap(map.worldTemplateId(), map.id()));
     }
 
     void deleteMap(String id) {
         manager.requireWaiting();
-        MapDefinition map = manager.maps.require(id);
+        MapDefinition map = manager.maps.requireEditable(id);
         if (id.equals(manager.configuration.waitingConfig.mapId())) throw new VeiledOperationException("Select another map before deleting this one.");
         if (!canDeleteMapNow()) {
             throw new VeiledOperationException("Close editors and previews and finish cleanup before deleting a map.");

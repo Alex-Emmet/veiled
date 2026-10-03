@@ -253,6 +253,9 @@ class NightDecisionTest {
     }
 
     private AbilityInstance addImmediateNightAbility() {
+        net.methanium.veiled.game.role.RoleRegistry.initialize();
+        actor.setRole(new net.methanium.veiled.game.role.RoleInstance(
+            net.methanium.veiled.game.role.RoleRegistry.get("mayor")));
         AbilityInstance instance = new AbilityInstance(immediateNightDefinition());
         actor.abilities().add(instance);
         return instance;

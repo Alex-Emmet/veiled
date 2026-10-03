@@ -7,28 +7,46 @@ public final class RoleSetupConstraints {
     private RoleSetupConstraints() {}
 
     public static RoleSetupConstraint alternativeSubjects(int amount) {
-        return context -> context.roster().actualCounts().total() > amount + 1 ? Optional.empty()
-            : Optional.of(context.owner().id() + " requires at least " + (amount + 2)
-                + " players so its starting subject set has an alternative.");
+        return new RoleSetupConstraint() {
+            @Override
+            public Optional<String> validate(RoleSetupConstraintContext context) {
+                return context.roster().actualCounts().total() > amount + 1 ? Optional.empty()
+                    : Optional.of(context.owner().id() + " requires at least " + (amount + 2)
+                        + " players so its starting subject set has an alternative.");
+            }
+
+            @Override
+            public boolean canComplete(RoleSetupConstraintContext context) {
+                return validate(context).isEmpty();
+            }
+        };
     }
 
     public static RoleSetupConstraint otherRegistrations(int minimum,
             Predicate<net.methanium.veiled.game.information.registration.RegistrationIdentity> predicate) {
-        return context -> {
-            var pool = context.configuration().possibleRoleIds().stream().map(context.content()::role).toList();
-            long subjects = context.roster().selectedRoles().stream()
-                .filter(role -> !role.id().equals(context.actualOwner().id()))
-                .filter(role -> {
-                    var identities = java.util.List.of(new net.methanium.veiled.game.information.registration.RegistrationIdentity(
-                        role.id(), role.team(), role.archetype()));
-                    for (var binding : role.registrationModifiers()) {
-                        identities = identities.stream().flatMap(identity -> binding.modifier().publicPossibilities(pool, identity).stream())
-                            .distinct().toList();
-                    }
-                    return !identities.isEmpty() && identities.stream().allMatch(predicate);
-                }).count();
-            return subjects >= minimum ? Optional.empty() : Optional.of(context.owner().id()
-                + " requires at least " + minimum + " other guaranteed starting registration subjects.");
+        return new RoleSetupConstraint() {
+            @Override
+            public Optional<String> validate(RoleSetupConstraintContext context) {
+                var pool = context.configuration().possibleRoleIds().stream().map(context.content()::role).toList();
+                long subjects = context.roster().selectedRoles().stream()
+                    .filter(role -> !role.id().equals(context.actualOwner().id()))
+                    .filter(role -> {
+                        var identities = java.util.List.of(new net.methanium.veiled.game.information.registration.RegistrationIdentity(
+                            role.id(), role.team(), role.archetype()));
+                        for (var binding : role.registrationModifiers()) {
+                            identities = identities.stream().flatMap(identity -> binding.modifier().publicPossibilities(pool, identity).stream())
+                                .distinct().toList();
+                        }
+                        return !identities.isEmpty() && identities.stream().allMatch(predicate);
+                    }).count();
+                return subjects >= minimum ? Optional.empty() : Optional.of(context.owner().id()
+                    + " requires at least " + minimum + " other guaranteed starting registration subjects.");
+            }
+
+            @Override
+            public boolean canComplete(RoleSetupConstraintContext context) {
+                return validate(context).isEmpty();
+            }
         };
     }
 

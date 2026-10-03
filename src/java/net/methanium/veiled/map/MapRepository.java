@@ -15,6 +15,7 @@ public final class MapRepository {
     private final MapStore store;
     private final Map<String, MapDefinition> maps = new LinkedHashMap<>();
     private final Map<String, MapDefinition> legacyMaps = new LinkedHashMap<>();
+    private final Map<String, MapDefinition> drafts = new LinkedHashMap<>();
 
     public MapRepository(MapStore store, MapValidationService validation) {
         this.store = store;
@@ -36,6 +37,25 @@ public final class MapRepository {
     }
 
     public MapDefinition get(String id) { return maps.get(id); }
+
+    public MapDefinition getDraft(String id) { return drafts.get(id); }
+
+    public MapDefinition getEditable(String id) {
+        MapDefinition map = maps.get(id), draft = drafts.get(id);
+        return draft != null && (map == null || draft.revision() > map.revision()) ? draft : map;
+    }
+
+    public MapDefinition requireEditable(String id) {
+        MapDefinition map = getEditable(id);
+        if (map == null) throw new IllegalArgumentException("Unknown map: " + id);
+        return map;
+    }
+
+    public Collection<MapDefinition> editableMaps() {
+        Map<String, MapDefinition> editable = new LinkedHashMap<>(maps);
+        drafts.keySet().forEach(id -> editable.put(id, getEditable(id)));
+        return List.copyOf(editable.values());
+    }
 
     public MapDefinition require(String id) {
         MapDefinition map = maps.get(id);
@@ -62,7 +82,7 @@ public final class MapRepository {
     }
 
     public boolean templateUsedByOtherMap(String templateId, String mapId) {
-        return maps.values().stream().anyMatch(map -> !map.id().equals(mapId)
+        return java.util.stream.Stream.concat(maps.values().stream(), drafts.values().stream()).anyMatch(map -> !map.id().equals(mapId)
             && map.worldTemplateId().equals(templateId));
     }
 
@@ -89,6 +109,11 @@ public final class MapRepository {
         maps.putAll(nextMaps);
         legacyMaps.clear();
         legacyMaps.putAll(nextLegacy);
+        drafts.clear();
+        for (MapDefinition draft : loaded.drafts()) {
+            MapDefinition published = maps.get(draft.id());
+            if (published == null || draft.revision() > published.revision()) drafts.put(draft.id(), draft);
+        }
     }
 
     public void save(MapDefinition map) {
@@ -96,16 +121,27 @@ public final class MapRepository {
             store.save(map);
             maps.put(map.id(), map);
             legacyMaps.remove(map.id());
+            drafts.remove(map.id());
         } catch (IOException exception) {
             throw new IllegalStateException("Unable to save map " + map.id(), exception);
         }
     }
 
     public void delete(String id) {
-        require(id);
+        requireEditable(id);
         try { store.delete(id); }
         catch (IOException failure) { throw new IllegalStateException("Unable to delete map " + id, failure); }
         maps.remove(id);
+        drafts.remove(id);
+    }
+
+    public void saveDraft(MapDefinition map) {
+        try {
+            store.saveDraft(map);
+            drafts.put(map.id(), map);
+        } catch (IOException exception) {
+            throw new IllegalStateException("Unable to save draft " + map.id(), exception);
+        }
     }
 
 }

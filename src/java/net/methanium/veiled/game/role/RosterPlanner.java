@@ -200,6 +200,33 @@ public final class RosterPlanner {
                     .filter(role -> role.archetype() == required.archetype()).count()
                     || candidatesByArchetype.get(required.archetype().ordinal()).stream()
                         .noneMatch(role -> role.id().equals(requiredRoleId))) return null;
+            selected.add(required);
+            candidatesByArchetype.get(required.archetype().ordinal()).remove(required);
+        }
+        long goodVillagers = rolePool.stream().map(content::role)
+            .filter(role -> role.archetype() == RoleArchetype.VILLAGER && role.team() == Team.GOOD).count();
+        long selectedVillagers = selected.stream().filter(role -> role.archetype() == RoleArchetype.VILLAGER).count();
+        long selectedGoodVillagers = selected.stream()
+            .filter(role -> role.archetype() == RoleArchetype.VILLAGER && role.team() == Team.GOOD).count();
+        long otherVillagers = candidatesByArchetype.get(RoleArchetype.VILLAGER.ordinal()).stream()
+            .filter(role -> role.team() != Team.GOOD).count();
+        long minimumGoodVillagers = selectedGoodVillagers
+            + Math.max(0, actual.villagers() - selectedVillagers - otherVillagers);
+        int reservedClaims = actual.instigators() > 0
+            ? net.methanium.veiled.game.core.CoreRoleParameters.INSTIGATOR_SAFE_CLAIM_COUNT : 0;
+        if (selected.stream().anyMatch(role -> role.id().equals("drunk"))) reservedClaims++;
+        if (goodVillagers - minimumGoodVillagers < reservedClaims) return null;
+        var possibleRoles = new ArrayList<>(selected);
+        for (RoleArchetype archetype : RoleArchetype.values()) {
+            if (actual.get(archetype) > selected.stream().filter(role -> role.archetype() == archetype).count()) {
+                possibleRoles.addAll(candidatesByArchetype.get(archetype.ordinal()));
+            }
+        }
+        var possibleRoster = new RoleRoster(Map.of(), possibleRoles, actual);
+        long drunkClaims = selected.stream().filter(role -> role.id().equals("drunk")).count();
+        for (RoleDefinition role : selected) {
+            var context = new RoleSetupConstraintContext(role, configuration, possibleRoster, content, drunkClaims);
+            if (role.setupConstraints().stream().anyMatch(constraint -> !constraint.canComplete(context))) return null;
         }
         return chooseRoles(configuration, rolePool, actual, selected, candidatesByArchetype,
             requiredRoleId, 0, 0, playerConstraints);

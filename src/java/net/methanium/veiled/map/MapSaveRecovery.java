@@ -17,7 +17,8 @@ public final class MapSaveRecovery {
         for (MapSaveTransaction transaction : transactions.loadAll()) {
             MapDefinition current = maps.get(transaction.mapId());
             if (current == null) current = maps.getLegacy(transaction.mapId());
-            boolean committed = current != null && current.equals(transaction.targetDefinition());
+            boolean committed = transaction.targetDefinition().equals(current)
+                || transaction.targetDefinition().equals(maps.getDraft(transaction.mapId()));
             boolean templateExists = templates.exists(transaction.templateId(), transaction.targetRevision());
 
             if (committed && !templateExists) {

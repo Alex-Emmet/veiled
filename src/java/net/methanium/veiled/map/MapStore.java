@@ -17,7 +17,7 @@ import com.google.gson.JsonParser;
 import net.methanium.veiled.Veiled;
 
 public final class MapStore {
-    public record LoadedMaps(List<MapDefinition> current, List<MapDefinition> legacy) {}
+    public record LoadedMaps(List<MapDefinition> current, List<MapDefinition> legacy, List<MapDefinition> drafts) {}
     private static final Gson GSON =
         new GsonBuilder()
             .setPrettyPrinting()
@@ -75,16 +75,36 @@ public final class MapStore {
     ) throws IOException {
         var report = validation.validateDefinition(map);
         if (!report.valid()) throw new IllegalArgumentException("Invalid map: " + report.issues());
+        write(map, "map.json");
+        Files.deleteIfExists(directory.resolve(map.id()).resolve("draft.json"));
+    }
+
+    public void saveDraft(MapDefinition map) throws IOException {
+        requireDraftStructure(map);
+        write(map, "draft.json");
+    }
+
+    private static void requireDraftStructure(MapDefinition map) {
+        if (map.id() == null || !map.id().matches("[a-z0-9_-]+")
+                || map.schemaVersion() != MapDefinition.CURRENT_SCHEMA
+                || map.worldTemplateId() == null || !map.worldTemplateId().matches("[a-z0-9_-]+")
+                || map.revision() < 1 || map.playArea() == null || map.gameDefaults() == null) {
+            throw new IllegalArgumentException("Invalid map draft structure");
+        }
+        net.methanium.veiled.config.GameConfigValidator.validate(map.gameDefaults());
+    }
+
+    private void write(MapDefinition map, String filename) throws IOException {
         Files.createDirectories(
             directory
         );
 
         Path mapDirectory = directory.resolve(map.id());
         Files.createDirectories(mapDirectory);
-        Path target = mapDirectory.resolve("map.json");
+        Path target = mapDirectory.resolve(filename);
 
         Path temp =
-            mapDirectory.resolve("map.json.tmp");
+            mapDirectory.resolve(filename + ".tmp");
 
         Files.writeString(
             temp,
@@ -105,9 +125,20 @@ public final class MapStore {
         try (var stream = Files.list(directory)) {
             List<MapDefinition> maps = new ArrayList<>();
             List<MapDefinition> legacy = new ArrayList<>();
+            List<MapDefinition> drafts = new ArrayList<>();
             for (Path path : stream.filter(Files::isDirectory).sorted().toList()) {
+                if (Files.isRegularFile(path.resolve("draft.json"))) {
+                    try {
+                        MapDefinition draft = readMap(path, "draft.json");
+                        requireDraftStructure(draft);
+                        drafts.add(draft);
+                    } catch (IOException | RuntimeException exception) {
+                        Veiled.LOGGER.warn("Rejected draft {}: {}", path, exception.getMessage());
+                    }
+                }
+                if (!Files.isRegularFile(path.resolve("map.json"))) continue;
                 try {
-                    MapDefinition map = readMap(path);
+                    MapDefinition map = readMap(path, "map.json");
                     if (MapDefinitionMigration.isLegacyWorldReference(map)) {
                         legacy.add(map);
                         Veiled.LOGGER.warn("Loaded legacy map {} schema {}; migration required", map.id(), map.schemaVersion());
@@ -124,7 +155,7 @@ public final class MapStore {
                     Veiled.LOGGER.warn("Rejected map {}: {}", path, exception.getMessage());
                 }
             }
-            return new LoadedMaps(List.copyOf(maps), List.copyOf(legacy));
+            return new LoadedMaps(List.copyOf(maps), List.copyOf(legacy), List.copyOf(drafts));
         }
     }
 
@@ -133,6 +164,8 @@ public final class MapStore {
         Path mapDirectory = directory.resolve(id);
         Files.deleteIfExists(mapDirectory.resolve("map.json"));
         Files.deleteIfExists(mapDirectory.resolve("map.json.tmp"));
+        Files.deleteIfExists(mapDirectory.resolve("draft.json"));
+        Files.deleteIfExists(mapDirectory.resolve("draft.json.tmp"));
         if (Files.isDirectory(mapDirectory)) {
             try (var entries = Files.list(mapDirectory)) {
                 if (entries.findAny().isEmpty()) Files.delete(mapDirectory);
@@ -140,8 +173,8 @@ public final class MapStore {
         }
     }
 
-    private MapDefinition readMap(Path mapDirectory) throws IOException {
-        Path mapFile = mapDirectory.resolve("map.json");
+    private MapDefinition readMap(Path mapDirectory, String filename) throws IOException {
+        Path mapFile = mapDirectory.resolve(filename);
         if (!Files.isRegularFile(mapFile)) throw new IllegalArgumentException("Missing map.json");
         MapDefinition map = migrate(JsonParser.parseString(
             Files.readString(mapFile, StandardCharsets.UTF_8)).getAsJsonObject());

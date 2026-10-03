@@ -16,7 +16,8 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 public final class MapEditorScreen extends Screen {
-    private record Choice(EditorTarget target, Component label, MapEditorRegionView region) {}
+    record Choice(EditorTarget target, Component label, MapEditorRegionView region) {}
+    private final MapEditorFields fields = new MapEditorFields();
     private EditBox radius;
     private EditBox verticalTolerance;
     private EditBox playAreaRadius;
@@ -40,7 +41,7 @@ public final class MapEditorScreen extends Screen {
         super(Component.translatable("screen.veiled.map_editor.title"));
     }
 
-    private List<Choice> choices() {
+    List<Choice> choices() {
         MapEditorView view = ClientMapEditorState.view();
         if (view == null) return List.of();
         var values = new ArrayList<Choice>();
@@ -74,6 +75,7 @@ public final class MapEditorScreen extends Screen {
         ClientMapEditorState.select(selected.target());
         selectedLabel = Component.translatable("screen.veiled.map_editor.editing", selected.label());
         labels.clear();
+        fields.begin();
         int x = width / 2 - 150;
         int y = 36 - scroll.offset();
         y += 26;
@@ -82,10 +84,14 @@ public final class MapEditorScreen extends Screen {
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.next"), button -> cycle(1))
             .bounds(x + 155, y, 145, 20).build());
         y += 26;
+        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.select_marker"), button ->
+            minecraft.gui.setScreen(new MapEditorMarkerScreen(this))).bounds(x, y, 300, 20).build());
+        y += 26;
         labels.add(new FieldLabel(Component.translatable("screen.veiled.map_editor.display_name"), x, y));
         y += 12;
         displayName = new EditBox(font, x, y, 145, 20, Component.translatable("screen.veiled.map_editor.display_name"));
-        displayName.setValue(view.displayName());
+        displayName.setMaxLength(256);
+        fields.bind("name", displayName, view.displayName());
         addRenderableWidget(displayName);
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.set_display_name"), button ->
             MapEditorTools.send(new MapEditorAction.SetDisplayName(displayName.getValue()))).bounds(x + 155, y, 145, 20).build());
@@ -104,7 +110,7 @@ public final class MapEditorScreen extends Screen {
         y += 12;
         gameSettingValue = new EditBox(font, x, y, 300, 20, Component.translatable("screen.veiled.map_editor.game_default"));
         gameSettingValue.setMaxLength(256);
-        gameSettingValue.setValue(view.gameDefaults().getOrDefault(gameSetting.id(), ""));
+        fields.bind("setting:" + gameSetting.id(), gameSettingValue, view.gameDefaults().getOrDefault(gameSetting.id(), ""));
         addRenderableWidget(gameSettingValue);
         if (gameSetting.type() == net.methanium.veiled.config.GameSettingKey.SettingType.TICKS)
             gameSettingValue.setTooltip(net.minecraft.client.gui.components.Tooltip.create(
@@ -126,11 +132,12 @@ public final class MapEditorScreen extends Screen {
         labels.add(new FieldLabel(Component.translatable("screen.veiled.map_editor.vertical_tolerance"), x + 155, y));
         y += 12;
         radius = new EditBox(font, x, y, 145, 20, Component.translatable("screen.veiled.map_editor.radius"));
-        radius.setValue(Double.toString(selected.region() == null ? 1.5 : selected.region().radius()));
+        fields.bind("radius:" + selected.target(), radius, Double.toString(selected.region() == null ? 1.5 : selected.region().radius()));
         addRenderableWidget(radius);
         verticalTolerance = new EditBox(font, x + 155, y, 145, 20,
             Component.translatable("screen.veiled.map_editor.vertical_tolerance"));
-        verticalTolerance.setValue(Double.toString(selected.region() == null ? 2.0 : selected.region().verticalTolerance()));
+        fields.bind("tolerance:" + selected.target(), verticalTolerance, Double.toString(selected.region() == null
+            ? net.methanium.veiled.map.PositionRegion.DEFAULT_VERTICAL_TOLERANCE : selected.region().verticalTolerance()));
         addRenderableWidget(verticalTolerance);
         y += 26;
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.apply_radius"), button -> {
@@ -148,11 +155,11 @@ public final class MapEditorScreen extends Screen {
         labels.add(new FieldLabel(Component.translatable("screen.veiled.map_editor.play_area_radius"), x, y));
         y += 12;
         playAreaRadius = new EditBox(font, x, y, 145, 20, Component.translatable("screen.veiled.map_editor.play_area_radius"));
-        playAreaRadius.setValue(Double.toString(view.playArea() == null ? 16 : view.playArea().radius()));
+        fields.bind("area", playAreaRadius, Double.toString(view.playArea() == null ? 16 : view.playArea().radius()));
         addRenderableWidget(playAreaRadius);
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.set_play_area_radius"), button -> {
             Double value = parse(playAreaRadius.getValue());
-            playAreaError = value == null || value < 1 ? Component.translatable("screen.veiled.map_editor.play_area_radius_invalid") : null;
+            playAreaError = value == null || value < 0.1 ? Component.translatable("screen.veiled.map_editor.play_area_radius_invalid") : null;
             if (playAreaError == null) MapEditorTools.send(new MapEditorAction.SetPlayAreaRadius(value));
         }).bounds(x + 155, y, 145, 20).build());
         y += 26 + errorHeight("screen.veiled.map_editor.play_area_radius_invalid", 300);
@@ -251,18 +258,42 @@ public final class MapEditorScreen extends Screen {
             }).bounds(x + i % 3 * 102, y + i / 3 * 23, 96, 20).build());
         }
         y += 72;
+        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.save_draft"), button ->
+            MapEditorTools.send(new MapEditorAction.SaveDraft())).bounds(x, y, 300, 20).build());
+        y += 26;
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.save"), button ->
             MapEditorTools.send(new MapEditorAction.Save())).bounds(x, y, 96, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.save_exit"), button ->
             MapEditorTools.send(new MapEditorAction.SaveAndExit())).bounds(x + 102, y, 96, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.cancel"), button ->
-            MapEditorTools.send(new MapEditorAction.Cancel())).bounds(x + 204, y, 96, 20).build());
+            confirmCancel()).bounds(x + 204, y, 96, 20).build());
         contentHeight = y + 26 + scroll.offset() - 36;
         int offset = scroll.offset();
         scroll.clamp(contentHeight, Math.max(0, height - 48));
         if (scroll.offset() != offset) { clearWidgets(); init(); return; }
         for (var child : children()) if (child instanceof net.minecraft.client.gui.components.AbstractWidget widget)
             widget.visible = widget.getY() >= 32 && widget.getY() + widget.getHeight() <= height - 12;
+        EditBox focused = fields.focusedBox();
+        if (focused != null && focused.visible) setFocused(focused);
+    }
+
+    private void confirmCancel() {
+        MapEditorView view = ClientMapEditorState.view();
+        if (view == null) return;
+        minecraft.gui.setScreen(new net.minecraft.client.gui.screens.ConfirmScreen(confirmed -> {
+            minecraft.gui.setScreen(this);
+            MapEditorView current = ClientMapEditorState.view();
+            if (confirmed && current != null && current.sessionId().equals(view.sessionId())) {
+                MapEditorTools.send(new MapEditorAction.Cancel());
+            }
+        }, Component.translatable("screen.veiled.map_editor.cancel_title"),
+            Component.translatable("screen.veiled.map_editor.cancel_message")));
+    }
+
+    private void refresh() {
+        fields.rememberFocus(getFocused());
+        clearWidgets();
+        init();
     }
 
     private int errorHeight(String key, int maximumWidth) {
@@ -276,7 +307,7 @@ public final class MapEditorScreen extends Screen {
     private void changeSetting(int delta) {
         gameSettingIndex = Math.floorMod(gameSettingIndex + delta, net.methanium.veiled.config.GameSettingKey.values().length);
         settingError = null;
-        clearWidgets(); init();
+        refresh();
     }
 
     private static Double parse(String value) {
@@ -292,12 +323,7 @@ public final class MapEditorScreen extends Screen {
     public boolean mouseScrolled(double mouseX, double mouseY, double horizontal, double vertical) {
         if (!scroll.scroll(vertical, contentHeight, Math.max(0, height - 48)))
             return super.mouseScrolled(mouseX, mouseY, horizontal, vertical);
-        String name = displayName.getValue(), setting = gameSettingValue.getValue(), r = radius.getValue();
-        String tolerance = verticalTolerance.getValue(), area = playAreaRadius.getValue();
-        clearWidgets();
-        init();
-        displayName.setValue(name); gameSettingValue.setValue(setting); radius.setValue(r);
-        verticalTolerance.setValue(tolerance); playAreaRadius.setValue(area);
+        refresh();
         return true;
     }
 
@@ -309,8 +335,7 @@ public final class MapEditorScreen extends Screen {
         for (int i = 0; i < values.size(); i++) if (values.get(i).target().equals(selected)) { current = i; break; }
         ClientMapEditorState.select(values.get(Math.floorMod(current + delta, values.size())).target());
         radiusError = null; toleranceError = null;
-        clearWidgets();
-        init();
+        refresh();
     }
 
     private void changeIssue(int delta) {
@@ -320,13 +345,12 @@ public final class MapEditorScreen extends Screen {
         var target = view.issues().get(issueIndex).target();
         if (target != null) ClientMapEditorState.select(target);
         radiusError = null; toleranceError = null;
-        clearWidgets();
-        init();
+        refresh();
     }
 
     @Override public void tick() {
         if (ClientMapEditorState.view() == null) onClose();
-        else if (ClientMapEditorState.view().viewRevision() != revision) { clearWidgets(); init(); }
+        else if (ClientMapEditorState.view().viewRevision() != revision) refresh();
     }
 
     @Override public boolean isPauseScreen() { return false; }

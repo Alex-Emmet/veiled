@@ -20,7 +20,7 @@ public record MapEditorActionPayload(UUID sessionId, long revision, MapEditorAct
         PLACE, GOTO, RESIZE, VERTICAL_TOLERANCE, ROTATE, UNDO, REDO, ADD_SLOT,
         INSERT_SLOT, REMOVE_SLOT, MOVE_SLOT, SWAP_SLOTS, ADD_EXECUTION, REMOVE_EXECUTION,
         SAVE, SAVE_AND_EXIT, CANCEL, CLEAR, SET_PLAY_AREA_RADIUS, SET_PLAY_AREA_CENTER, SET_DISPLAY_NAME,
-        SET_GAME_DEFAULT
+        SET_GAME_DEFAULT, SAVE_DRAFT
     }
 
     @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
@@ -53,6 +53,7 @@ public record MapEditorActionPayload(UUID sessionId, long revision, MapEditorAct
             case MapEditorAction.AddExecution action -> { buffer.writeEnum(Kind.ADD_EXECUTION); buffer.writeDouble(action.radius()); }
             case MapEditorAction.RemoveExecution action -> { buffer.writeEnum(Kind.REMOVE_EXECUTION); buffer.writeVarInt(action.index()); }
             case MapEditorAction.Save ignored -> buffer.writeEnum(Kind.SAVE);
+            case MapEditorAction.SaveDraft ignored -> buffer.writeEnum(Kind.SAVE_DRAFT);
             case MapEditorAction.SaveAndExit ignored -> buffer.writeEnum(Kind.SAVE_AND_EXIT);
             case MapEditorAction.Cancel ignored -> buffer.writeEnum(Kind.CANCEL);
         }
@@ -82,6 +83,7 @@ public record MapEditorActionPayload(UUID sessionId, long revision, MapEditorAct
             case ADD_EXECUTION -> new MapEditorAction.AddExecution(buffer.readDouble());
             case REMOVE_EXECUTION -> new MapEditorAction.RemoveExecution(buffer.readVarInt());
             case SAVE -> new MapEditorAction.Save();
+            case SAVE_DRAFT -> new MapEditorAction.SaveDraft();
             case SAVE_AND_EXIT -> new MapEditorAction.SaveAndExit();
             case CANCEL -> new MapEditorAction.Cancel();
         };

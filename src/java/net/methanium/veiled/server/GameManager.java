@@ -291,6 +291,7 @@ public final class GameManager {
     public void saveAndExitMapEditor(ServerPlayer editor) { mapOperations.saveAndExitMapEditor(editor); }
 
     public void cancelMapEditor(ServerPlayer editor) { mapOperations.cancelMapEditor(editor); }
+    public void saveMapDraft(ServerPlayer editor) { mapOperations.saveMapDraft(editor); }
     public int cleanupMapRuntimes() { return mapOperations.cleanupMapRuntimes(); }
 
     public boolean restrictedPlayer(ServerPlayer player) { return connections.restrictedPlayer(player); }

@@ -22,7 +22,7 @@ final class MapCommandSuggestions {
             CommandContext<CommandSourceStack> context,
             SuggestionsBuilder builder) {
         GameManager manager = CommandManagers.require(context.getSource());
-        manager.maps().all().stream().filter(manager::canOpenMapEditor)
+        manager.maps().editableMaps().stream().filter(manager::canOpenMapEditor)
             .filter(map -> CommandSuggestions.matches(builder, map.id()))
             .forEach(map -> suggestMap(builder, map));
         return builder.buildFuture();

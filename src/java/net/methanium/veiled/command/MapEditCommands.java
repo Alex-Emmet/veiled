@@ -54,6 +54,11 @@ final class MapEditCommands {
                 (manager, player) -> manager.mapAdmin().clearExecutionPositions(player),
                 (manager, player, index, radius) -> manager.mapAdmin().setExecutionPosition(player, index, radius),
                 (manager, player, index) -> manager.mapAdmin().removeExecutionPosition(player, index)))
+             .then(Commands.literal("save-draft").requires(CommandAccess::administratorPlayer)
+                 .executes(context -> CommandRunner.run(context, "Save map draft", () -> {
+                     CommandManagers.require(context.getSource()).saveMapDraft(context.getSource().getPlayerOrException());
+                     CommandOutput.send(context.getSource(), "Draft checkpoint saved. The playable map was not replaced.");
+                 })))
              .then(Commands.literal("save").requires(CommandAccess::administratorPlayer)
                 .executes(context -> CommandRunner.run(context, "Save map", () -> {
                     CommandManagers.require(context.getSource()).saveMapEditor(

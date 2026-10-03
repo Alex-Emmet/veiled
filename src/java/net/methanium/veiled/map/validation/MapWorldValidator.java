@@ -7,6 +7,10 @@ import net.methanium.veiled.map.PositionRegion;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.TrapDoorBlock;
+import net.minecraft.world.level.block.SignBlock;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 
 public final class MapWorldValidator {
@@ -28,22 +32,68 @@ public final class MapWorldValidator {
             issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.world.height", path));
             return;
         }
-        if (!safe(level, region.x(), region.y(), region.z())) {
-            issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.world.unsafe_anchor", path));
+        String problem = terrainProblem(level, region);
+        if (problem != null) {
+            issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.world." + problem, path));
         }
     }
 
-    private static boolean safe(ServerLevel level, double x, double y, double z) {
-        BlockPos feet = BlockPos.containing(x, y, z);
-        if (!level.getChunkSource().hasChunk(feet.getX() >> 4, feet.getZ() >> 4)) return false;
-        AABB body = new AABB(x - 0.3, y + 0.01, z - 0.3, x + 0.3, y + 1.8, z + 0.3);
-        if (!level.noCollision(body)) return false;
-        for (BlockPos pos : BlockPos.betweenClosed(BlockPos.containing(body.minX, body.minY, body.minZ), BlockPos.containing(body.maxX, body.maxY, body.maxZ))) {
-            if (level.getFluidState(pos).is(FluidTags.LAVA) || !level.getFluidState(pos).isEmpty()) return false;
-            if (hazard(level.getBlockState(pos))) return false;
+    private static String terrainProblem(ServerLevel level, PositionRegion region) {
+        double x = region.x(), y = region.y(), z = region.z();
+        AABB search = new AABB(x - 0.3, y - 4, z - 0.3, x + 0.3, y + 5, z + 0.3);
+        for (BlockPos pos : BlockPos.betweenClosed(BlockPos.containing(search.minX, search.minY, search.minZ),
+                BlockPos.containing(search.maxX, search.maxY, search.maxZ))) {
+            if (!level.getChunkSource().hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) return "chunk_unloaded";
         }
-        if (hazard(level.getBlockState(BlockPos.containing(x, y - 0.1, z)))) return false;
-        return !level.noCollision(new AABB(x - 0.25, y - 1.01, z - 0.25, x + 0.25, y, z + 0.25));
+        var surfaces = new java.util.TreeSet<Double>(java.util.Comparator
+            .<Double>comparingDouble(height -> Math.abs(height - y)).thenComparingDouble(height -> height));
+        for (BlockPos pos : BlockPos.betweenClosed(BlockPos.containing(search.minX, search.minY, search.minZ),
+                BlockPos.containing(search.maxX, y + 3, search.maxZ))) {
+            BlockState state = level.getBlockState(pos);
+            if (ignored(state)) continue;
+            for (AABB shape : state.getCollisionShape(level, pos).toAabbs()) {
+                AABB box = shape.move(pos);
+                if (Math.abs(box.maxY - y) <= 3 && box.maxX > x - 0.25 && box.minX < x + 0.25
+                        && box.maxZ > z - 0.25 && box.minZ < z + 0.25) surfaces.add(box.maxY);
+            }
+        }
+        if (surfaces.isEmpty()) {
+            String problem = standingProblem(level, x, y, z);
+            return problem == null ? "ground_missing" : problem;
+        }
+        String problem = "ground_missing";
+        for (double height : surfaces) {
+            String candidateProblem = standingProblem(level, x, height, z);
+            if (candidateProblem == null) return null;
+            if (problem.equals("ground_missing")) problem = candidateProblem;
+        }
+        return problem;
+    }
+
+    private static String standingProblem(ServerLevel level, double x, double y, double z) {
+        if (y < level.getMinY() || y + 1.8 >= level.getMaxY()) return "height";
+        AABB body = new AABB(x - 0.3, y + 0.01, z - 0.3, x + 0.3, y + 1.8, z + 0.3);
+        for (BlockPos pos : BlockPos.betweenClosed(BlockPos.containing(body.minX, y - 0.1, body.minZ),
+                BlockPos.containing(body.maxX, body.maxY, body.maxZ))) {
+            BlockState state = level.getBlockState(pos);
+            if (level.getFluidState(pos).is(FluidTags.LAVA)) return "lava";
+            if (!level.getFluidState(pos).isEmpty()) return "fluid";
+            if (hazard(state)) return "hazard";
+        }
+        for (BlockPos pos : BlockPos.betweenClosed(BlockPos.containing(body.minX, y - 1, body.minZ),
+                BlockPos.containing(body.maxX, body.maxY, body.maxZ))) {
+            BlockState state = level.getBlockState(pos);
+            if (ignored(state)) continue;
+            for (AABB shape : state.getCollisionShape(level, pos).toAabbs()) {
+                if (shape.move(pos).intersects(body)) return "obstructed";
+            }
+        }
+        return null;
+    }
+
+    private static boolean ignored(BlockState state) {
+        return state.getBlock() instanceof DoorBlock || state.getBlock() instanceof TrapDoorBlock
+            || state.getBlock() instanceof SignBlock;
     }
 
     private static boolean hazard(net.minecraft.world.level.block.state.BlockState block) {

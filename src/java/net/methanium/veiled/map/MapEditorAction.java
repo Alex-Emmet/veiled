@@ -21,6 +21,7 @@ public sealed interface MapEditorAction {
     record SetDisplayName(String name) implements MapEditorAction {}
     record SetGameDefault(String setting, String value) implements MapEditorAction {}
     record Save() implements MapEditorAction {}
+    record SaveDraft() implements MapEditorAction {}
     record SaveAndExit() implements MapEditorAction {}
     record Cancel() implements MapEditorAction {}
 }

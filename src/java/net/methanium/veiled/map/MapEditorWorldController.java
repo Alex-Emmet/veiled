@@ -63,7 +63,7 @@ public final class MapEditorWorldController {
     public void open(ServerPlayer editor, String mapId) {
         requireNoPending(editor, mapId);
         maps.requireCanEdit(editor, mapId);
-        MapDefinition definition = repository.require(mapId);
+        MapDefinition definition = repository.requireEditable(mapId);
         if (MapDefinitionMigration.isLegacyWorldReference(definition)) {
             throw new VeiledOperationException("Map '" + mapId + "' still references the legacy Minecraft dimension '"
                 + definition.worldTemplateId() + "'. Migrate its world before editing it.");
@@ -154,7 +154,9 @@ public final class MapEditorWorldController {
             throw failure;
         }
         editor.setGameMode(GameType.CREATIVE);
-        MinecraftPlayerAdapter.teleport(editor, runtime.level(), definition.daySpawn());
+        PositionRegion spawn = definition.daySpawn();
+        if (spawn == null) spawn = worlds.finishNewEditorWorld(runtime);
+        MinecraftPlayerAdapter.teleport(editor, runtime.level(), spawn);
     }
 
     private void requireNoPending(ServerPlayer editor, String mapId) {
@@ -243,6 +245,11 @@ public final class MapEditorWorldController {
     public void checkpoint(ServerPlayer editor, MapDefinition definition) {
         RuntimeMap runtime = runtimes.require(editor.getUUID());
         revisionCommitter.commit(runtime, definition, () -> maps.commitCheckpoint(editor, definition));
+    }
+
+    public void checkpointDraft(ServerPlayer editor, MapDefinition definition) {
+        RuntimeMap runtime = runtimes.require(editor.getUUID());
+        revisionCommitter.commit(runtime, definition, () -> maps.commitDraftCheckpoint(editor, definition));
     }
 
     public void saveAndExitPrepared(ServerPlayer editor, MapDefinition definition) {

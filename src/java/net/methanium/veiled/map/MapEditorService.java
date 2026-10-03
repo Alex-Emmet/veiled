@@ -31,16 +31,18 @@ public final class MapEditorService {
     }
 
     public synchronized void requireCanCreate(ServerPlayer admin, String id) {
+        requireValidId(id);
         if (sessions.containsKey(admin.getUUID())) throw new VeiledOperationException("You are already editing a map.");
-        if (maps.get(id) != null || maps.getLegacy(id) != null) {
+        if (maps.getEditable(id) != null || maps.getLegacy(id) != null) {
             throw new IllegalArgumentException("Map already exists: " + id);
         }
         refuseConcurrent(admin, id);
     }
 
     public synchronized void requireCanEdit(ServerPlayer admin, String id) {
+        requireValidId(id);
         if (sessions.containsKey(admin.getUUID())) throw new VeiledOperationException("You are already editing a map.");
-        if (maps.get(id) == null) throw new IllegalArgumentException("Unknown map: " + id);
+        if (maps.getEditable(id) == null) throw new IllegalArgumentException("Unknown map: " + id);
         refuseConcurrent(admin, id);
     }
 
@@ -79,7 +81,7 @@ public final class MapEditorService {
 
     public synchronized MapDraft editMap(ServerPlayer admin, String id) {
         requireCanEdit(admin, id);
-        MapDefinition map = maps.get(id);
+        MapDefinition map = maps.getEditable(id);
         MapDraft draft = MapDraft.from(map);
         sessions.put(admin.getUUID(), new MapEditorSession(admin.getUUID(), draft, map.revision(), true));
         owners.put(id, admin.getUUID());
@@ -96,9 +98,17 @@ public final class MapEditorService {
     }
 
     public synchronized MapDefinition prepareSave(ServerPlayer admin) {
+        MapDefinition map = prepareDraftSave(admin);
+        var report = validation(map, admin.getUUID());
+        if (!report.valid()) throw new IllegalArgumentException(
+            "Cannot save map: " + report.issues().stream().map(issue -> issue.diagnostic()).toList());
+        return map;
+    }
+
+    public synchronized MapDefinition prepareDraftSave(ServerPlayer admin) {
         MapEditorSession session = session(admin);
         MapDraft draft = session.draft();
-        MapDefinition current = maps.get(draft.id());
+        MapDefinition current = maps.getEditable(draft.id());
         if (session.persisted() && (current == null || current.revision() != session.baseMapRevision())) {
             throw new VeiledOperationException("Map changed since editing began. Close the editor and reopen the map.");
         }
@@ -106,9 +116,6 @@ public final class MapEditorService {
         if (maps.templateUsedByOtherMap(map.worldTemplateId(), map.id())) {
             throw new IllegalArgumentException("Template is already used by another map");
         }
-        var report = validation(map, admin.getUUID());
-        if (!report.valid()) throw new IllegalArgumentException(
-            "Cannot save map: " + report.issues().stream().map(issue -> issue.diagnostic()).toList());
         return map;
     }
 
@@ -124,11 +131,16 @@ public final class MapEditorService {
     }
 
     public synchronized void commitCheckpoint(ServerPlayer admin, MapDefinition map) {
+        commitCheckpoint(admin, map, false);
+    }
+
+    public synchronized void commitCheckpoint(ServerPlayer admin, MapDefinition map, boolean draft) {
         MapEditorSession session = session(admin);
         if (!session.draft().id().equals(map.id())) {
             throw new IllegalStateException("Definition does not belong to editor session");
         }
-        maps.save(map);
+        if (draft) maps.saveDraft(map);
+        else maps.save(map);
         session.markSaved(map.revision());
         publishChanged(admin.getUUID());
     }
@@ -189,6 +201,8 @@ public final class MapEditorService {
             case MapEditorAction.SetDisplayName value -> setDisplayName(admin, value.name());
             case MapEditorAction.SetGameDefault value -> setGameDefault(admin, value.setting(), value.value());
             case MapEditorAction.Save ignored ->
+                throw new VeiledOperationException("This editor action is handled by the map administration service.");
+            case MapEditorAction.SaveDraft ignored ->
                 throw new VeiledOperationException("This editor action is handled by the map administration service.");
             case MapEditorAction.SaveAndExit ignored ->
                 throw new VeiledOperationException("This editor action is handled by the map administration service.");
@@ -256,6 +270,13 @@ public final class MapEditorService {
         if (owner != null && !owner.equals(admin.getUUID())) throw new VeiledOperationException("Map is already being edited.");
     }
 
+    private static void requireValidId(String id) {
+        if (id == null || !id.matches("[a-z0-9_-]+")) {
+            throw new IllegalArgumentException("Invalid map ID '" + id
+                + "'. Use lowercase letters, numbers, underscores, or hyphens.");
+        }
+    }
+
     public synchronized void setDaySpawn(ServerPlayer admin, double radius) { mutate(admin, draft -> draft.setDaySpawn(fromPlayer(admin, radius))); }
     public synchronized void setMeetingArea(ServerPlayer admin, double radius) { mutate(admin, draft -> draft.setMeetingArea(fromPlayer(admin, radius))); }
     public synchronized void setDisplayName(ServerPlayer admin, String name) { mutate(admin, draft -> draft.setDisplayName(name)); }
@@ -270,6 +291,9 @@ public final class MapEditorService {
         setGameDefaults(admin, builder.build());
     }
     public synchronized void setMapRadius(ServerPlayer admin, double radius) {
+        if (!Double.isFinite(radius) || radius < 0.1) {
+            throw new IllegalArgumentException("Play area radius must be at least 0.1 and finite.");
+        }
         if (draft(admin).playArea() == null) editorWorlds.requireCurrent(admin);
         mutate(admin, draft -> {
             CircularPlayArea area = draft.playArea();
