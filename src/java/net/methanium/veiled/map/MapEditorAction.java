@@ -24,4 +24,5 @@ public sealed interface MapEditorAction {
     record SaveDraft() implements MapEditorAction {}
     record SaveAndExit() implements MapEditorAction {}
     record Cancel() implements MapEditorAction {}
+    record InspectAcoustic() implements MapEditorAction {}
 }

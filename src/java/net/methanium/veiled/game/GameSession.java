@@ -49,6 +49,7 @@ import net.methanium.veiled.game.status.StatusService;
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.position.PositionController;
 import net.methanium.veiled.position.PositionAssignment;
+import net.methanium.veiled.position.RuntimePositionPlan;
 import net.methanium.veiled.server.GameRuleException;
 import net.methanium.veiled.server.HandStateService;
 
@@ -183,6 +184,8 @@ public final class GameSession {
     public MapDefinition map() {
         return map;
     }
+
+    public RuntimePositionPlan runtimePositions() { return host.runtimePositions(); }
 
     public net.methanium.veiled.map.PlayerSlot slot(GamePlayer player) {
         int index = player.seatIndex();
@@ -466,6 +469,7 @@ public final class GameSession {
 
     public GameOutcome outcome() { return outcome.outcome(); }
     boolean narrativePending() { return outcome.narrativePending(); }
+    PendingNarrativeWrite detachNarrativeWrite() { return outcome.detachNarrativeWrite(); }
     void saveNarrative() throws java.io.IOException { outcome.saveNarrative(); }
 
     public void onResolutionStable() {
@@ -506,6 +510,7 @@ public final class GameSession {
     }
 
     public ShutdownProgress attemptShutdown() { return shutdown.attemptShutdown(); }
+    public DetachedMatchCleanup detachedShutdownCleanup() { return shutdown.detachedCleanup(); }
 
     public void shutdown() { shutdown.shutdown(); }
 

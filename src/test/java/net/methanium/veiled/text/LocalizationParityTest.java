@@ -29,6 +29,27 @@ final class LocalizationParityTest {
         return Map.copyOf(result);
     }
 
+    @Test
+    void translationsDescribeRulesRatherThanResolutionInternals() throws IOException {
+        String english = String.join("\n", load("en_us").values());
+        String german = String.join("\n", load("de_de").values());
+        assertFalse(english.contains("lethal batch"));
+        assertFalse(english.contains("lethal contribution"));
+        assertFalse(german.contains("tödlichen Auflösung"));
+        for (String locale : java.util.List.of("en_us", "de_de")) {
+            var translations = load(locale);
+            for (String removed : java.util.List.of("gui.veiled.ready", "gui.veiled.night_ready",
+                    "gui.veiled.ready_when_finished", "phase.veiled.night_selection", "phase.veiled.night_resolution",
+                    "term.veiled.required_yes.name", "term.veiled.required_yes.description")) {
+                assertFalse(translations.containsKey(removed), removed);
+            }
+            assertFalse(translations.values().stream().anyMatch(value -> value.contains("[[term:required_yes|")));
+            assertFalse(translations.entrySet().stream().filter(entry -> entry.getKey().contains("flowergirl"))
+                .anyMatch(entry -> entry.getValue().contains("[[term:base_vote|")));
+            assertFalse(translations.keySet().stream().anyMatch(key -> key.startsWith("term.veiled.ghost_vote")));
+        }
+    }
+
     private static Set<String> difference(Set<String> first, Set<String> second) {
         Set<String> result = new TreeSet<>(first);
         result.removeAll(second);

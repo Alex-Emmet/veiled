@@ -81,7 +81,7 @@ class NarrativeCausalityTest {
         ledger.nomination(new NominationRecord(1, 1, actor, victim, 7));
         ledger.voteOutcome(1, 7, 2, victim, List.of(), List.of(), 3, 3, 3, true, 3, false, List.of(), null);
         ledger.death(new DeathRecord(victim, DeathCause.EXECUTION, 1, MatchPhase.MEETING, List.of()));
-        ledger.execution(new ExecutionRecord(1, 4, victim));
+        ledger.execution(ExecutionRecord.successful(1, 4, victim, null, 0L, 7L));
         var threads = new PostGameNarrativeAnalyzer(format).analyze(ledger);
         assertEquals(1, threads.size());
         assertEquals(StoryThread.Kind.EXECUTION, threads.getFirst().kind());

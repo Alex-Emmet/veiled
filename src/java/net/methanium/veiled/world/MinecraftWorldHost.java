@@ -22,6 +22,7 @@ public final class MinecraftWorldHost implements WorldHost {
     private final VeiledWorldConfig config;
     private final WorldPreparationService preparation;
     private final Map<String, WorldLease> leases = new HashMap<>();
+    private final Map<String, PreparedChunkLease> preparations = new HashMap<>();
     private final Map<String, UUID> templateEditors = new HashMap<>();
 
     public MinecraftWorldHost(MinecraftServer server, DynamicDimensionBackend backend, VeiledWorldConfig config) {
@@ -42,6 +43,22 @@ public final class MinecraftWorldHost implements WorldHost {
         ServerLevel level = server.getLevel(key);
         if (level == null) throw new IllegalStateException("Permanent lobby level is not loaded: " + config.lobbyLevelId());
         return new WorldLocation(level, config.lobbySpawn());
+    }
+
+    @Override
+    public WorldHostDiagnostics diagnostics() {
+        int match = 0;
+        int edit = 0;
+        int preview = 0;
+        for (WorldLease lease : leases.values()) {
+            switch (lease.purpose()) {
+                case MATCH -> match++;
+                case EDIT -> edit++;
+                case PREVIEW -> preview++;
+            }
+        }
+        return new WorldHostDiagnostics(leases.size(), match, edit, preview, preparations.size(),
+            backend.diagnostics());
     }
 
     @Override
@@ -144,7 +161,8 @@ public final class MinecraftWorldHost implements WorldHost {
     @Override
     public CompletableFuture<Void> prepareEditorWorld(RuntimeMap runtime) {
         requireLease(runtime, WorldPurpose.EDIT);
-        return preparation.prepareNewEditorAsync(runtime.level(), runtime.definition().daySpawn());
+        return registerPreparation(runtime, WorldPurpose.EDIT,
+            preparation.prepareNewEditorAsync(runtime.level(), runtime.definition().daySpawn()));
     }
 
     @Override
@@ -154,15 +172,51 @@ public final class MinecraftWorldHost implements WorldHost {
     }
 
     @Override
-    public CompletableFuture<Void> prepareMatchWorld(RuntimeMap runtime) {
+    public CompletableFuture<PreparedMatchRuntime> prepareMatchWorld(RuntimeMap runtime) {
         requireLease(runtime, WorldPurpose.MATCH);
-        return preparation.prepareMatchAsync(runtime.level(), runtime.definition());
+        return registerPreparation(runtime, WorldPurpose.MATCH,
+            preparation.prepareMatchAsync(runtime.level(), runtime.definition())).thenApplyAsync(ignored -> {
+                requireLease(runtime, WorldPurpose.MATCH);
+                var topology = new net.methanium.veiled.acoustic.AcousticTopologyBuilder()
+                    .build(runtime.level(), runtime.definition());
+                var positions = new net.methanium.veiled.position.RuntimePositionPlanBuilder()
+                    .build(runtime.definition(), topology);
+                for (var pos : topology.roomBorderPositions()) runtime.level().setBlockAndUpdate(pos,
+                    net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
+                return new PreparedMatchRuntime(runtime,
+                    new net.methanium.veiled.acoustic.AcousticRuntime(runtime.level(), topology), positions);
+            }, server);
     }
 
     @Override
     public CompletableFuture<Void> preparePreviewWorld(RuntimeMap runtime) {
         requireLease(runtime, WorldPurpose.PREVIEW);
-        return preparation.preparePreviewAsync(runtime.level(), runtime.definition());
+        return registerPreparation(runtime, WorldPurpose.PREVIEW,
+            preparation.preparePreviewAsync(runtime.level(), runtime.definition()));
+    }
+
+    private CompletableFuture<Void> registerPreparation(RuntimeMap runtime, WorldPurpose expected,
+            CompletableFuture<PreparedChunkLease> future) {
+        return future.thenAcceptAsync(prepared -> {
+            try {
+                requireLease(runtime, expected);
+                if (preparations.putIfAbsent(runtime.runtimeId(), prepared) != null) {
+                    throw new IllegalStateException("Runtime already has a preparation lease: " + runtime.runtimeId());
+                }
+            } catch (RuntimeException failure) {
+                prepared.release();
+                throw failure;
+            }
+        }, server);
+    }
+
+    @Override
+    public void releasePreparation(RuntimeMap runtime) {
+        PreparedChunkLease prepared = preparations.get(runtime.runtimeId());
+        if (prepared != null) {
+            prepared.release();
+            preparations.remove(runtime.runtimeId(), prepared);
+        }
     }
 
     @Override
@@ -248,8 +302,10 @@ public final class MinecraftWorldHost implements WorldHost {
             throw new IllegalStateException("Runtime world " + runtimeMap.runtimeId()
                 + " still contains players [" + occupants + "]");
         }
+        releasePreparation(runtimeMap);
         backend.deleteWorld(lease.id());
         leases.remove(lease.id(), lease);
+        if (lease.purpose() == WorldPurpose.MATCH) net.methanium.veiled.voice.VeiledVoiceRouting.clear();
         if (lease.purpose() == WorldPurpose.EDIT) templateEditors.remove(lease.templateId(), lease.owner());
     }
 

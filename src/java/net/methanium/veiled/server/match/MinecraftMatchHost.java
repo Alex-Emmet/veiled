@@ -9,6 +9,9 @@ import net.methanium.veiled.game.MatchViews;
 import net.methanium.veiled.map.PositionRegion;
 import net.methanium.veiled.map.RuntimeMap;
 import net.methanium.veiled.world.WorldLocation;
+import net.methanium.veiled.world.PreparedMatchRuntime;
+import net.methanium.veiled.acoustic.AcousticRuntime;
+import net.methanium.veiled.position.RuntimePositionPlan;
 import net.methanium.veiled.position.PlayerMovementPort;
 import net.methanium.veiled.server.InventoryPolicy;
 import net.methanium.veiled.server.MinecraftPlayerAdapter;
@@ -24,20 +27,26 @@ import net.minecraft.world.level.GameType;
 
 public final class MinecraftMatchHost implements MatchHost {
     private final MinecraftServer server;
-    private final RuntimeMap runtimeMap;
+    private final PreparedMatchRuntime runtime;
     private final WorldLocation lobby;
     private final Map<UUID, String> participantNames;
     private final MinecraftMovementPort movement = new MinecraftMovementPort(this);
 
-    public MinecraftMatchHost(MinecraftServer server, RuntimeMap runtimeMap, WorldLocation lobby,
+    public MinecraftMatchHost(MinecraftServer server, PreparedMatchRuntime runtime, WorldLocation lobby,
             Map<UUID, String> participantNames) {
         this.server = server;
-        this.runtimeMap = runtimeMap;
+        this.runtime = runtime;
         this.lobby = lobby;
         this.participantNames = Map.copyOf(participantNames);
     }
 
     public long currentTick() { return server.getTickCount(); }
+
+    private RuntimeMap runtimeMap() { return runtime.world(); }
+    public ServerLevel runtimeLevel() { return runtime.world().level(); }
+    public AcousticRuntime acoustics() { return runtime.acoustics(); }
+    @Override
+    public RuntimePositionPlan runtimePositions() { return runtime.positions(); }
 
     @Override
     public PlayerMovementPort movement() { return movement; }
@@ -52,11 +61,11 @@ public final class MinecraftMatchHost implements MatchHost {
     }
 
     public ServerLevel levelFor(PositionRegion region) {
-        return runtimeMap.level();
+        return runtimeMap().level();
     }
 
     public boolean isMeetingArea(PositionRegion region) {
-        return region.equals(runtimeMap.definition().meetingArea());
+        return region.equals(runtimeMap().definition().meetingArea());
     }
 
     public void teleport(ServerPlayer player, PositionRegion region) {
@@ -66,9 +75,9 @@ public final class MinecraftMatchHost implements MatchHost {
     private record MapClock(ServerLevel level, net.minecraft.core.Holder<WorldClock> clock) {}
 
     private MapClock mapClock() {
-        ServerLevel level = runtimeMap.level();
+        ServerLevel level = runtimeMap().level();
         var clock = level.dimensionType().defaultClock().orElseThrow(() ->
-            new IllegalStateException("Map world has no default clock: " + runtimeMap.runtimeId()));
+            new IllegalStateException("Map world has no default clock: " + runtimeMap().runtimeId()));
         return new MapClock(level, clock);
     }
 
@@ -159,5 +168,5 @@ public final class MinecraftMatchHost implements MatchHost {
     }
 
     @Override
-    public String runtimeWorldId() { return runtimeMap.level().dimension().identifier().toString(); }
+    public String runtimeWorldId() { return runtimeMap().level().dimension().identifier().toString(); }
 }

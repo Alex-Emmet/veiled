@@ -25,7 +25,7 @@ public final class MapValidationService {
     public ValidationReport validateMatch(MapDefinition map, int playerCount, GameConfig config, WorldState worldState) {
         List<ValidationIssue> issues = new ArrayList<>(validateDefinition(map).issues());
         if (config == null) error(issues, "game.config.missing", "gameConfig");
-        else if (!GameConfigValidator.errors(config).isEmpty()) error(issues, "game.config.invalid", "gameConfig");
+        else if (!GameConfigValidator.issues(config).isEmpty()) error(issues, "game.config.invalid", "gameConfig");
         if (map != null && map.playerSlots().size() < playerCount) {
             error(issues, "map.capacity.players", "playerSlots");
         }

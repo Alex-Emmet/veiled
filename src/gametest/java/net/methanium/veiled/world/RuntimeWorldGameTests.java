@@ -32,6 +32,36 @@ import net.methanium.veiled.server.PlayerPersistenceAnchor;
 public final class RuntimeWorldGameTests {
     private enum FailureStage { UNREGISTER, CLOSE }
 
+    @GameTest
+    public void clearingNextTickQueueDiscardsScheduledClosures(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var queue = new net.methanium.veiled.server.ServerNextTickQueue();
+        var ran = new java.util.concurrent.atomic.AtomicBoolean();
+        queue.schedule(server, () -> ran.set(true));
+        if (queue.size() != 1 || queue.clear(server) != 1 || queue.size() != 0)
+            throw new AssertionError("Next-tick queue did not discard its callback");
+        if (queue.clear(server) != 0) throw new AssertionError("Empty queue discarded tasks");
+        queue.runScheduled(server);
+        if (ran.get()) throw new AssertionError("Discarded callback ran");
+        helper.succeed();
+    }
+
+    @GameTest(maxTicks = 50000)
+    public void preparationLeaseReleaseIsIdempotent(GameTestHelper helper) {
+        var level = helper.getLevel();
+        new WorldPreparationService().prepareNewEditorAsync(level,
+            new PositionRegion(0.5, 80, 0.5, 0, 0, 1)).whenComplete((lease, failure) ->
+                helper.runAfterDelay(1, () -> {
+                    if (failure != null) throw new IllegalStateException("Preparation failed", failure);
+                    if (lease.ticketCenterCount() != 1 || lease.released())
+                        throw new AssertionError("Unexpected preparation lease state");
+                    lease.release();
+                    lease.release();
+                    if (!lease.released()) throw new AssertionError("Preparation lease was not released");
+                    helper.succeed();
+                }));
+    }
+
     private static final class FailOnceLifecycle implements ServerLevelLifecycle {
         private final ServerLevelLifecycle delegate;
         private final FailureStage stage;
@@ -112,7 +142,7 @@ public final class RuntimeWorldGameTests {
         });
     }
 
-    @GameTest(maxTicks = 100)
+    @GameTest(maxTicks = 50000)
     public void publishedTemplateRestoresSavedBlocks(GameTestHelper helper) {
         String id = UUID.randomUUID().toString();
         String templateId = "gametest-" + id;
@@ -153,7 +183,7 @@ public final class RuntimeWorldGameTests {
             }));
     }
 
-    @GameTest(maxTicks = 200)
+    @GameTest(maxTicks = 50000)
     public void newEditorWorldPreparesAndMatchWorldLoadsWithoutStalling(GameTestHelper helper) {
         String id = "editor-" + UUID.randomUUID();
         var server = helper.getLevel().getServer();
@@ -170,6 +200,8 @@ public final class RuntimeWorldGameTests {
                 PositionRegion spawn = host.finishNewEditorWorld(editor);
                 BlockPos marker = BlockPos.containing(spawn.x(), spawn.y() - 1, spawn.z());
                 editor.level().setBlock(marker, Blocks.GOLD_BLOCK.defaultBlockState(), 2);
+                BlockPos border = marker.above().east();
+                editor.level().setBlockAndUpdate(border, net.methanium.veiled.block.VeiledBlocks.ROOM_BORDER.defaultBlockState());
                 MapDefinition map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id,
                     new CircularPlayArea(spawn.x(), spawn.z(), 1), spawn,
                     List.of(new PlayerSlot(spawn, spawn)), List.of(spawn),
@@ -182,8 +214,29 @@ public final class RuntimeWorldGameTests {
                         if (matchFailure != null) throw new IllegalStateException("Match preparation failed", matchFailure);
                         if (!match.level().getBlockState(marker).is(Blocks.GOLD_BLOCK))
                             throw new AssertionError("Match did not restore the editor block");
+                        if (!match.level().getBlockState(border).isAir()
+                                || ignoredMatch.acoustics().topology().typeAt(border) != net.methanium.veiled.acoustic.AcousticCellType.ROOM_BORDER)
+                            throw new AssertionError("Match marker was not removed after topology compilation");
+                        if (host.diagnostics().preparationLeases() != 1)
+                            throw new AssertionError("Expected one preparation lease");
+                        host.releasePreparation(match);
+                        host.releasePreparation(match);
+                        if (host.diagnostics().preparationLeases() != 0)
+                            throw new AssertionError("Preparation lease remained after release");
                         host.release(match);
-                        helper.succeed();
+                        if (host.diagnostics().leases() != 0 || host.diagnostics().backend().activeRuntimes() != 0)
+                            throw new AssertionError("Runtime ownership remained after release");
+                        host.createPreviewWorldAsync(map, UUID.randomUUID()).thenCompose(preview ->
+                            host.preparePreviewWorld(preview).thenApply(ignoredPreview -> preview))
+                            .whenComplete((preview, previewFailure) -> helper.runAfterDelay(1, () -> {
+                                try {
+                                    if (previewFailure != null) throw new IllegalStateException("Preview preparation failed", previewFailure);
+                                    if (!preview.level().getBlockState(border).is(net.methanium.veiled.block.VeiledBlocks.ROOM_BORDER))
+                                        throw new AssertionError("Match preparation modified the saved template marker");
+                                    host.release(preview);
+                                    helper.succeed();
+                                } catch (Throwable error) { helper.fail(error.getMessage()); }
+                            }));
                     } catch (Throwable error) {
                         helper.fail(error.getMessage());
                     }

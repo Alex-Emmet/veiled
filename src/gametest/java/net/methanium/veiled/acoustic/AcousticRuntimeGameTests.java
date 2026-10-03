@@ -1,0 +1,51 @@
+package net.methanium.veiled.acoustic;
+
+import java.util.List;
+import java.util.Map;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.methanium.veiled.voice.VeiledVoiceRouting;
+
+public final class AcousticRuntimeGameTests {
+    @GameTest
+    public void doorPollingRepublishesHearabilityWithoutRebuildingRooms(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var source = helper.absolutePos(new BlockPos(1, 2, 1));
+        var door = source.east();
+        var target = door.east();
+        level.setBlockAndUpdate(door, Blocks.OAK_TRAPDOOR.defaultBlockState().setValue(BlockStateProperties.OPEN, true));
+        var topology = new AcousticTopology(Map.of(source.asLong(), AcousticCellType.AIR,
+            door.asLong(), AcousticCellType.PORTAL, target.asLong(), AcousticCellType.AIR),
+            Map.of(door.asLong(), new PortalDescriptor(door, PortalKind.TRAPDOOR)));
+        var runtime = new AcousticRuntime(level, topology);
+        var speaker = helper.makeMockServerPlayerInLevel();
+        var listener = helper.makeMockServerPlayerInLevel();
+        speaker.setPos(source.getX() + 0.5, source.getY(), source.getZ() + 0.5);
+        listener.setPos(target.getX() + 0.5, target.getY(), target.getZ() + 0.5);
+        try {
+            runtime.tick(List.of(speaker, listener));
+            helper.assertTrue(runtime.voiceSnapshot().canHear(speaker.getUUID(), listener.getUUID()), "Open portal must transmit voice");
+            var initial = runtime.voiceSnapshot();
+            var rooms = topology.nightRooms();
+            long revision = runtime.portalRevision();
+            level.setBlockAndUpdate(door, level.getBlockState(door).setValue(BlockStateProperties.OPEN, false));
+            runtime.tick(List.of(speaker, listener));
+            helper.assertTrue(runtime.portalRevision() > revision, "Closed portal must invalidate source fields");
+            helper.assertFalse(runtime.voiceSnapshot().canHear(speaker.getUUID(), listener.getUUID()), "Closed portal must block voice");
+            helper.assertTrue(initial.canHear(speaker.getUUID(), listener.getUUID()), "Published snapshots must remain immutable");
+            level.setBlockAndUpdate(door, level.getBlockState(door).setValue(BlockStateProperties.OPEN, true));
+            runtime.tick(List.of(speaker, listener));
+            helper.assertTrue(runtime.voiceSnapshot().canHear(speaker.getUUID(), listener.getUUID()), "Reopened portal must restore voice");
+            helper.assertTrue(runtime.topology() == topology && topology.nightRooms() == rooms, "Portal changes must not rebuild topology");
+            helper.assertTrue(!runtime.locateNightRoom(speaker).equals(runtime.locateNightRoom(listener)), "Open portal must not merge night rooms");
+        } finally {
+            VeiledVoiceRouting.clear();
+            speaker.discard();
+            listener.discard();
+        }
+        helper.succeed();
+    }
+}

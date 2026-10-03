@@ -25,7 +25,7 @@ final class MapCreateCommands {
                         case "save" -> manager.importMapEditor(player, mapId, StringArgumentType.getString(context, "directory"), value);
                         default -> throw new IllegalArgumentException("Unknown map source");
                     }
-                    CommandOutput.send(source, "Loading the editor world.");
+                    CommandOutput.sendTranslated(source, "command.veiled.maps.editor_loading");
                 }));
             switch (mode) {
                 case "blank" -> id.then(radius);

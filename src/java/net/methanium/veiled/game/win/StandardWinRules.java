@@ -38,13 +38,13 @@ public final class StandardWinRules {
     public static final RoleWinRule MAYOR_NO_EXECUTION = new RoleWinRule(
         "mayor_no_execution", "win.veiled.mayor.no_execution", WinPriority.ROLE_OVERRIDE,
         WinRecipient.OWNER_TEAM, context -> context.owner().alive() && context.livingPlayers() == 3
-            && context.session().ledger().meetingInRound(context.session().round())
-                .map(record -> record.executionCount() == 0).orElse(false));
+            && context.session().ledger().meetingInRound(context.session().round()).isPresent()
+            && !context.session().ledger().hadSuccessfulExecution(context.session().round()));
 
     public static final RoleWinRule SAINT_EXECUTED = new RoleWinRule(
         "saint_executed", "win.veiled.saint.executed", WinPriority.ROLE_OVERRIDE,
         WinRecipient.OPPOSING_TEAM, context -> context.session().ledger().executions().stream()
-            .anyMatch(record -> record.player().equals(context.owner().id())));
+            .anyMatch(record -> record.died() && record.player().equals(context.owner().id())));
 
     private StandardWinRules() {}
 

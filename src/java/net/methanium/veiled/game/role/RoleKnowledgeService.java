@@ -24,10 +24,6 @@ public final class RoleKnowledgeService {
         Set<String> unavailable = session.roster().selectedRoles().stream()
             .map(RoleDefinition::id)
             .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
-        session.players().stream()
-            .filter(player -> player.role() != null && player.role().definition().id().equals("drunk"))
-            .map(player -> player.role().apparentDefinition().id())
-            .forEach(unavailable::add);
 
         List<RoleDefinition> candidates = session.possibleRoleIds().stream()
             .map(session.content()::role)

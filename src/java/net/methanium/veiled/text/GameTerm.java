@@ -14,7 +14,7 @@ public enum GameTerm {
     INSTIGATOR("instigator", "archetype.veiled.instigator"),
     IN_PLAY("in_play"), NEIGHBOUR("neighbour"), ALIVE_NEIGHBOUR("alive_neighbour"),
     BASE_VOTE("base_vote"), VALID_YES_VOTE("valid_yes_vote"), PASSING_THRESHOLD("passing_threshold"),
-    REQUIRED_YES("required_yes"), PLACEMENT_SCORE("placement_score"),
+    PLACEMENT_SCORE("placement_score"),
     QUALIFY_FOR_EXECUTION_BOARD("qualify_for_execution_board"), EXECUTION_BOARD("execution_board"),
     UNSTOPPABLE("unstoppable"), SAFE("safe"), POISONED("poisoned", "status.veiled.poisoned"),
     UNRELIABLE_INFORMATION("unreliable_information"), GRIMOIRE("grimoire", "ui.veiled.grimoire"),

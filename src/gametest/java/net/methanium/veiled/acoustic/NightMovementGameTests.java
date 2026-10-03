@@ -1,0 +1,54 @@
+package net.methanium.veiled.acoustic;
+
+import java.util.List;
+import java.util.Map;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.methanium.veiled.map.*;
+import net.methanium.veiled.position.*;
+import net.methanium.veiled.server.match.MinecraftMatchHost;
+import net.methanium.veiled.world.*;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTestHelper;
+
+public final class NightMovementGameTests {
+    @GameTest
+    public void hardRoomLockRestoresLastPositionAndUsesAnchorAfterAssignmentChange(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var source = helper.absolutePos(new BlockPos(1, 2, 1));
+        var inside = source.north();
+        var boundary = source.east();
+        var outside = boundary.east();
+        var topology = new AcousticTopology(Map.of(source.asLong(), AcousticCellType.AIR, inside.asLong(), AcousticCellType.AIR,
+            boundary.asLong(), AcousticCellType.ROOM_BORDER, outside.asLong(), AcousticCellType.AIR), Map.of());
+        var house = new PositionRegion(source.getX() + 0.5, source.getY(), source.getZ() + 0.5, 0, 0, 1);
+        var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "movement-test", "Movement test", "test",
+            new CircularPlayArea(house.x(), house.z(), 5), house, List.of(new PlayerSlot(house, house)), List.of(house),
+            net.methanium.veiled.config.GameConfigs.standard(), 1);
+        var runtime = new RuntimeMap(map, "movement-test", level, WorldPurpose.MATCH);
+        var room = topology.nightRooms().roomAt(source);
+        var player = helper.makeMockServerPlayerInLevel();
+        var host = new MinecraftMatchHost(level.getServer(), new PreparedMatchRuntime(runtime, new AcousticRuntime(level, topology),
+            new RuntimePositionPlan(Map.of(0, room))), new WorldLocation(level, house), Map.of(player.getUUID(), "MovementProbe"));
+        var controller = new PositionController(map.gameDefaults(), host.movement(), ignored -> {});
+        try {
+            player.setPos(house.x(), house.y(), house.z());
+            controller.assign(player.getUUID(), PositionAssignments.hardRoom(PositionKind.HOUSE, house, room));
+            player.setPos(inside.getX() + 0.5, inside.getY(), inside.getZ() + 0.5);
+            controller.tick(1);
+            var remembered = player.position();
+            player.setPos(boundary.getX() + 0.5, boundary.getY(), boundary.getZ() + 0.5);
+            controller.tick(2);
+            helper.assertTrue(player.position().equals(remembered), "Boundary crossing must immediately restore the last valid position");
+            helper.assertTrue(controller.transition(player.getUUID()) == null, "Hard locks must not use grace or pulling");
+            player.setPos(outside.getX() + 0.5, outside.getY(), outside.getZ() + 0.5);
+            controller.assign(player.getUUID(), PositionAssignments.hardRoom(PositionKind.HOUSE, house, room));
+            controller.tick(3);
+            helper.assertTrue(player.blockPosition().equals(source), "A new assignment must not reuse a stale previous position");
+            helper.assertTrue(player.getDeltaMovement().lengthSqr() == 0, "Hard correction must clear crossing velocity");
+        } finally {
+            controller.clear();
+            player.discard();
+        }
+        helper.succeed();
+    }
+}

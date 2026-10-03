@@ -7,7 +7,7 @@ public final class KnowledgeBoundaryRenderer {
     public String describe(InformationValue value) {
         return switch (value.type()) {
             case ROLES -> "The recipient learned the role names only; no player identities were revealed.";
-            case CANDIDATE_ROLE -> value.candidateRole().noneInPlay()
+            case CANDIDATE_ROLE -> value.candidateRole().noMatchingRegistration()
                 ? "The recipient learned only the reported absence result."
                 : "The recipient learned the candidate set and role, but not which candidate matched or the candidate's actual role.";
             case PLAYER_ROLE_PAIRS -> "The recipient learned the listed player-to-role pairings.";

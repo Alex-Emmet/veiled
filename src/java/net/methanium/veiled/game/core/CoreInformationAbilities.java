@@ -148,7 +148,7 @@ final class CoreInformationAbilities {
             return true;
         });
         AbilityBuilders.nightlyInfo("undertaker_info", AbilityAvailability.NOT_FIRST_NIGHT, DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
-            var execution = context.session().ledger().executionToday(context.session().round());
+            var execution = context.session().ledger().lastSuccessfulExecutionInRound(context.session().round());
             if (execution.isPresent()) {
                 UUID target = execution.get().player();
                 observe(effects, intent.actorId(), target, ObservationType.PLAYER_ROLE,
@@ -245,7 +245,7 @@ final class CoreInformationAbilities {
         var holders = context.session().players().stream()
             .filter(player -> context.registration().resolve(player.id()).archetype() == archetype).toList();
         if (holders.isEmpty()) {
-            return new CandidateReading(InformationValue.candidateNone());
+            return new CandidateReading(InformationValue.candidateNoMatch());
         }
         var holder = context.session().random().choose(holders);
         var decoys = context.session().players().stream().filter(player -> !player.id().equals(holder.id())).toList();

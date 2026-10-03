@@ -304,7 +304,6 @@ public final class PlayerGameViewCodec {
         list(buffer, view.ownWinConditions(), PlayerGameViewCodec::string);
         buffer.writeBoolean(view.alive());
         buffer.writeBoolean(view.nightReady());
-        buffer.writeBoolean(view.canNightReady());
         buffer.writeVarInt(view.deadYesVotesRemaining());
         list(buffer, view.abilities(), PlayerGameViewCodec::ability);
         list(buffer, view.prompts(), PlayerGameViewCodec::prompt);
@@ -327,7 +326,7 @@ public final class PlayerGameViewCodec {
     private static PlayerGameView read(RegistryFriendlyByteBuf buffer) {
         return new PlayerGameView(uuid(buffer), uuid(buffer), buffer.readEnum(MatchPhase.class), buffer.readVarInt(), buffer.readLong(),
             RolePublicViewCodec.read(buffer), list(buffer, PlayerGameViewCodec::string),
-            buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean(), buffer.readVarInt(),
+            buffer.readBoolean(), buffer.readBoolean(), buffer.readVarInt(),
             list(buffer, PlayerGameViewCodec::ability), list(buffer, PlayerGameViewCodec::prompt),
             list(buffer, PlayerGameViewCodec::knowledge), list(buffer, PlayerGameViewCodec::badTeamMember),
             list(buffer, PlayerGameViewCodec::player),

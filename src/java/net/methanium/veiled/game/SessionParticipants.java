@@ -5,7 +5,7 @@ import java.util.UUID;
 import net.methanium.veiled.game.event.GameEvent;
 import net.methanium.veiled.game.lifecycle.MatchLifecycleController;
 import net.methanium.veiled.game.player.GamePlayer;
-import net.methanium.veiled.position.PositionAssignment;
+import net.methanium.veiled.position.PositionAssignments;
 import net.methanium.veiled.map.PositionKind;
 import net.methanium.veiled.game.setup.MatchSetupService;
 
@@ -54,7 +54,8 @@ final class SessionParticipants {
 
     private void initializeParticipants() {
         for (GamePlayer gamePlayer : session.players()) {
-            session.positionController().assign(gamePlayer.id(), new PositionAssignment(PositionKind.HOUSE, session.slot(gamePlayer).house(), true));
+            session.positionController().assign(gamePlayer.id(), PositionAssignments.hardRoom(
+                PositionKind.HOUSE, session.slot(gamePlayer).house(), session.runtimePositions().houseRoom(gamePlayer.seatIndex())));
             session.host().initializeParticipant(gamePlayer.id(), session.slot(gamePlayer).house());
         }
     }

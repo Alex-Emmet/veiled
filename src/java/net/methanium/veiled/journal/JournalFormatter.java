@@ -82,7 +82,7 @@ public final class JournalFormatter {
             case ROLES -> join(value.roleIds().stream().map(this::role).toList());
             case PLAYER_ROLE_PAIRS -> join(value.playerRoles().stream()
                 .map(pair -> player(pair.player()) + " is the " + role(pair.roleId())).toList());
-            case CANDIDATE_ROLE -> value.candidateRole().noneInPlay()
+            case CANDIDATE_ROLE -> value.candidateRole().noMatchingRegistration()
                 ? "no matching role is in play"
                 : players(value.candidateRole().players()) + " contains the " + role(value.candidateRole().roleId());
             case GRIMOIRE -> join(value.grimoire().stream()

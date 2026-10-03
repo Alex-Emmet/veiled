@@ -22,7 +22,7 @@ import net.methanium.veiled.game.role.Team;
 
 class ExecutionSurvivalTest {
     @Test
-    void pardonedGoodExecutionIsRecordedWithoutDeath() {
+    void pardonedExecutionIsRecordedButDoesNotBecomeExecutionDeath() {
         var session = TestSessionFactory.createConfiguredRoles("pardoner", "saint", "mourner");
         var pardoner = session.players().stream().filter(player -> player.role().definition().id().equals("pardoner"))
             .findFirst().orElseThrow();
@@ -48,6 +48,7 @@ class ExecutionSurvivalTest {
         assertFalse(execution.died());
         assertTrue(saint.alive());
         assertTrue(session.ledger().executions().contains(execution));
-        assertTrue(session.statuses().find(pardoner, CoreStatuses.POISONED, mourner.id()).isPresent());
+        assertFalse(session.ledger().hadSuccessfulExecution(session.round()));
+        assertFalse(session.statuses().find(pardoner, CoreStatuses.POISONED, mourner.id()).isPresent());
     }
 }

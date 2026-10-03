@@ -27,6 +27,7 @@ public final class Veiled implements ModInitializer {
 
     @Override
     public void onInitialize() {
+        net.methanium.veiled.block.VeiledBlocks.initialize();
         StatusRegistry.initialize();
         AbilityRegistry.initialize();
         RoleRegistry.initialize();

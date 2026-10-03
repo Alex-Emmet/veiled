@@ -47,13 +47,13 @@ public final class PromptService {
 
     public void answer(UUID player, UUID promptId, AbilityTarget target) {
         PendingAbilityPrompt prompt = prompts.get(promptId);
-        if (prompt == null) throw new GameRuleException("Unknown prompt");
-        if (!prompt.player().equals(player)) throw new GameRuleException("Prompt does not belong to player");
-        if (answers.containsKey(promptId)) throw new GameRuleException("Prompt already answered");
+        if (prompt == null) throw new GameRuleException("UNKNOWN_PROMPT");
+        if (!prompt.player().equals(player)) throw new GameRuleException("PROMPT_NOT_OWNED");
+        if (answers.containsKey(promptId)) throw new GameRuleException("PROMPT_ALREADY_ANSWERED");
         var actor = session.player(player);
         AbilityInstance ability = session.findAbility(actor, prompt.abilityInstance());
         if (!AbilityTargetValidator.valid(session, actor, ability, prompt.targetSpec(), target)) {
-            throw new GameRuleException("Invalid prompt target");
+            throw new GameRuleException("INVALID_TARGET");
         }
         answers.put(promptId, new PromptAnswer.Target(target));
         completeIfReady();
@@ -61,11 +61,11 @@ public final class PromptService {
 
     public void skip(UUID player, UUID promptId) {
         PendingAbilityPrompt prompt = requireOwnedPrompt(player, promptId);
-        if (answers.containsKey(promptId)) throw new GameRuleException("Prompt already answered");
+        if (answers.containsKey(promptId)) throw new GameRuleException("PROMPT_ALREADY_ANSWERED");
         var actor = session.player(player);
         AbilityInstance ability = session.findAbility(actor, prompt.abilityInstance());
         if (ability.definition().choiceRequirement() == ChoiceRequirement.REQUIRED) {
-            throw new GameRuleException("Prompt requires a choice");
+            throw new GameRuleException("PROMPT_REQUIRES_CHOICE");
         }
         answers.put(prompt.promptId(), new PromptAnswer.Skipped());
         completeIfReady();
@@ -147,8 +147,8 @@ public final class PromptService {
 
     private PendingAbilityPrompt requireOwnedPrompt(UUID player, UUID promptId) {
         PendingAbilityPrompt prompt = prompts.get(promptId);
-        if (prompt == null) throw new GameRuleException("Unknown prompt");
-        if (!prompt.player().equals(player)) throw new GameRuleException("Prompt does not belong to player");
+        if (prompt == null) throw new GameRuleException("UNKNOWN_PROMPT");
+        if (!prompt.player().equals(player)) throw new GameRuleException("PROMPT_NOT_OWNED");
         return prompt;
     }
 

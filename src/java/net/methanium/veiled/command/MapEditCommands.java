@@ -14,7 +14,7 @@ final class MapEditCommands {
                 .executes(context -> CommandRunner.run(context, "Edit map", () -> {
                     var source = context.getSource();
                     CommandManagers.require(source).openMapEditor(source.getPlayerOrException(), StringArgumentType.getString(context, "id"));
-                    CommandOutput.send(source, "Loading the editor world.");
+                    CommandOutput.sendTranslated(source, "command.veiled.maps.editor_loading");
                 })))
             .then(Commands.literal("status").requires(CommandAccess::administratorPlayer)
                 .executes(context -> CommandRunner.run(context, "Show map draft", () ->
@@ -27,13 +27,13 @@ final class MapEditCommands {
                 .executes(context -> CommandRunner.run(context, "Undo map edit", () -> {
                     var source = context.getSource();
                     CommandManagers.require(source).mapAdmin().undo(source.getPlayerOrException());
-                    CommandOutput.send(source, "Map edit undone.");
+                    CommandOutput.sendTranslated(source, "command.veiled.maps.undone");
                 })))
             .then(Commands.literal("redo").requires(CommandAccess::administratorPlayer)
                 .executes(context -> CommandRunner.run(context, "Redo map edit", () -> {
                     var source = context.getSource();
                     CommandManagers.require(source).mapAdmin().redo(source.getPlayerOrException());
-                    CommandOutput.send(source, "Map edit redone.");
+                    CommandOutput.sendTranslated(source, "command.veiled.maps.redone");
                 })))
             .then(MapEditCommandBuilders.mapAreaCommands())
             .then(Commands.literal("set").requires(CommandAccess::administratorPlayer)
@@ -42,7 +42,7 @@ final class MapEditCommands {
                         var source = context.getSource();
                         CommandManagers.require(source).mapAdmin().setDisplayName(
                             source.getPlayerOrException(), StringArgumentType.getString(context, "name"));
-                        CommandOutput.send(source, "Map name updated.");
+                        CommandOutput.sendTranslated(source, "command.veiled.maps.name_updated");
                     }))))
                 .then(MapEditCommandBuilders.positionCommand("day",
                     (manager, player, radius) -> manager.mapAdmin().setDaySpawn(player, radius)))
@@ -57,25 +57,25 @@ final class MapEditCommands {
              .then(Commands.literal("save-draft").requires(CommandAccess::administratorPlayer)
                  .executes(context -> CommandRunner.run(context, "Save map draft", () -> {
                      CommandManagers.require(context.getSource()).saveMapDraft(context.getSource().getPlayerOrException());
-                     CommandOutput.send(context.getSource(), "Draft checkpoint saved. The playable map was not replaced.");
+                      CommandOutput.sendTranslated(context.getSource(), "command.veiled.maps.draft_saved");
                  })))
              .then(Commands.literal("save").requires(CommandAccess::administratorPlayer)
                 .executes(context -> CommandRunner.run(context, "Save map", () -> {
                     CommandManagers.require(context.getSource()).saveMapEditor(
                         context.getSource().getPlayerOrException());
-                    CommandOutput.send(context.getSource(), "Map saved.");
+                    CommandOutput.sendTranslated(context.getSource(), "command.veiled.maps.saved");
                 })))
             .then(Commands.literal("save-exit").requires(CommandAccess::administratorPlayer)
                 .executes(context -> CommandRunner.run(context, "Save map and exit editor", () -> {
                     var source = context.getSource();
                     CommandManagers.require(source).saveAndExitMapEditor(source.getPlayerOrException());
-                    CommandOutput.send(source, "Map saved and editor closed.");
+                    CommandOutput.sendTranslated(source, "command.veiled.maps.saved_closed");
                 })))
             .then(Commands.literal("cancel").requires(CommandAccess::administratorPlayer)
                 .executes(context -> CommandRunner.run(context, "Cancel map edit", () -> {
                     var source = context.getSource();
                     CommandManagers.require(source).cancelMapEditor(source.getPlayerOrException());
-                    CommandOutput.send(source, "Map edit cancelled.");
+                    CommandOutput.sendTranslated(source, "command.veiled.maps.canceled");
                 })));
         MapMarkerCommands.addTo(root);
         return root;

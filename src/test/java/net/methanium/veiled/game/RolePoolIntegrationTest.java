@@ -87,8 +87,8 @@ class RolePoolIntegrationTest {
     }
 
     @Test
-    void drunkApparentIdentityCannotBeInstigatorOrSnitchSafeClaim() {
-        Set<String> pool = Set.of("washerwoman", "chef", "drunk", "snitch", "butler", "poisoner", "imp", "monk", "empath", "soldier");
+    void drunkApparentIdentityCanOverlapInstigatorAndSnitchSafeClaims() {
+        Set<String> pool = Set.of("washerwoman", "chef", "drunk", "snitch", "butler", "poisoner", "imp", "monk", "empath");
         var counts = new RosterCounts(2, 2, 1, 1);
         List<UUID> ids = java.util.stream.IntStream.range(0, 6).mapToObj(ignored -> UUID.randomUUID()).toList();
         List<net.methanium.veiled.game.role.RoleDefinition> selected = List.of(
@@ -114,19 +114,20 @@ class RolePoolIntegrationTest {
 
         GamePlayer drunk = session.players().stream().filter(player -> player.role().definition().id().equals("drunk"))
             .findFirst().orElseThrow();
-        assertTrue(Set.of("monk", "empath", "soldier").contains(drunk.role().apparentDefinition().id()));
+        assertTrue(Set.of("monk", "empath").contains(drunk.role().apparentDefinition().id()));
+        assertFalse(session.roster().containsRole(drunk.role().apparentDefinition().id()));
         GamePlayer imp = session.players().stream().filter(player -> player.role().definition().id().equals("imp"))
             .findFirst().orElseThrow();
         var instigatorClaims = imp.knowledge().entries().stream()
             .filter(entry -> entry.source().equals("instigator_safe_claims")).findFirst().orElseThrow().value().roleIds();
         assertEquals(2, Set.copyOf(instigatorClaims).size());
-        assertFalse(instigatorClaims.contains(drunk.role().apparentDefinition().id()));
+        assertTrue(instigatorClaims.contains(drunk.role().apparentDefinition().id()));
         GamePlayer poisoner = session.players().stream().filter(player -> player.role().definition().id().equals("poisoner"))
             .findFirst().orElseThrow();
         var snitchClaims = poisoner.knowledge().entries().stream()
             .filter(entry -> entry.source().equals("snitch_safe_claims")).findFirst().orElseThrow().value().roleIds();
         assertEquals(3, Set.copyOf(snitchClaims).size());
-        assertFalse(snitchClaims.contains(drunk.role().apparentDefinition().id()));
+        assertTrue(snitchClaims.contains(drunk.role().apparentDefinition().id()));
     }
 
     private static GameSession sessionWithPool(Set<String> pool) {

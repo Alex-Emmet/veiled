@@ -17,7 +17,7 @@ final class SessionShutdown {
     private boolean closed;
     boolean presentationStarted;
     private boolean journalClosed;
-    private boolean auditSaved;
+    private DetachedMatchCleanup detachedCleanup;
     private boolean transientStateCleared;
     private boolean presentationEnded;
     private boolean positionsCleared;
@@ -34,15 +34,6 @@ final class SessionShutdown {
     ShutdownProgress attemptShutdown() {
         if (closed) return new ShutdownProgress(true, true, null, null);
         RuntimeException worldFailure = null;
-        RuntimeException ancillaryFailure = null;
-        if (session.narrativePending()) {
-            try {
-                session.saveNarrative();
-            } catch (java.io.IOException | RuntimeException exception) {
-                ancillaryFailure = appendFailure(ancillaryFailure,
-                    new IllegalStateException("Could not save narrative dossier for match " + session.matchId(), exception));
-            }
-        }
         if (!journalClosed) {
             try {
                 if (session.journal() != null) {
@@ -54,18 +45,7 @@ final class SessionShutdown {
                 }
                 journalClosed = true;
             } catch (RuntimeException exception) {
-                ancillaryFailure = appendFailure(ancillaryFailure, exception);
-            }
-        }
-        if (!auditSaved) {
-            try {
-                auditStore.save(session.matchId(), session.seed(), auditLog);
-                auditSaved = true;
-            } catch (java.io.IOException exception) {
-                ancillaryFailure = appendFailure(ancillaryFailure,
-                    new IllegalStateException("Could not save audit log for match " + session.matchId(), exception));
-            } catch (RuntimeException exception) {
-                ancillaryFailure = appendFailure(ancillaryFailure, exception);
+                worldFailure = appendFailure(worldFailure, exception);
             }
         }
         if (!transientStateCleared) {
@@ -74,7 +54,7 @@ final class SessionShutdown {
                 session.meeting().clearPendingNomineePresentation();
                 transientStateCleared = true;
             } catch (RuntimeException exception) {
-                ancillaryFailure = appendFailure(ancillaryFailure, exception);
+                worldFailure = appendFailure(worldFailure, exception);
             }
         }
         if (!presentationEnded) {
@@ -82,7 +62,7 @@ final class SessionShutdown {
                 if (presentationStarted) session.presentation().endMatch();
                 presentationEnded = true;
             } catch (RuntimeException exception) {
-                ancillaryFailure = appendFailure(ancillaryFailure, exception);
+                worldFailure = appendFailure(worldFailure, exception);
             }
         }
         if (!positionsCleared) {
@@ -90,7 +70,7 @@ final class SessionShutdown {
                 session.positionController().clear();
                 positionsCleared = true;
             } catch (RuntimeException exception) {
-                ancillaryFailure = appendFailure(ancillaryFailure, exception);
+                worldFailure = appendFailure(worldFailure, exception);
             }
         }
         for (GamePlayer gamePlayer : session.players()) {
@@ -109,13 +89,20 @@ final class SessionShutdown {
                     session.views().sessionEnded(id);
                     endedViews.add(id);
                 } catch (RuntimeException exception) {
-                    ancillaryFailure = appendFailure(ancillaryFailure, exception);
+                    worldFailure = appendFailure(worldFailure, exception);
                 }
             }
         }
-        closed = shutdownComplete();
-        return new ShutdownProgress(readyForWorldRelease(), ancillaryShutdownComplete(), worldFailure,
-            ancillaryFailure);
+        if (releaseCriticalComplete() && detachedCleanup == null) {
+            try {
+                detachedCleanup = new DetachedMatchCleanup(session.matchId(), session.seed(), auditStore,
+                    auditLog, session.detachNarrativeWrite());
+            } catch (RuntimeException exception) {
+                worldFailure = appendFailure(worldFailure, exception);
+            }
+        }
+        closed = releaseCriticalComplete() && detachedCleanup != null;
+        return new ShutdownProgress(closed, true, worldFailure, null);
     }
 
     private static RuntimeException appendFailure(RuntimeException current, RuntimeException next) {
@@ -128,23 +115,36 @@ final class SessionShutdown {
     void shutdown() {
         ShutdownProgress progress = attemptShutdown();
         RuntimeException failure = appendFailure(progress.worldFailure(), progress.ancillaryFailure());
+        if (closed) failure = appendFailure(failure, detachedCleanup.attempt());
         if (failure != null) throw failure;
     }
 
     boolean readyForWorldRelease() {
-        return releasedParticipants.size() == session.players().size();
+        return closed;
+    }
+
+    private boolean releaseCriticalComplete() {
+        return journalClosed && transientStateCleared && presentationEnded && positionsCleared
+            && releasedParticipants.size() == session.players().size()
+            && endedViews.size() == session.players().size();
+    }
+
+    DetachedMatchCleanup detachedCleanup() {
+        if (!closed || detachedCleanup == null) {
+            throw new IllegalStateException("Shutdown cleanup has not been detached");
+        }
+        return detachedCleanup;
     }
 
     boolean ancillaryShutdownComplete() {
-        return !session.narrativePending() && journalClosed && auditSaved && transientStateCleared && presentationEnded
-            && positionsCleared && endedViews.size() == session.players().size();
+        return detachedCleanup != null && detachedCleanup.complete();
     }
 
     List<String> pendingAncillaryShutdownSteps() {
         List<String> pending = new java.util.ArrayList<>();
         if (session.narrativePending()) pending.add("narrative");
         if (!journalClosed) pending.add("journal");
-        if (!auditSaved) pending.add("audit");
+        if (detachedCleanup != null) pending.addAll(detachedCleanup.pendingSteps());
         if (!transientStateCleared) pending.add("transient-state");
         if (!presentationEnded) pending.add("presentation");
         if (!positionsCleared) pending.add("positions");

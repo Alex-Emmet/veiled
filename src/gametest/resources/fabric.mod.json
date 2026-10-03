@@ -6,6 +6,10 @@
 	"environment": "*",
 	"entrypoints": {
 		"fabric-gametest": [
+			"net.methanium.veiled.server.EditorAuthorizationGameTests",
+			"net.methanium.veiled.server.AcousticStartupGameTests",
+			"net.methanium.veiled.acoustic.AcousticRuntimeGameTests",
+			"net.methanium.veiled.acoustic.NightMovementGameTests",
 			"net.methanium.veiled.world.RuntimeWorldGameTests",
             "net.methanium.veiled.network.RosterSetupViewCodecGameTests",
 			"net.methanium.veiled.network.BookReferenceViewCodecGameTests"

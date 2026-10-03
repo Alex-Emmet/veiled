@@ -29,7 +29,7 @@ public final class MapDefinitionValidator {
         if (map.gameDefaults() == null) {
             error(issues, "map.game_defaults.missing", "gameDefaults");
         } else {
-            if (!GameConfigValidator.errors(map.gameDefaults()).isEmpty())
+            if (!GameConfigValidator.issues(map.gameDefaults()).isEmpty())
                 error(issues, "map.game_defaults.invalid", "gameDefaults");
         }
         return new ValidationReport(issues);

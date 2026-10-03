@@ -18,6 +18,11 @@ import net.methanium.veiled.server.ServerNextTickQueue;
 import net.methanium.veiled.server.VeiledOperationException;
 
 public final class MapEditorWorldController {
+    public record EditorWorldDiagnostics(int pending, int active, int deferred) {}
+
+    public EditorWorldDiagnostics diagnostics() {
+        return new EditorWorldDiagnostics(pending.size(), runtimes.snapshot().size(), deferredCleanup.size());
+    }
     private final MinecraftServer server;
     private final ServerNextTickQueue nextTick;
     private final MapAdministrationService maps;
@@ -208,7 +213,10 @@ public final class MapEditorWorldController {
                 if (!work.cancelled && work.editor.level().getServer().getPlayerList()
                         .getPlayer(work.editor.getUUID()) == work.editor) {
                     work.open.accept(work.runtime);
-                    if (work.prepare) continue;
+                    if (work.prepare) {
+                        worlds.releasePreparation(work.runtime);
+                        continue;
+                    }
                 }
             } catch (RuntimeException failure) {
                 net.methanium.veiled.Veiled.LOGGER.error("Could not prepare editor world for {}", work.mapId, failure);

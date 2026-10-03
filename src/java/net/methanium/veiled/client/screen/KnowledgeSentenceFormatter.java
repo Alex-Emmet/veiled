@@ -96,7 +96,7 @@ final class KnowledgeSentenceFormatter {
             }
             case CANDIDATE_ROLE -> {
                 var candidate = value.candidateRole();
-                if (candidate.noneInPlay()) {
+                if (candidate.noMatchingRegistration()) {
                     key = "candidate_none";
                     args.put("archetype", LetterText.archetype(presentation.candidateArchetype().name()));
                 } else {

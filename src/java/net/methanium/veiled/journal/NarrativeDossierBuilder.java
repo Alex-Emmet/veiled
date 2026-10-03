@@ -103,7 +103,7 @@ public final class NarrativeDossierBuilder {
         switch (value.type()) {
             case ROLE -> roles.add(value.roleId());
             case ROLES -> roles.addAll(value.roleIds());
-            case CANDIDATE_ROLE -> { if (!value.candidateRole().noneInPlay()) roles.add(value.candidateRole().roleId()); }
+            case CANDIDATE_ROLE -> { if (!value.candidateRole().noMatchingRegistration()) roles.add(value.candidateRole().roleId()); }
             case PLAYER_ROLE_PAIRS -> value.playerRoles().forEach(pair -> roles.add(pair.roleId()));
             case GRIMOIRE -> value.grimoire().forEach(entry -> roles.add(entry.roleId()));
             default -> { }

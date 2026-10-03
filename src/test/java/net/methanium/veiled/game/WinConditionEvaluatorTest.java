@@ -1,5 +1,7 @@
 package net.methanium.veiled.game;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -98,12 +100,44 @@ class WinConditionEvaluatorTest {
         players.get(1).setRole(new RoleInstance(goodRole("good_a", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of())));
         players.get(2).setRole(new RoleInstance(goodRole("good_b", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of())));
         players.get(0).markDead();
-        session.ledger().execution(new ExecutionRecord(1, 0, players.get(0).id()));
+        session.ledger().execution(ExecutionRecord.successful(1, 0, players.get(0).id(),
+            new net.methanium.veiled.game.history.RoleSnapshot("saint", Team.GOOD, RoleArchetype.BURDENER), 1L, null));
 
         var outcome = new WinConditionEvaluator(session).evaluate().orElseThrow();
 
         assertEquals(Team.BAD, outcome.winningTeam());
         assertEquals("saint_executed", outcome.ruleId());
+    }
+
+    @Test
+    void mayorWinsAfterPreventedExecutionButNotAfterSuccessfulExecution() {
+        GameSession session = session(3);
+        var players = session.players();
+        players.get(0).setRole(new RoleInstance(badRole("instigator")));
+        players.get(1).setRole(new RoleInstance(mayorRole(true)));
+        players.get(2).setRole(new RoleInstance(goodRole("good", List.of(), List.of())));
+        session.ledger().meeting(new MeetingRecord(session.round(), 1));
+        session.ledger().execution(ExecutionRecord.prevented(session.round(), 0, players.get(2).id(), null, null));
+
+        assertEquals("mayor_no_execution", new WinConditionEvaluator(session).evaluate().orElseThrow().ruleId());
+
+        session.ledger().execution(ExecutionRecord.successful(session.round(), 1, players.get(2).id(), null, 1L, null));
+        assertEquals(StandardWinRules.BAD_FINAL_THREE_ID,
+            new WinConditionEvaluator(session).evaluate().orElseThrow().ruleId());
+    }
+
+    @Test
+    void saintSurvivingExecutionDoesNotTriggerSaintWin() {
+        GameSession session = session(3);
+        assign(session, goodRole("good", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of()));
+        var saint = session.players().getFirst();
+        saint.setRole(new RoleInstance(saintRole()));
+        session.ledger().execution(ExecutionRecord.prevented(session.round(), 0, saint.id(),
+            new net.methanium.veiled.game.history.RoleSnapshot("saint", Team.GOOD, RoleArchetype.BURDENER), null));
+
+        assertFalse(session.ledger().hadSuccessfulExecution(session.round()));
+        assertEquals(StandardWinRules.GOOD_NO_INSTIGATOR_ID,
+            new WinConditionEvaluator(session).evaluate().orElseThrow().ruleId());
     }
 
     @Test

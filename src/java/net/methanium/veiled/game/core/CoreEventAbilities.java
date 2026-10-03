@@ -102,18 +102,17 @@ final class CoreEventAbilities {
                     .map(net.methanium.veiled.game.death.DeathSource::actor)
                     .findFirst().orElse(null);
                 if (instigator == null) return false;
-                var instigators = context.session().players().stream().filter(player -> player.id().equals(instigator)).toList();
-                var decoys = context.session().players().stream().filter(player -> player.alive()
-                    && !player.id().equals(instigator)).toList();
-                if (!instigators.isEmpty() && !decoys.isEmpty()) {
-                    List<UUID> pair = java.util.stream.Stream.of(instigators.getFirst().id(),
-                        context.session().random().choose(decoys).id())
-                        .sorted(java.util.Comparator.comparingInt(id -> context.session().player(id).seatIndex()))
-                        .toList();
-                    observe(effects, intent.actorId(), null, ObservationType.CUSTOM, InformationValue.players(pair),
+                var decoys = context.session().players().stream()
+                    .filter(player -> !player.id().equals(instigator))
+                    .filter(player -> !player.id().equals(intent.actorId())).toList();
+                if (decoys.isEmpty()) return false;
+                List<UUID> pair = java.util.stream.Stream.of(instigator,
+                    context.session().random().choose(decoys).id())
+                    .sorted(java.util.Comparator.comparingInt(id -> context.session().player(id).seatIndex()))
+                    .toList();
+                observe(effects, intent.actorId(), null, ObservationType.CUSTOM, InformationValue.players(pair),
                     InformationRecipientPolicy.ALIVE_OR_DEAD, InformationDomains.playerList(2,
                         player -> !player.id().equals(intent.actorId())));
-                }
                 return true;
             });
         AbilityBuilders.eventTrigger("moonchild_choice", AbilityTrigger.ON_DEATH, EventRules.OWNER_DEATH,

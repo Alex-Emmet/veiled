@@ -28,6 +28,17 @@ public final class ServerNextTickQueue {
         }
     }
 
+    public int size() {
+        return next.size();
+    }
+
+    public int clear(MinecraftServer server) {
+        requireServerThread(server);
+        int size = next.size();
+        next.clear();
+        return size;
+    }
+
     private static void requireServerThread(MinecraftServer server) {
         if (!server.isSameThread()) {
             throw new IllegalStateException("Operation must run on Minecraft server thread");

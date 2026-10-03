@@ -18,6 +18,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.levelgen.Heightmap;
 
 public final class WorldPreparationService {
+    private static final int PREPARATION_TICKET_RADIUS = 2;
     public PositionRegion prepareNewEditor(ServerLevel level, PositionRegion preferredOrigin) {
         if (preferredOrigin == null) preferredOrigin = new PositionRegion(0.5, 64, 0.5, 0, 0, 1.5);
         int x = Mth.floor(preferredOrigin.x());
@@ -34,30 +35,49 @@ public final class WorldPreparationService {
             preferredOrigin.radius());
     }
 
-    public CompletableFuture<Void> prepareNewEditorAsync(ServerLevel level, PositionRegion origin) {
+    public CompletableFuture<PreparedChunkLease> prepareNewEditorAsync(ServerLevel level, PositionRegion origin) {
         if (origin == null) origin = new PositionRegion(0.5, 64, 0.5, 0, 0, 1.5);
         return loadChunks(level, Set.of(ChunkPos.pack(
             SectionPos.blockToSectionCoord(Mth.floor(origin.x())),
             SectionPos.blockToSectionCoord(Mth.floor(origin.z())))));
     }
 
-    private CompletableFuture<Void> loadChunks(ServerLevel level, Set<Long> chunks) {
-        return CompletableFuture.allOf(chunks.stream().map(packed -> {
-            ChunkPos pos = new ChunkPos(ChunkPos.getX(packed), ChunkPos.getZ(packed));
-            return level.getChunkSource().addTicketAndLoadWithRadius(TicketType.PLAYER_LOADING, pos, 2)
+    private CompletableFuture<PreparedChunkLease> loadChunks(ServerLevel level, Set<Long> chunks) {
+        Set<Long> added = new HashSet<>();
+        java.util.List<CompletableFuture<?>> loads = new java.util.ArrayList<>();
+        try {
+            for (long packed : chunks) {
+                ChunkPos pos = new ChunkPos(ChunkPos.getX(packed), ChunkPos.getZ(packed));
+                var loading = level.getChunkSource().addTicketAndLoadWithRadius(
+                    TicketType.PLAYER_LOADING, pos, PREPARATION_TICKET_RADIUS);
+                added.add(packed);
+                loads.add(loading
                 .thenAccept(result -> {
                     if (result instanceof ChunkResult<?> chunk && !chunk.isSuccess()) {
                         throw new IllegalStateException("Could not prepare map chunk " + pos + ": " + chunk.getError());
                     }
-                });
-        }).toArray(CompletableFuture[]::new));
+                }));
+            }
+        } catch (RuntimeException failure) {
+            new PreparedChunkLease(level, added, PREPARATION_TICKET_RADIUS).release();
+            throw failure;
+        }
+        PreparedChunkLease lease = new PreparedChunkLease(level, added, PREPARATION_TICKET_RADIUS);
+        return CompletableFuture.allOf(loads.toArray(CompletableFuture[]::new))
+            .handleAsync((ignored, failure) -> {
+                if (failure != null) {
+                    lease.release();
+                    throw new java.util.concurrent.CompletionException(failure);
+                }
+                return lease;
+            }, level.getServer());
     }
 
-    public CompletableFuture<Void> prepareMatchAsync(ServerLevel level, MapDefinition map) {
+    public CompletableFuture<PreparedChunkLease> prepareMatchAsync(ServerLevel level, MapDefinition map) {
         return loadChunks(level, matchChunks(map));
     }
 
-    public CompletableFuture<Void> preparePreviewAsync(ServerLevel level, MapDefinition map) {
+    public CompletableFuture<PreparedChunkLease> preparePreviewAsync(ServerLevel level, MapDefinition map) {
         return prepareNewEditorAsync(level, map.daySpawn());
     }
 

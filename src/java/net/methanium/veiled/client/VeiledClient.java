@@ -37,6 +37,7 @@ public final class VeiledClient
             ClientHandState.clear();
             VeiledHandAnimations.clear();
             PointingNomination.clear();
+            net.methanium.veiled.debug.MemoryDiagnostics.logJvm("client-disconnect");
         });
     }
 }

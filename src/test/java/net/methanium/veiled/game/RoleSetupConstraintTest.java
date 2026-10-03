@@ -43,7 +43,7 @@ class RoleSetupConstraintTest {
     void drunkCannotBorrowAnUnsafeStartingRole() {
         var session = ExpandedRoleTestSupport.session("drunk", "monk", "imp", "poisoner");
         var actual = session.content().role("drunk");
-        var context = new RoleSetupConstraintContext(actual, session.rosterConfiguration(), session.roster(), session.content(), 1);
+        var context = new RoleSetupConstraintContext(actual, session.rosterConfiguration(), session.roster(), session.content());
         assertFalse(RoleSetupConstraints.canAppearAs(context, session.content().role("noble")));
         assertTrue(RoleSetupConstraints.canAppearAs(context, session.content().role("steward")));
         for (int attempt = 0; attempt < 30; attempt++) {

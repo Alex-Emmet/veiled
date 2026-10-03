@@ -14,22 +14,22 @@ final class MapCommands {
             .then(Commands.literal("reload").requires(CommandAccess::administrator)
                 .executes(context -> CommandRunner.run(context, "Reload maps", () -> {
                     CommandManagers.require(context.getSource()).reloadMaps();
-                    CommandOutput.send(context.getSource(), "Maps reloaded.");
+                    CommandOutput.sendTranslated(context.getSource(), "command.veiled.maps.reloaded");
                 })))
             .then(Commands.literal("select").requires(CommandAccess::administrator)
                 .then(Commands.argument("id", StringArgumentType.word()).suggests(MapCommandSuggestions::suggestMapsToSelect)
                     .executes(context -> CommandRunner.run(context, "Select map", () -> {
                         String id = StringArgumentType.getString(context, "id");
                         CommandManagers.require(context.getSource()).selectMap(id);
-                        CommandOutput.send(context.getSource(), "Selected map '" + id + "'.");
+                        CommandOutput.sendTranslated(context.getSource(), "command.veiled.maps.selected", id);
                     }))))
             .then(Commands.literal("list").executes(context -> {
                 var maps = CommandManagers.require(context.getSource()).maps();
-                CommandOutput.send(context.getSource(), "Maps: " + maps.all().stream().map(MapDefinition::id).sorted().toList());
-                CommandOutput.send(context.getSource(), "Draft checkpoints: " + maps.editableMaps().stream()
+                CommandOutput.sendTranslated(context.getSource(), "command.veiled.maps.list", maps.all().stream().map(MapDefinition::id).sorted().toList());
+                CommandOutput.sendTranslated(context.getSource(), "command.veiled.maps.drafts", maps.editableMaps().stream()
                     .filter(map -> maps.getDraft(map.id()) != null).map(MapDefinition::id).sorted().toList());
                 if (!maps.legacyMaps().isEmpty()) {
-                    CommandOutput.send(context.getSource(), "Legacy maps requiring migration: " + maps.legacyMaps().stream()
+                    CommandOutput.sendTranslated(context.getSource(), "command.veiled.maps.legacy", maps.legacyMaps().stream()
                         .map(map -> map.id() + " -> " + map.worldTemplateId()).sorted().toList());
                 }
                 return 1;
@@ -49,14 +49,14 @@ final class MapCommands {
                             CommandManagers.require(source).forkMap(source.getPlayerOrException(),
                                 StringArgumentType.getString(context, "source"),
                                 StringArgumentType.getString(context, "new"));
-                            CommandOutput.send(source, "Loading the map clone for editing.");
+                            CommandOutput.sendTranslated(source, "command.veiled.maps.clone_loading");
                         })))))
             .then(Commands.literal("preview").requires(CommandAccess::administratorPlayer)
                 .then(Commands.literal("exit").requires(CommandAccess::administratorPlayer)
                     .executes(context -> CommandRunner.run(context, "Exit map preview", () -> {
                         var source = context.getSource();
                         CommandManagers.require(source).exitMapPreview(source.getPlayerOrException().getUUID());
-                        CommandOutput.send(source, "Preview closed. Loading previews will close when preparation finishes.");
+                        CommandOutput.sendTranslated(source, "command.veiled.maps.preview_closed");
                     })))
                 .then(Commands.argument("id", StringArgumentType.word()).requires(CommandAccess::administratorPlayer).suggests(MapCommandSuggestions::suggestUsableMapIds)
                     .executes(context -> CommandRunner.run(context, "Go to map", () -> {
@@ -80,7 +80,7 @@ final class MapCommands {
                 })
                     .then(Commands.literal("confirm").executes(context -> CommandRunner.run(context, "Delete map", () -> {
                         CommandManagers.require(context.getSource()).deleteMap(StringArgumentType.getString(context, "id"));
-                        CommandOutput.send(context.getSource(), "Map metadata and template deleted.");
+                        CommandOutput.sendTranslated(context.getSource(), "command.veiled.maps.deleted");
                     })))))
             .then(MapEditorOpenCommand.tree()));
     }

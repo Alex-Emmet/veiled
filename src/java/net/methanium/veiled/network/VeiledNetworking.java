@@ -1,4 +1,5 @@
 package net.methanium.veiled.network;
+import net.methanium.veiled.Veiled;
 
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -131,25 +132,24 @@ public final class VeiledNetworking {
                     GameManager manager = ServerRuntime.get(context.server());
                     var status = manager.mapAdmin().status(player.getUUID());
                     if (status == null || !status.sessionId().equals(payload.sessionId())) {
-                        throw new net.methanium.veiled.server.VeiledOperationException(
-                            "This map editor session is no longer active.");
+                        throw new GameRuleException("MAP_EDITOR_SESSION_INACTIVE");
                     }
                     if (!(payload.action() instanceof net.methanium.veiled.map.MapEditorAction.Goto)
                             && status.draftRevision() != payload.revision()) {
-                        throw new net.methanium.veiled.server.VeiledOperationException(
-                            "The map changed since this editor action was created.");
+                        throw new GameRuleException("MAP_EDITOR_STALE_ACTION");
                     }
                     switch (payload.action()) {
                         case net.methanium.veiled.map.MapEditorAction.Save ignored -> manager.saveMapEditor(player);
                         case net.methanium.veiled.map.MapEditorAction.SaveDraft ignored -> manager.saveMapDraft(player);
                         case net.methanium.veiled.map.MapEditorAction.SaveAndExit ignored -> manager.saveAndExitMapEditor(player);
                         case net.methanium.veiled.map.MapEditorAction.Cancel ignored -> manager.cancelMapEditor(player);
+                        case net.methanium.veiled.map.MapEditorAction.InspectAcoustic ignored ->
+                            manager.inspectEditorAcoustics(player).forEach(line -> player.sendSystemMessage(net.minecraft.network.chat.Component.literal(line)));
                         default -> manager.mapAdmin().applyAction(
                             player, payload.sessionId(), payload.revision(), payload.action());
                     }
                 } catch (RuntimeException exception) {
-                    sendFailure(player, "map_editor_action", exception.getMessage() == null
-                        ? exception.getClass().getSimpleName() : exception.getMessage());
+                    sendFailure(player, "map_editor_action", exception);
                 }
             });
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.SetRosterCountsPayload.TYPE, (payload, context) -> {
@@ -159,14 +159,14 @@ public final class VeiledNetworking {
             try {
                 ServerRuntime.get(context.server()).setRosterCounts(new net.methanium.veiled.game.role.RosterCounts(
                     payload.villagers(), payload.burdeners(), payload.accomplices(), payload.instigators()));
-            } catch (RuntimeException exception) { sendFailure(context.player(), "set_roster_counts", exception.getMessage()); }
+            } catch (RuntimeException exception) { sendFailure(context.player(), "set_roster_counts", exception); }
         });
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.ApplyRosterPresetPayload.TYPE, (payload, context) -> {
             if (!VeiledPermissions.canAdminister(context.player().createCommandSourceStack())) {
                 sendFailure(context.player(), "apply_roster_preset", "PERMISSION_DENIED"); return;
             }
             try { ServerRuntime.get(context.server()).applyPreset(payload.presetId()); }
-            catch (RuntimeException exception) { sendFailure(context.player(), "apply_roster_preset", exception.getMessage()); }
+            catch (RuntimeException exception) { sendFailure(context.player(), "apply_roster_preset", exception); }
         });
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.ApplyGameSettingOverridesPayload.TYPE, (payload, context) -> {
             if (!VeiledPermissions.canAdminister(context.player().createCommandSourceStack())) {
@@ -181,7 +181,7 @@ public final class VeiledNetworking {
                 }).toList();
                 ServerRuntime.get(context.server()).applyGameOverrideChanges(changes);
             } catch (RuntimeException exception) {
-                sendFailure(context.player(), "apply_game_settings", exception.getMessage());
+                sendFailure(context.player(), "apply_game_settings", exception);
             }
         });
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.SetGameSettingOverridePayload.TYPE,
@@ -193,7 +193,7 @@ public final class VeiledNetworking {
                     ServerRuntime.get(context.server()).setGameOverride(
                         net.methanium.veiled.config.GameSettingKey.require(payload.setting()), payload.value());
                 } catch (RuntimeException exception) {
-                    sendFailure(context.player(), "set_game_setting", exception.getMessage());
+                    sendFailure(context.player(), "set_game_setting", exception);
                 }
             });
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.ClearGameSettingOverridePayload.TYPE,
@@ -204,7 +204,7 @@ public final class VeiledNetworking {
                 try {
                     ServerRuntime.get(context.server()).clearGameOverride(
                         net.methanium.veiled.config.GameSettingKey.require(payload.setting()));
-                } catch (RuntimeException exception) { sendFailure(context.player(), "clear_game_setting", exception.getMessage()); }
+                } catch (RuntimeException exception) { sendFailure(context.player(), "clear_game_setting", exception); }
             });
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.ClearAllGameSettingOverridesPayload.TYPE,
             (payload, context) -> {
@@ -212,7 +212,7 @@ public final class VeiledNetworking {
                     sendFailure(context.player(), "clear_game_settings", "PERMISSION_DENIED"); return;
                 }
                 try { ServerRuntime.get(context.server()).clearGameOverrides(); }
-                catch (RuntimeException exception) { sendFailure(context.player(), "clear_game_settings", exception.getMessage()); }
+                catch (RuntimeException exception) { sendFailure(context.player(), "clear_game_settings", exception); }
             });
         ServerPlayNetworking.registerGlobalReceiver(RolePoolOperationPayload.TYPE, (payload, context) -> {
             if (!VeiledPermissions.canAdminister(context.player().createCommandSourceStack())) {
@@ -222,8 +222,7 @@ public final class VeiledNetworking {
             try {
                 ServerRuntime.get(context.server()).applyRolePoolOperation(payload.operation());
             } catch (RuntimeException exception) {
-                sendFailure(context.player(), "role_pool_operation", exception.getMessage() == null
-                    ? exception.getClass().getSimpleName() : exception.getMessage());
+                sendFailure(context.player(), "role_pool_operation", exception);
             }
         });
         ServerPlayNetworking.registerGlobalReceiver(SetRoleEnabledPayload.TYPE, (payload, context) -> {
@@ -236,8 +235,7 @@ public final class VeiledNetworking {
             try {
                 manager.setRoleEnabled(payload.roleId(), payload.enabled());
             } catch (RuntimeException exception) {
-                sendFailure(context.player(), "set_role_enabled", exception.getMessage() == null
-                    ? exception.getClass().getSimpleName() : exception.getMessage());
+                sendFailure(context.player(), "set_role_enabled", exception);
             }
         });
         ServerPlayNetworking
@@ -251,7 +249,7 @@ public final class VeiledNetworking {
 
                     try {
                         manager.toggleHand(context.player().getUUID(), payload.gesture());
-                    } catch (GameRuleException exception) {
+                    } catch (RuntimeException exception) {
                         sendFailure(context.player(), "toggle_hand", exception);
                         manager.resynchronize(context.player().getUUID());
                     }
@@ -262,7 +260,7 @@ public final class VeiledNetworking {
             GameManager manager = ServerRuntime.get(context.server());
             try {
                 manager.callEarlyEnd(payload.matchId(), context.player().getUUID());
-            } catch (GameRuleException exception) {
+            } catch (RuntimeException exception) {
                 sendFailure(context.player(), "call_early_end", exception);
                 manager.resynchronize(context.player().getUUID());
             }
@@ -273,7 +271,7 @@ public final class VeiledNetworking {
             (payload, context) -> {
                 try {
                     ServerRuntime.get(context.server()).nominate(payload.matchId(), context.player().getUUID(), payload.nominee());
-                } catch (GameRuleException exception) {
+                } catch (RuntimeException exception) {
                     sendFailure(context.player(), "nominate", exception);
                     ServerRuntime.get(context.server()).resynchronize(context.player().getUUID());
                 }
@@ -287,7 +285,7 @@ public final class VeiledNetworking {
                     AbilityTarget target = payload.target().toDomain();
                     ServerRuntime.get(context.server()).selectAbility(
                         payload.matchId(), context.player().getUUID(), payload.abilityInstance(), target);
-                } catch (GameRuleException exception) {
+                } catch (RuntimeException exception) {
                     sendFailure(context.player(), "select_ability", exception);
                     ServerRuntime.get(context.server()).resynchronize(context.player().getUUID());
                 }
@@ -300,7 +298,7 @@ public final class VeiledNetworking {
                 try {
                     ServerRuntime.get(context.server()).clearAbilityDecision(
                         payload.matchId(), context.player().getUUID(), payload.abilityInstance());
-                } catch (GameRuleException exception) {
+                } catch (RuntimeException exception) {
                     sendFailure(context.player(), "clear_ability_decision", exception);
                     ServerRuntime.get(context.server()).resynchronize(context.player().getUUID());
                 }
@@ -311,7 +309,7 @@ public final class VeiledNetworking {
             GameManager manager = ServerRuntime.get(context.server());
             try {
                 manager.passAbility(payload.matchId(), context.player().getUUID(), payload.abilityInstance());
-            } catch (GameRuleException exception) {
+            } catch (RuntimeException exception) {
                 sendFailure(context.player(), "pass_ability", exception);
                 manager.resynchronize(context.player().getUUID());
             }
@@ -328,7 +326,7 @@ public final class VeiledNetworking {
                         manager.answerPrompt(payload.matchId(), context.player().getUUID(), payload.promptId(),
                             payload.target().toDomain());
                     }
-                } catch (GameRuleException exception) {
+                } catch (RuntimeException exception) {
                     sendFailure(context.player(), "answer_prompt", exception);
                     manager.resynchronize(context.player().getUUID());
                 }
@@ -337,11 +335,16 @@ public final class VeiledNetworking {
     }
 
     private static void sendFailure(net.minecraft.server.level.ServerPlayer player,
-            String action, GameRuleException exception) {
-        sendFailure(player, action, exception.getMessage());
+            String action, RuntimeException exception) {
+        if (exception instanceof GameRuleException rule) {
+            ServerPlayNetworking.send(player, new ActionResultPayload(action, false, rule.code(), rule.arguments()));
+        } else {
+            Veiled.LOGGER.error("Veiled action {} failed for {}", action, player.getUUID(), exception);
+            sendFailure(player, action, "ACTION_REJECTED");
+        }
     }
 
     private static void sendFailure(net.minecraft.server.level.ServerPlayer player, String action, String reason) {
-        ServerPlayNetworking.send(player, new ActionResultPayload(action, false, reason));
+        ServerPlayNetworking.send(player, new ActionResultPayload(action, false, reason, java.util.List.of()));
     }
 }

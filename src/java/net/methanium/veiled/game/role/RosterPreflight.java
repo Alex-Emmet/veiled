@@ -50,14 +50,13 @@ public final class RosterPreflight {
             errors.add("Not enough absent Villager roles for Drunk apparent identities: "
                 + absentVillagers + " available, " + drunkClaims + " required.");
         }
-        long availableVillagerClaims = absentVillagers - drunkClaims;
-        if (availableVillagerClaims < instigatorClaims) {
+        if (absentVillagers < instigatorClaims) {
             errors.add("Not enough absent Villager roles for Instigator safe claims: "
-                + availableVillagerClaims + " available after reserving Drunk apparent identities, "
+                + absentVillagers + " available, "
                 + instigatorClaims + " required.");
         }
         for (RoleDefinition role : roster.selectedRoles()) {
-            var context = new RoleSetupConstraintContext(role, configuration, roster, content, drunkClaims);
+            var context = new RoleSetupConstraintContext(role, configuration, roster, content);
             for (RoleSetupConstraint constraint : role.setupConstraints()) {
                 constraint.validate(context).ifPresent(errors::add);
             }

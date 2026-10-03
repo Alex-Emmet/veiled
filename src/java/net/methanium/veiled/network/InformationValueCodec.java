@@ -65,8 +65,8 @@ public final class InformationValueCodec {
                 string(out, pair.roleId());
             });
             case CANDIDATE_ROLE -> {
-                buffer.writeBoolean(value.candidateRole().noneInPlay());
-                if (!value.candidateRole().noneInPlay()) {
+                buffer.writeBoolean(value.candidateRole().noMatchingRegistration());
+                if (!value.candidateRole().noMatchingRegistration()) {
                     list(buffer, value.candidateRole().players(), InformationValueCodec::uuid);
                     string(buffer, value.candidateRole().roleId());
                 }
@@ -98,7 +98,7 @@ public final class InformationValueCodec {
             case ROLES -> InformationValue.roles(list(buffer, InformationValueCodec::string));
             case PLAYER_ROLE_PAIRS -> InformationValue.playerRoles(list(buffer,
                 input -> new PlayerRoleValue(uuid(input), string(input))));
-            case CANDIDATE_ROLE -> buffer.readBoolean() ? InformationValue.candidateNone()
+            case CANDIDATE_ROLE -> buffer.readBoolean() ? InformationValue.candidateNoMatch()
                 : InformationValue.candidateRole(list(buffer, InformationValueCodec::uuid), string(buffer));
             case GRIMOIRE -> InformationValue.grimoire(list(buffer, input -> new GrimoireEntry(
                 uuid(input), string(input), string(input), string(input), input.readBoolean(),

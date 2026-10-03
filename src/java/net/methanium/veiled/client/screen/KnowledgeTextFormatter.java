@@ -28,7 +28,7 @@ public final class KnowledgeTextFormatter {
             case ROLES -> join(value.roleIds().stream().map(id -> role(view, id)).toList());
             case PLAYER_ROLE_PAIRS -> join(value.playerRoles().stream().map(pair -> Component.translatable(
                 "knowledge.veiled.player_role", player(view, pair.player()), role(view, pair.roleId()))).toList());
-            case CANDIDATE_ROLE -> value.candidateRole().noneInPlay()
+            case CANDIDATE_ROLE -> value.candidateRole().noMatchingRegistration()
                 ? Component.translatable("knowledge.veiled.candidate.none")
                 : Component.translatable("knowledge.veiled.candidate.role",
                     player(view, value.candidateRole().players().get(0)),

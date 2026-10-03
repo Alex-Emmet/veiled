@@ -47,21 +47,21 @@ public record AbilityTargetData(
     }
 
     public AbilityTarget toDomain() {
-        if (kind == null) throw new GameRuleException("Missing ability target kind");
+        if (kind == null) throw new GameRuleException("INVALID_TARGET");
         return switch (kind) {
             case NONE -> new AbilityTarget.NoTarget();
             case PLAYER -> {
-                if (players.size() != 1) throw new GameRuleException("PLAYER target requires exactly one player");
+                if (players.size() != 1) throw new GameRuleException("INVALID_TARGET");
                 yield new AbilityTarget.PlayerTarget(players.getFirst());
             }
             case PLAYER_LIST -> new AbilityTarget.PlayerListTarget(players);
             case PLAYER_ROLE_GUESS -> {
-                if (players.size() != 1 || roleId == null) throw new GameRuleException("Invalid player-role target");
+                if (players.size() != 1 || roleId == null) throw new GameRuleException("INVALID_TARGET");
                 yield new AbilityTarget.PlayerRoleGuessTarget(players.getFirst(), roleId);
             }
             case GUESS_LIST -> new AbilityTarget.GuessListTarget(guesses);
             case TEXT -> {
-                if (text == null) throw new GameRuleException("Missing text target");
+                if (text == null) throw new GameRuleException("INVALID_TARGET");
                 yield new AbilityTarget.TextTarget(text);
             }
         };

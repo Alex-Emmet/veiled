@@ -212,10 +212,11 @@ public final class RosterPlanner {
             .filter(role -> role.team() != Team.GOOD).count();
         long minimumGoodVillagers = selectedGoodVillagers
             + Math.max(0, actual.villagers() - selectedVillagers - otherVillagers);
-        int reservedClaims = actual.instigators() > 0
+        long instigatorRequirement = actual.instigators() > 0
             ? net.methanium.veiled.game.core.CoreRoleParameters.INSTIGATOR_SAFE_CLAIM_COUNT : 0;
-        if (selected.stream().anyMatch(role -> role.id().equals("drunk"))) reservedClaims++;
-        if (goodVillagers - minimumGoodVillagers < reservedClaims) return null;
+        long drunkRequirement = selected.stream().anyMatch(role -> role.id().equals("drunk")) ? 1L : 0L;
+        long requiredAbsentVillagers = Math.max(drunkRequirement, instigatorRequirement);
+        if (goodVillagers - minimumGoodVillagers < requiredAbsentVillagers) return null;
         var possibleRoles = new ArrayList<>(selected);
         for (RoleArchetype archetype : RoleArchetype.values()) {
             if (actual.get(archetype) > selected.stream().filter(role -> role.archetype() == archetype).count()) {
@@ -223,9 +224,8 @@ public final class RosterPlanner {
             }
         }
         var possibleRoster = new RoleRoster(Map.of(), possibleRoles, actual);
-        long drunkClaims = selected.stream().filter(role -> role.id().equals("drunk")).count();
         for (RoleDefinition role : selected) {
-            var context = new RoleSetupConstraintContext(role, configuration, possibleRoster, content, drunkClaims);
+            var context = new RoleSetupConstraintContext(role, configuration, possibleRoster, content);
             if (role.setupConstraints().stream().anyMatch(constraint -> !constraint.canComplete(context))) return null;
         }
         return chooseRoles(configuration, rolePool, actual, selected, candidatesByArchetype,

@@ -1,6 +1,5 @@
 package net.methanium.veiled.command;
 
-import java.util.ArrayList;
 import java.util.concurrent.CompletableFuture;
 
 import com.mojang.brigadier.arguments.IntegerArgumentType;
@@ -36,12 +35,13 @@ final class RosterCommands {
             var gameManager = manager(source);
             var rosterConfig = gameManager.waitingConfig().roster();
             var configuration = rosterConfig.configuration();
-            CommandOutput.send(source, "Next match roster configuration");
-            CommandOutput.send(source, "Source: " + (rosterConfig.sourcePresetId() == null ? "custom" : "preset " + rosterConfig.sourcePresetId()));
-            CommandOutput.send(source, "Players: " + gameManager.waitingParticipants().size()
-                + " (configured slots: " + configuration.publicCounts().total() + ")");
-            CommandOutput.send(source, "Counts: " + configuration.publicCounts());
-            CommandOutput.send(source, "Possible roles: " + configuration.possibleRoleIds().stream().sorted().toList());
+            CommandOutput.sendTranslated(source, "command.veiled.roster.heading");
+            CommandOutput.sendTranslated(source, "command.veiled.roster.source", rosterConfig.sourcePresetId() == null
+                ? net.minecraft.network.chat.Component.translatable("screen.veiled.roster_setup.custom") : rosterConfig.sourcePresetId());
+            CommandOutput.sendTranslated(source, "command.veiled.roster.players", gameManager.waitingParticipants().size(), configuration.publicCounts().total());
+            var counts = configuration.publicCounts();
+            CommandOutput.sendTranslated(source, "command.veiled.roster.counts", counts.villagers(), counts.burdeners(), counts.accomplices(), counts.instigators());
+            CommandOutput.sendTranslated(source, "command.veiled.roster.possible", configuration.possibleRoleIds().stream().sorted().toList());
             return 1;
         }));
         roster.then(Commands.literal("counts")
@@ -55,14 +55,14 @@ final class RosterCommands {
                                     IntegerArgumentType.getInteger(context, "burdeners"),
                                     IntegerArgumentType.getInteger(context, "accomplices"),
                                     IntegerArgumentType.getInteger(context, "instigators")));
-                                CommandOutput.send(context.getSource(), "Updated configured roster counts.");
+                                CommandOutput.sendTranslated(context.getSource(), "command.veiled.roster.counts_updated");
                             })))))));
         var roles = Commands.literal("roles");
         roles.executes(context -> {
             var manager = manager(context.getSource());
-            CommandOutput.send(context.getSource(), RoleRegistry.all().stream().map(RoleDefinition::id)
-                .map(id -> id + "=" + (manager.configuredRoleIds().contains(id) ? "enabled" : "disabled"))
-                .sorted().toList());
+            RoleRegistry.all().stream().map(RoleDefinition::id).sorted().forEach(id ->
+                CommandOutput.sendTranslated(context.getSource(), manager.configuredRoleIds().contains(id)
+                    ? "command.veiled.roster.role_enabled" : "command.veiled.roster.role_disabled", id));
             return 1;
         });
         roles.then(roleToggle("enable", true));
@@ -70,7 +70,7 @@ final class RosterCommands {
         roster.then(roles);
         var preset = Commands.literal("preset");
         preset.then(Commands.literal("list").executes(context -> {
-            CommandOutput.send(context.getSource(), "Presets: " + PresetRegistry.all().stream()
+            CommandOutput.sendTranslated(context.getSource(), "command.veiled.roster.presets", PresetRegistry.all().stream()
                 .map(RosterPreset::id).sorted().toList());
             return 1;
         }));
@@ -96,7 +96,7 @@ final class RosterCommands {
             .executes(context -> CommandRunner.run(context, (enabled ? "Enable" : "Disable") + " roster role", () -> {
                 String id = StringArgumentType.getString(context, "role");
                 manager(context.getSource()).setRoleEnabled(id, enabled);
-                CommandOutput.send(context.getSource(), (enabled ? "Enabled" : "Disabled") + " role '" + id + "'.");
+                CommandOutput.sendTranslated(context.getSource(), enabled ? "command.veiled.roster.role_enabled" : "command.veiled.roster.role_disabled", id);
             })));
     }
 
@@ -114,13 +114,11 @@ final class RosterCommands {
 
     private static void showPreset(CommandSourceStack source, String id) {
         RosterPreset preset = PresetRegistry.get(id);
-        var lines = new ArrayList<String>();
-        lines.add("Preset: " + preset.id());
-        lines.add("Supported player counts: " + preset.countsByPlayerCount().entrySet().stream()
+        CommandOutput.sendTranslated(source, "command.veiled.roster.preset", preset.id());
+        CommandOutput.sendTranslated(source, "command.veiled.roster.supported_counts", preset.countsByPlayerCount().entrySet().stream()
             .sorted(java.util.Map.Entry.comparingByKey()).map(entry -> entry.getKey() + "=" + entry.getValue()).toList());
         var roles = net.methanium.veiled.game.ContentCatalog.fromRegistries().possibleRoleIds(preset);
-        lines.add("Possible roles (" + roles.size() + "): " + roles.stream().sorted().toList());
-        CommandOutput.send(source, lines);
+        CommandOutput.sendTranslated(source, "command.veiled.roster.possible_count", roles.size(), roles.stream().sorted().toList());
     }
 
     private static GameManager manager(CommandSourceStack source) {

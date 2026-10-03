@@ -18,13 +18,13 @@ final class JournalKnowledgePresentations {
             Map.entry("instigator_safe_claims", safeClaims),
             Map.entry("snitch_safe_claims", (subject, value) -> value.type() == net.methanium.veiled.game.information.InformationValueType.PLAYER
                 ? "information identifying " + format.player(value.player()) + " as the Snitch" : safeClaims.apply(subject, value)),
-            Map.entry("steward_info", (subject, value) -> format.player(value.player()) + " registers as Good"),
+            Map.entry("steward_info", (subject, value) -> format.player(value.player()) + " counts as Good"),
             Map.entry("knight_info", (subject, value) -> "neither " + format.player(value.players().get(0)) + " nor "
-                + format.player(value.players().get(1)) + " registers as an Instigator"),
-            Map.entry("noble_info", (subject, value) -> "exactly one of " + format.players(value.players()) + " registers as Evil"),
-            Map.entry("shugenja_info", (subject, value) -> "the nearest player who registers as Evil is "
-                + (value.booleanValue() ? "clockwise" : "anticlockwise") + " from the observer"),
-            Map.entry("seamstress_info", (subject, value) -> format.players(subject.players()) + " register as "
+                + format.player(value.players().get(1)) + " counts as an Instigator"),
+            Map.entry("noble_info", (subject, value) -> "exactly one of " + format.players(value.players()) + " counts as Evil"),
+            Map.entry("shugenja_info", (subject, value) -> "the nearest player who counts as Evil is "
+                + (value.booleanValue() ? "clockwise" : "counterclockwise") + " from the observer"),
+            Map.entry("seamstress_info", (subject, value) -> format.players(subject.players()) + " count as "
                 + (value.booleanValue() ? "the same team" : "different teams")),
             Map.entry("chambermaid_info", (subject, value) -> chambermaid(format, subject.players(), value.integerValue())),
             Map.entry("nightwatchman_info", (subject, value) -> "information identifying " + format.player(value.player()) + " as the Nightwatchman")

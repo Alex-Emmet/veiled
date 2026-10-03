@@ -3,12 +3,26 @@ package net.methanium.veiled.client;
 import java.util.Locale;
 import java.util.UUID;
 
+import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.network.view.PlayerGameView;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
 public final class ClientText {
     private ClientText() {}
+
+    public static Component phase(MatchPhase phase) {
+        String key = switch (phase) {
+            case STARTING -> "phase.veiled.starting";
+            case MORNING -> "phase.veiled.morning";
+            case FREE_DAY -> "phase.veiled.free_day";
+            case MEETING -> "phase.veiled.meeting";
+            case RETURN_HOME -> "phase.veiled.return_home";
+            case NIGHT_SELECTION, NIGHT_RESOLUTION -> "phase.veiled.night";
+            case GAME_END -> "phase.veiled.game_end";
+        };
+        return Component.translatable(key);
+    }
 
     public static Component role(String id) {
         return Component.translatable("role.veiled." + id + ".name");

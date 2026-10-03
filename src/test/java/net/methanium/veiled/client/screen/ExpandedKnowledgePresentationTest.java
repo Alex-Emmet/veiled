@@ -88,11 +88,11 @@ class ExpandedKnowledgePresentationTest {
                             default -> "You learn that the Monk, the Chef, and the Steward were not selected for this game.";
                         };
                         if (locale.equals("de_de")) expected = snitch
-                            ? "Der Snitch Alice hat dir mitgeteilt, dass Mönch, Koch und Steward Rollen sind, die in diesem Spiel nicht vorkommen."
+                            ? "Der Spitzel Alice hat dir mitgeteilt, dass Mönch, Koch und Verwalter Rollen sind, die in diesem Spiel nicht vorkommen."
                             : switch (roles.size()) {
                                 case 1 -> "Du erfährst, dass der Mönch nicht für dieses Spiel ausgewählt wurde.";
                                 case 2 -> "Du erfährst, dass der Mönch und der Koch nicht für dieses Spiel ausgewählt wurden.";
-                                default -> "Du erfährst, dass der Mönch, der Koch und der Steward nicht für dieses Spiel ausgewählt wurden.";
+                                default -> "Du erfährst, dass der Mönch, der Koch und der Verwalter nicht für dieses Spiel ausgewählt wurden.";
                             };
                         assertEquals(expected, KnowledgeTextFormatter.format(game, entry).getString());
                         var paragraphs = KnowledgeSentenceFormatter.format(reference, game, entry);

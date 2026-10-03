@@ -5,6 +5,7 @@ import net.methanium.veiled.map.PositionRegion;
 
 public record PositionAssignment(
     PositionKind kind,
-    PositionRegion region,
-    boolean locked
+    PositionRegion target,
+    PositionConstraint constraint,
+    PositionLockMode lockMode
 ) {}

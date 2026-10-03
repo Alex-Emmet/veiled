@@ -19,12 +19,12 @@ class NarrativeInformationTest {
 
     @Test
     void chefInformationUsesPairLanguage() {
-        assertEquals("2 neighbouring pairs in which both players registered as Evil",
+        assertEquals("2 neighboring pairs in which both players count as Evil",
             renderer.render("chef_info", InformationValue.integer(2)));
-        assertEquals("1 neighbouring pair in which both players registered as Evil",
+        assertEquals("1 neighboring pair in which both players count as Evil",
             renderer.render("chef_info", InformationValue.integer(1)));
-        assertEquals("2 living neighbours registered as Evil", renderer.render("empath_info", InformationValue.integer(2)));
-        assertEquals("1 dead player registered as Evil", renderer.render("oracle_info", InformationValue.integer(1)));
+        assertEquals("2 living neighbors count as Evil", renderer.render("empath_info", InformationValue.integer(2)));
+        assertEquals("1 dead player counts as Evil", renderer.render("oracle_info", InformationValue.integer(1)));
     }
 
     @Test
@@ -34,11 +34,11 @@ class NarrativeInformationTest {
             InformationValue.candidateRole(List.of(UUID.randomUUID(), UUID.randomUUID()), "undertaker"));
         assertTrue(value.contains("either"));
         assertTrue(value.contains(" or "));
-        assertTrue(value.contains("registered as"));
+        assertTrue(value.contains("counts as"));
         assertFalse(value.contains(" contains "));
         assertFalse(value.contains(" is the "));
-        assertEquals("no player registered as a matching role for this reading",
-            renderer.render("librarian_info", InformationValue.candidateNone()));
+        assertEquals("no player counts as a matching role for this reading",
+            renderer.render("librarian_info", InformationValue.candidateNoMatch()));
     }
 
     @Test

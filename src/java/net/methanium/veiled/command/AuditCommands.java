@@ -23,7 +23,7 @@ final class AuditCommands {
                 if (manager.session() == null) throw new VeiledOperationException("No active game.");
                 manager.session().saveAudit(Path.of("logs", "veiled", manager.session().matchId() + "-"
                     + Long.toUnsignedString(manager.session().seed()) + ".jsonl"));
-                CommandOutput.send(context.getSource(), "Audit saved.");
+                CommandOutput.sendTranslated(context.getSource(), "command.veiled.audit.saved");
             }))));
     }
 

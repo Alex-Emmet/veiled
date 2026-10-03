@@ -82,8 +82,7 @@ public final class ClientUiState {
         if (minecraft.player == null) return;
         PlayerGameView view = ClientGameState.view();
         if (isMyVoteTurn(view) && voteRemainingTicks() > 0) {
-            showOwnedActionBar(minecraft,
-                Component.translatable("hud.veiled.vote_countdown", formatDuration(voteRemainingTicks())));
+            showOwnedActionBar(minecraft, voteCountdown(view));
             return;
         }
         if (view != null && view.earlyEndVote().active() && earlyEndRemainingTicks() > 0) {
@@ -117,6 +116,15 @@ public final class ClientUiState {
         long tenths = (remainder * 10 + second - 1) / second;
         if (tenths >= 10) { seconds++; tenths = 0; }
         return tenths == 0 ? Long.toString(seconds) : seconds + "." + tenths;
+    }
+
+    private static Component voteCountdown(PlayerGameView view) {
+        String duration = formatDuration(voteRemainingTicks());
+        if (view.alive()) return Component.translatable("hud.veiled.vote_countdown", duration);
+        if (view.deadYesVotesRemaining() == 0) {
+            return Component.translatable("hud.veiled.vote_countdown.no_ghost_votes", duration);
+        }
+        return Component.translatable("hud.veiled.vote_countdown.ghost_votes", duration, view.deadYesVotesRemaining());
     }
 
     private static Component positionMessage(PositionKind kind) {

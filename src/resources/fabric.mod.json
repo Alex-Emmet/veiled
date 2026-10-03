@@ -19,6 +19,9 @@
 		],
 		"client": [
 			"net.methanium.veiled.client.VeiledClient"
+		],
+		"voicechat": [
+			"net.methanium.veiled.voice.VeiledVoicechatPlugin"
 		]
 	},
 	"depends": {
@@ -26,6 +29,7 @@
 		"minecraft": "~26.3",
 		"java": ">=25",
 		"fabric-api": "*",
-		"player_animation_library": ">=1.2.7"
+		"player_animation_library": ">=1.2.7",
+		"voicechat_api": ">=2.6.24"
 	}
 }

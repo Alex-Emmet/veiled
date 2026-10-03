@@ -53,9 +53,8 @@ final class MapMarkerCommands {
                         return player.distanceToSqr(region.x(), region.y(), region.z());
                     })).orElseThrow(() -> new IllegalArgumentException("No markers have been placed."));
                 var region = targetRegion(draft, marker);
-                CommandOutput.send(source, marker.validationPath() + String.format(java.util.Locale.ROOT,
-                    " | x %.2f y %.2f z %.2f | radius %.2f | yaw %.1f pitch %.1f",
-                    region.x(), region.y(), region.z(), region.radius(), region.yaw(), region.pitch()));
+                CommandOutput.sendTranslated(source, "command.veiled.maps.marker_details", marker.validationPath(),
+                    region.x(), region.y(), region.z(), region.radius(), region.yaw(), region.pitch());
                 admin.validateDraftReport(player).issues().stream().filter(issue -> issue.path().startsWith(marker.validationPath()))
                     .forEach(issue -> CommandOutput.send(source, net.minecraft.network.chat.Component.translatable(
                         issue.translationKey(), issue.arguments().toArray())));
@@ -103,7 +102,7 @@ final class MapMarkerCommands {
                 case "rotate" -> admin.rotate(player, target, FloatArgumentType.getFloat(context, "yaw"), FloatArgumentType.getFloat(context, "pitch"));
                 default -> throw new IllegalArgumentException("Unknown marker operation");
             }
-            CommandOutput.send(context.getSource(), target.validationPath() + " " + operation + " complete.");
+            CommandOutput.sendTranslated(context.getSource(), "command.veiled.maps.marker_complete", target.validationPath());
         });
     }
 }

@@ -13,30 +13,31 @@ final class MapCommandValidation {
     private MapCommandValidation() {}
 
     static int validateMap(CommandContext<CommandSourceStack> context, Integer requestedPlayers) {
-        return CommandRunner.run(context, "Validate map", () -> {
-            GameManager manager = CommandManagers.require(context.getSource());
-            String id = StringArgumentType.getString(context, "id");
-            MapDefinition map = manager.maps().get(id);
-            if (map == null) throw new VeiledOperationException("Unknown map '" + id + "'. Available maps: "
-                + manager.maps().all().stream().map(MapDefinition::id).sorted().toList());
-            int playerCount = requestedPlayers == null ? 0 : requestedPlayers;
-            var report = manager.analyzeMap(map, playerCount).validation();
-            if (report.valid()) {
-                CommandOutput.send(context.getSource(), requestedPlayers == null
-                    ? "Map '" + id + "' definition is valid. Capacity: " + map.capacity() + "."
-                    : "Map '" + id + "' is valid for " + playerCount + " players. Capacity: " + map.capacity() + ".");
-                return;
-            }
-            throw new VeiledOperationException(report.issues().stream()
-                .map(issue -> "Map '" + id + "': " + issue.diagnostic()).toList());
-        });
+        GameManager manager = CommandManagers.require(context.getSource());
+        String id = StringArgumentType.getString(context, "id");
+        MapDefinition map = manager.maps().get(id);
+        if (map == null) {
+            context.getSource().sendFailure(Component.translatable("command.veiled.maps.unknown", id,
+                manager.maps().all().stream().map(MapDefinition::id).sorted().toList()));
+            return 0;
+        }
+        int playerCount = requestedPlayers == null ? 0 : requestedPlayers;
+        var report = manager.analyzeMap(map, playerCount).validation();
+        if (report.valid()) {
+            if (requestedPlayers == null) CommandOutput.sendTranslated(context.getSource(), "command.veiled.maps.valid", id, map.capacity());
+            else CommandOutput.sendTranslated(context.getSource(), "command.veiled.maps.valid_players", id, playerCount, map.capacity());
+            return 1;
+        }
+        report.issues().forEach(issue -> context.getSource().sendFailure(
+            Component.translatable(issue.translationKey(), issue.arguments().toArray())));
+        return 0;
     }
 
     static void validateDraft(CommandSourceStack source, ServerPlayer player) {
         var status = CommandManagers.require(source).mapAdmin().status(player.getUUID());
         if (status == null) throw new VeiledOperationException("No map edit in progress.");
         if (status.validation().issues().isEmpty()) {
-            CommandOutput.send(source, "Map draft has no validation issues.");
+            CommandOutput.sendTranslated(source, "command.veiled.maps.draft_valid");
             return;
         }
         for (var issue : status.validation().issues()) {

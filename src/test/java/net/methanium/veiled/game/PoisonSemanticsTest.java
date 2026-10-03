@@ -1,5 +1,8 @@
 package net.methanium.veiled.game;
 
+import net.methanium.veiled.game.role.Team;
+import net.methanium.veiled.game.role.RoleArchetype;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -121,7 +124,8 @@ class PoisonSemanticsTest {
         session.statuses().apply(new StatusApplication(saint.id(), saint.id(), StatusRegistry.POISONED, 1),
             new net.methanium.veiled.game.action.EffectProvenance(saint.id(), UUID.randomUUID(), "test_poison"));
         saint.markDead();
-        session.ledger().execution(new ExecutionRecord(1, 0, saint.id()));
+        session.ledger().execution(ExecutionRecord.successful(1, 0, saint.id(),
+            new net.methanium.veiled.game.history.RoleSnapshot("saint", Team.GOOD, RoleArchetype.BURDENER), 1L, null));
 
         var outcome = new WinConditionEvaluator(session).evaluate().orElseThrow();
 

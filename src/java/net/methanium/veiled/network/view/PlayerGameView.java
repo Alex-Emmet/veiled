@@ -18,7 +18,6 @@ public record PlayerGameView(
 
     boolean alive,
     boolean nightReady,
-    boolean canNightReady,
 
     int deadYesVotesRemaining,
 
@@ -44,7 +43,7 @@ public record PlayerGameView(
 ) {
     public PlayerGameView(UUID matchId, UUID selfId, MatchPhase phase, int round, long ticksRemaining,
             RolePublicView ownRole, List<String> ownWinConditions, boolean alive, boolean nightReady,
-            boolean canNightReady, int deadYesVotesRemaining, List<AbilityView> abilities,
+            int deadYesVotesRemaining, List<AbilityView> abilities,
             List<PendingPromptView> prompts, List<KnowledgeView> knowledge,
             List<BadTeamMemberView> badTeamMembers, List<PlayerPublicView> players,
             List<PublicActionView> publicActions, RosterConfigurationView publicRoster,
@@ -52,21 +51,21 @@ public record PlayerGameView(
             TableLayoutView tableLayout, MeetingPublicView meeting, PrivateVoteView vote,
             ClientTimingView clientTiming, GameResultView result) {
         this(matchId, selfId, phase, round, ticksRemaining, ownRole, ownWinConditions, alive, nightReady,
-            canNightReady, deadYesVotesRemaining, abilities, prompts, knowledge, badTeamMembers, players,
+            deadYesVotesRemaining, abilities, prompts, knowledge, badTeamMembers, players,
             publicActions, publicRoster, new PublicMatchParametersView(1), requiredPosition, nomination,
             earlyEndVote, tableLayout, meeting, vote, clientTiming, result);
     }
 
     public PlayerGameView(UUID matchId, UUID selfId, MatchPhase phase, int round, long ticksRemaining,
             RolePublicView ownRole, List<String> ownWinConditions,
-            boolean alive, boolean nightReady, boolean canNightReady, int deadYesVotesRemaining,
+            boolean alive, boolean nightReady, int deadYesVotesRemaining,
             List<AbilityView> abilities, List<PendingPromptView> prompts, List<KnowledgeView> knowledge,
             List<BadTeamMemberView> badTeamMembers, List<PlayerPublicView> players, List<PublicActionView> publicActions,
             RosterConfigurationView publicRoster, PositionView requiredPosition,
             NominationView nomination, TableLayoutView tableLayout, MeetingPublicView meeting,
             PrivateVoteView vote, GameResultView result) {
         this(matchId, selfId, phase, round, ticksRemaining, ownRole, ownWinConditions, alive, nightReady,
-            canNightReady, deadYesVotesRemaining, abilities, prompts, knowledge, badTeamMembers, players,
+            deadYesVotesRemaining, abilities, prompts, knowledge, badTeamMembers, players,
             publicActions, publicRoster, new PublicMatchParametersView(1), requiredPosition, nomination, EarlyEndVoteView.inactive(), tableLayout, meeting, vote,
             new ClientTimingView(net.methanium.veiled.config.VeiledTicks.seconds(1),
                 net.methanium.veiled.config.VeiledTicks.seconds(2)), result);

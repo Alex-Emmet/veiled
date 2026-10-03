@@ -10,7 +10,6 @@ import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.config.ConfigValidator;
 import net.methanium.veiled.config.GameConfig;
 import net.methanium.veiled.game.GameSession;
-import net.methanium.veiled.game.ShutdownProgress;
 import net.methanium.veiled.game.MatchId;
 import net.methanium.veiled.game.role.RoleRoster;
 import net.methanium.veiled.game.role.RosterConfiguration;
@@ -18,6 +17,8 @@ import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.validation.IssueSeverity;
 import net.methanium.veiled.map.validation.ValidationIssue;
 import net.methanium.veiled.map.RuntimeMap;
+import net.methanium.veiled.world.PreparedMatchRuntime;
+import net.methanium.veiled.world.WorldHost;
 
 
 final class MatchStartupCoordinator {
@@ -25,11 +26,14 @@ final class MatchStartupCoordinator {
     ActiveMatch activeMatch;
     PendingMatchStart pendingMatchStart;
     boolean cancelPendingMatchStart;
-    record ActiveMatch(GameSession session, RuntimeMap runtimeMap) {}
+    record ActiveMatch(GameSession session, PreparedMatchRuntime runtime) {
+        RuntimeMap runtimeMap() { return runtime.world(); }
+    }
     static final class PendingMatchStart {
         private final MatchId matchId;
         private GameSession session;
         private RuntimeMap runtime;
+        private PreparedMatchRuntime prepared;
         private CompletableFuture<Void> ready;
 
         PendingMatchStart(MatchId matchId) { this.matchId = matchId; }
@@ -37,6 +41,19 @@ final class MatchStartupCoordinator {
         GameSession session() { return session; }
         RuntimeMap runtime() { return runtime; }
         CompletableFuture<Void> ready() { return ready; }
+
+        void prepare(WorldHost worlds, MapDefinition map,
+                java.util.function.BooleanSupplier cancelled, java.util.concurrent.Executor executor,
+                java.util.function.Function<PreparedMatchRuntime, GameSession> createSession) {
+            ready = worlds.createMatchWorldAsync(map, matchId).thenCompose(world -> {
+                runtime = world;
+                return cancelled.getAsBoolean() ? CompletableFuture.completedFuture(null) : worlds.prepareMatchWorld(world);
+            }).thenAcceptAsync(result -> {
+                if (result == null || cancelled.getAsBoolean()) return;
+                prepared = result;
+                session = createSession.apply(result);
+            }, executor);
+        }
     }
 
     MatchStartupCoordinator(GameManager manager) { this.manager = manager; }
@@ -64,15 +81,13 @@ final class MatchStartupCoordinator {
         PendingMatchStart pending = new PendingMatchStart(matchId);
         cancelPendingMatchStart = false;
         try {
-            pending.ready = manager.worldHost.createMatchWorldAsync(map, matchId).thenCompose(runtime -> {
-                pending.runtime = runtime;
-                if (cancelPendingMatchStart) return CompletableFuture.completedFuture(null);
-                pending.session = manager.sessions.create(matchId, effectiveConfig, rosterConfiguration,
-                    participants, connectedParticipants, participantNames, runtime, preparedRoster, matchSeed);
-                for (var participant : pending.session.players()) {
+            pending.prepare(manager.worldHost, map, () -> cancelPendingMatchStart, manager.server, prepared -> {
+                var session = manager.sessions.create(matchId, effectiveConfig, rosterConfiguration,
+                    participants, connectedParticipants, participantNames, prepared, preparedRoster, matchSeed);
+                for (var participant : session.players()) {
                     participant.setConnected(manager.server.getPlayerList().getPlayer(participant.id()) != null);
                 }
-                return manager.worldHost.prepareMatchWorld(runtime);
+                return session;
             });
             pendingMatchStart = pending;
         } catch (RuntimeException failure) {
@@ -101,8 +116,13 @@ final class MatchStartupCoordinator {
             }
             manager.shutdown.finishRetryFailures = 0;
             manager.shutdown.finishRetryNotBeforeTick = 0;
-            activeMatch = new ActiveMatch(pending.session(), pending.runtime());
+            activeMatch = new ActiveMatch(pending.session(), pending.prepared);
+            // Claim the roster before teleporting anyone; the first acoustic tick supplies audible pairs.
+            net.methanium.veiled.voice.VeiledVoiceRouting.publish(new net.methanium.veiled.acoustic.AcousticVoiceSnapshot(
+                pending.session().players().stream().map(net.methanium.veiled.game.player.GamePlayer::id)
+                    .collect(java.util.stream.Collectors.toUnmodifiableSet()), Map.of()));
             pending.session().start();
+            manager.worldHost.releasePreparation(pending.runtime());
         } catch (RuntimeException failure) {
             activeMatch = null;
             RuntimeException cleanup = manager.shutdown.cleanupFailedStart(

@@ -20,16 +20,16 @@ public final class GameSettingsViewCodec {
             if (entry.overrideValue() != null) buf.writeUtf(entry.overrideValue());
             buf.writeUtf(entry.effectiveValue()); buf.writeUtf(entry.type()); buf.writeUtf(entry.inputValue());
         }
-        buf.writeVarInt(view.errors().size()); view.errors().forEach(buf::writeUtf);
+        buf.writeVarInt(view.issueCodes().size()); view.issueCodes().forEach(buf::writeUtf);
     }
     private static GameSettingsView read(RegistryFriendlyByteBuf buf) {
         long revision = buf.readLong(); String mapId = buf.readUtf();
         int count = size(buf); List<GameSettingEntryView> entries = new ArrayList<>(count);
         for (int i = 0; i < count; i++) entries.add(new GameSettingEntryView(buf.readUtf(), buf.readUtf(),
             buf.readBoolean() ? buf.readUtf() : null, buf.readUtf(), buf.readUtf(), buf.readUtf()));
-        int errorCount = size(buf); List<String> errors = new ArrayList<>(errorCount);
-        for (int i = 0; i < errorCount; i++) errors.add(buf.readUtf());
-        return new GameSettingsView(revision, mapId, entries, errors);
+        int issueCount = size(buf); List<String> issueCodes = new ArrayList<>(issueCount);
+        for (int i = 0; i < issueCount; i++) issueCodes.add(buf.readUtf());
+        return new GameSettingsView(revision, mapId, entries, issueCodes);
     }
     private static int size(RegistryFriendlyByteBuf buf) {
         int size = buf.readVarInt(); if (size < 0 || size > 128) throw new IllegalArgumentException("Invalid settings list size"); return size;

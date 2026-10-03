@@ -15,7 +15,7 @@ final class MapEditorOpenCommand {
                     var source = context.getSource();
                     CommandManagers.require(source).openMapEditor(source.getPlayerOrException(),
                         StringArgumentType.getString(context, "map"));
-                    CommandOutput.send(source, "Loading the editor world.");
+                    CommandOutput.sendTranslated(source, "command.veiled.maps.editor_loading");
                 })));
     }
 }

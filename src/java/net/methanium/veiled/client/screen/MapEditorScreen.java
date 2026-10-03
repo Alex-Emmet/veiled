@@ -87,6 +87,9 @@ public final class MapEditorScreen extends Screen {
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.select_marker"), button ->
             minecraft.gui.setScreen(new MapEditorMarkerScreen(this))).bounds(x, y, 300, 20).build());
         y += 26;
+        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.inspect_acoustic"), button ->
+            MapEditorTools.send(new MapEditorAction.InspectAcoustic())).bounds(x, y, 300, 20).build());
+        y += 26;
         labels.add(new FieldLabel(Component.translatable("screen.veiled.map_editor.display_name"), x, y));
         y += 12;
         displayName = new EditBox(font, x, y, 145, 20, Component.translatable("screen.veiled.map_editor.display_name"));

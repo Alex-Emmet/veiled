@@ -23,19 +23,19 @@ final class ParticipationCommands {
             .executes(context -> CommandRunner.run(context, "Join Veiled roster", () -> {
                 ServerPlayer player = context.getSource().getPlayerOrException();
                 manager(context.getSource()).explicitlyJoin(player.getUUID(), player.getGameProfile().name());
-                CommandOutput.send(context.getSource(), "You will join the next Veiled match even if you are offline.");
+                CommandOutput.sendTranslated(context.getSource(), "command.veiled.participation.always");
             })));
         root.then(Commands.literal("leave").requires(CommandAccess::player)
             .executes(context -> CommandRunner.run(context, "Leave Veiled roster", () -> {
                 ServerPlayer player = context.getSource().getPlayerOrException();
                 manager(context.getSource()).explicitlyLeave(player.getUUID(), player.getGameProfile().name());
-                CommandOutput.send(context.getSource(), "You will not join Veiled matches until you change your participation state.");
+                CommandOutput.sendTranslated(context.getSource(), "command.veiled.participation.never");
             })));
         root.then(Commands.literal("auto").requires(CommandAccess::player)
             .executes(context -> CommandRunner.run(context, "Reset Veiled participation", () -> {
                 ServerPlayer player = context.getSource().getPlayerOrException();
                 manager(context.getSource()).resetJoinState(player.getUUID(), player.getGameProfile().name());
-                CommandOutput.send(context.getSource(), "Veiled participation now follows whether you are online when the match starts.");
+                CommandOutput.sendTranslated(context.getSource(), "command.veiled.participation.online");
             })));
         root.then(Commands.literal("participants").requires(VeiledPermissions::canAdminister)
             .executes(context -> CommandRunner.run(context, "Show players", () -> showPlayers(context.getSource())))
@@ -54,7 +54,8 @@ final class ParticipationCommands {
                     UUID id = manager.resolveKnownPlayer(StringArgumentType.getString(context, "player"));
                     String name = manager.knownPlayerName(id);
                     manager.setWaitingJoinState(id, name, state);
-                    CommandOutput.send(context.getSource(), "Set " + name + " participation to " + state + ".");
+                    CommandOutput.sendTranslated(context.getSource(), "command.veiled.participation.updated", name,
+                        net.minecraft.network.chat.Component.translatable("command.veiled.participation.state." + state.name().toLowerCase(java.util.Locale.ROOT)));
                 })));
     }
 
@@ -68,13 +69,12 @@ final class ParticipationCommands {
     private static int showPlayers(CommandSourceStack source) {
         GameManager manager = manager(source);
         var players = manager.waitingPlayerStatuses();
-        java.util.List<String> lines = new java.util.ArrayList<>();
-        lines.add("Next match participation:");
-        for (var player : players) lines.add("- " + player.name() + " ["
-            + (player.online() ? "online" : "offline") + "] [" + player.state() + "] ["
-            + (player.included() ? "included" : "excluded") + "]");
-        if (players.isEmpty()) lines.add("- none");
-        CommandOutput.send(source, lines);
+        CommandOutput.sendTranslated(source, "command.veiled.participation.heading");
+        for (var player : players) CommandOutput.sendTranslated(source, "command.veiled.participation.player", player.name(),
+            net.minecraft.network.chat.Component.translatable("command.veiled.participation." + (player.online() ? "connected" : "offline")),
+            net.minecraft.network.chat.Component.translatable("command.veiled.participation.state." + player.state().name().toLowerCase(java.util.Locale.ROOT)),
+            net.minecraft.network.chat.Component.translatable("command.veiled.participation." + (player.included() ? "included" : "excluded")));
+        if (players.isEmpty()) CommandOutput.sendTranslated(source, "command.veiled.none");
         return 1;
     }
 

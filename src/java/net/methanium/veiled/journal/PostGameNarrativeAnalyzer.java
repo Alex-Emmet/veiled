@@ -150,8 +150,10 @@ public final class PostGameNarrativeAnalyzer {
                 Set.of(GameTerm.ACTIVE_NIGHT_ABILITY, GameTerm.DEAD)));
         }
         for (var nomination : ledger.nominations()) {
-            var execution = ledger.executions().stream().filter(value -> value.round() == nomination.round()
-                && value.player().equals(nomination.nominee())).findFirst().orElse(null);
+            var execution = ledger.executions().stream().filter(value -> value.died())
+                .filter(value -> value.round() == nomination.round() && value.player().equals(nomination.nominee())
+                    && value.nominationId() != null && value.nominationId() == nomination.nominationId())
+                .findFirst().orElse(null);
             if (execution == null) continue;
             var priorInformation = observations.stream().filter(observation -> observation.observer().equals(nomination.nominator()))
                 .filter(observation -> identifiedPlayers(observation.deliveredValue()).contains(nomination.nominee()))
@@ -289,11 +291,9 @@ public final class PostGameNarrativeAnalyzer {
                 java.util.stream.Stream.concat(java.util.stream.Stream.of(fact.id()), ghostYes.stream().map(index::requireId)).toList(),
                 hint, terms));
         } else if (simple && outcome.scoreRequiredForBoard() != null && outcome.yesVotes() == outcome.scoreRequiredForBoard()) {
-            boolean executed = ledger.deaths().stream().anyMatch(death -> death.round() == outcome.round()
-                && death.victim().equals(outcome.nominee()) && death.cause() == net.methanium.veiled.game.DeathCause.EXECUTION)
-                && ledger.nominations().stream().anyMatch(value -> value.nominationId() == outcome.nominationId())
-                && ledger.executions().stream().anyMatch(value -> value.round() == outcome.round()
-                    && value.player().equals(outcome.nominee()));
+            boolean executed = ledger.executions().stream().filter(value -> value.died())
+                .anyMatch(value -> value.round() == outcome.round() && value.player().equals(outcome.nominee())
+                    && value.nominationId() != null && value.nominationId() == outcome.nominationId());
             if (executed) return;
             threads.add(new StoryThread(StoryThread.Kind.VOTE_QUALIFICATION,
                 StoryThread.Relationship.CAUSAL, StoryThread.Importance.TURNING_POINT,

@@ -19,7 +19,7 @@ class KnowledgeSentenceFormatterTest {
         Map<String, InformationValue> readings = Map.ofEntries(
             Map.entry("instigator_safe_claims", InformationValue.roles(List.of("monk"))),
             Map.entry("washerwoman_info", InformationValue.candidateRole(List.of(LetterTestViews.ALICE, LetterTestViews.BOB), "chef")),
-            Map.entry("librarian_info", InformationValue.candidateNone()),
+            Map.entry("librarian_info", InformationValue.candidateNoMatch()),
             Map.entry("investigator_info", InformationValue.candidateRole(List.of(LetterTestViews.ALICE, LetterTestViews.BOB), "baron")),
             Map.entry("chef_info", InformationValue.integer(0)),
             Map.entry("grandmother_setup", InformationValue.playerRoles(List.of(new PlayerRoleValue(LetterTestViews.BOB, "chef")))),
@@ -81,6 +81,27 @@ class KnowledgeSentenceFormatterTest {
         assertTrue(paragraph.spans().stream().anyMatch(span -> span.text().getString().equals("registered")
             && span.text().getStyle().getHoverEvent() != null));
         assertThrows(IllegalArgumentException.class, () -> LetterTextTemplate.parse("[[arg:missing]]", Map.of()));
+    }
+
+    @Test
+    void germanCandidateReadingsDescribeRegistrationRatherThanTrueIdentity() throws Exception {
+        try (var ignored = new LetterTranslations("de_de")) {
+            var reference = LetterTestViews.reference();
+            var game = LetterTestViews.game(reference, List.of());
+            var candidate = entry("washerwoman_info", InformationValue.candidateRole(
+                List.of(LetterTestViews.ALICE, LetterTestViews.BOB), "chef"));
+            assertEquals("Entweder Alice oder Bob gilt als Koch", KnowledgeTextFormatter.format(game, candidate).getString());
+            assertEquals("Deine Startinformation besagt, dass entweder Alice oder Bob als Koch gilt.",
+                text(KnowledgeSentenceFormatter.format(reference, game, candidate)));
+            var noMatch = entry("librarian_info", InformationValue.candidateNoMatch());
+            String reading = KnowledgeTextFormatter.format(game, noMatch).getString();
+            assertEquals("Für diese Information gilt niemand als passende Rolle", reading);
+            assertFalse(reading.contains("ist im Spiel"));
+            String letter = text(KnowledgeSentenceFormatter.format(reference, game, noMatch));
+            assertTrue(letter.contains("niemand als"));
+            assertTrue(letter.contains("gilt"));
+            assertFalse(letter.contains("ist im Spiel"));
+        }
     }
 
     private static KnowledgeView entry(String source, InformationValue value) {

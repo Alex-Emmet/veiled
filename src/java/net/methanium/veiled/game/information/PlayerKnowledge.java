@@ -10,6 +10,10 @@ public final class PlayerKnowledge {
     public void add(
         KnowledgeEntry entry
     ) {
+        // Spy readings occupy a single slot, including unreliable readings.
+        if ("spy_grimoire".equals(entry.source())) {
+            entries.removeIf(previous -> entry.source().equals(previous.source()));
+        }
         entries.add(entry);
     }
 

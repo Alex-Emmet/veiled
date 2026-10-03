@@ -91,15 +91,11 @@ class FarmerSnitchZealotTest {
     }
 
     @Test
-    void snitchPreflightReservesDrunkApparentRoleBeforeSafeClaims() {
+    void snitchPreflightAllowsDrunkApparentRoleToOverlapSafeClaims() {
         var session = session("snitch", "drunk", "poisoner", "imp");
-        Set<String> tooSmall = Set.of("snitch", "drunk", "poisoner", "imp", "soldier", "slayer", "steward");
-        var configuration = new RosterConfiguration(session.roster().actualCounts(), tooSmall);
-        assertTrue(RosterPreflight.validate(configuration, session.roster(), session.content()).stream()
-            .anyMatch(error -> error.contains("Snitch safe claims")));
-        Set<String> enough = new java.util.HashSet<>(tooSmall);
-        enough.add("butler");
-        assertTrue(RosterPreflight.validate(configuration.withPossibleRoleIds(enough), session.roster(), session.content()).isEmpty());
+        Set<String> pool = Set.of("snitch", "drunk", "poisoner", "imp", "soldier", "slayer", "steward");
+        var configuration = new RosterConfiguration(session.roster().actualCounts(), pool);
+        assertTrue(RosterPreflight.validate(configuration, session.roster(), session.content()).isEmpty());
     }
 
     @Test

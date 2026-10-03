@@ -22,14 +22,16 @@ public final class ExecutionService {
             role.id(), role.team(), role.archetype());
         List<DeathRecord> deaths = session.deaths().resolve(List.of(
             new DeathRequest(effect.victim(), DeathCause.EXECUTION, List.of(), true)));
-        ExecutionRecord execution = new ExecutionRecord(session.round(), session.currentTick(), effect.victim(),
-            roleBeforeExecution,
-            deaths.isEmpty() ? -1L : deaths.getFirst().batchId(), effect.nominationId());
+        ExecutionRecord execution = deaths.isEmpty()
+            ? ExecutionRecord.prevented(session.round(), session.currentTick(), effect.victim(),
+                roleBeforeExecution, effect.nominationId())
+            : ExecutionRecord.successful(session.round(), session.currentTick(), effect.victim(),
+                roleBeforeExecution, deaths.getFirst().batchId(), effect.nominationId());
         session.ledger().execution(session.factContext(), execution);
         pending.addLast(execution);
         if (session.phase() == net.methanium.veiled.game.MatchPhase.MEETING
                 && effect.countsTowardMeetingLimit()) {
-            session.meeting().registerExecution();
+            session.meeting().registerExecutionAttempt();
         }
         return new ExecutionResolution(execution, deaths);
     }
@@ -39,8 +41,8 @@ public final class ExecutionService {
     public List<GameEvent> drainResolved() {
         List<GameEvent> events = new java.util.ArrayList<>();
         for (ExecutionRecord execution : pending) {
-            events.add(new GameEvent.PlayerExecuted(execution));
             session.audit("execution_resolved", execution.toString());
+            if (execution.died()) events.add(new GameEvent.PlayerExecuted(execution));
         }
         pending.clear();
         return List.copyOf(events);

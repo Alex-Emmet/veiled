@@ -1,0 +1,18 @@
+package net.methanium.veiled.command;
+
+import net.minecraft.commands.Commands;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.arguments.EntityArgument;
+
+final class AcousticDebugCommands {
+    private AcousticDebugCommands() {}
+    static void register(com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> root) {
+        root.then(Commands.literal("debug").requires(CommandAccess::administrator)
+            .then(Commands.literal("acoustic")
+                .then(Commands.argument("player-a", EntityArgument.player())
+                    .then(Commands.argument("player-b", EntityArgument.player()).executes(context -> CommandRunner.run(context,
+                        "Inspect acoustic distance", () -> CommandOutput.send(context.getSource(),
+                            CommandManagers.require(context.getSource()).acousticDistanceDiagnostics(
+                                EntityArgument.getPlayer(context, "player-a"), EntityArgument.getPlayer(context, "player-b")))))))));
+    }
+}

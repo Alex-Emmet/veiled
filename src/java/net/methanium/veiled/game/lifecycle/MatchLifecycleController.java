@@ -13,7 +13,7 @@ import net.methanium.veiled.game.information.Observation;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.status.StatusExpiry;
 import net.methanium.veiled.map.PositionKind;
-import net.methanium.veiled.position.PositionAssignment;
+import net.methanium.veiled.position.PositionAssignments;
 import net.methanium.veiled.position.PositionTiming;
 import net.methanium.veiled.server.VeiledOperationException;
 
@@ -207,7 +207,7 @@ public final class MatchLifecycleController {
         phases.begin(MatchPhase.FREE_DAY, tick, session.config().freeDayTicks());
         for (GamePlayer player : session.players()) {
             session.positionController().assign(player.id(),
-                new PositionAssignment(PositionKind.FREE, session.map().daySpawn(), false));
+                PositionAssignments.free(PositionKind.FREE, session.map().daySpawn()));
         }
         session.positionController().clearLocks();
         session.views().publishAll();
@@ -253,7 +253,7 @@ public final class MatchLifecycleController {
         PositionTiming timing = new PositionTiming(session.config().returnHomeTicks(), session.config().positionPullTicks());
         for (GamePlayer player : session.players()) {
             session.positionController().assignAndTransition(player.id(),
-                new PositionAssignment(PositionKind.HOUSE, session.slot(player).house(), false), tick, timing);
+                PositionAssignments.free(PositionKind.HOUSE, session.slot(player).house()), tick, timing);
         }
         session.presentation().splashAll("splash.veiled.night.title", "splash.veiled.night.subtitle");
         session.views().publishAll();
@@ -261,11 +261,19 @@ public final class MatchLifecycleController {
 
     private void tickReturnHome(long tick) {
         if (session.positionController().allConnectedPlayersInside(session.players())) {
-            session.positionController().lockAllCurrentAssignments();
+            lockPlayersInHouses();
             startNight(tick);
         } else if (tick >= returnHomeForceDeadline) {
             session.positionController().forceAllIntoPosition();
+            lockPlayersInHouses();
             startNight(tick);
+        }
+    }
+
+    private void lockPlayersInHouses() {
+        for (GamePlayer player : session.players()) {
+            session.positionController().assign(player.id(), PositionAssignments.hardRoom(
+                PositionKind.HOUSE, session.slot(player).house(), session.runtimePositions().houseRoom(player.seatIndex())));
         }
     }
 

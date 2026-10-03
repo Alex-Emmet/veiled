@@ -90,7 +90,7 @@ final class PlayerDiagramTooltip {
             case PLAYER -> playerId.equals(value.player());
             case PLAYERS -> value.players().contains(playerId);
             case PLAYER_ROLE_PAIRS -> value.playerRoles().stream().anyMatch(pair -> pair.player().equals(playerId));
-            case CANDIDATE_ROLE -> !value.candidateRole().noneInPlay() && value.candidateRole().players().contains(playerId);
+            case CANDIDATE_ROLE -> !value.candidateRole().noMatchingRegistration() && value.candidateRole().players().contains(playerId);
             case GRIMOIRE -> value.grimoire().stream().anyMatch(mark -> mark.player().equals(playerId));
             default -> false;
         };

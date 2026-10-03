@@ -19,7 +19,7 @@ final class MaintenanceCommands {
             .then(Commands.literal("retry").executes(context -> CommandRunner.run(context,
                 "Retry cleanup", () -> {
                     int attempted = manager(context.getSource()).retryCleanupNow();
-                    CommandOutput.send(context.getSource(), "Retried " + attempted + " pending cleanup operation(s).");
+                    CommandOutput.sendTranslated(context.getSource(), "command.veiled.maintenance.retried", attempted);
                 }))));
         maintenance.then(Commands.literal("map")
             .then(Commands.literal("migrate")
@@ -29,13 +29,26 @@ final class MaintenanceCommands {
                         var source = context.getSource();
                         String id = com.mojang.brigadier.arguments.StringArgumentType.getString(context, "map");
                         CommandManagers.require(source).migrateLegacyMap(source.getPlayerOrException(), id);
-                        CommandOutput.send(source, "Loading map '" + id + "' for migration.");
+                        CommandOutput.sendTranslated(source, "command.veiled.maintenance.migrating", id);
                     }))))
             .then(Commands.literal("cleanup-runtimes").executes(context -> CommandRunner.run(context,
                 "Clean up map runtimes", () -> {
                     int released = CommandManagers.require(context.getSource()).cleanupMapRuntimes();
-                    CommandOutput.send(context.getSource(), "Released " + released + " deferred map runtime(s).");
+                    CommandOutput.sendTranslated(context.getSource(), "command.veiled.maintenance.released", released);
                 }))));
+        maintenance.then(Commands.literal("memory")
+            .then(Commands.literal("status").executes(context -> CommandRunner.run(context,
+                "Show memory status", () -> CommandOutput.send(context.getSource(),
+                    manager(context.getSource()).memoryDiagnostics()))))
+            .then(Commands.literal("mark")
+                .then(Commands.argument("label", com.mojang.brigadier.arguments.StringArgumentType.greedyString())
+                    .executes(context -> CommandRunner.run(context, "Record memory status", () -> {
+                        String label = com.mojang.brigadier.arguments.StringArgumentType.getString(context, "label");
+                        for (String line : manager(context.getSource()).memoryDiagnostics()) {
+                            net.methanium.veiled.Veiled.LOGGER.info("[MEM] {} {}", label, line);
+                        }
+                        CommandOutput.sendTranslated(context.getSource(), "command.veiled.maintenance.memory_recorded", label);
+                    })))));
         root.then(maintenance);
     }
 

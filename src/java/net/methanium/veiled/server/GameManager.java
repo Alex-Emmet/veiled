@@ -37,11 +37,13 @@ import net.methanium.veiled.world.MinecraftDynamicDimensionBackend;
 import net.methanium.veiled.world.MinecraftWorldHost;
 import net.methanium.veiled.world.WorldConfigStore;
 import net.methanium.veiled.world.WorldHost;
+import net.methanium.veiled.world.WorldPurpose;
 import net.methanium.veiled.world.WorldTemplateStore;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class GameManager {
+    private final ServerNextTickQueue nextTick = new ServerNextTickQueue();
     final MatchStartupCoordinator startup = new MatchStartupCoordinator(this);
     final MatchShutdownCoordinator shutdown = new MatchShutdownCoordinator(this);
     final WaitingConfigurationCoordinator configuration = new WaitingConfigurationCoordinator(this);
@@ -56,6 +58,7 @@ public final class GameManager {
     final MapRepository maps;
     final MapAdministrationService mapAdmin;
     final MapEditorWorldController editorWorlds;
+    final EditorRuntimeRegistry editorRuntimes;
     final WorldHost worldHost;
     final WorldTemplateStore templateStore;
     final GameSessionFactory sessions;
@@ -71,7 +74,7 @@ public final class GameManager {
 
     private static final int INVENTORY_SWEEP_INTERVAL = 20;
 
-    public GameManager(MinecraftServer server, ServerNextTickQueue nextTick) {
+    public GameManager(MinecraftServer server) {
         this.server = server;
         waitingRosterStore = WaitingRosterStore.defaultStore();
         waitingRoster = waitingRosterStore.load();
@@ -111,12 +114,12 @@ public final class GameManager {
                 "Repaired {} player data file(s) that referenced disposable Veiled runtime dimensions", repaired);
         }
         sessions = new GameSessionFactory(server, hands, worldHost, MatchAuditStore.defaultStore(), content);
-        var editorRegistry = new EditorRuntimeRegistry();
-        var editorPublisher = new net.methanium.veiled.network.MapEditorViewPublisher(server, editorRegistry);
-        mapAdmin = new MapAdministrationService(new MapEditorService(maps, editorRegistry, editorPublisher),
+        editorRuntimes = new EditorRuntimeRegistry();
+        var editorPublisher = new net.methanium.veiled.network.MapEditorViewPublisher(server, editorRuntimes);
+        mapAdmin = new MapAdministrationService(new MapEditorService(maps, editorRuntimes, editorPublisher),
             this::isWaitingOperational);
         editorWorlds = new MapEditorWorldController(server, nextTick, mapAdmin, maps, worldHost,
-            new MapRevisionCommitter(worldHost, transactionStore), editorRegistry);
+            new MapRevisionCommitter(worldHost, transactionStore), editorRuntimes);
     }
 
     public void tick() {
@@ -131,18 +134,67 @@ public final class GameManager {
             connections.processPendingConnections(tick);
             if (tick % INVENTORY_SWEEP_INTERVAL == 0) connections.enforceInventories();
             shutdown.retryFailedStartCleanup(tick);
-            shutdown.retryAncillaryShutdowns(tick);
+            shutdown.retryDetachedCleanups(tick);
             GameSession active = session();
             if (active == null) {
+                if (tick % 200 == 0) verifyWaitingOwnership("waiting");
                 configuration.flushRoleSetupChanges();
                 return;
             }
             if (!active.finished()) active.tick(tick);
             if (!active.finished() && startup.activeMatch != null) MapBoundaryController.enforce(server, active, startup.activeMatch.runtimeMap());
+            startup.activeMatch.runtime().acoustics().tick(active.players().stream()
+                .map(player -> server.getPlayerList().getPlayer(player.id()))
+                .filter(java.util.Objects::nonNull).toList());
         if (active.finished()) shutdown.tryFinishAutomatically(active, tick);
     }
 
     public void startGame() { startup.startGame(); }
+
+    public List<String> memoryDiagnostics() {
+        List<String> lines = new java.util.ArrayList<>(net.methanium.veiled.debug.MemoryDiagnostics.jvmLines());
+        var worlds = worldHost.diagnostics();
+        var backend = worlds.backend();
+        var editors = editorWorlds.diagnostics();
+        var preview = previews.diagnostics();
+        lines.add("match active=" + (session() != null) + ", pending-start=" + (startup.pendingMatchStart != null)
+            + ", failed-start-cleanup=" + (shutdown.pendingFailedStartCleanup != null));
+        lines.add("shutdown detached-cleanups=" + shutdown.pendingDetachedCleanupCount());
+        lines.add("world-host leases=" + worlds.leases() + ", match=" + worlds.matchLeases()
+            + ", editor=" + worlds.editorLeases() + ", preview=" + worlds.previewLeases()
+            + ", preparation=" + worlds.preparationLeases());
+        lines.add("backend active=" + backend.activeRuntimes() + ", preparing=" + backend.preparingRuntimes()
+            + ", snapshots=" + backend.sourceSnapshots() + ", registered-runtime-levels="
+            + backend.registeredRuntimeLevels() + ", released-awaiting-gc=" + backend.releasedAwaitingCollection());
+        lines.add("editor pending=" + editors.pending() + ", active=" + editors.active() + ", deferred=" + editors.deferred());
+        lines.add("preview pending=" + preview.pending() + ", active=" + preview.active()
+            + ", deferred=" + preview.deferred() + ", cancelled=" + preview.cancelled());
+        lines.add("next-tick queued=" + queuedNextTickTasks());
+        for (var runtime : backend.runtimes()) {
+            lines.add("runtime " + runtime.id() + " state=" + runtime.releaseState() + ", players=" + runtime.players()
+                + ", loaded-chunks=" + runtime.loadedChunks() + ", active-tickets=" + runtime.activeTickets());
+        }
+        return List.copyOf(lines);
+    }
+
+    void verifyWaitingOwnership(String reason) {
+        if (!net.methanium.veiled.debug.MemoryDiagnostics.enabled() || !isWaitingOperational()) return;
+        var diagnostics = worldHost.diagnostics();
+        if (diagnostics.matchLeases() != 0) {
+            net.methanium.veiled.Veiled.LOGGER.error("[MEM] {}: waiting state still owns {} match runtime(s)",
+                reason, diagnostics.matchLeases());
+        }
+        var backend = diagnostics.backend();
+        if (backend.registeredRuntimeLevels() != backend.activeRuntimes()) {
+            net.methanium.veiled.Veiled.LOGGER.error(
+                "[MEM] {}: backend active runtime count {} differs from registered runtime-level count {}",
+                reason, backend.activeRuntimes(), backend.registeredRuntimeLevels());
+        }
+        if (diagnostics.preparationLeases() != 0 && diagnostics.leases() == 0) {
+            net.methanium.veiled.Veiled.LOGGER.error("[MEM] {}: {} preparation lease(s) exist without world leases",
+                reason, diagnostics.preparationLeases());
+        }
+    }
 
     public void setRoleEnabled(String roleId, boolean enabled) { configuration.setRoleEnabled(roleId, enabled); }
 
@@ -221,7 +273,24 @@ public final class GameManager {
 
     public List<WaitingPlayerStatus> waitingPlayerStatuses() { return connections.waitingPlayerStatuses(); }
 
-    public boolean inventoryRestricted(ServerPlayer player) { return connections.inventoryRestricted(player); }
+    public boolean canModifyEditorWorld(ServerPlayer player) {
+        var runtime = editorRuntimes.get(player.getUUID());
+        return runtime != null && runtime.purpose() == WorldPurpose.EDIT
+            && player.level() == runtime.level() && mapAdmin.hasActiveSession(player.getUUID());
+    }
+
+    public boolean inventoryRestricted(ServerPlayer player) {
+        return !canModifyEditorWorld(player) && connections.inventoryRestricted(player);
+    }
+
+    public boolean canModifyWorld(ServerPlayer player) {
+        return canModifyEditorWorld(player) || !connections.veiledParticipant(player);
+    }
+
+    public List<String> inspectEditorAcoustics(ServerPlayer player) { return AcousticDiagnostics.inspectEditor(this, player); }
+    public List<String> acousticDistanceDiagnostics(ServerPlayer speaker, ServerPlayer listener) {
+        return AcousticDiagnostics.distance(this, speaker, listener);
+    }
 
     public void selectMap(String id) { configuration.selectMap(id); }
 
@@ -385,7 +454,22 @@ public final class GameManager {
 
     public boolean stopGame() { return shutdown.stopGame(); }
 
-    public void shutdown() { shutdown.shutdown(); }
+    void runNextTickTasks() { nextTick.runScheduled(server); }
+
+    int queuedNextTickTasks() { return nextTick.size(); }
+
+    public void shutdown() {
+        try {
+            shutdown.shutdown();
+        } finally {
+            net.methanium.veiled.voice.VeiledVoiceRouting.clear();
+            int discarded = nextTick.clear(server);
+            if (discarded != 0) {
+                net.methanium.veiled.Veiled.LOGGER.warn(
+                    "Discarded {} Veiled next-tick task(s) during server shutdown", discarded);
+            }
+        }
+    }
 
     public net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> lobbyDimension() {
         return worldHost.lobby().level().dimension();

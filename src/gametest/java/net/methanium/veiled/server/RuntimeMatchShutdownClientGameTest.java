@@ -46,7 +46,11 @@ public final class RuntimeMatchShutdownClientGameTest implements FabricClientGam
                     List.of(new PlayerSlot(runtimePosition, runtimePosition)), List.of(runtimePosition),
                     net.methanium.veiled.config.GameConfigs.standard(), 1);
                 RuntimeMap runtimeMap = new RuntimeMap(definition, id, runtime, WorldPurpose.MATCH);
-                MinecraftMatchHost matchHost = new MinecraftMatchHost(server, runtimeMap,
+                var topology = new net.methanium.veiled.acoustic.AcousticTopology(java.util.Map.of(), java.util.Map.of());
+                var prepared = new net.methanium.veiled.world.PreparedMatchRuntime(runtimeMap,
+                    new net.methanium.veiled.acoustic.AcousticRuntime(runtime, topology),
+                    new net.methanium.veiled.position.RuntimePositionPlan(java.util.Map.of()));
+                MinecraftMatchHost matchHost = new MinecraftMatchHost(server, prepared,
                     new WorldLocation(server.overworld(), lobbyPosition), java.util.Map.of(playerId, player.getName().getString()));
                 try {
                     MinecraftPlayerAdapter.teleport(player, runtime, runtimePosition);

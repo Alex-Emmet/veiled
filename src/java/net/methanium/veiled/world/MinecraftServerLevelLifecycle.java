@@ -29,7 +29,7 @@ public final class MinecraftServerLevelLifecycle implements ServerLevelLifecycle
         requireServerThread();
         if (server.getLevel(key) != null) throw new IllegalStateException("Level already attached: " + key.identifier());
         net.methanium.veiled.Veiled.LOGGER.info("Attaching Veiled runtime level {}", key.identifier());
-        ServerLevel level = new ServerLevel(server, server, storage,
+        ServerLevel level = new ServerLevel(server, net.minecraft.util.Util.backgroundExecutor(), storage,
             new DerivedLevelData(server.getWorldData(), server.getWorldData().overworldData()), key, stem,
             server.getWorldData().isDebugWorld(), server.getWorldGenSettings().options().seed(), List.of(), false);
         level.getWorldBorder();

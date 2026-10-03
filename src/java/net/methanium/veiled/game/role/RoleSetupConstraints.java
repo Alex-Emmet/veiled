@@ -53,11 +53,10 @@ public final class RoleSetupConstraints {
     public static RoleSetupConstraint absentClaims(String description, int minimum, Predicate<RoleDefinition> predicate) {
         return context -> {
             long absent = context.configuration().possibleRoleIds().stream().map(context.content()::role)
-                .filter(predicate).filter(role -> !context.roster().containsRole(role.id())).count()
-                - context.reservedVillagerClaims();
+                .filter(predicate).filter(role -> !context.roster().containsRole(role.id())).count();
             return absent >= minimum ? Optional.empty() : Optional.of("Not enough absent roles for "
                 + description + ": " + absent
-                + " available after reserving apparent identities, " + minimum + " required.");
+                + " available, " + minimum + " required.");
         };
     }
 

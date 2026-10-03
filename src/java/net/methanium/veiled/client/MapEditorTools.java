@@ -29,6 +29,8 @@ public final class MapEditorTools {
     static InteractionResult handleDefinitionClick(Level level, InteractionHand hand) {
         if (!level.isClientSide() || hand != InteractionHand.MAIN_HAND) return InteractionResult.PASS;
         Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.player != null && minecraft.player.getMainHandItem()
+                .is(net.methanium.veiled.block.VeiledBlocks.ROOM_BORDER.asItem())) return InteractionResult.PASS;
         if (!definitionModeActive(minecraft)) return InteractionResult.PASS;
         EditorTarget target = ClientMapEditorState.selectedTarget();
         if (target == null) return InteractionResult.PASS;

@@ -12,6 +12,7 @@ final class SessionOutcome {
     WinConditionEvaluator winConditions() { return winConditions; }
     private GameOutcome outcome;
     private boolean narrativeSaved;
+    private boolean narrativeDetached;
 
     SessionOutcome(GameSession session) {
         this.session = session;
@@ -53,7 +54,16 @@ final class SessionOutcome {
     }
 
     boolean narrativePending() {
-        return outcome != null && !narrativeSaved && session.journal() != null && session.journal().path() != null;
+        return outcome != null && !narrativeSaved && !narrativeDetached
+            && session.journal() != null && session.journal().path() != null;
+    }
+
+    PendingNarrativeWrite detachNarrativeWrite() {
+        if (!narrativePending()) return null;
+        var target = net.methanium.veiled.journal.JournalPaths.narrativeBeside(session.journal().path());
+        String rendered = new net.methanium.veiled.journal.NarrativeDossierRenderer().render(session);
+        narrativeDetached = true;
+        return new PendingNarrativeWrite(target, rendered);
     }
 
     void saveNarrative() throws java.io.IOException {

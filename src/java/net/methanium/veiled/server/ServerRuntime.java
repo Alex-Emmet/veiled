@@ -10,14 +10,16 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.server.MinecraftServer;
 
 public final class ServerRuntime {
-    private static final ServerNextTickQueue NEXT_TICK = new ServerNextTickQueue();
     private static final Map<MinecraftServer, GameManager> MANAGERS =
         new IdentityHashMap<>();
 
     private ServerRuntime() {}
 
     public static void register() {
-        ServerTickEvents.START_SERVER_TICK.register(NEXT_TICK::runScheduled);
+        ServerTickEvents.START_SERVER_TICK.register(server -> {
+            GameManager manager = MANAGERS.get(server);
+            if (manager != null) manager.runNextTickTasks();
+        });
         ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
             GameManager manager = MANAGERS.get(newPlayer.level().getServer());
             if (manager == null || !manager.restrictedPlayer(newPlayer)) {
@@ -34,7 +36,7 @@ public final class ServerRuntime {
         });
 
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
-            MANAGERS.put(server, new GameManager(server, NEXT_TICK));
+            MANAGERS.put(server, new GameManager(server));
         });
 
         ServerTickEvents.END_SERVER_TICK.register(server -> {
@@ -66,12 +68,24 @@ public final class ServerRuntime {
         );
 
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
-            MANAGERS.remove(server);
+            net.methanium.veiled.voice.VeiledVoiceRouting.clear();
+            GameManager removed = MANAGERS.remove(server);
+            if (net.methanium.veiled.debug.MemoryDiagnostics.enabled()) {
+                net.methanium.veiled.Veiled.LOGGER.info(
+                    "[MEM] server-stopped managerRemoved={} remainingManagers={}", removed != null, MANAGERS.size());
+                net.methanium.veiled.debug.MemoryDiagnostics.logJvm("server-stopped");
+            }
         });
 
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             GameManager manager = MANAGERS.get(server);
-            if (manager != null) manager.shutdown();
+            if (manager == null) return;
+            try {
+                manager.shutdown();
+            } catch (RuntimeException failure) {
+                net.methanium.veiled.Veiled.LOGGER.error(
+                    "Veiled cleanup failed while the server was stopping", failure);
+            }
         });
     }
 

@@ -21,6 +21,21 @@ import net.minecraft.world.level.storage.LevelStorageSource;
 
 /** Owns disposable runtime storage, dimension snapshots, ServerLevel lifecycle coordination, and cleanup state. */
 public final class MinecraftDynamicDimensionBackend implements DynamicDimensionBackend {
+    private static final boolean TRACK_RELEASED_LEVELS = Boolean.getBoolean("veiled.debug.runtime-retention");
+    private final java.lang.ref.ReferenceQueue<ServerLevel> releasedLevelQueue = new java.lang.ref.ReferenceQueue<>();
+    private final Map<String, ReleasedLevelReference> releasedLevels = new java.util.LinkedHashMap<>();
+
+    private static final class ReleasedLevelReference extends java.lang.ref.WeakReference<ServerLevel> {
+        final String runtimeId;
+        final long releasedAtTick;
+
+        ReleasedLevelReference(String runtimeId, long releasedAtTick, ServerLevel level,
+                java.lang.ref.ReferenceQueue<ServerLevel> queue) {
+            super(level, queue);
+            this.runtimeId = runtimeId;
+            this.releasedAtTick = releasedAtTick;
+        }
+    }
     private static final class RuntimeLevel {
         private final ServerLevel level;
         private final LevelStorageSource.LevelStorageAccess storage;
@@ -261,7 +276,36 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
             runtime.releaseState = RuntimeReleaseState.STORAGE_CLOSED;
         }
         deleteTree(runtime.root());
-        active.remove(id, runtime);
+        if (active.remove(id, runtime) && TRACK_RELEASED_LEVELS) {
+            reapReleasedLevels();
+            releasedLevels.put(id, new ReleasedLevelReference(id, server.getTickCount(),
+                runtime.level(), releasedLevelQueue));
+        }
+    }
+
+    private void reapReleasedLevels() {
+        ReleasedLevelReference reference;
+        while ((reference = (ReleasedLevelReference) releasedLevelQueue.poll()) != null) {
+            releasedLevels.remove(reference.runtimeId, reference);
+        }
+    }
+
+    @Override
+    public DynamicWorldDiagnostics diagnostics() {
+        requireServerThread();
+        if (TRACK_RELEASED_LEVELS) reapReleasedLevels();
+        int registered = 0;
+        for (ServerLevel level : server.getAllLevels()) {
+            if (RuntimeDimensionIds.isRuntime(level)) registered++;
+        }
+        var runtimes = active.entrySet().stream().map(entry -> {
+            RuntimeLevel runtime = entry.getValue();
+            return new DynamicWorldDiagnostics.RuntimeDiagnostic(entry.getKey(), runtime.releaseState.name(),
+                runtime.level().players().size(), runtime.level().getChunkSource().getLoadedChunksCount(),
+                runtime.level().getChunkSource().hasActiveTickets());
+        }).toList();
+        return new DynamicWorldDiagnostics(active.size(), preparing.size(), sourceSnapshots.size(), registered,
+            TRACK_RELEASED_LEVELS ? releasedLevels.size() : 0, runtimes);
     }
 
     @Override

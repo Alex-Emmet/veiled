@@ -44,7 +44,7 @@ class MapEditorWorldControllerCleanupTest {
         @Override public RuntimeMap createMigrationWorld(MapDefinition legacyMap, UUID administrator) { throw new UnsupportedOperationException(); }
         @Override public CompletableFuture<Void> prepareEditorWorld(RuntimeMap runtime) { throw new UnsupportedOperationException(); }
         @Override public PositionRegion finishNewEditorWorld(RuntimeMap runtime) { throw new UnsupportedOperationException(); }
-        @Override public CompletableFuture<Void> prepareMatchWorld(RuntimeMap runtime) { throw new UnsupportedOperationException(); }
+        @Override public CompletableFuture<net.methanium.veiled.world.PreparedMatchRuntime> prepareMatchWorld(RuntimeMap runtime) { throw new UnsupportedOperationException(); }
         @Override public CompletableFuture<Void> preparePreviewWorld(RuntimeMap runtime) { throw new UnsupportedOperationException(); }
         @Override public void publishEditorWorld(RuntimeMap editorWorld, MapDefinition definition) { throw new UnsupportedOperationException(); }
         @Override public void discardPublishedRevision(MapDefinition definition) { throw new UnsupportedOperationException(); }

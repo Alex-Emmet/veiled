@@ -17,6 +17,8 @@ import net.methanium.veiled.map.PositionKind;
 import net.methanium.veiled.map.PositionRegion;
 import net.methanium.veiled.map.MapCapacity;
 import net.methanium.veiled.position.PositionAssignment;
+import net.methanium.veiled.position.PositionAssignments;
+import net.methanium.veiled.position.PositionLockMode;
 import net.methanium.veiled.position.PositionTiming;
 import net.methanium.veiled.server.GameRuleException;
 import net.methanium.veiled.server.VeiledOperationException;
@@ -43,7 +45,7 @@ public final class MeetingController {
     private List<BoardEntry> pendingExecutions = List.of();
     private int executionIndex;
     private long nextExecutionEndTick;
-    private int executionsPerformed;
+    private int executionAttemptsPerformed;
     private long carriedDiscussionTicks;
     private net.methanium.veiled.game.history.ExecutionRecord pendingExecution;
     private boolean endingMeeting;
@@ -68,7 +70,7 @@ public final class MeetingController {
         earlyEnd.earlyEndCalls.clear();
         pendingExecutions = List.of();
         executionIndex = 0;
-        executionsPerformed = 0;
+        executionAttemptsPerformed = 0;
         pendingExecution = null;
         endingMeeting = false;
         voting.voteRoleSnapshots.clear();
@@ -112,8 +114,8 @@ public final class MeetingController {
         for (GamePlayer player : session.players()) {
             session.positionController().assignAndTransition(
                 player.id(),
-                new PositionAssignment(PositionKind.MEETING_SEAT,
-                    session.slot(player).meetingSeat(), true),
+                PositionAssignments.corrective(PositionKind.MEETING_SEAT,
+                    session.slot(player).meetingSeat()),
                 tick, timing);
         }
         positioningDeadline = TickMath.deadline(tick, session.config().meetingPositioningTicks());
@@ -140,7 +142,7 @@ public final class MeetingController {
         for (GamePlayer player : session.players()) {
             if (executionBoard.contains(player.id())) continue;
             session.positionController().assign(player.id(),
-                new PositionAssignment(PositionKind.FREE, session.map().meetingArea(), true));
+                PositionAssignments.corrective(PositionKind.FREE, session.map().meetingArea()));
         }
     }
 
@@ -150,7 +152,7 @@ public final class MeetingController {
         for (GamePlayer player : session.players()) {
             if (executionBoard.contains(player.id())) continue;
             session.positionController().assignAndTransition(player.id(),
-                new PositionAssignment(PositionKind.MEETING_SEAT, session.slot(player).meetingSeat(), true),
+                PositionAssignments.corrective(PositionKind.MEETING_SEAT, session.slot(player).meetingSeat()),
                 tick, timing);
         }
         state = MeetingState.RETURNING_TO_SEATS;
@@ -160,7 +162,7 @@ public final class MeetingController {
         if (cancelDeadNomination(tick)) return;
         if (tick >= returnToSeatsDeadline) session.positionController().forceAllIntoPosition();
         else if (!session.positionController().allConnectedPlayersInside(session.players())) return;
-        session.positionController().lockAllCurrentAssignments();
+        session.positionController().lockAllCurrentAssignments(PositionLockMode.CORRECTIVE);
         nominationEndTick = TickMath.deadline(tick, session.config().nominationDelayTicks());
         state = MeetingState.NOMINATION_PENDING;
         session.views().publishAll();
@@ -294,20 +296,20 @@ public final class MeetingController {
         for (BoardEntry entry : entries) {
             PositionAssignment current = session.positionFor(entry.nominee());
             if (current != null && current.kind() == PositionKind.EXECUTION_SLOT
-                    && session.map().executionPositions().contains(current.region())) {
-                occupied.add(current.region());
+                    && session.map().executionPositions().contains(current.target())) {
+                occupied.add(current.target());
             }
         }
         for (BoardEntry entry : entries) {
             PositionAssignment current = session.positionFor(entry.nominee());
             if (current != null && current.kind() == PositionKind.EXECUTION_SLOT
-                    && occupied.contains(current.region())) continue;
+                    && occupied.contains(current.target())) continue;
             var region = session.map().executionPositions().stream()
                 .filter(position -> !occupied.contains(position)).findFirst().orElseThrow();
             occupied.add(region);
             session.positionController().assignAndTransition(
                 entry.nominee(),
-                new PositionAssignment(PositionKind.EXECUTION_SLOT, region, true),
+                PositionAssignments.corrective(PositionKind.EXECUTION_SLOT, region),
                 tick, timing);
         }
     }
@@ -367,9 +369,9 @@ public final class MeetingController {
             return;
         }
         session.positionController().assign(executed,
-            new PositionAssignment(PositionKind.FREE, session.map().meetingArea(), true));
+            PositionAssignments.corrective(PositionKind.FREE, session.map().meetingArea()));
         if (session.checkWinConditions()) {
-            session.ledger().meeting(session.factContext(), new MeetingRecord(session.round(), executionsPerformed));
+            session.ledger().meeting(session.factContext(), new MeetingRecord(session.round(), executionAttemptsPerformed));
             state = MeetingState.FINISHED;
             executionBoard.clear();
             session.beginGameEnd();
@@ -449,7 +451,7 @@ public final class MeetingController {
     }
 
     public MeetingState state() { return state; }
-    public void registerExecution() { executionsPerformed++; }
+    public void registerExecutionAttempt() { executionAttemptsPerformed++; }
 
     public long remainingTicks(long tick) {
         return switch (state) {
@@ -469,8 +471,8 @@ public final class MeetingController {
         executionBoard.clear();
         state = MeetingState.FINISHED;
         endingMeeting = true;
-        session.ledger().meeting(session.factContext(), new MeetingRecord(session.round(), executionsPerformed));
-        session.resolveEvent(new GameEvent.MeetingEnded(session.round(), executionsPerformed));
+        session.ledger().meeting(session.factContext(), new MeetingRecord(session.round(), executionAttemptsPerformed));
+        session.resolveEvent(new GameEvent.MeetingEnded(session.round(), executionAttemptsPerformed));
         if (session.resolution().stable()) completeMeeting();
     }
 

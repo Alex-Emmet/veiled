@@ -70,7 +70,10 @@ final class NarrativeFactProjector {
                 QualificationNarrativeFormatter.describeBlock(format, block, nomination.nominee()));
             return description.toString();
         }
-        if (value instanceof ExecutionRecord execution) return format.player(execution.player()) + " was executed.";
+        if (value instanceof ExecutionRecord execution) {
+            return format.player(execution.player())
+                + (execution.died() ? " was executed." : " survived an execution attempt.");
+        }
         if (value instanceof DeathRecord death) return format.player(death.victim()) + " died from "
             + NarrativeVocabulary.deathCause(death.cause()) + ".";
         if (value instanceof RoleChangeRecord change) return format.player(change.player()) + " changed from "

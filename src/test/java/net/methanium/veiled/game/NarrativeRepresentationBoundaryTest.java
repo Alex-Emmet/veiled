@@ -52,7 +52,7 @@ class NarrativeRepresentationBoundaryTest {
             assertFalse(rendered.contains(forbidden), forbidden);
         assertTrue(rendered.contains("registered as"));
         assertTrue(rendered.contains("apparent Chef starting information"));
-        assertTrue(rendered.contains("Undistorted result: 1 neighbouring pair"));
+        assertTrue(rendered.contains("Undistorted result: 1 neighboring pair"));
         assertTrue(rendered.contains("Dud Ability"));
         assertTrue(rendered.contains("living Instigator"));
         assertEquals(2, dossier.information().size());

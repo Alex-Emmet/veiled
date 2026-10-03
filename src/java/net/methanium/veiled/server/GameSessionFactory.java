@@ -13,7 +13,7 @@ import net.methanium.veiled.game.ContentCatalog;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.role.RoleRoster;
 import net.methanium.veiled.game.role.RosterConfiguration;
-import net.methanium.veiled.map.RuntimeMap;
+import net.methanium.veiled.world.PreparedMatchRuntime;
 import net.methanium.veiled.world.WorldHost;
 import net.methanium.veiled.server.match.MinecraftMatchHost;
 import net.minecraft.server.MinecraftServer;
@@ -39,7 +39,7 @@ public final class GameSessionFactory {
     }
 
     public GameSession create(MatchId matchId, GameConfig config, RosterConfiguration rosterConfiguration, List<UUID> participants,
-            Set<UUID> connectedParticipants, Map<UUID, String> participantNames, RuntimeMap runtimeMap,
+            Set<UUID> connectedParticipants, Map<UUID, String> participantNames, PreparedMatchRuntime runtime,
             RoleRoster roster, long seed) {
         net.methanium.veiled.game.core.GeneralRules.validate(config, rosterConfiguration);
         var players = new LinkedHashMap<UUID, GamePlayer>();
@@ -48,8 +48,8 @@ public final class GameSessionFactory {
             player.setConnected(connectedParticipants.contains(id));
             players.put(id, player);
         }
-        return new GameSession(matchId, new MinecraftMatchHost(server, runtimeMap, worlds.lobby(), participantNames), config, rosterConfiguration,
-            runtimeMap.definition(),
+        return new GameSession(matchId, new MinecraftMatchHost(server, runtime, worlds.lobby(), participantNames), config, rosterConfiguration,
+            runtime.world().definition(),
             players, roster, seed, hands, audits, content);
     }
 }

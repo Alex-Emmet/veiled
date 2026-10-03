@@ -39,7 +39,7 @@ class InformationValueCodecTest {
         InformationValue candidate = InformationValue.candidateRole(
             List.of(UUID.randomUUID(), UUID.randomUUID()), "washerwoman");
         assertEquals(candidate, roundTrip(candidate));
-        InformationValue none = InformationValue.candidateNone();
+        InformationValue none = InformationValue.candidateNoMatch();
         assertEquals(none, roundTrip(none));
     }
 

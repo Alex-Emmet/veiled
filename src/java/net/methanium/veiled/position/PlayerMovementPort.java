@@ -5,7 +5,10 @@ import net.methanium.veiled.map.PositionRegion;
 
 public interface PlayerMovementPort {
     boolean online(UUID player);
-    boolean inside(UUID player, PositionRegion region);
+    boolean inside(UUID player, PositionConstraint constraint);
+    void rememberValidPosition(UUID player);
+    void clearValidPosition(UUID player);
+    void restoreLastValidPosition(UUID player, PositionRegion fallback);
     void pullToward(UUID player, PositionRegion region, double strength);
     void teleport(UUID player, PositionRegion region);
 }

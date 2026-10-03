@@ -15,6 +15,10 @@ public final class CommandOutput {
         source.sendSuccess(() -> message, false);
     }
 
+    public static void sendTranslated(CommandSourceStack source, String key, Object... arguments) {
+        send(source, Component.translatable(key, arguments));
+    }
+
     public static void send(CommandSourceStack source, List<String> lines) {
         send(source, String.join("\n", lines));
     }

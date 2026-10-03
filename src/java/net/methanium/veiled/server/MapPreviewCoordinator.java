@@ -16,6 +16,12 @@ import net.minecraft.world.level.GameType;
 
 
 final class MapPreviewCoordinator {
+    record PreviewDiagnostics(int pending, int active, int deferred, int cancelled) {}
+
+    PreviewDiagnostics diagnostics() {
+        return new PreviewDiagnostics(pendingPreviews.size(), mapPreviews.size(),
+            deferredPreviewCleanup.size(), cancelledPreviews.size());
+    }
     private final GameManager manager;
     final java.util.Map<UUID, RuntimeMap> mapPreviews = new java.util.HashMap<>();
     final Map<UUID, PendingPreview> pendingPreviews = new HashMap<>();
@@ -66,6 +72,7 @@ final class MapPreviewCoordinator {
                 if (!cancelled && player != null) {
                     MinecraftPlayerAdapter.teleport(player, pending.runtime().level(),
                         pending.runtime().definition().daySpawn());
+                    manager.worldHost.releasePreparation(pending.runtime());
                     player.setGameMode(GameType.CREATIVE);
                     mapPreviews.put(playerId, pending.runtime());
                     continue;

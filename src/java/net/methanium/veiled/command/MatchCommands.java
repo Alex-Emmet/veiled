@@ -7,11 +7,9 @@ import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.validation.IssueSeverity;
-import net.methanium.veiled.map.validation.ValidationIssue;
 import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.GameStartCheck;
 import net.methanium.veiled.server.ServerRuntime;
-import net.methanium.veiled.server.VeiledOperationException;
 import net.methanium.veiled.server.VeiledPermissions;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -23,39 +21,41 @@ final class MatchCommands {
         var match = admin("match");
         match.then(admin("status").executes(context -> CommandRunner.run(context, "Show status",
             () -> showGameInfo(context.getSource()))));
-        match.then(admin("check").executes(context -> CommandRunner.run(context, "Check game", () -> {
+        match.then(admin("check").executes(context -> {
             GameStartCheck check = manager(context.getSource()).checkStart();
             if (check.ready()) {
-                var lines = new ArrayList<String>();
-                lines.add("Game is ready to start with " + check.players().size() + " players.");
+                CommandOutput.sendTranslated(context.getSource(), "command.veiled.match.ready", check.players().size());
                 check.issues().stream().filter(issue -> issue.severity() == IssueSeverity.WARNING)
-                    .map(ValidationIssue::diagnostic).forEach(warning -> lines.add("Warning: " + warning));
-                CommandOutput.send(context.getSource(), lines);
+                    .forEach(issue -> CommandOutput.send(context.getSource(), net.minecraft.network.chat.Component.translatable(
+                        issue.translationKey(), issue.arguments().toArray())));
             } else {
-                throw new VeiledOperationException(check.issues().stream()
+                check.issues().stream()
                     .filter(issue -> issue.severity() == IssueSeverity.ERROR)
-                    .map(ValidationIssue::diagnostic).toList());
+                    .forEach(issue -> context.getSource().sendFailure(net.minecraft.network.chat.Component.translatable(
+                        issue.translationKey(), issue.arguments().toArray())));
+                return 0;
             }
-        })));
+            return 1;
+        }));
         match.then(admin("start")
             .executes(context -> CommandRunner.run(context, "Start game", () -> {
                 manager(context.getSource()).startGame();
-                CommandOutput.send(context.getSource(), "Loading the match map. Veiled will start when it is ready.");
+                CommandOutput.sendTranslated(context.getSource(), "command.veiled.match.loading");
             })));
         match.then(admin("stop")
             .executes(context -> CommandRunner.run(context, "Stop game", () -> {
                 boolean stopped = manager(context.getSource()).stopGame();
-                CommandOutput.send(context.getSource(), stopped ? "Veiled stopped." : "No Veiled game is running.");
+                CommandOutput.sendTranslated(context.getSource(), stopped ? "command.veiled.match.stopped" : "error.veiled.no_active_game");
             })));
         match.then(admin("phase").then(Commands.literal("skip")
             .executes(context -> CommandRunner.run(context, "Skip phase", () -> {
                 manager(context.getSource()).skipPhase();
-                CommandOutput.send(context.getSource(), "Skipped the current Veiled phase.");
+                CommandOutput.sendTranslated(context.getSource(), "command.veiled.match.phase_skipped");
             }))));
         match.then(admin("night").then(Commands.literal("force")
             .executes(context -> CommandRunner.run(context, "Force night progress", () -> {
                 manager(context.getSource()).forceNightProgress();
-                CommandOutput.send(context.getSource(), "Forced the current night input barrier to resolve.");
+                CommandOutput.sendTranslated(context.getSource(), "command.veiled.match.night_forced");
             }))).then(Commands.literal("status")
                 .executes(context -> CommandRunner.run(context, "Show night status",
                     () -> showNightStatus(context.getSource())))));
@@ -68,35 +68,37 @@ final class MatchCommands {
 
     private static int showGameInfo(CommandSourceStack source) {
         GameManager manager = manager(source);
-        List<String> lines = new ArrayList<>();
-        lines.add("State: " + manager.state());
-        lines.add("Next-match participants: " + manager.waitingParticipants().size());
-        lines.add("Online players: " + source.getServer().getPlayerList().getPlayers().size());
+        CommandOutput.sendTranslated(source, "command.veiled.match.state", manager.state());
+        CommandOutput.sendTranslated(source, "command.veiled.match.participants", manager.waitingParticipants().size());
+        CommandOutput.sendTranslated(source, "command.veiled.match.online", source.getServer().getPlayerList().getPlayers().size());
         var failedStart = manager.failedStartCleanupStatus();
-        lines.add("Failed-start cleanup: " + (failedStart.isPresent() ? failedStart.get().runtimeId() : "none"));
-        lines.add("Pending ancillary cleanup: " + manager.ancillaryCleanupStatuses().size());
-        lines.add("Roster source: " + valueOrNone(manager.waitingConfig().roster().sourcePresetId()));
-        lines.add("Public counts: " + manager.waitingConfig().roster().configuration().publicCounts());
+        CommandOutput.sendTranslated(source, "command.veiled.match.failed_cleanup", failedStart.isPresent()
+            ? failedStart.get().runtimeId() : net.minecraft.network.chat.Component.translatable("command.veiled.none"));
+        CommandOutput.sendTranslated(source, "command.veiled.match.pending_cleanup", manager.ancillaryCleanupStatuses().size());
+        CommandOutput.sendTranslated(source, "command.veiled.roster.source", manager.waitingConfig().roster().sourcePresetId() == null
+            ? net.minecraft.network.chat.Component.translatable("screen.veiled.roster_setup.custom") : manager.waitingConfig().roster().sourcePresetId());
+        var counts = manager.waitingConfig().roster().configuration().publicCounts();
+        CommandOutput.sendTranslated(source, "command.veiled.roster.counts", counts.villagers(), counts.burdeners(), counts.accomplices(), counts.instigators());
         MapDefinition selected = manager.waitingConfig().mapId() == null ? null
             : manager.maps().get(manager.waitingConfig().mapId());
-        lines.add("Map: " + (selected == null ? "none" : selected.id()));
-        if (selected != null) lines.add("Map capacity: " + selected.capacity());
+        CommandOutput.sendTranslated(source, "command.veiled.match.map", selected == null
+            ? net.minecraft.network.chat.Component.translatable("command.veiled.none") : selected.id());
+        if (selected != null) CommandOutput.sendTranslated(source, "command.veiled.maps.capacity", selected.capacity());
         GameSession session = manager.session();
         if (session != null) {
-            lines.add("Phase: " + session.phase());
-            lines.add("Round: " + session.round());
-            lines.add("Tick: " + session.currentTick());
-            lines.add("Phase ticks remaining: " + session.phaseTicksRemaining());
-            lines.add("Alive players: " + session.players().stream().filter(GamePlayer::alive).count());
+            CommandOutput.sendTranslated(source, "command.veiled.match.phase", session.phase());
+            CommandOutput.sendTranslated(source, "command.veiled.match.round", session.round());
+            CommandOutput.sendTranslated(source, "command.veiled.match.tick", session.currentTick());
+            CommandOutput.sendTranslated(source, "command.veiled.match.remaining_ticks", session.phaseTicksRemaining());
+            CommandOutput.sendTranslated(source, "command.veiled.match.alive", session.players().stream().filter(GamePlayer::alive).count());
         }
-        CommandOutput.send(source, lines);
         return 1;
     }
 
     private static int showNightStatus(CommandSourceStack source) {
         GameSession session = manager(source).session();
         if (session == null) {
-            CommandOutput.send(source, "No Veiled game is running.");
+            CommandOutput.sendTranslated(source, "error.veiled.no_active_game");
             return 1;
         }
         List<String> lines = new ArrayList<>();
@@ -126,10 +128,6 @@ final class MatchCommands {
     private static String playerName(CommandSourceStack source, java.util.UUID id) {
         var player = source.getServer().getPlayerList().getPlayer(id);
         return player == null ? id.toString() : player.getName().getString();
-    }
-
-    private static String valueOrNone(String value) {
-        return value == null ? "none" : value;
     }
 
     private static GameManager manager(CommandSourceStack source) {

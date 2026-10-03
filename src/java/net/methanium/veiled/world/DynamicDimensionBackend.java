@@ -4,6 +4,9 @@ import net.minecraft.server.level.ServerLevel;
 import java.util.Set;
 
 public interface DynamicDimensionBackend {
+    default DynamicWorldDiagnostics diagnostics() {
+        return new DynamicWorldDiagnostics(0, 0, 0, 0, 0, java.util.List.of());
+    }
     ServerLevel cloneWorld(WorldSource source, String targetId);
     default java.util.concurrent.CompletableFuture<ServerLevel> cloneWorldAsync(WorldSource source, String targetId) {
         return java.util.concurrent.CompletableFuture.completedFuture(cloneWorld(source, targetId));

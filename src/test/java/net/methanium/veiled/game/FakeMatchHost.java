@@ -9,12 +9,20 @@ final class FakeMatchHost implements MatchHost {
     private final java.util.Set<UUID> revealed = new java.util.HashSet<>();
     private final PlayerMovementPort movement = new PlayerMovementPort() {
         public boolean online(UUID player) { return false; }
-        public boolean inside(UUID player, PositionRegion region) { return false; }
+        public boolean inside(UUID player, net.methanium.veiled.position.PositionConstraint constraint) { return false; }
+        public void rememberValidPosition(UUID player) {}
+        public void clearValidPosition(UUID player) {}
+        public void restoreLastValidPosition(UUID player, PositionRegion fallback) {}
         public void pullToward(UUID player, PositionRegion region, double strength) {}
         public void teleport(UUID player, PositionRegion region) {}
     };
 
     public PlayerMovementPort movement() { return movement; }
+    public net.methanium.veiled.position.RuntimePositionPlan runtimePositions() {
+        var rooms = new java.util.HashMap<Integer, net.methanium.veiled.acoustic.AcousticRoomId>();
+        for (int i = 0; i < 20; i++) rooms.put(i, new net.methanium.veiled.acoustic.AcousticRoomId(i));
+        return new net.methanium.veiled.position.RuntimePositionPlan(rooms);
+    }
     public long currentTick() { return 0; }
     public String playerName(UUID playerId) { return playerId.toString(); }
     public void beginEvening() {}

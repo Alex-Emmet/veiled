@@ -116,8 +116,9 @@ public final class GameSettingsScreen extends Screen {
         }
         Component status = Component.translatable(view.valid() ? "validation.veiled.configuration.valid" : "validation.veiled.configuration.invalid");
         graphics.text(font, status, width / 2 - 150, height - 91, view.valid() ? 0xFF55FF55 : 0xFFFF5555, false);
-        if (!view.valid() && !view.errors().isEmpty()) graphics.text(font,
-            Component.literal(view.errors().getFirst()), width / 2 - 150, height - 80, 0xFFFF5555, false);
+        if (!view.valid() && !view.issueCodes().isEmpty()) graphics.text(font,
+            Component.translatable("validation.veiled.game_config." + view.issueCodes().getFirst()),
+            width / 2 - 150, height - 80, 0xFFFF5555, false);
     }
 
     private static String snakeCase(String value) {

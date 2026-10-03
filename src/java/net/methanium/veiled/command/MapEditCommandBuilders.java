@@ -20,7 +20,7 @@ final class MapEditCommandBuilders {
             .then(Commands.literal("center").executes(context -> execute(context, "Set map area center", () -> {
                 var source = context.getSource();
                 manager(source).mapAdmin().setPlayAreaCenter(source.getPlayerOrException());
-                send(source, "Map area center updated.");
+                CommandOutput.sendTranslated(source, "command.veiled.maps.area_center_updated");
             })))
             .then(Commands.literal("radius")
                 .then(Commands.argument("radius", DoubleArgumentType.doubleArg(0.1))
@@ -28,7 +28,7 @@ final class MapEditCommandBuilders {
                         var source = context.getSource();
                         manager(source).mapAdmin().setMapRadius(
                             source.getPlayerOrException(), DoubleArgumentType.getDouble(context, "radius"));
-                        send(source, "Map draft radius updated.");
+                        CommandOutput.sendTranslated(source, "command.veiled.maps.radius_updated");
                     }))));
     }
 
@@ -37,7 +37,7 @@ final class MapEditCommandBuilders {
         root.then(Commands.literal("add").executes(context -> execute(context, "Add player slot", () -> {
             var source = context.getSource();
             int index = manager(source).mapAdmin().addSlot(source.getPlayerOrException());
-            send(source, "Added player slot " + index + ".");
+            CommandOutput.sendTranslated(source, "command.veiled.maps.slot_added", index);
         })));
         root.then(Commands.literal("insert").then(Commands.argument("index", IntegerArgumentType.integer(0))
             .suggests(MapCommandSuggestions::slotInsertTargets)
@@ -45,7 +45,7 @@ final class MapEditCommandBuilders {
                 var source = context.getSource();
                 manager(source).mapAdmin().insertSlot(source.getPlayerOrException(),
                     IntegerArgumentType.getInteger(context, "index"));
-                send(source, "Player slot inserted.");
+                CommandOutput.sendTranslated(source, "command.veiled.maps.slot_inserted");
             }))));
         root.then(Commands.literal("swap").then(Commands.argument("first", IntegerArgumentType.integer(0))
             .suggests(MapCommandSuggestions::slotIndices)
@@ -55,7 +55,7 @@ final class MapEditCommandBuilders {
                     manager(source).mapAdmin().swapSlots(source.getPlayerOrException(),
                         IntegerArgumentType.getInteger(context, "first"),
                         IntegerArgumentType.getInteger(context, "second"));
-                    send(source, "Player slots swapped.");
+                    CommandOutput.sendTranslated(source, "command.veiled.maps.slots_swapped");
                 })))));
         root.then(Commands.literal("list").executes(context -> execute(context, "List player slots", () -> {
             var source = context.getSource();
@@ -69,7 +69,7 @@ final class MapEditCommandBuilders {
                 var source = context.getSource();
                 manager(source).mapAdmin().removeSlot(source.getPlayerOrException(),
                     IntegerArgumentType.getInteger(context, "index"));
-                send(source, "Player slot removed.");
+                CommandOutput.sendTranslated(source, "command.veiled.maps.slot_removed");
             }))));
         root.then(Commands.literal("move").then(Commands.argument("from", IntegerArgumentType.integer(0))
             .suggests(MapCommandSuggestions::slotIndices)
@@ -80,7 +80,7 @@ final class MapEditCommandBuilders {
                     manager(source).mapAdmin().moveSlot(source.getPlayerOrException(),
                         IntegerArgumentType.getInteger(context, "from"),
                         IntegerArgumentType.getInteger(context, "to"));
-                    send(source, "Player slot moved.");
+                    CommandOutput.sendTranslated(source, "command.veiled.maps.slot_moved");
                 })))));
         root.then(slotRegionCommands("house", true));
         root.then(slotRegionCommands("seat", false));
@@ -107,7 +107,8 @@ final class MapEditCommandBuilders {
                     double radius = DoubleArgumentType.getDouble(context, "radius");
                     if (house) admin.setSlotHouse(player, index, radius);
                     else admin.setSlotSeat(player, index, radius);
-                    send(source, "Updated slot " + name + ".");
+                    CommandOutput.sendTranslated(source, "command.veiled.maps.slot_position_updated",
+                        net.minecraft.network.chat.Component.translatable(house ? "command.veiled.maps.house" : "command.veiled.maps.seat"));
                 }))));
         return root;
     }
@@ -122,7 +123,8 @@ final class MapEditCommandBuilders {
                 int index = IntegerArgumentType.getInteger(context, "index");
                 if (house) admin.clearSlotHouse(source.getPlayerOrException(), index);
                 else admin.clearSlotSeat(source.getPlayerOrException(), index);
-                send(source, "Cleared slot " + (house ? "house" : "seat") + ".");
+                CommandOutput.sendTranslated(source, "command.veiled.maps.slot_position_cleared",
+                    net.minecraft.network.chat.Component.translatable(house ? "command.veiled.maps.house" : "command.veiled.maps.seat"));
             })));
     }
 
@@ -134,7 +136,8 @@ final class MapEditCommandBuilders {
                     var source = context.getSource();
                     action.run(manager(source), source.getPlayerOrException(),
                         DoubleArgumentType.getDouble(context, "radius"));
-                    send(source, "Updated " + name + " position.");
+                    CommandOutput.sendTranslated(source, "command.veiled.maps.position_updated",
+                        net.minecraft.network.chat.Component.translatable("command.veiled.maps." + name));
                 })));
     }
 
@@ -146,7 +149,8 @@ final class MapEditCommandBuilders {
                 var source = context.getSource();
                 add.run(manager(source), source.getPlayerOrException(),
                     DoubleArgumentType.getDouble(context, "radius"));
-                send(source, "Added " + name + " position.");
+                CommandOutput.sendTranslated(source, "command.veiled.maps.position_added",
+                    net.minecraft.network.chat.Component.translatable("command.veiled.maps." + name));
             }))));
         root.then(Commands.literal("list").executes(context -> execute(context, "List " + name + " positions", () ->
             MapCommandFormatting.showDraftPositions(context.getSource(), context.getSource().getPlayerOrException(), name))));
@@ -158,8 +162,8 @@ final class MapEditCommandBuilders {
                     set.run(manager(source), source.getPlayerOrException(),
                         IntegerArgumentType.getInteger(context, "index"),
                         DoubleArgumentType.getDouble(context, "radius"));
-                    send(source, "Updated " + name + " position #"
-                        + IntegerArgumentType.getInteger(context, "index") + ".");
+                    CommandOutput.sendTranslated(source, "command.veiled.maps.indexed_position_updated",
+                        net.minecraft.network.chat.Component.translatable("command.veiled.maps." + name), IntegerArgumentType.getInteger(context, "index"));
                 })))));
         root.then(Commands.literal("remove").then(Commands.argument("index", IntegerArgumentType.integer(0))
             .suggests(MapCommandSuggestions::executionIndices)
@@ -167,13 +171,14 @@ final class MapEditCommandBuilders {
                 var source = context.getSource();
                 remove.run(manager(source), source.getPlayerOrException(),
                     IntegerArgumentType.getInteger(context, "index"));
-                send(source, "Removed " + name + " position #"
-                    + IntegerArgumentType.getInteger(context, "index") + ".");
+                CommandOutput.sendTranslated(source, "command.veiled.maps.indexed_position_removed",
+                    net.minecraft.network.chat.Component.translatable("command.veiled.maps." + name), IntegerArgumentType.getInteger(context, "index"));
             }))));
         root.then(Commands.literal("clear").executes(context -> execute(context, "Clear " + name + " positions", () -> {
             var source = context.getSource();
             clear.run(manager(source), source.getPlayerOrException());
-            send(source, "Cleared " + name + " positions.");
+            CommandOutput.sendTranslated(source, "command.veiled.maps.positions_cleared",
+                net.minecraft.network.chat.Component.translatable("command.veiled.maps." + name));
         })));
         return root;
     }
@@ -196,7 +201,7 @@ final class MapEditCommandBuilders {
                         GameSettingKey key = GameSettingKey.require(StringArgumentType.getString(context, "setting"));
                         manager(source).setMapGameDefault(source.getPlayerOrException(), key,
                             StringArgumentType.getString(context, "value"));
-                        send(source, "Updated map setting '" + key.id() + "'.");
+                         CommandOutput.sendTranslated(source, "command.veiled.maps.setting_updated", key.id());
                     })))));
     }
 

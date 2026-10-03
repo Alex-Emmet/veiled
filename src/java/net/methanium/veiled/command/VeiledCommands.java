@@ -31,6 +31,7 @@ public final class VeiledCommands {
         ConfigCommands.register(root);
         AuditCommands.register(root);
         MaintenanceCommands.register(root);
+        AcousticDebugCommands.register(root);
         return root;
     }
 

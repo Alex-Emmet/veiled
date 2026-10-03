@@ -53,7 +53,7 @@ public final class ActionEngine {
             player = session.player(playerId);
             ability = session.findAbility(player, abilityInstanceId);
         } catch (IllegalArgumentException exception) {
-            throw new GameRuleException("Ability does not belong to player");
+            throw new GameRuleException("ABILITY_NOT_OWNED");
         }
         AbilityIntent pending = nightIntents.get(abilityInstanceId);
         boolean editing = pending != null && pending.actorId().equals(playerId)
@@ -240,17 +240,17 @@ public final class ActionEngine {
 
     public void passNightAbility(UUID playerId, UUID abilityInstanceId) {
         if (session.phase() != MatchPhase.NIGHT_SELECTION) {
-            throw new GameRuleException("Not during night selection");
+            throw new GameRuleException("NOT_NIGHT");
         }
         GamePlayer player = session.player(playerId);
-        if (selectionLocked(playerId)) throw new GameRuleException("Night choices are already locked");
+        if (selectionLocked(playerId)) throw new GameRuleException("NIGHT_CHOICES_LOCKED");
         AbilityInstance ability = session.findAbility(player, abilityInstanceId);
         if (!nightDecisionApplies(player, ability) && !nightIntents.containsKey(abilityInstanceId)
                 && !selectionConsumption.contains(abilityInstanceId)) {
-            throw new GameRuleException("Ability does not require a night decision");
+            throw new GameRuleException("ABILITY_HAS_NO_NIGHT_DECISION");
         }
         if (ability.definition().choiceRequirement() == ChoiceRequirement.REQUIRED) {
-            throw new GameRuleException("Ability requires a choice");
+            throw new GameRuleException("ABILITY_REQUIRES_CHOICE");
         }
         nightIntents.remove(abilityInstanceId);
         passedNightAbilities.add(abilityInstanceId);
@@ -259,17 +259,17 @@ public final class ActionEngine {
 
     public void clearNightDecision(UUID playerId, UUID abilityInstanceId) {
         if (session.phase() != MatchPhase.NIGHT_SELECTION) {
-            throw new GameRuleException("Not during night selection");
+            throw new GameRuleException("NOT_NIGHT");
         }
         GamePlayer player = session.player(playerId);
-        if (selectionLocked(playerId)) throw new GameRuleException("Night choices are already locked");
+        if (selectionLocked(playerId)) throw new GameRuleException("NIGHT_CHOICES_LOCKED");
         session.findAbility(player, abilityInstanceId);
         if (completedImmediateNightSelections.containsKey(abilityInstanceId)) {
-            throw new GameRuleException("Immediate night action has already resolved");
+            throw new GameRuleException("NIGHT_ACTION_ALREADY_USED");
         }
         AbilityIntent intent = nightIntents.get(abilityInstanceId);
         if (intent != null && !intent.actorId().equals(playerId)) {
-            throw new GameRuleException("Ability does not belong to player");
+            throw new GameRuleException("ABILITY_NOT_OWNED");
         }
         nightIntents.remove(abilityInstanceId);
         passedNightAbilities.remove(abilityInstanceId);
@@ -312,34 +312,34 @@ public final class ActionEngine {
 
     private void validateUse(GamePlayer player, AbilityInstance ability, AbilityTarget target, boolean editing) {
         AbilityDefinition definition = ability.definition();
-        if (!editing && !ability.hasUses()) throw new GameRuleException("No uses remaining");
+        if (!editing && !ability.hasUses()) throw new GameRuleException("NO_USES_REMAINING");
         if (!lifePolicyAllows(player, definition.ownerLifePolicy())) {
-            throw new GameRuleException("Owner life state disallows ability");
+            throw new GameRuleException("ABILITY_LIFE_STATE_DISALLOWED");
         }
         if (!definition.availabilityRule().available(new AbilityAvailabilityContext(session, player, ability, null))) {
-            throw new GameRuleException("Ability is not currently available");
+            throw new GameRuleException("ABILITY_UNAVAILABLE");
         }
         if (session.statuses().hasFlag(player, StatusFlag.BLOCK_ACTIVE_ABILITIES)) {
-            throw new GameRuleException("Active abilities are blocked");
+            throw new GameRuleException("ACTIVE_ABILITIES_BLOCKED");
         }
         TargetSpec targetSpec = definition.effectiveTargetSpec(new TargetSpecContext(session, player, ability));
         if (!AbilityTargetValidator.valid(session, player, ability, targetSpec, target)) {
-            throw new GameRuleException("Invalid target");
+            throw new GameRuleException("INVALID_TARGET");
         }
         switch (definition.actionWindow()) {
             case FREE_DAY -> {
-                if (session.phase() != MatchPhase.FREE_DAY) throw new GameRuleException("Not during free day");
+                if (session.phase() != MatchPhase.FREE_DAY) throw new GameRuleException("NOT_FREE_DAY");
             }
             case NIGHT -> {
-                if (session.phase() != MatchPhase.NIGHT_SELECTION) throw new GameRuleException("Not during night");
-                if (selectionLocked(player.id())) throw new GameRuleException("Night choices are already locked");
+                if (session.phase() != MatchPhase.NIGHT_SELECTION) throw new GameRuleException("NOT_NIGHT");
+                if (selectionLocked(player.id())) throw new GameRuleException("NIGHT_CHOICES_LOCKED");
             }
-            case NONE -> throw new GameRuleException("Triggered ability cannot be manually used");
+            case NONE -> throw new GameRuleException("ABILITY_NOT_MANUAL");
         }
         if (definition.actionWindow() == ActionWindow.NIGHT
                 && definition.resolutionTiming() == ResolutionTiming.IMMEDIATE
                 && completedImmediateNightSelections.containsKey(ability.instanceId())) {
-            throw new GameRuleException("Night action has already been used this night");
+            throw new GameRuleException("NIGHT_ACTION_ALREADY_USED");
         }
     }
 

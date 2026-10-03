@@ -48,6 +48,7 @@ class MatchLifecycleOwnershipTest {
         GameSession base = TestSessionFactory.create(2);
         var attempts = new HashMap<UUID, Integer>();
         var host = new MatchHost() {
+            public net.methanium.veiled.position.RuntimePositionPlan runtimePositions() { return new FakeMatchHost().runtimePositions(); }
             private final FakeMatchHost delegate = new FakeMatchHost();
             public net.methanium.veiled.position.PlayerMovementPort movement() { return delegate.movement(); }
             public long currentTick() { return 0; }
@@ -81,11 +82,12 @@ class MatchLifecycleOwnershipTest {
     }
 
     @Test
-    void ancillaryFailureDoesNotPreventWorldRelease(@TempDir Path directory) {
+    void sessionEndedViewFailurePreventsWorldReleaseUntilRetry(@TempDir Path directory) {
         GameSession base = TestSessionFactory.create(1);
         var player = base.players().getFirst();
         FakeMatchHost delegate = new FakeMatchHost();
         var host = new MatchHost() {
+            public net.methanium.veiled.position.RuntimePositionPlan runtimePositions() { return new FakeMatchHost().runtimePositions(); }
             private final MatchViews views = new MatchViews() {
                 private boolean failed;
                 public void publish(UUID id) {}
@@ -119,11 +121,57 @@ class MatchLifecycleOwnershipTest {
 
         ShutdownProgress progress = session.attemptShutdown();
 
-        assertTrue(progress.worldReleaseReady());
-        assertFalse(progress.ancillaryComplete());
-        org.junit.jupiter.api.Assertions.assertEquals(null, progress.worldFailure());
-        org.junit.jupiter.api.Assertions.assertTrue(progress.ancillaryFailure() != null);
+        assertFalse(progress.worldReleaseReady());
+        assertTrue(progress.ancillaryComplete());
+        assertTrue(progress.worldFailure() != null);
+        assertEquals(null, progress.ancillaryFailure());
         assertTrue(session.pendingAncillaryShutdownSteps().stream()
             .anyMatch(step -> step.startsWith("session-ended-views:")));
+        assertThrows(IllegalStateException.class, session::detachedShutdownCleanup);
+        assertTrue(session.attemptShutdown().worldReleaseReady());
+    }
+
+    @Test
+    void failedArtifactWriteRetriesWithoutSession(@TempDir Path directory) {
+        GameSession base = TestSessionFactory.create(1);
+        var player = base.players().getFirst();
+        var store = new FailOnceAuditStore(directory);
+        GameSession session = new GameSession(base.matchId(), new FakeMatchHost(), base.config(),
+            base.rosterConfiguration(), base.map(), Map.of(player.id(), player), base.roster(),
+            17L, new HandStateService(), store, ContentCatalog.fromRegistries());
+
+        assertTrue(session.attemptShutdown().worldReleaseReady());
+        DetachedMatchCleanup detached = session.detachedShutdownCleanup();
+        assertTrue(detached.attempt() != null);
+        assertFalse(detached.complete());
+        assertEquals(java.util.List.of("audit"), detached.pendingSteps());
+        assertEquals(null, detached.attempt());
+        assertTrue(detached.complete());
+        assertEquals(2, store.attempts);
+        assertTrue(Files.exists(directory.resolve(session.matchId() + "-17.jsonl")));
+    }
+
+    private static final class FailOnceAuditStore extends MatchAuditStore {
+        private int attempts;
+
+        FailOnceAuditStore(Path directory) { super(directory); }
+
+        @Override
+        public void save(MatchId matchId, long seed, net.methanium.veiled.debug.MatchAuditLog log)
+                throws java.io.IOException {
+            if (++attempts == 1) throw new java.io.IOException("synthetic audit failure");
+            super.save(matchId, seed, log);
+        }
+    }
+
+    @Test
+    void detachedCleanupContainsNoRuntimeOwnershipTypes() {
+        var forbidden = java.util.Set.of(GameSession.class, net.methanium.veiled.map.RuntimeMap.class,
+            net.minecraft.server.level.ServerLevel.class, MatchHost.class,
+            net.methanium.veiled.server.match.MinecraftMatchHost.class);
+        for (var field : DetachedMatchCleanup.class.getDeclaredFields()) {
+            assertFalse(forbidden.contains(field.getType()),
+                () -> "Detached cleanup directly retains " + field.getType());
+        }
     }
 }

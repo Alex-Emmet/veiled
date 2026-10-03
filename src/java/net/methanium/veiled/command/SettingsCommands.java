@@ -31,11 +31,12 @@ final class SettingsCommands {
             var map = manager.maps().require(manager.waitingConfig().mapId());
             var overrides = manager.waitingConfig().gameOverrides();
             var effective = manager.effectiveGameConfig();
-            CommandOutput.send(context.getSource(), "Game settings for map '" + map.id() + "':");
+            CommandOutput.sendTranslated(context.getSource(), "command.veiled.settings.heading", map.id());
             for (GameSettingKey key : GameSettingKey.values()) {
                 Object override = key.overrideValue(overrides);
-                CommandOutput.send(context.getSource(), key.id() + "=" + key.format(key.value(effective))
-                    + (override == null ? " [map]" : " [override]"));
+                CommandOutput.sendTranslated(context.getSource(), "command.veiled.settings.value", key.id(), key.format(key.value(effective)),
+                    net.minecraft.network.chat.Component.translatable(override == null
+                        ? "command.veiled.settings.map_default" : "command.veiled.settings.custom"));
             }
         })));
         settings.then(Commands.literal("set")
@@ -45,19 +46,19 @@ final class SettingsCommands {
                         var source = context.getSource();
                         var key = GameSettingKey.require(StringArgumentType.getString(context, "setting"));
                         manager(source).setGameOverride(key, StringArgumentType.getString(context, "value"));
-                        CommandOutput.send(source, "Set game override '" + key.id() + "'.");
+                        CommandOutput.sendTranslated(source, "command.veiled.settings.updated", key.id());
                     })))));
         var clear = Commands.literal("clear");
         clear.then(Commands.literal("all").executes(context -> CommandRunner.run(context, "Clear game settings", () -> {
             manager(context.getSource()).clearGameOverrides();
-            CommandOutput.send(context.getSource(), "Cleared all game overrides.");
+            CommandOutput.sendTranslated(context.getSource(), "command.veiled.settings.cleared_all");
         })));
         clear.then(Commands.argument("setting", StringArgumentType.word()).suggests(SettingsCommands::overrides)
             .executes(context -> CommandRunner.run(context, "Clear game setting", () -> {
                 var source = context.getSource();
                 var key = GameSettingKey.require(StringArgumentType.getString(context, "setting"));
                 manager(source).clearGameOverride(key);
-                CommandOutput.send(source, "Cleared game override '" + key.id() + "'.");
+                CommandOutput.sendTranslated(source, "command.veiled.settings.cleared", key.id());
             })));
         settings.then(clear);
         root.then(settings);

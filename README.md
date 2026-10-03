@@ -10,6 +10,8 @@ Veiled is a Fabric social-deduction game inspired by Werewolf. Each server runs 
 
 Veiled currently targets Minecraft 26.3, Fabric Loader 0.19.5 or newer, Fabric API 0.161.0+26.3, Java 25 and Player Animation Library 1.2.7+mc.26.3. The server is intended to be dedicated to Veiled rather than shared with normal survival gameplay.
 
+Simple Voice Chat Fabric 2.6.24+26.3 is required for proximity voice. Install Sound Physics Remastered Fabric 1.5.1+26.3 on clients for acoustic rendering. Disable voice groups with `enable_groups=false` in `config/voicechat/voicechat-server.properties`.
+
 ## Development
 
 On NixOS, enter the repository development shell with `nix develop`. Build with `./gradlew build`, run tests with `./gradlew test`, or launch the development client and server with `./gradlew runClient` and `./gradlew runServer`.
@@ -70,6 +72,12 @@ The editor draws stable world-space rings, centre indices such as `H0`, `S0` and
 The play area is a horizontal gameplay boundary during free day. Players who leave it return to the day spawn. The meeting area is also horizontal, so jumping does not consume its radius. House, seat and execution targets use a horizontal radius plus an independent vertical tolerance, two blocks by default. Existing map files remain readable.
 
 Use `/veiled map preview <id>` to open a disposable Creative preview and `/veiled map preview exit` to return to the lobby and release it. Loading and active previews both block match start. `/veiled map delete <id> confirm` deletes metadata and template revisions after editors, previews and cleanup have closed. Select another map before deleting the selected map.
+
+### Acoustic rooms
+
+Place visible `veiled:room_border` blocks across room exits. Doors, gates and trapdoors also separate night rooms. Match preparation derives room geometry from the cloned world and removes border markers from that clone. Every house must resolve to a distinct air room. At night, players can move within their room, with immediate correction if they cross its boundary.
+
+Voice follows traversable block paths with a maximum weighted cost of 30. Ordinary steps cost one point; room borders and open portals add five points. Closed portals and solids block voice. Air and water do not connect. Use the editor's "Inspect acoustic room" action or `/veiled debug acoustic <player-a> <player-b>` for administrator diagnostics. See [acoustic room authoring and voice setup](docs/acoustic-rooms.md) for details.
 
 ## Starting a match
 

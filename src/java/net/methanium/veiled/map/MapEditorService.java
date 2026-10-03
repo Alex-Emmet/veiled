@@ -208,6 +208,8 @@ public final class MapEditorService {
                 throw new VeiledOperationException("This editor action is handled by the map administration service.");
             case MapEditorAction.Cancel ignored ->
                 throw new VeiledOperationException("This editor action is handled by the map administration service.");
+            case MapEditorAction.InspectAcoustic ignored ->
+                throw new VeiledOperationException("This editor action is handled by the map administration service.");
         }
     }
 

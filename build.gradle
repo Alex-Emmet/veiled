@@ -9,6 +9,11 @@ repositories {
 		name = "RedlanceMinecraft"
 		url = uri("https://repo.redlance.org/public")
 	}
+	maven { url = uri("https://maven.maxhenkel.de/repository/public") }
+	maven {
+		url = uri("https://api.modrinth.com/maven")
+		content { includeGroup "maven.modrinth" }
+	}
 }
 
 loom {
@@ -66,6 +71,10 @@ dependencies {
 	// Fabric API. This is technically optional, but you probably want it anyway.
 	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 	implementation "com.zigythebird.playeranim:PlayerAnimationLibFabric:${project.pal_version}"
+	implementation "de.maxhenkel.voicechat:voicechat-api:${project.voicechat_api_version}"
+	runtimeOnly "maven.modrinth:simple-voice-chat:fabric-${project.voicechat_version}"
+	runtimeOnly "de.maxhenkel.voicechat:voicechat-api:${project.voicechat_api_version}:fabric-stub"
+	clientRuntimeOnly "maven.modrinth:sound-physics-remastered:${project.sound_physics_version}"
 
 	testImplementation "net.fabricmc:fabric-loader-junit:${project.loader_version}"
 }
@@ -111,6 +120,37 @@ processResources {
 
 tasks.withType(JavaCompile).configureEach {
 	it.options.release = 25
+}
+
+// Development servers use the same required proximity-only configuration as deployment.
+tasks.withType(JavaExec).configureEach {
+	if (name.startsWith("run")) {
+		doFirst {
+			def config = new File(workingDir, "config/voicechat/voicechat-server.properties")
+			config.parentFile.mkdirs()
+			def properties = new Properties()
+			if (config.exists()) config.withInputStream { properties.load(it) }
+			properties.setProperty("enable_groups", "false")
+			config.withOutputStream { properties.store(it, "Veiled proximity voice configuration") }
+		}
+	}
+}
+
+tasks.named("runClientGameTest", JavaExec) {
+	// UI integration tests need neither a physical audio device nor a voice connection.
+	environment "ALSOFT_DRIVERS", "null"
+	doFirst {
+		workingDir.mkdirs()
+		new File(workingDir, "eula.txt").text = "eula=true\n"
+		def config = new File(workingDir, "config/voicechat/voicechat-client.properties")
+		config.parentFile.mkdirs()
+		def properties = new Properties()
+		if (config.exists()) config.withInputStream { properties.load(it) }
+		properties.setProperty("disabled", "true")
+		properties.setProperty("run_local_server", "false")
+		properties.setProperty("onboarding_finished", "true")
+		config.withOutputStream { properties.store(it, "Veiled client GameTest voice configuration") }
+	}
 }
 
 java {

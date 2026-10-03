@@ -15,6 +15,9 @@ import net.methanium.veiled.position.PlayerMovementPort;
 import net.methanium.veiled.position.PositionAssignment;
 import net.methanium.veiled.position.PositionController;
 import net.methanium.veiled.position.PositionTiming;
+import net.methanium.veiled.position.PositionAssignments;
+import net.methanium.veiled.position.PositionConstraint;
+import net.methanium.veiled.position.PositionLockMode;
 
 class PositionControllerTest {
     @Test
@@ -27,16 +30,19 @@ class PositionControllerTest {
         int[] teleports = {0};
         PlayerMovementPort movement = new PlayerMovementPort() {
             public boolean online(UUID id) { return true; }
-            public boolean inside(UUID id, PositionRegion target) { return false; }
+            public boolean inside(UUID id, PositionConstraint constraint) { return false; }
+            public void rememberValidPosition(UUID id) {}
+            public void clearValidPosition(UUID id) {}
+            public void restoreLastValidPosition(UUID id, PositionRegion fallback) { throw new AssertionError("Unexpected hard correction"); }
             public void pullToward(UUID id, PositionRegion target, double strength) { pulls[0]++; }
             public void teleport(UUID id, PositionRegion target) { teleports[0]++; }
         };
         PositionController positions = new PositionController(session.config(), movement, ignored -> {});
-        positions.assign(player.id(), new PositionAssignment(PositionKind.HOUSE, house, true));
+        positions.assign(player.id(), PositionAssignments.corrective(PositionKind.HOUSE, house));
         positions.tick(100);
         var correction = positions.transition(player.id());
 
-        positions.assign(player.id(), new PositionAssignment(PositionKind.FREE, daySpawn, false));
+        positions.assign(player.id(), PositionAssignments.free(PositionKind.FREE, daySpawn));
 
         assertNull(positions.transition(player.id()));
         positions.tick(correction.graceEndTick());
@@ -44,7 +50,7 @@ class PositionControllerTest {
         positions.tick(correction.pullEndTick() + 2);
         assertEquals(0, pulls[0]);
         assertEquals(0, teleports[0]);
-        assertEquals(new PositionAssignment(PositionKind.FREE, daySpawn, false), positions.assignment(player.id()));
+        assertEquals(PositionAssignments.free(PositionKind.FREE, daySpawn), positions.assignment(player.id()));
         assertNull(positions.transition(player.id()));
     }
 
@@ -59,12 +65,15 @@ class PositionControllerTest {
         int[] publications = {0};
         PlayerMovementPort movement = new PlayerMovementPort() {
             public boolean online(UUID id) { return true; }
-            public boolean inside(UUID id, PositionRegion target) { return inside.contains(id); }
+            public boolean inside(UUID id, PositionConstraint constraint) { return inside.contains(id); }
+            public void rememberValidPosition(UUID id) {}
+            public void clearValidPosition(UUID id) {}
+            public void restoreLastValidPosition(UUID id, PositionRegion fallback) { throw new AssertionError("Unexpected hard correction"); }
             public void pullToward(UUID id, PositionRegion target, double strength) { pulls[0]++; }
             public void teleport(UUID id, PositionRegion target) { inside.add(id); }
         };
         PositionController positions = new PositionController(session.config(), movement, ignored -> publications[0]++);
-        positions.assignAndTransition(player.id(), new PositionAssignment(PositionKind.HOUSE, region, false),
+        positions.assignAndTransition(player.id(), PositionAssignments.free(PositionKind.HOUSE, region),
             10, new PositionTiming(2, 3));
 
         assertEquals(1, publications[0]);
@@ -75,7 +84,7 @@ class PositionControllerTest {
         assertEquals(1, pulls[0]);
         positions.tick(15);
         assertTrue(positions.allConnectedPlayersInside(session.players()));
-        assertTrue(positions.assignment(player.id()).locked());
+        assertEquals(PositionLockMode.NONE, positions.assignment(player.id()).lockMode());
     }
 
     @Test
@@ -93,12 +102,15 @@ class PositionControllerTest {
         boolean[] teleported = {false};
         PlayerMovementPort movement = new PlayerMovementPort() {
             public boolean online(UUID id) { return true; }
-            public boolean inside(UUID id, PositionRegion target) { return teleported[0]; }
+            public boolean inside(UUID id, PositionConstraint constraint) { return teleported[0]; }
+            public void rememberValidPosition(UUID id) {}
+            public void clearValidPosition(UUID id) {}
+            public void restoreLastValidPosition(UUID id, PositionRegion fallback) { throw new AssertionError("Unexpected hard correction"); }
             public void pullToward(UUID id, PositionRegion target, double strength) { pulls[0]++; }
             public void teleport(UUID id, PositionRegion target) { teleported[0] = true; }
         };
         PositionController positions = new PositionController(config, movement, ignored -> {});
-        positions.assign(player.id(), new PositionAssignment(PositionKind.HOUSE, region, true));
+        positions.assign(player.id(), PositionAssignments.corrective(PositionKind.HOUSE, region));
 
         positions.tick(100);
         assertEquals(103, positions.transition(player.id()).graceEndTick());

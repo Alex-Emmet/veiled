@@ -62,7 +62,7 @@ public final class PlayerViewService {
             viewer.id(),
             session.phase(), session.round(), publicTicksRemaining,
             RoleViewProjector.project(role), role.winRules().stream().map(value -> value.descriptionTranslationKey()).toList(),
-            viewer.alive(), session.actions().nightReady(viewer.id()), false,
+            viewer.alive(), session.actions().nightReady(viewer.id()),
             viewer.voting().deadYesVotesRemaining(),
             viewer.abilities().stream().map(ability -> ability(session, viewer, ability)).toList(),
             prompts(session, viewer),
@@ -211,7 +211,7 @@ public final class PlayerViewService {
     private PositionView position(GameSession session, UUID playerId) {
         var assignment = session.positionFor(playerId);
         if (assignment == null) return null;
-        var region = assignment.region();
+        var region = assignment.target();
         var transition = session.positionController().transition(playerId);
         return new PositionView(
             assignment.kind(), session.host().runtimeWorldId(), region.x(), region.y(), region.z(),

@@ -3,8 +3,10 @@ package net.methanium.veiled.game;
 import java.util.UUID;
 import net.methanium.veiled.map.PositionRegion;
 import net.methanium.veiled.position.PlayerMovementPort;
+import net.methanium.veiled.position.RuntimePositionPlan;
 
 public interface MatchHost {
+    RuntimePositionPlan runtimePositions();
     PlayerMovementPort movement();
     long currentTick();
     String playerName(UUID playerId);

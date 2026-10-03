@@ -84,7 +84,7 @@ final class PlayerConnectionCoordinator {
             }
         }
         return manager.waitingRoster.findByName(value).map(WaitingRoster.Entry::playerId)
-            .orElseThrow(() -> new GameRuleException("Unknown Veiled player: " + value));
+            .orElseThrow(() -> new GameRuleException("UNKNOWN_PLAYER", java.util.List.of(value)));
     }
 
     String knownPlayerName(UUID playerId) {
@@ -116,14 +116,16 @@ final class PlayerConnectionCoordinator {
 
     WaitingRoster.Snapshot waitingRosterSnapshot() { return manager.waitingRoster.snapshot(onlinePlayerNames()); }
 
-    boolean inventoryRestricted(ServerPlayer player) {
+    boolean veiledParticipant(ServerPlayer player) {
         GameSession active = manager.session();
         return active != null ? active.findPlayer(player.getUUID()) != null : manager.waitingRoster.participates(player.getUUID(), true);
     }
 
+    boolean inventoryRestricted(ServerPlayer player) { return veiledParticipant(player); }
+
     void enforceInventories() {
         for (ServerPlayer player : manager.server.getPlayerList().getPlayers()) {
-            if (!inventoryRestricted(player)) continue;
+            if (!manager.inventoryRestricted(player)) continue;
             if (VeiledInventoryPolicy.enforceRestrictedStorage(player)) {
                 net.methanium.veiled.Veiled.LOGGER.warn(
                     "Removed items from disabled inventory slots for {}",
@@ -135,9 +137,7 @@ final class PlayerConnectionCoordinator {
 
     boolean restrictedPlayer(ServerPlayer player) {
         if (player.isCreative() || player.isSpectator()) return false;
-        return manager.session() != null
-            ? manager.session().findPlayer(player.getUUID()) != null
-            : manager.waitingRoster.participates(player.getUUID(), true);
+        return veiledParticipant(player);
     }
 
     void queuePlayerInitialization(ServerPlayer player) {

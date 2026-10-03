@@ -29,8 +29,14 @@ public sealed interface GameEvent {
         public boolean causedByInstigatorKill() { return death.causedByInstigatorKill(); }
     }
 
-    /** Emitted only after the execution's immediate effects and prompts have settled. */
+    /** Emitted only after an execution killed its target and its immediate effects and prompts have settled. */
     record PlayerExecuted(net.methanium.veiled.game.history.ExecutionRecord execution) implements GameEvent {
+        public PlayerExecuted {
+            java.util.Objects.requireNonNull(execution);
+            if (!execution.died()) {
+                throw new IllegalArgumentException("PlayerExecuted requires a successful execution death");
+            }
+        }
         public UUID player() { return execution.player(); }
         public net.methanium.veiled.game.history.RoleSnapshot executedRole() { return execution.executedRole(); }
     }
@@ -38,7 +44,7 @@ public sealed interface GameEvent {
     record PlayerNominated(UUID nominator, UUID nominee, int round, long nominationId) implements GameEvent {}
     record VoteLocked(UUID voter, UUID nominee, long nominationId, VoteIntent intent, boolean baseYes) implements GameEvent {}
     record VoteProgressed(UUID nominee, VoteProgress previous, VoteProgress current) implements GameEvent {}
-    record MeetingEnded(int round, int executions) implements GameEvent {}
+    record MeetingEnded(int round, int executionAttempts) implements GameEvent {}
     record PlayerRevived(UUID player) implements GameEvent {}
     record RoleChanged(UUID player, String previousRole, String newRole) implements GameEvent {}
     record NightStep(int round, ResolutionStep step) implements GameEvent {}

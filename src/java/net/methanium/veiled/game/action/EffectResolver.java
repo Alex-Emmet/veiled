@@ -80,7 +80,7 @@ public final class EffectResolver {
                 new net.methanium.veiled.game.effect.ScheduledLethalEffect(source, effect.target(),
                     effect.resolveRound(), effect.resolveStep(), effect.attackKind(), effect.policy()));
             for (var effect : result.effects().executionWins()) session.committedEffects().addWinEffect(
-                new net.methanium.veiled.game.effect.ExecutionWinEffect(source, effect.executedPlayer(),
+                new net.methanium.veiled.game.effect.ExecutionWinEffect(source, effect.executionTarget(),
                     effect.nominationId(), effect.expiresAfterRound(), effect.winningTeam(), effect.priority(),
                     effect.ruleId(), effect.descriptionTranslationKey()));
             for (var effect : result.effects().executionPardons()) session.committedEffects().addPardon(

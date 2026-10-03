@@ -217,8 +217,7 @@ public final class CoreRoles {
     private static RoleSetupHook drunkSetup() {
         return (session, player, role) -> {
             var context = new net.methanium.veiled.game.role.RoleSetupConstraintContext(role.definition(),
-                session.rosterConfiguration(), session.roster(), session.content(),
-                session.roster().selectedRoles().stream().filter(selected -> selected.id().equals("drunk")).count());
+                session.rosterConfiguration(), session.roster(), session.content());
             List<RoleDefinition> possible = session.possibleRoleIds().stream()
                 .map(session.content()::role)
                 .filter(candidate -> candidate.archetype() == RoleArchetype.VILLAGER)

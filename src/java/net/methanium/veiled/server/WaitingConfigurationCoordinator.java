@@ -249,7 +249,8 @@ final class WaitingConfigurationCoordinator {
                     key.inputValue(override != null ? override : key.value(effective)));
             }).toList();
         return new net.methanium.veiled.network.view.GameSettingsView(gameSettingsRevision, map.id(), entries,
-            GameConfigValidator.errors(effective));
+            GameConfigValidator.issues(effective).stream()
+                .map(net.methanium.veiled.config.ConfigValidationIssue::code).toList());
     }
 
     void gameSettingsChanged() {

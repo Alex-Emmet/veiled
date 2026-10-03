@@ -164,8 +164,12 @@ public final class MatchLedger {
         return votes.stream().filter(value -> value.round() == round).toList();
     }
 
-    public List<ExecutionRecord> executionsInRound(int round) {
+    public List<ExecutionRecord> executionAttemptsInRound(int round) {
         return executions.stream().filter(value -> value.round() == round).toList();
+    }
+
+    public List<ExecutionRecord> successfulExecutionsInRound(int round) {
+        return executions.stream().filter(value -> value.round() == round).filter(ExecutionRecord::died).toList();
     }
 
     public List<DeathRecord> deathsInRound(int round) {
@@ -180,12 +184,14 @@ public final class MatchLedger {
     public List<NominationRecord> nominationsToday(int round) { return nominationsInRound(round); }
     public List<VoteRecord> votesToday(int round) { return votesInRound(round); }
     public List<DeathRecord> deathsToday(int round) { return deathsInRound(round); }
-    public Optional<ExecutionRecord> executionToday(int round) {
-        List<ExecutionRecord> values = executionsInRound(round);
+    public Optional<ExecutionRecord> lastSuccessfulExecutionInRound(int round) {
+        List<ExecutionRecord> values = successfulExecutionsInRound(round);
         return values.isEmpty() ? Optional.empty() : Optional.of(values.get(values.size() - 1));
     }
 
-    public boolean hadExecution(int round) { return !executionsInRound(round).isEmpty(); }
+    public boolean hadSuccessfulExecution(int round) {
+        return executions.stream().anyMatch(record -> record.round() == round && record.died());
+    }
 
     public boolean hasMeetingRecord(int round) {
         return meetings.stream().anyMatch(record -> record.round() == round);
@@ -195,7 +201,4 @@ public final class MatchLedger {
         return meetings.stream().filter(record -> record.round() == round).findFirst();
     }
 
-    public Optional<UUID> executedPlayer(int round) {
-        return executionsInRound(round).stream().map(ExecutionRecord::player).findFirst();
-    }
 }

@@ -34,6 +34,8 @@ public final class PositionController {
     ) {
         assignments.put(player, assignment);
         transitions.remove(player);
+        movement.clearValidPosition(player);
+        if (movement.online(player) && movement.inside(player, assignment.constraint())) movement.rememberValidPosition(player);
     }
 
     public void assignAndTransition(
@@ -43,6 +45,7 @@ public final class PositionController {
         PositionTiming timing
     ) {
         assignments.put(player, assignment);
+        movement.clearValidPosition(player);
         transitions.put(player, new PositionTransition(
             TickMath.deadline(tick, timing.graceTicks()),
             TickMath.deadline(TickMath.deadline(tick, timing.graceTicks()), timing.pullTicks())
@@ -60,16 +63,18 @@ public final class PositionController {
         return transitions.get(player);
     }
 
-    public void lockAllCurrentAssignments() {
+    public void lockAllCurrentAssignments(PositionLockMode mode) {
         assignments.replaceAll((id, assignment) -> new PositionAssignment(
-            assignment.kind(), assignment.region(), true));
+            assignment.kind(), assignment.target(), assignment.constraint(), mode));
         transitions.clear();
     }
 
     public void teleportToAssignment(UUID playerId) {
         PositionAssignment assignment = assignments.get(playerId);
         if (assignment == null) throw new IllegalStateException("No position assignment for " + playerId);
-        movement.teleport(playerId, assignment.region());
+        movement.clearValidPosition(playerId);
+        movement.teleport(playerId, assignment.target());
+        if (movement.inside(playerId, assignment.constraint())) movement.rememberValidPosition(playerId);
     }
 
     public void beginTransition(
@@ -90,26 +95,32 @@ public final class PositionController {
         for (var entry : assignments.entrySet()) {
             UUID playerId = entry.getKey();
             PositionAssignment assignment = entry.getValue();
-            if (!movement.online(playerId) || movement.inside(playerId, assignment.region())) {
+            if (!movement.online(playerId)) continue;
+            if (movement.inside(playerId, assignment.constraint())) {
+                movement.rememberValidPosition(playerId);
                 transitions.remove(playerId);
                 continue;
             }
 
+            if (assignment.lockMode() == PositionLockMode.HARD) {
+                transitions.remove(playerId);
+                movement.restoreLastValidPosition(playerId, assignment.target());
+                continue;
+            }
+
             PositionTransition transition = transitions.get(playerId);
+            // Explicit arrival transitions still run when return-home movement is otherwise free.
             if (transition == null) {
-                if (assignment.locked()) beginCorrection(playerId, currentTick);
+                if (assignment.lockMode() == PositionLockMode.CORRECTIVE) beginCorrection(playerId, currentTick);
                 continue;
             }
             if (currentTick < transition.graceEndTick()) continue;
             if (currentTick < transition.pullEndTick()) {
-                movement.pullToward(playerId, assignment.region(), config.pullStrength());
+                movement.pullToward(playerId, assignment.target(), config.pullStrength());
                 continue;
             }
-            movement.teleport(playerId, assignment.region());
+            movement.teleport(playerId, assignment.target());
             transitions.remove(playerId);
-            assignments.put(playerId, new PositionAssignment(
-                assignment.kind(), assignment.region(), true
-            ));
         }
     }
 
@@ -127,7 +138,7 @@ public final class PositionController {
             if (!player.connected()) continue;
             foundConnected = true;
             PositionAssignment assignment = assignments.get(player.id());
-            if (assignment == null || !movement.online(player.id()) || !movement.inside(player.id(), assignment.region())) return false;
+            if (assignment == null || !movement.online(player.id()) || !movement.inside(player.id(), assignment.constraint())) return false;
         }
         return foundConnected;
     }
@@ -142,7 +153,7 @@ public final class PositionController {
             if (!movement.online(gamePlayer.id())) continue;
             foundConnected = true;
             PositionRegion region = target.apply(gamePlayer);
-            if (region == null || !movement.inside(gamePlayer.id(), region)) return false;
+            if (region == null || !movement.inside(gamePlayer.id(), new PositionConstraint.Region(region))) return false;
         }
         return foundConnected;
     }
@@ -151,29 +162,26 @@ public final class PositionController {
         for (UUID id : playerIds) {
             PositionAssignment assignment = assignments.get(id);
             if (assignment == null) continue;
-            movement.teleport(id, assignment.region());
+            movement.teleport(id, assignment.target());
             transitions.remove(id);
-            assignments.put(id, new PositionAssignment(assignment.kind(), assignment.region(), true));
         }
     }
 
     public void forceAllIntoPosition() {
         for (var entry : assignments.entrySet()) {
-            movement.teleport(entry.getKey(), entry.getValue().region());
+            movement.teleport(entry.getKey(), entry.getValue().target());
             transitions.remove(entry.getKey());
-            assignments.put(entry.getKey(), new PositionAssignment(
-                entry.getValue().kind(), entry.getValue().region(), true
-            ));
         }
     }
 
     public void clearLocks() {
         assignments.replaceAll((id, assignment) -> new PositionAssignment(
-            assignment.kind(), assignment.region(), false
+            assignment.kind(), assignment.target(), assignment.constraint(), PositionLockMode.NONE
         ));
     }
 
     public void clear() {
+        assignments.keySet().forEach(movement::clearValidPosition);
         assignments.clear();
         transitions.clear();
     }

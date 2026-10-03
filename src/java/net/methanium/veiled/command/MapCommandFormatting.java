@@ -1,6 +1,5 @@
 package net.methanium.veiled.command;
 
-import java.util.ArrayList;
 import java.util.List;
 
 import net.methanium.veiled.config.GameSettingKey;
@@ -9,6 +8,7 @@ import net.methanium.veiled.map.PlayerSlot;
 import net.methanium.veiled.map.PositionRegion;
 import net.methanium.veiled.server.VeiledOperationException;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 
 final class MapCommandFormatting {
@@ -22,31 +22,29 @@ final class MapCommandFormatting {
             .filter(issue -> issue.severity() == net.methanium.veiled.map.validation.IssueSeverity.ERROR).count();
         long warnings = status.validation().issues().stream()
             .filter(issue -> issue.severity() == net.methanium.veiled.map.validation.IssueSeverity.WARNING).count();
-        CommandOutput.send(source, List.of(
-            "Draft: " + draft.id() + " (" + draft.displayName() + ")",
-            "Template: " + draft.worldTemplateId(),
-            "Draft revision: " + status.draftRevision() + ", view revision: " + status.viewRevision(),
-            "Dirty: " + status.dirty(),
-            "Undo: " + status.canUndo() + ", redo: " + status.canRedo(),
-            "Play area: " + (draft.playArea() == null ? "missing" : draft.playArea().radius()),
-            "Day: " + regionState(draft.daySpawn()),
-            "Meeting area: " + regionState(draft.meetingArea()),
-            "Player slots: " + draft.playerSlots().size(),
-            "Execution positions: " + draft.executionPositions().size(),
-            "Validation: " + errors + " error(s), " + warnings + " warning(s)"));
+        CommandOutput.sendTranslated(source, "command.veiled.maps.draft", draft.id(), draft.displayName());
+        CommandOutput.sendTranslated(source, "command.veiled.maps.template", draft.worldTemplateId());
+        CommandOutput.sendTranslated(source, "command.veiled.maps.revisions", status.draftRevision(), status.viewRevision());
+        CommandOutput.sendTranslated(source, "command.veiled.maps.edit_state", status.dirty(), status.canUndo(), status.canRedo());
+        CommandOutput.sendTranslated(source, "command.veiled.maps.play_area", draft.playArea() == null
+            ? Component.translatable("command.veiled.maps.missing") : draft.playArea().radius());
+        CommandOutput.sendTranslated(source, "command.veiled.maps.day_position", regionState(draft.daySpawn()));
+        CommandOutput.sendTranslated(source, "command.veiled.maps.meeting_position", regionState(draft.meetingArea()));
+        CommandOutput.sendTranslated(source, "command.veiled.maps.slot_count", draft.playerSlots().size());
+        CommandOutput.sendTranslated(source, "command.veiled.maps.execution_count", draft.executionPositions().size());
+        CommandOutput.sendTranslated(source, "command.veiled.maps.validation", errors, warnings);
         return 1;
     }
 
     static void showSlots(CommandSourceStack source, MapDefinition definition) {
         List<PlayerSlot> slots = definition.playerSlots();
         if (slots.isEmpty()) {
-            CommandOutput.send(source, "No player slots have been defined.");
+            CommandOutput.sendTranslated(source, "command.veiled.maps.no_slots");
             return;
         }
         for (int index = 0; index < slots.size(); index++) {
             PlayerSlot slot = slots.get(index);
-            CommandOutput.send(source, "Slot " + index + " | house: " + formatRegion(slot.house())
-                + " | seat: " + formatRegion(slot.meetingSeat()));
+            CommandOutput.sendTranslated(source, "command.veiled.maps.slot", index, regionState(slot.house()), regionState(slot.meetingSeat()));
         }
     }
 
@@ -59,32 +57,29 @@ final class MapCommandFormatting {
             case "execution" -> draft.executionPositions();
             default -> throw new IllegalArgumentException("Unknown position kind: " + kind);
         };
-        if (positions.isEmpty()) CommandOutput.send(source, kind + " positions: none");
+        if (positions.isEmpty()) CommandOutput.sendTranslated(source, "command.veiled.maps.no_positions",
+            Component.translatable("command.veiled.maps." + kind));
         else {
-            List<String> lines = new ArrayList<>();
             for (int index = 0; index < positions.size(); index++) {
-                lines.add("#" + index + ": " + regionState(positions.get(index)));
+                CommandOutput.sendTranslated(source, "command.veiled.maps.indexed_position", index, regionState(positions.get(index)));
             }
-            CommandOutput.send(source, String.join("\n", lines));
         }
         return 1;
     }
 
     static int showMapInfo(CommandSourceStack source, MapDefinition map) {
         if (map == null) throw new VeiledOperationException("Map not found or no map selected.");
-        List<String> lines = new ArrayList<>();
-        lines.add("Map: " + map.id());
-        lines.add("Display name: " + map.displayName());
-        lines.add("World template: " + map.worldTemplateId());
-        lines.add("Play area radius: " + (map.playArea() == null ? "missing" : map.playArea().radius()));
-        lines.add("Day spawn: " + regionState(map.daySpawn()));
-        lines.add("Meeting area: " + regionState(map.meetingArea()));
-        lines.add("Player slots: " + map.playerSlots().size());
-        lines.add("Execution positions: " + (map.executionPositions() == null ? 0 : map.executionPositions().size()));
-        lines.add("Player capacity: " + map.capacity());
-        lines.add("Game defaults:");
-        lines.addAll(formattedGameConfig(map.gameDefaults()));
-        CommandOutput.send(source, String.join("\n", lines));
+        CommandOutput.sendTranslated(source, "command.veiled.maps.draft", map.id(), map.displayName());
+        CommandOutput.sendTranslated(source, "command.veiled.maps.template", map.worldTemplateId());
+        CommandOutput.sendTranslated(source, "command.veiled.maps.play_area", map.playArea() == null
+            ? Component.translatable("command.veiled.maps.missing") : map.playArea().radius());
+        CommandOutput.sendTranslated(source, "command.veiled.maps.day_position", regionState(map.daySpawn()));
+        CommandOutput.sendTranslated(source, "command.veiled.maps.meeting_position", regionState(map.meetingArea()));
+        CommandOutput.sendTranslated(source, "command.veiled.maps.slot_count", map.playerSlots().size());
+        CommandOutput.sendTranslated(source, "command.veiled.maps.execution_count", map.executionPositions() == null ? 0 : map.executionPositions().size());
+        CommandOutput.sendTranslated(source, "command.veiled.maps.capacity", map.capacity());
+        CommandOutput.sendTranslated(source, "command.veiled.maps.game_defaults");
+        CommandOutput.send(source, formattedGameConfig(map.gameDefaults()));
         return 1;
     }
 
@@ -93,15 +88,8 @@ final class MapCommandFormatting {
             .map(key -> key.id() + "=" + key.format(key.value(config))).toList();
     }
 
-    private static String formatRegion(PositionRegion region) {
-        if (region == null) return "missing";
-        return String.format(java.util.Locale.ROOT, "%.1f %.1f %.1f r=%.1f",
-            region.x(), region.y(), region.z(), region.radius());
-    }
-
-    private static String regionState(PositionRegion region) {
-        return region == null ? "missing" : "@ "
-            + region.x() + ", " + region.y() + ", " + region.z()
-            + " radius=" + region.radius();
+    private static Component regionState(PositionRegion region) {
+        return region == null ? Component.translatable("command.veiled.maps.missing")
+            : Component.translatable("command.veiled.maps.region", region.x(), region.y(), region.z(), region.radius());
     }
 }

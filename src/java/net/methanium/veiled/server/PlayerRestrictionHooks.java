@@ -9,11 +9,8 @@ public final class PlayerRestrictionHooks {
     public static void register() {
         PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, blockEntity) -> {
             if (!(player instanceof ServerPlayer serverPlayer)) return true;
-            return !restricted(serverPlayer);
+            return ServerRuntime.get(serverPlayer.level().getServer()).canModifyWorld(serverPlayer);
         });
     }
 
-    private static boolean restricted(ServerPlayer player) {
-        return ServerRuntime.get(player.level().getServer()).inventoryRestricted(player);
-    }
 }

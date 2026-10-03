@@ -14,8 +14,16 @@ public final class CommandRunner {
         try {
             action.run();
             return Command.SINGLE_SUCCESS;
+        } catch (net.methanium.veiled.server.GameRuleException exception) {
+            context.getSource().sendFailure(Component.translatableWithFallback(
+                "error.veiled." + exception.code().toLowerCase(java.util.Locale.ROOT),
+                Component.translatable("error.veiled.action_rejected").getString(), exception.arguments().toArray()));
+            return 0;
         } catch (VeiledOperationException exception) {
             exception.errors().forEach(error -> context.getSource().sendFailure(Component.literal(error)));
+            return 0;
+        } catch (net.methanium.veiled.config.ConfigValidationException exception) {
+            exception.issues().forEach(issue -> context.getSource().sendFailure(Component.translatable(issue.translationKey())));
             return 0;
         } catch (IllegalArgumentException exception) {
             String message = exception.getMessage();
@@ -24,14 +32,11 @@ public final class CommandRunner {
             return 0;
         } catch (RuntimeException exception) {
             Veiled.LOGGER.error("Veiled command '{}' failed", operation, exception);
-            String detail = exception.getMessage();
-            context.getSource().sendFailure(Component.literal(
-                detail == null || detail.isBlank() ? "Veiled command failed. See the server log."
-                    : operation + " failed: " + detail));
+            context.getSource().sendFailure(Component.translatable("command.veiled.failed"));
             return 0;
         } catch (Exception exception) {
             Veiled.LOGGER.error("Veiled command '{}' failed", operation, exception);
-            context.getSource().sendFailure(Component.literal(operation + " failed. See the server log."));
+            context.getSource().sendFailure(Component.translatable("command.veiled.failed"));
             return 0;
         }
     }

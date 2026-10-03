@@ -55,7 +55,7 @@ public final class CommittedEffectService {
         for (ExecutionWinEffect effect : executionWins) {
             if (session.round() > effect.expiresAfterRound()) continue;
             boolean satisfied = session.ledger().executions().stream().anyMatch(execution ->
-                execution.player().equals(effect.executedPlayer()) && execution.nominationId() != null
+                execution.died() && execution.player().equals(effect.executionTarget()) && execution.nominationId() != null
                     && execution.nominationId() == effect.nominationId());
             if (satisfied) claims.add(new WinClaim(effect.winningTeam(), effect.priority(), effect.ruleId(),
                 effect.descriptionTranslationKey(), effect.source().actor(), effect.source().roleId()));

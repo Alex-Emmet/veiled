@@ -83,7 +83,7 @@ class MeetingMovementTimingTest {
         assertEquals(tick + EXECUTION_TICKS, transition.graceEndTick());
         assertNotEquals(tick + GENERIC_GRACE_TICKS, transition.graceEndTick());
         assertEquals(PositionKind.FREE, session.positionFor(nominator.id()).kind());
-        assertEquals(session.map().meetingArea(), session.positionFor(nominator.id()).region());
+        assertEquals(session.map().meetingArea(), session.positionFor(nominator.id()).target());
 
         var block = session.positionFor(nominee.id());
         session.tick(tick);

@@ -1,5 +1,5 @@
-Registration - The identity a player appears as to abilities that check their role, archetype, or team. This may differ from their true identity.
-True Identity - A player's actual role, archetype, and team, regardless of how they register.
+Registration - How abilities treat a player's role, archetype, or team. This can differ from their True Identity.
+True Identity - A player's actual role, archetype, and team regardless of what they count as for abilities.
 Good - The team consisting of Villagers and Burdeners.
 Evil - The team consisting of Accomplices and Instigators.
 Villager - A Good role archetype.
@@ -7,13 +7,12 @@ Burdener - A Good role archetype whose abilities can hinder the Good team.
 Accomplice - An Evil role archetype that supports the Instigator.
 Instigator - An Evil role archetype responsible for the Evil team's primary night kills.
 In Play - A role that is part of the game's roster.
-Neighbour - A player directly adjacent to another player in the seating order.
-Alive Neighbour - The nearest living player in a direction around the seating order, skipping dead players.
-Base Vote - A player's YES or NO vote before role-based vote modifiers are applied.
-Valid YES Vote - A YES vote that is valid under the voting rules and any restrictions affecting the voter.
-Passing Threshold - The number of effective YES votes normally required for a nomination to qualify for the execution board.
-Required YES - The current passing threshold of a nomination.
-Placement Score - The score used to place and compare a qualifying nomination on the execution board.
+Neighbor - A player directly adjacent to another player in the seating order.
+Alive Neighbor - The nearest living player in one direction around the seating order, skipping dead players.
+Unmodified Vote - A player's YES or NO choice before role effects change how that vote is counted.
+Valid YES Vote - A YES vote that is allowed to count under the voting rules affecting that player.
+Required YES Votes - The number of counted YES votes a nomination normally needs to reach the Execution Board.
+Placement Score - The score used to rank qualifying nominations on the Execution Board.
 Qualify for the Execution Board - Meet the requirements for a nomination to be placed on the execution board.
 Execution Board - The nominations currently selected for execution, ordered by their placement score.
 Unstoppable - A death that cannot be prevented or redirected by effects that would normally stop it.
@@ -29,16 +28,22 @@ Nominee - The player targeted by a nomination.
 Execution - A death caused by the execution process.
 Living - A player who is currently alive.
 Dead - A player who is currently dead.
-Effective Vote - A player's YES or NO vote after voting rules, restrictions, and role-based modifiers are applied.
+Counted Vote - The YES or NO result that is counted after voting restrictions and role effects are applied.
 Instigator Night Kill - A night attack caused by an Instigator's primary killing ability. Other deaths at night are not Instigator night kills.
 Apparent Role - The role shown to a player, which may differ from their true role.
 Possible Role - A role allowed by the current game configuration. It need not be in the actual roster.
-Dud Ability - An apparent ability whose ordinary effects do not function. Its unreliable-information abilities can still return unreliable information.
+Dud Ability - An apparent ability whose normal effects do not work. Abilities that give Unreliable Information can still give information.
+Safe Claim - A role known not to be part of the actual roster and revealed to a player as an available bluff.
+Active Night Ability - A night ability that you deliberately choose whether to use. Automatic, passive, and triggered abilities do not count.
+Protection - Stops an attack covered by this Protection, unless that attack ignores Protection.
+Night Kill - A lethal attack made during the night that role effects treat as a Night Kill.
+Evil Night Kill - A Night Kill caused by an Evil role.
+Redirection - Moves a lethal attack to another player without changing its source or attack type. If several Redirections apply at the same time, seat order decides which applies first. A Redirection that would create a loop is ignored.
 
 ## Role scores
 
 Complexity ranges from 0 to 4 and measures how complex the role is to play. A higher score means a more complex role.
 
-Stability ranges from 0 to 4 and measures how well the role fits into the base game. A higher score means a better fit.
+Base-game fit ranges from 0 to 4 and measures how closely this role fits the base Veiled rules and role set.
 
-Mimicry ranges from 0 to 4 and applies only to Good roles. It measures how easy it is for an Evil player to mimic the role. A higher score means the role is easier to mimic. Evil roles display "Not applicable" instead of a Mimicry score.
+Bluffability ranges from 0 to 4 and measures how easily an Evil player can plausibly bluff as this Good role. It only applies to Good roles. Evil roles display "Not applicable" instead of a Bluffability score.

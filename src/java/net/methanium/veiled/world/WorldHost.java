@@ -8,6 +8,10 @@ import net.methanium.veiled.map.PositionRegion;
 import net.methanium.veiled.game.MatchId;
 
 public interface WorldHost {
+    default WorldHostDiagnostics diagnostics() {
+        return new WorldHostDiagnostics(0, 0, 0, 0, 0,
+            new DynamicWorldDiagnostics(0, 0, 0, 0, 0, java.util.List.of()));
+    }
     WorldLocation lobby();
     WorldState templateState(MapDefinition map);
     RuntimeMap createMatchWorld(MapDefinition map, MatchId matchId);
@@ -40,10 +44,11 @@ public interface WorldHost {
     }
     CompletableFuture<Void> prepareEditorWorld(RuntimeMap runtime);
     PositionRegion finishNewEditorWorld(RuntimeMap runtime);
-    CompletableFuture<Void> prepareMatchWorld(RuntimeMap runtime);
+    CompletableFuture<PreparedMatchRuntime> prepareMatchWorld(RuntimeMap runtime);
     CompletableFuture<Void> preparePreviewWorld(RuntimeMap runtime);
     void publishEditorWorld(RuntimeMap editorWorld, MapDefinition definition);
     void discardPublishedRevision(MapDefinition definition);
     void release(RuntimeMap runtimeMap);
+    default void releasePreparation(RuntimeMap runtime) {}
     void pruneTemplateHistory(java.util.Collection<MapDefinition> liveDefinitions, int retainedUnreferencedRevisions);
 }

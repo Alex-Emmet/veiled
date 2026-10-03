@@ -390,9 +390,8 @@ public final class VeiledScreen
         } else if (view != null
                 && (view.phase() == MatchPhase.NIGHT_SELECTION || view.phase() == MatchPhase.NIGHT_RESOLUTION)) {
             long unresolved = unresolvedOwnChoices(view);
-            Component center = view.nightReady() ? Component.translatable("gui.veiled.night_ready")
-                : unresolved > 0 ? ClientText.count(unresolved, "gui.veiled.choices_remaining")
-                : Component.translatable("gui.veiled.ready_when_finished");
+            Component center = unresolved > 0 ? ClientText.count(unresolved, "gui.veiled.choices_remaining")
+                : Component.translatable("gui.veiled.night_choices_complete");
             graphics.text(font, center, (int) Math.round(centerX - font.width(center) / 2.0),
                 (int) Math.round(centerY - 5), 0xFFFFFFFF, true);
         }
@@ -426,25 +425,48 @@ public final class VeiledScreen
     ) {
         var view = ClientGameState.view();
         if (view == null) return;
-        Component phase = Component.translatable("phase.veiled." + view.phase().name().toLowerCase(java.util.Locale.ROOT));
+        Component phase = ClientText.phase(view.phase());
         var counts = view.publicRoster();
-        Component preset = Component.translatable("screen.veiled.roster", counts.villagers(), counts.burdeners(),
-            counts.accomplices(), counts.instigators());
-        graphics.text(font, phase, width - 10 - font.width(phase), 10, 0xFFFFFFFF, true);
-        graphics.text(font, preset, width - 10 - font.width(preset), 10 + font.lineHeight + 3, 0xFFFFFFFF, true);
+        Component rosterTitle = Component.translatable("screen.veiled.roster.base");
+        Component goodCounts = Component.empty()
+            .append(ClientText.count(counts.villagers(), "screen.veiled.roster.villager"))
+            .append(Component.literal(" · "))
+            .append(ClientText.count(counts.burdeners(), "screen.veiled.roster.burdener"));
+        Component evilCounts = Component.empty()
+            .append(ClientText.count(counts.accomplices(), "screen.veiled.roster.accomplice"))
+            .append(Component.literal(" · "))
+            .append(ClientText.count(counts.instigators(), "screen.veiled.roster.instigator"));
         var reference = net.methanium.veiled.client.ClientBookReferenceState.view();
         int possible = reference == null ? 0 : reference.availableRoleIds().size();
         Component roleCount = ClientText.count(possible, "screen.veiled.role_count");
-        graphics.text(font, roleCount, width - 10 - font.width(roleCount), 10 + 2 * (font.lineHeight + 3),
-            0xFFFFFFFF, true);
+        int xRight = width - 10;
+        int y = 10;
+        drawRight(graphics, phase, xRight, y);
+        y += font.lineHeight + 3;
+        drawRight(graphics, rosterTitle, xRight, y);
+        y += font.lineHeight + 3;
+        drawRight(graphics, goodCounts, xRight, y);
+        y += font.lineHeight + 3;
+        drawRight(graphics, evilCounts, xRight, y);
+        y += font.lineHeight + 3;
+        drawRight(graphics, roleCount, xRight, y);
+        int statusY = height - 32;
+        if (!view.alive()) {
+            graphics.text(font, ClientText.count(view.deadYesVotesRemaining(), "screen.veiled.ghost_votes_remaining"),
+                12, statusY - font.lineHeight - 3, 0xFFAAAAAA, false);
+        }
         graphics.text(
             font,
             Component.translatable(view.alive() ? "status.veiled.alive" : "status.veiled.dead"),
             12,
-            height - 32,
+            statusY,
             view.alive() ? 0xFF55FF55 : 0xFFFF5555,
             false
         );
+    }
+
+    private void drawRight(GuiGraphicsExtractor graphics, Component text, int right, int y) {
+        graphics.text(font, text, right - font.width(text), y, 0xFFFFFFFF, true);
     }
 
 }

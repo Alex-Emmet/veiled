@@ -89,8 +89,8 @@ public record InformationValue(
             null, players, null, null, null, null, CandidateRoleValue.candidates(players, roleId));
     }
 
-    public static InformationValue candidateNone() {
+    public static InformationValue candidateNoMatch() {
         return new InformationValue(InformationValueType.CANDIDATE_ROLE, null, null, null,
-            null, List.of(), null, null, null, null, CandidateRoleValue.none());
+            null, List.of(), null, null, null, null, CandidateRoleValue.noMatch());
     }
 }
