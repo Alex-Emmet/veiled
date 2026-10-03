@@ -63,22 +63,20 @@ public final class CoreRoles {
         villager("oracle", scores(1, 4, 3), "oracle_info");
         villager("clockmaker", scores(1, 3, 3), "clockmaker_info");
         villager("juggler", scores(2, 3, 3), "juggler_guesses", "juggler_result");
-        villager("sage", scores(1, 4, 3), "sage_info");
+        constrainedVillager("sage", scores(1, 4, 3), "sage_info",
+            net.methanium.veiled.game.role.RoleSetupConstraints.otherRegistrations(2, identity -> true));
         villager("town_crier", scores(1, 2, 3), "town_crier_info");
         villager("flowergirl", scores(1, 2, 3), "flowergirl_info");
         villager("dreamer", scores(2, 2, 2), "dreamer_info");
         villager("coroner", scores(1, 4, 3), "coroner_info");
-        startingVillager("steward", scores(1, 4, 4), "steward_info",
-            net.methanium.veiled.game.role.RoleSetupConstraints.alternativeSubjects(1),
+        constrainedVillager("steward", scores(1, 4, 4), "steward_info",
             net.methanium.veiled.game.role.RoleSetupConstraints.otherRegistrations(1, role -> role.team() == Team.GOOD));
-        startingVillager("knight", scores(1, 4, 4), "knight_info",
-            net.methanium.veiled.game.role.RoleSetupConstraints.alternativeSubjects(2),
+        constrainedVillager("knight", scores(1, 4, 4), "knight_info",
             net.methanium.veiled.game.role.RoleSetupConstraints.otherRegistrations(2, role -> role.archetype() != RoleArchetype.INSTIGATOR));
-        startingVillager("noble", scores(1, 4, 4), "noble_info",
-            net.methanium.veiled.game.role.RoleSetupConstraints.alternativeSubjects(3),
+        constrainedVillager("noble", scores(1, 4, 4), "noble_info",
             net.methanium.veiled.game.role.RoleSetupConstraints.otherRegistrations(2, role -> role.team() == Team.GOOD),
             net.methanium.veiled.game.role.RoleSetupConstraints.otherRegistrations(1, role -> role.team() == Team.BAD));
-        startingVillager("shugenja", scores(1, 4, 4), "shugenja_info",
+        constrainedVillager("shugenja", scores(1, 4, 4), "shugenja_info",
             net.methanium.veiled.game.role.RoleSetupConstraints.otherRegistrations(1, role -> role.team() == Team.BAD));
         villager("seamstress", scores(2, 3, 4), "seamstress_info");
         villager("chambermaid", scores(2, 2, 3), "chambermaid_info");
@@ -106,7 +104,7 @@ public final class CoreRoles {
         RoleRegistry.register(new RoleDefinition("snitch", text("snitch"), Team.GOOD, RoleArchetype.BURDENER,
             List.of("snitch_safe_claims"), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), scores(0, 4, 4),
             RoleSetupHooks.NONE, List.of(), List.of())
-            .withSetupConstraints(net.methanium.veiled.game.role.RoleSetupConstraints.absentClaims("Snitch safe claims", 3, role -> role.team() == Team.GOOD)));
+            .withSetupConstraints(CoreAdditionalRoleRules.snitchClaims()));
         burdener("zealot", scores(1, 4, 4), List.of(), RosterModifiers.NONE,
             List.of(RoleModifierBinding.aliveOnly(CoreExpandedRoleRules.zealotVote())), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
         register("klutz", RoleArchetype.BURDENER, Team.GOOD, scores(1, 4, 2), List.of("klutz_choice"), RosterModifiers.NONE,
@@ -304,7 +302,7 @@ public final class CoreRoles {
         villager(id, scores, List.of(abilities), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
     }
 
-    private static void startingVillager(String id, RoleScores scores, String ability,
+    private static void constrainedVillager(String id, RoleScores scores, String ability,
             net.methanium.veiled.game.role.RoleSetupConstraint... constraints) {
         RoleRegistry.register(new RoleDefinition(id, text(id), Team.GOOD, RoleArchetype.VILLAGER,
             List.of(ability), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), scores,

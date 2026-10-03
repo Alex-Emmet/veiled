@@ -20,9 +20,8 @@ class PublicBooleanDomainTest {
             var ability = ability(actor, "fortune_teller_info");
             ability.resetUses();
             ability.setExecutionMode(mode);
-            assertTrue(resolve(session, 0, "fortune_teller_info", pair(session, 1, 2)).effects().observations().isEmpty());
+            assertReading(resolve(session, 0, "fortune_teller_info", pair(session, 1, 2)), true);
         }
-        assertTrue(session.auditEntries().stream().anyMatch(entry -> entry.type().equals("information_skipped")));
     }
 
     @Test
@@ -32,7 +31,7 @@ class PublicBooleanDomainTest {
             session.advanceRound();
             var actor = session.players().getFirst();
             ability(actor, role + "_info").setExecutionMode(AbilityExecutionMode.DUD);
-            assertTrue(resolve(session, 0, role + "_info", new AbilityTarget.NoTarget()).effects().observations().isEmpty(), role);
+            assertReading(resolve(session, 0, role + "_info", new AbilityTarget.NoTarget()), false);
         }
     }
 
@@ -43,7 +42,7 @@ class PublicBooleanDomainTest {
         var domain = PublicBooleanDomains.sameTeam(actor.id(), "seamstress", session.players().get(1).id(), session.players().get(2).id());
         assertEquals(List.of(InformationValue.yesNo(false)), domain.candidates(session, null));
         ability(actor, "seamstress_info").setExecutionMode(AbilityExecutionMode.DUD);
-        assertTrue(resolve(session, 0, "seamstress_info", pair(session, 1, 2)).effects().observations().isEmpty());
+        assertReading(resolve(session, 0, "seamstress_info", pair(session, 1, 2)), false);
     }
 
     @Test
@@ -82,10 +81,10 @@ class PublicBooleanDomainTest {
         session.forceCloseNightSelection();
         var actor = session.players().getFirst();
         ability(actor, "coroner_info").setExecutionMode(AbilityExecutionMode.DUD);
-        assertTrue(resolve(session, 0, "coroner_info", new AbilityTarget.NoTarget()).effects().observations().isEmpty());
+        assertReading(resolve(session, 0, "coroner_info", new AbilityTarget.NoTarget()), false);
         session.deaths().resolve(session.players().get(2).id(), DeathCause.NIGHT_KILL);
         ability(actor, "coroner_info").resetUses();
-        assertTrue(resolve(session, 0, "coroner_info", new AbilityTarget.NoTarget()).effects().observations().isEmpty());
+        assertReading(resolve(session, 0, "coroner_info", new AbilityTarget.NoTarget()), false);
     }
 
     @Test
@@ -99,7 +98,13 @@ class PublicBooleanDomainTest {
         assertEquals(2, session.ledger().deathsTonight(session.round()).size());
         var actor = session.players().getFirst();
         ability(actor, "coroner_info").setExecutionMode(AbilityExecutionMode.DUD);
-        assertTrue(resolve(session, 0, "coroner_info", new AbilityTarget.NoTarget()).effects().observations().isEmpty());
+        assertReading(resolve(session, 0, "coroner_info", new AbilityTarget.NoTarget()), true);
+    }
+
+    private static void assertReading(net.methanium.veiled.game.action.AbilityResolution result, boolean truth) {
+        assertEquals(1, result.effects().observations().size());
+        var request = result.effects().observations().getFirst();
+        assertEquals(InformationValue.yesNo(truth), request.mechanicalValue());
     }
 
     private static GameSession restrictedSession(String... roles) {

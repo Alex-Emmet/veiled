@@ -215,7 +215,7 @@ public final class RosterPlanner {
         long instigatorRequirement = actual.instigators() > 0
             ? net.methanium.veiled.game.core.CoreRoleParameters.INSTIGATOR_SAFE_CLAIM_COUNT : 0;
         long drunkRequirement = selected.stream().anyMatch(role -> role.id().equals("drunk")) ? 1L : 0L;
-        long requiredAbsentVillagers = Math.max(drunkRequirement, instigatorRequirement);
+        long requiredAbsentVillagers = drunkRequirement + instigatorRequirement;
         if (goodVillagers - minimumGoodVillagers < requiredAbsentVillagers) return null;
         var possibleRoles = new ArrayList<>(selected);
         for (RoleArchetype archetype : RoleArchetype.values()) {

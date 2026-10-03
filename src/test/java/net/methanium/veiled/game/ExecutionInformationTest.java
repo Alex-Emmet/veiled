@@ -24,6 +24,40 @@ import net.methanium.veiled.game.role.Team;
 
 class ExecutionInformationTest {
     @Test
+    void poisonedAndDudUndertakerPreserveSuccessfulExecutionTrigger() {
+        for (boolean poisoned : List.of(false, true)) {
+            for (var mode : net.methanium.veiled.game.ability.AbilityExecutionMode.values()) {
+                for (int history = 0; history < 3; history++) {
+                    var session = TestSessionFactory.createConfiguredRoles("undertaker", "chef", "imp");
+                    session.advanceRound();
+                    session.advanceRound();
+                    var undertaker = session.players().getFirst();
+                    var target = session.players().get(1);
+                    if (history > 0) session.ledger().execution(ExecutionRecord.successful(
+                        session.round(), 100, target.id(), null, 17L, 10L));
+                    if (history != 1) session.ledger().execution(ExecutionRecord.prevented(
+                        session.round(), 200, session.players().getLast().id(), null, 11L));
+                    if (poisoned) TestSessionFactory.applyStatus(session, new net.methanium.veiled.game.action.StatusApplication(
+                        session.players().getLast().id(), undertaker.id(), net.methanium.veiled.game.core.CoreStatuses.POISONED, 1));
+                    var ability = new AbilityInstance(session.content().ability("undertaker_info"));
+                    ability.setExecutionMode(mode);
+                    undertaker.abilities().add(ability);
+                    var result = new AbilityExecutor(session).execute(
+                        new AbilityIntent(undertaker.id(), ability.instanceId(), new AbilityTarget.NoTarget()), null);
+                    assertEquals(history == 0 ? 0 : 1, result.effects().observations().size());
+                    if (history > 0) {
+                        var request = result.effects().observations().getFirst();
+                        assertEquals(net.methanium.veiled.game.information.InformationSubject.player(target.id()), request.subject());
+                        assertEquals("chef", request.mechanicalValue().roleId());
+                        assertEquals(poisoned || mode == net.methanium.veiled.game.ability.AbilityExecutionMode.DUD,
+                            result.effects().unreliableInformationForced());
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     void undertakerReadsLastDeathRatherThanLaterPreventedAttempt() {
         var session = TestSessionFactory.createConfiguredRoles("undertaker", "chef", "empath");
         session.advanceRound();

@@ -24,6 +24,9 @@ public final class RoleKnowledgeService {
         Set<String> unavailable = session.roster().selectedRoles().stream()
             .map(RoleDefinition::id)
             .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+        for (var player : session.players()) {
+            if (player.role() != null) unavailable.add(player.role().apparentDefinition().id());
+        }
 
         List<RoleDefinition> candidates = session.possibleRoleIds().stream()
             .map(session.content()::role)
@@ -31,7 +34,7 @@ public final class RoleKnowledgeService {
             .filter(role -> !unavailable.contains(role.id()))
             .toList();
         if (candidates.size() < amount) throw new IllegalStateException(
-            "Roster configuration cannot provide " + amount + " absent roles for knowledge grant");
+            "Roster configuration cannot provide " + amount + " socially safe absent roles");
         return random.shuffled(candidates).subList(0, amount);
     }
 }

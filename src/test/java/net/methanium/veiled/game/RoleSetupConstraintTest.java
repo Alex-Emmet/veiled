@@ -9,6 +9,29 @@ import net.methanium.veiled.game.role.*;
 
 class RoleSetupConstraintTest {
     @Test
+    void sageNeedsTwoOtherSubjectsButDoesNotNeedAnAlternativePair() {
+        CoreContent.initialize();
+        var planner = new RosterPlanner(ContentCatalog.fromRegistries());
+        var pool = Set.of("sage", "chef", "imp", "monk", "soldier");
+        assertTrue(planner.findIncluding(new RosterConfiguration(new RosterCounts(1, 0, 0, 1), pool), 2, "sage").isEmpty());
+        assertTrue(planner.findIncluding(new RosterConfiguration(new RosterCounts(2, 0, 0, 1), pool), 3, "sage").isPresent());
+    }
+
+    @Test
+    void startingSubjectsNeedOnlyThePlayersRequiredForTruth() {
+        for (var roles : List.of(List.of("steward", "monk"), List.of("knight", "monk", "chef"),
+                List.of("noble", "monk", "chef", "imp"))) {
+            var session = ExpandedRoleTestSupport.session(roles.toArray(String[]::new));
+            var role = session.players().getFirst().role().definition();
+            var context = new RoleSetupConstraintContext(role, session.rosterConfiguration(), session.roster(), session.content());
+            assertTrue(role.setupConstraints().stream().allMatch(constraint -> constraint.validate(context).isEmpty()), role.id());
+            var result = ExpandedRoleTestSupport.resolve(session, 0, role.id() + "_info",
+                new net.methanium.veiled.game.ability.AbilityTarget.NoTarget());
+            assertEquals(1, result.effects().observations().size(), role.id());
+        }
+    }
+
+    @Test
     void plannerNeverSelectsStartingRolesWithoutGuaranteedSubjects() {
         CoreContent.initialize();
         var content = ContentCatalog.fromRegistries();

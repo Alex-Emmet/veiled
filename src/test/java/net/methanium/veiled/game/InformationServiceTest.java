@@ -23,21 +23,14 @@ class InformationServiceTest {
         assertEquals("chef_info", player.knowledge().entries().getFirst().source());
         var morningRequest = ObservationRequest.modifiable(player.id(), new InformationSubject.None(), ObservationType.COUNT_RESULT,
             InformationValue.integer(2), InformationRecipientPolicy.ALIVE_ONLY,
-            new net.methanium.veiled.game.information.InformationDomain() {
-                @Override
-                public java.util.List<InformationValue> candidates(GameSession ignored, ObservationRequest ignoredRequest) {
-                    return java.util.List.of(InformationValue.integer(2), InformationValue.integer(0));
-                }
-                @Override
-                public InformationValue sampleUnreliable(GameSession ignored, ObservationRequest ignoredRequest) {
-                    return InformationValue.integer(0);
-                }
-            }).forcedUnreliable();
+            (ignored, ignoredRequest) -> java.util.List.of(InformationValue.integer(2), InformationValue.integer(0)))
+            .forcedUnreliable();
         session.information().resolve(morningRequest, DeliveryTiming.NEXT_MORNING, "empath_info");
         assertEquals(1, player.knowledge().entries().size());
         session.skipPhase();
         assertEquals("empath_info", player.knowledge().entries().getLast().source());
-        assertEquals(InformationValue.integer(0), player.knowledge().entries().getLast().value());
+        assertTrue(morningRequest.domain().validatedCandidates(session, morningRequest)
+            .contains(player.knowledge().entries().getLast().value()));
         assertEquals(MatchPhase.NIGHT_SELECTION, player.knowledge().entries().getLast().phase());
         assertEquals(0, player.knowledge().entries().getLast().round());
         assertTrue(player.knowledge().entries().stream().noneMatch(entry -> entry.source().equals("night_information")

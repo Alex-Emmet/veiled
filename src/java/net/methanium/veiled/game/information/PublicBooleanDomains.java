@@ -13,9 +13,9 @@ public final class PublicBooleanDomains {
 
     public static InformationDomain anyRegistration(UUID observer, String role, List<HistoricalSubject> subjects, RoleArchetype archetype) {
         return (session, request) -> {
-            var no = new PublicWorldQuery(session, observer, role);
+            var no = new PublicWorldQuery(session, observer);
             subjects.forEach(subject -> no.registration(subject.player(), subject.alive(), identity -> identity.archetype() != archetype));
-            boolean yes = subjects.stream().anyMatch(subject -> new PublicWorldQuery(session, observer, role)
+            boolean yes = subjects.stream().anyMatch(subject -> new PublicWorldQuery(session, observer)
                 .registration(subject.player(), subject.alive(), identity -> identity.archetype() == archetype).possible());
             return InformationDomains.booleans(no.possible(), yes).candidates(session, request);
         };
@@ -36,7 +36,7 @@ public final class PublicBooleanDomains {
             boolean same = false;
             boolean different = false;
             for (Team firstTeam : Team.values()) for (Team secondTeam : Team.values()) {
-                boolean possible = new PublicWorldQuery(session, observer, role)
+                boolean possible = new PublicWorldQuery(session, observer)
                     .registration(first, identity -> identity.team() == firstTeam)
                     .registration(second, identity -> identity.team() == secondTeam).possible();
                 if (firstTeam == secondTeam) same |= possible;
@@ -48,19 +48,19 @@ public final class PublicBooleanDomains {
 
     public static InformationDomain fortuneTeller(UUID observer, List<UUID> targets) {
         return (session, request) -> {
-            boolean yes = targets.stream().anyMatch(target -> new PublicWorldQuery(session, observer, "fortune_teller")
+            boolean yes = targets.stream().anyMatch(target -> new PublicWorldQuery(session, observer)
                 .registration(target, identity -> identity.archetype() == RoleArchetype.INSTIGATOR).possible()
-                || new PublicWorldQuery(session, observer, "fortune_teller").role(target, role -> role.team() == Team.GOOD).possible());
+                || new PublicWorldQuery(session, observer).role(target, role -> role.team() == Team.GOOD).possible());
             boolean no = false;
             // A red herring, when available, must be an actual other Good player outside this pair.
             for (var player : session.playersBySeat()) {
                 if (player.id().equals(observer) || targets.contains(player.id())) continue;
-                var world = new PublicWorldQuery(session, observer, "fortune_teller")
+                var world = new PublicWorldQuery(session, observer)
                     .role(player.id(), role -> role.team() == Team.GOOD);
                 targets.forEach(target -> world.registration(target, identity -> identity.archetype() != RoleArchetype.INSTIGATOR));
                 no |= world.possible();
             }
-            var noRedHerring = new PublicWorldQuery(session, observer, "fortune_teller");
+            var noRedHerring = new PublicWorldQuery(session, observer);
             session.playersBySeat().stream().filter(player -> !player.id().equals(observer))
                 .forEach(player -> noRedHerring.role(player.id(), role -> role.team() != Team.GOOD));
             targets.forEach(target -> noRedHerring.registration(target, identity -> identity.archetype() != RoleArchetype.INSTIGATOR));
@@ -79,7 +79,7 @@ public final class PublicBooleanDomains {
             if (player.id().equals(observer)) continue;
             int distance = session.seats().clockwiseDistance(observer, player.id());
             if (!clockwise) distance = seats - distance;
-            var world = new PublicWorldQuery(session, observer, "shugenja")
+            var world = new PublicWorldQuery(session, observer)
                 .registration(player.id(), identity -> identity.team() == Team.BAD);
             for (var other : session.playersBySeat()) {
                 if (other.id().equals(observer)) continue;

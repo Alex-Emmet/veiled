@@ -37,19 +37,14 @@ public final class InformationService {
         if (!canReceive(observer, request.recipientPolicy())) return;
 
         InformationValue truth = request.mechanicalValue();
+        var plausible = request.modificationPolicy() == InformationModificationPolicy.MODIFIABLE
+            ? request.domain().validatedCandidates(session, request) : java.util.List.of(truth);
+        InformationValue delivered = request.modificationPolicy() == InformationModificationPolicy.MODIFIABLE
+                && request.forceUnreliable() ? session.random().choose(plausible) : truth;
 
         Observation observation = new Observation(
-            request.type(), request.observer(), request.subject(), truth, truth,
+            request.type(), request.observer(), request.subject(), truth, delivered,
             request.recipientPolicy(), session.round(), session.phase(), sourceAbilityId, request.forceUnreliable(), provenance);
-        if (request.modificationPolicy() == InformationModificationPolicy.MODIFIABLE
-                && request.forceUnreliable()) {
-            InformationValue delivered = resolveUnreliableValue(request, truth);
-            if (delivered == null) throw new IllegalStateException("Information domain returned null for " + request.type());
-            if (delivered.type() != truth.type()) {
-                throw new IllegalStateException("Information domain changed type from " + truth.type() + " to " + delivered.type());
-            }
-            observation = observation.withDeliveredValue(delivered);
-        }
         session.audit("observation", "observer=" + request.observer()
             + ",mechanical=" + truth
             + ",delivered=" + observation.deliveredValue()
@@ -61,10 +56,6 @@ public final class InformationService {
         } else {
             session.queueMorningObservation(observation);
         }
-    }
-
-    private InformationValue resolveUnreliableValue(ObservationRequest request, InformationValue truth) {
-        return request.domain().sampleUnreliable(session, request);
     }
 
     public void deliverStored(Observation observation) {

@@ -168,7 +168,7 @@ class RosterAllocatorTest {
     }
 
     @Test
-    void preflightAndPlannerAllowDrunkApparentRoleToOverlapInstigatorClaims() {
+    void preflightAndPlannerReserveDrunkApparentRoleBeforeInstigatorClaims() {
         var preset = new net.methanium.veiled.game.role.RosterConfiguration(new RosterCounts(2, 1, 0, 1),
             Set.of("washerwoman", "chef", "monk", "empath", "drunk", "butler", "imp"));
         var roster = new RoleRoster(Map.of(), List.of(
@@ -177,6 +177,14 @@ class RosterAllocatorTest {
         ), new RosterCounts(2, 1, 0, 1));
 
         var content = ContentCatalog.fromRegistries();
+        assertFalse(RosterPreflight.validate(preset, roster, content).isEmpty());
+        var tooSmall = preset;
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () ->
+            new net.methanium.veiled.game.role.RosterPlanner(content)
+                .plan(tooSmall, 4, roster.selectedRoles(), new java.util.Random(0)));
+        var enough = new java.util.HashSet<>(preset.possibleRoleIds());
+        enough.add("soldier");
+        preset = preset.withPossibleRoleIds(enough);
         assertTrue(RosterPreflight.validate(preset, roster, content).isEmpty());
         var plan = new net.methanium.veiled.game.role.RosterPlanner(content)
             .plan(preset, 4, roster.selectedRoles(), new java.util.Random(0));

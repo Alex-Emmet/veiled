@@ -26,8 +26,12 @@ class InstigatorLeadershipTest {
     @Test void onlyStartingLeaderReceivesSafeClaimsFromStartAbility() {
         AbilityRegistry.initialize();
         RoleRegistry.initialize();
-        GameSession session = TestSessionFactory.createConfiguredRoles(
+        var base = TestSessionFactory.createConfiguredRoles(
             "shabaloth", "po", "washerwoman", "monk", "empath", "fortune_teller");
+        var configuration = base.rosterConfiguration().withPossibleRoleIds(java.util.Set.of(
+            "shabaloth", "po", "washerwoman", "monk", "empath", "fortune_teller", "poisoner", "chef", "soldier"));
+        var session = TestSessionFactory.create(base.matchId(), base.config(), configuration,
+            base.playersBySeat().stream().map(net.methanium.veiled.game.player.GamePlayer::id).toList(), base.map(), base.roster());
         session.start();
 
         var leader = InstigatorLeadership.startingLeader(session).orElseThrow();

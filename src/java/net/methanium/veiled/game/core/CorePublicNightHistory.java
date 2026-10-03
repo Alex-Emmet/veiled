@@ -35,7 +35,7 @@ final class CorePublicNightHistory {
             List<Contribution> contributions, List<Contribution> chosen, boolean requireGood) {
         if (remaining.isEmpty()) {
             if (requireGood && chosen.stream().noneMatch(contribution -> contribution.role().team() == Team.GOOD)) return false;
-            var world = new PublicWorldQuery(session, observer, "coroner");
+            var world = new PublicWorldQuery(session, observer);
             for (var contribution : chosen) {
                 world.role(contribution.source(), role -> role.id().equals(contribution.role().id()));
                 if (contribution.role().abilityIds().contains("godfather_kill")) world.somePlayer(

@@ -113,10 +113,7 @@ public final class AbilityExecutor {
                     throw new IllegalStateException("Unreliable information ability " + definition.id()
                         + " produced a non-modifiable observation");
                 }
-                if (!request.domain().hasAlternative(session, request)) {
-                    throw new IllegalStateException("Unreliable information ability " + definition.id()
-                        + " produced a singleton information domain");
-                }
+                request.domain().validatedCandidates(session, request);
             }
         }
 

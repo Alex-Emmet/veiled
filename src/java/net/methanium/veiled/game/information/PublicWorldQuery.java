@@ -17,13 +17,23 @@ public final class PublicWorldQuery {
     private final Map<UUID, Predicate<RoleDefinition>> roles = new LinkedHashMap<>();
     private record RegistrationSubject(UUID player, boolean alive) {}
     private final Map<RegistrationSubject, Predicate<RegistrationIdentity>> registrations = new LinkedHashMap<>();
-    private record RoleWitness(List<UUID> players, Predicate<RoleDefinition> predicate) {}
+    private record RoleWitness(List<UUID> players, java.util.function.BiPredicate<UUID, RoleDefinition> predicate) {}
     private final List<RoleWitness> witnesses = new java.util.ArrayList<>();
 
-    public PublicWorldQuery(GameSession session, UUID observer, String observerRole) {
+    public PublicWorldQuery(GameSession session, UUID observer) {
         this.session = session;
         this.observer = observer;
-        role(observer, candidate -> candidate.id().equals(observerRole));
+        var viewer = session.player(observer);
+        String apparentRole = viewer.role().apparentDefinition().id();
+        role(observer, candidate -> candidate.id().equals(apparentRole));
+        if (viewer.role().definition().team() == net.methanium.veiled.game.role.Team.BAD) {
+            for (var player : session.playersBySeat()) {
+                if (player.role().definition().team() != net.methanium.veiled.game.role.Team.BAD) continue;
+                var archetype = player.role().definition().archetype();
+                role(player.id(), candidate -> candidate.team() == net.methanium.veiled.game.role.Team.BAD
+                    && candidate.archetype() == archetype);
+            }
+        }
     }
 
     public PublicWorldQuery role(UUID player, Predicate<RoleDefinition> predicate) {
@@ -32,7 +42,13 @@ public final class PublicWorldQuery {
     }
 
     public PublicWorldQuery somePlayer(List<UUID> players, Predicate<RoleDefinition> predicate) {
-        witnesses.add(new RoleWitness(List.copyOf(players), predicate));
+        witnesses.add(new RoleWitness(List.copyOf(players), (player, role) -> predicate.test(role)));
+        return this;
+    }
+
+    public PublicWorldQuery someRegistration(List<UUID> players, Predicate<RegistrationIdentity> predicate) {
+        witnesses.add(new RoleWitness(List.copyOf(players), (player, role) ->
+            identities(role, session.player(player).alive()).stream().anyMatch(predicate)));
         return this;
     }
 
@@ -73,7 +89,7 @@ public final class PublicWorldQuery {
         for (UUID player : witness.players()) {
             int seat = java.util.stream.IntStream.range(0, players.size()).filter(slot -> players.get(slot).id().equals(player))
                 .findFirst().orElseThrow();
-            var allowed = constraints.get(seat).stream().filter(id -> witness.predicate().test(session.content().role(id)))
+            var allowed = constraints.get(seat).stream().filter(id -> witness.predicate().test(player, session.content().role(id)))
                 .collect(java.util.stream.Collectors.toSet());
             if (allowed.isEmpty()) continue;
             var narrowed = new java.util.ArrayList<>(constraints);

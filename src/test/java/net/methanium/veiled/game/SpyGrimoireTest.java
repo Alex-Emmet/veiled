@@ -4,6 +4,7 @@ import net.methanium.veiled.game.information.InformationSubject;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import java.util.List;
 import java.util.Set;
@@ -163,6 +164,95 @@ class SpyGrimoireTest {
                 .collect(java.util.stream.Collectors.toSet());
             return !candidateRoles.equals(actualRoles);
         }));
+    }
+
+    @Test
+    void poisonedSpyCandidatesPreserveKnownBadTeamArchetypes() {
+        var session = TestSessionFactory.createConfiguredRoles("spy", "poisoner", "imp", "monk", "chef");
+        var spy = session.playersBySeat().getFirst();
+        for (var candidate : spyCandidates(session, spy.id())) {
+            for (var known : session.playersBySeat()) {
+                if (known.role().definition().team() != Team.BAD) continue;
+                var entry = entryFor(candidate, known.id());
+                assertEquals(Team.BAD.name(), entry.team());
+                assertEquals(known.role().definition().archetype().name(), entry.archetype());
+            }
+        }
+    }
+
+    @Test
+    void poisonedSpyNeverShowsKnownAbsentSafeClaimRole() {
+        var session = TestSessionFactory.createConfiguredRoles("spy", "poisoner", "imp", "monk", "chef");
+        var spy = session.playersBySeat().getFirst();
+        for (String source : List.of("instigator_safe_claims", "snitch_safe_claims")) {
+            spy.knowledge().add(new net.methanium.veiled.game.information.KnowledgeEntry(ObservationType.ROLE_ABSENT,
+                InformationSubject.none(), InformationValue.roles(List.of("soldier", "slayer")), source, 0, MatchPhase.STARTING));
+        }
+        for (var candidate : spyCandidates(session, spy.id())) {
+            assertFalse(candidate.grimoire().stream().anyMatch(entry -> Set.of("soldier", "slayer").contains(entry.roleId())));
+        }
+    }
+
+    @Test
+    void poisonedSpyNeverShowsMarkWithoutPlausibleSourceRole() {
+        var session = ExpandedRoleTestSupport.session("spy", "poisoner", "imp", "monk", "chef");
+        session.advanceRound();
+        session.grimoire().captureNightOpportunities();
+        var poisoner = session.players().get(1);
+        var poison = ExpandedRoleTestSupport.ability(poisoner, "poisoner_poison");
+        session.statuses().apply(new StatusApplication(poisoner.id(), session.players().getLast().id(), CoreStatuses.POISONED, 1),
+            new net.methanium.veiled.game.action.EffectProvenance(poisoner.id(), poison.instanceId(), "poisoner_poison"));
+        session.ledger().statusApplication(new NightStatusApplicationRecord(session.round(), 2,
+            poisoner.id(), poison.instanceId(), "poisoner_poison", session.players().getLast().id(), CoreStatuses.POISONED.id()));
+        var monk = session.players().get(3);
+        var imp = session.players().get(2);
+        session.ledger().protection(new NightProtectionRecord(session.round(), 2, monk.id(),
+            ExpandedRoleTestSupport.ability(monk, "monk_protect").instanceId(), "monk_protect", session.players().getLast().id(),
+            net.methanium.veiled.game.death.LethalAttackScope.INSTIGATOR_NIGHT_KILL));
+        session.ledger().lethalAttempt(new NightLethalAttemptRecord(session.round(), 2, imp.id(),
+            ExpandedRoleTestSupport.ability(imp, "imp_kill").instanceId(), "imp_kill", session.players().getLast().id(),
+            AttackKind.DEMON_NIGHT_KILL, Team.BAD, imp.role().definition().archetype()));
+        for (var candidate : spyCandidates(session, session.players().getFirst().id())) {
+            for (var mark : List.of(GrimoireMark.status("poisoned"), GrimoireMark.protectedPlayer(), GrimoireMark.murderTarget())) {
+                assertEquals(1, candidate.grimoire().stream().flatMap(entry -> entry.marks().stream()).filter(mark::equals).count());
+            }
+            if (candidate.grimoire().stream().anyMatch(entry -> entry.marks().contains(GrimoireMark.status("poisoned")))) {
+                assertTrue(candidate.grimoire().stream().anyMatch(entry -> entry.roleId().equals("poisoner") || entry.roleId().equals("adder")));
+            }
+            assertEquals("poisoner", entryFor(candidate, poisoner.id()).roleId());
+            assertEquals("imp", entryFor(candidate, session.players().get(2).id()).roleId());
+            assertEquals("monk", entryFor(candidate, session.players().get(3).id()).roleId());
+            for (var entry : candidate.grimoire()) {
+                var role = session.content().role(entry.roleId());
+                assertEquals(role.team().name(), entry.team());
+                assertEquals(role.archetype().name(), entry.archetype());
+                assertEquals(session.player(entry.player()).alive(), entry.alive());
+            }
+        }
+    }
+
+    @Test
+    void singletonSpyDomainReturnsTruth() {
+        var base = TestSessionFactory.createConfiguredRoles("spy", "imp", "monk", "chef");
+        var configuration = base.rosterConfiguration().withPossibleRoleIds(Set.of("spy", "imp", "monk", "chef", "soldier", "slayer"));
+        var session = TestSessionFactory.create(base.matchId(), base.config(), configuration,
+            base.playersBySeat().stream().map(net.methanium.veiled.game.player.GamePlayer::id).toList(), base.map(), base.roster());
+        session.playersBySeat().forEach(player -> player.setRole(new RoleInstance(base.player(player.id()).role().definition())));
+        var spy = session.players().getFirst();
+        spy.knowledge().add(new net.methanium.veiled.game.information.KnowledgeEntry(ObservationType.ROLE_ABSENT,
+            InformationSubject.none(), InformationValue.roles(List.of("soldier", "slayer")), "snitch_safe_claims", 0, MatchPhase.STARTING));
+        var truth = session.grimoire().snapshot();
+        assertEquals(List.of(truth), spyCandidates(session, spy.id()));
+        var request = ObservationRequest.modifiable(spy.id(), InformationSubject.none(), ObservationType.CUSTOM, truth,
+            InformationRecipientPolicy.ALIVE_ONLY, GrimoireInformationDomains.plausibleSnapshot()).forcedUnreliable();
+        session.information().resolve(request, net.methanium.veiled.game.ability.DeliveryTiming.IMMEDIATE, "spy_grimoire");
+        assertEquals(truth, spy.knowledge().entries().getLast().value());
+    }
+
+    private static List<InformationValue> spyCandidates(GameSession session, java.util.UUID observer) {
+        var request = ObservationRequest.modifiable(observer, InformationSubject.none(), ObservationType.CUSTOM,
+            session.grimoire().snapshot(), InformationRecipientPolicy.ALIVE_ONLY, GrimoireInformationDomains.plausibleSnapshot());
+        return request.domain().validatedUnreliableCandidates(session, request);
     }
 
     private static GameSession configuredSession(String... roles) {

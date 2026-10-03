@@ -6,22 +6,6 @@ import java.util.function.Predicate;
 public final class RoleSetupConstraints {
     private RoleSetupConstraints() {}
 
-    public static RoleSetupConstraint alternativeSubjects(int amount) {
-        return new RoleSetupConstraint() {
-            @Override
-            public Optional<String> validate(RoleSetupConstraintContext context) {
-                return context.roster().actualCounts().total() > amount + 1 ? Optional.empty()
-                    : Optional.of(context.owner().id() + " requires at least " + (amount + 2)
-                        + " players so its starting subject set has an alternative.");
-            }
-
-            @Override
-            public boolean canComplete(RoleSetupConstraintContext context) {
-                return validate(context).isEmpty();
-            }
-        };
-    }
-
     public static RoleSetupConstraint otherRegistrations(int minimum,
             Predicate<net.methanium.veiled.game.information.registration.RegistrationIdentity> predicate) {
         return new RoleSetupConstraint() {

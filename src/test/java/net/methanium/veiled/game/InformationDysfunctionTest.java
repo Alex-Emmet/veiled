@@ -3,6 +3,7 @@ package net.methanium.veiled.game;
 import net.methanium.veiled.game.information.InformationSubject;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.UUID;
@@ -18,15 +19,17 @@ import net.methanium.veiled.game.information.ObservationType;
 
 class InformationDysfunctionTest {
     @Test
-    void singletonUnreliableDomainIsRejected() {
+    void singletonUnreliableDomainDeliversTruth() {
         GameSession session = TestSessionFactory.create(1);
         var player = session.players().getFirst();
         InformationValue truth = InformationValue.yesNo(true);
         InformationDomain returnsTruth = (ignoredSession, request) -> java.util.List.of(truth);
 
-        assertThrows(IllegalStateException.class, () -> session.information().resolve(
+        session.information().resolve(
             ObservationRequest.modifiable(player.id(), new InformationSubject.None(), ObservationType.BOOLEAN_RESULT,
-                truth, InformationRecipientPolicy.ALIVE_ONLY, returnsTruth).forcedUnreliable(), DeliveryTiming.IMMEDIATE, "test_info"));
+                truth, InformationRecipientPolicy.ALIVE_ONLY, returnsTruth).forcedUnreliable(), DeliveryTiming.IMMEDIATE, "test_info");
+        assertEquals(1, player.knowledge().entries().size());
+        assertEquals(truth, player.knowledge().entries().getLast().value());
     }
 
     @Test
@@ -52,6 +55,20 @@ class InformationDysfunctionTest {
 
         assertThrows(IllegalStateException.class,
             () -> session.information().resolve(request, DeliveryTiming.IMMEDIATE, "test_info"));
+    }
+
+    @Test
+    void soberModifiableObservationsAlsoValidateTheirDomains() {
+        var session = TestSessionFactory.create(1);
+        var player = session.players().getFirst();
+        for (var values : java.util.List.<java.util.List<InformationValue>>of(
+                java.util.List.of(), java.util.List.of(InformationValue.yesNo(false)),
+                java.util.List.of(InformationValue.yesNo(true), InformationValue.integer(1)))) {
+            var request = ObservationRequest.modifiable(player.id(), InformationSubject.none(), ObservationType.BOOLEAN_RESULT,
+                InformationValue.yesNo(true), InformationRecipientPolicy.ALIVE_ONLY, (ignored, ignoredRequest) -> values);
+            assertThrows(IllegalStateException.class, () -> session.information().resolve(request, DeliveryTiming.IMMEDIATE, "test_info"));
+        }
+        assertTrue(player.knowledge().entries().isEmpty());
     }
 
     @Test

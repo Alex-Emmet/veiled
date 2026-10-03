@@ -22,12 +22,10 @@ public final class RosterConfigurationValidator {
 
     private final ContentCatalog content;
     private final RosterPlanner planner;
-    private final RosterInformationSafetyValidator informationSafety;
 
     public RosterConfigurationValidator(ContentCatalog content, RosterPlanner planner) {
         this.content = content;
         this.planner = planner;
-        this.informationSafety = new RosterInformationSafetyValidator(content, planner);
     }
 
     public Result validate(RosterConfiguration configuration, int playerCount) {
@@ -54,9 +52,6 @@ public final class RosterConfigurationValidator {
             } else if (planner.findExcluding(configuration, playerCount, roleId).isEmpty()) {
                 guaranteed.add(roleId);
             }
-        }
-        for (RosterInformationSafetyValidator.Issue issue : informationSafety.validate(configuration, playerCount)) {
-            issues.add(new Issue(issue.code()));
         }
         return new Result(issues, impossible, guaranteed);
     }

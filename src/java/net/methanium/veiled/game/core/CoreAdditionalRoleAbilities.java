@@ -180,7 +180,7 @@ final class CoreAdditionalRoleAbilities {
                     net.methanium.veiled.game.information.ObservationType.CUSTOM,
                     net.methanium.veiled.game.information.InformationValue.roles(reading),
                     net.methanium.veiled.game.information.InformationRecipientPolicy.ALIVE_OR_DEAD,
-                    net.methanium.veiled.game.information.InformationDomains.lookoutTriples()));
+                    net.methanium.veiled.game.information.PublicInformationDomains.lookoutTriples(intent.actorId(), target)));
                 return true;
             });
     }

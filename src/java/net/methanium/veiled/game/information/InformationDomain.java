@@ -28,11 +28,7 @@ public interface InformationDomain {
     }
 
     default List<InformationValue> validatedUnreliableCandidates(GameSession session, ObservationRequest request) {
-        List<InformationValue> values = validatedCandidates(session, request);
-        if (values.stream().noneMatch(value -> !value.equals(request.mechanicalValue()))) {
-            throw new IllegalStateException("Unreliable information domain contains no alternative to the mechanical truth");
-        }
-        return values;
+        return validatedCandidates(session, request);
     }
 
     default InformationValue sample(GameSession session, ObservationRequest request) {

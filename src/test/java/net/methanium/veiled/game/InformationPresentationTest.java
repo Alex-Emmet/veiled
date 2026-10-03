@@ -40,7 +40,7 @@ class InformationPresentationTest {
                 else if (!quoted && next == ')') depth--;
             } while (depth > 0);
             String body = source.substring(starts.get(index), end);
-            if (!Pattern.compile("\\bobserve(?:Fixed)?\\(|effects\\.(?:observe|knowledge)\\(|InformationSafety\\.observeIfAmbiguous\\(").matcher(body).find()) continue;
+            if (!Pattern.compile("\\bobserve(?:Fixed)?\\(|effects\\.(?:observe|knowledge)\\(").matcher(body).find()) continue;
             String id = ids.get(index);
             var presentation = assertDoesNotThrow(() -> InformationPresentations.require(id), id);
             assertEquals(content.ability(id).deliveryTiming(), presentation.deliveryTiming(), id);

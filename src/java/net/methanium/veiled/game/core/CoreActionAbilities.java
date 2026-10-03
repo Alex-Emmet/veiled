@@ -125,7 +125,7 @@ final class CoreActionAbilities {
                     new net.methanium.veiled.game.information.InformationSubject.None(), ObservationType.BOOLEAN_RESULT,
                     InformationValue.yesNo(instigator), InformationRecipientPolicy.ALIVE_ONLY,
                     net.methanium.veiled.game.information.PublicBooleanDomains.fortuneTeller(intent.actorId(), targets));
-                net.methanium.veiled.game.information.InformationSafety.observeIfAmbiguous(context, effects, request);
+                effects.observe(request);
                 return true;
             });
         AbilityBuilders.requiredNightAction("monk_protect", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
@@ -270,7 +270,8 @@ final class CoreActionAbilities {
                     pair.add(good.isEmpty() ? actual : context.session().random().choose(good)); pair.add(actual);
                 }
                 observe(effects, intent.actorId(), target, ObservationType.CUSTOM, InformationValue.roles(pair),
-                    InformationRecipientPolicy.ALIVE_ONLY, InformationDomains.dreamerPair());
+                    InformationRecipientPolicy.ALIVE_ONLY,
+                    net.methanium.veiled.game.information.PublicInformationDomains.dreamerPair(intent.actorId(), target));
                 return true;
             });
     }

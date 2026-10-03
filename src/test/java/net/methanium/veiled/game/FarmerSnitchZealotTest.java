@@ -84,18 +84,22 @@ class FarmerSnitchZealotTest {
         Set<String> tooSmall = Set.of("snitch", "poisoner", "imp", "monk", "chef", "soldier", "slayer");
         var configuration = new RosterConfiguration(session.roster().actualCounts(), tooSmall);
         assertTrue(RosterPreflight.validate(configuration, session.roster(), session.content()).stream()
-            .anyMatch(error -> error.contains("Snitch safe claims")));
+            .anyMatch(error -> error.contains("Snitch claims")));
         Set<String> enough = new java.util.HashSet<>(tooSmall);
         enough.add("steward");
         assertTrue(RosterPreflight.validate(configuration.withPossibleRoleIds(enough), session.roster(), session.content()).isEmpty());
     }
 
     @Test
-    void snitchPreflightAllowsDrunkApparentRoleToOverlapSafeClaims() {
+    void snitchPreflightReservesDrunkApparentRoleBeforeSafeClaims() {
         var session = session("snitch", "drunk", "poisoner", "imp");
         Set<String> pool = Set.of("snitch", "drunk", "poisoner", "imp", "soldier", "slayer", "steward");
         var configuration = new RosterConfiguration(session.roster().actualCounts(), pool);
-        assertTrue(RosterPreflight.validate(configuration, session.roster(), session.content()).isEmpty());
+        assertTrue(RosterPreflight.validate(configuration, session.roster(), session.content()).stream()
+            .anyMatch(error -> error.contains("Snitch claims")));
+        var enough = new java.util.HashSet<>(pool);
+        enough.add("monk");
+        assertTrue(RosterPreflight.validate(configuration.withPossibleRoleIds(enough), session.roster(), session.content()).isEmpty());
     }
 
     @Test

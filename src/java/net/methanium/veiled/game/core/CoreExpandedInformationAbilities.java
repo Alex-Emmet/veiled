@@ -82,7 +82,7 @@ final class CoreExpandedInformationAbilities {
             var request = net.methanium.veiled.game.action.ObservationRequest.modifiable(intent.actorId(), InformationSubject.none(),
                 ObservationType.BOOLEAN_RESULT, InformationValue.yesNo(result), InformationRecipientPolicy.ALIVE_ONLY,
                 net.methanium.veiled.game.information.PublicBooleanDomains.nearestEvilDirection(intent.actorId()));
-            net.methanium.veiled.game.information.InformationSafety.observeIfAmbiguous(context, out, request);
+            out.observe(request);
             return true;
         });
         AbilityBuilders.nightAction("seamstress_info", TargetRules.exactlyLivingPlayers(2, false),
@@ -94,7 +94,7 @@ final class CoreExpandedInformationAbilities {
                 var request = net.methanium.veiled.game.action.ObservationRequest.modifiable(intent.actorId(), InformationSubject.players(players),
                     ObservationType.BOOLEAN_RESULT, InformationValue.yesNo(same), InformationRecipientPolicy.ALIVE_OR_DEAD,
                     net.methanium.veiled.game.information.PublicBooleanDomains.sameTeam(intent.actorId(), "seamstress", players.get(0), players.get(1)));
-                net.methanium.veiled.game.information.InformationSafety.observeIfAmbiguous(context, out, request);
+                out.observe(request);
                 return true;
             });
         AbilityBuilders.requiredNightAction("chambermaid_info", TargetRules.exactlyLivingPlayers(2, false),
@@ -112,7 +112,9 @@ final class CoreExpandedInformationAbilities {
             CoreActionPolicies.LOCKED_INFORMATION, DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, out) -> {
                 UUID recipient = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
                 observe(out, recipient, InformationSubject.none(), InformationValue.player(intent.actorId()),
-                    InformationRecipientPolicy.ALIVE_OR_DEAD, InformationDomains.player(player -> !player.id().equals(recipient)));
+                    InformationRecipientPolicy.ALIVE_OR_DEAD,
+                    net.methanium.veiled.game.information.PublicInformationDomains.possibleRoleHolder(
+                        recipient, "nightwatchman", player -> !player.id().equals(recipient)));
                 return true;
             });
         AbilityBuilders.startInfo("snitch_safe_claims", (context, intent, out) -> {
@@ -124,7 +126,8 @@ final class CoreExpandedInformationAbilities {
                         0, net.methanium.veiled.game.MatchPhase.STARTING)));
                 }
                 if (archetype != RoleArchetype.ACCOMPLICE) continue;
-                var claims = context.session().roleKnowledge().randomAbsentRoles(3, role -> role.team() == Team.GOOD, context.session().random());
+                var claims = context.session().roleKnowledge().randomAbsentRoles(CoreRoleParameters.SNITCH_SAFE_CLAIM_COUNT,
+                    role -> role.team() == Team.GOOD, context.session().random());
                 out.knowledge(new KnowledgeGrant(recipient.id(), new KnowledgeEntry(ObservationType.ROLE_ABSENT,
                     InformationSubject.player(intent.actorId()), InformationValue.roles(claims.stream().map(RoleDefinition::id).toList()), "snitch_safe_claims",
                     0, net.methanium.veiled.game.MatchPhase.STARTING)));

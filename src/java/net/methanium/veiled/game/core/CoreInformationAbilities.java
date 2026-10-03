@@ -46,24 +46,21 @@ final class CoreInformationAbilities {
             var reading = candidateTruth(context, RoleArchetype.VILLAGER);
             observe(effects, intent.actorId(), null, ObservationType.CUSTOM,
                 reading.truth(), InformationRecipientPolicy.ALIVE_ONLY,
-                InformationDomains.candidateRole(RoleArchetype.VILLAGER, session ->
-                    PublicRosterPossibilities.registeredArchetypeCanBeAbsent(session, RoleArchetype.VILLAGER)));
+                net.methanium.veiled.game.information.PublicInformationDomains.candidateRole(intent.actorId(), RoleArchetype.VILLAGER));
             return true;
         });
         AbilityBuilders.startInfo("librarian_info", DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
             var reading = candidateTruth(context, RoleArchetype.BURDENER);
             observe(effects, intent.actorId(), null, ObservationType.CUSTOM,
                 reading.truth(), InformationRecipientPolicy.ALIVE_ONLY,
-                InformationDomains.candidateRole(RoleArchetype.BURDENER, session ->
-                    PublicRosterPossibilities.registeredArchetypeCanBeAbsent(session, RoleArchetype.BURDENER)));
+                net.methanium.veiled.game.information.PublicInformationDomains.candidateRole(intent.actorId(), RoleArchetype.BURDENER));
             return true;
         });
         AbilityBuilders.startInfo("investigator_info", DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
             var reading = candidateTruth(context, RoleArchetype.ACCOMPLICE);
             observe(effects, intent.actorId(), null, ObservationType.CUSTOM,
                 reading.truth(), InformationRecipientPolicy.ALIVE_ONLY,
-                InformationDomains.candidateRole(RoleArchetype.ACCOMPLICE, session ->
-                    PublicRosterPossibilities.registeredArchetypeCanBeAbsent(session, RoleArchetype.ACCOMPLICE)));
+                net.methanium.veiled.game.information.PublicInformationDomains.candidateRole(intent.actorId(), RoleArchetype.ACCOMPLICE));
             return true;
         });
         AbilityBuilders.startInfo("chef_info", DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
@@ -101,7 +98,8 @@ final class CoreInformationAbilities {
                 observe(effects, intent.actorId(), null, ObservationType.CUSTOM,
                     InformationValue.playerRoles(List.of(new net.methanium.veiled.game.information.PlayerRoleValue(
                         linked.id(), context.registration().resolve(linked.id()).roleId()))),
-                    InformationRecipientPolicy.ALIVE_ONLY, InformationDomains.goodPlayerRoleClaim());
+                    InformationRecipientPolicy.ALIVE_ONLY,
+                    net.methanium.veiled.game.information.PublicInformationDomains.possibleGoodRegistrationClaim(intent.actorId()));
             }
             return true;
         });
@@ -144,7 +142,7 @@ final class CoreInformationAbilities {
             var domain = CoreInformationDomains.empath(context, neighbors.size());
             var request = ObservationRequest.modifiable(owner.id(), new InformationSubject.None(),
                 ObservationType.COUNT_RESULT, InformationValue.integer(count), InformationRecipientPolicy.ALIVE_ONLY, domain);
-            net.methanium.veiled.game.information.InformationSafety.observeIfAmbiguous(context, effects, request);
+            effects.observe(request);
             return true;
         });
         AbilityBuilders.nightlyInfo("undertaker_info", AbilityAvailability.NOT_FIRST_NIGHT, DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
@@ -163,7 +161,7 @@ final class CoreInformationAbilities {
             var request = ObservationRequest.modifiable(intent.actorId(), new InformationSubject.None(),
                 ObservationType.COUNT_RESULT, InformationValue.integer(count), InformationRecipientPolicy.ALIVE_ONLY,
                 CoreInformationDomains.oracle(context));
-            net.methanium.veiled.game.information.InformationSafety.observeIfAmbiguous(context, effects, request);
+            effects.observe(request);
             return true;
         });
         AbilityBuilders.nightlyInfo("town_crier_info", AbilityAvailability.NOT_FIRST_NIGHT, DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
@@ -178,7 +176,7 @@ final class CoreInformationAbilities {
                 InformationValue.yesNo(value), InformationRecipientPolicy.ALIVE_ONLY,
                 net.methanium.veiled.game.information.PublicBooleanDomains.anyRegistration(intent.actorId(), "town_crier", subjects,
                     RoleArchetype.ACCOMPLICE));
-            net.methanium.veiled.game.information.InformationSafety.observeIfAmbiguous(context, effects, request);
+            effects.observe(request);
             return true;
         });
         AbilityBuilders.nightlyInfo("flowergirl_info", AbilityAvailability.NOT_FIRST_NIGHT, DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
@@ -194,7 +192,7 @@ final class CoreInformationAbilities {
                 InformationValue.yesNo(value), InformationRecipientPolicy.ALIVE_ONLY,
                 net.methanium.veiled.game.information.PublicBooleanDomains.anyRegistration(intent.actorId(), "flowergirl", subjects,
                     RoleArchetype.INSTIGATOR));
-            net.methanium.veiled.game.information.InformationSafety.observeIfAmbiguous(context, effects, request);
+            effects.observe(request);
             return true;
         });
         AbilityBuilders.nightlyInfo("coroner_info", AbilityAvailability.NOT_FIRST_NIGHT, DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
@@ -202,7 +200,7 @@ final class CoreInformationAbilities {
                 .anyMatch(record -> record.causedByGoodAbility());
             var request = ObservationRequest.modifiable(intent.actorId(), InformationSubject.none(), ObservationType.BOOLEAN_RESULT,
                 InformationValue.yesNo(value), InformationRecipientPolicy.ALIVE_ONLY, CorePublicNightHistory.coroner(intent.actorId()));
-            net.methanium.veiled.game.information.InformationSafety.observeIfAmbiguous(context, effects, request);
+            effects.observe(request);
             return true;
         });
         AbilityBuilders.nightlyImmediateInfo("spy_grimoire", AbilityAvailability.ALWAYS,
