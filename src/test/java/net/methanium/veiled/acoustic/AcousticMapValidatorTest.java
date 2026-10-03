@@ -53,7 +53,7 @@ class AcousticMapValidatorTest {
             var report = new AcousticMapValidator().validate(map(), AcousticTestGrid.topology(cells));
             assertEquals(!bypass, report.valid());
             if (bypass) assertTrue(report.issues().stream().anyMatch(issue ->
-                issue.diagnostic().contains("Portal at") && issue.diagnostic().contains("does not separate two night rooms")));
+                issue.diagnostic().contains("Player slots 0 and 1 share the same night room")));
         }
     }
 

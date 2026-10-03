@@ -42,8 +42,6 @@ public final class AcousticMapValidator {
         for (var portal : topology.portals()) {
             if (portal.kind() == null || topology.typeAt(portal.position()) != AcousticCellType.PORTAL)
                 issues.add(error("Invalid portal at " + portal.position()));
-            else if (!separatesRooms(topology, portal.position())) issues.add(error("Portal at "
-                + portal.position().toShortString() + " does not separate two night rooms. Check for a route around or above it."));
         }
         return new ValidationReport(issues);
     }
