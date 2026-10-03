@@ -44,6 +44,19 @@ final class MapGeometryValidatorTest {
         return validator.validate(map).issues().stream().anyMatch(issue -> issue.code().equals(code));
     }
 
+    @Test void everyMarkerMustFitTheVerticalRangeIncludingTolerance() {
+        var outside = new PositionRegion(0, 100, 0, 0, 0, 1);
+        var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "Test", "test",
+            new CircularPlayArea(0, 0, 50), new VerticalPlayBounds(50, 70), outside,
+            List.of(new PlayerSlot(outside, outside)), List.of(outside),
+            net.methanium.veiled.config.GameConfigs.standard(), 1, outside);
+        var paths = validator.validate(map).issues().stream()
+            .filter(issue -> issue.code().equals("map.position.outside_vertical_bounds"))
+            .map(issue -> issue.path()).toList();
+        org.junit.jupiter.api.Assertions.assertEquals(List.of("daySpawn", "meetingArea", "playerSlots[0].house",
+            "playerSlots[0].meetingSeat", "executionPositions[0]"), paths);
+    }
+
     private static MapDefinition map(List<PositionRegion> seats, List<PositionRegion> executions) {
         List<PlayerSlot> slots = seats.stream().map(seat -> new PlayerSlot(seat, seat)).toList();
         return new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "Test", "minecraft:overworld",

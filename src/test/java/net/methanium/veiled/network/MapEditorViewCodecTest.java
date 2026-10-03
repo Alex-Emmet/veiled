@@ -21,7 +21,8 @@ class MapEditorViewCodecTest {
     @Test
     void editorViewRoundTripsNullableRegionsAndIssues() {
         MapEditorView original = new MapEditorView(UUID.randomUUID(), 12, 18, "map", "Map", "veiled:editor",
-            new MapEditorAreaView(1, 2, 30), new MapEditorRegionView(3, 4, 5, 2),
+            new MapEditorAreaView(1, 2, 30), new net.methanium.veiled.network.view.MapEditorVerticalBoundsView(-64, 100),
+            new MapEditorRegionView(3, 4, 5, 2),
             List.of(new MapEditorSlotView(0, new MapEditorRegionView(6, 7, 8, 2), null)),
             List.of(new MapEditorRegionView(9, 10, 11, 1)),
             List.of(new MapEditorIssueView(IssueSeverity.WARNING, "map.position.meeting_seat_overlap", "playerSlots[0].house", List.of("1", "2"), "geometry",

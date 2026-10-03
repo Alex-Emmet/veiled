@@ -1,7 +1,6 @@
 package net.methanium.veiled.game;
 
 import static org.junit.jupiter.api.Assertions.*;
-import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import net.methanium.veiled.acoustic.*;
@@ -16,9 +15,9 @@ class NightMovementTest {
             for (boolean open : new boolean[]{true, false}) {
                 var door = new BlockPos(1, 0, 0);
                 var listener = new BlockPos(2, 0, 0);
-                var topology = new AcousticTopology(Map.of(BlockPos.ZERO.asLong(), AcousticCellType.AIR,
-                    door.asLong(), boundary, listener.asLong(), AcousticCellType.AIR), boundary == AcousticCellType.PORTAL
-                    ? Map.of(door.asLong(), new PortalDescriptor(door, PortalKind.DOOR)) : Map.of());
+                var grid = AcousticTestGrid.line(2, AcousticCellType.AIR);
+                AcousticTestGrid.set(grid, door, boundary);
+                var topology = AcousticTestGrid.topology(grid);
                 var tracker = new PortalStateTracker(topology.portals(), ignored -> open);
                 tracker.tick();
                 var pathfinder = new AcousticPathfinder(topology, tracker);

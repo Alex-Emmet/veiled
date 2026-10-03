@@ -16,7 +16,11 @@ public final class MatchSetupService {
     public void initialize(RoleRoster roster) {
         var shuffled = new ArrayList<>(session.random(net.methanium.veiled.game.RandomDomain.SETUP_INFORMATION)
             .shuffled(session.playersBySeat()));
-        for (int index = 0; index < shuffled.size(); index++) shuffled.get(index).setSeatIndex(index);
+        int lastSeat = session.map().playerSlots().size() - 1;
+        for (int index = 0; index < shuffled.size(); index++) {
+            int seat = shuffled.size() == 1 ? 0 : (int) Math.round((double) index * lastSeat / (shuffled.size() - 1));
+            shuffled.get(index).setSeatIndex(seat);
+        }
 
         for (GamePlayer player : session.players()) {
             RoleDefinition definition = roster.assignments().get(player.id());

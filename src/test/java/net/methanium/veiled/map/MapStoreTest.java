@@ -102,6 +102,24 @@ class MapStoreTest {
             new PositionRegion(0, 64, 0, 0, 0, 16));
     }
 
+    @Test void schemaFourDerivesBoundsFromMarkersAndSchemaFivePersistsOverrides() throws Exception {
+        var original = map("vertical", 1);
+        var json = new com.google.gson.Gson().toJsonTree(original).getAsJsonObject();
+        json.addProperty("schemaVersion", 4);
+        json.remove("verticalBounds");
+        json.getAsJsonObject("meetingArea").addProperty("y", 90.5);
+        Files.createDirectories(root.resolve("vertical"));
+        Files.writeString(root.resolve("vertical/map.json"), json.toString());
+        var store = new MapStore(root);
+        var migrated = store.loadAll().current().getFirst();
+        assertEquals(MapDefinition.CURRENT_SCHEMA, migrated.schemaVersion());
+        assertEquals(new VerticalPlayBounds(54, 100), migrated.verticalBounds());
+        var draft = MapDraft.from(migrated);
+        draft.setVerticalBounds(new VerticalPlayBounds(40, 120));
+        store.save(draft.build(2));
+        assertEquals(draft.build(2), store.loadAll().current().getFirst());
+    }
+
     private static MapDefinition withDefaults(MapDefinition map, GameConfig defaults) {
         return new MapDefinition(map.schemaVersion(), map.id(), map.displayName(), map.worldTemplateId(),
             map.playArea(), map.daySpawn(), map.playerSlots(), map.executionPositions(), defaults, map.revision(),

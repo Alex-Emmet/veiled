@@ -9,6 +9,7 @@ public record MapDefinition(
     String displayName,
     String worldTemplateId,
     CircularPlayArea playArea,
+    VerticalPlayBounds verticalBounds,
     PositionRegion daySpawn,
     List<PlayerSlot> playerSlots,
     List<PositionRegion> executionPositions,
@@ -16,7 +17,15 @@ public record MapDefinition(
     long revision,
     PositionRegion meetingArea
 ) {
-    public static final int CURRENT_SCHEMA = 4;
+    public static final int CURRENT_SCHEMA = 5;
+
+    public MapDefinition(int schemaVersion, String id, String displayName, String worldTemplateId,
+            CircularPlayArea playArea, PositionRegion daySpawn, List<PlayerSlot> playerSlots,
+            List<PositionRegion> executionPositions, GameConfig gameDefaults, long revision, PositionRegion meetingArea) {
+        this(schemaVersion, id, displayName, worldTemplateId, playArea,
+            VerticalPlayBounds.aroundPositions(daySpawn, meetingArea, playerSlots, executionPositions),
+            daySpawn, playerSlots, executionPositions, gameDefaults, revision, meetingArea);
+    }
 
     public MapDefinition(int schemaVersion, String id, String displayName, String worldTemplateId,
             CircularPlayArea playArea, PositionRegion daySpawn, List<PlayerSlot> playerSlots,

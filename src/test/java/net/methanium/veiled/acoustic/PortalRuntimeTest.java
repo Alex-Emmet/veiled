@@ -1,7 +1,6 @@
 package net.methanium.veiled.acoustic;
 
 import static org.junit.jupiter.api.Assertions.*;
-import java.util.Map;
 import org.junit.jupiter.api.Test;
 import net.minecraft.core.BlockPos;
 
@@ -10,8 +9,8 @@ class PortalRuntimeTest {
         var cells = AcousticPathfinderTest.line(2, AcousticCellType.AIR);
         var door = new BlockPos(1, 0, 0);
         var listener = new BlockPos(2, 0, 0);
-        cells.put(door.asLong(), AcousticCellType.PORTAL);
-        var topology = new AcousticTopology(cells, Map.of(door.asLong(), new PortalDescriptor(door, PortalKind.DOOR)));
+        cells.set(cells.index(door), AcousticCellType.PORTAL);
+        var topology = AcousticTestGrid.topology(cells);
         var rooms = topology.nightRooms();
         boolean[] open = {true};
         var tracker = new PortalStateTracker(topology.portals(), ignored -> open[0]);

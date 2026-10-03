@@ -20,7 +20,7 @@ public record MapEditorActionPayload(UUID sessionId, long revision, MapEditorAct
         PLACE, GOTO, RESIZE, VERTICAL_TOLERANCE, ROTATE, UNDO, REDO, ADD_SLOT,
         INSERT_SLOT, REMOVE_SLOT, MOVE_SLOT, SWAP_SLOTS, ADD_EXECUTION, REMOVE_EXECUTION,
         SAVE, SAVE_AND_EXIT, CANCEL, CLEAR, SET_PLAY_AREA_RADIUS, SET_PLAY_AREA_CENTER, SET_DISPLAY_NAME,
-        SET_GAME_DEFAULT, SAVE_DRAFT, INSPECT_ACOUSTIC
+        SET_GAME_DEFAULT, SAVE_DRAFT, INSPECT_ACOUSTIC, SET_VERTICAL_BOUNDS
     }
 
     @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
@@ -33,6 +33,11 @@ public record MapEditorActionPayload(UUID sessionId, long revision, MapEditorAct
             case MapEditorAction.Clear action -> { buffer.writeEnum(Kind.CLEAR); writeTarget(buffer, action.target()); }
             case MapEditorAction.SetPlayAreaRadius action -> { buffer.writeEnum(Kind.SET_PLAY_AREA_RADIUS); buffer.writeDouble(action.radius()); }
             case MapEditorAction.SetPlayAreaCenter ignored -> buffer.writeEnum(Kind.SET_PLAY_AREA_CENTER);
+            case MapEditorAction.SetVerticalBounds action -> {
+                buffer.writeEnum(Kind.SET_VERTICAL_BOUNDS);
+                buffer.writeInt(action.minY());
+                buffer.writeInt(action.maxY());
+            }
             case MapEditorAction.SetDisplayName action -> { buffer.writeEnum(Kind.SET_DISPLAY_NAME); buffer.writeUtf(action.name()); }
             case MapEditorAction.SetGameDefault action -> {
                 buffer.writeEnum(Kind.SET_GAME_DEFAULT);
@@ -68,6 +73,7 @@ public record MapEditorActionPayload(UUID sessionId, long revision, MapEditorAct
             case CLEAR -> new MapEditorAction.Clear(readTarget(buffer));
             case SET_PLAY_AREA_RADIUS -> new MapEditorAction.SetPlayAreaRadius(buffer.readDouble());
             case SET_PLAY_AREA_CENTER -> new MapEditorAction.SetPlayAreaCenter();
+            case SET_VERTICAL_BOUNDS -> new MapEditorAction.SetVerticalBounds(buffer.readInt(), buffer.readInt());
             case SET_DISPLAY_NAME -> new MapEditorAction.SetDisplayName(buffer.readUtf(256));
             case SET_GAME_DEFAULT -> new MapEditorAction.SetGameDefault(buffer.readUtf(64), buffer.readUtf(256));
             case GOTO -> new MapEditorAction.Goto(readTarget(buffer));

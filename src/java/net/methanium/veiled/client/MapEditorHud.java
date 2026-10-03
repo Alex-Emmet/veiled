@@ -20,6 +20,8 @@ public final class MapEditorHud {
             lines.add(Component.translatable("hud.veiled.map_editor.revision", view.mapId(), view.draftRevision(),
                 Component.translatable(view.dirty() ? "hud.veiled.map_editor.unsaved" : "hud.veiled.map_editor.saved")));
             lines.add(Component.translatable("hud.veiled.map_editor.object_counts", view.slots().size(), view.executionPositions().size()));
+            if (view.verticalBounds() != null) lines.add(Component.translatable("hud.veiled.map_editor.vertical_bounds",
+                view.verticalBounds().minY(), view.verticalBounds().maxY()));
             lines.add(Component.translatable("hud.veiled.map_editor.issue_counts",
                 view.issues().stream().filter(issue -> issue.severity() == IssueSeverity.ERROR).count(),
                 view.issues().stream().filter(issue -> issue.severity() == IssueSeverity.WARNING).count()));

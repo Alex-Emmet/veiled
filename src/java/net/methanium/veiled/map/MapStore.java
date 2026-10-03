@@ -67,6 +67,12 @@ public final class MapStore {
                 if (!defaults.has(key)) defaults.add(key, standard.get(key));
             }
         }
+        if (schema >= 2 && schema <= 4) {
+            MapDefinition old = GSON.fromJson(json, MapDefinition.class);
+            json.add("verticalBounds", GSON.toJsonTree(VerticalPlayBounds.aroundPositions(
+                old.daySpawn(), old.meetingArea(), old.playerSlots(), old.executionPositions())));
+            json.addProperty("schemaVersion", MapDefinition.CURRENT_SCHEMA);
+        }
         return GSON.fromJson(json, MapDefinition.class);
     }
 
@@ -88,7 +94,7 @@ public final class MapStore {
         if (map.id() == null || !map.id().matches("[a-z0-9_-]+")
                 || map.schemaVersion() != MapDefinition.CURRENT_SCHEMA
                 || map.worldTemplateId() == null || !map.worldTemplateId().matches("[a-z0-9_-]+")
-                || map.revision() < 1 || map.playArea() == null || map.gameDefaults() == null) {
+                || map.revision() < 1 || map.playArea() == null || map.verticalBounds() == null || map.gameDefaults() == null) {
             throw new IllegalArgumentException("Invalid map draft structure");
         }
         net.methanium.veiled.config.GameConfigValidator.validate(map.gameDefaults());

@@ -1,0 +1,14 @@
+| Archetype | Addition | Veiled ability | Required work |
+|---|---|---|---|
+| Burdener | **Acrobat** | Each night, if either of your two living neighbours is Poisoned, you die. | Almost entirely role code. `SeatService`, `StatusFlag.POISONED`, `nightlyEvent`, and `LethalAttempt` already cover it. |
+| Burdener | **Sweetheart** | The first time you die, one random other living player becomes permanently Poisoned. | Add a permanent Poisoned status definition and an `ON_DEATH` ability. |
+| Villager | **Sailor** | Each night choose another living player. Randomly, either you become Poisoned or they do. If they were chosen for the poison, you cannot die through the following day. | One role-specific immunity status plus a `DeathInterceptor`. No engine change. |
+| Villager | **Pacifist** | While you live, an executed player registering as Good has a configured chance to survive. | `DeathInterceptor`, registration query, and existing deterministic game RNG. |
+| Villager | **King** | The Instigator learns who you are at game start. Once the dead equal or outnumber the living, each night learn the registered role of one living player. | `KnowledgeGrant` plus ordinary nightly information. |
+| Burdener | **Puzzlemaster** | One random other player begins permanently Poisoned. Once per game, identify that player; if correct, learn an Instigator. | Setup effect, permanent poison, one day action, one information observation. |
+| Accomplice | **Devil's Advocate** | Each night choose a living player, not the same as last night. Their execution the following day does not kill them. | Night selection, status, previous-target exclusion, `DeathInterceptor`. |
+| Accomplice | **Silencer** | Each night choose a living player. Their active night ability has no effect that night. | Reuse the Exorcist's `AbilitySuppression` machinery almost verbatim. |
+| Accomplice | **Widow** | At game start see the Grimoire. On the first night choose a living player to Poison permanently. One random Good player learns that a Widow is in play. | Grimoire snapshot, `KnowledgeGrant`, first-night action, permanent poison. |
+| Instigator | **Pukka-like role** | Each night choose a living player. They become Poisoned. The player chosen the previous night is attacked, then their poison ends. | `ScheduledLethalCommitment` and `StatusLifetime.AfterNightStep`; Adder already demonstrates most of it. |
+| Instigator | **No-Dashii-like role** | Your two nearest living Villagers are Poisoned. Each night except the first, choose a player to attack. | Automatic `INFORMATION_MODIFIERS` effect plus the standard Instigator attack. |
+| Instigator | **Lleech-like role** | On the first night choose a host. They are permanently Poisoned. While they live, replaceable deaths cannot kill you. When they die, you die. | Role memory, permanent status, `DeathInterceptor`, and an `ON_DEATH` trigger. |

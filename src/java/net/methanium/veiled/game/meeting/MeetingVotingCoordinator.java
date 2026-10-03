@@ -203,7 +203,7 @@ final class MeetingVotingCoordinator {
 
     List<UUID> createVotingOrder(UUID nomineeId) {
         List<GamePlayer> seats = session.playersBySeat();
-        int nomineeSeat = session.player(nomineeId).seatIndex();
+        int nomineeSeat = seats.indexOf(session.player(nomineeId));
         List<UUID> result = new ArrayList<>();
         for (int offset = 1; offset <= seats.size(); offset++) {
             UUID id = seats.get((nomineeSeat + offset) % seats.size()).id();

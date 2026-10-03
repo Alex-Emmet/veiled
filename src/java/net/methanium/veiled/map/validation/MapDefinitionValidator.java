@@ -15,6 +15,7 @@ public final class MapDefinitionValidator {
         if (map.displayName() == null || map.displayName().isBlank()) error(issues, "map.name.missing", "displayName");
         if (map.worldTemplateId() == null || map.worldTemplateId().isBlank()) error(issues, "map.world.missing", "worldTemplateId");
         if (map.playArea() == null) error(issues, "map.play_area.missing", "playArea");
+        if (map.verticalBounds() == null) error(issues, "map.vertical_bounds.missing", "verticalBounds");
         if (map.daySpawn() == null) error(issues, "map.spawn.day_missing", "daySpawn");
         if (map.meetingArea() == null) error(issues, "map.meeting_area.missing", "meetingArea");
         if (map.playerSlots().isEmpty()) error(issues, "map.slots.empty", "playerSlots");

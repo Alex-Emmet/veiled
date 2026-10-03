@@ -71,7 +71,10 @@ public final class EditorAuthorizationGameTests {
                 id, id, id, new CircularPlayArea(spawn.x(), spawn.z(), 3), spawn,
                 java.util.List.of(new net.methanium.veiled.map.PlayerSlot(spawn, spawn)), java.util.List.of(spawn),
                 net.methanium.veiled.config.GameConfigs.standard(), 1);
-            var topology = new net.methanium.veiled.acoustic.AcousticTopology(java.util.Map.of(), java.util.Map.of());
+            var grid = new net.methanium.veiled.acoustic.AcousticGrid(0, 0, 0, 0, 0, 0);
+            var rooms = new net.methanium.veiled.acoustic.NightRoomIndexBuilder(grid);
+            rooms.step(1);
+            var topology = new net.methanium.veiled.acoustic.AcousticTopology(grid, rooms.finish(), java.util.List.of(), java.util.List.of());
             var matchWorld = new net.methanium.veiled.map.RuntimeMap(map, runtime.runtimeId(), runtime.level(), net.methanium.veiled.world.WorldPurpose.MATCH);
             var prepared = new net.methanium.veiled.world.PreparedMatchRuntime(matchWorld,
                 new net.methanium.veiled.acoustic.AcousticRuntime(runtime.level(), topology),

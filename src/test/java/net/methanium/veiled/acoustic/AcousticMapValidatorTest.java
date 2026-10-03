@@ -1,7 +1,6 @@
 package net.methanium.veiled.acoustic;
 
 import static org.junit.jupiter.api.Assertions.*;
-import java.util.Map;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import net.methanium.veiled.map.*;
@@ -18,25 +17,25 @@ class AcousticMapValidatorTest {
     }
     @Test void missingAndSharedRoomsRejectStartupWithUsefulMessages() {
         var cells = AcousticPathfinderTest.line(2, AcousticCellType.AIR);
-        var shared = new AcousticTopology(cells, Map.of());
+        var shared = AcousticTestGrid.topology(cells);
         assertTrue(assertThrows(IllegalStateException.class, () -> new RuntimePositionPlanBuilder().build(map(), shared))
             .getMessage().contains("Player slots 0 and 1 share the same night room"));
-        cells.remove(BlockPos.ZERO.asLong());
-        assertFalse(new AcousticMapValidator().validate(map(), new AcousticTopology(cells, Map.of())).valid());
+        cells.set(cells.index(BlockPos.ZERO), AcousticCellType.SOLID);
+        assertFalse(new AcousticMapValidator().validate(map(), AcousticTestGrid.topology(cells)).valid());
     }
     @Test void separatedHouseRoomsProduceAnImmutablePlan() {
         var cells = AcousticPathfinderTest.line(2, AcousticCellType.AIR);
-        cells.put(new BlockPos(1, 0, 0).asLong(), AcousticCellType.ROOM_BORDER);
-        var plan = new RuntimePositionPlanBuilder().build(map(), new AcousticTopology(cells, Map.of()));
+        cells.set(cells.index(1, 0, 0), AcousticCellType.ROOM_BORDER);
+        var plan = new RuntimePositionPlanBuilder().build(map(), AcousticTestGrid.topology(cells));
         assertNotEquals(plan.houseRoom(0), plan.houseRoom(1));
         assertThrows(UnsupportedOperationException.class, () -> plan.houseRooms().clear());
         assertThrows(IllegalStateException.class, () -> plan.houseRoom(2));
     }
     @Test void underwaterAndOutOfBoundsAnchorsAreInvalid() {
         var cells = AcousticPathfinderTest.line(2, AcousticCellType.WATER);
-        assertFalse(new AcousticMapValidator().validate(map(), new AcousticTopology(cells, Map.of())).valid());
+        assertFalse(new AcousticMapValidator().validate(map(), AcousticTestGrid.topology(cells)).valid());
         cells = AcousticPathfinderTest.line(2, AcousticCellType.AIR);
-        assertFalse(new AcousticMapValidator().validate(map(), new AcousticTopology(cells, Map.of(),
-            List.of(new BlockPos(20, 0, 0)))).valid());
+        cells.set(cells.index(2, 0, 0), AcousticCellType.SOLID);
+        assertFalse(new AcousticMapValidator().validate(map(), AcousticTestGrid.topology(cells)).valid());
     }
 }

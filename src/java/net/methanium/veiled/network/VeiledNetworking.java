@@ -144,7 +144,13 @@ public final class VeiledNetworking {
                         case net.methanium.veiled.map.MapEditorAction.SaveAndExit ignored -> manager.saveAndExitMapEditor(player);
                         case net.methanium.veiled.map.MapEditorAction.Cancel ignored -> manager.cancelMapEditor(player);
                         case net.methanium.veiled.map.MapEditorAction.InspectAcoustic ignored ->
-                            manager.inspectEditorAcoustics(player).forEach(line -> player.sendSystemMessage(net.minecraft.network.chat.Component.literal(line)));
+                            manager.inspectEditorAcoustics(player).whenCompleteAsync((lines, failure) -> {
+                                if (failure != null) {
+                                    while (failure instanceof java.util.concurrent.CompletionException && failure.getCause() != null) failure = failure.getCause();
+                                    sendFailure(player, "inspect_acoustic", failure instanceof RuntimeException exception
+                                        ? exception : new RuntimeException(failure));
+                                } else lines.forEach(line -> player.sendSystemMessage(net.minecraft.network.chat.Component.literal(line)));
+                            }, context.server());
                         default -> manager.mapAdmin().applyAction(
                             player, payload.sessionId(), payload.revision(), payload.action());
                     }

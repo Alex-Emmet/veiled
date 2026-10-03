@@ -46,7 +46,10 @@ public final class RuntimeMatchShutdownClientGameTest implements FabricClientGam
                     List.of(new PlayerSlot(runtimePosition, runtimePosition)), List.of(runtimePosition),
                     net.methanium.veiled.config.GameConfigs.standard(), 1);
                 RuntimeMap runtimeMap = new RuntimeMap(definition, id, runtime, WorldPurpose.MATCH);
-                var topology = new net.methanium.veiled.acoustic.AcousticTopology(java.util.Map.of(), java.util.Map.of());
+                var grid = new net.methanium.veiled.acoustic.AcousticGrid(0, 0, 0, 0, 0, 0);
+                var rooms = new net.methanium.veiled.acoustic.NightRoomIndexBuilder(grid);
+                rooms.step(1);
+                var topology = new net.methanium.veiled.acoustic.AcousticTopology(grid, rooms.finish(), java.util.List.of(), java.util.List.of());
                 var prepared = new net.methanium.veiled.world.PreparedMatchRuntime(runtimeMap,
                     new net.methanium.veiled.acoustic.AcousticRuntime(runtime, topology),
                     new net.methanium.veiled.position.RuntimePositionPlan(java.util.Map.of()));

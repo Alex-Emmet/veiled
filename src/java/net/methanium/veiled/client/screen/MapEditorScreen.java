@@ -21,6 +21,9 @@ public final class MapEditorScreen extends Screen {
     private EditBox radius;
     private EditBox verticalTolerance;
     private EditBox playAreaRadius;
+    private EditBox minimumY;
+    private EditBox maximumY;
+    private Button applyVertical;
     private EditBox displayName;
     private EditBox gameSettingValue;
     private long revision;
@@ -166,6 +169,22 @@ public final class MapEditorScreen extends Screen {
             if (playAreaError == null) MapEditorTools.send(new MapEditorAction.SetPlayAreaRadius(value));
         }).bounds(x + 155, y, 145, 20).build());
         y += 26 + errorHeight("screen.veiled.map_editor.play_area_radius_invalid", 300);
+        labels.add(new FieldLabel(Component.translatable("screen.veiled.map_editor.minimum_y"), x, y));
+        labels.add(new FieldLabel(Component.translatable("screen.veiled.map_editor.maximum_y"), x + 155, y));
+        y += 12;
+        minimumY = new EditBox(font, x, y, 145, 20, Component.translatable("screen.veiled.map_editor.minimum_y"));
+        maximumY = new EditBox(font, x + 155, y, 145, 20, Component.translatable("screen.veiled.map_editor.maximum_y"));
+        fields.bind("minY", minimumY, Integer.toString(view.verticalBounds() == null ? -10 : view.verticalBounds().minY()));
+        fields.bind("maxY", maximumY, Integer.toString(view.verticalBounds() == null ? 10 : view.verticalBounds().maxY()));
+        addRenderableWidget(minimumY);
+        addRenderableWidget(maximumY);
+        y += 26;
+        applyVertical = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.apply_vertical_bounds"), button -> {
+            if (validVerticalBounds()) MapEditorTools.send(new MapEditorAction.SetVerticalBounds(
+                Integer.parseInt(minimumY.getValue()), Integer.parseInt(maximumY.getValue())));
+        }).bounds(x, y, 300, 20).build());
+        applyVertical.active = validVerticalBounds();
+        y += 26;
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.set_play_area_center"), button ->
             MapEditorTools.send(new MapEditorAction.SetPlayAreaCenter())).bounds(x, y, 145, 20).build());
         y += 26;
@@ -354,6 +373,17 @@ public final class MapEditorScreen extends Screen {
     @Override public void tick() {
         if (ClientMapEditorState.view() == null) onClose();
         else if (ClientMapEditorState.view().viewRevision() != revision) refresh();
+        if (applyVertical != null) applyVertical.active = validVerticalBounds();
+    }
+
+    private boolean validVerticalBounds() {
+        try {
+            int min = Integer.parseInt(minimumY.getValue());
+            int max = Integer.parseInt(maximumY.getValue());
+            return min <= max && (minecraft.level == null || min >= minecraft.level.getMinY() && max <= minecraft.level.getMaxY());
+        } catch (NumberFormatException invalid) {
+            return false;
+        }
     }
 
     @Override public boolean isPauseScreen() { return false; }

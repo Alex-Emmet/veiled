@@ -5,7 +5,8 @@ import java.util.Map;
 import java.util.UUID;
 
 public record MapEditorView(UUID sessionId, long draftRevision, long viewRevision,
-        String mapId, String displayName, String levelId, MapEditorAreaView playArea, MapEditorRegionView daySpawn,
+        String mapId, String displayName, String levelId, MapEditorAreaView playArea,
+        MapEditorVerticalBoundsView verticalBounds, MapEditorRegionView daySpawn,
         List<MapEditorSlotView> slots, List<MapEditorRegionView> executionPositions,
         List<MapEditorIssueView> issues, MapEditorRegionView meetingArea,
         boolean dirty, boolean canUndo, boolean canRedo, Map<String, String> gameDefaults) {
@@ -13,7 +14,7 @@ public record MapEditorView(UUID sessionId, long draftRevision, long viewRevisio
             MapEditorAreaView playArea, MapEditorRegionView daySpawn, List<MapEditorSlotView> slots,
             List<MapEditorRegionView> executionPositions, List<MapEditorIssueView> issues,
             MapEditorRegionView meetingArea, boolean dirty, boolean canUndo, boolean canRedo) {
-        this(sessionId, revision, revision, mapId, mapId, levelId, playArea, daySpawn, slots,
+        this(sessionId, revision, revision, mapId, mapId, levelId, playArea, null, daySpawn, slots,
             executionPositions, issues, meetingArea, dirty, canUndo, canRedo, Map.of());
     }
 
@@ -21,14 +22,14 @@ public record MapEditorView(UUID sessionId, long draftRevision, long viewRevisio
             MapEditorAreaView playArea, MapEditorRegionView daySpawn, List<MapEditorSlotView> slots,
             List<MapEditorRegionView> executionPositions, List<MapEditorIssueView> issues,
             MapEditorRegionView meetingArea, boolean dirty, boolean canUndo, boolean canRedo) {
-        this(sessionId, draftRevision, viewRevision, mapId, mapId, levelId, playArea, daySpawn,
+        this(sessionId, draftRevision, viewRevision, mapId, mapId, levelId, playArea, null, daySpawn,
             slots, executionPositions, issues, meetingArea, dirty, canUndo, canRedo, Map.of());
     }
 
     public MapEditorView(UUID sessionId, long revision, String mapId, String levelId,
             MapEditorAreaView playArea, MapEditorRegionView daySpawn, List<MapEditorSlotView> slots,
             List<MapEditorRegionView> executionPositions, List<MapEditorIssueView> issues) {
-        this(sessionId, revision, revision, mapId, mapId, levelId, playArea, daySpawn, slots,
+        this(sessionId, revision, revision, mapId, mapId, levelId, playArea, null, daySpawn, slots,
             executionPositions, issues, null, false, false, false, Map.of());
     }
 

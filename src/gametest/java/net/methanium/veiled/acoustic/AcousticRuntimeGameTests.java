@@ -1,7 +1,6 @@
 package net.methanium.veiled.acoustic;
 
 import java.util.List;
-import java.util.Map;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -17,9 +16,13 @@ public final class AcousticRuntimeGameTests {
         var door = source.east();
         var target = door.east();
         level.setBlockAndUpdate(door, Blocks.OAK_TRAPDOOR.defaultBlockState().setValue(BlockStateProperties.OPEN, true));
-        var topology = new AcousticTopology(Map.of(source.asLong(), AcousticCellType.AIR,
-            door.asLong(), AcousticCellType.PORTAL, target.asLong(), AcousticCellType.AIR),
-            Map.of(door.asLong(), new PortalDescriptor(door, PortalKind.TRAPDOOR)));
+        var grid = new AcousticGrid(source.getX(), target.getX(), source.getY(), source.getY(), source.getZ(), source.getZ());
+        grid.set(grid.index(source), AcousticCellType.AIR);
+        grid.set(grid.index(door), AcousticCellType.PORTAL);
+        grid.set(grid.index(target), AcousticCellType.AIR);
+        var builder = new NightRoomIndexBuilder(grid);
+        while (!builder.complete()) builder.step(2);
+        var topology = new AcousticTopology(grid, builder.finish(), List.of(), List.of(new PortalDescriptor(door, PortalKind.TRAPDOOR)));
         var runtime = new AcousticRuntime(level, topology);
         var speaker = helper.makeMockServerPlayerInLevel();
         var listener = helper.makeMockServerPlayerInLevel();

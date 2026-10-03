@@ -1,21 +1,19 @@
 package net.methanium.veiled.acoustic;
 
 import static org.junit.jupiter.api.Assertions.*;
-import java.util.Map;
 import org.junit.jupiter.api.Test;
 import net.minecraft.core.BlockPos;
 
 class NightRoomIndexTest {
     @Test void adjacentAirBelongsToOneRoom() {
-        var rooms = new NightRoomIndex(AcousticPathfinderTest.line(2, AcousticCellType.AIR));
+        var rooms = AcousticTestGrid.rooms(AcousticPathfinderTest.line(2, AcousticCellType.AIR));
         assertEquals(rooms.roomAt(BlockPos.ZERO), rooms.roomAt(new BlockPos(2, 0, 0)));
     }
     @Test void bordersSolidsAndEveryPortalSeparateNightRooms() {
         for (var boundary : new AcousticCellType[]{AcousticCellType.ROOM_BORDER, AcousticCellType.SOLID, AcousticCellType.PORTAL}) {
             var cells = AcousticPathfinderTest.line(2, AcousticCellType.AIR);
-            cells.put(new BlockPos(1, 0, 0).asLong(), boundary);
-            var topology = new AcousticTopology(cells, boundary == AcousticCellType.PORTAL ? Map.of(
-                new BlockPos(1, 0, 0).asLong(), new PortalDescriptor(new BlockPos(1, 0, 0), PortalKind.DOOR)) : Map.of());
+            cells.set(cells.index(1, 0, 0), boundary);
+            var topology = AcousticTestGrid.topology(cells);
             var before = topology.nightRooms().roomAt(BlockPos.ZERO);
             assertNotEquals(before, topology.nightRooms().roomAt(new BlockPos(2, 0, 0)));
             assertNull(topology.nightRooms().roomAt(new BlockPos(1, 0, 0)));
@@ -28,8 +26,9 @@ class NightRoomIndexTest {
         }
     }
     @Test void airAndWaterHaveSeparateRoomComponents() {
-        var rooms = new NightRoomIndex(Map.of(BlockPos.ZERO.asLong(), AcousticCellType.AIR,
-            new BlockPos(1, 0, 0).asLong(), AcousticCellType.WATER));
+        var grid = AcousticTestGrid.line(1, AcousticCellType.AIR);
+        grid.set(grid.index(1, 0, 0), AcousticCellType.WATER);
+        var rooms = AcousticTestGrid.rooms(grid);
         assertNotEquals(rooms.roomAt(BlockPos.ZERO), rooms.roomAt(new BlockPos(1, 0, 0)));
     }
 }

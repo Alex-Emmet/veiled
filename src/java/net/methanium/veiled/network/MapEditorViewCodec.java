@@ -29,6 +29,11 @@ public final class MapEditorViewCodec {
         buffer.writeVarInt(view.gameDefaults().size());
         view.gameDefaults().forEach((key, value) -> { buffer.writeUtf(key); buffer.writeUtf(value); });
         writeArea(buffer, view.playArea());
+        buffer.writeBoolean(view.verticalBounds() != null);
+        if (view.verticalBounds() != null) {
+            buffer.writeInt(view.verticalBounds().minY());
+            buffer.writeInt(view.verticalBounds().maxY());
+        }
         writeRegion(buffer, view.daySpawn());
         writeRegion(buffer, view.meetingArea());
         buffer.writeBoolean(view.dirty());
@@ -65,6 +70,8 @@ public final class MapEditorViewCodec {
         java.util.Map<String, String> gameDefaults = new java.util.HashMap<>();
         for (int index = 0; index < settingCount; index++) gameDefaults.put(buffer.readUtf(), buffer.readUtf());
         MapEditorAreaView area = readArea(buffer);
+        var vertical = buffer.readBoolean() ? new net.methanium.veiled.network.view.MapEditorVerticalBoundsView(
+            buffer.readInt(), buffer.readInt()) : null;
         MapEditorRegionView day = readRegion(buffer);
         MapEditorRegionView meeting = readRegion(buffer);
         boolean dirty = buffer.readBoolean();
@@ -89,7 +96,7 @@ public final class MapEditorViewCodec {
             EditorTarget target = buffer.readBoolean() ? readTarget(buffer) : null;
             issues.add(new MapEditorIssueView(severity, code, path, arguments, category, target));
         }
-        return new MapEditorView(sessionId, draftRevision, viewRevision, mapId, displayName, levelId, area, day, slots, executions, issues,
+        return new MapEditorView(sessionId, draftRevision, viewRevision, mapId, displayName, levelId, area, vertical, day, slots, executions, issues,
             meeting, dirty, canUndo, canRedo, gameDefaults);
     }
 

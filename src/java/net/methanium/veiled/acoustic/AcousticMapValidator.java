@@ -13,7 +13,6 @@ public final class AcousticMapValidator {
     public ValidationReport validate(MapDefinition map, AcousticTopology topology) {
         var issues = new ArrayList<ValidationIssue>();
         Map<AcousticRoomId, Integer> houses = new HashMap<>();
-        for (var pos : topology.outsideBorders()) issues.add(error("Room border outside the play area at " + pos));
         for (int i = 0; i < map.playerSlots().size(); i++) {
             var house = map.playerSlots().get(i).house();
             if (house == null) {
@@ -29,9 +28,6 @@ public final class AcousticMapValidator {
             Integer previous = houses.putIfAbsent(room, i);
             if (previous != null) issues.add(error("Player slots " + previous + " and " + i
                 + " share the same night room. Check room borders around their houses."));
-        }
-        for (var pos : topology.roomBorderPositions()) {
-            if (!map.playArea().contains(pos.getX(), pos.getZ())) issues.add(error("Room border outside the play area at " + pos));
         }
         for (var portal : topology.portals()) {
             if (portal.kind() == null || topology.typeAt(portal.position()) != AcousticCellType.PORTAL)

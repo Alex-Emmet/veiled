@@ -1,0 +1,13 @@
+package net.methanium.veiled.acoustic;
+
+public record AcousticCompilationKey(String runtimeId, long definitionRevision, long worldRevision, Purpose purpose) {
+    public enum Purpose { MATCH, EDITOR }
+
+    public static AcousticCompilationKey match(String runtimeId, long revision) {
+        return new AcousticCompilationKey(runtimeId, revision, 0, Purpose.MATCH);
+    }
+
+    public static AcousticCompilationKey editor(String runtimeId, long draftRevision, long worldRevision) {
+        return new AcousticCompilationKey(runtimeId, draftRevision, worldRevision, Purpose.EDITOR);
+    }
+}

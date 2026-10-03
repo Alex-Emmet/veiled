@@ -79,10 +79,19 @@ public final class MapEditorService {
         return draft;
     }
 
+    public synchronized MapDraft createMap(ServerPlayer admin, String id, String templateId,
+            CircularPlayArea playArea, VerticalPlayBounds bounds, PositionRegion spawn) {
+        MapDraft draft = new MapDraft(id, id, templateId, playArea, spawn);
+        draft.setVerticalBounds(bounds);
+        return createMap(admin, draft);
+    }
+
     public synchronized MapDraft editMap(ServerPlayer admin, String id) {
         requireCanEdit(admin, id);
         MapDefinition map = maps.getEditable(id);
         MapDraft draft = MapDraft.from(map);
+        var level = editorWorlds.require(admin.getUUID()).level();
+        draft.setVerticalBounds(draft.verticalBounds().clampedTo(level.getMinY(), level.getMaxY()));
         sessions.put(admin.getUUID(), new MapEditorSession(admin.getUUID(), draft, map.revision(), true));
         owners.put(id, admin.getUUID());
         notifyOpened(admin.getUUID(), status(admin.getUUID()));
@@ -198,6 +207,7 @@ public final class MapEditorService {
             case MapEditorAction.RemoveExecution value -> removeExecutionPosition(admin, value.index());
             case MapEditorAction.SetPlayAreaRadius value -> setMapRadius(admin, value.radius());
             case MapEditorAction.SetPlayAreaCenter ignored -> setPlayAreaCenter(admin);
+            case MapEditorAction.SetVerticalBounds value -> setVerticalBounds(admin, value.minY(), value.maxY());
             case MapEditorAction.SetDisplayName value -> setDisplayName(admin, value.name());
             case MapEditorAction.SetGameDefault value -> setGameDefault(admin, value.setting(), value.value());
             case MapEditorAction.Save ignored ->
@@ -222,6 +232,14 @@ public final class MapEditorService {
             new PositionRegion(new PositionTarget(old.anchor(), old.radius(), tolerance))));
     }
 
+    public synchronized void setVerticalBounds(ServerPlayer admin, int minY, int maxY) {
+        editorWorlds.requireCurrent(admin);
+        if (minY < admin.level().getMinY() || maxY > admin.level().getMaxY() || maxY < minY) {
+            throw new IllegalArgumentException("Invalid vertical map bounds");
+        }
+        mutate(admin, draft -> draft.setVerticalBounds(new VerticalPlayBounds(minY, maxY)));
+    }
+
     private void place(ServerPlayer admin, EditorTarget target) {
         editorWorlds.requireCurrent(admin);
         PositionRegion old = EditorTargets.get(draft(admin), target);
@@ -229,7 +247,10 @@ public final class MapEditorService {
             : new PositionRegion(new PositionTarget(
                 new PositionAnchor(admin.getX(), admin.getY(), admin.getZ(), old.yaw(), old.pitch()),
                 old.radius(), old.target().verticalTolerance()));
-        mutate(admin, draft -> EditorTargets.set(draft, target, placed));
+        mutate(admin, draft -> {
+            EditorTargets.set(draft, target, placed);
+            draft.expandVerticalBoundsFor(placed);
+        });
     }
 
     private void clearTarget(ServerPlayer admin, EditorTarget target) {
@@ -279,8 +300,14 @@ public final class MapEditorService {
         }
     }
 
-    public synchronized void setDaySpawn(ServerPlayer admin, double radius) { mutate(admin, draft -> draft.setDaySpawn(fromPlayer(admin, radius))); }
-    public synchronized void setMeetingArea(ServerPlayer admin, double radius) { mutate(admin, draft -> draft.setMeetingArea(fromPlayer(admin, radius))); }
+    public synchronized void setDaySpawn(ServerPlayer admin, double radius) {
+        PositionRegion placed = fromPlayer(admin, radius);
+        mutate(admin, draft -> { draft.setDaySpawn(placed); draft.expandVerticalBoundsFor(placed); });
+    }
+    public synchronized void setMeetingArea(ServerPlayer admin, double radius) {
+        PositionRegion placed = fromPlayer(admin, radius);
+        mutate(admin, draft -> { draft.setMeetingArea(placed); draft.expandVerticalBoundsFor(placed); });
+    }
     public synchronized void setDisplayName(ServerPlayer admin, String name) { mutate(admin, draft -> draft.setDisplayName(name)); }
     public synchronized void setGameDefaults(ServerPlayer admin, GameConfig config) {
         GameConfigValidator.validate(config);
@@ -324,19 +351,25 @@ public final class MapEditorService {
         mutate(admin, draft -> draft.moveSlot(from, to));
     }
     public synchronized void setSlotHouse(ServerPlayer admin, int index, double radius) {
-        mutate(admin, draft -> draft.setSlotHouse(index, fromPlayer(admin, radius)));
+        PositionRegion placed = fromPlayer(admin, radius);
+        mutate(admin, draft -> { draft.setSlotHouse(index, placed); draft.expandVerticalBoundsFor(placed); });
     }
     public synchronized void clearSlotHouse(ServerPlayer admin, int index) { mutate(admin, draft -> draft.setSlotHouse(index, null)); }
     public synchronized void setSlotSeat(ServerPlayer admin, int index, double radius) {
-        mutate(admin, draft -> draft.setSlotMeetingSeat(index, fromPlayer(admin, radius)));
+        PositionRegion placed = fromPlayer(admin, radius);
+        mutate(admin, draft -> { draft.setSlotMeetingSeat(index, placed); draft.expandVerticalBoundsFor(placed); });
     }
     public synchronized void clearSlotSeat(ServerPlayer admin, int index) { mutate(admin, draft -> draft.setSlotMeetingSeat(index, null)); }
-    public synchronized void addExecutionPosition(ServerPlayer admin, double radius) { mutate(admin, draft -> draft.addExecutionPosition(fromPlayer(admin, radius))); }
+    public synchronized void addExecutionPosition(ServerPlayer admin, double radius) {
+        PositionRegion placed = fromPlayer(admin, radius);
+        mutate(admin, draft -> { draft.addExecutionPosition(placed); draft.expandVerticalBoundsFor(placed); });
+    }
     public synchronized void clearExecutionPositions(ServerPlayer admin) {
         mutate(admin, MapDraft::clearExecutionPositions);
     }
     public synchronized void setExecutionPosition(ServerPlayer admin, int index, double radius) {
-        mutate(admin, draft -> draft.setExecutionPosition(index, fromPlayer(admin, radius)));
+        PositionRegion placed = fromPlayer(admin, radius);
+        mutate(admin, draft -> { draft.setExecutionPosition(index, placed); draft.expandVerticalBoundsFor(placed); });
     }
     public synchronized void removeExecutionPosition(ServerPlayer admin, int index) {
         mutate(admin, draft -> draft.removeExecutionPosition(index));
@@ -365,7 +398,11 @@ public final class MapEditorService {
         editorWorlds.requireCurrent(admin);
         PositionRegion old = requireTarget(admin, target);
         PositionAnchor anchor = new PositionAnchor(admin.getX(), admin.getY(), admin.getZ(), old.yaw(), old.pitch());
-        mutate(admin, draft -> EditorTargets.set(draft, target, new PositionRegion(new PositionTarget(anchor, old.radius(), old.target().verticalTolerance()))));
+        PositionRegion placed = new PositionRegion(new PositionTarget(anchor, old.radius(), old.target().verticalTolerance()));
+        mutate(admin, draft -> {
+            EditorTargets.set(draft, target, placed);
+            draft.expandVerticalBoundsFor(placed);
+        });
     }
 
     public synchronized void gotoMarker(ServerPlayer admin, EditorTarget target) {

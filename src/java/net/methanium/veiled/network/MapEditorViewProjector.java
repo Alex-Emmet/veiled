@@ -26,7 +26,9 @@ public final class MapEditorViewProjector {
             }).toList();
 
         return new MapEditorView(status.sessionId(), status.draftRevision(), status.viewRevision(), map.id(), map.displayName(), levelId,
-            area(map.playArea()), region(map.daySpawn()), slots,
+            area(map.playArea()), map.verticalBounds() == null ? null :
+                new net.methanium.veiled.network.view.MapEditorVerticalBoundsView(map.verticalBounds().minY(), map.verticalBounds().maxY()),
+            region(map.daySpawn()), slots,
             map.executionPositions().stream().map(MapEditorViewProjector::region).toList(),
             status.validation().issues().stream().map(issue ->
                 new MapEditorIssueView(issue.severity(), issue.code(), issue.path(), issue.arguments(),

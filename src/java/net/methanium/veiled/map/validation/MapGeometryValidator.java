@@ -3,7 +3,6 @@ package net.methanium.veiled.map.validation;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.IntFunction;
-import net.methanium.veiled.map.CircularPlayArea;
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.PlayerSlot;
 import net.methanium.veiled.map.PositionRegion;
@@ -12,21 +11,20 @@ public final class MapGeometryValidator {
     public ValidationReport validate(MapDefinition map) {
         List<ValidationIssue> issues = new ArrayList<>();
         if (map == null || map.playArea() == null) return new ValidationReport(issues);
-        CircularPlayArea area = map.playArea();
-        requireInside(area, map.daySpawn(), "daySpawn", issues);
-        requireInside(area, map.meetingArea(), "meetingArea", issues);
+        requireInside(map, map.daySpawn(), "daySpawn", issues);
+        requireInside(map, map.meetingArea(), "meetingArea", issues);
         for (int index = 0; index < map.playerSlots().size(); index++) {
             PlayerSlot slot = map.playerSlots().get(index);
             if (slot == null) continue;
-            requireInside(area, slot.house(), "playerSlots[" + index + "].house", issues);
-            requireInside(area, slot.meetingSeat(), "playerSlots[" + index + "].meetingSeat", issues);
+            requireInside(map, slot.house(), "playerSlots[" + index + "].house", issues);
+            requireInside(map, slot.meetingSeat(), "playerSlots[" + index + "].meetingSeat", issues);
             requireInsideMeetingArea(map.meetingArea(), slot.meetingSeat(),
                 "playerSlots[" + index + "].meetingSeat", issues);
         }
         warnOverlaps(map.playerSlots().stream().map(slot -> slot == null ? null : slot.meetingSeat()).toList(),
             index -> "playerSlots[" + index + "].meetingSeat", "map.position.meeting_seat_overlap", issues);
         for (int index = 0; index < map.executionPositions().size(); index++) {
-            requireInside(area, map.executionPositions().get(index), "executionPositions[" + index + "]", issues);
+            requireInside(map, map.executionPositions().get(index), "executionPositions[" + index + "]", issues);
             requireInsideMeetingArea(map.meetingArea(), map.executionPositions().get(index),
                 "executionPositions[" + index + "]", issues);
         }
@@ -35,9 +33,12 @@ public final class MapGeometryValidator {
         return new ValidationReport(issues);
     }
 
-    private static void requireInside(CircularPlayArea area, PositionRegion region, String path, List<ValidationIssue> issues) {
-        if (region != null && !area.contains(region)) {
+    private static void requireInside(MapDefinition map, PositionRegion region, String path, List<ValidationIssue> issues) {
+        if (region != null && !map.playArea().contains(region)) {
             issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.position.outside_play_area", path));
+        }
+        if (region != null && map.verticalBounds() != null && !map.verticalBounds().contains(region)) {
+            issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.position.outside_vertical_bounds", path));
         }
     }
 

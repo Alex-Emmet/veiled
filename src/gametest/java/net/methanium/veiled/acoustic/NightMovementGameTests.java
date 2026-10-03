@@ -18,8 +18,14 @@ public final class NightMovementGameTests {
         var inside = source.north();
         var boundary = source.east();
         var outside = boundary.east();
-        var topology = new AcousticTopology(Map.of(source.asLong(), AcousticCellType.AIR, inside.asLong(), AcousticCellType.AIR,
-            boundary.asLong(), AcousticCellType.ROOM_BORDER, outside.asLong(), AcousticCellType.AIR), Map.of());
+        var grid = new AcousticGrid(source.getX(), outside.getX(), source.getY(), source.getY(), inside.getZ(), source.getZ());
+        grid.set(grid.index(source), AcousticCellType.AIR);
+        grid.set(grid.index(inside), AcousticCellType.AIR);
+        grid.set(grid.index(boundary), AcousticCellType.ROOM_BORDER);
+        grid.set(grid.index(outside), AcousticCellType.AIR);
+        var builder = new NightRoomIndexBuilder(grid);
+        while (!builder.complete()) builder.step(2);
+        var topology = new AcousticTopology(grid, builder.finish(), List.of(boundary), List.of());
         var house = new PositionRegion(source.getX() + 0.5, source.getY(), source.getZ() + 0.5, 0, 0, 1);
         var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "movement-test", "Movement test", "test",
             new CircularPlayArea(house.x(), house.z(), 5), house, List.of(new PlayerSlot(house, house)), List.of(house),

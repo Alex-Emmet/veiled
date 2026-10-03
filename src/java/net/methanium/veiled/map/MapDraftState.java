@@ -6,6 +6,7 @@ import net.methanium.veiled.config.GameConfig;
 public record MapDraftState(
     String displayName,
     CircularPlayArea playArea,
+    VerticalPlayBounds verticalBounds,
     PositionRegion daySpawn,
     List<PlayerSlot> playerSlots,
     List<PositionRegion> executionPositions,

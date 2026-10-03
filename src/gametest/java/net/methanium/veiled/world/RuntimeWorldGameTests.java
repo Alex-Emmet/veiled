@@ -52,7 +52,7 @@ public final class RuntimeWorldGameTests {
         new WorldPreparationService().prepareNewEditorAsync(level,
             new PositionRegion(0.5, 80, 0.5, 0, 0, 1)).whenComplete((lease, failure) ->
                 helper.runAfterDelay(1, () -> {
-                    if (failure != null) throw new IllegalStateException("Preparation failed", failure);
+                    if (failure != null) throw new IllegalStateException("Preparation failed: " + failure, failure);
                     if (lease.ticketCenterCount() != 1 || lease.released())
                         throw new AssertionError("Unexpected preparation lease state");
                     lease.release();
@@ -193,6 +193,7 @@ public final class RuntimeWorldGameTests {
         PositionRegion origin = new PositionRegion(0.5, 80, 0.5, 0, 0, 1);
         var host = new MinecraftWorldHost(server, backend,
             new VeiledWorldConfig("minecraft:overworld", origin, "minecraft:overworld"));
+        helper.onEachTick(host::tick);
         var editor = host.createNewEditorWorld(id, UUID.randomUUID(), 1);
         host.prepareEditorWorld(editor).whenComplete((ignored, failure) -> helper.runAfterDelay(1, () -> {
             try {

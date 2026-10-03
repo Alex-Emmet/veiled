@@ -25,6 +25,9 @@ public final class WorldConfigStore {
                 0, 0, 2);
             String level = values.getProperty("lobbyLevelId", fallback.dimension().identifier().toString());
             String newMapStem = values.getProperty("newMapStemId", "minecraft:overworld");
+            var budget = new net.methanium.veiled.acoustic.AcousticCompilationBudget(
+                Integer.parseInt(values.getProperty("acousticScanCellsPerTick", Integer.toString(VeiledWorldConfig.DEFAULT_SCAN_CELLS))),
+                Integer.parseInt(values.getProperty("acousticRoomCellsPerTick", Integer.toString(VeiledWorldConfig.DEFAULT_ROOM_CELLS))));
             PositionRegion spawn = new PositionRegion(
                 Double.parseDouble(values.getProperty("lobbyX", Double.toString(defaultSpawn.x()))),
                 Double.parseDouble(values.getProperty("lobbyY", Double.toString(defaultSpawn.y()))),
@@ -34,6 +37,8 @@ public final class WorldConfigStore {
                 Files.createDirectories(path.getParent());
                 values.setProperty("lobbyLevelId", level);
                 values.setProperty("newMapStemId", newMapStem);
+                values.setProperty("acousticScanCellsPerTick", Integer.toString(budget.scanCells()));
+                values.setProperty("acousticRoomCellsPerTick", Integer.toString(budget.roomCells()));
                 values.setProperty("lobbyX", Double.toString(spawn.x()));
                 values.setProperty("lobbyY", Double.toString(spawn.y()));
                 values.setProperty("lobbyZ", Double.toString(spawn.z()));
@@ -41,7 +46,7 @@ public final class WorldConfigStore {
                     values.store(writer, "Veiled permanent lobby");
                 }
             }
-            return new VeiledWorldConfig(level, spawn, newMapStem);
+            return new VeiledWorldConfig(level, spawn, newMapStem, budget);
         } catch (IOException | NumberFormatException exception) {
             throw new IllegalStateException("Could not load Veiled world configuration at " + path, exception);
         }

@@ -30,6 +30,7 @@ class MapEditorActionCodecTest {
             new MapEditorAction.RemoveExecution(0), new MapEditorAction.Save(),
             new MapEditorAction.SaveAndExit(), new MapEditorAction.Cancel(),
             new MapEditorAction.SetPlayAreaRadius(40), new MapEditorAction.SetPlayAreaCenter(),
+            new MapEditorAction.SetVerticalBounds(-64, 319), new MapEditorAction.InspectAcoustic(),
             new MapEditorAction.SetDisplayName("Test village"),
             new MapEditorAction.SetGameDefault("morningTicks", "500"), new MapEditorAction.Clear(house));
 

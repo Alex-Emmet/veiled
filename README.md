@@ -48,6 +48,8 @@ For each lethal attempt, protection is checked before role or status immunity, t
 
 A map defines its runtime world template, play area, day position, meeting centre and radius, player slots and execution positions. Each player slot has a house and meeting seat. The meeting area must contain every meeting seat and execution position. Slot order defines clockwise meeting and voting order. Supported player count is limited by the map's slots. Executions per meeting are limited by both match configuration and map execution positions.
 
+Vertical bounds use inclusive block Y coordinates. New maps start with a 10-block margin around the editor floor. Placing gameplay markers expands the range without shrinking it. Set "Minimum Y" and "Maximum Y" in the editor to override it; the HUD shows the current range. During free day, crossing either the horizontal or vertical boundary returns the player to day spawn. Schema-4 maps derive their initial vertical bounds from saved markers when loaded.
+
 ## Map editing
 
 Create a fresh editing world with `/veiled map create blank <id> <radius>`. Veiled generates terrain using the configured `newMapStemId` in `config/veiled/world.properties`. Use `/veiled map create dimension <id> <dimension> <radius>` to copy a loaded server dimension, or `/veiled map create save <id> <world-directory> <radius>` to import the Overworld from a stopped save inside the server directory. The source world is not edited. Copy a saved Veiled map with `/veiled map copy <source-map> <new-map>`. Open an existing map with `/veiled map edit <id>`.
@@ -78,6 +80,8 @@ Use `/veiled map preview <id>` to open a disposable Creative preview and `/veile
 Place visible `veiled:room_border` blocks across room exits. Doors, gates and trapdoors also separate night rooms. Match preparation derives room geometry from the cloned world and removes border markers from that clone. Every house must resolve to a distinct air room. At night, players can move within their room, with immediate correction if they cross its boundary.
 
 Voice follows traversable block paths with a maximum weighted cost of 30. Ordinary steps cost one point; room borders and open portals add five points. Closed portals and solids block voice. Air and water do not connect. Use the editor's "Inspect acoustic room" action or `/veiled debug acoustic <player-a> <player-b>` for administrator diagnostics. See [acoustic room authoring and voice setup](docs/acoustic-rooms.md) for details.
+
+Match preparation and editor inspection compile only the configured map cylinder, across normal server ticks. `acousticScanCellsPerTick` and `acousticRoomCellsPerTick` in `config/veiled/world.properties` set the per-job work budgets. Their starting defaults are 4096 scan cells and 8192 room work units; tune them using preparation profiles on your maps. Inspection caches results by draft and editor-world revision. Player block breaking and block use invalidate that revision. Command-driven edits such as `/setblock` and external world-editing tools do not currently update it.
 
 ## Starting a match
 

@@ -133,13 +133,20 @@ public final class MapEditorWorldController {
         });
     }
 
+    private static VerticalPlayBounds initialVerticalBounds(PositionRegion spawn, net.minecraft.server.level.ServerLevel level) {
+        int floorY = net.minecraft.core.BlockPos.containing(spawn.x(), spawn.y() - 1.0, spawn.z()).getY();
+        return new VerticalPlayBounds(Math.max(level.getMinY(), floorY - VerticalPlayBounds.DEFAULT_MARGIN),
+            Math.min(level.getMaxY(), floorY + VerticalPlayBounds.DEFAULT_MARGIN));
+    }
+
     private void initializeNewEditor(ServerPlayer editor, String mapId, RuntimeMap runtime) {
         PositionRegion spawn = worlds.finishNewEditorWorld(runtime);
         MapDefinition initial = runtime.definition();
         runtimes.bind(editor.getUUID(), runtime);
         try {
             maps.create(editor, mapId, initial.worldTemplateId(),
-                new CircularPlayArea(spawn.x(), spawn.z(), initial.playArea().radius()), spawn);
+                new CircularPlayArea(spawn.x(), spawn.z(), initial.playArea().radius()),
+                initialVerticalBounds(spawn, runtime.level()), spawn);
         } catch (RuntimeException failure) {
             runtimes.remove(editor.getUUID(), runtime);
             throw failure;

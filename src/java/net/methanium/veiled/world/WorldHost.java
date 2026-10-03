@@ -8,6 +8,11 @@ import net.methanium.veiled.map.PositionRegion;
 import net.methanium.veiled.game.MatchId;
 
 public interface WorldHost {
+    default void tick() {}
+    default CompletableFuture<net.methanium.veiled.acoustic.AcousticTopology> inspectEditorAcoustics(
+            RuntimeMap runtime, MapDefinition definition, net.methanium.veiled.acoustic.AcousticCompilationKey key) {
+        return CompletableFuture.failedFuture(new UnsupportedOperationException("Acoustic inspection is unavailable"));
+    }
     default WorldHostDiagnostics diagnostics() {
         return new WorldHostDiagnostics(0, 0, 0, 0, 0,
             new DynamicWorldDiagnostics(0, 0, 0, 0, 0, java.util.List.of()));

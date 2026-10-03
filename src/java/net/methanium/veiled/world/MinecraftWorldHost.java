@@ -15,12 +15,18 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
+import net.methanium.veiled.acoustic.AcousticCompilationCoordinator;
+import net.methanium.veiled.acoustic.AcousticCompilationKey;
+import net.methanium.veiled.acoustic.AcousticTopology;
 
 public final class MinecraftWorldHost implements WorldHost {
     private final MinecraftServer server;
     private final DynamicDimensionBackend backend;
     private final VeiledWorldConfig config;
     private final WorldPreparationService preparation;
+    private final AcousticCompilationCoordinator acoustics;
+    private final Map<AcousticCompilationKey, CompletableFuture<AcousticTopology>> inspections = new HashMap<>();
+    private final Map<AcousticCompilationKey, CompletableFuture<PreparedChunkLease>> inspectionLoads = new HashMap<>();
     private final Map<String, WorldLease> leases = new HashMap<>();
     private final Map<String, PreparedChunkLease> preparations = new HashMap<>();
     private final Map<String, UUID> templateEditors = new HashMap<>();
@@ -35,7 +41,11 @@ public final class MinecraftWorldHost implements WorldHost {
         this.backend = backend;
         this.config = config;
         this.preparation = preparation;
+        acoustics = new AcousticCompilationCoordinator(config.acousticBudget());
     }
+
+    @Override
+    public void tick() { acoustics.tick(); }
 
     @Override
     public WorldLocation lobby() {
@@ -58,7 +68,7 @@ public final class MinecraftWorldHost implements WorldHost {
             }
         }
         return new WorldHostDiagnostics(leases.size(), match, edit, preview, preparations.size(),
-            backend.diagnostics());
+            backend.diagnostics(), acoustics.jobCount(), acoustics.cacheCount());
     }
 
     @Override
@@ -175,17 +185,47 @@ public final class MinecraftWorldHost implements WorldHost {
     public CompletableFuture<PreparedMatchRuntime> prepareMatchWorld(RuntimeMap runtime) {
         requireLease(runtime, WorldPurpose.MATCH);
         return registerPreparation(runtime, WorldPurpose.MATCH,
-            preparation.prepareMatchAsync(runtime.level(), runtime.definition())).thenApplyAsync(ignored -> {
+            preparation.prepareMatchAsync(runtime.level(), runtime.definition())).thenCompose(ignored -> {
                 requireLease(runtime, WorldPurpose.MATCH);
-                var topology = new net.methanium.veiled.acoustic.AcousticTopologyBuilder()
-                    .build(runtime.level(), runtime.definition());
+                return acoustics.submit(AcousticCompilationKey.match(runtime.runtimeId(), runtime.definition().revision()),
+                    runtime.level(), runtime.definition());
+            }).thenApply(topology -> {
+                requireLease(runtime, WorldPurpose.MATCH);
                 var positions = new net.methanium.veiled.position.RuntimePositionPlanBuilder()
                     .build(runtime.definition(), topology);
                 for (var pos : topology.roomBorderPositions()) runtime.level().setBlockAndUpdate(pos,
                     net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
                 return new PreparedMatchRuntime(runtime,
                     new net.methanium.veiled.acoustic.AcousticRuntime(runtime.level(), topology), positions);
-            }, server);
+            });
+    }
+
+    @Override
+    public CompletableFuture<AcousticTopology> inspectEditorAcoustics(RuntimeMap runtime, MapDefinition definition,
+            AcousticCompilationKey key) {
+        requireLease(runtime, WorldPurpose.EDIT);
+        var cached = acoustics.cached(key);
+        if (cached.isPresent()) return CompletableFuture.completedFuture(cached.get());
+        var existing = inspections.get(key);
+        if (existing != null) return existing;
+        var loading = preparation.prepareAcousticAreaAsync(runtime.level(), definition);
+        inspectionLoads.put(key, loading);
+        var result = loading.thenCompose(lease -> {
+            try {
+                requireLease(runtime, WorldPurpose.EDIT);
+                return acoustics.submit(key, runtime.level(), definition)
+                    .whenComplete((ignored, failure) -> lease.release());
+            } catch (RuntimeException failure) {
+                lease.release();
+                return CompletableFuture.failedFuture(failure);
+            }
+        });
+        inspections.put(key, result);
+        result.whenComplete((ignored, failure) -> {
+            inspections.remove(key, result);
+            inspectionLoads.remove(key, loading);
+        });
+        return result;
     }
 
     @Override
@@ -233,7 +273,7 @@ public final class MinecraftWorldHost implements WorldHost {
             + "_" + UUID.randomUUID().toString().replace("-", "");
         try {
             MapDefinition definition = new MapDefinition(MapDefinition.CURRENT_SCHEMA, newId, source.displayName(),
-                newId, source.playArea(), source.daySpawn(), source.playerSlots(), source.executionPositions(),
+                newId, source.playArea(), source.verticalBounds(), source.daySpawn(), source.playerSlots(), source.executionPositions(),
                 source.gameDefaults(), 0L, source.meetingArea());
             return acquireAsync(runtimeId, WorldPurpose.EDIT, editor, definition,
                 new WorldSource.Template(source.worldTemplateId(), source.revision()));
@@ -303,6 +343,10 @@ public final class MinecraftWorldHost implements WorldHost {
                 + " still contains players [" + occupants + "]");
         }
         releasePreparation(runtimeMap);
+        acoustics.invalidateRuntime(runtimeMap.runtimeId());
+        for (var entry : java.util.List.copyOf(inspectionLoads.entrySet())) {
+            if (entry.getKey().runtimeId().equals(runtimeMap.runtimeId())) entry.getValue().cancel(false);
+        }
         backend.deleteWorld(lease.id());
         leases.remove(lease.id(), lease);
         if (lease.purpose() == WorldPurpose.MATCH) net.methanium.veiled.voice.VeiledVoiceRouting.clear();
@@ -334,7 +378,10 @@ public final class MinecraftWorldHost implements WorldHost {
         if (leases.containsKey(id)) throw new IllegalStateException("World already leased: " + id);
         return backend.cloneWorldAsync(source, id).thenApply(level -> {
             leases.put(id, new WorldLease(id, purpose, owner, map.worldTemplateId(), level));
-            return new RuntimeMap(map, id, level, purpose);
+            MapDefinition bounded = new MapDefinition(map.schemaVersion(), map.id(), map.displayName(), map.worldTemplateId(),
+                map.playArea(), map.verticalBounds().clampedTo(level.getMinY(), level.getMaxY()), map.daySpawn(),
+                map.playerSlots(), map.executionPositions(), map.gameDefaults(), map.revision(), map.meetingArea());
+            return new RuntimeMap(bounded, id, level, purpose);
         }).whenComplete((runtime, failure) -> {
             if (failure != null && purpose == WorldPurpose.EDIT) templateEditors.remove(map.worldTemplateId(), owner);
         });

@@ -18,6 +18,7 @@ public sealed interface MapEditorAction {
     record RemoveExecution(int index) implements MapEditorAction {}
     record SetPlayAreaRadius(double radius) implements MapEditorAction {}
     record SetPlayAreaCenter() implements MapEditorAction {}
+    record SetVerticalBounds(int minY, int maxY) implements MapEditorAction {}
     record SetDisplayName(String name) implements MapEditorAction {}
     record SetGameDefault(String setting, String value) implements MapEditorAction {}
     record Save() implements MapEditorAction {}

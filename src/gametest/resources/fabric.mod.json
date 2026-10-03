@@ -11,6 +11,7 @@
 			"net.methanium.veiled.acoustic.AcousticRuntimeGameTests",
 			"net.methanium.veiled.acoustic.NightMovementGameTests",
 			"net.methanium.veiled.world.RuntimeWorldGameTests",
+			"net.methanium.veiled.world.EditorAcousticCompilationGameTests",
             "net.methanium.veiled.network.RosterSetupViewCodecGameTests",
 			"net.methanium.veiled.network.BookReferenceViewCodecGameTests"
 		],

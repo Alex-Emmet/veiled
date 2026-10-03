@@ -35,6 +35,10 @@ public final class MapAdministrationService {
         return editor().createMap(admin, id, templateId, playArea, daySpawn);
     }
     public MapDraft create(ServerPlayer admin, MapDraft draft) { return editor().createMap(admin, draft); }
+    public MapDraft create(ServerPlayer admin, String id, String templateId, CircularPlayArea area,
+            VerticalPlayBounds bounds, PositionRegion spawn) {
+        return editor().createMap(admin, id, templateId, area, bounds, spawn);
+    }
     public MapDraft edit(ServerPlayer admin, String id) { return editor().editMap(admin, id); }
     public void requireCanCreate(ServerPlayer admin, String id) { editor().requireCanCreate(admin, id); }
     public void requireCanEdit(ServerPlayer admin, String id) { editor().requireCanEdit(admin, id); }

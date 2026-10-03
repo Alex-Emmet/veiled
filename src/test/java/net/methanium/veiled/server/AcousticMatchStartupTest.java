@@ -12,7 +12,6 @@ import net.methanium.veiled.world.WorldPurpose;
 import net.methanium.veiled.world.PreparedMatchRuntime;
 import net.methanium.veiled.position.RuntimePositionPlan;
 import net.methanium.veiled.acoustic.AcousticRuntime;
-import net.methanium.veiled.acoustic.AcousticTopology;
 
 class AcousticMatchStartupTest {
     private static WorldHost worlds(RuntimeMap runtime, CompletableFuture<PreparedMatchRuntime> preparation) {
@@ -40,7 +39,8 @@ class AcousticMatchStartupTest {
         var pending = new MatchStartupCoordinator.PendingMatchStart(MatchId.create());
         var preparation = new CompletableFuture<PreparedMatchRuntime>();
         int[] constructions = {0};
-        var prepared = new PreparedMatchRuntime(runtime, new AcousticRuntime(null, new AcousticTopology(Map.of(), Map.of())),
+        var prepared = new PreparedMatchRuntime(runtime, new AcousticRuntime(null, net.methanium.veiled.acoustic.AcousticTestGrid.topology(
+            new net.methanium.veiled.acoustic.AcousticGrid(0, 0, 0, 0, 0, 0))),
             new RuntimePositionPlan(Map.of()));
         pending.prepare(worlds(runtime, preparation), null, () -> false, Runnable::run, result -> {
             assertSame(prepared, result);
@@ -62,7 +62,8 @@ class AcousticMatchStartupTest {
             fail("Cancelled startup constructed a session"); return null;
         });
         cancelled[0] = true;
-        preparation.complete(new PreparedMatchRuntime(runtime, new AcousticRuntime(null, new AcousticTopology(Map.of(), Map.of())),
+        preparation.complete(new PreparedMatchRuntime(runtime, new AcousticRuntime(null, net.methanium.veiled.acoustic.AcousticTestGrid.topology(
+            new net.methanium.veiled.acoustic.AcousticGrid(0, 0, 0, 0, 0, 0))),
             new RuntimePositionPlan(Map.of())));
         pending.ready().join();
         assertSame(runtime, pending.runtime());

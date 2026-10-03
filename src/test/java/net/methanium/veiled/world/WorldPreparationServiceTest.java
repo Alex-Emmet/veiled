@@ -14,7 +14,7 @@ import net.minecraft.world.level.ChunkPos;
 
 class WorldPreparationServiceTest {
     @Test
-    void matchPreparationIncludesEntirePlayAreaBounds() {
+    void matchPreparationIncludesOnlyChunksIntersectingPlayArea() {
         MapDefinition map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "Test", "test",
             new CircularPlayArea(0, 0, 20), new PositionRegion(0, 64, 0, 0, 0, 1), List.of(), List.of(),
             net.methanium.veiled.config.GameConfigs.standard(), 1);
@@ -22,7 +22,8 @@ class WorldPreparationServiceTest {
         var chunks = new WorldPreparationService().matchChunks(map);
 
         for (int x = -2; x <= 1; x++) {
-            for (int z = -2; z <= 1; z++) assertTrue(chunks.contains(ChunkPos.pack(x, z)));
+            for (int z = -2; z <= 1; z++) org.junit.jupiter.api.Assertions.assertEquals(
+                WorldPreparationService.chunkIntersects(map.playArea(), x, z), chunks.contains(ChunkPos.pack(x, z)));
         }
         assertFalse(chunks.contains(ChunkPos.pack(2, 2)));
     }

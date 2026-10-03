@@ -124,6 +124,7 @@ public final class GameManager {
 
     public void tick() {
         long tick = server.getTickCount();
+        worldHost.tick();
             editorWorlds.tick();
             if (tick % 40 == 0) mapAdmin.refreshWorldValidation();
             startup.finishPendingMatchStart(tick);
@@ -163,6 +164,7 @@ public final class GameManager {
         lines.add("world-host leases=" + worlds.leases() + ", match=" + worlds.matchLeases()
             + ", editor=" + worlds.editorLeases() + ", preview=" + worlds.previewLeases()
             + ", preparation=" + worlds.preparationLeases());
+        lines.add("acoustic jobs=" + worlds.acousticJobs() + ", cache=" + worlds.acousticCache());
         lines.add("backend active=" + backend.activeRuntimes() + ", preparing=" + backend.preparingRuntimes()
             + ", snapshots=" + backend.sourceSnapshots() + ", registered-runtime-levels="
             + backend.registeredRuntimeLevels() + ", released-awaiting-gc=" + backend.releasedAwaitingCollection());
@@ -287,7 +289,28 @@ public final class GameManager {
         return canModifyEditorWorld(player) || !connections.veiledParticipant(player);
     }
 
-    public List<String> inspectEditorAcoustics(ServerPlayer player) { return AcousticDiagnostics.inspectEditor(this, player); }
+    public void markEditorWorldChanged(ServerPlayer player) { editorRuntimes.markWorldChanged(player.getUUID()); }
+
+    public java.util.concurrent.CompletableFuture<List<String>> inspectEditorAcoustics(ServerPlayer player) {
+        if (!canModifyEditorWorld(player)) throw new VeiledOperationException("Enter your active editor world first.");
+        var runtime = editorRuntimes.requireCurrent(player);
+        var status = mapAdmin.status(player.getUUID());
+        if (status == null) throw new VeiledOperationException("No active editor session.");
+        long draftRevision = status.draftRevision();
+        long worldRevision = editorRuntimes.worldRevision(player.getUUID());
+        var requestedAt = player.blockPosition().immutable();
+        var definition = status.definition();
+        var key = net.methanium.veiled.acoustic.AcousticCompilationKey.editor(runtime.runtimeId(), draftRevision, worldRevision);
+        return worldHost.inspectEditorAcoustics(runtime, definition, key).thenApply(topology -> {
+            var current = mapAdmin.status(player.getUUID());
+            if (current == null || !current.sessionId().equals(status.sessionId())
+                    || editorRuntimes.get(player.getUUID()) != runtime || current.draftRevision() != draftRevision
+                    || editorRuntimes.worldRevision(player.getUUID()) != worldRevision) {
+                throw new VeiledOperationException("The map changed while acoustics were being inspected.");
+            }
+            return AcousticDiagnostics.inspectEditor(definition, topology, requestedAt);
+        });
+    }
     public List<String> acousticDistanceDiagnostics(ServerPlayer speaker, ServerPlayer listener) {
         return AcousticDiagnostics.distance(this, speaker, listener);
     }

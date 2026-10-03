@@ -23,6 +23,7 @@ import net.minecraft.world.level.material.Fluids;
 class AcousticClassifierTest {
     private static Block unknown;
     @BeforeAll static void loadActualClassificationTags() {
+        if (unknown != null) return;
         net.minecraft.SharedConstants.tryDetectVersion();
         net.minecraft.server.Bootstrap.bootStrap();
         var border = VeiledBlocks.ROOM_BORDER;

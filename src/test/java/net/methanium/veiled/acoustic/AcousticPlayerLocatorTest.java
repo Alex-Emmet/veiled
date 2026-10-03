@@ -1,7 +1,6 @@
 package net.methanium.veiled.acoustic;
 
 import static org.junit.jupiter.api.Assertions.*;
-import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import net.minecraft.core.BlockPos;
@@ -10,8 +9,8 @@ class AcousticPlayerLocatorTest {
     @Test void doorwayUsesPreviousNormalCellButNightHasNoFallback() {
         var cells = AcousticPathfinderTest.line(2, AcousticCellType.AIR);
         var border = new BlockPos(1, 0, 0);
-        cells.put(border.asLong(), AcousticCellType.ROOM_BORDER);
-        var topology = new AcousticTopology(cells, Map.of());
+        cells.set(cells.index(border), AcousticCellType.ROOM_BORDER);
+        var topology = AcousticTestGrid.topology(cells);
         var locator = new AcousticPlayerLocator(topology);
         UUID player = UUID.randomUUID();
         var previous = locator.locate(player, BlockPos.ZERO, BlockPos.ZERO, AcousticMedium.AIR);
@@ -23,8 +22,9 @@ class AcousticPlayerLocatorTest {
     @Test void underwaterUsesEyeAndAirUsesBodyThenEye() {
         var body = BlockPos.ZERO;
         var eye = body.above();
-        var topology = new AcousticTopology(Map.of(body.asLong(), AcousticCellType.WATER,
-            eye.asLong(), AcousticCellType.AIR), Map.of());
+        var grid = AcousticTestGrid.line(0, AcousticCellType.WATER);
+        grid.set(grid.index(eye), AcousticCellType.AIR);
+        var topology = AcousticTestGrid.topology(grid);
         var locator = new AcousticPlayerLocator(topology);
         UUID id = UUID.randomUUID();
         assertEquals(eye, locator.locate(id, body, eye, AcousticMedium.AIR).pos());
