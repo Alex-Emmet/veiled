@@ -182,6 +182,7 @@ final class PlayerConnectionCoordinator {
         net.methanium.veiled.Veiled.LOGGER.debug("[LOGIN] Veiled initialization BEGIN player={} level={}",
             player.getGameProfile().name(), player.level().dimension().identifier());
         synchronizeHands(player);
+        manager.voice.synchronize(player);
         manager.configuration.publishBookReference(player);
         GameSession active = manager.session();
         if (active == null) {

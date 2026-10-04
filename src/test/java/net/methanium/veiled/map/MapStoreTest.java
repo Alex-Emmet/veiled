@@ -88,7 +88,7 @@ class MapStoreTest {
         var json = com.google.gson.JsonParser.parseString(Files.readString(path)).getAsJsonObject();
         var gameDefaults = json.getAsJsonObject("gameDefaults");
         for (String key : List.of("maxNominationsByPlayer", "maxNominationsOfPlayer",
-                "maxEarlyEndCallsByPlayer", "earlyEndVoteTicks")) gameDefaults.remove(key);
+                "maxEarlyEndCallsByPlayer", "earlyEndVoteTicks", "defenderVoiceGain")) gameDefaults.remove(key);
         Files.writeString(path, json.toString());
 
         assertEquals(defaults.build(), store.loadAll().current().getFirst().gameDefaults());

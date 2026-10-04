@@ -48,6 +48,27 @@ class LetterModelFactoryTest {
     }
 
     @Test
+    void hydraExecutionRevealCanBeRenderedInInformationLetter() throws Exception {
+        for (String locale : List.of("en_us", "de_de")) {
+            try (var ignored = new LetterTranslations(locale)) {
+                var reference = LetterTestViews.reference();
+                var reveal = new KnowledgeView(ObservationType.PLAYER_ROLE, InformationSubject.of(LetterTestViews.BOB),
+                    InformationValue.role("hydra"), "hydra_execution_reveal", 1, MatchPhase.MEETING);
+                var game = LetterTestViews.game(reference, List.of(reveal));
+                var letters = assertDoesNotThrow(() -> LetterModelFactory.build(reference, game));
+                var information = letters.getLast();
+                assertEquals(LetterKind.ROLE_INFORMATION, information.kind());
+                String expected = locale.equals("en_us")
+                    ? "After the execution, Bob was publicly revealed as Hydra."
+                    : "Nach der Hinrichtung wurde Bob öffentlich als Hydra enthüllt.";
+                assertEquals(expected, KnowledgeSentenceFormatterTest.text(information.paragraphs()));
+                assertEquals(List.of(new LetterAction.OpenRole("hydra")),
+                    KnowledgeSentenceFormatterTest.actions(information.paragraphs()));
+            }
+        }
+    }
+
+    @Test
     void personalLetterUsesApparentOwnRoleAndSeparatesStartingFromLaterKnowledge() throws Exception {
         try (var ignored = new LetterTranslations("en_us")) {
             var reference = LetterTestViews.reference();

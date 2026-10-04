@@ -38,7 +38,8 @@ public final class NightMovementGameTests {
         var room = topology.nightRooms().roomAt(source);
         var player = helper.makeMockServerPlayerInLevel();
         var host = new MinecraftMatchHost(level.getServer(), new PreparedMatchRuntime(runtime, new AcousticRuntime(level, topology),
-            new RuntimePositionPlan(Map.of(0, room))), new WorldLocation(level, house), Map.of(player.getUUID(), "MovementProbe"));
+            new RuntimePositionPlan(Map.of(0, room))), new WorldLocation(level, house), Map.of(player.getUUID(), "MovementProbe"),
+            net.methanium.veiled.server.ServerRuntime.get(level.getServer()).voice());
         var controller = new PositionController(map.gameDefaults(), host.movement(), ignored -> {});
         try {
             player.setPos(house.x(), house.y(), house.z());
@@ -91,7 +92,8 @@ public final class NightMovementGameTests {
             var player = helper.makeMockServerPlayerInLevel();
             var runtime = new RuntimeMap(map, "leak-test", level, WorldPurpose.MATCH);
             var host = new MinecraftMatchHost(level.getServer(), new PreparedMatchRuntime(runtime, new AcousticRuntime(level, topology),
-                new RuntimePositionPlan(Map.of(0, room))), new WorldLocation(level, house), Map.of(player.getUUID(), "LeakProbe"));
+                new RuntimePositionPlan(Map.of(0, room))), new WorldLocation(level, house), Map.of(player.getUUID(), "LeakProbe"),
+                net.methanium.veiled.server.ServerRuntime.get(level.getServer()).voice());
             var controller = new PositionController(map.gameDefaults(), host.movement(), ignored -> {});
             try {
                 player.setPos(house.x(), house.y(), house.z());

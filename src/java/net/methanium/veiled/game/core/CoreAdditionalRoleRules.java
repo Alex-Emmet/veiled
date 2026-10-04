@@ -1,10 +1,17 @@
 package net.methanium.veiled.game.core;
 
+import java.util.Set;
+
 import net.methanium.veiled.game.win.RoleWinRule;
+import net.methanium.veiled.game.win.StandardWinRules;
 import net.methanium.veiled.game.win.WinPriority;
 import net.methanium.veiled.game.win.WinRecipient;
+import net.methanium.veiled.game.win.WinSuppressionRule;
 
 final class CoreAdditionalRoleRules {
+    static final String GENERAL_WIN_ID = "general_deadline";
+    static final String MAYOR_NO_EXECUTION_ID = "mayor_no_execution";
+
     private CoreAdditionalRoleRules() {}
 
     static net.methanium.veiled.game.role.RoleSetupConstraint snitchClaims() {
@@ -19,12 +26,23 @@ final class CoreAdditionalRoleRules {
         };
     }
 
-    static final RoleWinRule GENERAL_WIN = new RoleWinRule("general_deadline",
+    static final RoleWinRule GENERAL_WIN = new RoleWinRule(GENERAL_WIN_ID,
         "win.veiled.general.deadline", WinPriority.ABSOLUTE, WinRecipient.BAD, context -> {
             int deadline = context.session().matchParameters().generalDeadlineDay();
             return context.owner().alive() && context.session().round() == deadline
                 && context.session().ledger().hasMeetingRecord(deadline);
         });
+
+    static final WinSuppressionRule MAYOR_FINAL_THREE_HOLD = new WinSuppressionRule(
+        "mayor_final_three_hold", Set.of(StandardWinRules.BAD_FINAL_THREE_ID, GENERAL_WIN_ID),
+        context -> context.owner().alive() && context.livingPlayers() == 3
+            && !context.session().ledger().hadSuccessfulExecution(context.session().round()));
+
+    static final RoleWinRule MAYOR_NO_EXECUTION = new RoleWinRule(
+        MAYOR_NO_EXECUTION_ID, "win.veiled.mayor.no_execution", WinPriority.ROLE_OVERRIDE,
+        WinRecipient.OWNER_TEAM, context -> context.owner().alive() && context.livingPlayers() == 3
+            && context.session().ledger().meetingInRound(context.session().round()).isPresent()
+            && !context.session().ledger().hadSuccessfulExecution(context.session().round()));
 
     static net.methanium.veiled.game.role.RoleSetupConstraint lookoutRolePool() {
         return context -> {

@@ -22,16 +22,19 @@ import net.methanium.veiled.server.HandStateService;
 class MeetingRulesTest {
     private GameSession session;
     private HandStateService hands;
+    private FakeMatchHost host;
 
     @BeforeEach
     void setup() {
         GameSession base = TestSessionFactory.createConfiguredRoles("chef", "imp", "chef", "chef", "chef", "chef", "chef");
         var builder = GameConfigBuilder.from(GameConfigs.standard());
         builder.meetingTicks = 1_000;
+        builder.defenderVoiceGain = 2.0D;
         var players = new LinkedHashMap<UUID, GamePlayer>();
         base.players().forEach(player -> players.put(player.id(), player));
         hands = new HandStateService();
-        session = new GameSession(base.matchId(), new FakeMatchHost(), builder.build(), base.rosterConfiguration(),
+        host = new FakeMatchHost();
+        session = new GameSession(base.matchId(), host, builder.build(), base.rosterConfiguration(),
             base.map(), players, base.roster(), 0, hands, new InMemoryMatchAuditStore(), ContentCatalog.fromRegistries());
         for (int index = 0; index < session.players().size(); index++) player(index).setSeatIndex(index);
         session.beginMeetingForTesting(100);
@@ -85,6 +88,7 @@ class MeetingRulesTest {
 
     @Test
     void acceptedNominationCancelsEarlyEndAndReturnsToSeatsBeforeDefence() {
+        assertNull(host.defendingSpeaker);
         session.callEarlyEnd(id(0));
         assertTrue(session.meeting().earlyEndVoteActive());
         assertTrue(new PlayerViewService().build(session, id(1)).nomination().available());
@@ -92,17 +96,58 @@ class MeetingRulesTest {
         assertFalse(session.meeting().earlyEndVoteActive());
         assertEquals(MeetingState.RETURNING_TO_SEATS, session.meeting().state());
         assertEquals(id(2), session.meeting().currentNominee());
+        assertNull(host.defendingSpeaker);
         assertEquals(400, session.meeting().remainingTicks(100));
         session.meeting().tick(499);
         assertEquals(MeetingState.RETURNING_TO_SEATS, session.meeting().state());
         session.meeting().tick(500);
         assertEquals(MeetingState.NOMINATION_PENDING, session.meeting().state());
+        assertEquals(id(2), host.defendingSpeaker);
+        assertEquals(2.0D, host.defendingGain);
         assertEquals(400, session.meeting().remainingTicks(500));
         session.meeting().tick(900);
         assertEquals(MeetingState.VOTING, session.meeting().state());
+        assertNull(host.defendingSpeaker);
+        assertEquals(1.0D, host.defendingGain);
         long voterTicks = session.meeting().remainingTicks(900);
         assertTrue(voterTicks >= 40 && voterTicks <= 80);
         assertEquals(0, voterTicks % 5);
+    }
+
+    @Test
+    void nomineeDeathDuringDefenceClearsTheSpeaker() {
+        session.nominate(id(1), id(2));
+        session.meeting().tick(500);
+        assertEquals(MeetingState.NOMINATION_PENDING, session.meeting().state());
+        assertEquals(id(2), host.defendingSpeaker);
+        player(2).markDead();
+        session.meeting().tick(501);
+        assertEquals(MeetingState.DISCUSSION, session.meeting().state());
+        assertNull(host.defendingSpeaker);
+        assertEquals(1.0D, host.defendingGain);
+    }
+
+    @Test
+    void newMeetingClearsThePreviousDefender() {
+        session.nominate(id(1), id(2));
+        session.meeting().tick(500);
+        assertEquals(id(2), host.defendingSpeaker);
+        session.meeting().begin(501);
+        assertNull(host.defendingSpeaker);
+        assertEquals(1.0D, host.defendingGain);
+    }
+
+    @Test
+    void matchShutdownDuringDefenceClearsTheSpeaker() {
+        session.start();
+        session.beginMeetingForTesting(100);
+        session.beginMeetingDiscussion();
+        session.nominate(id(1), id(2));
+        session.meeting().tick(500);
+        assertEquals(id(2), host.defendingSpeaker);
+        session.shutdown();
+        assertNull(host.defendingSpeaker);
+        assertEquals(1.0D, host.defendingGain);
     }
 
     @Test

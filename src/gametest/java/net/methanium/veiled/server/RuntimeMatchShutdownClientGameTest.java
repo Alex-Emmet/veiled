@@ -54,7 +54,8 @@ public final class RuntimeMatchShutdownClientGameTest implements FabricClientGam
                     new net.methanium.veiled.acoustic.AcousticRuntime(runtime, topology),
                     new net.methanium.veiled.position.RuntimePositionPlan(java.util.Map.of()));
                 MinecraftMatchHost matchHost = new MinecraftMatchHost(server, prepared,
-                    new WorldLocation(server.overworld(), lobbyPosition), java.util.Map.of(playerId, player.getName().getString()));
+                    new WorldLocation(server.overworld(), lobbyPosition), java.util.Map.of(playerId, player.getName().getString()),
+                    ServerRuntime.get(server).voice());
                 try {
                     MinecraftPlayerAdapter.teleport(player, runtime, runtimePosition);
                     if (!player.level().dimension().equals(runtime.dimension())) {

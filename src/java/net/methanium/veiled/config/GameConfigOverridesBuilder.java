@@ -11,6 +11,7 @@ public final class GameConfigOverridesBuilder {
     public Integer maxNominationsByPlayer, maxNominationsOfPlayer, maxEarlyEndCallsByPlayer;
     public Long earlyEndVoteTicks;
     public Integer generalDayNumber;
+    public Double defenderVoiceGain;
 
     public static GameConfigOverridesBuilder from(GameConfigOverrides source) {
         if (source == null) source = GameConfigOverrides.none();
@@ -32,6 +33,7 @@ public final class GameConfigOverridesBuilder {
         b.maxEarlyEndCallsByPlayer = source.maxEarlyEndCallsByPlayer();
         b.earlyEndVoteTicks = source.earlyEndVoteTicks();
         b.generalDayNumber = source.generalDayNumber();
+        b.defenderVoiceGain = source.defenderVoiceGain();
         return b;
     }
 
@@ -41,6 +43,7 @@ public final class GameConfigOverridesBuilder {
             nightMinimumTicks, positionCorrectionGraceTicks, positionPullTicks, pullStrength, configuredExecutionSlots,
             deadYesVoteLimit, gameEndTicks, nominationDelayTicks, executionPositioningTicks, executionIntervalTicks,
             triggeredPromptTimeoutTicks, eventSplashTicks, votingPopupTicks, actionRejectedPopupTicks,
-            maxNominationsByPlayer, maxNominationsOfPlayer, maxEarlyEndCallsByPlayer, earlyEndVoteTicks, generalDayNumber);
+            maxNominationsByPlayer, maxNominationsOfPlayer, maxEarlyEndCallsByPlayer, earlyEndVoteTicks, generalDayNumber,
+            defenderVoiceGain);
     }
 }

@@ -23,6 +23,7 @@ import net.methanium.veiled.game.history.MeetingRecord;
 import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.game.role.RoleDefinition;
 import net.methanium.veiled.game.role.RoleInstance;
+import net.methanium.veiled.game.role.RoleRegistry;
 import net.methanium.veiled.game.role.RoleRoster;
 import net.methanium.veiled.game.role.RosterCounts;
 import net.methanium.veiled.game.role.RosterModifiers;
@@ -158,6 +159,148 @@ class WinConditionEvaluatorTest {
         assertEquals(StandardWinRules.BAD_FINAL_THREE_ID, outcome.ruleId());
     }
 
+    @Test
+    void generalDoesNotTriggerStandardFinalThreeByItself() {
+        var session = TestSessionFactory.createConfiguredRoles("general", "chef", "chef");
+
+        assertTrue(session.winConditions().evaluate().isEmpty());
+    }
+
+    @Test
+    void livingGeneralDoesNotSuppressAnotherLivingInstigator() {
+        var session = TestSessionFactory.createConfiguredRoles("general", "imp", "chef");
+
+        var outcome = session.winConditions().evaluate().orElseThrow();
+
+        assertEquals(Team.BAD, outcome.winningTeam());
+        assertEquals(StandardWinRules.BAD_FINAL_THREE_ID, outcome.ruleId());
+    }
+
+    @Test
+    void deadNormalInstigatorDoesNotProvideFinalThreeForLivingGeneral() {
+        var session = TestSessionFactory.createConfiguredRoles("general", "imp", "chef", "chef");
+        session.players().get(1).markDead();
+
+        assertTrue(session.winConditions().evaluate().isEmpty());
+    }
+
+    @Test
+    void generalWinsAtDeadlineWithoutMayorInterference() {
+        var session = TestSessionFactory.createConfiguredRoles("general", "chef", "chef");
+        while (session.round() < session.matchParameters().generalDeadlineDay()) session.advanceRound();
+        assertEquals(session.matchParameters().generalDeadlineDay(), session.round());
+        assertTrue(session.winConditions().evaluate().isEmpty());
+        session.ledger().meeting(new MeetingRecord(session.round(), 0));
+
+        var outcome = session.winConditions().evaluate().orElseThrow();
+
+        assertEquals(Team.BAD, outcome.winningTeam());
+        assertEquals("general_deadline", outcome.ruleId());
+    }
+
+    @Test
+    void mayorNoExecutionBeatsGeneralOnDeadlineAtFinalThree() {
+        var session = TestSessionFactory.createConfiguredRoles("general", "mayor", "chef");
+        while (session.round() < session.matchParameters().generalDeadlineDay()) session.advanceRound();
+        assertEquals(session.matchParameters().generalDeadlineDay(), session.round());
+        assertTrue(session.winConditions().evaluate().isEmpty());
+        session.ledger().meeting(new MeetingRecord(session.round(), 0));
+
+        var outcome = session.winConditions().evaluate().orElseThrow();
+
+        assertEquals(Team.GOOD, outcome.winningTeam());
+        assertEquals("mayor_no_execution", outcome.ruleId());
+    }
+
+    @Test
+    void preventedExecutionStillAllowsMayorToBeatGeneral() {
+        var session = TestSessionFactory.createConfiguredRoles("general", "mayor", "chef");
+        while (session.round() < session.matchParameters().generalDeadlineDay()) session.advanceRound();
+        var target = session.players().get(2);
+        session.ledger().execution(ExecutionRecord.prevented(session.round(), 0, target.id(), null, null));
+        session.ledger().meeting(new MeetingRecord(session.round(), 1));
+
+        var outcome = session.winConditions().evaluate().orElseThrow();
+
+        assertEquals(Team.GOOD, outcome.winningTeam());
+        assertEquals("mayor_no_execution", outcome.ruleId());
+    }
+
+    @Test
+    void successfulExecutionReleasesGeneralFromMayorHold() {
+        var session = TestSessionFactory.createConfiguredRoles("general", "mayor", "chef");
+        while (session.round() < session.matchParameters().generalDeadlineDay()) session.advanceRound();
+        var victim = session.players().get(2);
+        victim.markDead();
+        session.ledger().execution(ExecutionRecord.successful(session.round(), 0, victim.id(), null, 1L, null));
+        session.ledger().meeting(new MeetingRecord(session.round(), 1));
+
+        var outcome = session.winConditions().evaluate().orElseThrow();
+
+        assertEquals(Team.BAD, outcome.winningTeam());
+        assertEquals("general_deadline", outcome.ruleId());
+    }
+
+    @Test
+    void mayorSuppressesBothGeneralAndNormalFinalThree() {
+        var session = TestSessionFactory.createConfiguredRoles("general", "imp", "mayor");
+        while (session.round() < session.matchParameters().generalDeadlineDay()) session.advanceRound();
+        assertTrue(session.winConditions().evaluate().isEmpty());
+        session.ledger().meeting(new MeetingRecord(session.round(), 0));
+
+        var outcome = session.winConditions().evaluate().orElseThrow();
+
+        assertEquals(Team.GOOD, outcome.winningTeam());
+        assertEquals("mayor_no_execution", outcome.ruleId());
+    }
+
+    @Test
+    void successfulExecutionReleasesNormalFinalThreeBeforeGeneralDeadline() {
+        var session = TestSessionFactory.createConfiguredRoles("general", "imp", "mayor");
+        var victim = session.players().getFirst();
+        victim.markDead();
+        session.ledger().execution(ExecutionRecord.successful(session.round(), 0, victim.id(), null, 1L, null));
+        session.ledger().meeting(new MeetingRecord(session.round(), 1));
+
+        var outcome = session.winConditions().evaluate().orElseThrow();
+
+        assertEquals(Team.BAD, outcome.winningTeam());
+        assertEquals(StandardWinRules.BAD_FINAL_THREE_ID, outcome.ruleId());
+    }
+
+    @Test
+    void deadMayorSuppressesNeitherGeneralNorNormalFinalThree() {
+        var session = TestSessionFactory.createConfiguredRoles("general", "imp", "mayor", "chef");
+        session.players().get(2).markDead();
+
+        assertEquals(StandardWinRules.BAD_FINAL_THREE_ID,
+            session.winConditions().evaluate().orElseThrow().ruleId());
+
+        while (session.round() < session.matchParameters().generalDeadlineDay()) session.advanceRound();
+        session.ledger().meeting(new MeetingRecord(session.round(), 0));
+
+        var outcome = session.winConditions().evaluate().orElseThrow();
+        assertEquals(Team.BAD, outcome.winningTeam());
+        assertEquals("general_deadline", outcome.ruleId());
+    }
+
+    @Test
+    void successfulExecutionConsumesMayorFinalThreeHoldForRound() {
+        var session = TestSessionFactory.createConfiguredRoles("general", "mayor", "chef");
+        while (session.round() < session.matchParameters().generalDeadlineDay()) session.advanceRound();
+        var victim = session.players().get(2);
+        victim.markDead();
+        session.ledger().execution(ExecutionRecord.successful(session.round(), 0, victim.id(), null, 1L, null));
+        victim.revive();
+        assertEquals(3, session.players().stream().filter(net.methanium.veiled.game.player.GamePlayer::alive).count());
+        session.ledger().meeting(new MeetingRecord(session.round(), 1));
+
+        var outcome = session.winConditions().evaluate().orElseThrow();
+
+        assertEquals(Team.BAD, outcome.winningTeam());
+        assertEquals("general_deadline", outcome.ruleId());
+    }
+
     private static void assign(GameSession session, RoleDefinition role) {
         for (var player : session.players()) player.setRole(new RoleInstance(role));
     }
@@ -171,10 +314,10 @@ class WinConditionEvaluatorTest {
     }
 
     private static RoleDefinition mayorRole(boolean noExecution) {
-        List<RoleWinRule> wins = new ArrayList<>();
-        if (noExecution) wins.add(StandardWinRules.MAYOR_NO_EXECUTION);
-        return role("mayor", Team.GOOD, RoleArchetype.VILLAGER, wins,
-            List.of(StandardWinRules.MAYOR_FINAL_THREE_HOLD));
+        RoleRegistry.initialize();
+        var mayor = RoleRegistry.get("mayor");
+        return role("mayor", Team.GOOD, RoleArchetype.VILLAGER, noExecution ? mayor.winRules() : List.of(),
+            mayor.winSuppressions());
     }
 
     private static RoleDefinition saintRole() {

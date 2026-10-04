@@ -149,10 +149,12 @@ public final class PlayerViewService {
             && ability.definition().resolutionTiming() == net.methanium.veiled.game.ability.ResolutionTiming.IMMEDIATE
             && decisionState == NightDecisionState.SELECTED;
         boolean manual = ability.definition().actionWindow() != ActionWindow.NONE;
+        boolean selectionLocked = ability.definition().actionWindow() == ActionWindow.NIGHT
+            && session.actions().nightSelectionLocked(viewer.id());
         boolean available = manual && !completedImmediateNightDecision && ability.hasUses()
             && lifeAllowed(viewer, ability.definition().ownerLifePolicy())
             && windowAllowed(session.phase(), ability.definition().actionWindow())
-            && !session.actions().selectionLocked(viewer.id())
+            && !selectionLocked
             && !session.statuses().hasFlag(viewer, StatusFlag.BLOCK_ACTIVE_ABILITIES)
             && ability.definition().availabilityRule().available(
                 new AbilityAvailabilityContext(session, viewer, ability, null));
@@ -165,7 +167,7 @@ public final class PlayerViewService {
             selected == null ? null : AbilityTargetData.from(selected),
             ability.definition().choiceRequirement(),
             decisionState,
-            session.actions().selectionLocked(viewer.id()), manual, available
+            selectionLocked, manual, available
         );
     }
 

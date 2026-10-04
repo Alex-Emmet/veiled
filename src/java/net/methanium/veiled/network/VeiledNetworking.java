@@ -28,6 +28,8 @@ public final class VeiledNetworking {
     private VeiledNetworking() {}
 
     public static void registerPayloadTypes() {
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.VoiceGainSnapshotPayload.TYPE,
+            net.methanium.veiled.network.payload.VoiceGainSnapshotPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(
             net.methanium.veiled.network.payload.MapEditorActionPayload.TYPE,
             net.methanium.veiled.network.payload.MapEditorActionPayload.CODEC);

@@ -66,4 +66,22 @@ class GameConfigResolverTest {
         assertEquals(effective, GameConfigBuilder.from(effective).build());
         assertEquals(6, GameConfigResolver.resolve(defaults, GameConfigOverrides.all(effective)).generalDayNumber());
     }
+
+    @Test
+    void defenderGainPassesThroughSettingsAndRejectsAttenuationOrNonFiniteValues() {
+        GameConfig defaults = GameConfigs.standard();
+        assertEquals(1.0D, defaults.defenderVoiceGain());
+        var overrides = GameConfigOverridesBuilder.from(GameConfigOverrides.none());
+        GameSettingKey.DEFENDER_VOICE_GAIN.setOverride(overrides, "2.5");
+        GameConfig effective = GameConfigResolver.resolve(defaults, GameConfigOverridesBuilder.from(overrides.build()).build());
+        assertEquals(2.5D, effective.defenderVoiceGain());
+        assertEquals(effective, GameConfigBuilder.from(effective).build());
+        assertEquals(effective, GameConfigResolver.resolve(defaults, GameConfigOverrides.all(effective)));
+        GameSettingKey.DEFENDER_VOICE_GAIN.clearOverride(overrides);
+        assertEquals(defaults, GameConfigResolver.resolve(defaults, overrides.build()));
+        for (String invalid : java.util.List.of("0.5", "NaN", "Infinity")) {
+            assertThrows(ConfigValidationException.class,
+                () -> GameConfigEditor.set(defaults, GameSettingKey.DEFENDER_VOICE_GAIN, invalid));
+        }
+    }
 }

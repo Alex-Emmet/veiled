@@ -59,8 +59,8 @@ public final class CoreRoles {
             List.of(RoleModifierBinding.aliveOnly(soldierImmunity())), RoleSetupHooks.NONE);
         register("mayor", RoleArchetype.VILLAGER, Team.GOOD, scores(1, 4, 4), List.of(), RosterModifiers.NONE,
             List.of(), List.of(RoleModifierBinding.aliveOnly(mayorInterceptor())), List.of(), List.of(),
-            RoleSetupHooks.NONE, List.of(StandardWinRules.MAYOR_NO_EXECUTION),
-            List.of(StandardWinRules.MAYOR_FINAL_THREE_HOLD));
+            RoleSetupHooks.NONE, List.of(CoreAdditionalRoleRules.MAYOR_NO_EXECUTION),
+            List.of(CoreAdditionalRoleRules.MAYOR_FINAL_THREE_HOLD));
         villager("grandmother", scores(1, 4, 3), List.of("grandmother_setup", "grandmother_death"),
             RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
         villager("gambler", scores(2, 4, 3), "gambler_guess");
@@ -156,7 +156,7 @@ public final class CoreRoles {
             scores(2, 3, RoleScores.MIMICRY_NOT_APPLICABLE), List.of("goblin_activate"), RosterModifiers.NONE,
             List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE, List.of(), List.of());
         instigator("adder", scores(3, 3, RoleScores.MIMICRY_NOT_APPLICABLE), "adder_poison");
-        instigator("general", scores(4, 1, RoleScores.MIMICRY_NOT_APPLICABLE),
+        instigatorWithoutStandardFinalThree("general", scores(4, 1, RoleScores.MIMICRY_NOT_APPLICABLE),
             List.of(CoreAdditionalRoleRules.GENERAL_WIN));
         RoleRegistry.register(new RoleDefinition("lookout", text("lookout"), Team.GOOD, RoleArchetype.VILLAGER,
             List.of("lookout_info"), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(),
@@ -356,8 +356,9 @@ public final class CoreRoles {
         instigator(id, scores, RosterModifiers.NONE, List.of(), abilities);
     }
 
-    private static void instigator(String id, RoleScores scores, List<RoleWinRule> winRules, String... abilities) {
-        instigator(id, scores, RosterModifiers.NONE, List.of(), winRules, List.of(), RoleSetupHooks.NONE, abilities);
+    private static void instigatorWithoutStandardFinalThree(String id, RoleScores scores,
+            List<RoleWinRule> winRules, String... abilities) {
+        registerInstigator(id, scores, RosterModifiers.NONE, List.of(), winRules, List.of(), RoleSetupHooks.NONE, abilities);
     }
 
     private static void instigator(String id, RoleScores scores, RoleSetupHook setup, String... abilities) {
@@ -370,6 +371,15 @@ public final class CoreRoles {
     }
 
     private static void instigator(String id, RoleScores scores, RosterModifier modifier,
+            List<RoleModifierBinding<net.methanium.veiled.game.death.LethalReplacementRule>> replacements,
+            List<RoleWinRule> extraWinRules, List<WinSuppressionRule> suppressions, RoleSetupHook setup, String... abilities) {
+        List<RoleWinRule> winRules = new ArrayList<>();
+        winRules.add(StandardWinRules.BAD_FINAL_THREE);
+        winRules.addAll(extraWinRules);
+        registerInstigator(id, scores, modifier, replacements, winRules, suppressions, setup, abilities);
+    }
+
+    private static void registerInstigator(String id, RoleScores scores, RosterModifier modifier,
             List<RoleModifierBinding<net.methanium.veiled.game.death.LethalReplacementRule>> replacements,
             List<RoleWinRule> winRules, List<WinSuppressionRule> suppressions, RoleSetupHook setup, String... abilities) {
         List<String> all = new ArrayList<>();

@@ -15,11 +15,15 @@ import net.methanium.veiled.network.payload.RosterSetupPayload;
 import net.methanium.veiled.client.screen.RosterSetupScreen;
 import net.methanium.veiled.client.screen.RoleInfoScreen;
 import net.minecraft.client.gui.screens.Screen;
+import net.methanium.veiled.network.payload.VoiceGainSnapshotPayload;
+import net.methanium.veiled.voice.ClientVoiceGainState;
 
 public final class VeiledClientNetworking {
     private VeiledClientNetworking() {}
 
     public static void register() {
+        ClientPlayNetworking.registerGlobalReceiver(VoiceGainSnapshotPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> ClientVoiceGainState.replace(payload.gains())));
         ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.BookReferencePayload.TYPE,
             (payload, context) -> context.client().execute(() -> {
                 if (!ClientBookReferenceState.update(payload.view())) return;

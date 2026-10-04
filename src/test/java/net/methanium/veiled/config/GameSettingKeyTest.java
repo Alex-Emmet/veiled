@@ -26,7 +26,7 @@ class GameSettingKeyTest {
                     default -> ((Long) key.value(GameConfigs.standard())) == 40L ? "60" : "40";
                 };
                 case INTEGER -> key == GameSettingKey.CONFIGURED_EXECUTION_SLOTS ? "3" : "4";
-                case DECIMAL -> "0.42";
+                case DECIMAL -> key == GameSettingKey.DEFENDER_VOICE_GAIN ? "1.42" : "0.42";
             };
             GameConfig updated = GameConfigEditor.set(GameConfigs.standard(), key, raw);
             assertNotNull(key.value(updated), key.id());

@@ -12,6 +12,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.scores.PlayerTeam;
 import net.minecraft.world.scores.Scoreboard;
+import net.methanium.veiled.voice.VoicePolicyService;
 
 public final class MinecraftPresentation implements MatchPresentation {
     private static final String MATCH_TEAM_NAME = "veiled_game";
@@ -19,12 +20,15 @@ public final class MinecraftPresentation implements MatchPresentation {
     private final GameSession session;
     private final MinecraftServer server;
     private final MinecraftMatchHost minecraft;
+    private final VoicePolicyService voice;
     private final PublicLifeState publicLife = new PublicLifeState();
 
-    public MinecraftPresentation(GameSession session, MinecraftServer server, MinecraftMatchHost minecraft) {
+    public MinecraftPresentation(GameSession session, MinecraftServer server, MinecraftMatchHost minecraft,
+            VoicePolicyService voice) {
         this.session = session;
         this.server = server;
         this.minecraft = minecraft;
+        this.voice = voice;
     }
 
     public void beginMatch() {
@@ -71,6 +75,7 @@ public final class MinecraftPresentation implements MatchPresentation {
     }
 
     public void endMatch() {
+        voice.clearDefendingSpeaker();
         for (GamePlayer gamePlayer : session.players()) {
             ServerPlayer player = minecraft.player(gamePlayer.id());
             if (player != null) player.setInvisible(false);
@@ -104,6 +109,16 @@ public final class MinecraftPresentation implements MatchPresentation {
     public void setNomineeGlow(UUID id, boolean glowing) {
         ServerPlayer player = minecraft.player(id);
         if (player != null) player.setGlowingTag(glowing);
+    }
+
+    @Override
+    public void setDefendingSpeaker(UUID playerId, double gain) {
+        voice.setDefendingSpeaker(playerId, gain);
+    }
+
+    @Override
+    public void clearDefendingSpeaker() {
+        voice.clearDefendingSpeaker();
     }
 
     public void splash(UUID id, String title, String subtitle) {

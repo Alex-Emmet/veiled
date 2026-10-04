@@ -7,6 +7,7 @@ import net.methanium.veiled.client.hud.PauseMenuTweaks;
 import net.methanium.veiled.client.hud.VeiledHud;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.methanium.veiled.client.animation.VeiledHandAnimations;
+import net.methanium.veiled.voice.ClientVoiceGainState;
 
 public final class VeiledClient
         implements ClientModInitializer {
@@ -35,6 +36,7 @@ public final class VeiledClient
             ClientGameSettingsState.clear();
             ClientMapEditorState.clear();
             ClientHandState.clear();
+            ClientVoiceGainState.clear();
             VeiledHandAnimations.clear();
             PointingNomination.clear();
             net.methanium.veiled.debug.MemoryDiagnostics.logJvm("client-disconnect");

@@ -104,14 +104,31 @@ class CoreContentTest {
         RoleRegistry.initialize();
 
         var mayor = RoleRegistry.get("mayor");
-        assertTrue(mayor.winSuppressions().stream()
-            .anyMatch(rule -> rule == net.methanium.veiled.game.win.StandardWinRules.MAYOR_FINAL_THREE_HOLD));
+        var hold = mayor.winSuppressions().stream()
+            .filter(rule -> rule.id().equals("mayor_final_three_hold")).findFirst().orElseThrow();
+        assertTrue(hold.suppressedRuleIds().contains(
+            net.methanium.veiled.game.win.StandardWinRules.BAD_FINAL_THREE_ID));
+        assertTrue(hold.suppressedRuleIds().contains("general_deadline"));
 
         var moonchild = AbilityRegistry.get("moonchild_resolve");
         assertEquals(OwnerLifePolicy.DEAD_ONLY, moonchild.ownerLifePolicy());
         assertEquals(ResolutionStep.PROTECTION_AND_LETHAL, moonchild.resolutionStep());
         assertEquals(ActionVisibility.PUBLIC, AbilityRegistry.get("moonchild_choice").actionVisibility());
         assertEquals(ActionVisibility.PRIVATE, AbilityRegistry.get("ravenkeeper_info").actionVisibility());
+    }
+
+    @Test
+    void onlyNormalInstigatorsProvideStandardFinalThreeVictory() {
+        RoleRegistry.initialize();
+
+        for (var role : RoleRegistry.all().stream()
+                .filter(role -> role.archetype() == net.methanium.veiled.game.role.RoleArchetype.INSTIGATOR)
+                .filter(role -> !role.id().startsWith("test_")).toList()) {
+            assertEquals(!role.id().equals("general"), role.winRules().stream().anyMatch(rule ->
+                rule.id().equals(net.methanium.veiled.game.win.StandardWinRules.BAD_FINAL_THREE_ID)), role.id());
+        }
+        assertEquals(List.of("general_deadline"), RoleRegistry.get("general").winRules().stream()
+            .map(net.methanium.veiled.game.win.RoleWinRule::id).toList());
     }
 
     @Test

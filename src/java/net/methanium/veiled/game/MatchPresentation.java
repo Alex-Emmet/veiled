@@ -10,6 +10,8 @@ public interface MatchPresentation {
     boolean publiclyAlive(UUID playerId);
     void endMatch();
     void setNomineeGlow(UUID playerId, boolean glowing);
+    void setDefendingSpeaker(UUID playerId, double gain);
+    void clearDefendingSpeaker();
     void splash(UUID playerId, String title, String subtitle);
     default void splash(UUID playerId, String title, String subtitle, String argument) {
         splash(playerId, title, subtitle);

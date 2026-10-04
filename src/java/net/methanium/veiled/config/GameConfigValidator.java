@@ -37,6 +37,8 @@ public final class GameConfigValidator {
         if (config.maxEarlyEndCallsByPlayer() < 1) issues.add(new ConfigValidationIssue("early_end_limit_not_positive"));
         if (config.earlyEndVoteTicks() <= 0) issues.add(new ConfigValidationIssue("early_end_duration_not_positive"));
         if (config.generalDayNumber() < 0) issues.add(new ConfigValidationIssue("general_day_negative"));
+        if (!Double.isFinite(config.defenderVoiceGain()) || config.defenderVoiceGain() < 1.0D)
+            issues.add(new ConfigValidationIssue("defender_voice_gain_below_unity"));
         return List.copyOf(issues);
     }
 }

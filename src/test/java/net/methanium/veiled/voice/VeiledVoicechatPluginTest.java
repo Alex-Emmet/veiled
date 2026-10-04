@@ -15,7 +15,11 @@ import de.maxhenkel.voicechat.api.events.*;
 import net.methanium.veiled.acoustic.AcousticVoiceSnapshot;
 
 class VeiledVoicechatPluginTest {
-    @AfterEach void clearBridge() { VeiledVoiceRouting.clear(); }
+    @AfterEach void clearBridge() {
+        VeiledVoiceRouting.clear();
+        VoiceModerationBridge.clear();
+        ClientVoiceGainState.clear();
+    }
 
     private static <T> T proxy(Class<T> type, java.lang.reflect.InvocationHandler handler) {
         return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, handler));
@@ -52,9 +56,65 @@ class VeiledVoicechatPluginTest {
     @Test void registersEveryRequiredVoiceEvent() {
         var handlers = events();
         assertTrue(handlers.containsKey(VoiceDistanceEvent.class));
+        assertTrue(handlers.containsKey(MicrophonePacketEvent.class));
+        assertTrue(handlers.containsKey(ClientReceiveSoundEvent.EntitySound.class));
         assertTrue(handlers.containsKey(EntitySoundPacketEvent.class));
         assertTrue(handlers.containsKey(LocationalSoundPacketEvent.class));
         assertTrue(handlers.containsKey(StaticSoundPacketEvent.class));
+    }
+
+    @Test void microphoneMuteWorksWithoutAnAcousticMatch() {
+        UUID muted = UUID.randomUUID();
+        VoiceModerationBridge.publish(new VoiceModerationSnapshot(Set.of(muted)));
+        assertEquals(AcousticVoiceSnapshot.empty(), VeiledVoiceRouting.snapshot());
+        for (UUID speaker : new UUID[]{muted, UUID.randomUUID(), null}) {
+            boolean[] cancelled = {false};
+            var event = proxy(MicrophonePacketEvent.class, (ignored, method, arguments) -> switch (method.getName()) {
+                case "getSenderConnection" -> speaker == null ? null : connection(speaker);
+                case "cancel" -> { cancelled[0] = true; yield true; }
+                default -> throw new AssertionError("Unexpected voice-thread access: " + method.getName());
+            });
+            deliver(MicrophonePacketEvent.class, event);
+            assertEquals(muted.equals(speaker), cancelled[0]);
+        }
+    }
+
+    @Test void clientGainAmplifiesAndSaturatesDecodedSamples() {
+        UUID speaker = UUID.randomUUID();
+        ClientVoiceGainState.replace(Map.of(speaker, 2.0D));
+        short[] input = {100, -100, 20_000, -20_000, 0};
+        short[][] replacement = {null};
+        var event = proxy(ClientReceiveSoundEvent.EntitySound.class, (ignored, method, arguments) -> switch (method.getName()) {
+            case "getEntityId" -> speaker;
+            case "getRawAudio" -> input;
+            case "setRawAudio" -> { replacement[0] = (short[]) arguments[0]; yield null; }
+            default -> throw new AssertionError("Unexpected audio-thread access: " + method.getName());
+        });
+        deliver(ClientReceiveSoundEvent.EntitySound.class, event);
+        assertArrayEquals(new short[]{200, -200, Short.MAX_VALUE, Short.MIN_VALUE, 0}, replacement[0]);
+        assertArrayEquals(new short[]{100, -100, 20_000, -20_000, 0}, input);
+    }
+
+    @Test void unityGainDoesNotReadOrReplaceAudio() {
+        UUID speaker = UUID.randomUUID();
+        for (Map<UUID, Double> gains : java.util.List.of(Map.<UUID, Double>of(), Map.of(speaker, 1.0D))) {
+            ClientVoiceGainState.replace(gains);
+            var event = proxy(ClientReceiveSoundEvent.EntitySound.class, (ignored, method, arguments) -> {
+                if (method.getName().equals("getEntityId")) return speaker;
+                throw new AssertionError("Unity gain must leave the audio path untouched: " + method.getName());
+            });
+            deliver(ClientReceiveSoundEvent.EntitySound.class, event);
+        }
+    }
+
+    @Test void replacingGainSnapshotRemovesStaleEntries() {
+        UUID speaker = UUID.randomUUID();
+        var gains = new HashMap<>(Map.of(speaker, 2.0D));
+        ClientVoiceGainState.replace(gains);
+        gains.clear();
+        assertEquals(2.0D, ClientVoiceGainState.gain(speaker));
+        ClientVoiceGainState.replace(Map.of());
+        assertEquals(1.0D, ClientVoiceGainState.gain(speaker));
     }
 
     @Test void entityProximityUsesAcousticSnapshot() {

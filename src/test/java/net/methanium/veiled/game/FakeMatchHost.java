@@ -9,6 +9,8 @@ final class FakeMatchHost implements MatchHost {
     record PublicSplash(String title, String subtitle) {}
     final java.util.List<PublicSplash> publicSplashes = new java.util.ArrayList<>();
     private final java.util.Set<UUID> revealed = new java.util.HashSet<>();
+    UUID defendingSpeaker;
+    double defendingGain = 1.0D;
     private final PlayerMovementPort movement = new PlayerMovementPort() {
         public boolean online(UUID player) { return false; }
         public boolean inside(UUID player, net.methanium.veiled.position.PositionConstraint constraint) { return false; }
@@ -47,8 +49,16 @@ final class FakeMatchHost implements MatchHost {
                 var player = session.findPlayer(playerId);
                 return player != null && (player.alive() || !revealed.contains(playerId));
             }
-            public void endMatch() {}
+            public void endMatch() { clearDefendingSpeaker(); }
             public void setNomineeGlow(UUID playerId, boolean glowing) {}
+            public void setDefendingSpeaker(UUID playerId, double gain) {
+                defendingSpeaker = playerId;
+                defendingGain = gain;
+            }
+            public void clearDefendingSpeaker() {
+                defendingSpeaker = null;
+                defendingGain = 1.0D;
+            }
             public void splash(UUID playerId, String title, String subtitle) {}
             public void splashAll(String title, String subtitle) { publicSplashes.add(new PublicSplash(title, subtitle)); }
             public void splashAll(String title, String subtitle, String argument) {}

@@ -63,7 +63,7 @@ public final class MapStore {
             JsonObject defaults = json.getAsJsonObject("gameDefaults");
             JsonObject standard = GSON.toJsonTree(net.methanium.veiled.config.GameConfigs.standard()).getAsJsonObject();
             for (String key : List.of("maxNominationsByPlayer", "maxNominationsOfPlayer",
-                    "maxEarlyEndCallsByPlayer", "earlyEndVoteTicks")) {
+                    "maxEarlyEndCallsByPlayer", "earlyEndVoteTicks", "defenderVoiceGain")) {
                 if (!defaults.has(key)) defaults.add(key, standard.get(key));
             }
         }

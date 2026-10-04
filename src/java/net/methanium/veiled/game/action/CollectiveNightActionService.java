@@ -105,7 +105,7 @@ public final class CollectiveNightActionService {
     public boolean nightComplete(UUID participant) { return decisionState(participant) != NightDecisionState.UNRESOLVED; }
 
     public boolean selectionLocked(UUID participant) {
-        return lockedHydra != null || session.actions().selectionLocked(participant);
+        return lockedHydra != null || session.actions().nightSelectionLocked(participant);
     }
 
     public List<UUID> unresolvedRequiredIds(UUID participant) {

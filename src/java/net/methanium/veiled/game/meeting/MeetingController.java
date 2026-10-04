@@ -62,6 +62,7 @@ public final class MeetingController {
     }
 
     public void begin(long tick, long carriedDayTicks) {
+        session.presentation().clearDefendingSpeaker();
         clearPendingNomineePresentation();
         state = MeetingState.POSITIONING;
         voting.currentVote = null;
@@ -165,6 +166,7 @@ public final class MeetingController {
         session.positionController().lockAllCurrentAssignments(PositionLockMode.CORRECTIVE);
         nominationEndTick = TickMath.deadline(tick, session.config().nominationDelayTicks());
         state = MeetingState.NOMINATION_PENDING;
+        session.presentation().setDefendingSpeaker(currentNomination.nominee(), session.config().defenderVoiceGain());
         session.views().publishAll();
     }
 
@@ -222,6 +224,7 @@ public final class MeetingController {
 
     private boolean cancelDeadNomination(long tick) {
         if (currentNomination == null || !session.player(currentNomination.nominee()).alive()) {
+            session.presentation().clearDefendingSpeaker();
             clearPendingNomineePresentation();
             currentNomination = null;
             state = MeetingState.DISCUSSION;
@@ -468,6 +471,7 @@ public final class MeetingController {
 
     private void finishMeeting() {
         if (endingMeeting || state == MeetingState.FINISHED) return;
+        session.presentation().clearDefendingSpeaker();
         executionBoard.clear();
         state = MeetingState.FINISHED;
         endingMeeting = true;

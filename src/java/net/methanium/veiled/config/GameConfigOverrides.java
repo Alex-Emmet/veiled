@@ -10,11 +10,12 @@ public record GameConfigOverrides(
     Long votingPopupTicks, Long actionRejectedPopupTicks,
     Integer maxNominationsByPlayer, Integer maxNominationsOfPlayer, Integer maxEarlyEndCallsByPlayer,
     Long earlyEndVoteTicks,
-    Integer generalDayNumber
+    Integer generalDayNumber,
+    Double defenderVoiceGain
 ) {
     public static GameConfigOverrides none() {
         return new GameConfigOverrides(null, null, null, null, null, null, null, null, null, null,
-            null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+            null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     public static GameConfigOverrides all(GameConfig config) {
@@ -26,6 +27,7 @@ public record GameConfigOverrides(
             config.gameEndTicks(), config.nominationDelayTicks(), config.executionPositioningTicks(),
             config.executionIntervalTicks(), config.triggeredPromptTimeoutTicks(), config.eventSplashTicks(),
             config.votingPopupTicks(), config.actionRejectedPopupTicks(), config.maxNominationsByPlayer(),
-            config.maxNominationsOfPlayer(), config.maxEarlyEndCallsByPlayer(), config.earlyEndVoteTicks(), config.generalDayNumber());
+            config.maxNominationsOfPlayer(), config.maxEarlyEndCallsByPlayer(), config.earlyEndVoteTicks(), config.generalDayNumber(),
+            config.defenderVoiceGain());
     }
 }

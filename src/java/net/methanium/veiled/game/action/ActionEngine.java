@@ -157,7 +157,7 @@ public final class ActionEngine {
         return player.abilities().stream().anyMatch(ability -> ability.instanceId().equals(abilityInstanceId));
     }
 
-    public boolean selectionLocked(UUID player) {
+    public boolean nightSelectionLocked(UUID player) {
         return finalizedPlayers.contains(player);
     }
 
@@ -247,7 +247,7 @@ public final class ActionEngine {
             throw new GameRuleException("NOT_NIGHT");
         }
         GamePlayer player = session.player(playerId);
-        if (selectionLocked(playerId)) throw new GameRuleException("NIGHT_CHOICES_LOCKED");
+        if (nightSelectionLocked(playerId)) throw new GameRuleException("NIGHT_CHOICES_LOCKED");
         AbilityInstance ability = session.findAbility(player, abilityInstanceId);
         if (!nightDecisionApplies(player, ability) && !nightIntents.containsKey(abilityInstanceId)
                 && !selectionConsumption.contains(abilityInstanceId)) {
@@ -266,7 +266,7 @@ public final class ActionEngine {
             throw new GameRuleException("NOT_NIGHT");
         }
         GamePlayer player = session.player(playerId);
-        if (selectionLocked(playerId)) throw new GameRuleException("NIGHT_CHOICES_LOCKED");
+        if (nightSelectionLocked(playerId)) throw new GameRuleException("NIGHT_CHOICES_LOCKED");
         session.findAbility(player, abilityInstanceId);
         if (completedImmediateNightSelections.containsKey(abilityInstanceId)) {
             throw new GameRuleException("NIGHT_ACTION_ALREADY_USED");
@@ -336,7 +336,7 @@ public final class ActionEngine {
             }
             case NIGHT -> {
                 if (session.phase() != MatchPhase.NIGHT_SELECTION) throw new GameRuleException("NOT_NIGHT");
-                if (selectionLocked(player.id())) throw new GameRuleException("NIGHT_CHOICES_LOCKED");
+                if (nightSelectionLocked(player.id())) throw new GameRuleException("NIGHT_CHOICES_LOCKED");
             }
             case NONE -> throw new GameRuleException("ABILITY_NOT_MANUAL");
         }

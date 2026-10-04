@@ -41,6 +41,7 @@ import net.methanium.veiled.world.WorldPurpose;
 import net.methanium.veiled.world.WorldTemplateStore;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.methanium.veiled.voice.VoicePolicyService;
 
 public final class GameManager {
     private final ServerNextTickQueue nextTick = new ServerNextTickQueue();
@@ -53,6 +54,7 @@ public final class GameManager {
     final MinecraftServer server;
 
     final HandStateService hands = new HandStateService();
+    final VoicePolicyService voice;
     final WaitingRosterStore waitingRosterStore;
     final WaitingRoster waitingRoster;
     final MapRepository maps;
@@ -115,7 +117,8 @@ public final class GameManager {
             net.methanium.veiled.Veiled.LOGGER.warn(
                 "Repaired {} player data file(s) that referenced disposable Veiled runtime dimensions", repaired);
         }
-        sessions = new GameSessionFactory(server, hands, worldHost, MatchAuditStore.defaultStore(), content);
+        voice = new VoicePolicyService(server);
+        sessions = new GameSessionFactory(server, hands, worldHost, MatchAuditStore.defaultStore(), voice, content);
         editorRuntimes = new EditorRuntimeRegistry();
         var editorPublisher = new net.methanium.veiled.network.MapEditorViewPublisher(server, editorRuntimes);
         mapAdmin = new MapAdministrationService(new MapEditorService(maps, editorRuntimes, editorPublisher),
@@ -222,6 +225,7 @@ public final class GameManager {
     public void toggleHand(UUID playerId, HandState gesture) { connections.toggleHand(playerId, gesture); }
 
     public HandStateService hands() { return hands; }
+    public VoicePolicyService voice() { return voice; }
     public GameState state() { return session() == null ? GameState.WAITING : GameState.PLAYING; }
     public GameSession session() { return startup.activeMatch == null ? null : startup.activeMatch.session(); }
     public List<net.methanium.veiled.debug.AuditEntry> auditEntries() {
@@ -480,6 +484,8 @@ public final class GameManager {
     }
 
     public void resynchronize(UUID playerId) {
+        ServerPlayer player = server.getPlayerList().getPlayer(playerId);
+        if (player != null) voice.synchronize(player);
         if (session() != null) session().views().publish(playerId);
     }
 
@@ -516,6 +522,7 @@ public final class GameManager {
         try {
             shutdown.shutdown();
         } finally {
+            voice.shutdown();
             worldHost.shutdown();
             net.methanium.veiled.voice.VeiledVoiceRouting.clear();
             int discarded = nextTick.clear(server);

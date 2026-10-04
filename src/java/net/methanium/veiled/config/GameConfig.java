@@ -28,8 +28,25 @@ public record GameConfig(
     int maxNominationsOfPlayer,
     int maxEarlyEndCallsByPlayer,
     long earlyEndVoteTicks,
-    int generalDayNumber
+    int generalDayNumber,
+    double defenderVoiceGain
 ) {
+    public GameConfig(long morningTicks, long freeDayTicks, long meetingPositioningTicks, long meetingTicks,
+            long postNominationMinimumTicks, long voterTurnMinTicks, long voterTurnMaxTicks, long voterTurnStepTicks,
+            long returnHomeTicks, long nightMinimumTicks, long positionCorrectionGraceTicks, long positionPullTicks,
+            double pullStrength, int configuredExecutionSlots, int deadYesVoteLimit, long gameEndTicks,
+            long nominationDelayTicks, long executionPositioningTicks, long executionIntervalTicks,
+            long triggeredPromptTimeoutTicks, long eventSplashTicks, long votingPopupTicks,
+            long actionRejectedPopupTicks, int maxNominationsByPlayer, int maxNominationsOfPlayer,
+            int maxEarlyEndCallsByPlayer, long earlyEndVoteTicks, int generalDayNumber) {
+        this(morningTicks, freeDayTicks, meetingPositioningTicks, meetingTicks, postNominationMinimumTicks,
+            voterTurnMinTicks, voterTurnMaxTicks, voterTurnStepTicks, returnHomeTicks, nightMinimumTicks,
+            positionCorrectionGraceTicks, positionPullTicks, pullStrength, configuredExecutionSlots,
+            deadYesVoteLimit, gameEndTicks, nominationDelayTicks, executionPositioningTicks,
+            executionIntervalTicks, triggeredPromptTimeoutTicks, eventSplashTicks, votingPopupTicks,
+            actionRejectedPopupTicks, maxNominationsByPlayer, maxNominationsOfPlayer,
+            maxEarlyEndCallsByPlayer, earlyEndVoteTicks, generalDayNumber, 1.0D);
+    }
     public GameConfig(long morningTicks, long freeDayTicks, long meetingPositioningTicks, long meetingTicks,
             long postNominationMinimumTicks, long voterTurnMinTicks, long voterTurnMaxTicks, long voterTurnStepTicks,
             long returnHomeTicks, long nightMinimumTicks, long positionCorrectionGraceTicks, long positionPullTicks,

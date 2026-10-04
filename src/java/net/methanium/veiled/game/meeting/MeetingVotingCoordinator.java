@@ -174,6 +174,7 @@ final class MeetingVotingCoordinator {
     }
 
     void startVote(UUID nominee, long tick) {
+        session.presentation().clearDefendingSpeaker();
         currentVote = new VoteSession(meeting.currentNomination, createVotingOrder(nominee));
         currentVote.setProgress(new VoteResolver().resolveProgress(session, currentVote));
         meeting.state = MeetingState.VOTING;

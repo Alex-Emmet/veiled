@@ -11,6 +11,7 @@ public final class GameConfigBuilder {
     public int maxNominationsByPlayer, maxNominationsOfPlayer, maxEarlyEndCallsByPlayer;
     public long earlyEndVoteTicks;
     public int generalDayNumber;
+    public double defenderVoiceGain;
 
     public static GameConfigBuilder from(GameConfig source) {
         var b = new GameConfigBuilder();
@@ -32,6 +33,7 @@ public final class GameConfigBuilder {
         b.maxEarlyEndCallsByPlayer = source.maxEarlyEndCallsByPlayer();
         b.earlyEndVoteTicks = source.earlyEndVoteTicks();
         b.generalDayNumber = source.generalDayNumber();
+        b.defenderVoiceGain = source.defenderVoiceGain();
         return b;
     }
 
@@ -42,7 +44,8 @@ public final class GameConfigBuilder {
             configuredExecutionSlots, deadYesVoteLimit, gameEndTicks, nominationDelayTicks,
             executionPositioningTicks, executionIntervalTicks, triggeredPromptTimeoutTicks,
             eventSplashTicks, votingPopupTicks, actionRejectedPopupTicks,
-            maxNominationsByPlayer, maxNominationsOfPlayer, maxEarlyEndCallsByPlayer, earlyEndVoteTicks, generalDayNumber);
+            maxNominationsByPlayer, maxNominationsOfPlayer, maxEarlyEndCallsByPlayer, earlyEndVoteTicks, generalDayNumber,
+            defenderVoiceGain);
         GameConfigValidator.validate(result);
         return result;
     }

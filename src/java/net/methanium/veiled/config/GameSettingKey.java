@@ -30,7 +30,8 @@ public enum GameSettingKey {
     MAX_NOMINATIONS_OF_PLAYER("maxNominationsOfPlayer", SettingType.INTEGER, GameConfig::maxNominationsOfPlayer, GameConfigOverrides::maxNominationsOfPlayer) { public void set(GameConfigBuilder b, String raw) { b.maxNominationsOfPlayer = Integer.parseInt(raw); } },
     MAX_EARLY_END_CALLS_BY_PLAYER("maxEarlyEndCallsByPlayer", SettingType.INTEGER, GameConfig::maxEarlyEndCallsByPlayer, GameConfigOverrides::maxEarlyEndCallsByPlayer) { public void set(GameConfigBuilder b, String raw) { b.maxEarlyEndCallsByPlayer = Integer.parseInt(raw); } },
     EARLY_END_VOTE_TICKS("earlyEndVoteTicks", SettingType.TICKS, GameConfig::earlyEndVoteTicks, GameConfigOverrides::earlyEndVoteTicks) { public void set(GameConfigBuilder b, String raw) { b.earlyEndVoteTicks = ticks(raw); } },
-    GENERAL_DAY_NUMBER("generalDayNumber", SettingType.INTEGER, GameConfig::generalDayNumber, GameConfigOverrides::generalDayNumber) { public void set(GameConfigBuilder b, String raw) { b.generalDayNumber = Integer.parseInt(raw); } };
+    GENERAL_DAY_NUMBER("generalDayNumber", SettingType.INTEGER, GameConfig::generalDayNumber, GameConfigOverrides::generalDayNumber) { public void set(GameConfigBuilder b, String raw) { b.generalDayNumber = Integer.parseInt(raw); } },
+    DEFENDER_VOICE_GAIN("defenderVoiceGain", SettingType.DECIMAL, GameConfig::defenderVoiceGain, GameConfigOverrides::defenderVoiceGain) { public void set(GameConfigBuilder b, String raw) { b.defenderVoiceGain = Double.parseDouble(raw); } };
 
     public enum SettingType { TICKS, INTEGER, DECIMAL }
     private final String id;
@@ -95,6 +96,7 @@ public enum GameSettingKey {
             case MAX_EARLY_END_CALLS_BY_PLAYER -> b.maxEarlyEndCallsByPlayer = (Integer) v;
             case EARLY_END_VOTE_TICKS -> b.earlyEndVoteTicks = (Long) v;
             case GENERAL_DAY_NUMBER -> b.generalDayNumber = (Integer) v;
+            case DEFENDER_VOICE_GAIN -> b.defenderVoiceGain = (Double) v;
         }
     }
     public String format(Object value) {

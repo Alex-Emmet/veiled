@@ -17,24 +17,28 @@ import net.methanium.veiled.world.PreparedMatchRuntime;
 import net.methanium.veiled.world.WorldHost;
 import net.methanium.veiled.server.match.MinecraftMatchHost;
 import net.minecraft.server.MinecraftServer;
+import net.methanium.veiled.voice.VoicePolicyService;
 
 public final class GameSessionFactory {
     private final MinecraftServer server;
     private final HandStateService hands;
     private final WorldHost worlds;
     private final MatchAuditStore audits;
+    private final VoicePolicyService voice;
     private final ContentCatalog content;
 
-    public GameSessionFactory(MinecraftServer server, HandStateService hands, WorldHost worlds, MatchAuditStore audits) {
-        this(server, hands, worlds, audits, ContentCatalog.fromRegistries());
+    public GameSessionFactory(MinecraftServer server, HandStateService hands, WorldHost worlds,
+            MatchAuditStore audits, VoicePolicyService voice) {
+        this(server, hands, worlds, audits, voice, ContentCatalog.fromRegistries());
     }
 
     public GameSessionFactory(MinecraftServer server, HandStateService hands, WorldHost worlds,
-            MatchAuditStore audits, ContentCatalog content) {
+            MatchAuditStore audits, VoicePolicyService voice, ContentCatalog content) {
         this.server = server;
         this.hands = hands;
         this.worlds = worlds;
         this.audits = audits;
+        this.voice = voice;
         this.content = content;
     }
 
@@ -48,7 +52,7 @@ public final class GameSessionFactory {
             player.setConnected(connectedParticipants.contains(id));
             players.put(id, player);
         }
-        return new GameSession(matchId, new MinecraftMatchHost(server, runtime, worlds.lobby(), participantNames), config, rosterConfiguration,
+        return new GameSession(matchId, new MinecraftMatchHost(server, runtime, worlds.lobby(), participantNames, voice), config, rosterConfiguration,
             runtime.world().definition(),
             players, roster, seed, hands, audits, content);
     }

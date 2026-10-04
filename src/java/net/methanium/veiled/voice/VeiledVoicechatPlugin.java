@@ -1,6 +1,8 @@
 package net.methanium.veiled.voice;
 
 import de.maxhenkel.voicechat.api.VoicechatPlugin;
+import de.maxhenkel.voicechat.api.events.ClientReceiveSoundEvent;
+import de.maxhenkel.voicechat.api.events.MicrophonePacketEvent;
 import de.maxhenkel.voicechat.api.events.EntitySoundPacketEvent;
 import de.maxhenkel.voicechat.api.events.EventRegistration;
 import de.maxhenkel.voicechat.api.events.LocationalSoundPacketEvent;
@@ -17,6 +19,7 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
     public void registerEvents(EventRegistration registration) {
         VeiledVoiceRouting.markPluginRegistered();
         registration.registerEvent(VoiceDistanceEvent.class, this::onVoiceDistance);
+        registration.registerEvent(MicrophonePacketEvent.class, this::onMicrophonePacket);
         /*
          * SVC 2.6.24+26.3: ordinary PlayerSoundPacket -> EntitySoundPacketEvent;
          * LocationSoundPacket -> LocationalSoundPacketEvent.
@@ -25,6 +28,29 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
         registration.registerEvent(EntitySoundPacketEvent.class, this::onEntitySound);
         registration.registerEvent(LocationalSoundPacketEvent.class, this::onLocationalSound);
         registration.registerEvent(StaticSoundPacketEvent.class, this::onStaticSound);
+        registration.registerEvent(ClientReceiveSoundEvent.EntitySound.class, this::onClientEntitySound);
+    }
+
+    private void onMicrophonePacket(MicrophonePacketEvent event) {
+        var sender = event.getSenderConnection();
+        if (sender != null && VoiceModerationBridge.snapshot().muted(sender.getPlayer().getUuid())) {
+            event.cancel();
+        }
+    }
+
+    private void onClientEntitySound(ClientReceiveSoundEvent.EntitySound event) {
+        double gain = ClientVoiceGainState.gain(event.getEntityId());
+        if (Double.compare(gain, 1.0D) == 0) return;
+        short[] input = event.getRawAudio();
+        if (input == null || input.length == 0) return;
+        short[] output = new short[input.length];
+        for (int i = 0; i < input.length; i++) {
+            double scaled = input[i] * gain;
+            if (scaled >= Short.MAX_VALUE) output[i] = Short.MAX_VALUE;
+            else if (scaled <= Short.MIN_VALUE) output[i] = Short.MIN_VALUE;
+            else output[i] = (short) Math.round(scaled);
+        }
+        event.setRawAudio(output);
     }
 
     private void onVoiceDistance(VoiceDistanceEvent event) {

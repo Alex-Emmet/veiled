@@ -24,20 +24,23 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.clock.ClockTimeMarkers;
 import net.minecraft.world.clock.WorldClock;
 import net.minecraft.world.level.GameType;
+import net.methanium.veiled.voice.VoicePolicyService;
 
 public final class MinecraftMatchHost implements MatchHost {
     private final MinecraftServer server;
     private final PreparedMatchRuntime runtime;
     private final WorldLocation lobby;
     private final Map<UUID, String> participantNames;
+    private final VoicePolicyService voice;
     private final MinecraftMovementPort movement = new MinecraftMovementPort(this);
 
     public MinecraftMatchHost(MinecraftServer server, PreparedMatchRuntime runtime, WorldLocation lobby,
-            Map<UUID, String> participantNames) {
+            Map<UUID, String> participantNames, VoicePolicyService voice) {
         this.server = server;
         this.runtime = runtime;
         this.lobby = lobby;
         this.participantNames = Map.copyOf(participantNames);
+        this.voice = voice;
     }
 
     public long currentTick() { return server.getTickCount(); }
@@ -123,7 +126,7 @@ public final class MinecraftMatchHost implements MatchHost {
 
     @Override
     public MatchPresentation presentation(GameSession session) {
-        return new MinecraftPresentation(session, server, this);
+        return new MinecraftPresentation(session, server, this, voice);
     }
 
     @Override
