@@ -24,6 +24,12 @@ import net.methanium.veiled.game.role.RosterCounts;
 import net.methanium.veiled.game.role.RosterConfigurationValidator;
 import net.methanium.veiled.network.payload.RolePoolOperation;
 import net.methanium.veiled.map.MapDefinition;
+import net.methanium.veiled.map.validation.ValidationIssue;
+import net.methanium.veiled.map.validation.IssueSeverity;
+import net.methanium.veiled.network.view.MatchSetupView;
+import net.methanium.veiled.network.view.MatchSetupIssueView;
+import net.methanium.veiled.network.view.MatchSetupMapView;
+import net.methanium.veiled.network.view.MatchSetupRosterView;
 import net.minecraft.server.level.ServerPlayer;
 
 
@@ -34,6 +40,7 @@ final class WaitingConfigurationCoordinator {
     private long roleSetupRevision;
     private net.methanium.veiled.network.view.BookReferenceView cachedBookReference;
     private long gameSettingsRevision;
+    private long matchSetupRevision;
     private boolean roleSetupDirty;
     private record ValidationKey(RosterCounts counts, int playerCount, List<String> roleIds) {}
 
@@ -45,6 +52,7 @@ final class WaitingConfigurationCoordinator {
         roleSetupRevision++;
         validationCache.clear();
         publishRoleSetup();
+        publishMatchSetup();
     }
 
     void setRoleEnabled(String roleId, boolean enabled) {
@@ -74,6 +82,7 @@ final class WaitingConfigurationCoordinator {
         validationCache.clear();
         publishRoleSetup();
         publishBookReference();
+        publishMatchSetup();
     }
 
     RosterConfigurationValidator.Result validateRosterConfiguration(RosterConfiguration configuration, int playerCount) {
@@ -160,11 +169,16 @@ final class WaitingConfigurationCoordinator {
     WaitingConfig waitingConfig() { return waitingConfig; }
 
     void selectMap(String id) {
+        selectMap(id, false);
+    }
+
+    void selectMap(String id, boolean clearOverrides) {
         manager.requireWaiting();
         if (manager.mapAdmin.hasActiveSessionFor(id)) throw new VeiledOperationException("Cannot select a map while it is being edited.");
         MapDefinition map = manager.maps.require(id);
-        resolveGameConfig(map, waitingConfig.gameOverrides());
-        WaitingConfig candidate = waitingConfig.withMapId(id);
+        GameConfigOverrides next = clearOverrides ? GameConfigOverrides.none() : waitingConfig.gameOverrides();
+        resolveGameConfig(map, next);
+        WaitingConfig candidate = new WaitingConfig(id, waitingConfig.roster(), next);
         ConfigStore.saveWaitingConfig(candidate);
         waitingConfig = candidate;
         gameSettingsChanged();
@@ -246,7 +260,7 @@ final class WaitingConfigurationCoordinator {
                 return new net.methanium.veiled.network.view.GameSettingEntryView(key.id(),
                     key.format(key.value(defaults)), override == null ? null : key.format(override),
                     key.format(key.value(effective)), key.type().name(),
-                    key.inputValue(override != null ? override : key.value(effective)));
+                    key.inputValue(override != null ? override : key.value(effective)), key.inputValue(key.value(defaults)));
             }).toList();
         return new net.methanium.veiled.network.view.GameSettingsView(gameSettingsRevision, map.id(), entries,
             GameConfigValidator.issues(effective).stream()
@@ -255,7 +269,66 @@ final class WaitingConfigurationCoordinator {
 
     void gameSettingsChanged() {
         gameSettingsRevision++;
-        var payload = new net.methanium.veiled.network.payload.GameSettingsPayload(gameSettingsView(), false);
+        if (waitingConfig.mapId() != null) {
+            var payload = new net.methanium.veiled.network.payload.GameSettingsPayload(gameSettingsView(), false);
+            for (ServerPlayer player : manager.server.getPlayerList().getPlayers()) {
+                if (VeiledPermissions.canAdminister(player.createCommandSourceStack())) ServerPlayNetworking.send(player, payload);
+            }
+        }
+        publishMatchSetup();
+    }
+
+    List<ValidationIssue> matchMapIssues(MapDefinition map, int playerCount) {
+        if (net.methanium.veiled.map.MapDefinitionMigration.isLegacyWorldReference(map)) {
+            return List.of(new ValidationIssue(IssueSeverity.ERROR, "map.world.legacy", "worldTemplateId",
+                List.of(map.id(), map.worldTemplateId())));
+        }
+        List<ValidationIssue> issues = new ArrayList<>();
+        // Invalid effective values must be reported, rather than aborting projection of every map option.
+        GameConfig effective = GameConfigResolver.resolve(map.gameDefaults(), waitingConfig.gameOverrides());
+        issues.addAll(manager.maps.analyzeCompatibility(map, playerCount, effective, mapWorldState(map)).validation().issues());
+        if (!manager.worldHost.hasCompiledAcoustics(map)) issues.add(new ValidationIssue(
+            IssueSeverity.ERROR, "map.acoustic.missing", "map", List.of(map.id(), Long.toString(map.revision()))));
+        return List.copyOf(issues);
+    }
+
+    private static MatchSetupIssueView projectIssue(ValidationIssue issue) {
+        return new MatchSetupIssueView(issue.severity(), issue.code(), issue.path(), issue.arguments());
+    }
+
+    MatchSetupView matchSetupView() {
+        int playerCount = manager.connections.waitingParticipants().size();
+        var roster = waitingConfig.roster().configuration();
+        var counts = roster.publicCounts();
+        var summary = new MatchSetupRosterView(waitingConfig.roster().sourcePresetId(), playerCount,
+            counts.villagers(), counts.burdeners(), counts.accomplices(), counts.instigators(),
+            roster.possibleRoleIds().size(), validateRosterConfiguration(roster, playerCount).issues().isEmpty());
+        var maps = manager.maps.all().stream()
+            .sorted(java.util.Comparator.comparing(MapDefinition::displayName, String.CASE_INSENSITIVE_ORDER))
+            .map(map -> {
+                var issues = matchMapIssues(map, playerCount);
+                return new MatchSetupMapView(map.id(), map.displayName(), map.playerSlots().size(),
+                    map.executionPositions().size(), issues.stream().noneMatch(issue -> issue.severity() == IssueSeverity.ERROR),
+                    issues.stream().map(WaitingConfigurationCoordinator::projectIssue).toList());
+            }).toList();
+        int total = 0, timing = 0, rules = 0, advanced = 0;
+        for (var key : GameSettingKey.values()) {
+            if (key.overrideValue(waitingConfig.gameOverrides()) == null) continue;
+            total++;
+            switch (key.section()) {
+                case TIMING -> timing++;
+                case MATCH_RULES -> rules++;
+                case MOVEMENT, PRESENTATION, PROMPTS, VOICE -> advanced++;
+                case ROLE -> {}
+            }
+        }
+        return new MatchSetupView(++matchSetupRevision, summary, waitingConfig.mapId(), total, timing, rules, advanced,
+            maps, manager.startup.checkStart().issues().stream().map(WaitingConfigurationCoordinator::projectIssue).toList());
+    }
+
+    void publishMatchSetup() {
+        if (manager.session() != null) return;
+        var payload = new net.methanium.veiled.network.payload.MatchSetupPayload(matchSetupView(), false);
         for (ServerPlayer player : manager.server.getPlayerList().getPlayers()) {
             if (VeiledPermissions.canAdminister(player.createCommandSourceStack())) ServerPlayNetworking.send(player, payload);
         }

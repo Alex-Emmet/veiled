@@ -4,6 +4,7 @@ public enum RandomDomain {
     ROSTER("roster"),
     SETUP_INFORMATION("setup_information"),
     NIGHT_RESOLUTION("night_resolution"),
+    ROLE_TRIGGER("role_trigger"),
     PRESENTATION_DELAY("presentation_delay");
 
     private final String seedName;

@@ -231,6 +231,8 @@ public final class MatchLifecycleController {
         phases.beginOpenEnded(MatchPhase.MEETING, tick);
         session.resetAbilityUses(UseResetPolicy.EACH_MEETING);
         session.meeting().begin(tick, carriedDayTicks);
+        session.resolveEvent(new GameEvent.MeetingStarted(round));
+        if (session.phase() != MatchPhase.MEETING) return;
         session.presentation().splashAll("phase.veiled.meeting", "splash.veiled.meeting.subtitle");
         session.views().publishAll();
     }

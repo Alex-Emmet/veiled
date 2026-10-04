@@ -18,6 +18,10 @@ import net.methanium.veiled.network.payload.AnswerPromptPayload;
 import net.methanium.veiled.network.payload.RosterSetupPayload;
 import net.methanium.veiled.network.payload.SetRoleEnabledPayload;
 import net.methanium.veiled.network.payload.RolePoolOperationPayload;
+import net.methanium.veiled.network.payload.MatchSetupPayload;
+import net.methanium.veiled.network.payload.RequestMatchSetupPayload;
+import net.methanium.veiled.network.payload.SelectMatchMapPayload;
+import net.methanium.veiled.network.payload.StartMatchPayload;
 import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.GameRuleException;
@@ -28,6 +32,10 @@ public final class VeiledNetworking {
     private VeiledNetworking() {}
 
     public static void registerPayloadTypes() {
+        PayloadTypeRegistry.clientboundPlay().register(MatchSetupPayload.TYPE, MatchSetupPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(RequestMatchSetupPayload.TYPE, RequestMatchSetupPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(SelectMatchMapPayload.TYPE, SelectMatchMapPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(StartMatchPayload.TYPE, StartMatchPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.VoiceGainSnapshotPayload.TYPE,
             net.methanium.veiled.network.payload.VoiceGainSnapshotPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(
@@ -123,6 +131,38 @@ public final class VeiledNetworking {
     }
 
     public static void registerServerReceivers() {
+        ServerPlayNetworking.registerGlobalReceiver(RequestMatchSetupPayload.TYPE, (payload, context) -> {
+            var player = context.player();
+            if (!VeiledPermissions.canAdminister(player.createCommandSourceStack())) {
+                sendFailure(player, "request_match_setup", "PERMISSION_DENIED"); return;
+            }
+            try {
+                var manager = ServerRuntime.get(context.server());
+                ServerPlayNetworking.send(player, new MatchSetupPayload(manager.matchSetupView(), false));
+            } catch (RuntimeException exception) { sendFailure(player, "request_match_setup", exception); }
+        });
+        ServerPlayNetworking.registerGlobalReceiver(SelectMatchMapPayload.TYPE, (payload, context) -> {
+            var player = context.player();
+            if (!VeiledPermissions.canAdminister(player.createCommandSourceStack())) {
+                sendFailure(player, "select_match_map", "PERMISSION_DENIED"); return;
+            }
+            try { ServerRuntime.get(context.server()).selectMap(payload.mapId(), payload.clearOverrides()); }
+            catch (RuntimeException exception) { sendFailure(player, "select_match_map", exception); }
+        });
+        ServerPlayNetworking.registerGlobalReceiver(StartMatchPayload.TYPE, (payload, context) -> {
+            var player = context.player();
+            if (!VeiledPermissions.canAdminister(player.createCommandSourceStack())) {
+                sendFailure(player, "start_match", "PERMISSION_DENIED"); return;
+            }
+            try {
+                ServerRuntime.get(context.server()).startGame(player.getUUID());
+                ServerPlayNetworking.send(player, new ActionResultPayload("start_match", true, "", java.util.List.of()));
+            } catch (RuntimeException exception) {
+                sendFailure(player, "start_match", exception);
+                var manager = ServerRuntime.get(context.server());
+                if (manager.session() == null) ServerPlayNetworking.send(player, new MatchSetupPayload(manager.matchSetupView(), false));
+            }
+        });
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.MapEditorActionPayload.TYPE,
             (payload, context) -> {
                 var player = context.player();

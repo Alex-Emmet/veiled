@@ -28,7 +28,10 @@ final class RosterCommands {
             .executes(context -> CommandRunner.run(context, "Open roster editor", () -> {
                 var source = context.getSource();
                 var manager = manager(source);
-                ServerPlayNetworking.send(source.getPlayerOrException(), new RosterSetupPayload(manager.rosterSetupView(), true));
+                var player = source.getPlayerOrException();
+                if (manager.waitingConfig().mapId() != null) ServerPlayNetworking.send(player,
+                    new net.methanium.veiled.network.payload.GameSettingsPayload(manager.gameSettingsView(), false));
+                ServerPlayNetworking.send(player, new RosterSetupPayload(manager.rosterSetupView(), true));
             })));
         roster.then(Commands.literal("show").executes(context -> {
             var source = context.getSource();

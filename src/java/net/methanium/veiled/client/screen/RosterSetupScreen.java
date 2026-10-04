@@ -19,7 +19,8 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
-public final class RosterSetupScreen extends Screen {
+public final class RosterSetupScreen extends Screen implements MatchSetupOwnedScreen {
+    private final Screen back;
     private sealed interface SetupRow {
         record Header(String archetype) implements SetupRow {}
         record Role(RoleSetupEntryView entry) implements SetupRow {}
@@ -27,7 +28,9 @@ public final class RosterSetupScreen extends Screen {
 
     private int page;
     private int issuePage;
-    public RosterSetupScreen() { super(Component.translatable("screen.veiled.roster_setup")); }
+    public RosterSetupScreen() { this(null); }
+    public RosterSetupScreen(Screen back) { super(Component.translatable("screen.veiled.roster_setup")); this.back = back; }
+    @Override public void onClose() { minecraft.gui.setScreen(back); }
 
     public void refresh() { clearWidgets(); init(); }
 
@@ -97,7 +100,7 @@ public final class RosterSetupScreen extends Screen {
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.roster_setup.apply_preset"),
             ignored -> minecraft.gui.setScreen(new RosterPresetScreen(this, view.presets())))
             .bounds(width / 2 + 50, controlsY, 100, 20).build());
-        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), ignored -> minecraft.gui.setScreen(null))
+        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), ignored -> onClose())
             .bounds(width / 2 - 100, backY, 200, 20).build());
     }
 

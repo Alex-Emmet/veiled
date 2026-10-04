@@ -105,6 +105,9 @@ public final class CoreRoles {
             List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE,
             List.of(StandardWinRules.SAINT_EXECUTED), List.of());
         burdener("moonchild", scores(2, 3, 2), "moonchild_choice", "moonchild_resolve");
+        burdener("tinkerer", RoleScores.UNSCORED, "tinkerer_morning_check", "tinkerer_meeting_check",
+            "tinkerer_nominate_check", "tinkerer_nominated_check", "tinkerer_yes_vote_check",
+            "tinkerer_board_check", "tinkerer_execution_check");
         RoleRegistry.register(new RoleDefinition("snitch", text("snitch"), Team.GOOD, RoleArchetype.BURDENER,
             List.of("snitch_safe_claims"), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), scores(0, 4, 4),
             RoleSetupHooks.NONE, List.of(), List.of())
@@ -276,6 +279,7 @@ public final class CoreRoles {
             case "advocate", "butler", "witch", "agitator" -> "timing.veiled.each_night_following_day";
             case "drunk" -> "timing.veiled.always";
             case "moonchild" -> "timing.veiled.when_die";
+            case "tinkerer" -> "timing.veiled.triggered_death_checks";
             case "spy" -> "timing.veiled.each_night_passive";
             case "scarlet_woman" -> "timing.veiled.when_instigator_dies";
             case "baron" -> "timing.veiled.roster_setup";

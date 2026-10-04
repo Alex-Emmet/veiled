@@ -1,0 +1,49 @@
+package net.methanium.veiled.network;
+
+import java.util.List;
+import io.netty.buffer.Unpooled;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.methanium.veiled.map.validation.IssueSeverity;
+import net.methanium.veiled.network.view.MatchSetupIssueView;
+import net.methanium.veiled.network.view.MatchSetupMapView;
+import net.methanium.veiled.network.view.MatchSetupRosterView;
+import net.methanium.veiled.network.view.MatchSetupView;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+
+public final class MatchSetupViewCodecGameTests {
+    @GameTest public void settingsCodecPreservesEditableMapDefaults(GameTestHelper helper) {
+        var original = new net.methanium.veiled.network.view.GameSettingsView(7, "village",
+            List.of(new net.methanium.veiled.network.view.GameSettingEntryView("freeDayTicks", "390s (7800 ticks)",
+                "420s (8400 ticks)", "420s (8400 ticks)", "TICKS", "7m", "390s")), List.of());
+        var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), helper.getLevel().registryAccess());
+        try {
+            GameSettingsViewCodec.CODEC.encode(buffer, original);
+            helper.assertTrue(original.equals(GameSettingsViewCodec.CODEC.decode(buffer)), "Settings codec must preserve editable defaults");
+        } finally { buffer.release(); }
+        helper.succeed();
+    }
+    @GameTest public void roundTripsNullableSelectionsAndEveryIssueField(GameTestHelper helper) {
+        var warning = new MatchSetupIssueView(IssueSeverity.WARNING, "player.roster.offline_explicit", "players", List.of("Alice"));
+        var error = new MatchSetupIssueView(IssueSeverity.ERROR, "map.acoustic.missing", "map", List.of("village", "7"));
+        var maps = List.of(new MatchSetupMapView("village", "Village", 14, 2, false, List.of(error)),
+            new MatchSetupMapView("monastery", "Monastery", 12, 3, true, List.of()));
+        for (String selection : new String[] { null, "village" }) {
+            var original = new MatchSetupView(42, new MatchSetupRosterView(selection == null ? null : "standard",
+                10, 6, 2, 1, 1, 18, true), selection, 4, 1, 2, 1, maps, List.of(warning, error));
+            var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), helper.getLevel().registryAccess());
+            try {
+                MatchSetupViewCodec.CODEC.encode(buffer, original);
+                helper.assertTrue(original.equals(MatchSetupViewCodec.CODEC.decode(buffer)), "Setup codec must preserve every field");
+                helper.assertTrue(buffer.readableBytes() == 0, "Setup codec must consume the entire view");
+                helper.assertTrue(!original.ready(), "Errors must block start");
+                helper.assertTrue(selection == null ? original.selectedMap() == null : original.selectedMap().id().equals(selection),
+                    "Selected map lookup must handle null selections");
+            } finally { buffer.release(); }
+        }
+        var ready = new MatchSetupView(43, new MatchSetupRosterView(null, 10, 6, 2, 1, 1, 18, true),
+            null, 0, 0, 0, 0, List.of(), List.of(warning));
+        helper.assertTrue(ready.ready(), "Warnings alone must not block start");
+        helper.succeed();
+    }
+}

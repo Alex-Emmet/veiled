@@ -137,6 +137,11 @@ final class MeetingVotingCoordinator {
             update = new BoardUpdate.Rejected(BoardUpdate.RejectionReason.PASSING_THRESHOLD_NOT_MET, resolution.requiredCount());
         else update = meeting.executionBoard.consider(new BoardEntry(nominee.id(), placement.placementScore(),
             currentVote.nomination().nominationId()));
+        BoardEntry admitted = switch (update) {
+            case BoardUpdate.Added added -> added.entry();
+            case BoardUpdate.Replaced replaced -> replaced.added();
+            case BoardUpdate.Rejected ignored -> null;
+        };
         List<UUID> shownYes = currentVote.lockedIntents().entrySet().stream()
             .filter(entry -> entry.getValue() == VoteIntent.YES).map(Map.Entry::getKey).toList();
         List<UUID> countedYes = resolution.effectiveVotes().entrySet().stream()
@@ -169,6 +174,11 @@ final class MeetingVotingCoordinator {
         meeting.state = MeetingState.DISCUSSION;
         meeting.lastDiscussionTick = tick;
         meeting.allowMeetingMovement();
+        if (admitted != null) {
+            session.resolveEvent(new GameEvent.PlayerAddedToExecutionBoard(
+                admitted.nominee(), admitted.nominationId()));
+            if (session.phase() != net.methanium.veiled.game.MatchPhase.MEETING) return;
+        }
         meeting.positionExecutionBoard(meeting.executionBoard.executionOrder(), tick, meeting.boardTransitionTiming());
         session.views().publishAll();
     }

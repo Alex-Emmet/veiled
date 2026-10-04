@@ -222,10 +222,8 @@ final class MatchStartupCoordinator {
         if (!ConfigValidator.errors(manager.configuration.waitingConfig).isEmpty()) issues.add(error("game.config.invalid", "config"));
         MapDefinition map = manager.configuration.waitingConfig.mapId() == null ? null : manager.maps.get(manager.configuration.waitingConfig.mapId());
         if (map == null) issues.add(error("map.selection.missing", "mapId"));
-        if (map != null && !manager.worldHost.hasCompiledAcoustics(map)) issues.add(new ValidationIssue(
-            IssueSeverity.ERROR, "map.acoustic.missing", "map", List.of(map.id(), Long.toString(map.revision()))));
         if (manager.mapAdmin.hasActiveSessions()) {
-            issues.add(error("map.edit.active", "map"));
+            issues.add(error("map.edit.active", "runtime"));
         }
         if (manager.editorWorlds.hasRegisteredRuntimes() && !manager.mapAdmin.hasActiveSessions()) {
             issues.add(error("map.edit.runtime_registered", "runtime"));
@@ -242,13 +240,7 @@ final class MatchStartupCoordinator {
         manager.configuration.validateRosterConfiguration(rosterConfiguration, playerCount).issues().forEach(issue ->
             issues.add(new ValidationIssue(IssueSeverity.ERROR, issue.code(), "roster", issue.arguments())));
         if (map != null) {
-            net.methanium.veiled.world.WorldState state = manager.configuration.mapWorldState(map);
-            if (net.methanium.veiled.map.MapDefinitionMigration.isLegacyWorldReference(map)) {
-                issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.world.legacy", "worldTemplateId",
-                    List.of(map.id(), map.worldTemplateId())));
-            } else {
-                issues.addAll(manager.configuration.analyzeMap(map, playerCount, state).validation().issues());
-            }
+            issues.addAll(manager.configuration.matchMapIssues(map, playerCount));
         }
         return new GameStartCheck(participants, roster.connectedParticipants(), roster.names(), issues);
     }

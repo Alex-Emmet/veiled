@@ -15,6 +15,8 @@ public sealed interface GameEvent {
     record MorningStarted(int round)
         implements GameEvent {}
 
+    record MeetingStarted(int round) implements GameEvent {}
+
     record EveningStarted(int round)
         implements GameEvent {}
 
@@ -42,6 +44,7 @@ public sealed interface GameEvent {
     }
 
     record PlayerNominated(UUID nominator, UUID nominee, int round, long nominationId) implements GameEvent {}
+    record PlayerAddedToExecutionBoard(UUID player, long nominationId) implements GameEvent {}
     record VoteLocked(UUID voter, UUID nominee, long nominationId, VoteIntent intent, boolean baseYes) implements GameEvent {}
     record VoteProgressed(UUID nominee, VoteProgress previous, VoteProgress current) implements GameEvent {}
     record MeetingEnded(int round, int executionAttempts) implements GameEvent {}

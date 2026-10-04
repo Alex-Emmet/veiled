@@ -1,0 +1,54 @@
+package net.methanium.veiled.client.screen;
+
+import static org.junit.jupiter.api.Assertions.*;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import net.methanium.veiled.network.payload.ApplyGameSettingOverridesPayload;
+import net.methanium.veiled.network.view.GameSettingEntryView;
+
+class GameSettingDraftTest {
+    private final GameSettingEntryView entry = new GameSettingEntryView("freeDayTicks", "390s (7800 ticks)",
+        "420s (8400 ticks)", "420s (8400 ticks)", "TICKS", "7m", "390s");
+
+    @Test void resetUsesServerProjectedDefaultInputAndQueuesAnExplicitClear() {
+        var draft = new GameSettingDraft();
+        draft.edit(entry.id(), "8m");
+        draft.reset(entry.id());
+        assertEquals("390s", draft.value(entry));
+        assertEquals(List.of(new ApplyGameSettingOverridesPayload.Change(entry.id(), true, "")), draft.changes());
+        draft.reconcile(List.of(entry));
+        assertFalse(draft.empty());
+        draft.reconcile(List.of(new GameSettingEntryView(entry.id(), entry.mapDefault(), null, entry.mapDefault(),
+            "TICKS", "390s", "390s")));
+        assertTrue(draft.empty());
+    }
+
+    @Test void updatesRetainUnappliedEditsAndOnlyAcknowledgeMatchingValues() {
+        var draft = new GameSettingDraft();
+        draft.edit(entry.id(), "8m");
+        draft.reconcile(List.of(entry));
+        assertEquals("8m", draft.value(entry));
+        assertFalse(draft.empty());
+        draft.reconcile(List.of(new GameSettingEntryView(entry.id(), entry.mapDefault(), "480s (9600 ticks)",
+            "480s (9600 ticks)", "TICKS", "8m", "390s")));
+        assertTrue(draft.empty());
+    }
+
+    @Test void editingAfterResetReplacesClearAndRejectsMalformedInputLocally() {
+        var draft = new GameSettingDraft();
+        draft.reset(entry.id());
+        draft.edit(entry.id(), "bad duration");
+        assertFalse(draft.valid());
+        draft.edit(entry.id(), "8m");
+        assertTrue(draft.valid());
+        assertEquals(List.of(new ApplyGameSettingOverridesPayload.Change(entry.id(), false, "8m")), draft.changes());
+    }
+
+    @Test void serverCanonicalDurationAcknowledgesEquivalentEditedInput() {
+        var draft = new GameSettingDraft();
+        draft.edit(entry.id(), "6m30s");
+        draft.reconcile(List.of(new GameSettingEntryView(entry.id(), entry.mapDefault(), entry.mapDefault(),
+            entry.mapDefault(), "TICKS", "390s", "390s")));
+        assertTrue(draft.empty());
+    }
+}

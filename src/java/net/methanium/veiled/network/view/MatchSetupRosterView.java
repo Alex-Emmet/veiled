@@ -1,0 +1,4 @@
+package net.methanium.veiled.network.view;
+
+public record MatchSetupRosterView(String sourcePresetId, int playerCount, int villagers,
+        int burdeners, int accomplices, int instigators, int possibleRoleCount, boolean valid) {}

@@ -22,6 +22,14 @@ public final class VeiledClientNetworking {
     private VeiledClientNetworking() {}
 
     public static void register() {
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.MatchSetupPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> {
+                if (!ClientMatchSetupState.update(payload.view())) return;
+                if (payload.view().selectedMapId() == null) ClientGameSettingsState.clear();
+                Screen current = context.client().gui.screen();
+                if (payload.open()) context.client().gui.setScreen(new net.methanium.veiled.client.screen.MatchSetupScreen());
+                else if (current instanceof net.methanium.veiled.client.screen.MatchSetupViewConsumer consumer) consumer.refreshFromMatchSetup();
+            }));
         ClientPlayNetworking.registerGlobalReceiver(VoiceGainSnapshotPayload.TYPE,
             (payload, context) -> context.client().execute(() -> ClientVoiceGainState.replace(payload.gains())));
         ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.BookReferencePayload.TYPE,
@@ -39,8 +47,8 @@ public final class VeiledClientNetworking {
             context.client().execute(() -> {
                 if (!ClientGameSettingsState.update(payload.view())) return;
                 Screen current = context.client().gui.screen();
-                if (payload.open()) context.client().gui.setScreen(new net.methanium.veiled.client.screen.GameSettingsScreen());
-                else if (current instanceof net.methanium.veiled.client.screen.GameSettingsScreen screen) screen.refresh();
+                if (payload.open()) context.client().gui.setScreen(new net.methanium.veiled.client.screen.GameSettingsHubScreen(null));
+                else if (current instanceof net.methanium.veiled.client.screen.GameSettingsViewConsumer consumer) consumer.refreshFromGameSettings();
             }));
         ClientPlayNetworking.registerGlobalReceiver(RosterSetupPayload.TYPE, (payload, context) ->
             context.client().execute(() -> {
@@ -81,7 +89,13 @@ public final class VeiledClientNetworking {
         ClientPlayNetworking.registerGlobalReceiver(
             ActionResultPayload.TYPE,
             (payload, context) -> context.client().execute(() -> {
+                if (payload.success() && payload.action().equals("start_match")
+                        && context.client().gui.screen() instanceof net.methanium.veiled.client.screen.MatchSetupOwnedScreen) {
+                    context.client().gui.setScreen(null);
+                }
                 if (!payload.success()) {
+                    if (payload.action().equals("start_match") && context.client().gui.screen()
+                            instanceof net.methanium.veiled.client.screen.MatchSetupScreen setup) setup.startRejected();
                     ClientUiState.showPopup(
                         Component.translatableWithFallback(
                             "error.veiled." + payload.reason().toLowerCase(java.util.Locale.ROOT),

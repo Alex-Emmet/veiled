@@ -19,6 +19,7 @@ public final class GameSettingsViewCodec {
             buf.writeBoolean(entry.overrideValue() != null);
             if (entry.overrideValue() != null) buf.writeUtf(entry.overrideValue());
             buf.writeUtf(entry.effectiveValue()); buf.writeUtf(entry.type()); buf.writeUtf(entry.inputValue());
+            buf.writeUtf(entry.mapDefaultInputValue());
         }
         buf.writeVarInt(view.issueCodes().size()); view.issueCodes().forEach(buf::writeUtf);
     }
@@ -26,7 +27,7 @@ public final class GameSettingsViewCodec {
         long revision = buf.readLong(); String mapId = buf.readUtf();
         int count = size(buf); List<GameSettingEntryView> entries = new ArrayList<>(count);
         for (int i = 0; i < count; i++) entries.add(new GameSettingEntryView(buf.readUtf(), buf.readUtf(),
-            buf.readBoolean() ? buf.readUtf() : null, buf.readUtf(), buf.readUtf(), buf.readUtf()));
+            buf.readBoolean() ? buf.readUtf() : null, buf.readUtf(), buf.readUtf(), buf.readUtf(), buf.readUtf()));
         int issueCount = size(buf); List<String> issueCodes = new ArrayList<>(issueCount);
         for (int i = 0; i < issueCount; i++) issueCodes.add(buf.readUtf());
         return new GameSettingsView(revision, mapId, entries, issueCodes);

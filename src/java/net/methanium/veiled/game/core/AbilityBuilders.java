@@ -289,6 +289,16 @@ public final class AbilityBuilders {
             uses, effect, eventRule);
     }
 
+    public static void eventTrigger(String id, AbilityTrigger trigger, EventRule eventRule,
+            OwnerLifePolicy life, int uses, UseResetPolicy reset, DysfunctionPolicy dysfunctionPolicy,
+            AbilityEffect effect) {
+        register(id, trigger, ActionWindow.NONE, ResolutionTiming.IMMEDIATE, ResolutionStep.DEATH_EFFECTS,
+            DeliveryTiming.IMMEDIATE, ConsumptionTiming.ON_SUCCESS, reset, life,
+            PendingActionDeathPolicy.RESOLVE_AFTER_DEATH, TargetRules.NONE, AbilityAvailability.ALWAYS,
+            TargetSpec.none(), null, TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE,
+            ActionVisibility.PRIVATE, uses, effect, eventRule, dysfunctionPolicy);
+    }
+
     public static void register(String id, AbilityTrigger trigger, ActionWindow window, ResolutionStep step,
             DeliveryTiming delivery, ConsumptionTiming consumption, UseResetPolicy reset, OwnerLifePolicy life,
             TargetRule rule, AbilityAvailabilityRule availability, TargetSpec spec, TriggerInteraction interaction,

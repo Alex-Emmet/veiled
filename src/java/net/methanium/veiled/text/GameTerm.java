@@ -25,7 +25,8 @@ public enum GameTerm {
     POSSIBLE_ROLE("possible_role"), DUD_ABILITY("dud_ability"), ACTIVE_NIGHT_ABILITY("active_night_ability"),
     PASS("pass"), SAFE_CLAIM("safe_claim"), LINEAGE("lineage"), ROLE_STATE("role_state"),
     PROTECTION("protection"), NIGHT_KILL("night_kill"), EVIL_NIGHT_KILL("evil_night_kill"),
-    REDIRECTION("redirection");
+    REDIRECTION("redirection"), TINKERER_CHANCE("tinkerer_chance"),
+    TINKERER_ANY_TIME("tinkerer_any_time");
 
     private static final Map<String, GameTerm> BY_ID = Arrays.stream(values())
         .collect(Collectors.toUnmodifiableMap(GameTerm::id, Function.identity()));

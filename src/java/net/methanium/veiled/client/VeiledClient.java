@@ -34,6 +34,7 @@ public final class VeiledClient
             ClientRosterSetupState.clear();
             ClientBookReferenceState.clear();
             ClientGameSettingsState.clear();
+            ClientMatchSetupState.clear();
             ClientMapEditorState.clear();
             ClientHandState.clear();
             ClientVoiceGainState.clear();

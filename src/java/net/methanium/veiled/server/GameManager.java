@@ -351,6 +351,8 @@ public final class GameManager {
     public List<String> voiceRoutingDiagnostics() { return AcousticDiagnostics.voiceRouting(); }
 
     public void selectMap(String id) { configuration.selectMap(id); }
+    public void selectMap(String id, boolean clearOverrides) { configuration.selectMap(id, clearOverrides); }
+    public net.methanium.veiled.network.view.MatchSetupView matchSetupView() { return configuration.matchSetupView(); }
 
     public void applyPreset(String id, int targetPlayerCount) { configuration.applyPreset(id, targetPlayerCount); }
 

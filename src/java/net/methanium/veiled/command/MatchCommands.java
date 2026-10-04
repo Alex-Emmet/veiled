@@ -19,6 +19,18 @@ final class MatchCommands {
 
     static void register(com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> root) {
         var match = admin("match");
+        match.then(Commands.literal("setup").requires(CommandAccess::administratorPlayer)
+            .executes(context -> CommandRunner.run(context, "Open match setup", () -> {
+                var source = context.getSource();
+                var player = source.getPlayerOrException();
+                var manager = manager(source);
+                net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
+                    new net.methanium.veiled.network.payload.RosterSetupPayload(manager.rosterSetupView(), false));
+                if (manager.waitingConfig().mapId() != null) net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
+                    new net.methanium.veiled.network.payload.GameSettingsPayload(manager.gameSettingsView(), false));
+                net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
+                    new net.methanium.veiled.network.payload.MatchSetupPayload(manager.matchSetupView(), true));
+            })));
         match.then(admin("status").executes(context -> CommandRunner.run(context, "Show status",
             () -> showGameInfo(context.getSource()))));
         match.then(admin("check").executes(context -> {

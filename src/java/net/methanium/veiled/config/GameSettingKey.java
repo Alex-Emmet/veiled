@@ -46,6 +46,28 @@ public enum GameSettingKey {
     private static long ticks(String raw) { return SettingParser.ticks(raw); }
     public String id() { return id; }
     public SettingType type() { return type; }
+    public GameSettingSection section() {
+        return switch (this) {
+            case MORNING_TICKS, FREE_DAY_TICKS, MEETING_POSITIONING_TICKS, MEETING_TICKS,
+                 POST_NOMINATION_MINIMUM_TICKS, VOTER_TURN_MIN_TICKS, VOTER_TURN_MAX_TICKS,
+                 VOTER_TURN_STEP_TICKS, RETURN_HOME_TICKS, NIGHT_MINIMUM_TICKS, NOMINATION_DELAY_TICKS,
+                 EXECUTION_POSITIONING_TICKS, EXECUTION_INTERVAL_TICKS, EARLY_END_VOTE_TICKS -> GameSettingSection.TIMING;
+            case CONFIGURED_EXECUTION_SLOTS, DEAD_YES_VOTE_LIMIT, MAX_NOMINATIONS_BY_PLAYER,
+                 MAX_NOMINATIONS_OF_PLAYER, MAX_EARLY_END_CALLS_BY_PLAYER -> GameSettingSection.MATCH_RULES;
+            case POSITION_CORRECTION_GRACE_TICKS, POSITION_PULL_TICKS, PULL_STRENGTH -> GameSettingSection.MOVEMENT;
+            case GAME_END_TICKS, EVENT_SPLASH_TICKS, VOTING_POPUP_TICKS, ACTION_REJECTED_POPUP_TICKS -> GameSettingSection.PRESENTATION;
+            case TRIGGERED_PROMPT_TIMEOUT_TICKS -> GameSettingSection.PROMPTS;
+            case DEFENDER_VOICE_GAIN -> GameSettingSection.VOICE;
+            case GENERAL_DAY_NUMBER -> GameSettingSection.ROLE;
+        };
+    }
+    public java.util.Optional<String> ownerRoleId() {
+        return switch (this) {
+            case GENERAL_DAY_NUMBER -> java.util.Optional.of("general");
+            default -> java.util.Optional.empty();
+        };
+    }
+    public boolean globalSetting() { return ownerRoleId().isEmpty(); }
     public Object value(GameConfig config) { return getter.apply(config); }
     public Object overrideValue(GameConfigOverrides overrides) { return overrides == null ? null : overrideGetter.apply(overrides); }
     public abstract void set(GameConfigBuilder builder, String raw);

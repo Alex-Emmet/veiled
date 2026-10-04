@@ -12,7 +12,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.ChatFormatting;
 import net.methanium.veiled.client.VeiledRoleText;
 
-public final class RoleInfoScreen extends VeiledSubScreen {
+public final class RoleInfoScreen extends VeiledSubScreen implements GameSettingsViewConsumer, MatchSetupOwnedScreen {
     private final RolePublicView role;
     private final VerticalScrollState scroll = new VerticalScrollState();
     private int contentHeight;
@@ -23,10 +23,24 @@ public final class RoleInfoScreen extends VeiledSubScreen {
 
     @Override
     public void refreshFromView() { clearWidgets(); init(); }
+    @Override public void refreshFromGameSettings() { refreshFromView(); }
+
+    private java.util.List<net.methanium.veiled.network.view.GameSettingEntryView> roleSettings() {
+        if (ClientRosterSetupState.entry(role.id()).isEmpty()) return java.util.List.of();
+        var settings = net.methanium.veiled.client.ClientGameSettingsState.view();
+        return settings == null ? java.util.List.of() : settings.settings().stream()
+            .filter(entry -> net.methanium.veiled.config.GameSettingKey.require(entry.id()).ownerRoleId()
+                .filter(role.id()::equals).isPresent()).toList();
+    }
 
     @Override
     protected void init() {
         addSetupControls();
+        if (!roleSettings().isEmpty()) addRenderableWidget(Button.builder(Component.translatable("screen.veiled.role.configure"),
+            ignored -> minecraft.gui.setScreen(new GameSettingListScreen(this,
+                Component.translatable("screen.veiled.role.rules", VeiledRoleText.roleName(role)),
+                key -> key.ownerRoleId().filter(role.id()::equals).isPresent())))
+            .bounds(width / 2 - 150, 70, 300, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), ignored -> goBack())
             .bounds(width / 2 - 100, height - 34, 200, 20).build());
     }
@@ -50,9 +64,17 @@ public final class RoleInfoScreen extends VeiledSubScreen {
                 ? "screen.veiled.roster_setup.guaranteed" : entry.impossible()
                 ? "screen.veiled.roster_setup.impossible" : "screen.veiled.roster_setup.possible"),
             left, 38, entry.impossible() ? 0xFFFF5555 : entry.guaranteed() ? 0xFF55FF55 : 0xFFAAAAAA, false);
-        scroll.clamp(contentHeight, Math.max(0, height - 108));
-        graphics.enableScissor(left, 64, left + 300, height - 44);
-        int y = 64 - scroll.offset();
+        int top = roleSettings().isEmpty() ? 64 : 100;
+        if (role.id().equals("general") && !roleSettings().isEmpty()) {
+            var setting = roleSettings().getFirst();
+            graphics.text(font, Component.translatable("screen.veiled.role.general.deadline",
+                Component.translatable(setting.effectiveValue().equals("0")
+                    ? "screen.veiled.role.general.deadline.default" : "screen.veiled.role.general.deadline.day", setting.effectiveValue())),
+                left, 56, 0xFFAAAAAA, false);
+        }
+        scroll.clamp(contentHeight, Math.max(0, height - top - 44));
+        graphics.enableScissor(left, top, left + 300, height - 44);
+        int y = top - scroll.offset();
         Component identity = Component.empty().append(VeiledRoleText.archetype(role))
             .append(Component.literal(" · ").withStyle(ChatFormatting.DARK_GRAY)).append(VeiledRoleText.team(role));
         graphics.text(font, identity, left, y, 0xFFFFFFFF, true);
@@ -70,13 +92,13 @@ public final class RoleInfoScreen extends VeiledSubScreen {
             RoleBookText.translated(role.afterDeath()).copy().withStyle(ChatFormatting.GRAY), left, y, 300);
         y += 9;
         drawScores(graphics, left, y);
-        contentHeight = y + 3 * (font.lineHeight + 4) - 64 + scroll.offset();
+        contentHeight = y + 3 * (font.lineHeight + 4) - top + scroll.offset();
         graphics.disableScissor();
     }
 
     @Override
     public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
-        return scroll.scroll(vertical, contentHeight, Math.max(0, height - 108))
+        return scroll.scroll(vertical, contentHeight, Math.max(0, height - (roleSettings().isEmpty() ? 108 : 144)))
             || super.mouseScrolled(x, y, horizontal, vertical);
     }
 

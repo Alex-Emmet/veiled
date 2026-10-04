@@ -45,6 +45,22 @@ final class CoreEventAbilities {
     private CoreEventAbilities() {}
 
     static void eventAbilities() {
+        tinkererCheck("tinkerer_morning_check", AbilityTrigger.ON_MORNING, EventRules.ANY);
+        tinkererCheck("tinkerer_meeting_check", AbilityTrigger.ON_MEETING_START, EventRules.ANY);
+        tinkererCheck("tinkerer_nominate_check", AbilityTrigger.ON_NOMINATION,
+            (session, owner, ability, event) -> event instanceof GameEvent.PlayerNominated nomination
+                && nomination.nominator().equals(owner.id()));
+        tinkererCheck("tinkerer_nominated_check", AbilityTrigger.ON_NOMINATION,
+            (session, owner, ability, event) -> event instanceof GameEvent.PlayerNominated nomination
+                && nomination.nominee().equals(owner.id()));
+        tinkererCheck("tinkerer_yes_vote_check", AbilityTrigger.ON_VOTE_LOCK,
+            (session, owner, ability, event) -> event instanceof GameEvent.VoteLocked vote
+                && vote.voter().equals(owner.id())
+                && vote.intent() == net.methanium.veiled.game.meeting.VoteIntent.YES);
+        tinkererCheck("tinkerer_board_check", AbilityTrigger.ON_EXECUTION_BOARD_ENTRY,
+            (session, owner, ability, event) -> event instanceof GameEvent.PlayerAddedToExecutionBoard board
+                && board.player().equals(owner.id()));
+        tinkererCheck("tinkerer_execution_check", AbilityTrigger.ON_EXECUTION, EventRules.ANY);
         AbilityBuilders.eventTrigger("hydra_execution_succession", AbilityTrigger.ON_EXECUTION,
             (session, owner, ability, event) -> event instanceof GameEvent.PlayerExecuted executed
                 && executed.player().equals(owner.id()) && executed.executedRole().roleId().equals("hydra")
@@ -257,6 +273,18 @@ final class CoreEventAbilities {
                     vote.nominationId(), new net.methanium.veiled.game.meeting.BoardPlacementEffect(
                         intent.actorId(), "agitator_vote_trigger",
                         net.methanium.veiled.game.meeting.BoardPlacementEffect.ActivationKind.BASE_YES, true, 1)));
+                return true;
+            });
+    }
+
+    private static void tinkererCheck(String id, AbilityTrigger trigger,
+            net.methanium.veiled.game.ability.EventRule rule) {
+        AbilityBuilders.eventTrigger(id, trigger, rule, OwnerLifePolicy.ALIVE_ONLY, -1,
+            UseResetPolicy.NEVER, DysfunctionPolicy.UNAFFECTED, (context, intent, effects) -> {
+                if (TinkererRules.deathCheckTriggers(context.session())) {
+                    effects.lethal(new LethalAttempt(intent.actorId(), intent.actorId(), id,
+                        AttackKind.SPECIAL, LethalPolicy.NORMAL));
+                }
                 return true;
             });
     }

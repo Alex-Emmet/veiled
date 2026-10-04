@@ -431,6 +431,10 @@ public final class MeetingController {
             nominator, nominee, currentNomination.nominationId(), voting.snapshot(nominator), voting.registrationSnapshot(nominator)));
         session.resolveEvent(new GameEvent.PlayerNominated(nominator, nominee, session.round(), currentNomination.nominationId()));
         if (session.phase() != MatchPhase.MEETING) return;
+        if (!target.alive()) {
+            cancelDeadNomination(session.currentTick());
+            return;
+        }
         session.audit("nomination", nominator + ":" + nominee);
         session.views().publishAll();
     }
