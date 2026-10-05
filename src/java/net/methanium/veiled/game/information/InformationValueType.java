@@ -12,5 +12,6 @@ public enum InformationValueType {
     ROLES,
     PLAYER_ROLE_PAIRS,
     CANDIDATE_ROLE,
-    GRIMOIRE
+    GRIMOIRE,
+    RECEIVED_INFORMATION
 }

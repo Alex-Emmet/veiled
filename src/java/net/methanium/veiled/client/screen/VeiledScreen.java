@@ -121,6 +121,16 @@ public final class VeiledScreen
             cancel.active = !interaction.pendingSubmission(); addRenderableWidget(cancel);
         }
 
+        if (interaction.directionPickerOpen()) {
+            UiRect picker = screenLayout().rolePicker();
+            addRenderableWidget(Button.builder(Component.translatable("gui.veiled.direction.clockwise"), ignored -> {
+                interaction.chooseDirection(net.methanium.veiled.game.ability.SeatDirection.CLOCKWISE); rebuildWidgets();
+            }).bounds(picker.left(), picker.top(), picker.width(), 20).build());
+            addRenderableWidget(Button.builder(Component.translatable("gui.veiled.direction.counterclockwise"), ignored -> {
+                interaction.chooseDirection(net.methanium.veiled.game.ability.SeatDirection.COUNTERCLOCKWISE); rebuildWidgets();
+            }).bounds(picker.left(), picker.top() + 24, picker.width(), 20).build());
+        }
+
         if (interaction.rolePickerOpen()) {
             var reference = net.methanium.veiled.client.ClientBookReferenceState.view();
             var candidates = (reference == null ? java.util.stream.Stream.<String>empty() : reference.availableRoleIds().stream())
@@ -249,7 +259,7 @@ public final class VeiledScreen
 
     @Override public void actionRejected(String action) { interaction.actionRejected(action); rebuildWidgets(); }
 
-    private VeiledScreenLayout screenLayout() { return VeiledScreenLayout.calculate(width, height, interaction.rolePickerOpen()); }
+    private VeiledScreenLayout screenLayout() { return VeiledScreenLayout.calculate(width, height, interaction.rolePickerOpen() || interaction.directionPickerOpen()); }
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
@@ -381,6 +391,7 @@ public final class VeiledScreen
             }
             Component subtitle;
             if (interaction.pendingSubmission()) subtitle = Component.translatable("gui.veiled.submitting");
+            else if (interaction.directionPickerOpen()) subtitle = Component.translatable("gui.veiled.select_direction");
             else if (interaction.rolePickerOpen()) subtitle = Component.translatable("gui.veiled.select_role");
             else if (interaction.selectedCount() > 0) subtitle = Component.translatable("gui.veiled.selection_progress",
                 interaction.selectedCount(), interaction.targetSpec().maximumPlayers());

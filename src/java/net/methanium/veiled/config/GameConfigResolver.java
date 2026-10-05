@@ -37,10 +37,21 @@ public final class GameConfigResolver {
             value(overrides.maxEarlyEndCallsByPlayer(), defaults.maxEarlyEndCallsByPlayer()),
             value(overrides.earlyEndVoteTicks(), defaults.earlyEndVoteTicks()),
             value(overrides.generalDayNumber(), defaults.generalDayNumber()),
-            value(overrides.defenderVoiceGain(), defaults.defenderVoiceGain()));
+            value(overrides.defenderVoiceGain(), defaults.defenderVoiceGain()),
+            value(overrides.hitmanTargetListLength(), defaults.hitmanTargetListLength()),
+            value(overrides.hitmanPublicTargetList(), defaults.hitmanPublicTargetList()),
+            value(overrides.hitmanShowProgress(), defaults.hitmanShowProgress()),
+            value(overrides.hunterTrophyThreshold(), defaults.hunterTrophyThreshold()),
+            value(overrides.devourerWinThreshold(), defaults.devourerWinThreshold()),
+            value(overrides.plagueInfectionInterval(), defaults.plagueInfectionInterval()),
+            value(overrides.plagueSpreadBothDirections(), defaults.plagueSpreadBothDirections()),
+            value(overrides.martyrStartDay(), defaults.martyrStartDay()),
+            value(overrides.demagogueExecutionThreshold(), defaults.demagogueExecutionThreshold()),
+            value(overrides.provocateurCopiesNightInformation(), defaults.provocateurCopiesNightInformation()));
     }
 
     private static long value(Long override, long fallback) { return override == null ? fallback : override; }
     private static int value(Integer override, int fallback) { return override == null ? fallback : override; }
     private static double value(Double override, double fallback) { return override == null ? fallback : override; }
+    private static boolean value(Boolean override, boolean fallback) { return override == null ? fallback : override; }
 }

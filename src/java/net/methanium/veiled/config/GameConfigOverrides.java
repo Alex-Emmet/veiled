@@ -11,11 +11,16 @@ public record GameConfigOverrides(
     Integer maxNominationsByPlayer, Integer maxNominationsOfPlayer, Integer maxEarlyEndCallsByPlayer,
     Long earlyEndVoteTicks,
     Integer generalDayNumber,
-    Double defenderVoiceGain
+    Double defenderVoiceGain,
+    Integer hitmanTargetListLength, Boolean hitmanPublicTargetList, Boolean hitmanShowProgress,
+    Integer hunterTrophyThreshold, Integer devourerWinThreshold, Integer plagueInfectionInterval,
+    Boolean plagueSpreadBothDirections, Integer martyrStartDay, Integer demagogueExecutionThreshold,
+    Boolean provocateurCopiesNightInformation
 ) {
     public static GameConfigOverrides none() {
         return new GameConfigOverrides(null, null, null, null, null, null, null, null, null, null,
-            null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+            null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+            null, null, null, null, null, null, null, null, null, null);
     }
 
     public static GameConfigOverrides all(GameConfig config) {
@@ -28,6 +33,9 @@ public record GameConfigOverrides(
             config.executionIntervalTicks(), config.triggeredPromptTimeoutTicks(), config.eventSplashTicks(),
             config.votingPopupTicks(), config.actionRejectedPopupTicks(), config.maxNominationsByPlayer(),
             config.maxNominationsOfPlayer(), config.maxEarlyEndCallsByPlayer(), config.earlyEndVoteTicks(), config.generalDayNumber(),
-            config.defenderVoiceGain());
+            config.defenderVoiceGain(), config.hitmanTargetListLength(), config.hitmanPublicTargetList(),
+            config.hitmanShowProgress(), config.hunterTrophyThreshold(), config.devourerWinThreshold(),
+            config.plagueInfectionInterval(), config.plagueSpreadBothDirections(), config.martyrStartDay(),
+            config.demagogueExecutionThreshold(), config.provocateurCopiesNightInformation());
     }
 }

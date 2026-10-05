@@ -29,8 +29,34 @@ public record GameConfig(
     int maxEarlyEndCallsByPlayer,
     long earlyEndVoteTicks,
     int generalDayNumber,
-    double defenderVoiceGain
+    double defenderVoiceGain,
+    int hitmanTargetListLength,
+    boolean hitmanPublicTargetList,
+    boolean hitmanShowProgress,
+    int hunterTrophyThreshold,
+    int devourerWinThreshold,
+    int plagueInfectionInterval,
+    boolean plagueSpreadBothDirections,
+    int martyrStartDay,
+    int demagogueExecutionThreshold,
+    boolean provocateurCopiesNightInformation
 ) {
+    public GameConfig(long morningTicks, long freeDayTicks, long meetingPositioningTicks, long meetingTicks,
+            long postNominationMinimumTicks, long voterTurnMinTicks, long voterTurnMaxTicks, long voterTurnStepTicks,
+            long returnHomeTicks, long nightMinimumTicks, long positionCorrectionGraceTicks, long positionPullTicks,
+            double pullStrength, int configuredExecutionSlots, int deadYesVoteLimit, long gameEndTicks,
+            long nominationDelayTicks, long executionPositioningTicks, long executionIntervalTicks,
+            long triggeredPromptTimeoutTicks, long eventSplashTicks, long votingPopupTicks,
+            long actionRejectedPopupTicks, int maxNominationsByPlayer, int maxNominationsOfPlayer,
+            int maxEarlyEndCallsByPlayer, long earlyEndVoteTicks, int generalDayNumber, double defenderVoiceGain) {
+        this(morningTicks, freeDayTicks, meetingPositioningTicks, meetingTicks, postNominationMinimumTicks,
+            voterTurnMinTicks, voterTurnMaxTicks, voterTurnStepTicks, returnHomeTicks, nightMinimumTicks,
+            positionCorrectionGraceTicks, positionPullTicks, pullStrength, configuredExecutionSlots, deadYesVoteLimit,
+            gameEndTicks, nominationDelayTicks, executionPositioningTicks, executionIntervalTicks,
+            triggeredPromptTimeoutTicks, eventSplashTicks, votingPopupTicks, actionRejectedPopupTicks,
+            maxNominationsByPlayer, maxNominationsOfPlayer, maxEarlyEndCallsByPlayer, earlyEndVoteTicks,
+            generalDayNumber, defenderVoiceGain, 0, false, true, 0, 0, 0, false, 0, 0, true);
+    }
     public GameConfig(long morningTicks, long freeDayTicks, long meetingPositioningTicks, long meetingTicks,
             long postNominationMinimumTicks, long voterTurnMinTicks, long voterTurnMaxTicks, long voterTurnStepTicks,
             long returnHomeTicks, long nightMinimumTicks, long positionCorrectionGraceTicks, long positionPullTicks,

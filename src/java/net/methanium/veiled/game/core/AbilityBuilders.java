@@ -8,6 +8,7 @@ import net.methanium.veiled.game.ability.AbilityRegistry;
 import net.methanium.veiled.game.ability.AbilityTrigger;
 import net.methanium.veiled.game.ability.ActionVisibility;
 import net.methanium.veiled.game.ability.ActionWindow;
+import net.methanium.veiled.game.ability.ActionWindowRules;
 import net.methanium.veiled.game.ability.ConsumptionTiming;
 import net.methanium.veiled.game.ability.DeliveryTiming;
 import net.methanium.veiled.game.ability.EventRule;
@@ -190,7 +191,16 @@ public final class AbilityBuilders {
     public static void dayAction(String id, TargetRule targetRule, TargetSpec targetSpec,
             AbilityAvailabilityRule availability, int uses, UseResetPolicy reset, ActionVisibility visibility,
             AbilityEffect effect) {
-        register(id, AbilityTrigger.ACTIVE_DAY, ActionWindow.FREE_DAY, ResolutionStep.CONTROL,
+        dayAction(id, ActionWindow.FREE_DAY, targetRule, targetSpec, availability, uses, reset, visibility, effect);
+    }
+
+    public static void dayAction(String id, ActionWindow actionWindow, TargetRule targetRule, TargetSpec targetSpec,
+            AbilityAvailabilityRule availability, int uses, UseResetPolicy reset, ActionVisibility visibility,
+            AbilityEffect effect) {
+        if (!ActionWindowRules.isDaytime(actionWindow)) {
+            throw new IllegalArgumentException("dayAction requires FREE_DAY or OPEN_DAY");
+        }
+        register(id, AbilityTrigger.ACTIVE_DAY, actionWindow, ResolutionStep.CONTROL,
             DeliveryTiming.IMMEDIATE, ConsumptionTiming.ON_SUCCESS, reset, OwnerLifePolicy.ALIVE_ONLY,
             targetRule, availability, targetSpec, TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE,
             visibility, uses, effect, null);
@@ -199,7 +209,16 @@ public final class AbilityBuilders {
     public static void dayAction(String id, TargetRule targetRule, TargetSpec targetSpec,
             AbilityAvailabilityRule availability, int uses, UseResetPolicy reset, ActionVisibility visibility,
             DysfunctionPolicy policy, AbilityEffect effect) {
-        register(id, AbilityTrigger.ACTIVE_DAY, ActionWindow.FREE_DAY, ResolutionTiming.IMMEDIATE, ResolutionStep.CONTROL,
+        dayAction(id, ActionWindow.FREE_DAY, targetRule, targetSpec, availability, uses, reset, visibility, policy, effect);
+    }
+
+    public static void dayAction(String id, ActionWindow actionWindow, TargetRule targetRule, TargetSpec targetSpec,
+            AbilityAvailabilityRule availability, int uses, UseResetPolicy reset, ActionVisibility visibility,
+            DysfunctionPolicy policy, AbilityEffect effect) {
+        if (!ActionWindowRules.isDaytime(actionWindow)) {
+            throw new IllegalArgumentException("dayAction requires FREE_DAY or OPEN_DAY");
+        }
+        register(id, AbilityTrigger.ACTIVE_DAY, actionWindow, ResolutionTiming.IMMEDIATE, ResolutionStep.CONTROL,
             DeliveryTiming.IMMEDIATE, ConsumptionTiming.ON_SUCCESS, reset, OwnerLifePolicy.ALIVE_ONLY,
             PendingActionDeathPolicy.RESOLVE_AFTER_DEATH, targetRule, availability, targetSpec, null,
             TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, visibility, uses, effect, null, policy);
@@ -208,7 +227,17 @@ public final class AbilityBuilders {
     public static void dayAction(String id, TargetRule targetRule, TargetSpec targetSpec,
             AbilityAvailabilityRule availability, int uses, UseResetPolicy reset, ActionVisibility visibility,
             ActionPolicy policy, DysfunctionPolicy dysfunction, AbilityEffect effect) {
-        register(id, AbilityTrigger.ACTIVE_DAY, ActionWindow.FREE_DAY, policy.resolutionTiming(),
+        dayAction(id, ActionWindow.FREE_DAY, targetRule, targetSpec, availability, uses, reset, visibility,
+            policy, dysfunction, effect);
+    }
+
+    public static void dayAction(String id, ActionWindow actionWindow, TargetRule targetRule, TargetSpec targetSpec,
+            AbilityAvailabilityRule availability, int uses, UseResetPolicy reset, ActionVisibility visibility,
+            ActionPolicy policy, DysfunctionPolicy dysfunction, AbilityEffect effect) {
+        if (!ActionWindowRules.isDaytime(actionWindow)) {
+            throw new IllegalArgumentException("dayAction requires FREE_DAY or OPEN_DAY");
+        }
+        register(id, AbilityTrigger.ACTIVE_DAY, actionWindow, policy.resolutionTiming(),
             policy.resolutionStep(), policy.deliveryTiming(), policy.consumptionTiming(), reset,
             policy.ownerLifePolicy(), policy.pendingDeathPolicy(), targetRule, availability, targetSpec, null,
             TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, visibility, uses, effect, null, dysfunction,

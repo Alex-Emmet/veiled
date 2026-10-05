@@ -25,9 +25,9 @@ final class TestSessionFactory {
     }
 
     static Set<String> allRoleIds() {
-        return net.methanium.veiled.game.role.RoleRegistry.all().stream()
+        return withoutNextRoles(net.methanium.veiled.game.role.RoleRegistry.all().stream()
             .map(net.methanium.veiled.game.role.RoleDefinition::id)
-            .collect(java.util.stream.Collectors.toUnmodifiableSet());
+            .collect(java.util.stream.Collectors.toUnmodifiableSet()));
     }
 
     static GameSession create(int count) {
@@ -51,8 +51,9 @@ final class TestSessionFactory {
             (int) roles.stream().filter(role -> role.archetype() == net.methanium.veiled.game.role.RoleArchetype.BURDENER).count(),
             (int) roles.stream().filter(role -> role.archetype() == net.methanium.veiled.game.role.RoleArchetype.ACCOMPLICE).count(),
             (int) roles.stream().filter(role -> role.archetype() == net.methanium.veiled.game.role.RoleArchetype.INSTIGATOR).count());
-        var configuration = new net.methanium.veiled.game.role.RosterConfiguration(counts,
-            content.roles().keySet());
+        var possibleRoles = new java.util.LinkedHashSet<>(withoutNextRoles(content.roles().keySet()));
+        possibleRoles.addAll(java.util.Arrays.asList(roleIds));
+        var configuration = new net.methanium.veiled.game.role.RosterConfiguration(counts, possibleRoles);
         var assignments = new java.util.LinkedHashMap<UUID, net.methanium.veiled.game.role.RoleDefinition>();
         for (int index = 0; index < ids.size(); index++) assignments.put(ids.get(index), roles.get(index));
         var roster = new RoleRoster(assignments, roles, counts);
@@ -74,9 +75,9 @@ final class TestSessionFactory {
     private static GameSession create(int count, long nightMinimumTicks) {
         net.methanium.veiled.game.ability.AbilityRegistry.initialize();
         net.methanium.veiled.game.role.RoleRegistry.initialize();
-        Set<String> rolePool = net.methanium.veiled.game.role.RoleRegistry.all().stream()
+        Set<String> rolePool = withoutNextRoles(net.methanium.veiled.game.role.RoleRegistry.all().stream()
             .map(net.methanium.veiled.game.role.RoleDefinition::id)
-            .collect(java.util.stream.Collectors.toUnmodifiableSet());
+            .collect(java.util.stream.Collectors.toUnmodifiableSet()));
         List<UUID> ids = java.util.stream.IntStream.range(0, count)
             .mapToObj(ignored -> UUID.randomUUID())
             .toList();
@@ -92,6 +93,12 @@ final class TestSessionFactory {
             List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), GameConfigs.standard(), 0,
             new PositionRegion(0, 0, 0, 0, 0, count + 2));
         return create(MatchId.create(), config, configuration, ids, map, roster);
+    }
+
+    private static Set<String> withoutNextRoles(Set<String> roleIds) {
+        return roleIds.stream().filter(id -> !Set.of("hitman", "hunter", "devourer", "scythe", "plaguebearer",
+            "martyr", "demagogue", "provocateur", "prosecutor", "turncoat", "heretic").contains(id))
+            .collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 
     private static GameConfig testConfig(long nightMinimumTicks) {

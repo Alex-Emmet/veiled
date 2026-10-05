@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import net.methanium.veiled.config.PresetRegistry;
 
 import net.methanium.veiled.game.ability.AbilityRegistry;
+import net.methanium.veiled.game.ability.ActionWindow;
 import net.methanium.veiled.game.ability.ActionVisibility;
 import net.methanium.veiled.game.ability.OwnerLifePolicy;
 import net.methanium.veiled.game.ability.ChoiceRequirement;
@@ -56,7 +57,17 @@ class CoreContentTest {
             Map.entry("chambermaid_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
             Map.entry("nightwatchman_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
             Map.entry("fortune_teller_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
-            Map.entry("lookout_info", net.methanium.veiled.game.information.InformationSafetyMode.STATIC_CONFIGURATION));
+            Map.entry("lookout_info", net.methanium.veiled.game.information.InformationSafetyMode.STATIC_CONFIGURATION),
+            Map.entry("provocateur_registration_report", net.methanium.veiled.game.information.InformationSafetyMode.STATIC_CONFIGURATION),
+            Map.entry("provocateur_copy_report", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY));
+    @Test
+    void slayerUsesOpenDayWhileJugglerRemainsFreeDay() {
+        AbilityRegistry.initialize();
+
+        assertEquals(ActionWindow.OPEN_DAY, AbilityRegistry.get("slayer_shot").actionWindow());
+        assertEquals(ActionWindow.FREE_DAY, AbilityRegistry.get("juggler_guesses").actionWindow());
+    }
+
     @Test
     void plannedContentRegistersAndValidates() {
         AbilityRegistry.initialize();

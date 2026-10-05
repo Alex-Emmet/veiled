@@ -24,4 +24,9 @@ public final class CoreStatuses {
         "pardoner_protection", "status.veiled.pardoner_protection", StatusExpiry.END_OF_DAY, Set.of());
     public static final StatusDefinition FEARMONGER_MARK = new StatusDefinition(
         "fearmonger_mark", "status.veiled.fearmonger_mark", StatusExpiry.END_OF_DAY, Set.of());
+    public static final StatusDefinition DEVOURED = new StatusDefinition(
+        "devoured", "status.veiled.devoured", StatusExpiry.PERMANENT,
+        Set.of(StatusFlag.DUD_ABILITIES), false);
+    public static final StatusDefinition PLAGUE_INFECTED = new StatusDefinition(
+        "plague_infected", "status.veiled.plague_infected", StatusExpiry.PERMANENT, Set.of(), true);
 }

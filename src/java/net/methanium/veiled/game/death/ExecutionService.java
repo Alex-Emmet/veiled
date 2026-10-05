@@ -17,6 +17,7 @@ public final class ExecutionService {
     public ExecutionResolution execute(ExecutionEffect effect) {
         var target = session.player(effect.victim());
         if (!target.alive()) return new ExecutionResolution(null, List.of());
+        var registrationMatches = session.committedEffects().prepareExecutionRegistrationMatches(target.id());
         var role = target.role().definition();
         var roleBeforeExecution = new net.methanium.veiled.game.history.RoleSnapshot(
             role.id(), role.team(), role.archetype());
@@ -28,6 +29,7 @@ public final class ExecutionService {
             : ExecutionRecord.successful(session.round(), session.currentTick(), effect.victim(),
                 roleBeforeExecution, deaths.getFirst().batchId(), effect.nominationId());
         session.ledger().execution(session.factContext(), execution);
+        session.committedEffects().commitExecutionRegistrationMatches(execution, registrationMatches);
         pending.addLast(execution);
         if (session.phase() == net.methanium.veiled.game.MatchPhase.MEETING
                 && effect.countsTowardMeetingLimit()) {

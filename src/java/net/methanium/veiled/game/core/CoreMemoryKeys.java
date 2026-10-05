@@ -25,5 +25,13 @@ public final class CoreMemoryKeys {
     public static final MemoryKey<Boolean> MASTERMIND_EXECUTION_OCCURRED = new MemoryKey<>("mastermind_execution_occurred", Boolean.class);
     public static final MemoryKey<Long> MASTERMIND_TRIGGER_EXECUTION = new MemoryKey<>("mastermind_trigger_execution", Long.class);
     public static final MemoryKey<Boolean> FANG_GU_LINEAGE_SPENT = new MemoryKey<>("fang_gu_lineage_spent", Boolean.class);
+    public static final MemoryKey<HitmanContract> HITMAN_CONTRACT = new MemoryKey<>("hitman_contract", HitmanContract.class);
+    public static final MemoryKey<Integer> HUNTER_TROPHIES = new MemoryKey<>("hunter_trophies", Integer.class);
+    public static final MemoryKey<Integer> PLAGUE_START_ROUND = new MemoryKey<>("plague_start_round", Integer.class);
+    public static final MemoryKey<java.util.UUID> PROSECUTOR_TARGET = new MemoryKey<>("prosecutor_target", java.util.UUID.class);
+    public static final MemoryKey<ScytheRoute> SCYTHE_ROUTE = new MemoryKey<>("scythe_route", ScytheRoute.class);
+    public static final MemoryKey<Integer> TURNCOAT_TRIGGER_ROUND = new MemoryKey<>("turncoat_trigger_round", Integer.class);
+    public static final MemoryKey<java.util.UUID> TURNCOAT_TARGET = new MemoryKey<>("turncoat_target", java.util.UUID.class);
+    public static final MemoryKey<Long> TURNCOAT_SELECTED_TICK = new MemoryKey<>("turncoat_selected_tick", Long.class);
 
 }

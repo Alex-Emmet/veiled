@@ -29,12 +29,14 @@ public final class ResolutionAccumulator {
     private final List<RoleTransformEffect> transformations = new ArrayList<>();
     private final List<ScheduledLethalCommitment> scheduledLethals = new ArrayList<>();
     private final List<ExecutionWinCommitment> executionWins = new ArrayList<>();
+    private final List<ExecutionRegistrationWinCommitment> executionRegistrationWins = new ArrayList<>();
     private final List<ExecutionPardonCommitment> executionPardons = new ArrayList<>();
     private final List<ReviveEffect> revivals = new ArrayList<>();
     private final List<StatusRemoval> statusRemovals = new ArrayList<>();
     private final List<RoleMemoryEffect> roleMemoryEffects = new ArrayList<>();
     private final List<RoleMemorySetEffect> roleMemorySets = new ArrayList<>();
     private final List<RoleMemoryRemoveEffect> roleMemoryRemovals = new ArrayList<>();
+    private final List<MatchMemoryEffect<?>> matchMemoryEffects = new ArrayList<>();
     private final List<AbilityMemoryEffect> abilityMemoryEffects = new ArrayList<>();
     private final List<NominationPlacementEffect> nominationPlacementEffects = new ArrayList<>();
     private final List<net.methanium.veiled.game.ability.AbilitySuppression> suppressions = new ArrayList<>();
@@ -85,12 +87,15 @@ public final class ResolutionAccumulator {
     public void transform(RoleTransformEffect effect) { transformations.add(effect); }
     public void scheduleLethal(ScheduledLethalCommitment effect) { scheduledLethals.add(effect); }
     public void executionWin(ExecutionWinCommitment effect) { executionWins.add(effect); }
+    public void executionRegistrationWin(ExecutionRegistrationWinCommitment effect) { executionRegistrationWins.add(effect); }
     public void executionPardon(ExecutionPardonCommitment effect) { executionPardons.add(effect); }
     public void revive(ReviveEffect effect) { revivals.add(effect); }
     public void removeStatus(StatusRemoval removal) { statusRemovals.add(removal); }
     public void roleMemory(RoleMemoryEffect effect) { roleMemoryEffects.add(effect); }
     public void setRoleMemory(RoleMemorySetEffect effect) { roleMemorySets.add(effect); }
     public void removeRoleMemory(RoleMemoryRemoveEffect effect) { roleMemoryRemovals.add(effect); }
+    public void matchMemory(MatchMemoryEffect<?> effect) { matchMemoryEffects.add(effect); }
+    public List<MatchMemoryEffect<?>> matchMemoryEffects() { return List.copyOf(matchMemoryEffects); }
     public void abilityMemory(AbilityMemoryEffect effect) { abilityMemoryEffects.add(effect); }
     public void nominationPlacement(NominationPlacementEffect effect) { nominationPlacementEffects.add(effect); }
     public void forceUnreliableInformation() {
@@ -110,7 +115,8 @@ public final class ResolutionAccumulator {
             || !lethalRedirects.isEmpty() || !knowledgeGrants.isEmpty() || !executions.isEmpty() || !transformations.isEmpty()
             || !revivals.isEmpty() || !statusRemovals.isEmpty() || !nominationPlacementEffects.isEmpty()
             || !suppressions.isEmpty() || !notices.isEmpty() || !scheduledLethals.isEmpty()
-            || !executionWins.isEmpty() || !executionPardons.isEmpty() || !publicNotices.isEmpty();
+            || !executionWins.isEmpty() || !executionRegistrationWins.isEmpty() || !executionPardons.isEmpty() || !publicNotices.isEmpty()
+            || !matchMemoryEffects.isEmpty();
     }
 
     public boolean hasUnsafeMechanicalEffects() { return hasWorldEffects(); }
@@ -128,12 +134,14 @@ public final class ResolutionAccumulator {
         transformations.addAll(other.transformations);
         scheduledLethals.addAll(other.scheduledLethals);
         executionWins.addAll(other.executionWins);
+        executionRegistrationWins.addAll(other.executionRegistrationWins);
         executionPardons.addAll(other.executionPardons);
         revivals.addAll(other.revivals);
         statusRemovals.addAll(other.statusRemovals);
         roleMemoryEffects.addAll(other.roleMemoryEffects);
         roleMemorySets.addAll(other.roleMemorySets);
         roleMemoryRemovals.addAll(other.roleMemoryRemovals);
+        matchMemoryEffects.addAll(other.matchMemoryEffects);
         abilityMemoryEffects.addAll(other.abilityMemoryEffects);
         nominationPlacementEffects.addAll(other.nominationPlacementEffects);
         suppressions.addAll(other.suppressions);
@@ -172,6 +180,7 @@ public final class ResolutionAccumulator {
     public List<RoleTransformEffect> transformations() { return List.copyOf(transformations); }
     public List<ScheduledLethalCommitment> scheduledLethals() { return List.copyOf(scheduledLethals); }
     public List<ExecutionWinCommitment> executionWins() { return List.copyOf(executionWins); }
+    public List<ExecutionRegistrationWinCommitment> executionRegistrationWins() { return List.copyOf(executionRegistrationWins); }
     public List<ExecutionPardonCommitment> executionPardons() { return List.copyOf(executionPardons); }
     public List<ReviveEffect> revivals() { return List.copyOf(revivals); }
     public List<StatusRemoval> statusRemovals() { return List.copyOf(statusRemovals); }

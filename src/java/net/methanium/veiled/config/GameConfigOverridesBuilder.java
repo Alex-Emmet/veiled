@@ -12,6 +12,9 @@ public final class GameConfigOverridesBuilder {
     public Long earlyEndVoteTicks;
     public Integer generalDayNumber;
     public Double defenderVoiceGain;
+    public Integer hitmanTargetListLength, hunterTrophyThreshold, devourerWinThreshold;
+    public Integer plagueInfectionInterval, martyrStartDay, demagogueExecutionThreshold;
+    public Boolean hitmanPublicTargetList, hitmanShowProgress, plagueSpreadBothDirections, provocateurCopiesNightInformation;
 
     public static GameConfigOverridesBuilder from(GameConfigOverrides source) {
         if (source == null) source = GameConfigOverrides.none();
@@ -34,6 +37,16 @@ public final class GameConfigOverridesBuilder {
         b.earlyEndVoteTicks = source.earlyEndVoteTicks();
         b.generalDayNumber = source.generalDayNumber();
         b.defenderVoiceGain = source.defenderVoiceGain();
+        b.hitmanTargetListLength = source.hitmanTargetListLength();
+        b.hitmanPublicTargetList = source.hitmanPublicTargetList();
+        b.hitmanShowProgress = source.hitmanShowProgress();
+        b.hunterTrophyThreshold = source.hunterTrophyThreshold();
+        b.devourerWinThreshold = source.devourerWinThreshold();
+        b.plagueInfectionInterval = source.plagueInfectionInterval();
+        b.plagueSpreadBothDirections = source.plagueSpreadBothDirections();
+        b.martyrStartDay = source.martyrStartDay();
+        b.demagogueExecutionThreshold = source.demagogueExecutionThreshold();
+        b.provocateurCopiesNightInformation = source.provocateurCopiesNightInformation();
         return b;
     }
 
@@ -44,6 +57,8 @@ public final class GameConfigOverridesBuilder {
             deadYesVoteLimit, gameEndTicks, nominationDelayTicks, executionPositioningTicks, executionIntervalTicks,
             triggeredPromptTimeoutTicks, eventSplashTicks, votingPopupTicks, actionRejectedPopupTicks,
             maxNominationsByPlayer, maxNominationsOfPlayer, maxEarlyEndCallsByPlayer, earlyEndVoteTicks, generalDayNumber,
-            defenderVoiceGain);
+            defenderVoiceGain, hitmanTargetListLength, hitmanPublicTargetList, hitmanShowProgress,
+            hunterTrophyThreshold, devourerWinThreshold, plagueInfectionInterval, plagueSpreadBothDirections,
+            martyrStartDay, demagogueExecutionThreshold, provocateurCopiesNightInformation);
     }
 }

@@ -28,7 +28,7 @@ final class MeetingEarlyEndCoordinator {
         }
         GamePlayer caller = session.findPlayer(callerId);
         if (caller == null) throw new GameRuleException("UNKNOWN_EARLY_END_CALLER");
-        if (!caller.alive()) throw new GameRuleException("EARLY_END_GHOST_CANNOT_CALL");
+        if (!session.participation().canCallEarlyEnd(caller)) throw new GameRuleException("EARLY_END_GHOST_CANNOT_CALL");
         if (!caller.connected()) throw new GameRuleException("EARLY_END_CALLER_DISCONNECTED");
         if (earlyEndVote != null) throw new GameRuleException("EARLY_END_ALREADY_ACTIVE");
         int calls = earlyEndCalls.getOrDefault(callerId, 0);
@@ -44,7 +44,7 @@ final class MeetingEarlyEndCoordinator {
 
     boolean earlyEndConsensusReached() {
         List<GamePlayer> electorate = session.players().stream()
-            .filter(GamePlayer::alive)
+            .filter(session.participation()::countsTowardVoteThreshold)
             .filter(GamePlayer::connected)
             .toList();
 
@@ -56,8 +56,7 @@ final class MeetingEarlyEndCoordinator {
         UUID caller = earlyEndVote.caller();
 
         long approvals = electorate.stream()
-            .filter(player -> player.id().equals(caller)
-                || session.handState(player.id()) == HandState.UP)
+            .filter(player -> player.id().equals(caller) || session.handState(player.id()) == HandState.UP)
             .count();
 
         return approvals >= required;
@@ -85,7 +84,7 @@ final class MeetingEarlyEndCoordinator {
     boolean canCallEarlyEnd(UUID playerId) {
         if (session.phase() != MatchPhase.MEETING || meeting.state() != MeetingState.DISCUSSION || earlyEndVote != null) return false;
         GamePlayer player = session.findPlayer(playerId);
-        return player != null && player.alive() && player.connected()
+        return player != null && session.participation().canCallEarlyEnd(player) && player.connected()
             && earlyEndCalls.getOrDefault(playerId, 0) < session.config().maxEarlyEndCallsByPlayer();
     }
 

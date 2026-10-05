@@ -67,6 +67,7 @@ final class KnowledgeSentenceFormatter {
         if (entry.source().equals("snitch_safe_claims") || entry.source().equals("snitch_identity")) {
             args.put("snitch", LetterText.role(reference, "snitch"));
         }
+        if (entry.source().equals("provocateur_registration_report")) args.put("provocateur", LetterText.role(reference, "provocateur"));
         args.put("night", LetterText.number(entry.round() + 1));
         args.put("timing", LetterSpan.text(Component.translatable("letter.veiled.info.timing."
             + presentation.deliveryTiming().name().toLowerCase(java.util.Locale.ROOT), entry.round() + 1)));
@@ -146,8 +147,32 @@ final class KnowledgeSentenceFormatter {
                     new LetterAction.OpenGrimoire(value.grimoire())));
                 return List.of(new LetterParagraph(spans));
             }
+            case RECEIVED_INFORMATION -> {
+                var received = value.receivedInformation();
+                args.put("player", LetterText.player(game, received.recipient()));
+                args.put("ability", LetterSpan.text(Component.translatable("ability.veiled."
+                    + received.sourceAbilityId() + ".name")));
+                var originalSubject = received.originalSubject().players();
+                args.put("subject", originalSubject.isEmpty() ? LetterSpan.text(Component.translatable("letter.veiled.info.subject.none"))
+                    : LetterText.player(game, originalSubject.getFirst()));
+                args.put("value", receivedValue(reference, game, received.deliveredValue()));
+            }
         }
         return List.of(sentence(key, args));
+    }
+
+    private static LetterSpan receivedValue(BookReferenceView reference, PlayerGameView game,
+            net.methanium.veiled.game.information.InformationValue value) {
+        return switch (value.type()) {
+            case BOOLEAN -> LetterSpan.text(Component.literal(Boolean.TRUE.equals(value.booleanValue()) ? "YES" : "NO"));
+            case INTEGER -> LetterText.number(value.integerValue());
+            case ROLE -> LetterText.role(reference, value.roleId());
+            case TEAM -> LetterSpan.text(Component.translatable("team.veiled." + value.roleId().toLowerCase(java.util.Locale.ROOT)));
+            case ARCHETYPE -> LetterText.archetype(value.roleId());
+            case PLAYER -> LetterText.player(game, value.player());
+            case TEXT -> LetterSpan.text(Component.literal(value.textValue()));
+            default -> LetterSpan.text(Component.literal(value.toString()));
+        };
     }
 
     private static LetterParagraph sentence(String key, Map<String, LetterSpan> args) {

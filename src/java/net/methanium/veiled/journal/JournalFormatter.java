@@ -67,6 +67,8 @@ public final class JournalFormatter {
             case AbilityTarget.GuessListTarget value -> join(value.guesses().stream()
                 .map(guess -> player(guess.player()) + " as " + role(guess.roleId())).toList());
             case AbilityTarget.TextTarget value -> "\"" + value.text() + "\"";
+            case AbilityTarget.RoleTarget value -> role(value.roleId());
+            case AbilityTarget.PlayerDirectionTarget value -> player(value.playerId()) + " (" + value.direction() + ")";
         };
     }
 
@@ -87,6 +89,7 @@ public final class JournalFormatter {
                 : players(value.candidateRole().players()) + " contains the " + role(value.candidateRole().roleId());
             case GRIMOIRE -> join(value.grimoire().stream()
                 .map(entry -> player(entry.player()) + ": " + role(entry.roleId())).toList());
+            case RECEIVED_INFORMATION -> value.receivedInformation().toString();
         };
     }
 

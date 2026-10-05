@@ -7,7 +7,7 @@ public final class VoteThresholds {
     private VoteThresholds() {}
 
     public static int livingPlayers(GameSession session) {
-        return Math.toIntExact(session.players().stream().filter(GamePlayer::alive).count());
+        return Math.toIntExact(session.players().stream().filter(session.participation()::countsTowardVoteThreshold).count());
     }
 
     public static int requiredYes(GameSession session) {

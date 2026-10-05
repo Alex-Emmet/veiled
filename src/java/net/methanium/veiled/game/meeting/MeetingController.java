@@ -76,6 +76,7 @@ public final class MeetingController {
         endingMeeting = false;
         voting.voteRoleSnapshots.clear();
         voting.voteRegistrationSnapshots.clear();
+        voting.observerRegistrationSnapshots.clear();
         currentNomination = null;
         executionBoard.clear();
         carriedDiscussionTicks = Math.max(0, carriedDayTicks);
@@ -415,6 +416,7 @@ public final class MeetingController {
         GamePlayer source = session.findPlayer(nominator);
         if (source == null) throw new GameRuleException("UNKNOWN_NOMINATOR");
         if (target == null) throw new GameRuleException("UNKNOWN_NOMINEE");
+        if (!session.participation().canNominate(source)) throw new GameRuleException("NOMINATOR_CANNOT_NOMINATE");
         if (!target.alive()) throw new GameRuleException("TARGET_DEAD");
         if (executionBoard.contains(nominee)) throw new GameRuleException("TARGET_ALREADY_ON_EXECUTION_BOARD");
         var rejection = NominationPolicy.rejection(session.ledger().nominationsInRound(session.round()),

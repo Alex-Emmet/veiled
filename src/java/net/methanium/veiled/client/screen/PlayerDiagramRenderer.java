@@ -174,6 +174,8 @@ final class PlayerDiagramRenderer {
                             ? "tooltip.veiled.target.click_remove" : "tooltip.veiled.target.click_select");
                         case PLAYER_ROLE_GUESS, GUESS_LIST -> Component.translatable("tooltip.veiled.target.click_role");
                         case NONE, TEXT -> null;
+                        case ROLE -> Component.translatable("tooltip.veiled.target.click_role");
+                        case PLAYER_DIRECTION -> Component.translatable("tooltip.veiled.target.click_select");
                     };
                     if (hint != null) lines.add(hint.copy().withStyle(net.minecraft.ChatFormatting.GRAY));
                 }

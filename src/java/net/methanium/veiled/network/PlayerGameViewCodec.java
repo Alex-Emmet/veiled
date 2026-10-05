@@ -187,10 +187,30 @@ public final class PlayerGameViewCodec {
 
     private static void publicParameters(RegistryFriendlyByteBuf buffer, PublicMatchParametersView value) {
         buffer.writeVarInt(value.generalDeadlineDay());
+        buffer.writeVarInt(value.hitmanTargetListLength());
+        buffer.writeBoolean(value.hitmanPublicTargetList());
+        buffer.writeVarInt(value.publicHitmanTargetRoleIds().size());
+        value.publicHitmanTargetRoleIds().forEach(buffer::writeUtf);
+        buffer.writeVarInt(value.hunterTrophyThreshold());
+        buffer.writeVarInt(value.devourerWinThreshold());
+        buffer.writeVarInt(value.plagueInfectionInterval());
+        buffer.writeBoolean(value.plagueSpreadBothDirections());
+        buffer.writeVarInt(value.martyrStartDay());
+        buffer.writeVarInt(value.demagogueExecutionThreshold());
+        buffer.writeBoolean(value.provocateurCopiesNightInformation());
     }
 
     private static PublicMatchParametersView publicParameters(RegistryFriendlyByteBuf buffer) {
-        return new PublicMatchParametersView(buffer.readVarInt());
+        int general = buffer.readVarInt();
+        int hitmanLength = buffer.readVarInt();
+        boolean hitmanPublic = buffer.readBoolean();
+        int count = buffer.readVarInt();
+        if (count < 0 || count > 128) throw new IllegalArgumentException("Invalid Hitman target list size");
+        java.util.List<String> targets = new java.util.ArrayList<>(count);
+        for (int i = 0; i < count; i++) targets.add(buffer.readUtf(128));
+        return new PublicMatchParametersView(general, hitmanLength, hitmanPublic, targets,
+            buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt(), buffer.readBoolean(),
+            buffer.readVarInt(), buffer.readVarInt(), buffer.readBoolean());
     }
 
     private static void position(RegistryFriendlyByteBuf buffer, PositionView value) {
@@ -322,6 +342,9 @@ public final class PlayerGameViewCodec {
         vote(buffer, view.vote());
         clientTiming(buffer, view.clientTiming());
         optional(buffer, view.result(), PlayerGameViewCodec::result);
+        list(buffer, view.privateHitmanTargetRoleIds(), PlayerGameViewCodec::string);
+        list(buffer, view.privateHitmanCompletedRoleIds(), PlayerGameViewCodec::string);
+        buffer.writeVarInt(view.privateHunterTrophies());
     }
 
     private static PlayerGameView read(RegistryFriendlyByteBuf buffer) {
@@ -334,6 +357,7 @@ public final class PlayerGameViewCodec {
             list(buffer, PlayerGameViewCodec::publicAction), roster(buffer), publicParameters(buffer),
             optional(buffer, PlayerGameViewCodec::position),
             nomination(buffer), earlyEndVote(buffer), tableLayout(buffer), meeting(buffer), vote(buffer), clientTiming(buffer),
-            optional(buffer, PlayerGameViewCodec::result));
+            optional(buffer, PlayerGameViewCodec::result), list(buffer, PlayerGameViewCodec::string),
+            list(buffer, PlayerGameViewCodec::string), buffer.readVarInt());
     }
 }

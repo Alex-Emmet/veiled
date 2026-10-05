@@ -165,6 +165,7 @@ public final class CoreRoles {
             List.of("lookout_info"), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(),
             scores(2, 3, 3), RoleSetupHooks.NONE, List.of(), List.of())
             .withSetupConstraints(CoreAdditionalRoleRules.lookoutRolePool()));
+        CoreNextRoleRules.initialize();
     }
 
     private static RoleScores scores(int complexity, int stability, int mimicry) {
@@ -252,7 +253,7 @@ public final class CoreRoles {
         return RegistrationModifier.alternatives(role -> role.team() == Team.GOOD && role.archetype() == RoleArchetype.VILLAGER);
     }
 
-    private static RoleTextKeys text(String id) {
+    static RoleTextKeys text(String id) {
         String timing = switch (id) {
             case "washerwoman", "librarian", "investigator", "chef", "clockmaker", "steward", "knight", "noble", "shugenja" -> "timing.veiled.start";
             case "snitch" -> "timing.veiled.game_start";
@@ -296,6 +297,14 @@ public final class CoreRoles {
             case "adder" -> "timing.veiled.each_night_following_night";
             case "general" -> "timing.veiled.deadline";
             case "lookout" -> "timing.veiled.once_per_game_night";
+            case "hitman", "hunter", "devourer" -> "timing.veiled.each_night_except_first";
+            case "scythe" -> "timing.veiled.first_available_night_then_automatic";
+            case "plaguebearer" -> "timing.veiled.configured_nights_from_holder_start";
+            case "martyr", "demagogue" -> "timing.veiled.passive";
+            case "provocateur" -> "timing.veiled.after_surviving_nomination";
+            case "prosecutor" -> "timing.veiled.start_passive";
+            case "turncoat" -> "timing.veiled.after_other_evil_execution";
+            case "heretic" -> "timing.veiled.once_per_game_free_day";
             default -> throw new IllegalArgumentException("Missing timing text for core role " + id);
         };
 
@@ -356,7 +365,7 @@ public final class CoreRoles {
             List.of(), List.of());
     }
 
-    private static void instigator(String id, RoleScores scores, String... abilities) {
+    static void instigator(String id, RoleScores scores, String... abilities) {
         instigator(id, scores, RosterModifiers.NONE, List.of(), abilities);
     }
 
@@ -365,7 +374,7 @@ public final class CoreRoles {
         registerInstigator(id, scores, RosterModifiers.NONE, List.of(), winRules, List.of(), RoleSetupHooks.NONE, abilities);
     }
 
-    private static void instigator(String id, RoleScores scores, RoleSetupHook setup, String... abilities) {
+    static void instigator(String id, RoleScores scores, RoleSetupHook setup, String... abilities) {
         instigator(id, scores, RosterModifiers.NONE, List.of(), List.of(), List.of(), setup, abilities);
     }
 
@@ -374,7 +383,7 @@ public final class CoreRoles {
         instigator(id, scores, modifier, replacements, List.of(), List.of(), RoleSetupHooks.NONE, abilities);
     }
 
-    private static void instigator(String id, RoleScores scores, RosterModifier modifier,
+    static void instigator(String id, RoleScores scores, RosterModifier modifier,
             List<RoleModifierBinding<net.methanium.veiled.game.death.LethalReplacementRule>> replacements,
             List<RoleWinRule> extraWinRules, List<WinSuppressionRule> suppressions, RoleSetupHook setup, String... abilities) {
         List<RoleWinRule> winRules = new ArrayList<>();

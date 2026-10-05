@@ -60,7 +60,12 @@ public final class EffectResolver {
                 session.audit("private_ability_feedback", notice.toString());
             }
             for (PublicNoticeEffect notice : result.effects().publicNotices()) {
-                session.presentation().splashAll(notice.titleTranslationKey(), notice.subtitleTranslationKey());
+                if (notice.argument().isBlank()) {
+                    session.presentation().splashAll(notice.titleTranslationKey(), notice.subtitleTranslationKey());
+                } else {
+                    session.presentation().splashAll(notice.titleTranslationKey(), notice.subtitleTranslationKey(),
+                        notice.argument());
+                }
                 session.audit("public_ability_feedback", result.ability().definition().id());
             }
         }
@@ -69,11 +74,21 @@ public final class EffectResolver {
         applyTransforms(results, events);
         applyRevivals(results, events);
         applyRoleMemory(results);
+        applyMatchMemory(results);
         applyKnowledge(results);
         applyExecutions(results, events);
         events.addAll(resolveLethalBatch(results, lethalCause, sourceRoles));
         deliverObservations(results);
         return new EffectApplicationResult(events);
+    }
+
+    private void applyMatchMemory(List<AbilityResolution> results) {
+        for (AbilityResolution result : results) {
+            if (!result.successful()) continue;
+            for (MatchMemoryEffect<?> effect : result.effects().matchMemoryEffects()) {
+                effect.apply(session.memory());
+            }
+        }
     }
 
     private void applyCommittedEffects(List<AbilityResolution> results) {
@@ -86,7 +101,12 @@ public final class EffectResolver {
             for (var effect : result.effects().executionWins()) session.committedEffects().addWinEffect(
                 new net.methanium.veiled.game.effect.ExecutionWinEffect(source, effect.executionTarget(),
                     effect.nominationId(), effect.expiresAfterRound(), effect.winningTeam(), effect.priority(),
-                    effect.ruleId(), effect.descriptionTranslationKey()));
+                    effect.ruleId(), effect.descriptionTranslationKey(), effect.ownerDeathExpiryAfterTick()));
+            for (var effect : result.effects().executionRegistrationWins()) session.committedEffects().addExecutionRegistrationWin(
+                new net.methanium.veiled.game.effect.ExecutionRegistrationWinEffect(source, effect.registeredRoleId(),
+                    effect.winningTeam(), effect.priority(), effect.ruleId(), effect.descriptionTranslationKey(),
+                    effect.expiry(), effect.expiry() == net.methanium.veiled.game.effect.CommittedEffectExpiry.END_OF_ROUND
+                        ? session.round() : Integer.MAX_VALUE, session.currentTick()));
             for (var effect : result.effects().executionPardons()) session.committedEffects().addPardon(
                 new net.methanium.veiled.game.effect.ExecutionPardonEffect(source, effect.target(), effect.expiresAfterRound()));
         }

@@ -24,6 +24,7 @@ final class MeetingVotingCoordinator {
     long voteSettlementTick;
     final Map<UUID, RoleSnapshot> voteRoleSnapshots = new HashMap<>();
     final Map<UUID, RegistrationSnapshot> voteRegistrationSnapshots = new HashMap<>();
+    final Map<UUID, net.methanium.veiled.game.history.ObserverRegistrationSnapshot> observerRegistrationSnapshots = new HashMap<>();
 
     MeetingVotingCoordinator(GameSession session, MeetingController meeting) {
         this.session = session;
@@ -50,9 +51,19 @@ final class MeetingVotingCoordinator {
         }
         GamePlayer voter = session.player(voterId);
         VoteIntent intent = session.handState(voterId) == HandState.UP ? VoteIntent.YES : VoteIntent.NO;
+        GamePlayer nominee = session.player(currentVote.nominee());
+        if (nominee.alive() && nominee.role().definition().id().equals("provocateur")) {
+            var query = session.registration().beginQuery(nominee.id());
+            var resolution = query.resolve(voter.id());
+            var trace = query.trace().getFirst();
+            observerRegistrationSnapshots.put(voterId, new net.methanium.veiled.game.history.ObserverRegistrationSnapshot(
+                nominee.id(), RegistrationSnapshot.from(resolution)));
+            session.ledger().causalFact(session.factContext(), new net.methanium.veiled.game.history.RegistrationCheckRecord(
+                nominee.id(), null, "provocateur_vote_registration", voter.id(), trace));
+        }
         boolean aliveAtLock = voter.alive();
         boolean consumedDeadYes = false;
-        boolean baseYes = intent == VoteIntent.YES && aliveAtLock;
+        boolean baseYes = intent == VoteIntent.YES && session.participation().contributesVote(voter);
         if (intent == VoteIntent.YES && !aliveAtLock && voter.voting().consumeDeadYes()) {
             baseYes = true;
             consumedDeadYes = true;
@@ -127,7 +138,8 @@ final class MeetingVotingCoordinator {
             session.ledger().vote(session.factContext(), new VoteRecord(session.round(), currentVote.nomination().nominationId(), nominee.id(), voter,
                 vote.intent(), vote.aliveAtLock(), vote.consumedDeadYes(), vote.baseYes(), effectiveYes,
                 voteRoleSnapshots.get(voter),
-                voteRegistrationSnapshots.get(voter)));
+                voteRegistrationSnapshots.get(voter),
+                java.util.Optional.ofNullable(observerRegistrationSnapshots.get(voter)).stream().toList()));
         }
         BoardPlacementResolution placement = new BoardPlacementResolver().resolve(session, currentVote);
         BoardUpdate update;
@@ -185,6 +197,7 @@ final class MeetingVotingCoordinator {
 
     void startVote(UUID nominee, long tick) {
         session.presentation().clearDefendingSpeaker();
+        observerRegistrationSnapshots.clear();
         currentVote = new VoteSession(meeting.currentNomination, createVotingOrder(nominee));
         currentVote.setProgress(new VoteResolver().resolveProgress(session, currentVote));
         meeting.state = MeetingState.VOTING;

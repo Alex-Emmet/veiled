@@ -38,6 +38,12 @@ public final class MatchLedger {
     private static FactContext unspecified() { return new FactContext(0, MatchPhase.STARTING, 0); }
 
     public List<RecordedFact<?>> timeline() { return List.copyOf(timeline); }
+
+    public boolean diedAfter(java.util.UUID playerId, long tick) {
+        return timeline.stream().filter(record -> record.context().tick() > tick)
+            .map(RecordedFact::value).filter(DeathRecord.class::isInstance).map(DeathRecord.class::cast)
+            .anyMatch(death -> death.victim().equals(playerId));
+    }
     public long latestFactId() { return timeline.isEmpty() ? 0 : timeline.getLast().id(); }
 
     public void nomination(FactContext context, NominationRecord record) { nominations.add(record); append(context, record); }

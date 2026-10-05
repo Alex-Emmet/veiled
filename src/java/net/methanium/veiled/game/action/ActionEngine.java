@@ -14,6 +14,7 @@ import net.methanium.veiled.game.ability.AbilityInstance;
 import net.methanium.veiled.game.ability.AbilityIntent;
 import net.methanium.veiled.game.ability.AbilityTarget;
 import net.methanium.veiled.game.ability.ActionWindow;
+import net.methanium.veiled.game.ability.ActionWindowRules;
 import net.methanium.veiled.game.ability.ConsumptionTiming;
 import net.methanium.veiled.game.ability.OwnerLifePolicy;
 import net.methanium.veiled.game.ability.AbilityAvailabilityContext;
@@ -330,15 +331,20 @@ public final class ActionEngine {
         if (!AbilityTargetValidator.valid(session, player, ability, targetSpec, target)) {
             throw new GameRuleException("INVALID_TARGET");
         }
-        switch (definition.actionWindow()) {
-            case FREE_DAY -> {
-                if (session.phase() != MatchPhase.FREE_DAY) throw new GameRuleException("NOT_FREE_DAY");
-            }
-            case NIGHT -> {
-                if (session.phase() != MatchPhase.NIGHT_SELECTION) throw new GameRuleException("NOT_NIGHT");
-                if (nightSelectionLocked(player.id())) throw new GameRuleException("NIGHT_CHOICES_LOCKED");
-            }
-            case NONE -> throw new GameRuleException("ABILITY_NOT_MANUAL");
+        ActionWindow window = definition.actionWindow();
+        if (window == ActionWindow.NONE) {
+            throw new GameRuleException("ABILITY_NOT_MANUAL");
+        }
+        if (!ActionWindowRules.allows(session, window)) {
+            throw new GameRuleException(switch (window) {
+                case FREE_DAY -> "NOT_FREE_DAY";
+                case OPEN_DAY -> "NOT_OPEN_DAY";
+                case NIGHT -> "NOT_NIGHT";
+                case NONE -> throw new IllegalStateException("NONE handled above");
+            });
+        }
+        if (window == ActionWindow.NIGHT && nightSelectionLocked(player.id())) {
+            throw new GameRuleException("NIGHT_CHOICES_LOCKED");
         }
         if (definition.actionWindow() == ActionWindow.NIGHT
                 && definition.resolutionTiming() == ResolutionTiming.IMMEDIATE

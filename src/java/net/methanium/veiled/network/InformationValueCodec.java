@@ -82,6 +82,17 @@ public final class InformationValueCodec {
                     optional(markBuffer, mark.detailId(), InformationValueCodec::string);
                 });
             });
+            case RECEIVED_INFORMATION -> {
+                var received = value.receivedInformation();
+                if (received == null) throw new IllegalArgumentException("Missing received information payload");
+                uuid(buffer, received.recipient());
+                buffer.writeEnum(received.originalType());
+                InformationSubjectCodec.CODEC.encode(buffer, received.originalSubject());
+                if (received.deliveredValue().type() == InformationValueType.RECEIVED_INFORMATION)
+                    throw new IllegalArgumentException("Nested received information is not supported");
+                CODEC.encode(buffer, received.deliveredValue());
+                string(buffer, received.sourceAbilityId());
+            }
         }
     }
 
@@ -104,6 +115,9 @@ public final class InformationValueCodec {
                 uuid(input), string(input), string(input), string(input), input.readBoolean(),
                 list(input, markBuffer -> new GrimoireMark(markBuffer.readEnum(GrimoireMarkType.class),
                     optional(markBuffer, InformationValueCodec::string))))));
+            case RECEIVED_INFORMATION -> InformationValue.receivedInformation(new net.methanium.veiled.game.information.ReceivedInformationValue(
+                uuid(buffer), buffer.readEnum(net.methanium.veiled.game.information.ObservationType.class),
+                InformationSubjectCodec.CODEC.decode(buffer), CODEC.decode(buffer), string(buffer)));
         };
     }
 }

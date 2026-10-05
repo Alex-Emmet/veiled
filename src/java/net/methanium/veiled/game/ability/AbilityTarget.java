@@ -3,7 +3,9 @@ package net.methanium.veiled.game.ability;
 import java.util.UUID;
 import java.util.List;
 
-public sealed interface AbilityTarget {
+public sealed interface AbilityTarget permits AbilityTarget.PlayerTarget, AbilityTarget.NoTarget,
+        AbilityTarget.PlayerListTarget, AbilityTarget.PlayerRoleGuessTarget, AbilityTarget.GuessListTarget,
+        AbilityTarget.TextTarget, AbilityTarget.RoleTarget, AbilityTarget.PlayerDirectionTarget {
     record PlayerTarget(UUID playerId)
         implements AbilityTarget {}
 
@@ -21,4 +23,8 @@ public sealed interface AbilityTarget {
     }
 
     record TextTarget(String text) implements AbilityTarget {}
+
+    record RoleTarget(String roleId) implements AbilityTarget {}
+
+    record PlayerDirectionTarget(UUID playerId, SeatDirection direction) implements AbilityTarget {}
 }

@@ -2,11 +2,15 @@ package net.methanium.veiled.game;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
 import net.methanium.veiled.network.PlayerViewService;
+import net.methanium.veiled.game.ability.AbilityTarget;
+import net.methanium.veiled.game.meeting.MeetingState;
+import net.methanium.veiled.server.GameRuleException;
 import net.methanium.veiled.position.PositionAssignments;
 import net.methanium.veiled.map.PositionKind;
 
@@ -48,5 +52,46 @@ final class DayAbilityPlayerViewTest {
             .filter(value -> value.id().equals("imp_kill")).findFirst().orElseThrow();
         assertTrue(kill.selectionLocked());
         assertFalse(kill.availableNow());
+    }
+
+    @Test
+    void onlyOpenDayAbilityIsAvailableDuringMeetingDiscussion() {
+        var session = ExpandedRoleTestSupport.session("slayer", "juggler", "chef", "imp");
+        session.beginMeetingForTesting(100);
+        session.beginMeetingDiscussion();
+
+        var views = new PlayerViewService();
+        var slayer = session.players().get(0);
+        var slayerView = views.build(session, slayer.id()).abilities().stream()
+            .filter(value -> value.id().equals("slayer_shot")).findFirst().orElseThrow();
+        assertTrue(slayerView.availableNow());
+
+        var juggler = session.players().get(1);
+        var jugglerView = views.build(session, juggler.id()).abilities().stream()
+            .filter(value -> value.id().equals("juggler_guesses")).findFirst().orElseThrow();
+        assertFalse(jugglerView.availableNow());
+    }
+
+    @Test
+    void nominationImmediatelyClosesSlayerOpenDayWindow() {
+        var session = ExpandedRoleTestSupport.session("slayer", "chef", "chef", "imp");
+        session.beginMeetingForTesting(100);
+        session.beginMeetingDiscussion();
+
+        var slayer = session.players().get(0);
+        var shot = ExpandedRoleTestSupport.ability(slayer, "slayer_shot");
+        var views = new PlayerViewService();
+        assertTrue(views.build(session, slayer.id()).abilities().stream()
+            .filter(value -> value.id().equals("slayer_shot")).findFirst().orElseThrow().availableNow());
+
+        session.nominate(session.players().get(1).id(), session.players().get(2).id());
+
+        assertEquals(MeetingState.RETURNING_TO_SEATS, session.meeting().state());
+        assertFalse(views.build(session, slayer.id()).abilities().stream()
+            .filter(value -> value.id().equals("slayer_shot")).findFirst().orElseThrow().availableNow());
+        var rejection = assertThrows(GameRuleException.class, () -> session.selectAbility(
+            slayer.id(), shot.instanceId(), new AbilityTarget.PlayerTarget(session.players().get(1).id())));
+        assertEquals("NOT_OPEN_DAY", rejection.getMessage());
+        assertEquals(1, shot.usesRemaining());
     }
 }

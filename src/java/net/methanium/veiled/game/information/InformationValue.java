@@ -14,12 +14,20 @@ public record InformationValue(
         List<String> roleIds,
         List<PlayerRoleValue> playerRoles,
         List<GrimoireEntry> grimoire,
-        CandidateRoleValue candidateRole) {
+        CandidateRoleValue candidateRole,
+        ReceivedInformationValue receivedInformation) {
     public InformationValue(InformationValueType type, Boolean booleanValue, Integer integerValue,
             String textValue, UUID player, List<UUID> players, String roleId, List<String> roleIds,
             List<PlayerRoleValue> playerRoles, List<GrimoireEntry> grimoire) {
         this(type, booleanValue, integerValue, textValue, player, players, roleId, roleIds,
-            playerRoles, grimoire, null);
+            playerRoles, grimoire, null, null);
+    }
+
+    public InformationValue(InformationValueType type, Boolean booleanValue, Integer integerValue,
+            String textValue, UUID player, List<UUID> players, String roleId, List<String> roleIds,
+            List<PlayerRoleValue> playerRoles, List<GrimoireEntry> grimoire, CandidateRoleValue candidateRole) {
+        this(type, booleanValue, integerValue, textValue, player, players, roleId, roleIds, playerRoles,
+            grimoire, candidateRole, null);
     }
 
     public InformationValue {
@@ -82,6 +90,11 @@ public record InformationValue(
     public static InformationValue grimoire(List<GrimoireEntry> value) {
         return new InformationValue(InformationValueType.GRIMOIRE, null, null, null,
             null, null, null, null, null, value, null);
+    }
+
+    public static InformationValue receivedInformation(ReceivedInformationValue value) {
+        return new InformationValue(InformationValueType.RECEIVED_INFORMATION, null, null, null,
+            null, null, null, null, null, null, null, value);
     }
 
     public static InformationValue candidateRole(List<UUID> players, String roleId) {

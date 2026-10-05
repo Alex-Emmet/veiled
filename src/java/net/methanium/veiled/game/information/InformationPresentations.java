@@ -38,7 +38,11 @@ public final class InformationPresentations {
         Map.entry("sage_info", new InformationPresentation(InformationValueType.PLAYERS, PLAYER_PAIR, "sage", IMMEDIATE, false, null)),
         Map.entry("spy_grimoire", new InformationPresentation(InformationValueType.GRIMOIRE, GRIMOIRE, "grimoire", IMMEDIATE, false, null)),
         Map.entry("lookout_info", new InformationPresentation(InformationValueType.ROLES, ROLE_LIST, "lookout", NEXT_MORNING, true, null)),
-        Map.entry("hydra_execution_reveal", new InformationPresentation(InformationValueType.ROLE, ROLE, "hydra_execution_reveal", IMMEDIATE, true, null))
+        Map.entry("hydra_execution_reveal", new InformationPresentation(InformationValueType.ROLE, ROLE, "hydra_execution_reveal", IMMEDIATE, true, null)),
+        Map.entry("provocateur_registration_report", new InformationPresentation(InformationValueType.ROLE, ROLE, "provocateur_vote_registration", NEXT_MORNING, true, null)),
+        Map.entry("prosecutor_target", new InformationPresentation(InformationValueType.PLAYER, PLAYER, "prosecutor_target", IMMEDIATE, false, null)),
+        Map.entry("provocateur_copy", new InformationPresentation(InformationValueType.RECEIVED_INFORMATION,
+            RECEIVED_INFORMATION, "provocateur_received_information", NEXT_MORNING, false, null))
     );
 
     private InformationPresentations() {}

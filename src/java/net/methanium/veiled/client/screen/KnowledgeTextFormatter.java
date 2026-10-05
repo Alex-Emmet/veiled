@@ -37,6 +37,7 @@ public final class KnowledgeTextFormatter {
             case ARCHETYPE -> Component.translatable("archetype.veiled." + value.roleId().toLowerCase(Locale.ROOT));
             case TEXT -> Component.literal(value.textValue());
             case GRIMOIRE -> Component.translatable("ui.veiled.grimoire");
+            case RECEIVED_INFORMATION -> Component.translatable("knowledge.veiled.received_information");
         };
     }
 

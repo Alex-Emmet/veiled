@@ -44,6 +44,9 @@ public final class TargetSpecValidator {
                     && roleAllowed(context, guess.roleId()));
             }
             case TEXT -> target instanceof AbilityTarget.TextTarget text && text.text() != null;
+            case ROLE -> target instanceof AbilityTarget.RoleTarget role && roleAllowed(context, role.roleId());
+            case PLAYER_DIRECTION -> target instanceof AbilityTarget.PlayerDirectionTarget choice
+                && choice.direction() != null && playerAllowed(context, spec, choice.playerId());
         };
     }
 

@@ -12,6 +12,7 @@ import net.methanium.veiled.game.ability.EventRules;
 import net.methanium.veiled.game.ability.OwnerLifePolicy;
 import net.methanium.veiled.game.ability.AbilityTarget;
 import net.methanium.veiled.game.ability.ActionVisibility;
+import net.methanium.veiled.game.ability.ActionWindow;
 import net.methanium.veiled.game.ability.ResolutionStep;
 import net.methanium.veiled.game.ability.TargetRule;
 import net.methanium.veiled.game.ability.TargetRules;
@@ -93,7 +94,8 @@ final class CoreActionAbilities {
     }
 
     static void dayActions() {
-        AbilityBuilders.dayAction("slayer_shot", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
+        AbilityBuilders.dayAction("slayer_shot", ActionWindow.OPEN_DAY,
+            TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
             AbilityAvailability.ALWAYS, 1, UseResetPolicy.NEVER, ActionVisibility.PUBLIC,
             (context, intent, effects) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();

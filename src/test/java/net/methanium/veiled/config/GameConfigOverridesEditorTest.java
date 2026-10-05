@@ -12,12 +12,14 @@ class GameConfigOverridesEditorTest {
             String zero = switch (key.type()) {
                 case TICKS, INTEGER -> "0";
                 case DECIMAL -> "0.0";
+                case BOOLEAN -> "false";
             };
             GameConfigOverrides updated = GameConfigOverridesEditor.set(GameConfigOverrides.none(), key, zero);
             Object expected = switch (key.type()) {
                 case TICKS -> 0L;
                 case INTEGER -> 0;
                 case DECIMAL -> 0.0;
+                case BOOLEAN -> false;
             };
             assertEquals(expected, key.overrideValue(updated), key.id());
             for (GameSettingKey other : GameSettingKey.values()) {

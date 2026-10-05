@@ -100,6 +100,7 @@ public final class GameSession {
     private final long seed;
     private final HandStateService hands;
     private final MatchPresentation presentation;
+    private final net.methanium.veiled.game.participation.ParticipationService participation;
 
     private final RoleRoster roster;
 
@@ -129,6 +130,7 @@ public final class GameSession {
         this.auditStore = auditStore;
         this.views = host.views(this);
         this.presentation = host.presentation(this);
+        this.participation = new net.methanium.veiled.game.participation.ParticipationService(this);
         this.abilityExecutor = new AbilityExecutor(this);
         this.effectResolver = new EffectResolver(this);
         this.actions = new ActionEngine(this, abilityExecutor, effectResolver);
@@ -263,6 +265,7 @@ public final class GameSession {
     public PositionController positionController() { return positions; }
 
     public StatusService statuses() { return statusService; }
+    public net.methanium.veiled.game.participation.ParticipationService participation() { return participation; }
     public net.methanium.veiled.game.ability.AbilitySuppressionService suppressions() { return suppressions; }
 
     public InformationService information() { return information; }

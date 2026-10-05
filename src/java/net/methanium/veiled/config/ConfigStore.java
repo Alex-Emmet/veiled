@@ -71,7 +71,8 @@ public final class ConfigStore {
         if (json.has("voterTurnStepTicks")) {
             var standard = GSON.toJsonTree(GameConfigs.standard()).getAsJsonObject();
             for (String key : java.util.List.of("maxNominationsByPlayer", "maxNominationsOfPlayer",
-                    "maxEarlyEndCallsByPlayer", "earlyEndVoteTicks", "defenderVoiceGain")) {
+                    "maxEarlyEndCallsByPlayer", "earlyEndVoteTicks", "defenderVoiceGain",
+                    "hitmanShowProgress", "provocateurCopiesNightInformation")) {
                 if (!json.has(key)) json.add(key, standard.get(key));
             }
             return GSON.fromJson(json, GameConfig.class);

@@ -1,0 +1,338 @@
+package net.methanium.veiled.game.core;
+
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+import net.methanium.veiled.game.ability.AbilityAvailability;
+import net.methanium.veiled.game.ability.AbilityTrigger;
+import net.methanium.veiled.game.ability.ActionVisibility;
+import net.methanium.veiled.game.ability.AbilityTarget;
+import net.methanium.veiled.game.ability.ResolutionStep;
+import net.methanium.veiled.game.ability.TargetInputKind;
+import net.methanium.veiled.game.ability.TargetSpec;
+import net.methanium.veiled.game.ability.TargetRules;
+import net.methanium.veiled.game.ability.UseResetPolicy;
+import net.methanium.veiled.game.action.LethalAttempt;
+import net.methanium.veiled.game.action.LethalPolicy;
+import net.methanium.veiled.game.action.RoleMemoryEffect;
+import net.methanium.veiled.game.action.StatusApplication;
+import net.methanium.veiled.game.death.AttackKind;
+import net.methanium.veiled.game.role.RoleArchetype;
+
+public final class CoreNextRoleAbilities {
+    private CoreNextRoleAbilities() {}
+
+    public static void initialize() {
+        AbilityBuilders.requiredNightAction("hitman_kill", TargetRules.LIVING_PLAYER,
+            TargetSpec.player(true, false), AbilityAvailability.NOT_FIRST_NIGHT, 1,
+            UseResetPolicy.EACH_NIGHT, ResolutionStep.PROTECTION_AND_LETHAL,
+            (context, intent, effects) -> {
+                effects.lethal(new LethalAttempt(intent.actorId(),
+                    ((AbilityTarget.PlayerTarget) intent.target()).playerId(), "hitman_kill",
+                    AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
+                return true;
+            });
+        AbilityBuilders.requiredNightAction("hunter_guess", TargetRules.playerRoleGuess(false),
+            new TargetSpec(TargetInputKind.PLAYER_ROLE_GUESS, 1, 1, true, false),
+            AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT,
+            ResolutionStep.PROTECTION_AND_LETHAL, (context, intent, effects) -> {
+                var guess = (AbilityTarget.PlayerRoleGuessTarget) intent.target();
+                if (!context.registration().resolve(guess.player()).roleId().equals(guess.roleId())) return true;
+                int count = context.session().memory().getOrDefault(CoreMemoryKeys.HUNTER_TROPHIES, 0);
+                effects.matchMemory(new net.methanium.veiled.game.action.MatchMemoryEffect<>(
+                    CoreMemoryKeys.HUNTER_TROPHIES, count + 1));
+                effects.lethal(new LethalAttempt(intent.actorId(), guess.player(), "hunter_guess",
+                    AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
+                return true;
+            });
+        AbilityBuilders.requiredNightAction("devourer_devour", (context, target) ->
+                TargetRules.LIVING_PLAYER.valid(context, target)
+                    && sessionCanDevour(context.session(), context.actor().id(), target),
+            TargetSpec.player(true, false), AbilityAvailability.NOT_FIRST_NIGHT, 1,
+            UseResetPolicy.EACH_NIGHT, ResolutionStep.INFORMATION_MODIFIERS,
+            (context, intent, effects) -> {
+                effects.status(new StatusApplication(intent.actorId(),
+                    ((AbilityTarget.PlayerTarget) intent.target()).playerId(), CoreStatuses.DEVOURED, 0));
+                return true;
+            });
+        AbilityBuilders.requiredNightAction("scythe_anchor", (context, target) ->
+                target instanceof AbilityTarget.PlayerDirectionTarget selected
+                    && TargetRules.LIVING_PLAYER.valid(context, new AbilityTarget.PlayerTarget(selected.playerId())),
+            new TargetSpec(TargetInputKind.PLAYER_DIRECTION, 1, 1, true, false),
+            context -> context.actor().role().memory().get(CoreMemoryKeys.SCYTHE_ROUTE).isEmpty(),
+            1, UseResetPolicy.EACH_NIGHT, ResolutionStep.PROTECTION_AND_LETHAL, (context, intent, effects) -> {
+                var selection = (AbilityTarget.PlayerDirectionTarget) intent.target();
+                effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), CoreMemoryKeys.SCYTHE_ROUTE,
+                    new ScytheRoute(selection.playerId(), selection.direction())));
+                effects.lethal(new LethalAttempt(intent.actorId(), selection.playerId(), "scythe_attack",
+                    AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
+                return true;
+            });
+        AbilityBuilders.nightlyEvent("scythe_step", net.methanium.veiled.game.ability.EventRules.ANY,
+            ResolutionStep.PROTECTION_AND_LETHAL, net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_ONLY,
+            context -> context.actor().role().memory().get(CoreMemoryKeys.SCYTHE_ROUTE).isPresent()
+                && context.session().round() > 0,
+            (context, intent, effects) -> {
+                var route = context.player(intent.actorId()).role().memory().get(CoreMemoryKeys.SCYTHE_ROUTE).orElseThrow();
+                var cursor = context.session().player(route.cursor());
+                var target = route.direction() == net.methanium.veiled.game.ability.SeatDirection.CLOCKWISE
+                    ? context.session().seats().nextAlive(cursor) : context.session().seats().previousAlive(cursor);
+                effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), CoreMemoryKeys.SCYTHE_ROUTE,
+                    new ScytheRoute(target.id(), route.direction())));
+                effects.lethal(new LethalAttempt(intent.actorId(), target.id(), "scythe_attack",
+                    AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
+                return true;
+            });
+        AbilityBuilders.requiredNightAction("plaguebearer_infect", TargetRules.LIVING_PLAYER,
+            TargetSpec.player(true, false), CoreNextRoleParameters::infectionNight, 1,
+            UseResetPolicy.EACH_NIGHT, ResolutionStep.INFORMATION_MODIFIERS, (context, intent, effects) -> {
+                var target = context.session().player(((AbilityTarget.PlayerTarget) intent.target()).playerId());
+                effects.status(new StatusApplication(intent.actorId(), target.id(), CoreStatuses.PLAGUE_INFECTED, 0));
+                if (target.role().definition().archetype() == RoleArchetype.BURDENER
+                        || target.role().definition().archetype() == RoleArchetype.ACCOMPLICE) {
+                    effects.lethal(new LethalAttempt(intent.actorId(), target.id(), "plague_infection",
+                        AttackKind.SPECIAL, LethalPolicy.NORMAL));
+                }
+                return true;
+            });
+        AbilityBuilders.dayAction("heretic_name_role", (context, target) -> target instanceof AbilityTarget.RoleTarget role
+                && context.session().possibleRoleIds().contains(role.roleId()),
+            new TargetSpec(TargetInputKind.ROLE, 0, 0, false, false), AbilityAvailability.ALWAYS,
+            1, UseResetPolicy.NEVER, ActionVisibility.PUBLIC, (context, intent, effects) -> {
+                effects.executionRegistrationWin(new net.methanium.veiled.game.action.ExecutionRegistrationWinCommitment(
+                    ((AbilityTarget.RoleTarget) intent.target()).roleId(),
+                    net.methanium.veiled.game.role.Team.BAD,
+                    net.methanium.veiled.game.win.WinPriority.ROLE_OVERRIDE,
+                    "heretic_execution", "win.veiled.heretic_execution",
+                    net.methanium.veiled.game.effect.CommittedEffectExpiry.OWNER_DEATH));
+                effects.publicNotice(new net.methanium.veiled.game.action.PublicNoticeEffect(
+                    "splash.veiled.heretic.title", "splash.veiled.heretic.subtitle",
+                    "role.veiled." + ((AbilityTarget.RoleTarget) intent.target()).roleId() + ".name"));
+                return true;
+            });
+        AbilityBuilders.startInfo("prosecutor_target", (context, intent, effects) -> true);
+        AbilityBuilders.eventTrigger("provocateur_registration_report", AbilityTrigger.ON_MORNING,
+            (session, owner, ability, event) -> event instanceof net.methanium.veiled.game.event.GameEvent.MorningStarted morning
+                && owner.alive() && session.ledger().nominations().stream().anyMatch(nomination ->
+                    nomination.nominee().equals(owner.id()) && nomination.round() == morning.round() - 1),
+            TargetRules.NONE, TargetSpec.none(), net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_ONLY,
+            net.methanium.veiled.game.ability.TriggerInteraction.AUTOMATIC,
+            net.methanium.veiled.game.ability.PromptVisibility.PRIVATE,
+            net.methanium.veiled.game.ability.DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
+                int reportRound = context.session().round() - 1;
+                var nominations = context.session().ledger().nominations().stream()
+                    .filter(nomination -> nomination.nominee().equals(intent.actorId()) && nomination.round() == reportRound)
+                    .map(net.methanium.veiled.game.history.NominationRecord::nominationId).collect(java.util.stream.Collectors.toSet());
+                for (var vote : context.session().ledger().votes()) {
+                    if (!nominations.contains(vote.nominationId()) || vote.lockedIntent()
+                            != net.methanium.veiled.game.meeting.VoteIntent.YES) continue;
+                    var registration = vote.observerRegistrations().stream()
+                        .filter(snapshot -> snapshot.observer().equals(intent.actorId())).map(
+                            net.methanium.veiled.game.history.ObserverRegistrationSnapshot::registration).findFirst().orElse(null);
+                    if (registration == null) continue;
+                    effects.observe(net.methanium.veiled.game.action.ObservationRequest.modifiable(intent.actorId(),
+                        net.methanium.veiled.game.information.InformationSubject.of(vote.voter()),
+                        net.methanium.veiled.game.information.ObservationType.PLAYER_ROLE,
+                        net.methanium.veiled.game.information.InformationValue.role(registration.roleId()),
+                        net.methanium.veiled.game.information.InformationRecipientPolicy.ALIVE_ONLY,
+                        roleInformationDomain()));
+                }
+                return true;
+            });
+        AbilityBuilders.eventTrigger("provocateur_copy_report", AbilityTrigger.ON_MORNING,
+            (session, owner, ability, event) -> event instanceof net.methanium.veiled.game.event.GameEvent.MorningStarted morning
+                && owner.alive() && session.matchParameters().provocateurCopiesNightInformation()
+                && session.ledger().nominations().stream().anyMatch(nomination ->
+                    nomination.nominee().equals(owner.id()) && nomination.round() == morning.round() - 1),
+            TargetRules.NONE, TargetSpec.none(), net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_ONLY,
+            net.methanium.veiled.game.ability.TriggerInteraction.AUTOMATIC,
+            net.methanium.veiled.game.ability.PromptVisibility.PRIVATE,
+            net.methanium.veiled.game.ability.DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
+                int reportRound = context.session().round() - 1;
+                var nominations = context.session().ledger().nominations().stream()
+                    .filter(nomination -> nomination.nominee().equals(intent.actorId()) && nomination.round() == reportRound)
+                    .map(net.methanium.veiled.game.history.NominationRecord::nominationId).collect(java.util.stream.Collectors.toSet());
+                for (var vote : context.session().ledger().votes()) {
+                    boolean observerSnapshot = vote.observerRegistrations().stream()
+                        .anyMatch(snapshot -> snapshot.observer().equals(intent.actorId()));
+                    if (!nominations.contains(vote.nominationId()) || !observerSnapshot
+                            || vote.lockedIntent() != net.methanium.veiled.game.meeting.VoteIntent.YES) continue;
+                    var voter = context.session().player(vote.voter());
+                    for (var delivered : voter.knowledge().entries().stream()
+                            .filter(entry -> entry.round() == reportRound
+                                && entry.phase() == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION)
+                            .filter(entry -> entry.value().type()
+                                != net.methanium.veiled.game.information.InformationValueType.RECEIVED_INFORMATION).toList()) {
+                        var packet = new net.methanium.veiled.game.information.ReceivedInformationValue(vote.voter(),
+                            delivered.type(), delivered.subject(), delivered.value(), delivered.source());
+                        effects.observe(net.methanium.veiled.game.action.ObservationRequest.modifiable(intent.actorId(),
+                            net.methanium.veiled.game.information.InformationSubject.none(),
+                            net.methanium.veiled.game.information.ObservationType.CUSTOM,
+                            net.methanium.veiled.game.information.InformationValue.receivedInformation(packet),
+                            net.methanium.veiled.game.information.InformationRecipientPolicy.ALIVE_ONLY,
+                            receivedInformationDomain()));
+                    }
+                }
+                return true;
+            });
+        AbilityBuilders.requiredNightAction("turncoat_choose", (context, target) -> TargetRules.LIVING_PLAYER.valid(context, target)
+                && target instanceof AbilityTarget.PlayerTarget selected
+                && context.session().player(selected.playerId()).role().definition().team()
+                    == net.methanium.veiled.game.role.Team.GOOD,
+            TargetSpec.player(true, false),
+            context -> context.actor().role().memory().get(CoreMemoryKeys.TURNCOAT_TRIGGER_ROUND)
+                .filter(triggerRound -> context.session().round() == triggerRound).isPresent(),
+            1, UseResetPolicy.NEVER,
+            ResolutionStep.CONTROL, (context, intent, effects) -> {
+                effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), CoreMemoryKeys.TURNCOAT_TARGET,
+                    ((AbilityTarget.PlayerTarget) intent.target()).playerId()));
+                effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), CoreMemoryKeys.TURNCOAT_SELECTED_TICK,
+                    context.session().currentTick()));
+                return true;
+            });
+        AbilityBuilders.eventTrigger("turncoat_arm", AbilityTrigger.ON_EXECUTION,
+            (session, owner, ability, event) -> event instanceof net.methanium.veiled.game.event.GameEvent.PlayerExecuted executed
+                && !executed.player().equals(owner.id()) && executed.executedRole().team()
+                    == net.methanium.veiled.game.role.Team.BAD
+                && owner.role().memory().get(CoreMemoryKeys.TURNCOAT_TRIGGER_ROUND).isEmpty(),
+            TargetRules.NONE, TargetSpec.none(), net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_ONLY,
+            net.methanium.veiled.game.ability.TriggerInteraction.AUTOMATIC,
+            net.methanium.veiled.game.ability.PromptVisibility.PRIVATE, (context, intent, effects) -> {
+                effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), CoreMemoryKeys.TURNCOAT_TRIGGER_ROUND,
+                    context.session().round()));
+                return true;
+            });
+        AbilityBuilders.eventTrigger("prosecutor_bind_nomination", AbilityTrigger.ON_NOMINATION,
+            (session, owner, ability, event) -> event instanceof net.methanium.veiled.game.event.GameEvent.PlayerNominated nomination
+                && nomination.nominator().equals(owner.id())
+                && session.memory().get(CoreMemoryKeys.PROSECUTOR_TARGET).filter(nomination.nominee()::equals).isPresent(),
+            TargetRules.NONE, TargetSpec.none(), net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_ONLY,
+            net.methanium.veiled.game.ability.TriggerInteraction.AUTOMATIC,
+            net.methanium.veiled.game.ability.PromptVisibility.PRIVATE, (context, intent, effects) -> {
+                var nomination = (net.methanium.veiled.game.event.GameEvent.PlayerNominated) context.event();
+                effects.executionWin(new net.methanium.veiled.game.action.ExecutionWinCommitment(
+                    nomination.nominee(), nomination.nominationId(), Integer.MAX_VALUE,
+                    net.methanium.veiled.game.role.Team.BAD, net.methanium.veiled.game.win.WinPriority.ROLE_OVERRIDE,
+                    "prosecutor_execution", "win.veiled.prosecutor_execution"));
+                return true;
+            });
+        AbilityBuilders.eventTrigger("hitman_progress", AbilityTrigger.ON_DEATH,
+            (session, owner, ability, event) -> event instanceof net.methanium.veiled.game.event.GameEvent.PlayerDied died
+                && !died.player().equals(owner.id()) && died.death().sources().stream().anyMatch(source ->
+                    source.actor().equals(owner.id()) && source.abilityId().equals("hitman_kill")),
+            TargetRules.NONE, TargetSpec.none(), net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_OR_DEAD,
+            net.methanium.veiled.game.ability.TriggerInteraction.AUTOMATIC,
+            net.methanium.veiled.game.ability.PromptVisibility.PRIVATE, (context, intent, effects) -> {
+                var death = ((net.methanium.veiled.game.event.GameEvent.PlayerDied) context.event()).death();
+                if (death.victimRole() == null) return true;
+                var contract = context.session().memory().get(CoreMemoryKeys.HITMAN_CONTRACT).orElse(null);
+                if (contract == null || !contract.targetRoleIds().contains(death.victimRole().roleId())
+                        || contract.completedRoleIds().contains(death.victimRole().roleId())) return true;
+                Set<String> completed = new LinkedHashSet<>(contract.completedRoleIds());
+                completed.add(death.victimRole().roleId());
+                effects.matchMemory(new net.methanium.veiled.game.action.MatchMemoryEffect<>(
+                    CoreMemoryKeys.HITMAN_CONTRACT, new HitmanContract(contract.targetRoleIds(), completed)));
+                if (context.session().matchParameters().hitmanShowProgress()) {
+                    var recipient = context.session().players().stream()
+                        .filter(net.methanium.veiled.game.player.GamePlayer::alive)
+                        .filter(player -> player.role().definition().id().equals("hitman")).findFirst()
+                        .orElse(context.player(intent.actorId()));
+                    if (recipient.alive()) effects.notice(new net.methanium.veiled.game.action.PlayerNoticeEffect(recipient.id(),
+                        "feedback.veiled.hitman.progress"));
+                }
+                return true;
+            });
+        AbilityBuilders.eventTrigger("devourer_release", AbilityTrigger.ON_DEATH,
+            (session, owner, ability, event) -> event instanceof net.methanium.veiled.game.event.GameEvent.PlayerDied death
+                && death.player().equals(owner.id()), TargetRules.NONE, TargetSpec.none(),
+            net.methanium.veiled.game.ability.OwnerLifePolicy.ON_DEATH_ONLY,
+            net.methanium.veiled.game.ability.TriggerInteraction.AUTOMATIC,
+            net.methanium.veiled.game.ability.PromptVisibility.PRIVATE,
+            net.methanium.veiled.game.ability.DysfunctionPolicy.UNAFFECTED, (context, intent, effects) -> {
+                for (var target : context.session().players()) effects.removeStatus(new net.methanium.veiled.game.action.StatusRemoval(
+                    intent.actorId(), target.id(), CoreStatuses.DEVOURED));
+                return true;
+            });
+        AbilityBuilders.eventTrigger("plaguebearer_cleanup", AbilityTrigger.ON_DEATH,
+            (session, owner, ability, event) -> event instanceof net.methanium.veiled.game.event.GameEvent.PlayerDied death
+                && death.player().equals(owner.id()), TargetRules.NONE, TargetSpec.none(),
+            net.methanium.veiled.game.ability.OwnerLifePolicy.ON_DEATH_ONLY,
+            net.methanium.veiled.game.ability.TriggerInteraction.AUTOMATIC,
+            net.methanium.veiled.game.ability.PromptVisibility.PRIVATE,
+            net.methanium.veiled.game.ability.DysfunctionPolicy.UNAFFECTED, (context, intent, effects) -> {
+                for (var target : context.session().players()) effects.removeStatus(new net.methanium.veiled.game.action.StatusRemoval(
+                    intent.actorId(), target.id(), CoreStatuses.PLAGUE_INFECTED));
+                return true;
+            });
+        AbilityBuilders.eventTrigger("plaguebearer_spread", AbilityTrigger.ON_EVENING,
+            net.methanium.veiled.game.ability.EventRules.ANY, net.methanium.veiled.game.ability.TargetRules.NONE,
+            TargetSpec.none(), net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_ONLY,
+            net.methanium.veiled.game.ability.TriggerInteraction.AUTOMATIC,
+            net.methanium.veiled.game.ability.PromptVisibility.PRIVATE, (context, intent, effects) -> {
+                var owner = context.session().player(intent.actorId());
+                var infected = context.session().players().stream().filter(net.methanium.veiled.game.player.GamePlayer::alive)
+                    .filter(player -> context.session().statuses().find(player, CoreStatuses.PLAGUE_INFECTED, owner.id()).isPresent())
+                    .toList();
+                for (var spreader : infected) {
+                    var neighbors = context.session().matchParameters().plagueSpreadBothDirections()
+                        ? List.of(context.session().seats().nextAlive(spreader), context.session().seats().previousAlive(spreader))
+                        : List.of(context.session().random(net.methanium.veiled.game.RandomDomain.NIGHT_RESOLUTION)
+                            .chance(0.5) ? context.session().seats().nextAlive(spreader) : context.session().seats().previousAlive(spreader));
+                    for (var target : neighbors.stream().distinct().filter(net.methanium.veiled.game.player.GamePlayer::alive).toList()) {
+                        effects.status(new StatusApplication(owner.id(), target.id(), CoreStatuses.PLAGUE_INFECTED, 0));
+                        var archetype = target.role().definition().archetype();
+                        if (archetype == RoleArchetype.BURDENER || archetype == RoleArchetype.ACCOMPLICE)
+                            effects.lethal(new LethalAttempt(owner.id(), target.id(), "plague_infection",
+                                AttackKind.SPECIAL, LethalPolicy.NORMAL));
+                    }
+                }
+                return true;
+            });
+    }
+
+    private static boolean sessionCanDevour(net.methanium.veiled.game.GameSession session, UUID owner,
+            AbilityTarget target) {
+        if (!(target instanceof AbilityTarget.PlayerTarget selected)) return false;
+        return session.statuses().find(session.player(selected.playerId()), CoreStatuses.DEVOURED, owner).isEmpty();
+    }
+
+    private static net.methanium.veiled.game.information.InformationDomain roleInformationDomain() {
+        return (session, request) -> net.methanium.veiled.game.information.InformationDomains.includingTruth(
+            net.methanium.veiled.game.information.InformationDomains.publicRole(
+                role -> session.possibleRoleIds().contains(role.id()))).candidates(session, request);
+    }
+
+    private static net.methanium.veiled.game.information.InformationDomain receivedInformationDomain() {
+        return (session, request) -> {
+            var packet = request.mechanicalValue().receivedInformation();
+            var original = packet.deliveredValue();
+            var alternatives = switch (original.type()) {
+                case ROLE -> session.possibleRoleIds().stream().map(net.methanium.veiled.game.information.InformationValue::role).toList();
+                case TEAM -> java.util.List.of(net.methanium.veiled.game.information.InformationValue.team("GOOD"),
+                    net.methanium.veiled.game.information.InformationValue.team("BAD"));
+                case ARCHETYPE -> java.util.Arrays.stream(net.methanium.veiled.game.role.RoleArchetype.values())
+                    .map(value -> net.methanium.veiled.game.information.InformationValue.archetype(value.name())).toList();
+                case BOOLEAN -> java.util.List.of(net.methanium.veiled.game.information.InformationValue.yesNo(false),
+                    net.methanium.veiled.game.information.InformationValue.yesNo(true));
+                case INTEGER -> java.util.List.of(net.methanium.veiled.game.information.InformationValue.integer(
+                        original.integerValue() == Integer.MIN_VALUE ? Integer.MIN_VALUE + 1 : original.integerValue() - 1),
+                    net.methanium.veiled.game.information.InformationValue.integer(
+                        original.integerValue() == Integer.MAX_VALUE ? Integer.MAX_VALUE - 1 : original.integerValue() + 1));
+                case TEXT -> java.util.List.of(net.methanium.veiled.game.information.InformationValue.text(original.textValue() + " "));
+                case PLAYER -> session.players().stream().map(player -> net.methanium.veiled.game.information.InformationValue.player(player.id())).toList();
+                default -> java.util.List.of(original);
+            };
+            var truth = request.mechanicalValue();
+            var values = new java.util.LinkedHashSet<net.methanium.veiled.game.information.InformationValue>();
+            values.add(truth);
+            for (var alternative : alternatives) {
+                if (alternative.type() == original.type()) values.add(net.methanium.veiled.game.information.InformationValue
+                    .receivedInformation(new net.methanium.veiled.game.information.ReceivedInformationValue(
+                        packet.recipient(), packet.originalType(), packet.originalSubject(), alternative, packet.sourceAbilityId())));
+            }
+            return java.util.List.copyOf(values);
+        };
+    }
+}

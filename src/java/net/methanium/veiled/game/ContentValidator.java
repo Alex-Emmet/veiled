@@ -7,6 +7,7 @@ import net.methanium.veiled.config.PresetRegistry;
 import net.methanium.veiled.game.ability.AbilityDefinition;
 import net.methanium.veiled.game.ability.AbilityRegistry;
 import net.methanium.veiled.game.ability.ActionWindow;
+import net.methanium.veiled.game.ability.ActionWindowRules;
 import net.methanium.veiled.game.ability.ConsumptionTiming;
 import net.methanium.veiled.game.ability.ResolutionTiming;
 import net.methanium.veiled.game.ability.UseResetPolicy;
@@ -85,9 +86,9 @@ public final class ContentValidator {
                     throw invalid(ability, "ON_LOCK requires NIGHT_END resolution");
                 }
             }
-            if (ability.actionWindow() == ActionWindow.FREE_DAY
+            if (ActionWindowRules.isDaytime(ability.actionWindow())
                     && ability.resolutionTiming() == ResolutionTiming.NIGHT_END) {
-                throw invalid(ability, "FREE_DAY ability cannot resolve at NIGHT_END");
+                throw invalid(ability, "daytime ability cannot resolve at NIGHT_END");
             }
             if (ability.targetSpec().minimumPlayers() < 0
                     || ability.targetSpec().maximumPlayers() < ability.targetSpec().minimumPlayers()) {

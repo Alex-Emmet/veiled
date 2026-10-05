@@ -6,5 +6,7 @@ public enum TargetInputKind {
     PLAYER_LIST,
     PLAYER_ROLE_GUESS,
     GUESS_LIST,
-    TEXT
+    TEXT,
+    ROLE,
+    PLAYER_DIRECTION
 }

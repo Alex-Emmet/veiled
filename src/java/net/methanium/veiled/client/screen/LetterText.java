@@ -36,6 +36,8 @@ final class LetterText {
     }
 
     static LetterSpan number(int value) { return LetterSpan.text(Component.literal(Integer.toString(value))); }
+    static LetterSpan raw(String value) { return LetterSpan.text(Component.literal(value)); }
+    static LetterSpan translated(String key) { return LetterSpan.text(Component.translatable(key)); }
 
     static LetterSpan rosterCount(String archetype, int count) {
         return LetterSpan.text(RoleBookTermStyle.style(GameTerm.require(archetype), Component.translatable(

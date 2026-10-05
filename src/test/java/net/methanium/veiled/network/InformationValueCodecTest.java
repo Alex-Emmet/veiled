@@ -13,6 +13,9 @@ import net.methanium.veiled.game.information.GrimoireMark;
 import net.methanium.veiled.game.information.GrimoireMarkType;
 import net.methanium.veiled.game.information.InformationValue;
 import net.methanium.veiled.game.information.PlayerRoleValue;
+import net.methanium.veiled.game.information.InformationSubject;
+import net.methanium.veiled.game.information.ObservationType;
+import net.methanium.veiled.game.information.ReceivedInformationValue;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 
@@ -52,6 +55,15 @@ class InformationValueCodecTest {
                 InformationValue.players(List.of(player)), InformationValue.roles(List.of("chef", "monk")))) {
             assertEquals(value, roundTrip(value));
         }
+    }
+
+    @Test
+    void receivedInformationRoundTripsAsAFlatTypedPacket() {
+        var recipient = UUID.randomUUID();
+        var subject = UUID.randomUUID();
+        InformationValue original = InformationValue.receivedInformation(new ReceivedInformationValue(recipient,
+            ObservationType.PLAYER_ROLE, InformationSubject.of(subject), InformationValue.role("chef"), "dreamer_info"));
+        assertEquals(original, roundTrip(original));
     }
 
     private static InformationValue roundTrip(InformationValue value) {

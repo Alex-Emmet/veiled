@@ -12,6 +12,7 @@ import io.netty.buffer.Unpooled;
 import net.methanium.veiled.game.ability.AbilityTarget;
 import net.methanium.veiled.game.ability.PlayerRoleGuess;
 import net.methanium.veiled.game.ability.TargetInputKind;
+import net.methanium.veiled.game.ability.SeatDirection;
 import net.methanium.veiled.network.view.AbilityTargetData;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -28,7 +29,9 @@ class AbilityTargetCodecTest {
                 new AbilityTarget.PlayerRoleGuessTarget(first, "villager"),
                 new AbilityTarget.GuessListTarget(List.of(new PlayerRoleGuess(first, "villager"),
                     new PlayerRoleGuess(second, "demon"))),
-                new AbilityTarget.TextTarget("a message"))) {
+                new AbilityTarget.TextTarget("a message"),
+                new AbilityTarget.RoleTarget("chef"),
+                new AbilityTarget.PlayerDirectionTarget(first, SeatDirection.COUNTERCLOCKWISE))) {
             RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
             try {
                 AbilityTargetCodec.CODEC.encode(buffer, AbilityTargetData.from(target));

@@ -11,6 +11,7 @@ import net.methanium.veiled.game.ability.ChoiceRequirement;
 import net.methanium.veiled.game.ability.AbilityInstance;
 import net.methanium.veiled.game.ability.AbilityAvailabilityContext;
 import net.methanium.veiled.game.ability.ActionWindow;
+import net.methanium.veiled.game.ability.ActionWindowRules;
 import net.methanium.veiled.game.ability.OwnerLifePolicy;
 import net.methanium.veiled.game.ability.AbilityTarget;
 import net.methanium.veiled.game.ability.TargetSpec;
@@ -82,7 +83,7 @@ public final class PlayerViewService {
                 AbilityTargetData.from(record.target())
             )).toList(),
             rosterConfiguration(session),
-            new net.methanium.veiled.network.view.PublicMatchParametersView(session.matchParameters().generalDeadlineDay()),
+            publicParameters(session),
             position(session, viewerId),
             new net.methanium.veiled.network.view.NominationView(
                 session.phase() == MatchPhase.MEETING && session.meeting().state() == MeetingState.DISCUSSION
@@ -112,8 +113,37 @@ public final class PlayerViewService {
                 : PrivateVoteView.inactive(),
             new net.methanium.veiled.network.view.ClientTimingView(
                 session.config().eventSplashTicks(), session.config().votingPopupTicks(), session.config().actionRejectedPopupTicks()),
-            result(session)
+            result(session),
+            privateHitmanContract(session, viewer),
+            privateHitmanCompleted(session, viewer),
+            viewer.role().definition().id().equals("hunter")
+                ? session.memory().getOrDefault(net.methanium.veiled.game.core.CoreMemoryKeys.HUNTER_TROPHIES, 0) : -1
         );
+    }
+
+    private net.methanium.veiled.network.view.PublicMatchParametersView publicParameters(GameSession session) {
+        var parameters = session.matchParameters();
+        var targets = parameters.hitmanPublicTargetList() && session.possibleRoleIds().contains("hitman")
+            ? session.memory().get(net.methanium.veiled.game.core.CoreMemoryKeys.HITMAN_CONTRACT)
+                .map(net.methanium.veiled.game.core.HitmanContract::targetRoleIds).orElse(java.util.List.of())
+            : java.util.List.<String>of();
+        return new net.methanium.veiled.network.view.PublicMatchParametersView(parameters.generalDeadlineDay(),
+            parameters.hitmanTargetListLength(), parameters.hitmanPublicTargetList(), targets,
+            parameters.hunterTrophyThreshold(), parameters.devourerWinThreshold(), parameters.plagueInfectionInterval(),
+            parameters.plagueSpreadBothDirections(), parameters.martyrStartDay(), parameters.demagogueExecutionThreshold(),
+            parameters.provocateurCopiesNightInformation());
+    }
+
+    private List<String> privateHitmanContract(GameSession session, GamePlayer viewer) {
+        if (!viewer.role().definition().id().equals("hitman")) return List.of();
+        return session.memory().get(net.methanium.veiled.game.core.CoreMemoryKeys.HITMAN_CONTRACT)
+            .map(net.methanium.veiled.game.core.HitmanContract::targetRoleIds).orElse(List.of());
+    }
+
+    private List<String> privateHitmanCompleted(GameSession session, GamePlayer viewer) {
+        if (!viewer.role().definition().id().equals("hitman")) return List.of();
+        return session.memory().get(net.methanium.veiled.game.core.CoreMemoryKeys.HITMAN_CONTRACT)
+            .map(contract -> contract.completedRoleIds().stream().sorted().toList()).orElse(List.of());
     }
 
     private List<BadTeamMemberView> badTeamMembers(GameSession session, GamePlayer viewer) {
@@ -153,7 +183,7 @@ public final class PlayerViewService {
             && session.actions().nightSelectionLocked(viewer.id());
         boolean available = manual && !completedImmediateNightDecision && ability.hasUses()
             && lifeAllowed(viewer, ability.definition().ownerLifePolicy())
-            && windowAllowed(session.phase(), ability.definition().actionWindow())
+            && ActionWindowRules.allows(session, ability.definition().actionWindow())
             && !selectionLocked
             && !session.statuses().hasFlag(viewer, StatusFlag.BLOCK_ACTIVE_ABILITIES)
             && ability.definition().availabilityRule().available(
@@ -169,14 +199,6 @@ public final class PlayerViewService {
             decisionState,
             selectionLocked, manual, available
         );
-    }
-
-    private boolean windowAllowed(MatchPhase phase, ActionWindow window) {
-        return switch (window) {
-            case FREE_DAY -> phase == MatchPhase.FREE_DAY;
-            case NIGHT -> phase == MatchPhase.NIGHT_SELECTION;
-            case NONE -> false;
-        };
     }
 
     private AbilityView collectiveAbility(CollectiveNightActionService.CollectiveDecisionView decision) {

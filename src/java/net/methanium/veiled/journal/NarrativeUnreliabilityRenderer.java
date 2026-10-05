@@ -12,6 +12,7 @@ public final class NarrativeUnreliabilityRenderer {
         if (causes.isEmpty()) return null;
         return String.join("; ", causes.stream().sorted().map(cause -> switch (cause) {
             case DUD_ABILITY -> "the information came from a Dud Ability";
+            case DEVOURED -> "the source player was Devoured";
             case POISONED -> "the source player was Poisoned";
             case FORCED -> EnglishCatalog.abilityName(observation.sourceAbilityId())
                 + " was recorded as producing unreliable information";

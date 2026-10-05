@@ -17,6 +17,7 @@ public final class VoteResolver {
             for (VoteModifierSnapshot modifier : lockedVote.modifierSnapshots()) {
                 state = modifier.modify(state, context);
             }
+            if (session.participation().devoured(session.player(lockedVote.voter()))) state = EffectiveVoteState.NO;
             effective.put(lockedVote.voter(), state);
         }
         int yesCount = (int) effective.values().stream()

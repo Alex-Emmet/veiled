@@ -39,6 +39,12 @@ public final class GameConfigValidator {
         if (config.generalDayNumber() < 0) issues.add(new ConfigValidationIssue("general_day_negative"));
         if (!Double.isFinite(config.defenderVoiceGain()) || config.defenderVoiceGain() < 1.0D)
             issues.add(new ConfigValidationIssue("defender_voice_gain_below_unity"));
+        if (config.hitmanTargetListLength() < 0) issues.add(new ConfigValidationIssue("hitman_length_negative"));
+        if (config.hunterTrophyThreshold() < 0) issues.add(new ConfigValidationIssue("hunter_threshold_negative"));
+        if (config.devourerWinThreshold() < 0) issues.add(new ConfigValidationIssue("devourer_threshold_negative"));
+        if (config.plagueInfectionInterval() < 0) issues.add(new ConfigValidationIssue("plague_interval_negative"));
+        if (config.martyrStartDay() < 0) issues.add(new ConfigValidationIssue("martyr_day_negative"));
+        if (config.demagogueExecutionThreshold() < 0) issues.add(new ConfigValidationIssue("demagogue_threshold_negative"));
         return List.copyOf(issues);
     }
 }

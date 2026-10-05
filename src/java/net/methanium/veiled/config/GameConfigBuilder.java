@@ -12,6 +12,13 @@ public final class GameConfigBuilder {
     public long earlyEndVoteTicks;
     public int generalDayNumber;
     public double defenderVoiceGain;
+    public int hitmanTargetListLength;
+    public boolean hitmanPublicTargetList;
+    public boolean hitmanShowProgress = true;
+    public int hunterTrophyThreshold, devourerWinThreshold, plagueInfectionInterval;
+    public boolean plagueSpreadBothDirections;
+    public int martyrStartDay, demagogueExecutionThreshold;
+    public boolean provocateurCopiesNightInformation = true;
 
     public static GameConfigBuilder from(GameConfig source) {
         var b = new GameConfigBuilder();
@@ -34,6 +41,16 @@ public final class GameConfigBuilder {
         b.earlyEndVoteTicks = source.earlyEndVoteTicks();
         b.generalDayNumber = source.generalDayNumber();
         b.defenderVoiceGain = source.defenderVoiceGain();
+        b.hitmanTargetListLength = source.hitmanTargetListLength();
+        b.hitmanPublicTargetList = source.hitmanPublicTargetList();
+        b.hitmanShowProgress = source.hitmanShowProgress();
+        b.hunterTrophyThreshold = source.hunterTrophyThreshold();
+        b.devourerWinThreshold = source.devourerWinThreshold();
+        b.plagueInfectionInterval = source.plagueInfectionInterval();
+        b.plagueSpreadBothDirections = source.plagueSpreadBothDirections();
+        b.martyrStartDay = source.martyrStartDay();
+        b.demagogueExecutionThreshold = source.demagogueExecutionThreshold();
+        b.provocateurCopiesNightInformation = source.provocateurCopiesNightInformation();
         return b;
     }
 
@@ -45,7 +62,9 @@ public final class GameConfigBuilder {
             executionPositioningTicks, executionIntervalTicks, triggeredPromptTimeoutTicks,
             eventSplashTicks, votingPopupTicks, actionRejectedPopupTicks,
             maxNominationsByPlayer, maxNominationsOfPlayer, maxEarlyEndCallsByPlayer, earlyEndVoteTicks, generalDayNumber,
-            defenderVoiceGain);
+            defenderVoiceGain, hitmanTargetListLength, hitmanPublicTargetList, hitmanShowProgress,
+            hunterTrophyThreshold, devourerWinThreshold, plagueInfectionInterval, plagueSpreadBothDirections,
+            martyrStartDay, demagogueExecutionThreshold, provocateurCopiesNightInformation);
         GameConfigValidator.validate(result);
         return result;
     }

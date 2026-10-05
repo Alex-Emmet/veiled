@@ -51,7 +51,8 @@ record PlayerDiagramModel(List<DiagramPlayer> players, Map<Integer, DiagramPlaye
         return switch (target.kind()) {
             case PLAYER, PLAYER_LIST, PLAYER_ROLE_GUESS -> target.players();
             case GUESS_LIST -> target.guesses().stream().map(PlayerRoleGuess::player).distinct().toList();
-            case NONE, TEXT -> List.of();
+            case NONE, TEXT, ROLE -> List.of();
+            case PLAYER_DIRECTION -> target.players();
         };
     }
 }

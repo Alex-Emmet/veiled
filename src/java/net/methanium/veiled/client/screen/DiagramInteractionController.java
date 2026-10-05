@@ -27,6 +27,7 @@ final class DiagramInteractionController {
     private final List<PlayerRoleGuess> guesses = new ArrayList<>();
     private UUID rolePlayer;
     private boolean rolePickerOpen;
+    private boolean directionPickerOpen;
     private ChoiceRequirement choiceRequirement = ChoiceRequirement.REQUIRED;
     private boolean existingDecision;
     private AbilityTarget pendingTarget;
@@ -44,6 +45,7 @@ final class DiagramInteractionController {
     boolean optional() { return choiceRequirement == ChoiceRequirement.OPTIONAL; }
     boolean clearAvailable() { return pendingTarget == null && (existingDecision || selectedCount() > 0); }
     boolean rolePickerOpen() { return rolePickerOpen; }
+    boolean directionPickerOpen() { return directionPickerOpen; }
     UUID rolePlayer() { return rolePlayer; }
     TargetSpec targetSpec() { return targetSpec; }
     boolean pendingSubmission() { return pendingTarget != null; }
@@ -109,6 +111,12 @@ final class DiagramInteractionController {
                 if (!selectedPlayers.remove(playerId) && selectedPlayers.size() < targetSpec.maximumPlayers()) selectedPlayers.add(playerId);
             }
             case PLAYER_ROLE_GUESS -> { rolePlayer = playerId; rolePickerOpen = true; }
+            case PLAYER_DIRECTION -> {
+                selectedPlayers.clear();
+                selectedPlayers.add(playerId);
+                directionPickerOpen = true;
+            }
+            case ROLE -> rolePickerOpen = true;
             case GUESS_LIST -> {
                 boolean selected = hasGuess(playerId);
                 if (!selected && guesses.size() >= targetSpec.maximumPlayers()) return;
@@ -118,7 +126,11 @@ final class DiagramInteractionController {
         }
     }
     void chooseRole(String roleId) {
-        if (!rolePickerOpen || rolePlayer == null || pendingTarget != null) return;
+        if (!rolePickerOpen || pendingTarget != null) return;
+        if (targetSpec.kind() == TargetInputKind.ROLE) {
+            submit(new AbilityTarget.RoleTarget(roleId)); return;
+        }
+        if (rolePlayer == null) return;
         if (targetSpec.kind() == TargetInputKind.PLAYER_ROLE_GUESS) {
             submit(new AbilityTarget.PlayerRoleGuessTarget(rolePlayer, roleId)); return;
         }
@@ -127,6 +139,10 @@ final class DiagramInteractionController {
         guesses.removeIf(guess -> guess.player().equals(rolePlayer));
         guesses.add(new PlayerRoleGuess(rolePlayer, roleId));
         rolePlayer = null; rolePickerOpen = false;
+    }
+    void chooseDirection(net.methanium.veiled.game.ability.SeatDirection direction) {
+        if (!directionPickerOpen || selectedPlayers.size() != 1 || pendingTarget != null) return;
+        submit(new AbilityTarget.PlayerDirectionTarget(selectedPlayers.iterator().next(), direction));
     }
     void submitDraft() {
         if (targetSpec == null || !canSubmit() || pendingTarget != null) return;
@@ -146,7 +162,7 @@ final class DiagramInteractionController {
     void clear() {
         if (pendingTarget != null) return;
         if (source instanceof InteractionSource.Ability ability) actions.clearDecision(ability.abilityInstance());
-        selectedPlayers.clear(); guesses.clear(); existingDecision = false; rolePlayer = null; rolePickerOpen = false;
+        selectedPlayers.clear(); guesses.clear(); existingDecision = false; rolePlayer = null; rolePickerOpen = false; directionPickerOpen = false;
     }
     void cancel() { if (pendingTarget == null) reset(); }
     void reconcile(PlayerGameView view) {
@@ -178,6 +194,10 @@ final class DiagramInteractionController {
         };
         if (!applies) return;
         if (pendingTarget instanceof AbilityTarget.PlayerTarget player) selectedPlayers.add(player.playerId());
+        else if (pendingTarget instanceof AbilityTarget.PlayerDirectionTarget choice) {
+            selectedPlayers.add(choice.playerId()); directionPickerOpen = true;
+        }
+        else if (pendingTarget instanceof AbilityTarget.RoleTarget) rolePickerOpen = true;
         else if (pendingTarget instanceof AbilityTarget.PlayerListTarget players) selectedPlayers.addAll(players.players());
         else if (pendingTarget instanceof AbilityTarget.PlayerRoleGuessTarget guess) {
             guesses.removeIf(value -> value.player().equals(guess.player()));
@@ -190,7 +210,11 @@ final class DiagramInteractionController {
         }
         pendingTarget = null;
     }
-    private void beginImmediateInputIfNeeded() { if (targetSpec != null && targetSpec.kind() == TargetInputKind.NONE) submit(new AbilityTarget.NoTarget()); }
+    private void beginImmediateInputIfNeeded() {
+        if (targetSpec == null) return;
+        if (targetSpec.kind() == TargetInputKind.NONE) submit(new AbilityTarget.NoTarget());
+        else if (targetSpec.kind() == TargetInputKind.ROLE) rolePickerOpen = true;
+    }
     private void submit(AbilityTarget target) {
         if (pendingTarget != null) return;
         switch (source) {
@@ -199,18 +223,20 @@ final class DiagramInteractionController {
             case InteractionSource.Nomination ignored -> { if (target instanceof AbilityTarget.PlayerTarget player) actions.nominate(player.playerId()); }
             case null -> { return; }
         }
-        pendingTarget = target; rolePlayer = null; rolePickerOpen = false;
+        pendingTarget = target; rolePlayer = null; rolePickerOpen = false; directionPickerOpen = false;
     }
     private void loadExisting(AbilityTargetData selected) {
         switch (selected.kind()) {
             case PLAYER, PLAYER_LIST -> selectedPlayers.addAll(selected.players());
             case PLAYER_ROLE_GUESS -> { if (!selected.players().isEmpty() && selected.roleId() != null) guesses.add(new PlayerRoleGuess(selected.players().getFirst(), selected.roleId())); }
             case GUESS_LIST -> guesses.addAll(selected.guesses());
+            case PLAYER_DIRECTION -> selectedPlayers.addAll(selected.players());
+            case ROLE -> { }
             case NONE, TEXT -> { }
         }
     }
     private void reset() {
         source = null; targetSpec = null; presentationId = null; selectedPlayers.clear(); guesses.clear(); rolePlayer = null;
-        rolePickerOpen = false; existingDecision = false; pendingTarget = null;
+        rolePickerOpen = false; directionPickerOpen = false; existingDecision = false; pendingTarget = null;
     }
 }

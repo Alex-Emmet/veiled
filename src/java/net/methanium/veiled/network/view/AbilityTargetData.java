@@ -43,6 +43,10 @@ public record AbilityTargetData(
                 TargetInputKind.GUESS_LIST, List.of(), null, value.guesses(), null);
             case AbilityTarget.TextTarget value -> new AbilityTargetData(
                 TargetInputKind.TEXT, List.of(), null, List.of(), value.text());
+            case AbilityTarget.RoleTarget value -> new AbilityTargetData(
+                TargetInputKind.ROLE, List.of(), value.roleId(), List.of(), null);
+            case AbilityTarget.PlayerDirectionTarget value -> new AbilityTargetData(
+                TargetInputKind.PLAYER_DIRECTION, List.of(value.playerId()), value.direction().name(), List.of(), null);
         };
     }
 
@@ -63,6 +67,19 @@ public record AbilityTargetData(
             case TEXT -> {
                 if (text == null) throw new GameRuleException("INVALID_TARGET");
                 yield new AbilityTarget.TextTarget(text);
+            }
+            case ROLE -> {
+                if (roleId == null) throw new GameRuleException("INVALID_TARGET");
+                yield new AbilityTarget.RoleTarget(roleId);
+            }
+            case PLAYER_DIRECTION -> {
+                if (players.size() != 1 || roleId == null) throw new GameRuleException("INVALID_TARGET");
+                try {
+                    yield new AbilityTarget.PlayerDirectionTarget(players.getFirst(),
+                        net.methanium.veiled.game.ability.SeatDirection.valueOf(roleId));
+                } catch (IllegalArgumentException exception) {
+                    throw new GameRuleException("INVALID_TARGET");
+                }
             }
         };
     }

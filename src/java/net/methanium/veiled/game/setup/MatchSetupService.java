@@ -14,6 +14,7 @@ public final class MatchSetupService {
     public MatchSetupService(GameSession session) { this.session = session; }
 
     public void initialize(RoleRoster roster) {
+        net.methanium.veiled.game.core.CoreNextRoleSetup.initializeMatchState(session, roster);
         var shuffled = new ArrayList<>(session.random(net.methanium.veiled.game.RandomDomain.SETUP_INFORMATION)
             .shuffled(session.playersBySeat()));
         int lastSeat = session.map().playerSlots().size() - 1;

@@ -80,7 +80,10 @@ public final class EditorAuthorizationGameTests {
                 new net.methanium.veiled.acoustic.AcousticRuntime(runtime.level(), topology),
                 new net.methanium.veiled.position.RuntimePositionPlan(java.util.Map.of(0, new net.methanium.veiled.acoustic.AcousticRoomId(0))));
             var roster = new net.methanium.veiled.game.role.RosterConfiguration(
-                new net.methanium.veiled.game.role.RosterCounts(1, 0, 0, 0), manager.content.roles().keySet());
+                new net.methanium.veiled.game.role.RosterCounts(1, 0, 0, 0), manager.content.roles().keySet().stream()
+                    .filter(roleId -> !java.util.Set.of("hitman", "hunter", "devourer", "scythe", "plaguebearer",
+                        "martyr", "demagogue", "provocateur", "prosecutor", "turncoat", "heretic").contains(roleId))
+                    .collect(java.util.stream.Collectors.toUnmodifiableSet()));
             var session = manager.sessions.create(net.methanium.veiled.game.MatchId.create(), map.gameDefaults(), roster,
                 java.util.List.of(player.getUUID()), java.util.Set.of(player.getUUID()), java.util.Map.of(player.getUUID(), "EditorProbe"),
                 prepared, new net.methanium.veiled.game.role.RoleRoster(java.util.Map.of(), java.util.List.of(), roster.publicCounts()), 1);

@@ -32,8 +32,9 @@ class ContentValidatorTest {
     }
 
     @Test
-    void rejectsFreeDayNightEnd() {
+    void rejectsDaytimeNightEnd() {
         assertInvalid(ActionWindow.FREE_DAY, ResolutionTiming.NIGHT_END, ConsumptionTiming.ON_SELECTION);
+        assertInvalid(ActionWindow.OPEN_DAY, ResolutionTiming.NIGHT_END, ConsumptionTiming.ON_SELECTION);
     }
 
     @Test

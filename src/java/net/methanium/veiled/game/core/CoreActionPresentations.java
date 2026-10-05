@@ -34,6 +34,9 @@ final class CoreActionPresentations {
         register(POISON, "adder_poison");
         register(INVESTIGATE, "lookout_info");
         register(NOMINATION_CANDIDATE, "fearmonger_choose");
+        register(KILL, "hitman_kill", "hunter_guess", "scythe_anchor");
+        register(GUESS, "turncoat_choose", "heretic_name_role");
+        register(INVESTIGATE, "devourer_devour", "plaguebearer_infect");
     }
 
     private static void register(String presentation, String... abilityIds) {

@@ -31,9 +31,19 @@ public enum GameSettingKey {
     MAX_EARLY_END_CALLS_BY_PLAYER("maxEarlyEndCallsByPlayer", SettingType.INTEGER, GameConfig::maxEarlyEndCallsByPlayer, GameConfigOverrides::maxEarlyEndCallsByPlayer) { public void set(GameConfigBuilder b, String raw) { b.maxEarlyEndCallsByPlayer = Integer.parseInt(raw); } },
     EARLY_END_VOTE_TICKS("earlyEndVoteTicks", SettingType.TICKS, GameConfig::earlyEndVoteTicks, GameConfigOverrides::earlyEndVoteTicks) { public void set(GameConfigBuilder b, String raw) { b.earlyEndVoteTicks = ticks(raw); } },
     GENERAL_DAY_NUMBER("generalDayNumber", SettingType.INTEGER, GameConfig::generalDayNumber, GameConfigOverrides::generalDayNumber) { public void set(GameConfigBuilder b, String raw) { b.generalDayNumber = Integer.parseInt(raw); } },
-    DEFENDER_VOICE_GAIN("defenderVoiceGain", SettingType.DECIMAL, GameConfig::defenderVoiceGain, GameConfigOverrides::defenderVoiceGain) { public void set(GameConfigBuilder b, String raw) { b.defenderVoiceGain = Double.parseDouble(raw); } };
+    DEFENDER_VOICE_GAIN("defenderVoiceGain", SettingType.DECIMAL, GameConfig::defenderVoiceGain, GameConfigOverrides::defenderVoiceGain) { public void set(GameConfigBuilder b, String raw) { b.defenderVoiceGain = Double.parseDouble(raw); } },
+    HITMAN_TARGET_LIST_LENGTH("hitmanTargetListLength", SettingType.INTEGER, GameConfig::hitmanTargetListLength, GameConfigOverrides::hitmanTargetListLength) { public void set(GameConfigBuilder b, String raw) { b.hitmanTargetListLength = Integer.parseInt(raw); } },
+    HITMAN_PUBLIC_TARGET_LIST("hitmanPublicTargetList", SettingType.BOOLEAN, GameConfig::hitmanPublicTargetList, GameConfigOverrides::hitmanPublicTargetList) { public void set(GameConfigBuilder b, String raw) { b.hitmanPublicTargetList = bool(raw); } },
+    HITMAN_SHOW_PROGRESS("hitmanShowProgress", SettingType.BOOLEAN, GameConfig::hitmanShowProgress, GameConfigOverrides::hitmanShowProgress) { public void set(GameConfigBuilder b, String raw) { b.hitmanShowProgress = bool(raw); } },
+    HUNTER_TROPHY_THRESHOLD("hunterTrophyThreshold", SettingType.INTEGER, GameConfig::hunterTrophyThreshold, GameConfigOverrides::hunterTrophyThreshold) { public void set(GameConfigBuilder b, String raw) { b.hunterTrophyThreshold = Integer.parseInt(raw); } },
+    DEVOURER_WIN_THRESHOLD("devourerWinThreshold", SettingType.INTEGER, GameConfig::devourerWinThreshold, GameConfigOverrides::devourerWinThreshold) { public void set(GameConfigBuilder b, String raw) { b.devourerWinThreshold = Integer.parseInt(raw); } },
+    PLAGUE_INFECTION_INTERVAL("plagueInfectionInterval", SettingType.INTEGER, GameConfig::plagueInfectionInterval, GameConfigOverrides::plagueInfectionInterval) { public void set(GameConfigBuilder b, String raw) { b.plagueInfectionInterval = Integer.parseInt(raw); } },
+    PLAGUE_SPREAD_BOTH_DIRECTIONS("plagueSpreadBothDirections", SettingType.BOOLEAN, GameConfig::plagueSpreadBothDirections, GameConfigOverrides::plagueSpreadBothDirections) { public void set(GameConfigBuilder b, String raw) { b.plagueSpreadBothDirections = bool(raw); } },
+    MARTYR_START_DAY("martyrStartDay", SettingType.INTEGER, GameConfig::martyrStartDay, GameConfigOverrides::martyrStartDay) { public void set(GameConfigBuilder b, String raw) { b.martyrStartDay = Integer.parseInt(raw); } },
+    DEMAGOGUE_EXECUTION_THRESHOLD("demagogueExecutionThreshold", SettingType.INTEGER, GameConfig::demagogueExecutionThreshold, GameConfigOverrides::demagogueExecutionThreshold) { public void set(GameConfigBuilder b, String raw) { b.demagogueExecutionThreshold = Integer.parseInt(raw); } },
+    PROVOCATEUR_COPIES_NIGHT_INFORMATION("provocateurCopiesNightInformation", SettingType.BOOLEAN, GameConfig::provocateurCopiesNightInformation, GameConfigOverrides::provocateurCopiesNightInformation) { public void set(GameConfigBuilder b, String raw) { b.provocateurCopiesNightInformation = bool(raw); } };
 
-    public enum SettingType { TICKS, INTEGER, DECIMAL }
+    public enum SettingType { TICKS, INTEGER, DECIMAL, BOOLEAN }
     private final String id;
     private final SettingType type;
     private final java.util.function.Function<GameConfig, Object> getter;
@@ -44,6 +54,11 @@ public enum GameSettingKey {
         this.id = id; this.type = type; this.getter = getter; this.overrideGetter = overrideGetter;
     }
     private static long ticks(String raw) { return SettingParser.ticks(raw); }
+    private static boolean bool(String raw) {
+        if ("true".equalsIgnoreCase(raw)) return true;
+        if ("false".equalsIgnoreCase(raw)) return false;
+        throw new IllegalArgumentException("Expected true or false, got: " + raw);
+    }
     public String id() { return id; }
     public SettingType type() { return type; }
     public GameSettingSection section() {
@@ -58,12 +73,22 @@ public enum GameSettingKey {
             case GAME_END_TICKS, EVENT_SPLASH_TICKS, VOTING_POPUP_TICKS, ACTION_REJECTED_POPUP_TICKS -> GameSettingSection.PRESENTATION;
             case TRIGGERED_PROMPT_TIMEOUT_TICKS -> GameSettingSection.PROMPTS;
             case DEFENDER_VOICE_GAIN -> GameSettingSection.VOICE;
-            case GENERAL_DAY_NUMBER -> GameSettingSection.ROLE;
+            case GENERAL_DAY_NUMBER, HITMAN_TARGET_LIST_LENGTH, HITMAN_PUBLIC_TARGET_LIST,
+                 HITMAN_SHOW_PROGRESS, HUNTER_TROPHY_THRESHOLD, DEVOURER_WIN_THRESHOLD,
+                 PLAGUE_INFECTION_INTERVAL, PLAGUE_SPREAD_BOTH_DIRECTIONS, MARTYR_START_DAY,
+                 DEMAGOGUE_EXECUTION_THRESHOLD, PROVOCATEUR_COPIES_NIGHT_INFORMATION -> GameSettingSection.ROLE;
         };
     }
     public java.util.Optional<String> ownerRoleId() {
         return switch (this) {
             case GENERAL_DAY_NUMBER -> java.util.Optional.of("general");
+            case HITMAN_TARGET_LIST_LENGTH, HITMAN_PUBLIC_TARGET_LIST, HITMAN_SHOW_PROGRESS -> java.util.Optional.of("hitman");
+            case HUNTER_TROPHY_THRESHOLD -> java.util.Optional.of("hunter");
+            case DEVOURER_WIN_THRESHOLD -> java.util.Optional.of("devourer");
+            case PLAGUE_INFECTION_INTERVAL, PLAGUE_SPREAD_BOTH_DIRECTIONS -> java.util.Optional.of("plaguebearer");
+            case MARTYR_START_DAY -> java.util.Optional.of("martyr");
+            case DEMAGOGUE_EXECUTION_THRESHOLD -> java.util.Optional.of("demagogue");
+            case PROVOCATEUR_COPIES_NIGHT_INFORMATION -> java.util.Optional.of("provocateur");
             default -> java.util.Optional.empty();
         };
     }
@@ -76,6 +101,7 @@ public enum GameSettingKey {
             case TICKS -> SettingParser.ticks(raw);
             case INTEGER -> Integer.parseInt(raw);
             case DECIMAL -> Double.parseDouble(raw);
+            case BOOLEAN -> bool(raw);
         };
     }
     public void setOverride(GameConfigOverridesBuilder b, String raw) { assignOverride(b, parse(raw)); }
@@ -119,6 +145,16 @@ public enum GameSettingKey {
             case EARLY_END_VOTE_TICKS -> b.earlyEndVoteTicks = (Long) v;
             case GENERAL_DAY_NUMBER -> b.generalDayNumber = (Integer) v;
             case DEFENDER_VOICE_GAIN -> b.defenderVoiceGain = (Double) v;
+            case HITMAN_TARGET_LIST_LENGTH -> b.hitmanTargetListLength = (Integer) v;
+            case HITMAN_PUBLIC_TARGET_LIST -> b.hitmanPublicTargetList = (Boolean) v;
+            case HITMAN_SHOW_PROGRESS -> b.hitmanShowProgress = (Boolean) v;
+            case HUNTER_TROPHY_THRESHOLD -> b.hunterTrophyThreshold = (Integer) v;
+            case DEVOURER_WIN_THRESHOLD -> b.devourerWinThreshold = (Integer) v;
+            case PLAGUE_INFECTION_INTERVAL -> b.plagueInfectionInterval = (Integer) v;
+            case PLAGUE_SPREAD_BOTH_DIRECTIONS -> b.plagueSpreadBothDirections = (Boolean) v;
+            case MARTYR_START_DAY -> b.martyrStartDay = (Integer) v;
+            case DEMAGOGUE_EXECUTION_THRESHOLD -> b.demagogueExecutionThreshold = (Integer) v;
+            case PROVOCATEUR_COPIES_NIGHT_INFORMATION -> b.provocateurCopiesNightInformation = (Boolean) v;
         }
     }
     public String format(Object value) {

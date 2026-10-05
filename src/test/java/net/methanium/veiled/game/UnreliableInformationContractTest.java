@@ -23,6 +23,15 @@ class UnreliableInformationContractTest {
             for (String id : role.abilityIds()) {
                 if (AbilityRegistry.get(id).dysfunctionPolicy() != DysfunctionPolicy.UNRELIABLE_INFORMATION) continue;
                 covered.add(id);
+                if (id.equals("provocateur_registration_report") || id.equals("provocateur_copy_report")) {
+                    var observed = provocateurObservation(id);
+                    var session = observed.getKey();
+                    var result = observed.getValue();
+                    assertTrue(result.successful(), id);
+                    assertEquals(1, result.effects().observations().size(), id);
+                    assertValidInformationDomain(session, result.effects().observations().getFirst());
+                    continue;
+                }
                 for (var mode : AbilityExecutionMode.values()) {
                     var session = session(role.id(), "monk", "soldier", "butler", "poisoner", "imp");
                     session.advanceRound();
@@ -81,6 +90,29 @@ class UnreliableInformationContractTest {
         assertFalse(values.isEmpty());
         assertTrue(values.contains(request.mechanicalValue()));
         assertTrue(values.stream().allMatch(value -> value.type() == request.mechanicalValue().type()));
+    }
+
+    private static java.util.Map.Entry<GameSession, AbilityResolution> provocateurObservation(String abilityId) {
+        var session = TestSessionFactory.createConfiguredRoles("provocateur", "monk", "soldier", "butler", "poisoner", "imp");
+        var owner = session.players().getFirst();
+        ExpandedRoleTestSupport.assign(session, owner, session.content().role("provocateur"));
+        var voter = session.players().get(1);
+        long nominationId = 41;
+        session.ledger().nomination(new net.methanium.veiled.game.history.NominationRecord(0, 0,
+            owner.id(), owner.id(), nominationId));
+        session.ledger().vote(new net.methanium.veiled.game.history.VoteRecord(0, nominationId, owner.id(),
+            voter.id(), net.methanium.veiled.game.meeting.VoteIntent.YES, true, false, true, true, null, null,
+            List.of(new net.methanium.veiled.game.history.ObserverRegistrationSnapshot(owner.id(),
+                new net.methanium.veiled.game.history.RegistrationSnapshot("monk", Team.GOOD, RoleArchetype.VILLAGER)))));
+        voter.knowledge().add(new KnowledgeEntry(ObservationType.PLAYER_ROLE,
+            InformationSubject.of(session.players().get(2).id()), InformationValue.role("soldier"),
+            "undertaker_info", 0, MatchPhase.NIGHT_RESOLUTION));
+        session.advanceRound();
+        var ability = ability(owner, abilityId);
+        ability.setExecutionMode(AbilityExecutionMode.DUD);
+        var result = new AbilityExecutor(session).execute(new AbilityIntent(owner.id(), ability.instanceId(),
+            new AbilityTarget.NoTarget()), new GameEvent.MorningStarted(1));
+        return java.util.Map.entry(session, result);
     }
 
     private static void assertSingletonMayBeUnreliable(GameSession session, ObservationRequest request) {

@@ -39,6 +39,11 @@ public final class AbilityTargetCodec {
                 }
             }
             case TEXT -> buffer.writeUtf(target.text(), 1024);
+            case ROLE -> buffer.writeUtf(target.roleId(), 128);
+            case PLAYER_DIRECTION -> {
+                buffer.writeUUID(target.players().getFirst());
+                buffer.writeUtf(target.roleId(), 32);
+            }
         }
     }
 
@@ -58,6 +63,9 @@ public final class AbilityTargetCodec {
                 yield new AbilityTargetData(kind, List.of(), null, guesses, null);
             }
             case TEXT -> new AbilityTargetData(kind, List.of(), null, List.of(), buffer.readUtf(1024));
+            case ROLE -> new AbilityTargetData(kind, List.of(), buffer.readUtf(128), List.of(), null);
+            case PLAYER_DIRECTION -> new AbilityTargetData(kind, List.of(buffer.readUUID()),
+                buffer.readUtf(32), List.of(), null);
         };
     }
 
