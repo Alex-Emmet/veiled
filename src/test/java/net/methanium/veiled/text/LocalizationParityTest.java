@@ -20,6 +20,30 @@ final class LocalizationParityTest {
             + String.join("\n", difference(german.keySet(), english.keySet())));
     }
 
+    @Test
+    void actionWindowRejectionsHaveTranslations() throws IOException {
+        for (String locale : java.util.List.of("en_us", "de_de")) {
+            var translations = load(locale);
+
+            for (String key : java.util.List.of(
+                    "error.veiled.not_free_day",
+                    "error.veiled.not_open_day",
+                    "error.veiled.not_night")) {
+                assertTrue(translations.containsKey(key), () -> locale + " is missing " + key);
+            }
+        }
+    }
+
+    @Test
+    void slayerUsesOpenDayTimingTranslation() throws IOException {
+        for (String locale : java.util.List.of("en_us", "de_de")) {
+            var translations = load(locale);
+
+            assertTrue(translations.containsKey("timing.veiled.once_per_game_open_day"));
+            assertFalse(translations.containsKey("timing.veiled.once_per_game_day"));
+        }
+    }
+
     static Map<String, String> load(String locale) throws IOException {
         Map<String, String> result = new HashMap<>();
         try (var stream = LocalizationParityTest.class.getResourceAsStream("/assets/veiled/lang/" + locale + ".json")) {

@@ -79,7 +79,18 @@ public final class EffectResolver {
         applyExecutions(results, events);
         events.addAll(resolveLethalBatch(results, lethalCause, sourceRoles));
         deliverObservations(results);
+        addAbilityResolvedEvents(events, results);
         return new EffectApplicationResult(events);
+    }
+
+    private void addAbilityResolvedEvents(List<GameEvent> events, List<AbilityResolution> results) {
+        for (AbilityResolution result : results) {
+            if (!result.successful()) continue;
+            var targets = new LinkedHashSet<UUID>(result.intent().target().explicitPlayers());
+            targets.addAll(result.effects().explicitTargets());
+            events.add(new GameEvent.AbilityResolved(result.intent().actorId(),
+                result.ability().instanceId(), result.ability().definition().id(), List.copyOf(targets)));
+        }
     }
 
     private void applyMatchMemory(List<AbilityResolution> results) {
@@ -233,8 +244,8 @@ public final class EffectResolver {
     private void applyExecutions(List<AbilityResolution> results, List<GameEvent> events) {
         for (AbilityResolution result : results) {
             for (ExecutionEffect execution : result.effects().executions()) {
-                session.execution().execute(execution).deaths()
-                    .forEach(death -> events.add(new GameEvent.PlayerDied(death)));
+                var resolved = session.execution().execute(execution);
+                events.addAll(net.methanium.veiled.game.event.GameEvents.forDeaths(resolved.deaths()));
             }
         }
     }
@@ -297,7 +308,7 @@ public final class EffectResolver {
         }
         if (!requests.isEmpty()) {
             var records = session.deaths().finalizeResolved(session.deaths().replaceFinalLethal(requests, events));
-            records.forEach(record -> events.add(new GameEvent.PlayerDied(record)));
+            events.addAll(net.methanium.veiled.game.event.GameEvents.forDeaths(records));
         }
         if (session.phase() == MatchPhase.NIGHT_RESOLUTION && cause == DeathCause.NIGHT_KILL) {
             session.statuses().expireAfterNightStep(session.round(),

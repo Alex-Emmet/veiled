@@ -123,15 +123,15 @@ public final class PlayerViewService {
 
     private net.methanium.veiled.network.view.PublicMatchParametersView publicParameters(GameSession session) {
         var parameters = session.matchParameters();
-        var targets = parameters.hitmanPublicTargetList() && session.possibleRoleIds().contains("hitman")
+        var rules = parameters.roleRules();
+        boolean publicHitmanTargets = rules.get(net.methanium.veiled.config.role.CoreRoleRuleSettings.HITMAN_PUBLIC_TARGET_LIST);
+        var targets = publicHitmanTargets
+                && session.possibleRoleIds().contains("hitman")
             ? session.memory().get(net.methanium.veiled.game.core.CoreMemoryKeys.HITMAN_CONTRACT)
                 .map(net.methanium.veiled.game.core.HitmanContract::targetRoleIds).orElse(java.util.List.of())
             : java.util.List.<String>of();
-        return new net.methanium.veiled.network.view.PublicMatchParametersView(parameters.generalDeadlineDay(),
-            parameters.hitmanTargetListLength(), parameters.hitmanPublicTargetList(), targets,
-            parameters.hunterTrophyThreshold(), parameters.devourerWinThreshold(), parameters.plagueInfectionInterval(),
-            parameters.plagueSpreadBothDirections(), parameters.martyrStartDay(), parameters.demagogueExecutionThreshold(),
-            parameters.provocateurCopiesNightInformation());
+        return new net.methanium.veiled.network.view.PublicMatchParametersView(
+            net.methanium.veiled.game.core.CoreRolePublicRules.resolve(rules), targets);
     }
 
     private List<String> privateHitmanContract(GameSession session, GamePlayer viewer) {

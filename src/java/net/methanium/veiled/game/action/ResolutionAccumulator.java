@@ -43,6 +43,14 @@ public final class ResolutionAccumulator {
     private final List<PlayerNoticeEffect> notices = new ArrayList<>();
     private final List<PublicNoticeEffect> publicNotices = new ArrayList<>();
     private final List<Object> causalFacts = new ArrayList<>();
+    private final List<java.util.UUID> explicitTargets = new ArrayList<>();
+
+    public void explicitTarget(java.util.UUID playerId) {
+        java.util.Objects.requireNonNull(playerId);
+        if (!explicitTargets.contains(playerId)) explicitTargets.add(playerId);
+    }
+
+    public List<java.util.UUID> explicitTargets() { return List.copyOf(explicitTargets); }
 
     public void causalFact(Object fact) { causalFacts.add(java.util.Objects.requireNonNull(fact)); }
     public List<Object> causalFacts() { return List.copyOf(causalFacts); }
@@ -148,6 +156,7 @@ public final class ResolutionAccumulator {
         notices.addAll(other.notices);
         publicNotices.addAll(other.publicNotices);
         causalFacts.addAll(other.causalFacts);
+        other.explicitTargets.forEach(this::explicitTarget);
         forceUnreliableInformation |= other.forceUnreliableInformation;
         registrationTrace = java.util.stream.Stream.concat(registrationTrace.stream(), other.registrationTrace.stream()).toList();
         unreliabilityCauses = java.util.stream.Stream.concat(unreliabilityCauses.stream(), other.unreliabilityCauses.stream()).collect(java.util.stream.Collectors.toUnmodifiableSet());

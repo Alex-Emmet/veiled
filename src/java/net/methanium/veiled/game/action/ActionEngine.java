@@ -327,10 +327,6 @@ public final class ActionEngine {
         if (session.statuses().hasFlag(player, StatusFlag.BLOCK_ACTIVE_ABILITIES)) {
             throw new GameRuleException("ACTIVE_ABILITIES_BLOCKED");
         }
-        TargetSpec targetSpec = definition.effectiveTargetSpec(new TargetSpecContext(session, player, ability));
-        if (!AbilityTargetValidator.valid(session, player, ability, targetSpec, target)) {
-            throw new GameRuleException("INVALID_TARGET");
-        }
         ActionWindow window = definition.actionWindow();
         if (window == ActionWindow.NONE) {
             throw new GameRuleException("ABILITY_NOT_MANUAL");
@@ -343,10 +339,14 @@ public final class ActionEngine {
                 case NONE -> throw new IllegalStateException("NONE handled above");
             });
         }
+        TargetSpec targetSpec = definition.effectiveTargetSpec(new TargetSpecContext(session, player, ability));
+        if (!AbilityTargetValidator.valid(session, player, ability, targetSpec, target)) {
+            throw new GameRuleException("INVALID_TARGET");
+        }
         if (window == ActionWindow.NIGHT && nightSelectionLocked(player.id())) {
             throw new GameRuleException("NIGHT_CHOICES_LOCKED");
         }
-        if (definition.actionWindow() == ActionWindow.NIGHT
+        if (window == ActionWindow.NIGHT
                 && definition.resolutionTiming() == ResolutionTiming.IMMEDIATE
                 && completedImmediateNightSelections.containsKey(ability.instanceId())) {
             throw new GameRuleException("NIGHT_ACTION_ALREADY_USED");

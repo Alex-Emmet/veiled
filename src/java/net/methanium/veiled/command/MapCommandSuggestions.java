@@ -157,8 +157,8 @@ final class MapCommandSuggestions {
 
     static CompletableFuture<Suggestions> suggestGameSettings(CommandContext<CommandSourceStack> context,
             SuggestionsBuilder builder) {
-        return CommandSuggestions.suggest(builder, java.util.Arrays.stream(GameSettingKey.values())
-            .map(GameSettingKey::id));
+        return CommandSuggestions.suggest(builder, net.methanium.veiled.config.GameSettingCatalog.all().stream()
+            .map(net.methanium.veiled.config.GameSettingDefinition::id));
     }
 
     static CompletableFuture<Suggestions> suggestCurrentMapSettingValue(CommandContext<CommandSourceStack> context,
@@ -167,9 +167,9 @@ final class MapCommandSuggestions {
             ServerPlayer player = context.getSource().getPlayerOrException();
             MapDraft draft = CommandManagers.require(context.getSource()).mapAdmin().findDraft(player.getUUID());
             if (draft == null) return builder.buildFuture();
-            GameSettingKey key = GameSettingKey.require(
+            var key = net.methanium.veiled.config.GameSettingCatalog.require(
                 com.mojang.brigadier.arguments.StringArgumentType.getString(context, "setting"));
-            String value = key.inputValue(key.value(draft.gameDefaults()));
+            String value = key.inputValue(key.configuredValue(draft.gameDefaults()));
             if (CommandSuggestions.matches(builder, value)) builder.suggest(value, Component.literal("current map default"));
         } catch (Exception ignored) {
             // The setting argument may not name a valid key yet.

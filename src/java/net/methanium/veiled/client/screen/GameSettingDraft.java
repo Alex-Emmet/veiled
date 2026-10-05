@@ -26,7 +26,7 @@ final class GameSettingDraft {
         for (var entry : entries) {
             if (clear.contains(entry.id()) && !entry.overridden()) clear.remove(entry.id());
             if (dirty.contains(entry.id()) && entry.overridden() && !invalid(entry.id())) {
-                var key = net.methanium.veiled.config.GameSettingKey.require(entry.id());
+                var key = net.methanium.veiled.config.GameSettingCatalog.require(entry.id());
                 if (key.parse(values.get(entry.id())).equals(key.parse(entry.inputValue()))) {
                     dirty.remove(entry.id()); values.remove(entry.id());
                 }
@@ -41,7 +41,7 @@ final class GameSettingDraft {
     }
     private static boolean validInput(String id, String value) {
         try {
-            Object parsed = net.methanium.veiled.config.GameSettingKey.require(id).parse(value);
+            Object parsed = net.methanium.veiled.config.GameSettingCatalog.require(id).parse(value);
             return !(parsed instanceof Double number) || Double.isFinite(number);
         } catch (RuntimeException ignored) { return false; }
     }

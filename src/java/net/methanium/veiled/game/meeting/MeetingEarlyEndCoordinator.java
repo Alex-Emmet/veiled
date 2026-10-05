@@ -39,6 +39,7 @@ final class MeetingEarlyEndCoordinator {
         earlyEndVote = new EarlyEndVote(callerId,
             TickMath.deadline(session.currentTick(), session.config().earlyEndVoteTicks()));
         session.audit("early_end_called", callerId.toString());
+        session.resolveEvent(new net.methanium.veiled.game.event.GameEvent.EarlyEndCalled(callerId));
         session.views().publishAll();
     }
 

@@ -106,8 +106,10 @@ public final class CoreRoles {
             List.of(StandardWinRules.SAINT_EXECUTED), List.of());
         burdener("moonchild", scores(2, 3, 2), "moonchild_choice", "moonchild_resolve");
         burdener("tinkerer", RoleScores.UNSCORED, "tinkerer_morning_check", "tinkerer_meeting_check",
+            "tinkerer_evening_check",
             "tinkerer_nominate_check", "tinkerer_nominated_check", "tinkerer_yes_vote_check",
-            "tinkerer_board_check", "tinkerer_execution_check");
+            "tinkerer_board_check", "tinkerer_early_end_check", "tinkerer_targeted_check",
+            "tinkerer_death_check");
         RoleRegistry.register(new RoleDefinition("snitch", text("snitch"), Team.GOOD, RoleArchetype.BURDENER,
             List.of("snitch_safe_claims"), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), scores(0, 4, 4),
             RoleSetupHooks.NONE, List.of(), List.of())
@@ -271,7 +273,7 @@ public final class CoreRoles {
                 "timing.veiled.each_night_except_first";
             case "ravenkeeper" -> "timing.veiled.when_die_at_night";
             case "virgin" -> "timing.veiled.first_nomination";
-            case "slayer" -> "timing.veiled.once_per_game_day";
+            case "slayer" -> "timing.veiled.once_per_game_open_day";
             case "soldier", "recluse", "saint" -> "timing.veiled.passive";
             case "mayor" -> "timing.veiled.passive_final_three";
             case "grandmother" -> "timing.veiled.start_passive";

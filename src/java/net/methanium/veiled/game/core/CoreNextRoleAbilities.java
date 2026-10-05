@@ -1,9 +1,12 @@
 package net.methanium.veiled.game.core;
 
 import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import net.methanium.veiled.game.ability.AbilityAvailability;
 import net.methanium.veiled.game.ability.AbilityTrigger;
@@ -122,20 +125,12 @@ public final class CoreNextRoleAbilities {
             net.methanium.veiled.game.ability.PromptVisibility.PRIVATE,
             net.methanium.veiled.game.ability.DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
                 int reportRound = context.session().round() - 1;
-                var nominations = context.session().ledger().nominations().stream()
-                    .filter(nomination -> nomination.nominee().equals(intent.actorId()) && nomination.round() == reportRound)
-                    .map(net.methanium.veiled.game.history.NominationRecord::nominationId).collect(java.util.stream.Collectors.toSet());
-                for (var vote : context.session().ledger().votes()) {
-                    if (!nominations.contains(vote.nominationId()) || vote.lockedIntent()
-                            != net.methanium.veiled.game.meeting.VoteIntent.YES) continue;
-                    var registration = vote.observerRegistrations().stream()
-                        .filter(snapshot -> snapshot.observer().equals(intent.actorId())).map(
-                            net.methanium.veiled.game.history.ObserverRegistrationSnapshot::registration).findFirst().orElse(null);
-                    if (registration == null) continue;
+                for (var report : provocateurYesVoters(
+                        context.session(), intent.actorId(), reportRound)) {
                     effects.observe(net.methanium.veiled.game.action.ObservationRequest.modifiable(intent.actorId(),
-                        net.methanium.veiled.game.information.InformationSubject.of(vote.voter()),
+                        net.methanium.veiled.game.information.InformationSubject.of(report.voterId()),
                         net.methanium.veiled.game.information.ObservationType.PLAYER_ROLE,
-                        net.methanium.veiled.game.information.InformationValue.role(registration.roleId()),
+                        net.methanium.veiled.game.information.InformationValue.role(report.registration().roleId()),
                         net.methanium.veiled.game.information.InformationRecipientPolicy.ALIVE_ONLY,
                         roleInformationDomain()));
                 }
@@ -143,7 +138,8 @@ public final class CoreNextRoleAbilities {
             });
         AbilityBuilders.eventTrigger("provocateur_copy_report", AbilityTrigger.ON_MORNING,
             (session, owner, ability, event) -> event instanceof net.methanium.veiled.game.event.GameEvent.MorningStarted morning
-                && owner.alive() && session.matchParameters().provocateurCopiesNightInformation()
+                && owner.alive() && session.matchParameters().roleRules().get(
+                    net.methanium.veiled.config.role.CoreRoleRuleSettings.PROVOCATEUR_COPIES_NIGHT_INFORMATION)
                 && session.ledger().nominations().stream().anyMatch(nomination ->
                     nomination.nominee().equals(owner.id()) && nomination.round() == morning.round() - 1),
             TargetRules.NONE, TargetSpec.none(), net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_ONLY,
@@ -151,28 +147,20 @@ public final class CoreNextRoleAbilities {
             net.methanium.veiled.game.ability.PromptVisibility.PRIVATE,
             net.methanium.veiled.game.ability.DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
                 int reportRound = context.session().round() - 1;
-                var nominations = context.session().ledger().nominations().stream()
-                    .filter(nomination -> nomination.nominee().equals(intent.actorId()) && nomination.round() == reportRound)
-                    .map(net.methanium.veiled.game.history.NominationRecord::nominationId).collect(java.util.stream.Collectors.toSet());
-                for (var vote : context.session().ledger().votes()) {
-                    boolean observerSnapshot = vote.observerRegistrations().stream()
-                        .anyMatch(snapshot -> snapshot.observer().equals(intent.actorId()));
-                    if (!nominations.contains(vote.nominationId()) || !observerSnapshot
-                            || vote.lockedIntent() != net.methanium.veiled.game.meeting.VoteIntent.YES) continue;
-                    var voter = context.session().player(vote.voter());
-                    for (var delivered : voter.knowledge().entries().stream()
-                            .filter(entry -> entry.round() == reportRound
-                                && entry.phase() == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION)
-                            .filter(entry -> entry.value().type()
-                                != net.methanium.veiled.game.information.InformationValueType.RECEIVED_INFORMATION).toList()) {
-                        var packet = new net.methanium.veiled.game.information.ReceivedInformationValue(vote.voter(),
-                            delivered.type(), delivered.subject(), delivered.value(), delivered.source());
+                for (var report : provocateurYesVoters(
+                        context.session(), intent.actorId(), reportRound)) {
+                    var voter = context.session().player(report.voterId());
+                    var copiedInformation = voter.knowledge().entries().stream()
+                        .filter(entry -> entry.round() == reportRound)
+                        .filter(entry -> entry.phase() == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION)
+                        .filter(entry -> entry.value().type()
+                            != net.methanium.veiled.game.information.InformationValueType.RECEIVED_INFORMATION)
+                        .toList();
+                    for (var delivered : copiedInformation) {
                         effects.observe(net.methanium.veiled.game.action.ObservationRequest.modifiable(intent.actorId(),
-                            net.methanium.veiled.game.information.InformationSubject.none(),
-                            net.methanium.veiled.game.information.ObservationType.CUSTOM,
-                            net.methanium.veiled.game.information.InformationValue.receivedInformation(packet),
+                            delivered.subject(), delivered.type(), delivered.value(),
                             net.methanium.veiled.game.information.InformationRecipientPolicy.ALIVE_ONLY,
-                            receivedInformationDomain()));
+                            copiedInformationDomain(context.session(), delivered)));
                     }
                 }
                 return true;
@@ -234,7 +222,8 @@ public final class CoreNextRoleAbilities {
                 completed.add(death.victimRole().roleId());
                 effects.matchMemory(new net.methanium.veiled.game.action.MatchMemoryEffect<>(
                     CoreMemoryKeys.HITMAN_CONTRACT, new HitmanContract(contract.targetRoleIds(), completed)));
-                if (context.session().matchParameters().hitmanShowProgress()) {
+                if (context.session().matchParameters().roleRules().get(
+                        net.methanium.veiled.config.role.CoreRoleRuleSettings.HITMAN_SHOW_PROGRESS)) {
                     var recipient = context.session().players().stream()
                         .filter(net.methanium.veiled.game.player.GamePlayer::alive)
                         .filter(player -> player.role().definition().id().equals("hitman")).findFirst()
@@ -276,7 +265,8 @@ public final class CoreNextRoleAbilities {
                     .filter(player -> context.session().statuses().find(player, CoreStatuses.PLAGUE_INFECTED, owner.id()).isPresent())
                     .toList();
                 for (var spreader : infected) {
-                    var neighbors = context.session().matchParameters().plagueSpreadBothDirections()
+                    var neighbors = context.session().matchParameters().roleRules().get(
+                        net.methanium.veiled.config.role.CoreRoleRuleSettings.PLAGUE_SPREAD_BOTH_DIRECTIONS)
                         ? List.of(context.session().seats().nextAlive(spreader), context.session().seats().previousAlive(spreader))
                         : List.of(context.session().random(net.methanium.veiled.game.RandomDomain.NIGHT_RESOLUTION)
                             .chance(0.5) ? context.session().seats().nextAlive(spreader) : context.session().seats().previousAlive(spreader));
@@ -296,6 +286,44 @@ public final class CoreNextRoleAbilities {
             AbilityTarget target) {
         if (!(target instanceof AbilityTarget.PlayerTarget selected)) return false;
         return session.statuses().find(session.player(selected.playerId()), CoreStatuses.DEVOURED, owner).isEmpty();
+    }
+
+    private record ProvocateurYesVoter(
+            UUID voterId,
+            net.methanium.veiled.game.history.RegistrationSnapshot registration) {}
+
+    private static List<ProvocateurYesVoter> provocateurYesVoters(
+            net.methanium.veiled.game.GameSession session,
+            UUID provocateurId,
+            int round) {
+        Set<Long> nominationIds = session.ledger().nominations().stream()
+            .filter(nomination -> nomination.round() == round)
+            .filter(nomination -> nomination.nominee().equals(provocateurId))
+            .map(net.methanium.veiled.game.history.NominationRecord::nominationId)
+            .collect(Collectors.toSet());
+
+        Map<UUID, ProvocateurYesVoter> byVoter = new LinkedHashMap<>();
+        for (var vote : session.ledger().votes()) {
+            if (vote.round() != round || !nominationIds.contains(vote.nominationId())) continue;
+            if (vote.lockedIntent() != net.methanium.veiled.game.meeting.VoteIntent.YES) continue;
+
+            var registration = vote.observerRegistrations().stream()
+                .filter(snapshot -> snapshot.observer().equals(provocateurId))
+                .map(net.methanium.veiled.game.history.ObserverRegistrationSnapshot::registration)
+                .findFirst().orElse(null);
+            if (registration == null) continue;
+
+            byVoter.put(vote.voter(), new ProvocateurYesVoter(vote.voter(), registration));
+        }
+        return List.copyOf(byVoter.values());
+    }
+
+    private static net.methanium.veiled.game.information.InformationDomain copiedInformationDomain(
+            net.methanium.veiled.game.GameSession session,
+            net.methanium.veiled.game.information.KnowledgeEntry delivered) {
+        return net.methanium.veiled.game.information.InformationDomains.includingTruth(
+            net.methanium.veiled.game.information.InformationDomains.values(
+                List.of(delivered.value())));
     }
 
     private static net.methanium.veiled.game.information.InformationDomain roleInformationDomain() {

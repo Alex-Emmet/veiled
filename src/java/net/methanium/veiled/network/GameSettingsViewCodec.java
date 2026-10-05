@@ -3,6 +3,7 @@ package net.methanium.veiled.network;
 import java.util.ArrayList;
 import java.util.List;
 import net.methanium.veiled.network.view.GameSettingEntryView;
+import net.methanium.veiled.network.view.GameConfigIssueView;
 import net.methanium.veiled.network.view.GameSettingsView;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -21,16 +22,26 @@ public final class GameSettingsViewCodec {
             buf.writeUtf(entry.effectiveValue()); buf.writeUtf(entry.type()); buf.writeUtf(entry.inputValue());
             buf.writeUtf(entry.mapDefaultInputValue());
         }
-        buf.writeVarInt(view.issueCodes().size()); view.issueCodes().forEach(buf::writeUtf);
+        buf.writeVarInt(view.issues().size());
+        for (var issue : view.issues()) {
+            buf.writeUtf(issue.code()); buf.writeUtf(issue.settingId());
+            buf.writeVarInt(issue.arguments().size());
+            issue.arguments().forEach(buf::writeUtf);
+        }
     }
     private static GameSettingsView read(RegistryFriendlyByteBuf buf) {
         long revision = buf.readLong(); String mapId = buf.readUtf();
         int count = size(buf); List<GameSettingEntryView> entries = new ArrayList<>(count);
         for (int i = 0; i < count; i++) entries.add(new GameSettingEntryView(buf.readUtf(), buf.readUtf(),
             buf.readBoolean() ? buf.readUtf() : null, buf.readUtf(), buf.readUtf(), buf.readUtf(), buf.readUtf()));
-        int issueCount = size(buf); List<String> issueCodes = new ArrayList<>(issueCount);
-        for (int i = 0; i < issueCount; i++) issueCodes.add(buf.readUtf());
-        return new GameSettingsView(revision, mapId, entries, issueCodes);
+        int issueCount = size(buf); List<GameConfigIssueView> issues = new ArrayList<>(issueCount);
+        for (int i = 0; i < issueCount; i++) {
+            String code = buf.readUtf(); String settingId = buf.readUtf();
+            int argumentCount = size(buf); List<String> arguments = new ArrayList<>(argumentCount);
+            for (int j = 0; j < argumentCount; j++) arguments.add(buf.readUtf());
+            issues.add(new GameConfigIssueView(code, settingId, arguments));
+        }
+        return new GameSettingsView(revision, mapId, entries, issues);
     }
     private static int size(RegistryFriendlyByteBuf buf) {
         int size = buf.readVarInt(); if (size < 0 || size > 128) throw new IllegalArgumentException("Invalid settings list size"); return size;

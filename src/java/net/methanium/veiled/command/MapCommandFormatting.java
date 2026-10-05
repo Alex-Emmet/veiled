@@ -84,8 +84,8 @@ final class MapCommandFormatting {
     }
 
     static List<String> formattedGameConfig(net.methanium.veiled.config.GameConfig config) {
-        return java.util.Arrays.stream(GameSettingKey.values())
-            .map(key -> key.id() + "=" + key.format(key.value(config))).toList();
+        return net.methanium.veiled.config.GameSettingCatalog.all().stream()
+            .map(key -> key.id() + "=" + key.format(key.configuredValue(config))).toList();
     }
 
     private static Component regionState(PositionRegion region) {

@@ -1,0 +1,55 @@
+package net.methanium.veiled.config;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.Set;
+
+import org.junit.jupiter.api.Test;
+
+import net.methanium.veiled.game.role.RosterConfiguration;
+import net.methanium.veiled.game.role.RosterCounts;
+
+class MatchGameConfigValidatorTest {
+    private static final GameConfig CONFIG = GameConfigs.standard();
+
+    @Test void rejectsHitmanContractLargerThanEligibleRoster() {
+        var config = GameSettingCatalog.require("hitmanTargetListLength").set(CONFIG, "3");
+        assertHas("hitman_length_exceeds_roster", config, roster(2, 0, "hitman"), 6);
+    }
+
+    @Test void rejectsHitmanDefaultThatResolvesBelowOne() {
+        assertHas("hitman_length_unresolvable", CONFIG, roster(0, 0, "hitman"), 6);
+    }
+
+    @Test void rejectsDevourerThresholdAboveOtherPlayerCount() {
+        var config = GameSettingCatalog.require("devourerWinThreshold").set(CONFIG, "3");
+        assertHas("devourer_threshold_exceeds_players", config, roster(5, 0, "devourer"), 3);
+    }
+
+    @Test void rejectsDemagogueThresholdAbovePlayerCount() {
+        var config = GameSettingCatalog.require("demagogueExecutionThreshold").set(CONFIG, "4");
+        assertHas("demagogue_threshold_exceeds_players", config, roster(5, 0, "demagogue"), 3);
+    }
+
+    @Test void ignoresHitmanConstraintWhenHitmanIsNotPossible() {
+        var config = GameSettingCatalog.require("hitmanTargetListLength").set(CONFIG, "99");
+        assertFalse(MatchGameConfigValidator.issues(config, roster(0, 0, "imp"), 2).stream()
+            .anyMatch(issue -> issue.code().startsWith("hitman_")));
+    }
+
+    @Test void doesNotInventAnUpperBoundForHunter() {
+        var config = GameSettingCatalog.require("hunterTrophyThreshold").set(CONFIG, "99");
+        assertFalse(MatchGameConfigValidator.issues(config, roster(1, 0, "hunter"), 3).stream()
+            .anyMatch(issue -> issue.code().equals("hunter_threshold_exceeds_roster")));
+    }
+
+    private static void assertHas(String code, GameConfig config, RosterConfiguration roster, int players) {
+        assertTrue(MatchGameConfigValidator.issues(config, roster, players).stream()
+            .anyMatch(issue -> issue.code().equals(code)));
+    }
+
+    private static RosterConfiguration roster(int villagers, int burdeners, String... ids) {
+        return new RosterConfiguration(new RosterCounts(villagers, burdeners, 0, 0), Set.of(ids));
+    }
+}

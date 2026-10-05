@@ -114,17 +114,6 @@ final class MatchStartupCoordinator {
         MapDefinition map = manager.maps.require(manager.configuration.waitingConfig.mapId());
         GameConfig effectiveConfig = manager.configuration.resolveGameConfig(map, manager.configuration.waitingConfig.gameOverrides());
         net.methanium.veiled.game.MatchParameters.snapshot(effectiveConfig, rosterConfiguration);
-        if (rosterConfiguration.possibleRoleIds().contains("hitman")) {
-            int length = net.methanium.veiled.game.MatchParameters.snapshot(effectiveConfig, rosterConfiguration)
-                .hitmanTargetListLength();
-            int available = preparedRoster.selectedRoles().stream()
-                .filter(role -> role.archetype() == net.methanium.veiled.game.role.RoleArchetype.VILLAGER
-                    || role.archetype() == net.methanium.veiled.game.role.RoleArchetype.BURDENER)
-                .map(net.methanium.veiled.game.role.RoleDefinition::id).distinct().toList().size();
-            if (length > available) throw new VeiledOperationException(List.of(
-                "Hitman target-list length " + length + " exceeds the " + available
-                    + " Villager/Burdener roles in the selected roster."));
-        }
         PendingMatchStart pending = new PendingMatchStart(matchId, initiatedBy, manager.server.getTickCount());
         cancelPendingMatchStart = false;
         try {
@@ -253,6 +242,12 @@ final class MatchStartupCoordinator {
             issues.add(new ValidationIssue(IssueSeverity.ERROR, issue.code(), "roster", issue.arguments())));
         if (map != null) {
             issues.addAll(manager.configuration.matchMapIssues(map, playerCount));
+            GameConfig effective = manager.configuration.resolveGameConfig(map,
+                manager.configuration.waitingConfig.gameOverrides());
+            net.methanium.veiled.config.MatchGameConfigValidator.issues(
+                effective, rosterConfiguration, playerCount).forEach(issue -> issues.add(
+                    new ValidationIssue(IssueSeverity.ERROR, "game_config." + issue.code(),
+                        issue.settingId(), issue.arguments())));
         }
         return new GameStartCheck(participants, roster.connectedParticipants(), roster.names(), issues);
     }

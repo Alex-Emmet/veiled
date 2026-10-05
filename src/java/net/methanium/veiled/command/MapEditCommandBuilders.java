@@ -198,10 +198,10 @@ final class MapEditCommandBuilders {
                     .executes(context -> execute(context,
                     "Set map game default", () -> {
                         var source = context.getSource();
-                        GameSettingKey key = GameSettingKey.require(StringArgumentType.getString(context, "setting"));
+                        String key = StringArgumentType.getString(context, "setting");
                         manager(source).setMapGameDefault(source.getPlayerOrException(), key,
                             StringArgumentType.getString(context, "value"));
-                         CommandOutput.sendTranslated(source, "command.veiled.maps.setting_updated", key.id());
+                         CommandOutput.sendTranslated(source, "command.veiled.maps.setting_updated", key);
                     })))));
     }
 

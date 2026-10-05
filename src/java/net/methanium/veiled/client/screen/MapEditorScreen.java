@@ -102,9 +102,9 @@ public final class MapEditorScreen extends Screen {
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.set_display_name"), button ->
             MapEditorTools.send(new MapEditorAction.SetDisplayName(displayName.getValue()))).bounds(x + 155, y, 145, 20).build());
         y += 26;
-        var settings = net.methanium.veiled.config.GameSettingKey.values();
-        gameSettingIndex = Math.floorMod(gameSettingIndex, settings.length);
-        var gameSetting = settings[gameSettingIndex];
+        var settings = net.methanium.veiled.config.GameSettingCatalog.all();
+        gameSettingIndex = Math.floorMod(gameSettingIndex, settings.size());
+        var gameSetting = settings.get(gameSettingIndex);
         addRenderableWidget(Button.builder(Component.literal("‹"), button -> changeSetting(-1))
             .bounds(x, y, 24, 20).build()).setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable("gui.veiled.previous")));
         addRenderableWidget(Button.builder(Component.literal("›"), button -> changeSetting(1))
@@ -118,7 +118,7 @@ public final class MapEditorScreen extends Screen {
         gameSettingValue.setMaxLength(256);
         fields.bind("setting:" + gameSetting.id(), gameSettingValue, view.gameDefaults().getOrDefault(gameSetting.id(), ""));
         addRenderableWidget(gameSettingValue);
-        if (gameSetting.type() == net.methanium.veiled.config.GameSettingKey.SettingType.TICKS)
+        if (gameSetting.type() == net.methanium.veiled.config.GameSettingType.TICKS)
             gameSettingValue.setTooltip(net.minecraft.client.gui.components.Tooltip.create(
                 Component.translatable("screen.veiled.game_settings.duration_hint")));
         y += 26;
@@ -327,7 +327,7 @@ public final class MapEditorScreen extends Screen {
     }
 
     private void changeSetting(int delta) {
-        gameSettingIndex = Math.floorMod(gameSettingIndex + delta, net.methanium.veiled.config.GameSettingKey.values().length);
+        gameSettingIndex = Math.floorMod(gameSettingIndex + delta, net.methanium.veiled.config.GameSettingCatalog.all().size());
         settingError = null;
         refresh();
     }

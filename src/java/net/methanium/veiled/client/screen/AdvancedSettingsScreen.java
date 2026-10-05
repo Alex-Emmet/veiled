@@ -16,8 +16,8 @@ public final class AdvancedSettingsScreen extends VeiledSubScreen implements Mat
         for (int i = 0; i < sections.length; i++) {
             var section = sections[i];
             String name = section.name().toLowerCase(java.util.Locale.ROOT);
-            long count = java.util.Arrays.stream(net.methanium.veiled.config.GameSettingKey.values())
-                .filter(key -> key.section() == section && key.globalSetting()).count();
+            long count = net.methanium.veiled.config.GameSettingCatalog.all().stream()
+                .filter(key -> key.section() == section && key.ownerRoleId().isEmpty()).count();
             addRenderableWidget(Button.builder(Component.translatable("screen.veiled.settings.category",
                 Component.translatable("screen.veiled.settings." + name), count),
                 ignored -> minecraft.gui.setScreen(GameSettingListScreen.section(this, section, name)))

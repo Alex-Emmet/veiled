@@ -315,11 +315,9 @@ public final class MapEditorService {
         GameConfigValidator.validate(config);
         mutate(admin, draft -> draft.setGameDefaults(config));
     }
-    private void setGameDefault(ServerPlayer admin, String setting, String value) {
-        var key = net.methanium.veiled.config.GameSettingKey.require(setting);
-        var builder = net.methanium.veiled.config.GameConfigBuilder.from(draft(admin).gameDefaults());
-        key.set(builder, value);
-        setGameDefaults(admin, builder.build());
+    public synchronized void setGameDefault(ServerPlayer admin, String setting, String value) {
+        var definition = net.methanium.veiled.config.GameSettingCatalog.require(setting);
+        setGameDefaults(admin, definition.set(draft(admin).gameDefaults(), value));
     }
     public synchronized void setMapRadius(ServerPlayer admin, double radius) {
         if (!Double.isFinite(radius) || radius < 0.1) {

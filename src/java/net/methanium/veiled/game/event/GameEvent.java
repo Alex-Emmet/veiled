@@ -1,6 +1,7 @@
 package net.methanium.veiled.game.event;
 
 import java.util.UUID;
+import java.util.List;
 
 import net.methanium.veiled.game.DeathCause;
 import net.methanium.veiled.game.death.DeathRecord;
@@ -29,6 +30,31 @@ public sealed interface GameEvent {
         public int livingBeforeBatch() { return death.livingBeforeBatch(); }
         public int livingAfterBatch() { return death.livingAfterBatch(); }
         public boolean causedByInstigatorKill() { return death.causedByInstigatorKill(); }
+    }
+
+    record AbilityResolved(UUID actor, UUID abilityInstanceId, String abilityId,
+            List<UUID> explicitTargets) implements GameEvent {
+        public AbilityResolved {
+            java.util.Objects.requireNonNull(actor);
+            java.util.Objects.requireNonNull(abilityInstanceId);
+            java.util.Objects.requireNonNull(abilityId);
+            explicitTargets = List.copyOf(explicitTargets);
+        }
+        public boolean targets(UUID playerId) { return explicitTargets.contains(playerId); }
+    }
+
+    record EarlyEndCalled(UUID caller) implements GameEvent {}
+
+    record DeathsFinalized(List<DeathRecord> deaths) implements GameEvent {
+        public DeathsFinalized {
+            deaths = List.copyOf(deaths);
+            if (deaths.isEmpty()) throw new IllegalArgumentException("DeathsFinalized requires at least one death");
+            long batchId = deaths.getFirst().batchId();
+            if (deaths.stream().anyMatch(death -> death.batchId() != batchId)) {
+                throw new IllegalArgumentException("DeathsFinalized must contain one death batch");
+            }
+        }
+        public long batchId() { return deaths.getFirst().batchId(); }
     }
 
     /** Emitted only after an execution killed its target and its immediate effects and prompts have settled. */

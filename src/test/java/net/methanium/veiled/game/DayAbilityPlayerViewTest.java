@@ -94,4 +94,23 @@ final class DayAbilityPlayerViewTest {
         assertEquals("NOT_OPEN_DAY", rejection.getMessage());
         assertEquals(1, shot.usesRemaining());
     }
+
+    @Test
+    void closedOpenDayWindowIsRejectedBeforeTargetValidation() {
+        var session = ExpandedRoleTestSupport.session("slayer", "chef", "chef", "imp");
+        session.beginMeetingForTesting(100);
+        session.beginMeetingDiscussion();
+
+        var slayer = session.players().get(0);
+        var shot = ExpandedRoleTestSupport.ability(slayer, "slayer_shot");
+        session.nominate(session.players().get(1).id(), session.players().get(2).id());
+
+        assertEquals(MeetingState.RETURNING_TO_SEATS, session.meeting().state());
+
+        var rejection = assertThrows(GameRuleException.class, () -> session.selectAbility(
+            slayer.id(), shot.instanceId(), new AbilityTarget.PlayerTarget(slayer.id())));
+
+        assertEquals("NOT_OPEN_DAY", rejection.getMessage());
+        assertEquals(1, shot.usesRemaining());
+    }
 }

@@ -10,15 +10,10 @@ public final class GameConfigBuilder {
     public long triggeredPromptTimeoutTicks, eventSplashTicks, votingPopupTicks, actionRejectedPopupTicks;
     public int maxNominationsByPlayer, maxNominationsOfPlayer, maxEarlyEndCallsByPlayer;
     public long earlyEndVoteTicks;
-    public int generalDayNumber;
     public double defenderVoiceGain;
-    public int hitmanTargetListLength;
-    public boolean hitmanPublicTargetList;
-    public boolean hitmanShowProgress = true;
-    public int hunterTrophyThreshold, devourerWinThreshold, plagueInfectionInterval;
-    public boolean plagueSpreadBothDirections;
-    public int martyrStartDay, demagogueExecutionThreshold;
-    public boolean provocateurCopiesNightInformation = true;
+    public net.methanium.veiled.config.role.RoleRuleConfig roleRules =
+        net.methanium.veiled.config.role.CoreRoleRuleSettings.defaults();
+    public void setRoleRule(String id, String raw) { roleRules = roleRules.with(id, raw); }
 
     public static GameConfigBuilder from(GameConfig source) {
         var b = new GameConfigBuilder();
@@ -39,18 +34,8 @@ public final class GameConfigBuilder {
         b.maxNominationsOfPlayer = source.maxNominationsOfPlayer();
         b.maxEarlyEndCallsByPlayer = source.maxEarlyEndCallsByPlayer();
         b.earlyEndVoteTicks = source.earlyEndVoteTicks();
-        b.generalDayNumber = source.generalDayNumber();
         b.defenderVoiceGain = source.defenderVoiceGain();
-        b.hitmanTargetListLength = source.hitmanTargetListLength();
-        b.hitmanPublicTargetList = source.hitmanPublicTargetList();
-        b.hitmanShowProgress = source.hitmanShowProgress();
-        b.hunterTrophyThreshold = source.hunterTrophyThreshold();
-        b.devourerWinThreshold = source.devourerWinThreshold();
-        b.plagueInfectionInterval = source.plagueInfectionInterval();
-        b.plagueSpreadBothDirections = source.plagueSpreadBothDirections();
-        b.martyrStartDay = source.martyrStartDay();
-        b.demagogueExecutionThreshold = source.demagogueExecutionThreshold();
-        b.provocateurCopiesNightInformation = source.provocateurCopiesNightInformation();
+        b.roleRules = source.roleRules();
         return b;
     }
 
@@ -61,10 +46,8 @@ public final class GameConfigBuilder {
             configuredExecutionSlots, deadYesVoteLimit, gameEndTicks, nominationDelayTicks,
             executionPositioningTicks, executionIntervalTicks, triggeredPromptTimeoutTicks,
             eventSplashTicks, votingPopupTicks, actionRejectedPopupTicks,
-            maxNominationsByPlayer, maxNominationsOfPlayer, maxEarlyEndCallsByPlayer, earlyEndVoteTicks, generalDayNumber,
-            defenderVoiceGain, hitmanTargetListLength, hitmanPublicTargetList, hitmanShowProgress,
-            hunterTrophyThreshold, devourerWinThreshold, plagueInfectionInterval, plagueSpreadBothDirections,
-            martyrStartDay, demagogueExecutionThreshold, provocateurCopiesNightInformation);
+            maxNominationsByPlayer, maxNominationsOfPlayer, maxEarlyEndCallsByPlayer, earlyEndVoteTicks,
+            defenderVoiceGain, roleRules);
         GameConfigValidator.validate(result);
         return result;
     }

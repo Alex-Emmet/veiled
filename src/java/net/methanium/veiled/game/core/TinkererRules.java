@@ -17,12 +17,19 @@ final class TinkererRules {
     }
 
     static double deathChance(GameSession session) {
-        int players = session.players().size();
-        int livingGood = livingGoodPlayers(session);
-        if (players <= 0) {
-            throw new IllegalStateException("Tinkerer death check requires at least one starting player");
+        return deathChance(session.players().size(), livingGoodPlayers(session));
+    }
+
+    static double deathChance(int startingPlayers, int livingGoodPlayers) {
+        if (startingPlayers <= 0) {
+            throw new IllegalArgumentException(
+                "Tinkerer death chance requires at least one starting player");
         }
-        return 1.0 - (1.0 - 1.0 / players) * (1.0 - 1.0 / (livingGood + 1.0));
+        if (livingGoodPlayers < 0 || livingGoodPlayers > startingPlayers) {
+            throw new IllegalArgumentException(
+                "Living Good player count is outside the valid range");
+        }
+        return 1.0 / (startingPlayers + livingGoodPlayers + 1.0);
     }
 
     static boolean deathCheckTriggers(GameSession session) {

@@ -36,18 +36,16 @@ public final class GameConfigResolver {
             value(overrides.maxNominationsOfPlayer(), defaults.maxNominationsOfPlayer()),
             value(overrides.maxEarlyEndCallsByPlayer(), defaults.maxEarlyEndCallsByPlayer()),
             value(overrides.earlyEndVoteTicks(), defaults.earlyEndVoteTicks()),
-            value(overrides.generalDayNumber(), defaults.generalDayNumber()),
             value(overrides.defenderVoiceGain(), defaults.defenderVoiceGain()),
-            value(overrides.hitmanTargetListLength(), defaults.hitmanTargetListLength()),
-            value(overrides.hitmanPublicTargetList(), defaults.hitmanPublicTargetList()),
-            value(overrides.hitmanShowProgress(), defaults.hitmanShowProgress()),
-            value(overrides.hunterTrophyThreshold(), defaults.hunterTrophyThreshold()),
-            value(overrides.devourerWinThreshold(), defaults.devourerWinThreshold()),
-            value(overrides.plagueInfectionInterval(), defaults.plagueInfectionInterval()),
-            value(overrides.plagueSpreadBothDirections(), defaults.plagueSpreadBothDirections()),
-            value(overrides.martyrStartDay(), defaults.martyrStartDay()),
-            value(overrides.demagogueExecutionThreshold(), defaults.demagogueExecutionThreshold()),
-            value(overrides.provocateurCopiesNightInformation(), defaults.provocateurCopiesNightInformation()));
+            resolveRoleRules(defaults.roleRules(), overrides.roleRules()));
+    }
+
+    private static net.methanium.veiled.config.role.RoleRuleConfig resolveRoleRules(
+            net.methanium.veiled.config.role.RoleRuleConfig defaults,
+            net.methanium.veiled.config.role.RoleRuleOverrides overrides) {
+        var resolved = new java.util.LinkedHashMap<>(defaults.values());
+        if (overrides != null) resolved.putAll(overrides.values());
+        return new net.methanium.veiled.config.role.RoleRuleConfig(resolved);
     }
 
     private static long value(Long override, long fallback) { return override == null ? fallback : override; }

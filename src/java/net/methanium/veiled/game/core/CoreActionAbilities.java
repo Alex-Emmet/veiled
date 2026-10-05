@@ -51,6 +51,7 @@ final class CoreActionAbilities {
             (context, intent, effects) -> {
                 var decision = context.session().collectiveNightActions().lockedHydra().orElseThrow();
                 for (UUID target : decision.hydraSelection().stream().sorted().toList()) {
+                    effects.explicitTarget(target);
                     if (decision.unanimous()) {
                         effects.lethal(new LethalAttempt(intent.actorId(), target, "hydra_resolve",
                             AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));

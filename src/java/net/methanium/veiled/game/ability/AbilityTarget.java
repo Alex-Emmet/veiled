@@ -6,6 +6,20 @@ import java.util.List;
 public sealed interface AbilityTarget permits AbilityTarget.PlayerTarget, AbilityTarget.NoTarget,
         AbilityTarget.PlayerListTarget, AbilityTarget.PlayerRoleGuessTarget, AbilityTarget.GuessListTarget,
         AbilityTarget.TextTarget, AbilityTarget.RoleTarget, AbilityTarget.PlayerDirectionTarget {
+    default List<UUID> explicitPlayers() {
+        return switch (this) {
+            case PlayerTarget target -> List.of(target.playerId());
+            case PlayerListTarget target -> target.players().stream().distinct().toList();
+            case PlayerRoleGuessTarget target -> List.of(target.player());
+            case GuessListTarget target -> target.guesses().stream()
+                .map(PlayerRoleGuess::player).distinct().toList();
+            case PlayerDirectionTarget target -> List.of(target.playerId());
+            case NoTarget ignored -> List.of();
+            case TextTarget ignored -> List.of();
+            case RoleTarget ignored -> List.of();
+        };
+    }
+
     record PlayerTarget(UUID playerId)
         implements AbilityTarget {}
 

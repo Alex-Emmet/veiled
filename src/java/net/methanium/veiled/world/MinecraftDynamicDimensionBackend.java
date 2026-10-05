@@ -3,7 +3,6 @@ package net.methanium.veiled.world;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Comparator;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
@@ -54,16 +53,18 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         String stemSourceId() { return stemSourceId; }
     }
 
-    private enum RuntimeReleaseState { ATTACHED, UNREGISTERED, LEVEL_CLOSED, STORAGE_CLOSED }
+    private enum RuntimeReleaseState { ATTACHED, UNREGISTERED, LEVEL_CLOSED, STORAGE_CLOSED, QUARANTINED }
 
     private record TemplateSource(Path dimensionData, String stemSourceId) {}
 
     private final MinecraftServer server;
     private final Path runtimeRoot;
+    private final Path trashRoot;
     private final LevelStorageSource runtimeStorage;
     private final WorldTemplateStore templates;
     private final ServerLevelLifecycle lifecycle;
     private final Map<String, RuntimeLevel> active = new java.util.HashMap<>();
+    private final WorldIoExecutor io;
     private final DimensionSnapshotCopier dimensionCopier = new DimensionSnapshotCopier();
     private final java.util.Set<String> preparing = new java.util.HashSet<>();
     private final java.util.Map<String, java.util.concurrent.atomic.AtomicBoolean> cloneCancellations = new java.util.HashMap<>();
@@ -83,19 +84,27 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
 
     public MinecraftDynamicDimensionBackend(MinecraftServer server, ServerLevelLifecycle lifecycle,
             WorldTemplateStore templates, Path runtimeRoot) {
+        this(server, lifecycle, templates, runtimeRoot, new WorldIoExecutor());
+    }
+
+    MinecraftDynamicDimensionBackend(MinecraftServer server, ServerLevelLifecycle lifecycle,
+            WorldTemplateStore templates, Path runtimeRoot, WorldIoExecutor io) {
         this.server = server;
         this.lifecycle = lifecycle;
         this.runtimeRoot = runtimeRoot;
+        this.trashRoot = runtimeRoot.resolveSibling("trash");
         this.templates = templates;
+        this.io = io;
         runtimeStorage = LevelStorageSource.createDefault(runtimeRoot);
-        try {
+        io.run(() -> {
             Files.createDirectories(runtimeRoot);
-            try (var worlds = Files.list(runtimeRoot)) {
-                for (Path world : worlds.toList()) deleteTree(world);
+            try (var worlds = Files.newDirectoryStream(runtimeRoot)) {
+                for (Path world : worlds) FileTreeOps.deleteTree(world);
             }
-        } catch (IOException exception) {
-            throw new IllegalStateException("Could not remove stale Veiled runtime worlds", exception);
-        }
+        }).exceptionally(failure -> {
+            Veiled.LOGGER.warn("Could not remove stale Veiled runtime worlds", failure);
+            return null;
+        });
     }
 
     @Override
@@ -146,7 +155,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
             if (snapshotSource != null) holdSourceSnapshot(snapshotSource);
             CompletableFuture<ServerLevel> ready;
             try {
-                ready = CompletableFuture.supplyAsync(() -> {
+                ready = io.supply(() -> {
                     LevelStorageSource.LevelStorageAccess storage = null;
                     try {
                         Files.createDirectories(root);
@@ -160,7 +169,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
                             try { storage.safeClose(); }
                             catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
                         }
-                        try { deleteTree(root); }
+                        try { FileTreeOps.deleteTree(root); }
                         catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
                         throw new java.util.concurrent.CompletionException(failure);
                     }
@@ -169,8 +178,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
                         var failure = new java.util.concurrent.CancellationException("Runtime creation cancelled");
                         try { storage.safeClose(); }
                         catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
-                        try { deleteTree(root); }
-                        catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
+                        scheduleDirectoryDeletion(root, failure);
                         throw failure;
                     }
                     return attachRuntime(targetId, storage, targetKey, stem, root, stemSourceId);
@@ -220,8 +228,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
             }
             try { storage.safeClose(); }
             catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
-            try { deleteTree(root); }
-            catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
+            scheduleDirectoryDeletion(root, failure);
             if (failure instanceof RuntimeException runtimeFailure) throw runtimeFailure;
             if (failure instanceof Error error) throw error;
             throw new IllegalStateException(failure);
@@ -298,12 +305,25 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
             runtime.storage().close();
             runtime.releaseState = RuntimeReleaseState.STORAGE_CLOSED;
         }
-        deleteTree(runtime.root());
-        if (active.remove(id, runtime) && TRACK_RELEASED_LEVELS) {
+        Path quarantined = FileTreeOps.quarantine(runtime.root(), trashRoot);
+        runtime.releaseState = RuntimeReleaseState.QUARANTINED;
+        if (!active.remove(id, runtime)) throw new IllegalStateException("Runtime registry changed while releasing " + id);
+        io.run(() -> FileTreeOps.deleteTree(quarantined)).exceptionally(failure -> {
+            Veiled.LOGGER.warn("Deferred cleanup failed for {}", quarantined, failure);
+            return null;
+        });
+        if (TRACK_RELEASED_LEVELS) {
             reapReleasedLevels();
             releasedLevels.put(id, new ReleasedLevelReference(id, server.getTickCount(),
                 runtime.level(), releasedLevelQueue));
         }
+    }
+
+    @Override
+    public void shutdown() {
+        requireServerThread();
+        cloneCancellations.values().forEach(flag -> flag.set(true));
+        io.close();
     }
 
     private void reapReleasedLevels() {
@@ -422,23 +442,16 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         if (!server.isSameThread()) throw new IllegalStateException("World lifecycle must run on the server thread");
     }
 
-    private static ResourceKey<Level> levelKey(String id) {
-        return ResourceKey.create(Registries.DIMENSION, Identifier.parse(id));
+    private void scheduleDirectoryDeletion(Path root, Throwable originalFailure) {
+        io.run(() -> FileTreeOps.deleteTree(root)).exceptionally(failure -> {
+            originalFailure.addSuppressed(failure);
+            Veiled.LOGGER.warn("Could not clean failed runtime directory {}", root, failure);
+            return null;
+        });
     }
 
-    private static void deleteTree(Path root) throws IOException {
-        if (!Files.exists(root)) return;
-        try (var paths = Files.walk(root)) {
-            paths.sorted(Comparator.reverseOrder()).forEach(path -> {
-                try {
-                    Files.deleteIfExists(path);
-                } catch (IOException exception) {
-                    throw new java.io.UncheckedIOException(exception);
-                }
-            });
-        } catch (java.io.UncheckedIOException exception) {
-            throw exception.getCause();
-        }
+    private static ResourceKey<Level> levelKey(String id) {
+        return ResourceKey.create(Registries.DIMENSION, Identifier.parse(id));
     }
 
 }

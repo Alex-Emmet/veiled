@@ -59,7 +59,7 @@ public record PlayerGameView(
             ClientTimingView clientTiming, GameResultView result) {
         this(matchId, selfId, phase, round, ticksRemaining, ownRole, ownWinConditions, alive, nightReady,
             deadYesVotesRemaining, abilities, prompts, knowledge, badTeamMembers, players,
-            publicActions, publicRoster, new PublicMatchParametersView(1), requiredPosition, nomination,
+            publicActions, publicRoster, new PublicMatchParametersView(), requiredPosition, nomination,
             earlyEndVote, tableLayout, meeting, vote, clientTiming, result, List.of(), List.of(), -1);
     }
 
@@ -73,7 +73,7 @@ public record PlayerGameView(
             PrivateVoteView vote, GameResultView result) {
         this(matchId, selfId, phase, round, ticksRemaining, ownRole, ownWinConditions, alive, nightReady,
             deadYesVotesRemaining, abilities, prompts, knowledge, badTeamMembers, players,
-            publicActions, publicRoster, new PublicMatchParametersView(1), requiredPosition, nomination, EarlyEndVoteView.inactive(), tableLayout, meeting, vote,
+            publicActions, publicRoster, new PublicMatchParametersView(), requiredPosition, nomination, EarlyEndVoteView.inactive(), tableLayout, meeting, vote,
             new ClientTimingView(net.methanium.veiled.config.VeiledTicks.seconds(3),
                 net.methanium.veiled.config.VeiledTicks.seconds(1),
                 net.methanium.veiled.config.VeiledTicks.seconds(2)), result, List.of(), List.of(), -1);

@@ -6,6 +6,7 @@ public enum AbilityTrigger {
 
     START_OF_GAME,
     ON_DEATH,
+    ON_DEATH_BATCH,
     ON_EXECUTION,
     ON_MORNING,
     ON_EVENING,
@@ -14,6 +15,8 @@ public enum AbilityTrigger {
     ON_VOTE_LOCK,
     ON_VOTE_PROGRESS,
     ON_EXECUTION_BOARD_ENTRY,
+    ON_EARLY_END_CALL,
+    ON_ABILITY_RESOLVED,
     ON_MEETING_END,
     ON_REVIVE,
     ON_ROLE_CHANGE,

@@ -34,17 +34,6 @@ public final class DimensionSnapshotCopier {
     }
 
     private static void copyTree(Path source, Path target, java.util.function.BooleanSupplier cancelled) throws IOException {
-        try (var paths = Files.walk(source)) {
-            for (Path path : paths.toList()) {
-                if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException("Runtime creation cancelled");
-                Path destination = target.resolve(source.relativize(path));
-                if (Files.isDirectory(path)) {
-                    Files.createDirectories(destination);
-                } else {
-                    Files.createDirectories(destination.getParent());
-                    Files.copy(path, destination);
-                }
-            }
-        }
+        FileTreeOps.copyTree(source, target, cancelled);
     }
 }

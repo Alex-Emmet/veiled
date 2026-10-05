@@ -44,6 +44,23 @@ public final class RoleSetupConstraints {
         };
     }
 
+    public static RoleSetupConstraint otherRole(String description, Predicate<RoleDefinition> predicate) {
+        return new RoleSetupConstraint() {
+            @Override
+            public Optional<String> validate(RoleSetupConstraintContext context) {
+                boolean exists = context.roster().selectedRoles().stream()
+                    .filter(role -> !role.id().equals(context.actualOwner().id()))
+                    .anyMatch(predicate);
+                return exists ? Optional.empty() : Optional.of(context.owner().id() + " requires " + description + ".");
+            }
+
+            @Override
+            public boolean canComplete(RoleSetupConstraintContext context) {
+                return validate(context).isEmpty();
+            }
+        };
+    }
+
     public static boolean canAppearAs(RoleSetupConstraintContext context, RoleDefinition apparent) {
         if (context.roster().actualCounts().villagers() == 0 && apparent.abilityIds().stream()
                 .map(context.content()::ability).anyMatch(ability -> ability.dysfunctionPolicy()

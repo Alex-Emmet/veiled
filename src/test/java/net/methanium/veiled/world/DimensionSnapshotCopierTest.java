@@ -41,4 +41,18 @@ final class DimensionSnapshotCopierTest {
 
         assertFalse(Files.exists(target.resolve("level.dat")));
     }
+
+    @Test
+    void cancellationStopsCopyDuringTreeWalk() throws Exception {
+        Path source = temp.resolve("cancel-source");
+        Path target = temp.resolve("cancel-target");
+        Files.createDirectories(source.resolve("region"));
+        Files.writeString(source.resolve("region/a.mca"), "a");
+        Files.writeString(source.resolve("region/b.mca"), "b");
+        var checks = new java.util.concurrent.atomic.AtomicInteger();
+
+        org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.CancellationException.class,
+            () -> new DimensionSnapshotCopier().copyDimension(source, target,
+                () -> checks.incrementAndGet() > 2));
+    }
 }

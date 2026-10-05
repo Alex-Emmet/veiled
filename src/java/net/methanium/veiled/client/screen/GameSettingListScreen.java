@@ -8,15 +8,14 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
-import net.methanium.veiled.config.GameSettingKey;
 import net.minecraft.client.gui.components.Tooltip;
 
 public final class GameSettingListScreen extends VeiledSubScreen implements GameSettingsViewConsumer, MatchSetupOwnedScreen {
     private int page;
     private Button apply;
     private final GameSettingDraft draft = new GameSettingDraft();
-    private final java.util.function.Predicate<GameSettingKey> filter;
-    public GameSettingListScreen(Screen back, Component title, java.util.function.Predicate<GameSettingKey> filter) {
+    private final java.util.function.Predicate<net.methanium.veiled.config.GameSettingDefinition> filter;
+    public GameSettingListScreen(Screen back, Component title, java.util.function.Predicate<net.methanium.veiled.config.GameSettingDefinition> filter) {
         super(back, title);
         this.filter = filter;
     }
@@ -28,12 +27,12 @@ public final class GameSettingListScreen extends VeiledSubScreen implements Game
     }
     public static GameSettingListScreen section(Screen back, net.methanium.veiled.config.GameSettingSection section, String title) {
         return new GameSettingListScreen(back, Component.translatable("screen.veiled.settings." + title),
-            key -> key.globalSetting() && key.section() == section);
+            key -> key.ownerRoleId().isEmpty() && key.section() == section);
     }
     private java.util.List<GameSettingEntryView> entries() {
         var view = ClientGameSettingsState.view();
         return view == null ? java.util.List.of() : view.settings().stream()
-            .filter(entry -> filter.test(GameSettingKey.require(entry.id()))).toList();
+            .filter(entry -> filter.test(net.methanium.veiled.config.GameSettingCatalog.require(entry.id()))).toList();
     }
     @Override public void refreshFromView() { refresh(); }
     @Override public void refreshFromGameSettings() { draft.reconcile(entries()); refresh(); }
@@ -55,7 +54,7 @@ public final class GameSettingListScreen extends VeiledSubScreen implements Game
             EditBox value = new EditBox(font, width / 2 - 150, y + 18, 220, 20, Component.empty());
             value.setMaxLength(64);
             value.setValue(draft.value(entry));
-            if (GameSettingKey.require(entry.id()).type() == GameSettingKey.SettingType.TICKS)
+            if (net.methanium.veiled.config.GameSettingCatalog.require(entry.id()).type() == net.methanium.veiled.config.GameSettingType.TICKS)
                 value.setTooltip(Tooltip.create(Component.translatable("screen.veiled.game_settings.duration_hint")));
             addRenderableWidget(value);
             Button reset = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.settings.reset"),
@@ -108,9 +107,15 @@ public final class GameSettingListScreen extends VeiledSubScreen implements Game
         }
         Component status = Component.translatable(view.valid() ? "validation.veiled.configuration.valid" : "validation.veiled.configuration.invalid");
         graphics.text(font, status, width / 2 - 150, height - 91, view.valid() ? 0xFF55FF55 : 0xFFFF5555, false);
-        if (!view.valid() && !view.issueCodes().isEmpty()) graphics.text(font,
-            Component.translatable("validation.veiled.game_config." + view.issueCodes().getFirst()),
-            width / 2 - 150, height - 80, 0xFFFF5555, false);
+        if (!view.valid() && !view.issues().isEmpty()) {
+            var issue = view.issues().stream()
+                .filter(candidate -> entries.stream().anyMatch(entry -> entry.id().equals(candidate.settingId())))
+                .findFirst().orElse(view.issues().getFirst());
+            graphics.text(font,
+                Component.translatable("validation.veiled.game_config." + issue.code(),
+                    issue.arguments().toArray(Object[]::new)),
+                width / 2 - 150, height - 80, 0xFFFF5555, false);
+        }
     }
 
     private static String snakeCase(String value) {

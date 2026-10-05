@@ -87,6 +87,7 @@ public final class MinecraftWorldHost implements WorldHost {
         preparations.clear();
         progressListeners.clear();
         publishedAcoustics.clear();
+        backend.shutdown();
         acousticWorkers.shutdownNow();
     }
 

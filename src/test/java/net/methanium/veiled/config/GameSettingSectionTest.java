@@ -13,7 +13,7 @@ class GameSettingSectionTest {
                 assertNotEquals(GameSettingSection.MATCH_RULES, key.section());
             }
         }
-        assertEquals("general", GameSettingKey.GENERAL_DAY_NUMBER.ownerRoleId().orElseThrow());
+        assertEquals("general", GameSettingCatalog.require("generalDayNumber").ownerRoleId().orElseThrow());
         assertEquals(14, java.util.Arrays.stream(GameSettingKey.values()).filter(key -> key.section() == GameSettingSection.TIMING).count());
         assertEquals(5, java.util.Arrays.stream(GameSettingKey.values()).filter(key -> key.section() == GameSettingSection.MATCH_RULES).count());
     }

@@ -35,9 +35,9 @@ public final class MapEditorViewProjector {
                     issue.code().startsWith("map.world.") ? "world" : issue.code().startsWith("map.position.") ? "geometry" : "definition",
                     EditorTargetProjection.fromValidationPath(issue.path()))).toList(),
             region(map.meetingArea()), status.dirty(), status.canUndo(), status.canRedo(),
-            java.util.Arrays.stream(net.methanium.veiled.config.GameSettingKey.values()).collect(
-                java.util.stream.Collectors.toMap(net.methanium.veiled.config.GameSettingKey::id,
-                    key -> key.inputValue(key.value(map.gameDefaults())))));
+             net.methanium.veiled.config.GameSettingCatalog.all().stream().collect(
+                 java.util.stream.Collectors.toMap(net.methanium.veiled.config.GameSettingDefinition::id,
+                     key -> key.inputValue(key.configuredValue(map.gameDefaults())))));
     }
 
     private static MapEditorRegionView region(PositionRegion value) {

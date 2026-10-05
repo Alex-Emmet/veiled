@@ -2,6 +2,7 @@ package net.methanium.veiled.client.screen;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
@@ -85,31 +86,23 @@ final class LetterModelFactory {
         }
         if (game != null) {
             var rules = game.publicParameters();
-            appendConditionalRoleRule(paragraphs, reference, "general", "general_deadline", Map.of(
-                "general", LetterText.role(reference, "general"), "day", LetterText.number(rules.generalDeadlineDay())));
-            appendConditionalRoleRule(paragraphs, reference, "hitman", "hitman_contract", Map.of(
-                "hitman", LetterText.role(reference, "hitman"), "count", LetterText.number(rules.hitmanTargetListLength()),
-                "visibility", LetterText.translated("letter.veiled.roster.visibility."+
-                    (rules.hitmanPublicTargetList() ? "public" : "private"))));
-            appendConditionalRoleRule(paragraphs, reference, "hunter", "hunter_threshold", Map.of(
-                "hunter", LetterText.role(reference, "hunter"), "count", LetterText.number(rules.hunterTrophyThreshold())));
-            appendConditionalRoleRule(paragraphs, reference, "devourer", "devourer_threshold", Map.of(
-                "devourer", LetterText.role(reference, "devourer"), "count", LetterText.number(rules.devourerWinThreshold())));
-            appendConditionalRoleRule(paragraphs, reference, "plaguebearer", "plague_interval", Map.of(
-                "plaguebearer", LetterText.role(reference, "plaguebearer"), "count", LetterText.number(rules.plagueInfectionInterval())));
-            appendConditionalRoleRule(paragraphs, reference, "plaguebearer", "plague_spread", Map.of(
-                "plaguebearer", LetterText.role(reference, "plaguebearer"), "mode",
-                LetterText.translated("letter.veiled.roster.plague_spread."
-                    + (rules.plagueSpreadBothDirections() ? "both" : "one"))));
-            appendConditionalRoleRule(paragraphs, reference, "martyr", "martyr_day", Map.of(
-                "martyr", LetterText.role(reference, "martyr"), "day", LetterText.number(rules.martyrStartDay())));
-            appendConditionalRoleRule(paragraphs, reference, "demagogue", "demagogue_threshold", Map.of(
-                "demagogue", LetterText.role(reference, "demagogue"), "count", LetterText.number(rules.demagogueExecutionThreshold())));
-            appendConditionalRoleRule(paragraphs, reference, "provocateur", "provocateur_copy", Map.of(
-                "provocateur", LetterText.role(reference, "provocateur"), "mode",
-                LetterText.translated("letter.veiled.roster.setting."
-                    + (rules.provocateurCopiesNightInformation() ? "enabled" : "disabled"))));
-            if (available.contains("hitman") && rules.hitmanPublicTargetList()
+            for (var rule : rules.roleRules()) {
+                String owner = rule.ownerRoleId();
+                if (!available.contains(owner)) continue;
+                Map<String, LetterSpan> arguments = new LinkedHashMap<>();
+                arguments.put(owner, LetterText.role(reference, owner));
+                for (var argument : rule.arguments()) {
+                    arguments.put(argument.name(), switch (argument.kind()) {
+                        case NUMBER -> LetterText.number(Integer.parseInt(argument.value()));
+                        case ROLE -> LetterText.role(reference, argument.value());
+                        case TRANSLATION -> LetterText.translated(argument.value());
+                    });
+                }
+                boolean roleGuaranteed = reference.guaranteedRoleIds().contains(owner);
+                paragraphs.add(LetterTextTemplate.translated("letter.veiled.roster.rule." + rule.ruleId() + "."
+                    + (roleGuaranteed ? "guaranteed" : "possible"), arguments));
+            }
+            if (available.contains("hitman") && !rules.publicHitmanTargetRoleIds().isEmpty()
                     && !rules.publicHitmanTargetRoleIds().isEmpty()) {
                 paragraphs.add(LetterTextTemplate.translatedList("letter.veiled.roster.hitman_targets",
                     rules.publicHitmanTargetRoleIds().stream().map(id -> LetterText.role(reference, id)).toList(),
@@ -119,12 +112,4 @@ final class LetterModelFactory {
         return new LetterModel("roster", LetterKind.ROSTER, paragraphs);
     }
 
-    private static void appendConditionalRoleRule(List<LetterParagraph> paragraphs, BookReferenceView reference,
-            String roleId, String ruleId, Map<String, LetterSpan> arguments) {
-        Set<String> available = Set.copyOf(reference.availableRoleIds());
-        if (!available.contains(roleId)) return;
-        boolean guaranteed = reference.guaranteedRoleIds().contains(roleId);
-        paragraphs.add(LetterTextTemplate.translated("letter.veiled.roster.rule." + ruleId + "."
-            + (guaranteed ? "guaranteed" : "possible"), arguments));
-    }
 }

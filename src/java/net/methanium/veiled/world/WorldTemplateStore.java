@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.Comparator;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -68,7 +67,7 @@ public final class WorldTemplateStore {
         if (!Files.isDirectory(directory)) return Set.of();
         try (var entries = Files.list(directory)) {
             Set<Long> revisions = new TreeSet<>();
-            for (Path entry : entries.toList()) {
+            for (Path entry : (Iterable<Path>) entries::iterator) {
                 if (!Files.isDirectory(entry)) continue;
                 try { revisions.add(Long.parseLong(entry.getFileName().toString())); }
                 catch (NumberFormatException ignored) { }
@@ -94,19 +93,10 @@ public final class WorldTemplateStore {
     }
 
     private static void copyTree(Path source, Path target) throws IOException {
-        try (var paths = Files.walk(source)) {
-            for (Path path : paths.toList()) {
-                Path destination = target.resolve(source.relativize(path));
-                if (Files.isDirectory(path)) Files.createDirectories(destination);
-                else Files.copy(path, destination);
-            }
-        }
+        FileTreeOps.copyTree(source, target, () -> false);
     }
 
     private static void deleteTree(Path root) throws IOException {
-        if (!Files.exists(root)) return;
-        try (var paths = Files.walk(root)) {
-            for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
-        }
+        FileTreeOps.deleteTree(root);
     }
 }

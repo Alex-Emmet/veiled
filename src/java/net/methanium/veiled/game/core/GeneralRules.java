@@ -7,8 +7,8 @@ public final class GeneralRules {
     private GeneralRules() {}
 
     public static int deadline(GameConfig config, RosterConfiguration roster) {
-        int configured = config.generalDayNumber();
-        return configured > 0 ? configured : roster.publicCounts().villagers();
+        return net.methanium.veiled.config.role.CoreRoleRuleSettings.GENERAL_DAY_NUMBER.resolve(
+            new net.methanium.veiled.config.role.RoleRuleConfig(config.roleRules().values()), roster);
     }
 
     public static void validate(GameConfig config, RosterConfiguration roster) {

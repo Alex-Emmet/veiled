@@ -29,7 +29,7 @@ public final class RoleInfoScreen extends VeiledSubScreen implements GameSetting
         if (ClientRosterSetupState.entry(role.id()).isEmpty()) return java.util.List.of();
         var settings = net.methanium.veiled.client.ClientGameSettingsState.view();
         return settings == null ? java.util.List.of() : settings.settings().stream()
-            .filter(entry -> net.methanium.veiled.config.GameSettingKey.require(entry.id()).ownerRoleId()
+            .filter(entry -> net.methanium.veiled.config.GameSettingCatalog.require(entry.id()).ownerRoleId()
                 .filter(role.id()::equals).isPresent()).toList();
     }
 

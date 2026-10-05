@@ -93,6 +93,9 @@ public final class GameEventBus {
             case GameEvent.MeetingStarted ignored -> trigger == AbilityTrigger.ON_MEETING_START;
             case GameEvent.EveningStarted ignored -> trigger == AbilityTrigger.ON_EVENING;
             case GameEvent.PlayerDied death -> trigger == AbilityTrigger.ON_DEATH;
+            case GameEvent.DeathsFinalized ignored -> trigger == AbilityTrigger.ON_DEATH_BATCH;
+            case GameEvent.AbilityResolved ignored -> trigger == AbilityTrigger.ON_ABILITY_RESOLVED;
+            case GameEvent.EarlyEndCalled ignored -> trigger == AbilityTrigger.ON_EARLY_END_CALL;
             case GameEvent.PlayerExecuted ignored -> trigger == AbilityTrigger.ON_EXECUTION;
             case GameEvent.PlayerNominated ignored -> trigger == AbilityTrigger.ON_NOMINATION;
             case GameEvent.VoteLocked ignored -> trigger == AbilityTrigger.ON_VOTE_LOCK;

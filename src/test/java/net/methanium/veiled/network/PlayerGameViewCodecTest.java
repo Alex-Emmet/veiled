@@ -31,13 +31,17 @@ class PlayerGameViewCodecTest {
             PlayerGameView original = new PlayerGameView(UUID.randomUUID(), UUID.randomUUID(), MatchPhase.MEETING,
                 4, 852, new RolePublicView("test", "test", "test", "test", "test", "GOOD", "VILLAGER", 0, 0, 0),
                 List.of(), true, false, 2, List.of(), List.of(), knowledge, List.of(), List.of(), List.of(),
-                new RosterConfigurationView(5, 1, 1, 1), null,
+                new RosterConfigurationView(5, 1, 1, 1), new PublicMatchParametersView(List.of(
+                    new PublicRoleRuleView("hitman", "hitman_contract", List.of(
+                        PublicRuleArgumentView.number("count", 3),
+                        PublicRuleArgumentView.translation("visibility", "letter.veiled.roster.visibility.public")))),
+                    List.of("monk", "soldier")), null,
                 new NominationView(true, 2, TargetSpec.publicPlayer(net.methanium.veiled.game.ability.TargetLifeRequirement.DEAD, true)
                     .withExclusions(List.of(new net.methanium.veiled.game.ability.TargetExclusion(nominee,
                         "tooltip.veiled.target.exorcist_previous"))), List.of(nominee)), earlyEnd,
                 new TableLayoutView(8, 2), new MeetingPublicView(MeetingState.DISCUSSION, null, List.of(nominee), 852, 0),
                 new PrivateVoteView(false, 0), new ClientTimingView(60, 20, 40),
-                new GameResultView("GOOD", "test", "test", List.of()));
+                new GameResultView("GOOD", "test", "test", List.of()), List.of(), List.of(), -1);
             RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
             try {
                 PlayerGameViewCodec.CODEC.encode(buffer, original);

@@ -34,6 +34,17 @@ final class MapOperationsCoordinator {
         applyMapGameDefaults(admin, java.util.Map.of(key, raw));
     }
 
+    void setMapGameDefault(ServerPlayer admin, String id, String raw) {
+        var draft = manager.mapAdmin.draft(admin.getUUID());
+        if (draft == null) throw new VeiledOperationException("No map edit in progress.");
+        var definition = net.methanium.veiled.config.GameSettingCatalog.require(id);
+        GameConfig updated = definition.set(draft.gameDefaults(), raw);
+        if (draft.id().equals(manager.configuration.waitingConfig.mapId())) {
+            GameConfigValidator.validate(GameConfigResolver.resolve(updated, manager.configuration.waitingConfig.gameOverrides()));
+        }
+        manager.mapAdmin.setGameDefaults(admin, updated);
+    }
+
     void applyMapGameDefaults(ServerPlayer admin, java.util.Map<GameSettingKey, String> changes) {
         var draft = manager.mapAdmin.draft(admin.getUUID());
         if (draft == null) throw new VeiledOperationException("No map edit in progress.");

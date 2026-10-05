@@ -223,7 +223,7 @@ final class WaitingConfigurationCoordinator {
 
     boolean hasGameOverrides() {
         var overrides = waitingConfig.gameOverrides();
-        return java.util.Arrays.stream(net.methanium.veiled.config.GameSettingKey.values())
+        return net.methanium.veiled.config.GameSettingCatalog.all().stream()
             .anyMatch(key -> key.overrideValue(overrides) != null);
     }
 
@@ -255,16 +255,22 @@ final class WaitingConfigurationCoordinator {
         GameConfigOverrides overrides = waitingConfig.gameOverrides();
         GameConfig effective = GameConfigResolver.resolve(defaults, overrides);
         List<net.methanium.veiled.network.view.GameSettingEntryView> entries =
-            java.util.Arrays.stream(GameSettingKey.values()).map(key -> {
+            net.methanium.veiled.config.GameSettingCatalog.all().stream().map(key -> {
                 Object override = key.overrideValue(overrides);
                 return new net.methanium.veiled.network.view.GameSettingEntryView(key.id(),
-                    key.format(key.value(defaults)), override == null ? null : key.format(override),
-                    key.format(key.value(effective)), key.type().name(),
-                    key.inputValue(override != null ? override : key.value(effective)), key.inputValue(key.value(defaults)));
+                    key.format(key.configuredValue(defaults)), override == null ? null : key.format(override),
+                    key.format(key.configuredValue(effective)), key.type().name(),
+                    key.inputValue(override != null ? override : key.configuredValue(effective)),
+                    key.inputValue(key.configuredValue(defaults)));
             }).toList();
+        List<net.methanium.veiled.config.ConfigValidationIssue> issues = new ArrayList<>();
+        issues.addAll(GameConfigValidator.issues(effective));
+        issues.addAll(net.methanium.veiled.config.MatchGameConfigValidator.issues(
+            effective, waitingConfig.roster().configuration(),
+            manager.connections.waitingRosterSnapshot().participants().size()));
         return new net.methanium.veiled.network.view.GameSettingsView(gameSettingsRevision, map.id(), entries,
-            GameConfigValidator.issues(effective).stream()
-                .map(net.methanium.veiled.config.ConfigValidationIssue::code).toList());
+            issues.stream().map(issue -> new net.methanium.veiled.network.view.GameConfigIssueView(
+                issue.code(), issue.settingId(), issue.arguments())).toList());
     }
 
     void gameSettingsChanged() {
@@ -312,7 +318,7 @@ final class WaitingConfigurationCoordinator {
                     issues.stream().map(WaitingConfigurationCoordinator::projectIssue).toList());
             }).toList();
         int total = 0, timing = 0, rules = 0, advanced = 0;
-        for (var key : GameSettingKey.values()) {
+        for (var key : net.methanium.veiled.config.GameSettingCatalog.all()) {
             if (key.overrideValue(waitingConfig.gameOverrides()) == null) continue;
             total++;
             switch (key.section()) {
@@ -360,19 +366,44 @@ final class WaitingConfigurationCoordinator {
         applyGameOverrideChanges(List.of(new net.methanium.veiled.config.GameSettingOverrideChange.Set(key, raw)));
     }
 
+    void setGameOverride(String id, String raw) {
+        var next = net.methanium.veiled.config.GameSettingCatalog.require(id).setOverride(waitingConfig.gameOverrides(), raw);
+        saveGameOverrides(next);
+    }
+
     void applyGameOverrideChanges(List<net.methanium.veiled.config.GameSettingOverrideChange> changes) {
+        var definitions = changes.stream().map(change -> new net.methanium.veiled.network.payload.ApplyGameSettingOverridesPayload.Change(
+            change.key().id(), change instanceof net.methanium.veiled.config.GameSettingOverrideChange.Clear,
+            change instanceof net.methanium.veiled.config.GameSettingOverrideChange.Set set ? set.raw() : "")).toList();
+        applyGameSettingChanges(definitions);
+    }
+
+    void applyGameSettingChanges(List<net.methanium.veiled.network.payload.ApplyGameSettingOverridesPayload.Change> changes) {
+        GameConfigOverrides next = waitingConfig.gameOverrides();
+        for (var change : changes) {
+            var definition = net.methanium.veiled.config.GameSettingCatalog.require(change.setting());
+            next = change.clear() ? definition.clearOverride(next) : definition.setOverride(next, change.value());
+        }
+        saveGameOverrides(next);
+    }
+
+    void clearGameOverride(GameSettingKey key) {
+        applyGameOverrideChanges(List.of(new net.methanium.veiled.config.GameSettingOverrideChange.Clear(key)));
+    }
+
+    void clearGameOverride(String id) {
+        var next = net.methanium.veiled.config.GameSettingCatalog.require(id).clearOverride(waitingConfig.gameOverrides());
+        saveGameOverrides(next);
+    }
+
+    private void saveGameOverrides(GameConfigOverrides next) {
         manager.requireWaiting();
         requireSelectedMapDefaultsStable();
-        GameConfigOverrides next = GameConfigOverridesEditor.apply(waitingConfig.gameOverrides(), changes);
         resolveGameConfig(manager.maps.require(waitingConfig.mapId()), next);
         WaitingConfig candidate = waitingConfig.withGameOverrides(next);
         ConfigStore.saveWaitingConfig(candidate);
         waitingConfig = candidate;
         gameSettingsChanged();
-    }
-
-    void clearGameOverride(GameSettingKey key) {
-        applyGameOverrideChanges(List.of(new net.methanium.veiled.config.GameSettingOverrideChange.Clear(key)));
     }
 
     void clearGameOverrides() {

@@ -24,7 +24,8 @@ public final class CoreNextRoleParameters {
         int start = context.actor().role().memory().getOrDefault(CoreMemoryKeys.PLAGUE_START_ROUND, 0);
         int offset = context.session().round() - start;
         if (offset < 0) return false;
-        int interval = context.session().matchParameters().plagueInfectionInterval();
+        int interval = context.session().matchParameters().roleRules().get(
+            net.methanium.veiled.config.role.CoreRoleRuleSettings.PLAGUE_INFECTION_INTERVAL);
         return interval == 0 ? offset == 0 : offset % interval == 0;
     }
 

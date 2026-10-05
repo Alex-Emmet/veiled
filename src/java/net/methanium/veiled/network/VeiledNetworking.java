@@ -232,13 +232,7 @@ public final class VeiledNetworking {
                 sendFailure(context.player(), "apply_game_settings", "PERMISSION_DENIED"); return;
             }
             try {
-                var changes = payload.changes().stream().map(change -> {
-                    var key = net.methanium.veiled.config.GameSettingKey.require(change.setting());
-                    return change.clear()
-                        ? (net.methanium.veiled.config.GameSettingOverrideChange) new net.methanium.veiled.config.GameSettingOverrideChange.Clear(key)
-                        : new net.methanium.veiled.config.GameSettingOverrideChange.Set(key, change.value());
-                }).toList();
-                ServerRuntime.get(context.server()).applyGameOverrideChanges(changes);
+                ServerRuntime.get(context.server()).applyGameSettingChanges(payload.changes());
             } catch (RuntimeException exception) {
                 sendFailure(context.player(), "apply_game_settings", exception);
             }
@@ -249,8 +243,7 @@ public final class VeiledNetworking {
                     sendFailure(context.player(), "set_game_setting", "PERMISSION_DENIED"); return;
                 }
                 try {
-                    ServerRuntime.get(context.server()).setGameOverride(
-                        net.methanium.veiled.config.GameSettingKey.require(payload.setting()), payload.value());
+                    ServerRuntime.get(context.server()).setGameOverride(payload.setting(), payload.value());
                 } catch (RuntimeException exception) {
                     sendFailure(context.player(), "set_game_setting", exception);
                 }
@@ -261,8 +254,7 @@ public final class VeiledNetworking {
                     sendFailure(context.player(), "clear_game_setting", "PERMISSION_DENIED"); return;
                 }
                 try {
-                    ServerRuntime.get(context.server()).clearGameOverride(
-                        net.methanium.veiled.config.GameSettingKey.require(payload.setting()));
+                    ServerRuntime.get(context.server()).clearGameOverride(payload.setting());
                 } catch (RuntimeException exception) { sendFailure(context.player(), "clear_game_setting", exception); }
             });
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.ClearAllGameSettingOverridesPayload.TYPE,

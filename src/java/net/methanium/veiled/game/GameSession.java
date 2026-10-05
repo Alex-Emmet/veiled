@@ -516,7 +516,7 @@ public final class GameSession {
         var records = resolution.deaths();
         var execution = resolution.execution();
         if (execution != null) {
-            resolutionCoordinator.enqueueBatch(records.stream().map(record -> (GameEvent) new GameEvent.PlayerDied(record)).toList());
+            resolutionCoordinator.enqueueBatch(net.methanium.veiled.game.event.GameEvents.forDeaths(records));
         }
         resolutionCoordinator.pump();
         if (!records.isEmpty()) presentation.splashAll("splash.veiled.execution.title",

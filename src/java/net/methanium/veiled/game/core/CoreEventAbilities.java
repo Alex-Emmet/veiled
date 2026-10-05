@@ -47,6 +47,7 @@ final class CoreEventAbilities {
     static void eventAbilities() {
         tinkererCheck("tinkerer_morning_check", AbilityTrigger.ON_MORNING, EventRules.ANY);
         tinkererCheck("tinkerer_meeting_check", AbilityTrigger.ON_MEETING_START, EventRules.ANY);
+        tinkererCheck("tinkerer_evening_check", AbilityTrigger.ON_EVENING, EventRules.ANY);
         tinkererCheck("tinkerer_nominate_check", AbilityTrigger.ON_NOMINATION,
             (session, owner, ability, event) -> event instanceof GameEvent.PlayerNominated nomination
                 && nomination.nominator().equals(owner.id()));
@@ -60,7 +61,13 @@ final class CoreEventAbilities {
         tinkererCheck("tinkerer_board_check", AbilityTrigger.ON_EXECUTION_BOARD_ENTRY,
             (session, owner, ability, event) -> event instanceof GameEvent.PlayerAddedToExecutionBoard board
                 && board.player().equals(owner.id()));
-        tinkererCheck("tinkerer_execution_check", AbilityTrigger.ON_EXECUTION, EventRules.ANY);
+        tinkererCheck("tinkerer_early_end_check", AbilityTrigger.ON_EARLY_END_CALL,
+            (session, owner, ability, event) -> event instanceof GameEvent.EarlyEndCalled call
+                && call.caller().equals(owner.id()));
+        tinkererCheck("tinkerer_targeted_check", AbilityTrigger.ON_ABILITY_RESOLVED,
+            (session, owner, ability, event) -> event instanceof GameEvent.AbilityResolved resolved
+                && resolved.targets(owner.id()));
+        tinkererCheck("tinkerer_death_check", AbilityTrigger.ON_DEATH_BATCH, EventRules.ANY);
         AbilityBuilders.eventTrigger("hydra_execution_succession", AbilityTrigger.ON_EXECUTION,
             (session, owner, ability, event) -> event instanceof GameEvent.PlayerExecuted executed
                 && executed.player().equals(owner.id()) && executed.executedRole().roleId().equals("hydra")

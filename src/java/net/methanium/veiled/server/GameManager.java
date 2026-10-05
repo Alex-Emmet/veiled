@@ -394,14 +394,18 @@ public final class GameManager {
     public net.methanium.veiled.network.view.GameSettingsView gameSettingsView() { return configuration.gameSettingsView(); }
 
     public void setGameOverride(GameSettingKey key, String raw) { configuration.setGameOverride(key, raw); }
+    public void setGameOverride(String id, String raw) { configuration.setGameOverride(id, raw); }
 
     public void applyGameOverrideChanges(List<net.methanium.veiled.config.GameSettingOverrideChange> changes) { configuration.applyGameOverrideChanges(changes); }
+    public void applyGameSettingChanges(List<net.methanium.veiled.network.payload.ApplyGameSettingOverridesPayload.Change> changes) { configuration.applyGameSettingChanges(changes); }
 
     public void clearGameOverride(GameSettingKey key) { configuration.clearGameOverride(key); }
+    public void clearGameOverride(String id) { configuration.clearGameOverride(id); }
 
     public void clearGameOverrides() { configuration.clearGameOverrides(); }
 
     public void setMapGameDefault(ServerPlayer admin, GameSettingKey key, String raw) { mapOperations.setMapGameDefault(admin, key, raw); }
+    public void setMapGameDefault(ServerPlayer admin, String id, String raw) { mapOperations.setMapGameDefault(admin, id, raw); }
 
     public void applyMapGameDefaults(ServerPlayer admin, java.util.Map<GameSettingKey, String> changes) { mapOperations.applyMapGameDefaults(admin, changes); }
 

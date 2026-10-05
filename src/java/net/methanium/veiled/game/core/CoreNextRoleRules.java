@@ -20,33 +20,37 @@ public final class CoreNextRoleRules {
     private CoreNextRoleRules() {}
 
     public static void initialize() {
-        CoreRoles.instigator("hitman", new RoleScores(2, 4, -1), RosterModifiers.NONE, List.of(),
+        CoreRoles.instigator("hitman", new RoleScores(3, 2, -1), RosterModifiers.NONE, List.of(),
             List.of(hitmanWin()), List.of(), RoleSetupHooks.NONE, "hitman_kill", "hitman_progress");
-        CoreRoles.instigator("hunter", new RoleScores(2, 4, -1), RosterModifiers.NONE, List.of(),
+        CoreRoles.instigator("hunter", new RoleScores(4, 3, -1), RosterModifiers.NONE, List.of(),
             List.of(hunterWin()), List.of(), hunterSetup(), "hunter_guess");
-        CoreRoles.instigator("devourer", new RoleScores(3, 3, -1), RosterModifiers.NONE, List.of(),
+        CoreRoles.instigator("devourer", new RoleScores(2, 1, -1), RosterModifiers.NONE, List.of(),
             List.of(devourerWin()), List.of(), RoleSetupHooks.NONE, "devourer_devour", "devourer_release");
-        CoreRoles.instigator("scythe", new RoleScores(3, 3, -1), "scythe_anchor", "scythe_step");
-        CoreRoles.instigator("plaguebearer", new RoleScores(3, 3, -1), RosterModifiers.NONE, List.of(),
+        CoreRoles.instigator("scythe", new RoleScores(4, 1, -1), "scythe_anchor", "scythe_step");
+        CoreRoles.instigator("plaguebearer", new RoleScores(3, 2, -1), RosterModifiers.NONE, List.of(),
             List.of(plagueWin()), List.of(), plagueSetup(),
             "plaguebearer_infect", "plaguebearer_spread", "plaguebearer_cleanup");
 
-        accomplice("martyr", List.of(), List.of(win("martyr_executed", "martyr", context ->
+        accomplice("martyr", new RoleScores(2, 4, -1), List.of(), List.of(win("martyr_executed", "martyr", context ->
             context.session().ledger().executions().stream().anyMatch(execution -> execution.died()
                 && execution.player().equals(context.owner().id())
-                && execution.round() >= context.session().matchParameters().martyrStartDay()))), RoleSetupHooks.NONE);
-        accomplice("demagogue", List.of(), List.of(win("demagogue_executions", "demagogue", context -> {
+                && execution.round() >= context.session().matchParameters().roleRules().get(
+                    net.methanium.veiled.config.role.CoreRoleRuleSettings.MARTYR_START_DAY)))), RoleSetupHooks.NONE);
+        accomplice("demagogue", new RoleScores(2, 4, -1), List.of(), List.of(win("demagogue_executions", "demagogue", context -> {
             return context.session().ledger().executions().stream().filter(execution -> execution.died())
                 .filter(execution -> execution.nominationId() != null)
                 .filter(execution -> context.session().ledger().nomination(execution.nominationId())
                     .map(nomination -> nomination.nominator().equals(context.owner().id())).orElse(false))
                 .map(net.methanium.veiled.game.history.ExecutionRecord::player).distinct().count()
-                    >= context.session().matchParameters().demagogueExecutionThreshold();
+                    >= context.session().matchParameters().roleRules().get(
+                        net.methanium.veiled.config.role.CoreRoleRuleSettings.DEMAGOGUE_EXECUTION_THRESHOLD);
         })), RoleSetupHooks.NONE);
-        accomplice("provocateur", List.of("provocateur_registration_report", "provocateur_copy_report"), List.of(), RoleSetupHooks.NONE);
-        accomplice("prosecutor", List.of("prosecutor_target", "prosecutor_bind_nomination"), List.of(), prosecutorSetup());
-        accomplice("turncoat", List.of("turncoat_choose", "turncoat_arm"), List.of(turncoatWin()), RoleSetupHooks.NONE);
-        accomplice("heretic", List.of("heretic_name_role"), List.of(), RoleSetupHooks.NONE);
+        accomplice("provocateur", new RoleScores(3, 3, -1), List.of("provocateur_registration_report", "provocateur_copy_report"), List.of(), RoleSetupHooks.NONE);
+        accomplice("prosecutor", new RoleScores(2, 4, -1), List.of("prosecutor_target", "prosecutor_bind_nomination"), List.of(), prosecutorSetup(),
+            net.methanium.veiled.game.role.RoleSetupConstraints.otherRole(
+                "another non-Evil starting player", role -> role.team() != Team.BAD));
+        accomplice("turncoat", new RoleScores(3, 3, -1), List.of("turncoat_choose", "turncoat_arm"), List.of(turncoatWin()), RoleSetupHooks.NONE);
+        accomplice("heretic", new RoleScores(3, 3, -1), List.of("heretic_name_role"), List.of(), RoleSetupHooks.NONE);
     }
 
     private static RoleWinRule hitmanWin() {
@@ -57,13 +61,15 @@ public final class CoreNextRoleRules {
 
     private static RoleWinRule hunterWin() {
         return win("hunter_trophies", "hunter", context -> context.session().memory()
-            .getOrDefault(CoreMemoryKeys.HUNTER_TROPHIES, 0) >= context.session().matchParameters().hunterTrophyThreshold());
+            .getOrDefault(CoreMemoryKeys.HUNTER_TROPHIES, 0) >= context.session().matchParameters().roleRules().get(
+                net.methanium.veiled.config.role.CoreRoleRuleSettings.HUNTER_TROPHY_THRESHOLD));
     }
 
     private static RoleWinRule devourerWin() {
         return win("devourer_threshold", "devourer", context -> context.owner().alive()
             && CoreNextRoleParameters.livingDevouredBy(context.session(), context.owner())
-                >= context.session().matchParameters().devourerWinThreshold());
+                >= context.session().matchParameters().roleRules().get(
+                    net.methanium.veiled.config.role.CoreRoleRuleSettings.DEVOURER_WIN_THRESHOLD));
     }
 
     private static RoleWinRule plagueWin() {
@@ -92,11 +98,18 @@ public final class CoreNextRoleRules {
             WinPriority.ROLE_OVERRIDE, WinRecipient.BAD, predicate);
     }
 
-    private static void accomplice(String id, List<String> abilities, List<RoleWinRule> wins,
+    private static void accomplice(String id, RoleScores scores, List<String> abilities, List<RoleWinRule> wins,
             RoleSetupHook setup) {
         RoleRegistry.register(new RoleDefinition(id, CoreRoles.text(id), Team.BAD, RoleArchetype.ACCOMPLICE,
-            abilities, RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), RoleScores.UNSCORED,
+            abilities, RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), scores,
             setup, wins, List.of()));
+    }
+
+    private static void accomplice(String id, RoleScores scores, List<String> abilities, List<RoleWinRule> wins,
+            RoleSetupHook setup, net.methanium.veiled.game.role.RoleSetupConstraint... constraints) {
+        RoleRegistry.register(new RoleDefinition(id, CoreRoles.text(id), Team.BAD, RoleArchetype.ACCOMPLICE,
+            abilities, RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), scores,
+            setup, wins, List.of()).withSetupConstraints(constraints));
     }
 
     private static RoleSetupHook hunterSetup() {

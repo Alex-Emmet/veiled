@@ -74,4 +74,15 @@ class RoleSetupConstraintTest {
             assertTrue(RoleSetupConstraints.canAppearAs(context, session.players().getFirst().role().apparentDefinition()));
         }
     }
+
+    @Test
+    void prosecutorRequiresANonEvilStartingTarget() {
+        CoreContent.initialize();
+        var planner = new RosterPlanner(ContentCatalog.fromRegistries());
+        var evilOnly = new RosterConfiguration(new RosterCounts(0, 0, 1, 1), Set.of("prosecutor", "imp", "po"));
+        assertTrue(planner.findIncluding(evilOnly, 2, "prosecutor").isEmpty());
+
+        var withGood = new RosterConfiguration(new RosterCounts(2, 0, 1, 0), Set.of("prosecutor", "monk", "soldier", "chef"));
+        assertTrue(planner.findIncluding(withGood, 3, "prosecutor").isPresent());
+    }
 }

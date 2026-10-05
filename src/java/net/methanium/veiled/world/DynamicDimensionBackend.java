@@ -4,6 +4,7 @@ import net.minecraft.server.level.ServerLevel;
 import java.util.Set;
 
 public interface DynamicDimensionBackend {
+    default void shutdown() {}
     default void cancelClone(String runtimeId) {}
     default DynamicWorldDiagnostics diagnostics() {
         return new DynamicWorldDiagnostics(0, 0, 0, 0, 0, java.util.List.of());
