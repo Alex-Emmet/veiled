@@ -79,6 +79,15 @@ public final class StatusService {
         }
     }
 
+    public void expireSourceDeath(java.util.UUID sourceActor) {
+        for (GamePlayer player : session.players()) {
+            boolean removed = player.statuses().removeIf(status ->
+                status.lifetime() instanceof StatusLifetime.SourceDeath
+                    && status.source().actor().equals(sourceActor));
+            if (removed) session.audit("status_source_expired", sourceActor + ":" + player.id());
+        }
+    }
+
     public void advanceRound() {
         for (GamePlayer player : session.players()) {
             Iterator<StatusInstance> iterator = player.statuses().iterator();

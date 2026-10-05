@@ -65,12 +65,13 @@ public final class CoreRoleRuleSettings {
             BiFunction<Integer, net.methanium.veiled.game.role.RosterConfiguration, Integer> resolver,
             RoleRuleFeasibility<Integer> feasibility) {
         return new RoleRuleSetting<>(id, owner, GameSettingType.INTEGER, Integer.class, standard,
-            Integer::parseInt, Object::toString, resolver, feasibility);
+            Integer::parseInt, Object::toString,
+            value -> value < 0 ? List.of(issue("role_rule_negative", id, value)) : List.of(), resolver, feasibility);
     }
     private static RoleRuleSetting<Boolean> bool(String id, String owner, boolean standard) {
         return new RoleRuleSetting<>(id, owner, GameSettingType.BOOLEAN, Boolean.class, standard,
             raw -> { if (raw.equalsIgnoreCase("true")) return true; if (raw.equalsIgnoreCase("false")) return false; throw new IllegalArgumentException("Expected true or false"); },
-            Object::toString, (value, roster) -> value, (value, context) -> List.of());
+            Object::toString, value -> List.of(), (value, roster) -> value, (value, context) -> List.of());
     }
     private static RoleRuleFeasibility<Integer> none() { return (value, context) -> List.of(); }
     private static ConfigValidationIssue issue(String code, String setting, Object... args) {

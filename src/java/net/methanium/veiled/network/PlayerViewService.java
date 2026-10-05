@@ -142,6 +142,8 @@ public final class PlayerViewService {
 
     private List<String> privateHitmanCompleted(GameSession session, GamePlayer viewer) {
         if (!viewer.role().definition().id().equals("hitman")) return List.of();
+        if (!session.matchParameters().roleRules().get(
+                net.methanium.veiled.config.role.CoreRoleRuleSettings.HITMAN_SHOW_PROGRESS)) return List.of();
         return session.memory().get(net.methanium.veiled.game.core.CoreMemoryKeys.HITMAN_CONTRACT)
             .map(contract -> contract.completedRoleIds().stream().sorted().toList()).orElse(List.of());
     }

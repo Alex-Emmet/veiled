@@ -11,6 +11,8 @@ import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.role.RoleDefinition;
 import net.methanium.veiled.game.role.Team;
+import net.methanium.veiled.game.role.RoleEffectDudPolicy;
+import net.methanium.veiled.game.status.StatusFlag;
 
 public final class WinConditionEvaluator {
     private final GameSession session;
@@ -44,6 +46,7 @@ public final class WinConditionEvaluator {
             RoleDefinition role = player.role().definition();
             WinRuleContext context = new WinRuleContext(session, player, role);
             for (WinSuppressionRule rule : role.winSuppressions()) {
+                if (!roleEffectActive(player, rule.dudPolicy())) continue;
                 if (rule.predicate().matches(context)) active.add(rule);
             }
         }
@@ -62,6 +65,7 @@ public final class WinConditionEvaluator {
             RoleDefinition role = player.role().definition();
             WinRuleContext context = new WinRuleContext(session, player, role);
             for (RoleWinRule rule : role.winRules()) {
+                if (!roleEffectActive(player, rule.dudPolicy())) continue;
                 if (suppressed.contains(rule.id()) || !rule.predicate().matches(context)) continue;
                 claims.add(new WinClaim(WinRecipients.resolve(rule.recipient(), context), rule.priority(),
                     rule.id(), rule.descriptionTranslationKey(), player.id(), role.id()));
@@ -69,5 +73,10 @@ public final class WinConditionEvaluator {
         }
         claims.addAll(session.committedEffects().activeWinClaims());
         return claims;
+    }
+
+    private boolean roleEffectActive(GamePlayer player, RoleEffectDudPolicy policy) {
+        return policy == RoleEffectDudPolicy.UNAFFECTED
+            || !session.statuses().hasFlag(player, StatusFlag.DUD_ABILITIES);
     }
 }

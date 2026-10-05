@@ -44,6 +44,16 @@ class MatchGameConfigValidatorTest {
             .anyMatch(issue -> issue.code().equals("hunter_threshold_exceeds_roster")));
     }
 
+    @Test void rejectsNegativePlagueInterval() {
+        assertTrue(net.methanium.veiled.config.role.CoreRoleRuleSettings.PLAGUE_INFECTION_INTERVAL
+            .validateConfigured(-2).stream().anyMatch(issue -> issue.code().equals("role_rule_negative")));
+    }
+
+    @Test void rejectsNegativeHunterThresholdInsteadOfUsingDefault() {
+        assertTrue(net.methanium.veiled.config.role.CoreRoleRuleSettings.HUNTER_TROPHY_THRESHOLD
+            .validateConfigured(-1).stream().anyMatch(issue -> issue.code().equals("role_rule_negative")));
+    }
+
     private static void assertHas(String code, GameConfig config, RosterConfiguration roster, int players) {
         assertTrue(MatchGameConfigValidator.issues(config, roster, players).stream()
             .anyMatch(issue -> issue.code().equals(code)));

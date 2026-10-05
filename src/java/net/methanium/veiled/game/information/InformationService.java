@@ -44,7 +44,7 @@ public final class InformationService {
 
         Observation observation = new Observation(
             request.type(), request.observer(), request.subject(), truth, delivered,
-            request.recipientPolicy(), session.round(), session.phase(), sourceAbilityId, request.forceUnreliable(), provenance);
+            request.recipientPolicy(), session.round(), session.phase(), sourceAbilityId, request.forceUnreliable(), provenance, plausible);
         session.audit("observation", "observer=" + request.observer()
             + ",mechanical=" + truth
             + ",delivered=" + observation.deliveredValue()
@@ -65,7 +65,7 @@ public final class InformationService {
             if (source == null || source.isBlank()) throw new IllegalStateException("Delivered observation has no source ability");
             recipient.knowledge().add(new KnowledgeEntry(
                 observation.type(), observation.subject(), observation.deliveredValue(), source,
-                observation.sourceRound(), observation.sourcePhase()));
+                observation.sourceRound(), observation.sourcePhase(), observation.plausibleValues()));
             session.ledger().observation(session.factContext(), observation);
             if (session.journal() != null) session.journal().informationDelivered(observation);
         }

@@ -25,11 +25,11 @@ public final class CoreNextRoleRules {
         CoreRoles.instigator("hunter", new RoleScores(4, 3, -1), RosterModifiers.NONE, List.of(),
             List.of(hunterWin()), List.of(), hunterSetup(), "hunter_guess");
         CoreRoles.instigator("devourer", new RoleScores(2, 1, -1), RosterModifiers.NONE, List.of(),
-            List.of(devourerWin()), List.of(), RoleSetupHooks.NONE, "devourer_devour", "devourer_release");
+            List.of(devourerWin()), List.of(), RoleSetupHooks.NONE, "devourer_devour");
         CoreRoles.instigator("scythe", new RoleScores(4, 1, -1), "scythe_anchor", "scythe_step");
         CoreRoles.instigator("plaguebearer", new RoleScores(3, 2, -1), RosterModifiers.NONE, List.of(),
             List.of(plagueWin()), List.of(), plagueSetup(),
-            "plaguebearer_infect", "plaguebearer_spread", "plaguebearer_cleanup");
+            "plaguebearer_infect", "plaguebearer_spread");
 
         accomplice("martyr", new RoleScores(2, 4, -1), List.of(), List.of(win("martyr_executed", "martyr", context ->
             context.session().ledger().executions().stream().anyMatch(execution -> execution.died()
@@ -140,14 +140,9 @@ public final class CoreNextRoleRules {
             List<UUID> eligible = session.players().stream().filter(net.methanium.veiled.game.player.GamePlayer::alive)
                 .filter(candidate -> candidate.role().definition().team() != Team.BAD)
                 .map(net.methanium.veiled.game.player.GamePlayer::id).toList();
-            if (!eligible.isEmpty()) session.memory().set(CoreMemoryKeys.PROSECUTOR_TARGET,
+            if (eligible.isEmpty()) throw new IllegalStateException("Prosecutor has no eligible target");
+            session.memory().set(CoreMemoryKeys.PROSECUTOR_TARGET,
                 session.random(net.methanium.veiled.game.RandomDomain.SETUP_INFORMATION).choose(eligible));
-            UUID target = session.memory().get(CoreMemoryKeys.PROSECUTOR_TARGET).orElse(null);
-            if (target != null) player.knowledge().add(new net.methanium.veiled.game.information.KnowledgeEntry(
-                net.methanium.veiled.game.information.ObservationType.CUSTOM,
-                net.methanium.veiled.game.information.InformationSubject.none(),
-                net.methanium.veiled.game.information.InformationValue.player(target),
-                "prosecutor_target", 0, net.methanium.veiled.game.MatchPhase.STARTING));
         };
     }
 }

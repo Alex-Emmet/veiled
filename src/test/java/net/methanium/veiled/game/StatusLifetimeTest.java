@@ -12,6 +12,32 @@ import net.methanium.veiled.game.status.StatusLifetime;
 
 class StatusLifetimeTest {
     @Test
+    void sourceDeathLifetimeExpiresStatusesOwnedByThatSource() {
+        var session = TestSessionFactory.createConfiguredRoles("devourer", "soldier", "monk", "chef", "butler", "imp");
+        var source = session.players().getFirst();
+        var target = session.players().get(1);
+        TestSessionFactory.applyStatus(session, new StatusApplication(source.id(), target.id(), CoreStatuses.DEVOURED,
+            0, new StatusLifetime.SourceDeath()));
+
+        session.statuses().expireSourceDeath(source.id());
+
+        assertFalse(session.statuses().find(target, CoreStatuses.DEVOURED, source.id()).isPresent());
+    }
+
+    @Test
+    void deathServiceExpiresSourceOwnedStatusesDuringFinalization() {
+        var session = TestSessionFactory.createConfiguredRoles("devourer", "soldier", "monk", "chef", "butler", "imp");
+        var source = session.players().getFirst();
+        var target = session.players().get(1);
+        TestSessionFactory.applyStatus(session, new StatusApplication(source.id(), target.id(), CoreStatuses.DEVOURED,
+            0, new StatusLifetime.SourceDeath()));
+
+        session.deaths().resolve(source.id(), DeathCause.NIGHT_KILL);
+
+        assertFalse(session.statuses().find(target, CoreStatuses.DEVOURED, source.id()).isPresent());
+    }
+
+    @Test
     void explicitNightBoundaryExpiresOnlyTheMatchingRoundAndStep() {
         var session = TestSessionFactory.createConfiguredRoles("adder", "monk", "imp");
         var adder = session.players().stream().filter(player -> player.role().definition().id().equals("adder"))

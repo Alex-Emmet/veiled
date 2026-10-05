@@ -16,11 +16,13 @@ public final class RoleRuleSetting<T> {
     private final T standardValue;
     private final Function<String, T> parser;
     private final Function<T, String> formatter;
+    private final Function<T, List<ConfigValidationIssue>> configuredValidation;
     private final BiFunction<T, RosterConfiguration, T> resolver;
     private final RoleRuleFeasibility<T> feasibility;
 
     public RoleRuleSetting(String id, String ownerRoleId, GameSettingType type, Class<T> valueType,
             T standardValue, Function<String, T> parser, Function<T, String> formatter,
+            Function<T, List<ConfigValidationIssue>> configuredValidation,
             BiFunction<T, RosterConfiguration, T> resolver, RoleRuleFeasibility<T> feasibility) {
         this.id = id;
         this.ownerRoleId = ownerRoleId;
@@ -29,6 +31,7 @@ public final class RoleRuleSetting<T> {
         this.standardValue = standardValue;
         this.parser = parser;
         this.formatter = formatter;
+        this.configuredValidation = configuredValidation;
         this.resolver = resolver;
         this.feasibility = feasibility;
     }
@@ -45,7 +48,12 @@ public final class RoleRuleSetting<T> {
         return raw == null ? standardValue : parse(raw);
     }
     public T resolve(RoleRuleConfig config, RosterConfiguration roster) {
-        return resolver.apply(configuredValue(config), roster);
+        return resolveConfigured(configuredValue(config), roster);
+    }
+    public List<ConfigValidationIssue> validateConfigured(T value) { return configuredValidation.apply(value); }
+    public T resolveConfigured(T value, RosterConfiguration roster) { return resolver.apply(value, roster); }
+    public List<ConfigValidationIssue> validateResolved(T value, RoleRuleValidationContext context) {
+        return feasibility.validate(value, context);
     }
     public List<ConfigValidationIssue> validate(T value, RoleRuleValidationContext context) {
         return feasibility.validate(value, context);

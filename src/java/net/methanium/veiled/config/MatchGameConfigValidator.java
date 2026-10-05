@@ -26,8 +26,9 @@ public final class MatchGameConfigValidator {
 
     private static <T> List<ConfigValidationIssue> validate(RoleRuleSetting<T> setting,
             GameConfig config, RosterConfiguration roster, RoleRuleValidationContext context) {
-        Object configured = GameSettingCatalog.require(setting.id()).configuredValue(config);
-        var roleConfig = new RoleRuleConfig(Map.of(setting.id(), setting.format(setting.valueType().cast(configured))));
-        return setting.validate(setting.resolve(roleConfig, roster), context);
+        T configured = setting.valueType().cast(GameSettingCatalog.require(setting.id()).configuredValue(config));
+        var direct = setting.validateConfigured(configured);
+        if (!direct.isEmpty()) return direct;
+        return setting.validateResolved(setting.resolveConfigured(configured, roster), context);
     }
 }

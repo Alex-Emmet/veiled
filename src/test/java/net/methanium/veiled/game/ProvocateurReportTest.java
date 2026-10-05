@@ -18,6 +18,8 @@ import net.methanium.veiled.game.information.InformationSubject;
 import net.methanium.veiled.game.information.InformationValue;
 import net.methanium.veiled.game.information.KnowledgeEntry;
 import net.methanium.veiled.game.information.ObservationType;
+import net.methanium.veiled.game.information.InformationValueType;
+import net.methanium.veiled.game.information.ReceivedInformationValue;
 import net.methanium.veiled.game.meeting.VoteIntent;
 import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.game.role.Team;
@@ -47,6 +49,28 @@ class ProvocateurReportTest {
         var result = ExpandedRoleTestSupport.trigger(session, 0, "provocateur_copy_report", new GameEvent.MorningStarted(1));
 
         assertEquals(1, result.effects().observations().size());
+        var observation = result.effects().observations().getFirst();
+        assertEquals(InformationValueType.RECEIVED_INFORMATION, observation.mechanicalValue().type());
+        ReceivedInformationValue received = observation.mechanicalValue().receivedInformation();
+        assertEquals(voter.id(), received.recipient());
+        assertEquals("undertaker_info", received.sourceAbilityId());
+        assertEquals(InformationValue.role("monk"), received.deliveredValue());
+    }
+
+    @Test
+    void copiedInformationRetainsItsOriginalPlausibleDomain() {
+        var session = setup();
+        var voter = session.players().get(1);
+        voter.knowledge().add(new KnowledgeEntry(ObservationType.PLAYER_ROLE,
+            InformationSubject.of(session.players().get(4).id()), InformationValue.role("monk"),
+            "undertaker_info", 0, MatchPhase.NIGHT_RESOLUTION,
+            List.of(InformationValue.role("monk"), InformationValue.role("soldier"))));
+        session.advanceRound();
+        var result = ExpandedRoleTestSupport.trigger(session, 0, "provocateur_copy_report", new GameEvent.MorningStarted(1));
+        var copied = result.effects().observations().getFirst();
+        var candidates = copied.domain().validatedCandidates(session, copied);
+        assertEquals(List.of(InformationValue.role("monk"), InformationValue.role("soldier")),
+            candidates.stream().map(value -> value.receivedInformation().deliveredValue()).toList());
     }
 
     private static GameSession setup() {

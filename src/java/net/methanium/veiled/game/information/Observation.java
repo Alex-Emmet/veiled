@@ -1,6 +1,7 @@
 package net.methanium.veiled.game.information;
 
 import java.util.UUID;
+import java.util.List;
 import net.methanium.veiled.game.MatchPhase;
 
 public record Observation(
@@ -15,9 +16,21 @@ public record Observation(
     MatchPhase sourcePhase,
     String sourceAbilityId,
     boolean unreliable,
-    InformationProvenance provenance
+    InformationProvenance provenance,
+    List<InformationValue> plausibleValues
 ) {
-    public Observation { java.util.Objects.requireNonNull(subject); }
+    public Observation {
+        java.util.Objects.requireNonNull(subject);
+        plausibleValues = List.copyOf(plausibleValues);
+    }
+
+    public Observation(ObservationType type, UUID observer, InformationSubject subject,
+            InformationValue mechanicalValue, InformationValue deliveredValue,
+            InformationRecipientPolicy recipientPolicy, int sourceRound, MatchPhase sourcePhase,
+            String sourceAbilityId, boolean unreliable, InformationProvenance provenance) {
+        this(type, observer, subject, mechanicalValue, deliveredValue, recipientPolicy, sourceRound,
+            sourcePhase, sourceAbilityId, unreliable, provenance, List.of(mechanicalValue));
+    }
 
     public Observation(ObservationType type, UUID observer, UUID target, InformationValue mechanicalValue,
             InformationValue deliveredValue, InformationRecipientPolicy recipientPolicy, int sourceRound,
@@ -53,16 +66,16 @@ public record Observation(
 
     public Observation withDeliveredValue(InformationValue newValue) {
         return new Observation(type, observer, subject, mechanicalValue, newValue, recipientPolicy, sourceRound, sourcePhase,
-            sourceAbilityId, unreliable, provenance);
+            sourceAbilityId, unreliable, provenance, plausibleValues);
     }
 
     public Observation withSourceAbility(String abilityId, boolean isUnreliable) {
         return new Observation(type, observer, subject, mechanicalValue, deliveredValue, recipientPolicy, sourceRound,
-            sourcePhase, abilityId, isUnreliable, provenance);
+            sourcePhase, abilityId, isUnreliable, provenance, plausibleValues);
     }
 
     public Observation withProvenance(InformationProvenance value) {
         return new Observation(type, observer, subject, mechanicalValue, deliveredValue, recipientPolicy, sourceRound,
-            sourcePhase, sourceAbilityId, unreliable, value);
+            sourcePhase, sourceAbilityId, unreliable, value, plausibleValues);
     }
 }

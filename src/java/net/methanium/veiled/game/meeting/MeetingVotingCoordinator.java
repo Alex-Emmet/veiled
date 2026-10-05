@@ -64,7 +64,8 @@ final class MeetingVotingCoordinator {
         boolean aliveAtLock = voter.alive();
         boolean consumedDeadYes = false;
         boolean baseYes = intent == VoteIntent.YES && session.participation().contributesVote(voter);
-        if (intent == VoteIntent.YES && !aliveAtLock && voter.voting().consumeDeadYes()) {
+        if (intent == VoteIntent.YES && session.participation().canSpendDeadYes(voter)
+                && voter.voting().consumeDeadYes()) {
             baseYes = true;
             consumedDeadYes = true;
         }

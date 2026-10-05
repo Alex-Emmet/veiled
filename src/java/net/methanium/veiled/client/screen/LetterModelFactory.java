@@ -102,8 +102,7 @@ final class LetterModelFactory {
                 paragraphs.add(LetterTextTemplate.translated("letter.veiled.roster.rule." + rule.ruleId() + "."
                     + (roleGuaranteed ? "guaranteed" : "possible"), arguments));
             }
-            if (available.contains("hitman") && !rules.publicHitmanTargetRoleIds().isEmpty()
-                    && !rules.publicHitmanTargetRoleIds().isEmpty()) {
+            if (available.contains("hitman") && !rules.publicHitmanTargetRoleIds().isEmpty()) {
                 paragraphs.add(LetterTextTemplate.translatedList("letter.veiled.roster.hitman_targets",
                     rules.publicHitmanTargetRoleIds().stream().map(id -> LetterText.role(reference, id)).toList(),
                     "letter.veiled.list.join"));

@@ -51,19 +51,16 @@ public final class GameSettingListScreen extends VeiledSubScreen implements Game
         for (int i = start; i < Math.min(entries.size(), start + perPage); i++) {
             GameSettingEntryView entry = entries.get(i);
             int row = i - start, y = 52 + row * 70;
-            EditBox value = new EditBox(font, width / 2 - 150, y + 18, 220, 20, Component.empty());
-            value.setMaxLength(64);
-            value.setValue(draft.value(entry));
-            if (net.methanium.veiled.config.GameSettingCatalog.require(entry.id()).type() == net.methanium.veiled.config.GameSettingType.TICKS)
-                value.setTooltip(Tooltip.create(Component.translatable("screen.veiled.game_settings.duration_hint")));
-            addRenderableWidget(value);
+            var definition = net.methanium.veiled.config.GameSettingCatalog.require(entry.id());
             Button reset = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.settings.reset"),
                 button -> { draft.reset(entry.id()); refresh(); })
                 .bounds(width / 2 + 74, y + 18, 76, 20).build());
             reset.active = entry.overridden() || draft.changing(entry.id());
-            value.setResponder(text -> {
-                draft.edit(entry.id(), text); reset.active = true; updateApply();
-            });
+            if (definition.type() == net.methanium.veiled.config.GameSettingType.BOOLEAN) {
+                addBooleanEditor(entry, y);
+            } else {
+                addTextEditor(entry, definition, y, reset);
+            }
         }
         if (page > 0) addRenderableWidget(Button.builder(Component.translatable("gui.veiled.previous"),
             button -> { page--; refresh(); }).bounds(width / 2 - 150, height - 74, 70, 20).build());
@@ -74,6 +71,28 @@ public final class GameSettingListScreen extends VeiledSubScreen implements Game
         addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"),
             button -> goBack()).bounds(width / 2 + 4, height - 50, 146, 20).build());
         updateApply();
+    }
+
+    private void addBooleanEditor(GameSettingEntryView entry, int y) {
+        boolean current = Boolean.parseBoolean(draft.value(entry));
+        addRenderableWidget(Button.builder(Component.translatable(current
+                ? "screen.veiled.settings.enabled" : "screen.veiled.settings.disabled"), button -> {
+            draft.edit(entry.id(), Boolean.toString(!current));
+            refresh();
+        }).bounds(width / 2 - 150, y + 18, 220, 20).build());
+    }
+
+    private void addTextEditor(GameSettingEntryView entry,
+            net.methanium.veiled.config.GameSettingDefinition definition, int y, Button reset) {
+            EditBox value = new EditBox(font, width / 2 - 150, y + 18, 220, 20, Component.empty());
+            value.setMaxLength(64);
+            value.setValue(draft.value(entry));
+            if (definition.type() == net.methanium.veiled.config.GameSettingType.TICKS)
+                value.setTooltip(Tooltip.create(Component.translatable("screen.veiled.game_settings.duration_hint")));
+            addRenderableWidget(value);
+            value.setResponder(text -> {
+                draft.edit(entry.id(), text); reset.active = true; updateApply();
+            });
     }
 
     private void updateApply() {

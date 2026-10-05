@@ -60,6 +60,7 @@ public final class DeathService {
             snapshots.put(victim.id(), new RoleSnapshot(definition.id(), definition.team(), definition.archetype()));
         }
         for (GamePlayer victim : victims) victim.markDead();
+        for (GamePlayer victim : victims) session.statuses().expireSourceDeath(victim.id());
 
         int livingAfter = livingBefore - victims.size();
         List<DeathRecord> records = new ArrayList<>();

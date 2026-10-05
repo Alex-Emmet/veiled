@@ -142,6 +142,22 @@ class WinConditionEvaluatorTest {
     }
 
     @Test
+    void devouredSaintDoesNotClaimItsExecutionWin() {
+        var session = TestSessionFactory.createConfiguredRoles("saint", "chef", "chef");
+        var saint = session.players().getFirst();
+        saint.markDead();
+        session.ledger().execution(ExecutionRecord.successful(session.round(), 0, saint.id(),
+            new net.methanium.veiled.game.history.RoleSnapshot("saint", Team.GOOD, RoleArchetype.BURDENER), 1L, null));
+        TestSessionFactory.applyStatus(session, new net.methanium.veiled.game.action.StatusApplication(
+            session.players().get(1).id(), saint.id(), net.methanium.veiled.game.core.CoreStatuses.DEVOURED,
+            0, new net.methanium.veiled.game.status.StatusLifetime.SourceDeath()));
+
+        var outcome = session.winConditions().evaluate().orElseThrow();
+
+        assertEquals(StandardWinRules.GOOD_NO_INSTIGATOR_ID, outcome.ruleId());
+    }
+
+    @Test
     void transformedScarletWomanBecomesLivingInstigator() {
         GameSession session = session(4);
         List<net.methanium.veiled.game.player.GamePlayer> players = session.players();
