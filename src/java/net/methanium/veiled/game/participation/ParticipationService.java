@@ -9,11 +9,16 @@ public final class ParticipationService {
 
     public ParticipationService(GameSession session) { this.session = session; }
 
-    public boolean canNominate(GamePlayer player) { return !devoured(player); }
+    /*
+     * Devouring must not change visible public-action availability: Devoured
+     * players keep nominating and calling early ends, otherwise the hidden
+     * status would leak through disappearing interactions.
+     */
+    public boolean canNominate(GamePlayer player) { return true; }
     public boolean contributesVote(GamePlayer player) { return player.alive() && !devoured(player); }
     public boolean canSpendDeadYes(GamePlayer player) { return !player.alive() && !devoured(player); }
     public boolean countsTowardVoteThreshold(GamePlayer player) { return contributesVote(player); }
-    public boolean canCallEarlyEnd(GamePlayer player) { return contributesVote(player); }
+    public boolean canCallEarlyEnd(GamePlayer player) { return player.alive(); }
     public boolean devoured(GamePlayer player) { return devouredStatus(player); }
 
     private boolean devouredStatus(GamePlayer player) {

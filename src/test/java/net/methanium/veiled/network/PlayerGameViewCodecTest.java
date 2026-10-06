@@ -34,7 +34,9 @@ class PlayerGameViewCodecTest {
                 new RosterConfigurationView(5, 1, 1, 1), new PublicMatchParametersView(List.of(
                     new PublicRoleRuleView("hitman", "hitman_contract", List.of(
                         PublicRuleArgumentView.number("count", 3),
-                        PublicRuleArgumentView.translation("visibility", "letter.veiled.roster.visibility.public")))),
+                        PublicRuleArgumentView.translation("visibility", "letter.veiled.roster.visibility.public"))),
+                    new PublicRoleRuleView("hitman", "hitman_progress", List.of(
+                        PublicRuleArgumentView.translation("mode", "letter.veiled.roster.setting.enabled")))),
                     List.of("monk", "soldier")), null,
                 new NominationView(true, 2, TargetSpec.publicPlayer(net.methanium.veiled.game.ability.TargetLifeRequirement.DEAD, true)
                     .withExclusions(List.of(new net.methanium.veiled.game.ability.TargetExclusion(nominee,

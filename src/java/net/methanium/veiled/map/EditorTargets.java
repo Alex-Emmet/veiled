@@ -39,11 +39,11 @@ public final class EditorTargets {
     private static void validate(MapDraft draft, EditorTarget target) {
         if (target.kind() == EditorTargetKind.HOUSE || target.kind() == EditorTargetKind.SEAT) {
             if (target.index() >= draft.playerSlots().size()) {
-                throw new VeiledOperationException("Player slot does not exist: " + target.index());
+                throw VeiledOperationException.translated("error.veiled.map.player_slot_missing", target.index());
             }
         } else if (target.kind() == EditorTargetKind.EXECUTION
                 && target.index() >= draft.executionPositions().size()) {
-            throw new VeiledOperationException("Execution position does not exist: " + target.index());
+            throw VeiledOperationException.translated("error.veiled.map.execution_position_missing", target.index());
         }
     }
 }

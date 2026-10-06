@@ -21,8 +21,8 @@ final class EditorCommands {
             var source = context.getSource();
             CommandManagers.require(source).fitEditorVerticalBounds(source.getPlayerOrException()).whenCompleteAsync((bounds, failure) -> {
                 if (failure != null) reportFailure(source, failure);
-                else CommandOutput.send(source, net.minecraft.network.chat.Component.literal("Proposed vertical bounds: "
-                    + bounds.minY() + " to " + bounds.maxY() + ". Scanned the current bounded area. Apply these bounds in the editor."));
+                else CommandOutput.send(source, net.minecraft.network.chat.Component.translatable(
+                    "command.veiled.map.vertical_bounds.proposed", bounds.minY(), bounds.maxY()));
             }, source.getServer());
         })));
         editor.then(Commands.literal("inspect-acoustic").executes(context -> CommandRunner.run(context,

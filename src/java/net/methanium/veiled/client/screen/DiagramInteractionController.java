@@ -83,10 +83,6 @@ final class DiagramInteractionController {
         choiceRequirement = ability.choiceRequirement();
         if (ability.selectedTarget() != null) { existingDecision = true; loadExisting(ability.selectedTarget()); }
         else if (ability.nightDecisionState() == net.methanium.veiled.game.action.NightDecisionState.PASSED) existingDecision = true;
-        if (existingDecision && ability.nightDecisionState() != net.methanium.veiled.game.action.NightDecisionState.NOT_APPLICABLE) {
-            actions.clearDecision(ability.instanceId());
-            existingDecision = false;
-        }
         beginImmediateInputIfNeeded();
     }
     void activate(PendingPromptView prompt) {

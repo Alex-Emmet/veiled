@@ -31,4 +31,32 @@ final class GlossaryMarkupAuditTest {
         });
         assertTrue(problems.isEmpty(), () -> String.join("\n", problems));
     }
+
+    @Test
+    void newRoleDescriptionsExposeRequiredTermsInEveryLocale() throws IOException {
+        for (String locale : java.util.List.of("en_us", "de_de")) {
+            var text = LocalizationParityTest.load(locale);
+
+            assertContainsTerms(text.get("role.veiled.hunter.ability"),
+                "registration", "living", "evil");
+
+            assertContainsTerms(text.get("role.veiled.devourer.ability"),
+                "living", "passing_threshold", "instigator_night_kill", "evil");
+
+            assertContainsTerms(text.get("role.veiled.plaguebearer.ability"),
+                "living", "alive_neighbour", "burdener", "accomplice", "evil");
+
+            assertContainsTerms(text.get("role.veiled.heretic.ability"),
+                "possible_role", "registration", "execution", "evil");
+
+            assertContainsTerms(text.get("role.veiled.hitman.ability"), "burdener");
+        }
+    }
+
+    private static void assertContainsTerms(String value, String... terms) {
+        for (String term : terms) {
+            assertTrue(value != null && value.contains("[[term:" + term + "|"),
+                () -> "Missing [[" + term + "]] markup in: " + value);
+        }
+    }
 }

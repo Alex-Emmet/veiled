@@ -13,14 +13,14 @@ public final class EditorRuntimeRegistry {
 
     public RuntimeMap require(UUID editor) {
         RuntimeMap runtime = runtimes.get(editor);
-        if (runtime == null) throw new VeiledOperationException("No map edit in progress.");
+        if (runtime == null) throw VeiledOperationException.translated("error.veiled.map.no_edit_in_progress");
         return runtime;
     }
 
     public RuntimeMap requireCurrent(ServerPlayer editor) {
         RuntimeMap runtime = require(editor.getUUID());
         if (editor.level() != runtime.level()) {
-            throw new VeiledOperationException("Stand in the active editor world to set map positions.");
+            throw VeiledOperationException.translated("error.veiled.map.editor_wrong_world");
         }
         return runtime;
     }

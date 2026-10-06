@@ -39,7 +39,7 @@ final class MapPreviewCoordinator {
     void gotoMap(UUID playerId, String id) {
         manager.requireWaiting();
         if (manager.mapAdmin.hasActiveSession(playerId) || manager.editorWorlds.hasPendingPreparation(playerId)) {
-            throw new VeiledOperationException("Close the editor before opening a preview.");
+            throw VeiledOperationException.translated("error.veiled.map.preview_requires_closed_editor");
         }
         MapDefinition map = manager.maps.get(id);
         ServerPlayer player = manager.server.getPlayerList().getPlayer(playerId);
@@ -95,12 +95,12 @@ final class MapPreviewCoordinator {
 
     void requireUsableMapWorld(MapDefinition map) {
         if (net.methanium.veiled.map.MapDefinitionMigration.isLegacyWorldReference(map)) {
-            throw new VeiledOperationException("Map '" + map.id() + "' still uses legacy world '"
-                + map.worldTemplateId() + "'. Migrate it with /veiled map migrate-world " + map.id() + ".");
+            throw VeiledOperationException.translated("error.veiled.map.legacy_world_reference",
+                map.id(), map.worldTemplateId());
         }
         if (manager.worldHost.templateState(map) != net.methanium.veiled.world.WorldState.AVAILABLE) {
-            throw new VeiledOperationException("Map '" + map.id() + "' is missing template "
-                + map.worldTemplateId() + "@" + map.revision() + ".");
+            throw VeiledOperationException.translated("error.veiled.map.missing_template",
+                map.id(), map.worldTemplateId() + "@" + map.revision());
         }
     }
 

@@ -250,16 +250,16 @@ public final class MeetingController {
 
     public void skipPhase() {
         if (state == MeetingState.EXECUTION_POSITIONING || state == MeetingState.EXECUTING) {
-            throw new VeiledOperationException("Execution cannot be skipped.");
+            throw VeiledOperationException.translated("error.veiled.game.execution_cannot_be_skipped");
         }
         if (state == MeetingState.FINISHED) {
-            throw new VeiledOperationException("The meeting has already finished.");
+            throw VeiledOperationException.translated("error.veiled.game.meeting_already_finished");
         }
         if (state == MeetingState.NOMINATION_PENDING || state == MeetingState.VOTING) {
-            throw new VeiledOperationException("An ongoing nomination cannot be skipped.");
+            throw VeiledOperationException.translated("error.veiled.game.nomination_cannot_be_skipped");
         }
         if (session.prompts().hasPending()) {
-            throw new VeiledOperationException("Resolve pending ability prompts before skipping the phase.");
+            throw VeiledOperationException.translated("error.veiled.game.resolve_prompts_before_skipping");
         }
         session.audit("admin_skip_phase", "MEETING:" + state);
         if (state == MeetingState.POSITIONING) {

@@ -60,7 +60,7 @@ final class MapEditCommandBuilders {
         root.then(Commands.literal("list").executes(context -> execute(context, "List player slots", () -> {
             var source = context.getSource();
             var draft = manager(source).mapAdmin().draft(source.getPlayerOrException().getUUID());
-            if (draft == null) throw new net.methanium.veiled.server.VeiledOperationException("No map edit in progress.");
+            if (draft == null) throw net.methanium.veiled.server.VeiledOperationException.translated("error.veiled.map.no_edit_in_progress");
             MapCommandFormatting.showSlots(source, draft.build());
         })));
         root.then(Commands.literal("remove").then(Commands.argument("index", IntegerArgumentType.integer(0))
@@ -188,7 +188,7 @@ final class MapEditCommandBuilders {
             .then(Commands.literal("show").executes(context -> execute(context, "Show map settings", () -> {
                 var source = context.getSource();
                 var draft = manager(source).mapAdmin().draft(source.getPlayerOrException().getUUID());
-                if (draft == null) throw new net.methanium.veiled.server.VeiledOperationException("No map edit in progress.");
+                if (draft == null) throw net.methanium.veiled.server.VeiledOperationException.translated("error.veiled.map.no_edit_in_progress");
                 send(source, MapCommandFormatting.formattedGameConfig(draft.gameDefaults()));
             })))
             .then(Commands.literal("set").then(Commands.argument("setting", StringArgumentType.word())

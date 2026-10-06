@@ -126,6 +126,15 @@ public final class PlayerViewService {
         var rules = parameters.roleRules();
         boolean publicHitmanTargets = rules.get(net.methanium.veiled.config.role.CoreRoleRuleSettings.HITMAN_PUBLIC_TARGET_LIST);
         List<String> targets = List.of();
+        /*
+         * Deliberate public information:
+         * if Hitman is possible and the configured contract is public, expose
+         * the generated contract even when no Hitman was selected.
+         *
+         * The contract is generated from actual Villager/Burdener roles and is
+         * therefore allowed to reveal those roles. Do not narrow this check to
+         * the actual roster.
+         */
         if (publicHitmanTargets && session.possibleRoleIds().contains("hitman")) {
             targets = session.memory().get(net.methanium.veiled.game.core.CoreMemoryKeys.HITMAN_CONTRACT)
                 .orElseThrow(() -> new IllegalStateException("Public Hitman contract was not initialized"))

@@ -170,7 +170,8 @@ final class MapCommandSuggestions {
             var key = net.methanium.veiled.config.GameSettingCatalog.require(
                 com.mojang.brigadier.arguments.StringArgumentType.getString(context, "setting"));
             String value = key.inputValue(key.configuredValue(draft.gameDefaults()));
-            if (CommandSuggestions.matches(builder, value)) builder.suggest(value, Component.literal("current map default"));
+            if (CommandSuggestions.matches(builder, value)) builder.suggest(value,
+                Component.translatable("command.veiled.suggestion.current_map_default"));
         } catch (Exception ignored) {
             // The setting argument may not name a valid key yet.
         }

@@ -83,9 +83,9 @@ final class MatchCommands {
     private static int showGameInfo(CommandSourceStack source) {
         GameManager manager = manager(source);
         CommandOutput.sendTranslated(source, "command.veiled.match.state", manager.state());
-        manager.matchPreparationProgress().ifPresent(progress -> CommandOutput.send(source,
-            net.minecraft.network.chat.Component.literal("Preparation: " + progress.stage() + " "
-                + progress.completed() + "/" + progress.total() + " " + progress.detail())));
+        manager.matchPreparationProgress().ifPresent(progress -> CommandOutput.sendTranslated(source,
+            "command.veiled.match.preparation", progress.stage(), progress.completed(), progress.total(),
+            progress.detail()));
         CommandOutput.sendTranslated(source, "command.veiled.match.participants", manager.waitingParticipants().size());
         CommandOutput.sendTranslated(source, "command.veiled.match.online", source.getServer().getPlayerList().getPlayers().size());
         var failedStart = manager.failedStartCleanupStatus();

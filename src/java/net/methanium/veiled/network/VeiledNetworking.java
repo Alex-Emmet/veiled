@@ -200,9 +200,8 @@ public final class VeiledNetworking {
                                 if (failure != null) {
                                     while (failure instanceof java.util.concurrent.CompletionException && failure.getCause() != null) failure = failure.getCause();
                                     sendFailure(player, "fit_vertical_bounds", new RuntimeException(failure));
-                                } else player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
-                                    "Proposed vertical bounds: " + bounds.minY() + " to " + bounds.maxY()
-                                        + ". Scanned the current bounded area. Apply these bounds in the editor."));
+                                } else player.sendSystemMessage(net.minecraft.network.chat.Component.translatable(
+                                    "command.veiled.map.vertical_bounds.proposed", bounds.minY(), bounds.maxY()));
                             }, context.server());
                         default -> manager.mapAdmin().applyAction(
                             player, payload.sessionId(), payload.revision(), payload.action());

@@ -35,7 +35,7 @@ final class MapCommandValidation {
 
     static void validateDraft(CommandSourceStack source, ServerPlayer player) {
         var status = CommandManagers.require(source).mapAdmin().status(player.getUUID());
-        if (status == null) throw new VeiledOperationException("No map edit in progress.");
+        if (status == null) throw VeiledOperationException.translated("error.veiled.map.no_edit_in_progress");
         if (status.validation().issues().isEmpty()) {
             CommandOutput.sendTranslated(source, "command.veiled.maps.draft_valid");
             return;

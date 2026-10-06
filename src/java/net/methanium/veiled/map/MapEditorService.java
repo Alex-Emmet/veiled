@@ -32,7 +32,7 @@ public final class MapEditorService {
 
     public synchronized void requireCanCreate(ServerPlayer admin, String id) {
         requireValidId(id);
-        if (sessions.containsKey(admin.getUUID())) throw new VeiledOperationException("You are already editing a map.");
+        if (sessions.containsKey(admin.getUUID())) throw VeiledOperationException.translated("error.veiled.map.already_editing");
         if (maps.getEditable(id) != null || maps.getLegacy(id) != null) {
             throw new IllegalArgumentException("Map already exists: " + id);
         }
@@ -41,7 +41,7 @@ public final class MapEditorService {
 
     public synchronized void requireCanEdit(ServerPlayer admin, String id) {
         requireValidId(id);
-        if (sessions.containsKey(admin.getUUID())) throw new VeiledOperationException("You are already editing a map.");
+        if (sessions.containsKey(admin.getUUID())) throw VeiledOperationException.translated("error.veiled.map.already_editing");
         if (maps.getEditable(id) == null) throw new IllegalArgumentException("Unknown map: " + id);
         refuseConcurrent(admin, id);
     }
@@ -119,7 +119,7 @@ public final class MapEditorService {
         MapDraft draft = session.draft();
         MapDefinition current = maps.getEditable(draft.id());
         if (session.persisted() && (current == null || current.revision() != session.baseMapRevision())) {
-            throw new VeiledOperationException("Map changed since editing began. Close the editor and reopen the map.");
+            throw VeiledOperationException.translated("error.veiled.map.changed_since_edit_start");
         }
         MapDefinition map = draft.build(session.persisted() ? session.baseMapRevision() + 1L : 1L);
         if (maps.templateUsedByOtherMap(map.worldTemplateId(), map.id())) {
@@ -163,12 +163,12 @@ public final class MapEditorService {
     public synchronized boolean hasActiveSessionFor(String mapId) { return owners.containsKey(mapId); }
 
     public synchronized void undo(ServerPlayer admin) {
-        if (!session(admin).undo()) throw new VeiledOperationException("Nothing to undo.");
+        if (!session(admin).undo()) throw VeiledOperationException.translated("error.veiled.map.nothing_to_undo");
         publishChanged(admin.getUUID());
     }
 
     public synchronized void redo(ServerPlayer admin) {
-        if (!session(admin).redo()) throw new VeiledOperationException("Nothing to redo.");
+        if (!session(admin).redo()) throw VeiledOperationException.translated("error.veiled.map.nothing_to_redo");
         publishChanged(admin.getUUID());
     }
 
@@ -184,10 +184,10 @@ public final class MapEditorService {
             long observedRevision, MapEditorAction action) {
         MapEditorSession current = session(admin);
         if (!current.sessionId().equals(sessionId)) {
-            throw new VeiledOperationException("This map editor session is no longer active.");
+            throw VeiledOperationException.translated("error.veiled.map.editor_session_inactive");
         }
         if (!(action instanceof MapEditorAction.Goto) && observedRevision != current.draftRevision()) {
-            throw new VeiledOperationException("The map changed since this editor action was created.");
+            throw VeiledOperationException.translated("error.veiled.map.editor_action_stale");
         }
         switch (action) {
             case MapEditorAction.Place value -> place(admin, value.target());
@@ -211,17 +211,17 @@ public final class MapEditorService {
             case MapEditorAction.SetDisplayName value -> setDisplayName(admin, value.name());
             case MapEditorAction.SetGameDefault value -> setGameDefault(admin, value.setting(), value.value());
             case MapEditorAction.Save ignored ->
-                throw new VeiledOperationException("This editor action is handled by the map administration service.");
+                throw VeiledOperationException.translated("error.veiled.map.action_handled_elsewhere");
             case MapEditorAction.SaveDraft ignored ->
-                throw new VeiledOperationException("This editor action is handled by the map administration service.");
+                throw VeiledOperationException.translated("error.veiled.map.action_handled_elsewhere");
             case MapEditorAction.SaveAndExit ignored ->
-                throw new VeiledOperationException("This editor action is handled by the map administration service.");
+                throw VeiledOperationException.translated("error.veiled.map.action_handled_elsewhere");
             case MapEditorAction.Cancel ignored ->
-                throw new VeiledOperationException("This editor action is handled by the map administration service.");
+                throw VeiledOperationException.translated("error.veiled.map.action_handled_elsewhere");
             case MapEditorAction.InspectAcoustic ignored ->
-                throw new VeiledOperationException("This editor action is handled by the map administration service.");
+                throw VeiledOperationException.translated("error.veiled.map.action_handled_elsewhere");
             case MapEditorAction.FitVerticalBounds ignored ->
-                throw new VeiledOperationException("This editor action is handled by the map administration service.");
+                throw VeiledOperationException.translated("error.veiled.map.action_handled_elsewhere");
         }
     }
 
@@ -263,13 +263,13 @@ public final class MapEditorService {
     private PositionRegion requireTarget(ServerPlayer admin, EditorTarget target) {
         MapDraft value = draft(admin);
         PositionRegion region = EditorTargets.get(value, target);
-        if (region == null) throw new VeiledOperationException("Target has not been placed: " + target.validationPath());
+        if (region == null) throw VeiledOperationException.translated("error.veiled.map.target_not_placed", target.validationPath());
         return region;
     }
 
     public synchronized net.methanium.veiled.map.validation.ValidationReport validationReport(ServerPlayer admin) {
         MapDraft draft = editing(admin.getUUID());
-        if (draft == null) throw new VeiledOperationException("No map edit in progress.");
+        if (draft == null) throw VeiledOperationException.translated("error.veiled.map.no_edit_in_progress");
         var report = validation(draft.build(), admin.getUUID());
         publishChanged(admin.getUUID());
         return report;
@@ -292,7 +292,7 @@ public final class MapEditorService {
 
     private void refuseConcurrent(ServerPlayer admin, String id) {
         UUID owner = owners.get(id);
-        if (owner != null && !owner.equals(admin.getUUID())) throw new VeiledOperationException("Map is already being edited.");
+        if (owner != null && !owner.equals(admin.getUUID())) throw VeiledOperationException.translated("error.veiled.map.already_edited");
     }
 
     private static void requireValidId(String id) {
@@ -334,7 +334,7 @@ public final class MapEditorService {
         editorWorlds.requireCurrent(admin);
         MapDraft draft = draft(admin);
         CircularPlayArea area = draft.playArea();
-        if (area == null) throw new VeiledOperationException("Set the play-area radius before moving its center.");
+        if (area == null) throw VeiledOperationException.translated("error.veiled.map.set_play_area_first");
         mutate(admin, value -> value.setPlayArea(new CircularPlayArea(admin.getX(), admin.getZ(), area.radius())));
     }
     public synchronized int addSlot(ServerPlayer admin) {
@@ -459,13 +459,13 @@ public final class MapEditorService {
 
     private MapEditorSession session(ServerPlayer admin) {
         MapEditorSession session = sessions.get(admin.getUUID());
-        if (session == null) throw new VeiledOperationException("No map edit in progress.");
+        if (session == null) throw VeiledOperationException.translated("error.veiled.map.no_edit_in_progress");
         return session;
     }
 
     private MapDraft draft(ServerPlayer admin) {
         MapDraft draft = editing(admin.getUUID());
-        if (draft == null) throw new VeiledOperationException("No map edit in progress.");
+        if (draft == null) throw VeiledOperationException.translated("error.veiled.map.no_edit_in_progress");
         return draft;
     }
 

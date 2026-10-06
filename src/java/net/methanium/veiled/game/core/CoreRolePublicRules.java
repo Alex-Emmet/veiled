@@ -17,12 +17,20 @@ public final class CoreRolePublicRules {
             PublicRuleArgumentView.number("count", values.get(net.methanium.veiled.config.role.CoreRoleRuleSettings.HITMAN_TARGET_LIST_LENGTH)),
             PublicRuleArgumentView.translation("visibility", "letter.veiled.roster.visibility." +
                 (values.get(net.methanium.veiled.config.role.CoreRoleRuleSettings.HITMAN_PUBLIC_TARGET_LIST) ? "public" : "private"))));
+        result.add(rule("hitman", "hitman_progress", PublicRuleArgumentView.translation("mode",
+            "letter.veiled.roster.setting." +
+                (values.get(net.methanium.veiled.config.role.CoreRoleRuleSettings.HITMAN_SHOW_PROGRESS) ? "enabled" : "disabled"))));
         result.add(rule("hunter", "hunter_threshold", PublicRuleArgumentView.number("count",
             values.get(net.methanium.veiled.config.role.CoreRoleRuleSettings.HUNTER_TROPHY_THRESHOLD))));
         result.add(rule("devourer", "devourer_threshold", PublicRuleArgumentView.number("count",
             values.get(net.methanium.veiled.config.role.CoreRoleRuleSettings.DEVOURER_WIN_THRESHOLD))));
-        result.add(rule("plaguebearer", "plague_interval", PublicRuleArgumentView.number("count",
-            values.get(net.methanium.veiled.config.role.CoreRoleRuleSettings.PLAGUE_INFECTION_INTERVAL))));
+        int plagueInterval = values.get(net.methanium.veiled.config.role.CoreRoleRuleSettings.PLAGUE_INFECTION_INTERVAL);
+        if (plagueInterval == 0) {
+            result.add(rule("plaguebearer", "plague_interval_once"));
+        } else {
+            result.add(rule("plaguebearer", "plague_interval_repeat",
+                PublicRuleArgumentView.number("count", plagueInterval)));
+        }
         result.add(rule("plaguebearer", "plague_spread", PublicRuleArgumentView.translation("mode",
             "letter.veiled.roster.plague_spread." + (values.get(net.methanium.veiled.config.role.CoreRoleRuleSettings.PLAGUE_SPREAD_BOTH_DIRECTIONS) ? "both" : "one"))));
         result.add(rule("martyr", "martyr_day", PublicRuleArgumentView.number("day",

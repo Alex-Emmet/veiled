@@ -315,8 +315,8 @@ public final class GameManager {
         var selectedPosition = player.blockPosition().immutable();
         return compileCurrentEditorAcoustics(player).thenAccept(topology -> {
             int rendered = net.methanium.veiled.acoustic.AcousticEditorTools.showRoom(player, topology, selectedPosition);
-            player.sendSystemMessage(net.minecraft.network.chat.Component.literal("Rendered " + rendered
-                + " nearby room faces. Blue: boundary, orange: room border, green: portal, purple: vertical limit."));
+            player.sendSystemMessage(net.minecraft.network.chat.Component.translatable(
+                "command.veiled.map.acoustic.room_rendered", rendered));
         });
     }
 
@@ -326,10 +326,10 @@ public final class GameManager {
     }
 
     private java.util.concurrent.CompletableFuture<net.methanium.veiled.acoustic.AcousticTopology> compileCurrentEditorAcoustics(ServerPlayer player) {
-        if (!canModifyEditorWorld(player)) throw new VeiledOperationException("Enter your active editor world first.");
+        if (!canModifyEditorWorld(player)) throw VeiledOperationException.translated("error.veiled.map.editor_world_required");
         var runtime = editorRuntimes.requireCurrent(player);
         var status = mapAdmin.status(player.getUUID());
-        if (status == null) throw new VeiledOperationException("No active editor session.");
+        if (status == null) throw VeiledOperationException.translated("error.veiled.map.no_active_editor_session");
         long draftRevision = status.draftRevision();
         long worldRevision = editorRuntimes.worldRevision(player.getUUID());
         var definition = status.definition();
@@ -339,9 +339,9 @@ public final class GameManager {
             if (current == null || !current.sessionId().equals(status.sessionId())
                     || editorRuntimes.get(player.getUUID()) != runtime || current.draftRevision() != draftRevision
                     || editorRuntimes.worldRevision(player.getUUID()) != worldRevision) {
-                throw new VeiledOperationException("The map changed while acoustics were being inspected.");
+                throw VeiledOperationException.translated("error.veiled.map.stale_while_inspecting");
             }
-            if (!canModifyEditorWorld(player)) throw new VeiledOperationException("Enter your active editor world first.");
+            if (!canModifyEditorWorld(player)) throw VeiledOperationException.translated("error.veiled.map.editor_world_required");
             return topology;
         });
     }
@@ -466,13 +466,13 @@ public final class GameManager {
             }
             case NIGHT_RESOLUTION -> {
                 if (!active.prompts().hasPending()) {
-                    throw new VeiledOperationException("Night resolution is not waiting for a prompt.");
+                    throw VeiledOperationException.translated("error.veiled.game.night_not_awaiting_prompt");
                 }
                 int forced = active.prompts().forceResolveAccordingToPolicy();
-                if (forced == 0) throw new VeiledOperationException("The prompt recovery policy requires a player choice.");
+                if (forced == 0) throw VeiledOperationException.translated("error.veiled.game.prompt_recovery_requires_choice");
                 active.audit("admin_force_night_prompts", Integer.toString(forced));
             }
-            default -> throw new VeiledOperationException("The game is not waiting on night input.");
+            default -> throw VeiledOperationException.translated("error.veiled.game.not_waiting_for_night_input");
         }
         active.views().publishAll();
     }
@@ -504,10 +504,9 @@ public final class GameManager {
     void requireWaiting() {
         if (isWaitingOperational()) return;
         if (session() != null) throw new GameRuleException("WAITING_STATE_REQUIRED");
-        if (startup.pendingMatchStart != null) throw new VeiledOperationException("A match map is still loading");
-        throw new VeiledOperationException(List.of(
-            "A failed match startup is still being cleaned up. Runtime: "
-                + shutdown.failedStartCleanupStatus().orElseThrow().runtimeId()));
+        if (startup.pendingMatchStart != null) throw VeiledOperationException.translated("error.veiled.map.match_map_still_loading");
+        throw VeiledOperationException.translated("error.veiled.match.cleanup_pending",
+            shutdown.failedStartCleanupStatus().orElseThrow().runtimeId());
     }
 
     public java.util.Optional<FailedStartCleanupStatus> failedStartCleanupStatus() { return shutdown.failedStartCleanupStatus(); }

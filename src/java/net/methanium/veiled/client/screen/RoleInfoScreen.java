@@ -36,11 +36,15 @@ public final class RoleInfoScreen extends VeiledSubScreen implements GameSetting
     @Override
     protected void init() {
         addSetupControls();
-        if (!roleSettings().isEmpty()) addRenderableWidget(Button.builder(Component.translatable("screen.veiled.role.configure"),
-            ignored -> minecraft.gui.setScreen(new GameSettingListScreen(this,
-                Component.translatable("screen.veiled.role.rules", VeiledRoleText.roleName(role)),
-                key -> key.ownerRoleId().filter(role.id()::equals).isPresent())))
-            .bounds(width / 2 - 150, 70, 300, 20).build());
+        if (!roleSettings().isEmpty()) {
+            Button configure = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.role.configure"),
+                ignored -> minecraft.gui.setScreen(new GameSettingListScreen(this,
+                    Component.translatable("screen.veiled.role.rules", VeiledRoleText.roleName(role)),
+                    key -> key.ownerRoleId().filter(role.id()::equals).isPresent())))
+                .bounds(width / 2 - 150, 70, 300, 20).build());
+            configure.setTooltip(net.minecraft.client.gui.components.Tooltip.create(
+                Component.translatable("tooltip.veiled.role.configure")));
+        }
         addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), ignored -> goBack())
             .bounds(width / 2 - 100, height - 34, 200, 20).build());
     }
@@ -52,6 +56,8 @@ public final class RoleInfoScreen extends VeiledSubScreen implements GameSetting
                 ? "screen.veiled.roster_setup.disable" : "screen.veiled.roster_setup.enable"), ignored ->
             ClientPlayNetworking.send(new SetRoleEnabledPayload(role.id(), !entry.enabled())))
             .bounds(width / 2 + 46, 32, 104, 20).build();
+        toggle.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable(
+            entry.enabled() ? "tooltip.veiled.roster.role.disable" : "tooltip.veiled.roster.role.enable")));
         addRenderableWidget(toggle);
     }
 

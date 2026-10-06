@@ -96,8 +96,11 @@ final class MatchStartupCoordinator {
     void startGame(UUID initiatedBy) {
         manager.requireWaiting();
         GameStartCheck check = checkStart();
-        if (!check.ready()) throw new VeiledOperationException(check.issues().stream()
-            .filter(issue -> issue.severity() == IssueSeverity.ERROR).map(ValidationIssue::diagnostic).toList());
+        if (!check.ready()) throw VeiledOperationException.of("Match start blocked by validation issues",
+            check.issues().stream().filter(issue -> issue.severity() == IssueSeverity.ERROR)
+                .map(issue -> (net.minecraft.network.chat.Component) net.minecraft.network.chat.Component.translatable(
+                    issue.translationKey(), issue.arguments().toArray()))
+                .toList());
         manager.connections.resetHands();
         List<UUID> participants = List.copyOf(check.players());
         Set<UUID> connectedParticipants = Set.copyOf(check.connectedPlayers());
@@ -117,6 +120,12 @@ final class MatchStartupCoordinator {
         List<String> rosterErrors = net.methanium.veiled.game.role.RosterPreflight.validate(
             rosterConfiguration, preparedRoster, manager.content);
         if (!rosterErrors.isEmpty()) throw new IllegalStateException("RosterPlanner produced an invalid roster: " + rosterErrors);
+        if (rosterConfiguration.possibleRoleIds().contains("hitman")
+                && parameters.roleRules().get(net.methanium.veiled.config.role.CoreRoleRuleSettings.HITMAN_TARGET_LIST_LENGTH)
+                    > preparedRoster.actualCounts().villagers() + preparedRoster.actualCounts().burdeners()) {
+            throw new IllegalStateException(
+                "Preflight accepted a Hitman contract that the allocated roster cannot satisfy");
+        }
         MatchId matchId = MatchId.create();
         PendingMatchStart pending = new PendingMatchStart(matchId, initiatedBy, manager.server.getTickCount());
         cancelPendingMatchStart = false;
@@ -191,21 +200,26 @@ final class MatchStartupCoordinator {
             pending.matchId(), pending.session(), pending.runtime(), tick);
         String message = (cancelled ? "Map preparation cancelled" : "Map preparation timed out")
             + " during " + pending.progress().stage();
-        notifyInitiator(pending, message);
+        notifyInitiator(pending, net.minecraft.network.chat.Component.translatable(cancelled
+            ? "command.veiled.match.preparation_cancelled"
+            : "command.veiled.match.preparation_timeout",
+            pending.progress().stage().name()));
         if (cleanup != null) net.methanium.veiled.Veiled.LOGGER.error(message, cleanup);
         else if (!cancelled) net.methanium.veiled.Veiled.LOGGER.error(message);
     }
 
-    private void notifyInitiator(PendingMatchStart pending, String message) {
+    private void notifyInitiator(PendingMatchStart pending, net.minecraft.network.chat.Component message) {
         if (pending.initiatedBy == null) return;
         var player = manager.server.getPlayerList().getPlayer(pending.initiatedBy);
-        if (player != null) player.sendSystemMessage(net.minecraft.network.chat.Component.literal(message));
+        if (player != null) player.sendSystemMessage(message);
     }
 
     private void reportStartFailure(PendingMatchStart pending, Throwable failure) {
         Throwable root = failure;
         while (root instanceof java.util.concurrent.CompletionException && root.getCause() != null) root = root.getCause();
-        notifyInitiator(pending, "Could not start match during " + pending.progress().stage() + ": " + root.getMessage());
+        notifyInitiator(pending, net.minecraft.network.chat.Component.translatable(
+            "command.veiled.match.start_failed", pending.progress().stage().name(),
+            String.valueOf(root.getMessage())));
         net.methanium.veiled.Veiled.LOGGER.error("Could not start match {} during {}", pending.matchId(), pending.progress().stage(), root);
     }
 
@@ -248,12 +262,38 @@ final class MatchStartupCoordinator {
             issues.addAll(manager.configuration.matchMapIssues(map, playerCount));
             GameConfig effective = manager.configuration.resolveGameConfig(map,
                 manager.configuration.waitingConfig.gameOverrides());
-            net.methanium.veiled.config.MatchGameConfigValidator.issues(
-                effective, rosterConfiguration, playerCount).forEach(issue -> issues.add(
-                    new ValidationIssue(IssueSeverity.ERROR, "game_config." + issue.code(),
-                        issue.settingId(), issue.arguments())));
+            var matchConfigIssues = net.methanium.veiled.config.MatchGameConfigValidator.issues(
+                effective, rosterConfiguration, playerCount);
+            matchConfigIssues.forEach(issue -> issues.add(
+                new ValidationIssue(IssueSeverity.ERROR, "game_config." + issue.code(),
+                    issue.settingId(), issue.arguments())));
+            if (matchConfigIssues.stream().noneMatch(issue -> issue.code().startsWith("hitman_"))) {
+                issues.addAll(hitmanContractIssues(rosterConfiguration, playerCount, effective));
+            }
         }
         return new GameStartCheck(participants, roster.connectedParticipants(), roster.names(), issues);
+    }
+
+    /*
+     * A public Hitman contract is generated whenever Hitman is possible, so the
+     * configured contract length must fit every legal public roster scenario,
+     * not just the largest one.
+     */
+    private List<ValidationIssue> hitmanContractIssues(RosterConfiguration rosterConfiguration,
+            int playerCount, GameConfig effectiveConfig) {
+        if (!rosterConfiguration.possibleRoleIds().contains("hitman")
+                || !ConfigValidator.errors(manager.configuration.waitingConfig).isEmpty()) {
+            return List.of();
+        }
+        int contractLength = net.methanium.veiled.game.MatchParameters
+            .snapshot(effectiveConfig, rosterConfiguration).roleRules()
+            .get(net.methanium.veiled.config.role.CoreRoleRuleSettings.HITMAN_TARGET_LIST_LENGTH);
+        int minimumEligible = manager.configuration.minimumHitmanEligibleSlots(rosterConfiguration, playerCount);
+        if (contractLength > minimumEligible) {
+            return List.of(new ValidationIssue(IssueSeverity.ERROR, "game.hitman.contract_too_large", "config",
+                List.of(Integer.toString(contractLength), Integer.toString(minimumEligible))));
+        }
+        return List.of();
     }
 
     List<String> startErrors() {

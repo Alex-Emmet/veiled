@@ -75,11 +75,13 @@ public final class GameSettingListScreen extends VeiledSubScreen implements Game
 
     private void addBooleanEditor(GameSettingEntryView entry, int y) {
         boolean current = Boolean.parseBoolean(draft.value(entry));
-        addRenderableWidget(Button.builder(Component.translatable(current
+        Button toggle = Button.builder(Component.translatable(current
                 ? "screen.veiled.settings.enabled" : "screen.veiled.settings.disabled"), button -> {
             draft.edit(entry.id(), Boolean.toString(!current));
             refresh();
-        }).bounds(width / 2 - 150, y + 18, 220, 20).build());
+        }).bounds(width / 2 - 150, y + 18, 220, 20).build();
+        settingTooltip(entry).ifPresent(tooltip -> toggle.setTooltip(Tooltip.create(tooltip)));
+        addRenderableWidget(toggle);
     }
 
     private void addTextEditor(GameSettingEntryView entry,
@@ -89,10 +91,17 @@ public final class GameSettingListScreen extends VeiledSubScreen implements Game
             value.setValue(draft.value(entry));
             if (definition.type() == net.methanium.veiled.config.GameSettingType.TICKS)
                 value.setTooltip(Tooltip.create(Component.translatable("screen.veiled.game_settings.duration_hint")));
+            else settingTooltip(entry).ifPresent(tooltip -> value.setTooltip(Tooltip.create(tooltip)));
             addRenderableWidget(value);
             value.setResponder(text -> {
                 draft.edit(entry.id(), text); reset.active = true; updateApply();
             });
+    }
+
+    private static java.util.Optional<Component> settingTooltip(GameSettingEntryView entry) {
+        String key = "setting.veiled." + snakeCase(entry.id()) + ".tooltip";
+        return net.minecraft.locale.Language.getInstance().has(key)
+            ? java.util.Optional.of(Component.translatable(key)) : java.util.Optional.empty();
     }
 
     private void updateApply() {
@@ -116,10 +125,22 @@ public final class GameSettingListScreen extends VeiledSubScreen implements Game
         int perPage = Math.max(1, (height - 150) / 70), start = page * perPage;
         for (int i = start; i < Math.min(entries.size(), start + perPage); i++) {
             var entry = entries.get(i); int y = 52 + (i - start) * 70;
+            var definition = net.methanium.veiled.config.GameSettingCatalog.require(entry.id());
             graphics.text(font, Component.translatable("setting.veiled." + snakeCase(entry.id())), width / 2 - 150, y, 0xFFFFFFFF, false);
             graphics.text(font, Component.translatable(entry.overridden()
                     ? "screen.veiled.settings.custom_default" : "screen.veiled.game_settings.using_map_default", entry.mapDefault()),
                 width / 2 - 150, y + 42, 0xFFAAAAAA, false);
+            boolean automatic = definition.ownerRoleId().isPresent()
+                && entry.inputValue().equals("0")
+                && definition.type() == net.methanium.veiled.config.GameSettingType.INTEGER;
+            boolean effectiveDiffers = definition.type() != net.methanium.veiled.config.GameSettingType.TICKS
+                && !entry.effectiveValue().equals(entry.inputValue());
+            if (!draft.invalid(entry.id()) && (automatic || effectiveDiffers))
+                graphics.text(font,
+                    Component.translatable(automatic
+                        ? "screen.veiled.game_settings.automatic_value"
+                        : "screen.veiled.game_settings.effective_value", entry.effectiveValue()),
+                    width / 2 - 150, y + 54, 0xFFAAAAAA, false);
             if (draft.invalid(entry.id()))
                 graphics.text(font, Component.translatable("screen.veiled.game_settings.invalid_value"),
                     width / 2 - 150, y + 54, 0xFFFF5555, false);

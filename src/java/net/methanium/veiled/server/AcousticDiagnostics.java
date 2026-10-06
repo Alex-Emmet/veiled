@@ -27,7 +27,7 @@ final class AcousticDiagnostics {
 
     static List<String> distance(GameManager manager, ServerPlayer speaker, ServerPlayer listener) {
         var active = manager.startup.activeMatch;
-        if (active == null) throw new VeiledOperationException("No active acoustic runtime.");
+        if (active == null) throw VeiledOperationException.translated("error.veiled.map.no_active_acoustic_runtime");
         var runtime = active.runtime().acoustics();
         int cost = runtime.cost(speaker.getUUID(), listener.getUUID());
         var trace = runtime.trace(speaker.getUUID(), listener.getUUID());

@@ -13,6 +13,7 @@ import net.methanium.veiled.game.ability.AbilityTrigger;
 import net.methanium.veiled.game.ability.ActionVisibility;
 import net.methanium.veiled.game.ability.AbilityTarget;
 import net.methanium.veiled.game.ability.ResolutionStep;
+import net.methanium.veiled.game.ability.TargetExclusion;
 import net.methanium.veiled.game.ability.TargetInputKind;
 import net.methanium.veiled.game.ability.TargetSpec;
 import net.methanium.veiled.game.ability.TargetRules;
@@ -22,7 +23,6 @@ import net.methanium.veiled.game.action.LethalPolicy;
 import net.methanium.veiled.game.action.RoleMemoryEffect;
 import net.methanium.veiled.game.action.StatusApplication;
 import net.methanium.veiled.game.death.AttackKind;
-import net.methanium.veiled.game.role.RoleArchetype;
 
 public final class CoreNextRoleAbilities {
     private CoreNextRoleAbilities() {}
@@ -75,7 +75,8 @@ public final class CoreNextRoleAbilities {
         AbilityBuilders.requiredNightAction("devourer_devour", (context, target) ->
                 TargetRules.LIVING_PLAYER.valid(context, target)
                     && sessionCanDevour(context.session(), context.actor().id(), target),
-            TargetSpec.player(true, false), AbilityAvailability.NOT_FIRST_NIGHT, 1,
+            TargetSpec.player(true, false), CoreNextRoleAbilities::devourerTargetSpec,
+            AbilityAvailability.NOT_FIRST_NIGHT, 1,
             UseResetPolicy.EACH_NIGHT, ResolutionStep.INFORMATION_MODIFIERS,
             (context, intent, effects) -> {
                 effects.status(new StatusApplication(intent.actorId(),
@@ -117,11 +118,17 @@ public final class CoreNextRoleAbilities {
     }
 
     private static void registerPlaguebearer() {
-        AbilityBuilders.requiredNightAction("plaguebearer_infect", TargetRules.LIVING_PLAYER,
-            TargetSpec.player(true, false), CoreNextRoleParameters::infectionNight, 1,
+        AbilityBuilders.requiredNightAction("plaguebearer_infect", (context, target) -> {
+                    if (!TargetRules.LIVING_PLAYER.valid(context, target)) return false;
+                    if (!(target instanceof AbilityTarget.PlayerTarget selected)) return false;
+                    var player = context.session().player(selected.playerId());
+                    return !PlagueInfection.infectedBy(context.session(), player, context.actor().id());
+                },
+            TargetSpec.player(true, false), CoreNextRoleAbilities::plaguebearerTargetSpec,
+            CoreNextRoleParameters::infectionNight, 1,
             UseResetPolicy.EACH_NIGHT, ResolutionStep.PROTECTION_AND_LETHAL, (context, intent, effects) -> {
                 var target = context.session().player(((AbilityTarget.PlayerTarget) intent.target()).playerId());
-                infect(context, effects, intent.actorId(), target);
+                PlagueInfection.apply(effects, intent.actorId(), target);
                 return true;
             });
     }
@@ -345,35 +352,43 @@ public final class CoreNextRoleAbilities {
             net.methanium.veiled.game.ability.TriggerInteraction.AUTOMATIC,
             net.methanium.veiled.game.ability.PromptVisibility.PRIVATE, (context, intent, effects) -> {
                 var owner = context.session().player(intent.actorId());
-                var infected = context.session().players().stream().filter(net.methanium.veiled.game.player.GamePlayer::alive)
-                    .filter(player -> context.session().statuses().find(player, CoreStatuses.PLAGUE_INFECTED, owner.id()).isPresent())
+                // Snapshot: a player infected during this evening does not become a new spread source.
+                var spreaders = context.session().players().stream()
+                    .filter(net.methanium.veiled.game.player.GamePlayer::alive)
+                    .filter(player -> PlagueInfection.infectedBy(context.session(), player, owner.id()))
                     .toList();
                 Set<UUID> spreadTargets = new LinkedHashSet<>();
-                for (var spreader : infected) spreadNeighbors(context, spreader).stream()
+                for (var spreader : spreaders) spreadNeighbors(context, spreader).stream()
                     .filter(net.methanium.veiled.game.player.GamePlayer::alive)
+                    .filter(target -> !PlagueInfection.infectedBy(context.session(), target, owner.id()))
                     .map(net.methanium.veiled.game.player.GamePlayer::id).forEach(spreadTargets::add);
                 for (UUID targetId : spreadTargets)
-                    infect(context, effects, owner.id(), context.session().player(targetId));
+                    PlagueInfection.apply(effects, owner.id(), context.session().player(targetId));
                 return true;
             });
+    }
+
+    private static TargetSpec devourerTargetSpec(net.methanium.veiled.game.ability.TargetSpecContext context) {
+        List<TargetExclusion> exclusions = context.session().players().stream()
+            .filter(player -> context.session().statuses()
+                .find(player, CoreStatuses.DEVOURED, context.actor().id()).isPresent())
+            .map(player -> new TargetExclusion(player.id(), "tooltip.veiled.target.already_devoured"))
+            .toList();
+        return TargetSpec.player(true, false).withExclusions(exclusions);
+    }
+
+    private static TargetSpec plaguebearerTargetSpec(net.methanium.veiled.game.ability.TargetSpecContext context) {
+        List<TargetExclusion> exclusions = context.session().players().stream()
+            .filter(player -> PlagueInfection.infectedBy(context.session(), player, context.actor().id()))
+            .map(player -> new TargetExclusion(player.id(), "tooltip.veiled.target.already_plague_infected"))
+            .toList();
+        return TargetSpec.player(true, false).withExclusions(exclusions);
     }
 
     private static boolean sessionCanDevour(net.methanium.veiled.game.GameSession session, UUID owner,
             AbilityTarget target) {
         if (!(target instanceof AbilityTarget.PlayerTarget selected)) return false;
         return session.statuses().find(session.player(selected.playerId()), CoreStatuses.DEVOURED, owner).isEmpty();
-    }
-
-    private static void infect(net.methanium.veiled.game.action.ResolutionContext context,
-            net.methanium.veiled.game.action.ResolutionAccumulator effects, UUID plaguebearer,
-            net.methanium.veiled.game.player.GamePlayer target) {
-        if (context.session().statuses().find(target, CoreStatuses.PLAGUE_INFECTED, plaguebearer).isPresent()) return;
-        effects.status(new StatusApplication(plaguebearer, target.id(), CoreStatuses.PLAGUE_INFECTED, 0,
-            new net.methanium.veiled.game.status.StatusLifetime.SourceDeath()));
-        RoleArchetype archetype = target.role().definition().archetype();
-        if (archetype == RoleArchetype.BURDENER || archetype == RoleArchetype.ACCOMPLICE)
-            effects.lethal(new LethalAttempt(plaguebearer, target.id(), "plague_infection",
-                AttackKind.SPECIAL, LethalPolicy.NORMAL));
     }
 
     private static List<net.methanium.veiled.game.player.GamePlayer> spreadNeighbors(

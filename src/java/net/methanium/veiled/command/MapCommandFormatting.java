@@ -16,7 +16,7 @@ final class MapCommandFormatting {
 
     static int showDraft(CommandSourceStack source, ServerPlayer player) {
         var status = CommandManagers.require(source).mapAdmin().status(player.getUUID());
-        if (status == null) throw new VeiledOperationException("No map edit in progress.");
+        if (status == null) throw VeiledOperationException.translated("error.veiled.map.no_edit_in_progress");
         MapDefinition draft = status.definition();
         long errors = status.validation().issues().stream()
             .filter(issue -> issue.severity() == net.methanium.veiled.map.validation.IssueSeverity.ERROR).count();
@@ -50,7 +50,7 @@ final class MapCommandFormatting {
 
     static int showDraftPositions(CommandSourceStack source, ServerPlayer player, String kind) {
         var draft = CommandManagers.require(source).mapAdmin().draft(player.getUUID());
-        if (draft == null) throw new VeiledOperationException("No map edit in progress.");
+        if (draft == null) throw VeiledOperationException.translated("error.veiled.map.no_edit_in_progress");
         List<PositionRegion> positions = switch (kind) {
             case "house" -> draft.playerSlots().stream().map(PlayerSlot::house).toList();
             case "seat" -> draft.playerSlots().stream().map(PlayerSlot::meetingSeat).toList();
@@ -68,7 +68,7 @@ final class MapCommandFormatting {
     }
 
     static int showMapInfo(CommandSourceStack source, MapDefinition map) {
-        if (map == null) throw new VeiledOperationException("Map not found or no map selected.");
+        if (map == null) throw VeiledOperationException.translated("error.veiled.map.not_found");
         CommandOutput.sendTranslated(source, "command.veiled.maps.draft", map.id(), map.displayName());
         CommandOutput.sendTranslated(source, "command.veiled.maps.template", map.worldTemplateId());
         CommandOutput.sendTranslated(source, "command.veiled.maps.play_area", map.playArea() == null

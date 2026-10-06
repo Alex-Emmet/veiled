@@ -97,12 +97,12 @@ public final class MapEditorWorldController {
         maps.requireCanEdit(editor, mapId);
         MapDefinition definition = repository.requireEditable(mapId);
         if (MapDefinitionMigration.isLegacyWorldReference(definition)) {
-            throw new VeiledOperationException("Map '" + mapId + "' still references the legacy Minecraft dimension '"
-                + definition.worldTemplateId() + "'. Migrate its world before editing it.");
+            throw VeiledOperationException.translated("error.veiled.map.legacy_dimension_reference",
+                mapId, definition.worldTemplateId());
         }
         if (worlds.templateState(definition) != net.methanium.veiled.world.WorldState.AVAILABLE) {
-            throw new VeiledOperationException("Map '" + mapId + "' is missing template "
-                + definition.worldTemplateId() + "@" + definition.revision());
+            throw VeiledOperationException.translated("error.veiled.map.missing_template",
+                mapId, definition.worldTemplateId() + "@" + definition.revision());
         }
         queue(editor, mapId, worlds.createEditorWorldAsync(definition, editor.getUUID()),
             runtime -> openExistingEditor(editor, mapId, runtime, definition));
@@ -111,7 +111,7 @@ public final class MapEditorWorldController {
     public void migrateLegacy(ServerPlayer administrator, String mapId) {
         MapDefinition legacy = repository.requireForMigration(mapId);
         if (!MapDefinitionMigration.isLegacyWorldReference(legacy)) {
-            throw new VeiledOperationException("Map does not use a legacy world reference");
+            throw VeiledOperationException.translated("error.veiled.map.not_legacy_world");
         }
         requireNoPending(administrator, mapId);
         MapDefinition migrated = new MapDefinition(MapDefinition.CURRENT_SCHEMA, legacy.id(), legacy.displayName(),
@@ -121,7 +121,7 @@ public final class MapEditorWorldController {
         queue(administrator, mapId, worlds.createMigrationWorldAsync(legacy, administrator.getUUID()),
             runtime -> {
                 revisionCommitter.commitDraft(runtime, migrated, () -> repository.save(migrated));
-                administrator.sendSystemMessage(Component.literal("Migrated map '" + mapId + "' to a Veiled template."));
+                administrator.sendSystemMessage(Component.translatable("command.veiled.map.migrated", mapId));
             }, false);
     }
 
@@ -144,7 +144,7 @@ public final class MapEditorWorldController {
         maps.requireCanCreate(editor, targetId);
         MapDefinition source = repository.require(sourceId);
         if (worlds.templateState(source) != net.methanium.veiled.world.WorldState.AVAILABLE) {
-            throw new VeiledOperationException("Source map template is unavailable");
+            throw VeiledOperationException.translated("error.veiled.map.source_template_unavailable");
         }
         queue(editor, targetId, worlds.createForkEditorWorldAsync(source, targetId, editor.getUUID()), runtime -> {
             MapDraft draft = MapDraft.fork(targetId, source);
@@ -199,9 +199,9 @@ public final class MapEditorWorldController {
     }
 
     private void requireNoPending(ServerPlayer editor, String mapId) {
-        if (pending.containsKey(editor.getUUID())) throw new VeiledOperationException("An editor world is already loading.");
+        if (pending.containsKey(editor.getUUID())) throw VeiledOperationException.translated("error.veiled.map.editor_world_loading");
         if (pending.values().stream().anyMatch(value -> value.mapId.equals(mapId))) {
-            throw new VeiledOperationException("Map is already being prepared for editing.");
+            throw VeiledOperationException.translated("error.veiled.map.preparing_for_edit");
         }
     }
 
@@ -240,7 +240,7 @@ public final class MapEditorWorldController {
     public void tick() {
         for (var save : java.util.List.copyOf(pendingSaves.values())) {
             if (server.getTickCount() - save.startedTick > worlds.preparationTimeouts().acousticTicks()) {
-                save.result.completeExceptionally(new VeiledOperationException("Map acoustic compilation timed out."));
+                save.result.completeExceptionally(VeiledOperationException.translated("error.veiled.map.acoustic_compilation_timeout"));
                 worlds.cancelPreparation(save.runtime);
             }
         }
@@ -260,8 +260,9 @@ public final class MapEditorWorldController {
                 }
             } catch (RuntimeException failure) {
                 net.methanium.veiled.Veiled.LOGGER.error("Could not prepare editor world for {}", work.mapId, failure);
-                work.editor.sendSystemMessage(Component.literal(
-                    (work.prepare ? "Could not open map editor: " : "Could not migrate map: ") + failure.getMessage()));
+                work.editor.sendSystemMessage(Component.translatable(
+                    work.prepare ? "command.veiled.map.editor_open_failed" : "command.veiled.map.migration_failed",
+                    String.valueOf(failure.getMessage())));
             }
             if (work.runtime == null) continue;
             runtimes.remove(work.editor.getUUID(), work.runtime);
@@ -295,7 +296,7 @@ public final class MapEditorWorldController {
     }
 
     public void checkpointDraft(ServerPlayer editor, MapDefinition definition) {
-        if (hasPendingSave(editor.getUUID())) throw new VeiledOperationException("A map save is already in progress.");
+        if (hasPendingSave(editor.getUUID())) throw VeiledOperationException.translated("error.veiled.map.save_in_progress");
         RuntimeMap runtime = runtimes.require(editor.getUUID());
         revisionCommitter.commitDraft(runtime, definition, () -> maps.commitDraftCheckpoint(editor, definition));
     }
@@ -306,7 +307,7 @@ public final class MapEditorWorldController {
 
     private CompletableFuture<Void> beginPublishedSave(ServerPlayer editor, MapDefinition definition, boolean exitAfterSave) {
         UUID id = editor.getUUID();
-        if (hasPendingSave(id)) throw new VeiledOperationException("A map save is already in progress.");
+        if (hasPendingSave(id)) throw VeiledOperationException.translated("error.veiled.map.save_in_progress");
         RuntimeMap runtime = runtimes.require(id);
         var status = maps.status(id);
         long worldRevision = runtimes.worldRevision(id);
@@ -317,17 +318,17 @@ public final class MapEditorWorldController {
             save.compilation = worlds.compileEditorAcoustics(runtime, definition,
                 net.methanium.veiled.acoustic.AcousticCompilationKey.editor(runtime.runtimeId(), status.draftRevision(), worldRevision));
             save.result = save.compilation.thenAcceptAsync(topology -> {
-                if (pendingSaves.get(id) != save) throw new VeiledOperationException("Map save was cancelled.");
+                if (pendingSaves.get(id) != save) throw VeiledOperationException.translated("error.veiled.map.save_cancelled");
                 requireSaveStillCurrent(request);
                 var report = new net.methanium.veiled.acoustic.AcousticMapValidator().validate(definition, topology);
-                if (!report.valid()) throw new VeiledOperationException("Cannot publish map: " + report.issues().stream()
-                    .map(net.methanium.veiled.map.validation.ValidationIssue::diagnostic).toList());
+                if (!report.valid()) throw VeiledOperationException.translated("error.veiled.map.publish_blocked",
+                    report.issues().stream().map(net.methanium.veiled.map.validation.ValidationIssue::diagnostic).toList());
                 revisionCommitter.commitPublished(runtime, definition, topology, () -> {
                     if (exitAfterSave) maps.commitSave(editor, definition);
                     else maps.commitCheckpoint(editor, definition);
                 });
                 if (exitAfterSave && !evacuateAndReleaseOrDefer(editor, runtime, "Saved map " + definition.id())) {
-                    throw new VeiledOperationException("Map was saved, but its editor runtime could not be released.");
+                    throw VeiledOperationException.translated("error.veiled.map.runtime_release_failed");
                 }
             }, server);
             save.result.whenComplete((ignored, failure) -> pendingSaves.remove(id, save));
@@ -341,13 +342,13 @@ public final class MapEditorWorldController {
     private void requireSaveStillCurrent(MapSaveRequest request) {
         var current = maps.status(request.editor());
         if (current == null || !current.sessionId().equals(request.sessionId())) {
-            throw new VeiledOperationException("The map editor session changed while the map was compiling.");
+            throw VeiledOperationException.translated("error.veiled.map.session_changed_while_compiling");
         }
         if (current.draftRevision() != request.draftRevision()) {
-            throw new VeiledOperationException("The map definition changed while saving. Save again.");
+            throw VeiledOperationException.translated("error.veiled.map.definition_changed_save_again");
         }
         if (runtimes.worldRevision(request.editor()) != request.worldRevision()) {
-            throw new VeiledOperationException("Map blocks changed while saving. Save again.");
+            throw VeiledOperationException.translated("error.veiled.map.blocks_changed_save_again");
         }
     }
 
@@ -373,15 +374,14 @@ public final class MapEditorWorldController {
                     evacuateEditor(editor, runtime);
                 } catch (RuntimeException failure) {
                     deferRuntimeWithoutRelease(runtime, editor.getUUID(), "Cancelled map edit", failure);
-                    cleanupFailure = new VeiledOperationException(
-                        "Map edit was cancelled, but its runtime could not be cleaned up immediately. "
-                            + "The runtime was queued for cleanup.");
+                    cleanupFailure = VeiledOperationException.translated(
+                        "error.veiled.map.cleanup_cancelled_queued");
                     cleanupFailure.addSuppressed(failure);
                 }
 
                 if (cleanupFailure == null && !releaseOrDefer(runtime, editor.getUUID(), "Cancelled map edit")) {
-                    cleanupFailure = new VeiledOperationException(
-                        "The editor runtime could not be released and was queued for cleanup.");
+                    cleanupFailure = VeiledOperationException.translated(
+                        "error.veiled.map.runtime_queued_for_cleanup");
                 }
             }
         } finally {

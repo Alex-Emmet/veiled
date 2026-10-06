@@ -39,6 +39,15 @@ final class TestSessionFactory {
     }
 
     static GameSession createConfiguredRoles(String... roleIds) {
+        return createConfiguredRoles(testConfig(1), roleIds);
+    }
+
+    static GameSession createConfiguredRoles(GameConfig config, String... roleIds) {
+        return createConfiguredRoles(config, java.util.Set.of(), roleIds);
+    }
+
+    static GameSession createConfiguredRoles(GameConfig config, java.util.Set<String> additionalPossibleRoles,
+            String... roleIds) {
         net.methanium.veiled.game.ability.AbilityRegistry.initialize();
         net.methanium.veiled.game.role.RoleRegistry.initialize();
         ContentCatalog content = ContentCatalog.fromRegistries();
@@ -53,11 +62,11 @@ final class TestSessionFactory {
             (int) roles.stream().filter(role -> role.archetype() == net.methanium.veiled.game.role.RoleArchetype.INSTIGATOR).count());
         var possibleRoles = new java.util.LinkedHashSet<>(withoutNextRoles(content.roles().keySet()));
         possibleRoles.addAll(java.util.Arrays.asList(roleIds));
+        possibleRoles.addAll(additionalPossibleRoles);
         var configuration = new net.methanium.veiled.game.role.RosterConfiguration(counts, possibleRoles);
         var assignments = new java.util.LinkedHashMap<UUID, net.methanium.veiled.game.role.RoleDefinition>();
         for (int index = 0; index < ids.size(); index++) assignments.put(ids.get(index), roles.get(index));
         var roster = new RoleRoster(assignments, roles, counts);
-        var config = testConfig(1);
         var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "configured-test", "Configured test",
             "minecraft:overworld", null, null,
             java.util.stream.IntStream.range(0, roleIds.length).mapToObj(index ->

@@ -49,12 +49,22 @@ public final class MatchSetupScreen extends Screen implements MatchSetupViewCons
             if (editor != null) {
                 var fix = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.match_setup.fix"),
                     ignored -> minecraft.gui.setScreen(editor)).bounds(width / 2 + 114, 274 - scroll.offset(), 36, 20).build());
+                fix.setTooltip(net.minecraft.client.gui.components.Tooltip.create(
+                    Component.translatable("tooltip.veiled.match_setup.fix")));
                 fix.visible = fix.getY() >= 44 && fix.getY() + 20 <= height - 74;
             }
-            if (issuePage > 0) addRenderableWidget(Button.builder(Component.literal("<"),
-                ignored -> { issuePage--; refreshFromMatchSetup(); }).bounds(width / 2 - 150, height - 66, 24, 20).build());
-            if (issuePage + 1 < pages) addRenderableWidget(Button.builder(Component.literal(">"),
-                ignored -> { issuePage++; refreshFromMatchSetup(); }).bounds(width / 2 + 126, height - 66, 24, 20).build());
+            if (issuePage > 0) {
+                Button previous = addRenderableWidget(Button.builder(Component.literal("<"),
+                    ignored -> { issuePage--; refreshFromMatchSetup(); }).bounds(width / 2 - 150, height - 66, 24, 20).build());
+                previous.setTooltip(net.minecraft.client.gui.components.Tooltip.create(
+                    Component.translatable("tooltip.veiled.validation.previous")));
+            }
+            if (issuePage + 1 < pages) {
+                Button next = addRenderableWidget(Button.builder(Component.literal(">"),
+                    ignored -> { issuePage++; refreshFromMatchSetup(); }).bounds(width / 2 + 126, height - 66, 24, 20).build());
+                next.setTooltip(net.minecraft.client.gui.components.Tooltip.create(
+                    Component.translatable("tooltip.veiled.validation.next")));
+            }
         }
         start = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.match_setup.start"), ignored -> {
             var current = ClientMatchSetupState.view();

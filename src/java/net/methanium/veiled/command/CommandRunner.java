@@ -20,7 +20,7 @@ public final class CommandRunner {
                 Component.translatable("error.veiled.action_rejected").getString(), exception.arguments().toArray()));
             return 0;
         } catch (VeiledOperationException exception) {
-            exception.errors().forEach(error -> context.getSource().sendFailure(Component.literal(error)));
+            exception.messages().forEach(context.getSource()::sendFailure);
             return 0;
         } catch (net.methanium.veiled.config.ConfigValidationException exception) {
             exception.issues().forEach(issue -> context.getSource().sendFailure(Component.translatable(issue.translationKey())));

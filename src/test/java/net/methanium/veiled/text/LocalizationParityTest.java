@@ -75,6 +75,27 @@ final class LocalizationParityTest {
         }
     }
 
+    @Test
+    void requiredRuntimeLetterKeysExist() throws IOException {
+        var required = java.util.Set.of(
+            "letter.veiled.role.hitman_contract",
+            "letter.veiled.role.hitman_completed",
+            "letter.veiled.roster.rule.plague_interval_once.possible",
+            "letter.veiled.roster.rule.plague_interval_once.guaranteed",
+            "letter.veiled.roster.rule.plague_interval_repeat.possible",
+            "letter.veiled.roster.rule.plague_interval_repeat.guaranteed",
+            "letter.veiled.roster.rule.hitman_progress.possible",
+            "letter.veiled.roster.rule.hitman_progress.guaranteed");
+
+        for (String locale : java.util.List.of("en_us", "de_de")) {
+            var translations = load(locale);
+
+            for (String key : required) {
+                assertTrue(translations.containsKey(key), () -> locale + " is missing " + key);
+            }
+        }
+    }
+
     static Map<String, String> load(String locale) throws IOException {
         Map<String, String> result = new HashMap<>();
         try (var stream = LocalizationParityTest.class.getResourceAsStream("/assets/veiled/lang/" + locale + ".json")) {

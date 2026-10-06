@@ -130,7 +130,7 @@ public final class MatchLifecycleController {
         switch (phase()) {
             case FREE_DAY -> {
                 if (session.prompts().hasPending()) {
-                    throw new VeiledOperationException("Resolve pending ability prompts before skipping the phase.");
+                    throw VeiledOperationException.translated("error.veiled.game.resolve_prompts_before_skipping");
                 }
                 session.audit("admin_skip_phase", "FREE_DAY");
                 startMeetingPositioning(currentTick, 0);
@@ -138,7 +138,7 @@ public final class MatchLifecycleController {
             case MEETING -> session.meeting().skipPhase();
             case RETURN_HOME -> {
                 if (session.prompts().hasPending()) {
-                    throw new VeiledOperationException("Resolve pending ability prompts before skipping the phase.");
+                    throw VeiledOperationException.translated("error.veiled.game.resolve_prompts_before_skipping");
                 }
                 session.audit("admin_skip_phase", "RETURN_HOME");
                 session.positionController().forceAllIntoPosition();
@@ -154,7 +154,7 @@ public final class MatchLifecycleController {
                 }
                 if (phase() == MatchPhase.MORNING) startFreeDay(currentTick);
             }
-            default -> throw new VeiledOperationException("The current phase cannot be skipped.");
+            default -> throw VeiledOperationException.translated("error.veiled.game.phase_cannot_be_skipped");
         }
         session.views().publishAll();
     }
@@ -176,7 +176,7 @@ public final class MatchLifecycleController {
     private void recoverPendingPrompts() {
         while (session.prompts().hasPending()) {
             if (session.prompts().forceResolveAccordingToPolicy() == 0) {
-                throw new VeiledOperationException("The prompt recovery policy requires a player choice.");
+                throw VeiledOperationException.translated("error.veiled.game.prompt_recovery_requires_choice");
             }
         }
     }

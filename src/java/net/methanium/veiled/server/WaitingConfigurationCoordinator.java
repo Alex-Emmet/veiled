@@ -92,6 +92,10 @@ final class WaitingConfigurationCoordinator {
             ignored -> manager.rosterConfigurationValidator.validate(configuration, playerCount));
     }
 
+    int minimumHitmanEligibleSlots(RosterConfiguration configuration, int playerCount) {
+        return manager.rosterConfigurationValidator.minimumVillagerBurdenerSlots(configuration, playerCount);
+    }
+
     net.methanium.veiled.network.view.RosterSetupView rosterSetupView() {
         manager.requireWaiting();
         RosterConfiguration configuration = waitingConfig.roster().configuration();
@@ -174,7 +178,7 @@ final class WaitingConfigurationCoordinator {
 
     void selectMap(String id, boolean clearOverrides) {
         manager.requireWaiting();
-        if (manager.mapAdmin.hasActiveSessionFor(id)) throw new VeiledOperationException("Cannot select a map while it is being edited.");
+        if (manager.mapAdmin.hasActiveSessionFor(id)) throw VeiledOperationException.translated("error.veiled.map.select_blocked_while_editing");
         MapDefinition map = manager.maps.require(id);
         GameConfigOverrides next = clearOverrides ? GameConfigOverrides.none() : waitingConfig.gameOverrides();
         resolveGameConfig(map, next);
@@ -189,7 +193,8 @@ final class WaitingConfigurationCoordinator {
         try {
             commitRoster(manager.rosterEditor.applyPreset(id, targetPlayerCount));
         } catch (IllegalArgumentException failure) {
-            throw new VeiledOperationException(failure.getMessage());
+            throw VeiledOperationException.translated(
+                "error.veiled.roster.preset_player_count_unsupported", id, targetPlayerCount);
         }
     }
 
@@ -254,12 +259,14 @@ final class WaitingConfigurationCoordinator {
         GameConfig defaults = map.gameDefaults();
         GameConfigOverrides overrides = waitingConfig.gameOverrides();
         GameConfig effective = GameConfigResolver.resolve(defaults, overrides);
+        java.util.Map<String, Object> resolvedRoleValues = resolvedRoleValues(effective);
         List<net.methanium.veiled.network.view.GameSettingEntryView> entries =
             net.methanium.veiled.config.GameSettingCatalog.all().stream().map(key -> {
                 Object override = key.overrideValue(overrides);
+                Object effectiveValue = resolvedRoleValues.getOrDefault(key.id(), key.configuredValue(effective));
                 return new net.methanium.veiled.network.view.GameSettingEntryView(key.id(),
                     key.format(key.configuredValue(defaults)), override == null ? null : key.format(override),
-                    key.format(key.configuredValue(effective)), key.type().name(),
+                    key.format(effectiveValue), key.type().name(),
                     key.inputValue(override != null ? override : key.configuredValue(effective)),
                     key.inputValue(key.configuredValue(defaults)));
             }).toList();
@@ -296,6 +303,20 @@ final class WaitingConfigurationCoordinator {
         if (!manager.worldHost.hasCompiledAcoustics(map)) issues.add(new ValidationIssue(
             IssueSeverity.ERROR, "map.acoustic.missing", "map", List.of(map.id(), Long.toString(map.revision()))));
         return List.copyOf(issues);
+    }
+
+    /*
+     * Resolves automatic role rules (0 = derived from the roster) so the
+     * settings screen can display the effective value. Returns an empty map
+     * when the configuration cannot be resolved yet.
+     */
+    private java.util.Map<String, Object> resolvedRoleValues(GameConfig effective) {
+        try {
+            return net.methanium.veiled.game.MatchParameters.snapshot(effective,
+                waitingConfig.roster().configuration()).roleRules().values();
+        } catch (RuntimeException ignored) {
+            return java.util.Map.of();
+        }
     }
 
     private static MatchSetupIssueView projectIssue(ValidationIssue issue) {
@@ -349,7 +370,7 @@ final class WaitingConfigurationCoordinator {
     void requireSelectedMapDefaultsStable() {
         String mapId = waitingConfig.mapId();
         if (mapId != null && manager.mapAdmin.hasActiveSessionFor(mapId)) {
-            throw new VeiledOperationException("Finish or cancel editing the selected map before changing game overrides.");
+            throw VeiledOperationException.translated("error.veiled.map.finish_edit_before_overrides");
         }
     }
 

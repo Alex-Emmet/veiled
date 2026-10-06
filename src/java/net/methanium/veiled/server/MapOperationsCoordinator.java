@@ -36,7 +36,7 @@ final class MapOperationsCoordinator {
 
     void setMapGameDefault(ServerPlayer admin, String id, String raw) {
         var draft = manager.mapAdmin.draft(admin.getUUID());
-        if (draft == null) throw new VeiledOperationException("No map edit in progress.");
+        if (draft == null) throw VeiledOperationException.translated("error.veiled.map.no_edit_in_progress");
         var definition = net.methanium.veiled.config.GameSettingCatalog.require(id);
         GameConfig updated = definition.set(draft.gameDefaults(), raw);
         if (draft.id().equals(manager.configuration.waitingConfig.mapId())) {
@@ -47,7 +47,7 @@ final class MapOperationsCoordinator {
 
     void applyMapGameDefaults(ServerPlayer admin, java.util.Map<GameSettingKey, String> changes) {
         var draft = manager.mapAdmin.draft(admin.getUUID());
-        if (draft == null) throw new VeiledOperationException("No map edit in progress.");
+        if (draft == null) throw VeiledOperationException.translated("error.veiled.map.no_edit_in_progress");
         GameConfig updated = net.methanium.veiled.config.GameConfigEditor.apply(draft.gameDefaults(), changes);
         if (draft.id().equals(manager.configuration.waitingConfig.mapId())) {
             GameConfigValidator.validate(GameConfigResolver.resolve(updated, manager.configuration.waitingConfig.gameOverrides()));
@@ -70,13 +70,12 @@ final class MapOperationsCoordinator {
         if (manager.mapAdmin.hasActiveSessions() || manager.editorWorlds.hasPendingPreparation()
                 || manager.editorWorlds.hasRegisteredRuntimes() || !manager.previews.mapPreviews.isEmpty() || !manager.previews.pendingPreviews.isEmpty()
                 || !manager.previews.deferredPreviewCleanup.isEmpty()) {
-            throw new VeiledOperationException("Finish loading or close active map editors "
-                + "and clean up their runtimes before migrating a map.");
+            throw VeiledOperationException.translated("error.veiled.map.close_editors_before_migration");
         }
     }
 
     void requireNoMapPreview(ServerPlayer editor) {
-        if (manager.previews.hasMapPreview(editor.getUUID())) throw new VeiledOperationException("Exit your map preview before opening an editor.");
+        if (manager.previews.hasMapPreview(editor.getUUID())) throw VeiledOperationException.translated("error.veiled.map.exit_preview_first");
     }
 
     void createMapEditor(ServerPlayer editor, String mapId, double radius) {
@@ -141,7 +140,7 @@ final class MapOperationsCoordinator {
     void reloadMaps() {
         manager.requireWaiting();
         if (manager.mapAdmin.hasActiveSessions() || manager.editorWorlds.hasPendingPreparation()) {
-            throw new VeiledOperationException("Cannot reload maps while a map editor is loading or active.");
+            throw VeiledOperationException.translated("error.veiled.map.reload_blocked_while_editing");
         }
         manager.maps.reload();
         if (manager.configuration.waitingConfig.mapId() != null) {
@@ -161,11 +160,11 @@ final class MapOperationsCoordinator {
     void deleteMap(String id) {
         manager.requireWaiting();
         MapDefinition map = manager.maps.requireEditable(id);
-        if (id.equals(manager.configuration.waitingConfig.mapId())) throw new VeiledOperationException("Select another map before deleting this one.");
+        if (id.equals(manager.configuration.waitingConfig.mapId())) throw VeiledOperationException.translated("error.veiled.map.select_other_before_delete");
         if (!canDeleteMapNow()) {
-            throw new VeiledOperationException("Close editors and previews and finish cleanup before deleting a map.");
+            throw VeiledOperationException.translated("error.veiled.map.close_editors_before_delete");
         }
-        if (manager.maps.templateUsedByOtherMap(map.worldTemplateId(), id)) throw new VeiledOperationException("Another map shares this template.");
+        if (manager.maps.templateUsedByOtherMap(map.worldTemplateId(), id)) throw VeiledOperationException.translated("error.veiled.map.template_shared");
         for (long revision : manager.templateStore.revisions(map.worldTemplateId())) {
             manager.templateStore.delete(map.worldTemplateId(), revision);
             manager.acousticArtifacts.delete(map.worldTemplateId(), revision);

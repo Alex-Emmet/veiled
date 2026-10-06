@@ -20,7 +20,7 @@ final class AuditCommands {
                     .executes(context -> tail(context, IntegerArgumentType.getInteger(context, "count")))))
             .then(Commands.literal("save").executes(context -> CommandRunner.run(context, "Save audit", () -> {
                 GameManager manager = manager(context.getSource());
-                if (manager.session() == null) throw new VeiledOperationException("No active game.");
+                if (manager.session() == null) throw VeiledOperationException.translated("error.veiled.no_active_game");
                 manager.session().saveAudit(Path.of("logs", "veiled", manager.session().matchId() + "-"
                     + Long.toUnsignedString(manager.session().seed()) + ".jsonl"));
                 CommandOutput.sendTranslated(context.getSource(), "command.veiled.audit.saved");

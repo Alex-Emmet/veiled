@@ -73,13 +73,17 @@ public final class RosterSetupScreen extends Screen implements MatchSetupOwnedSc
             Button checkbox = Button.builder(Component.literal(mark), ignored ->
                 ClientPlayNetworking.send(new SetRoleEnabledPayload(entry.role().id(), !entry.enabled())))
                 .bounds(width / 2 - 150, y, 30, 20).build();
+            checkbox.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable(
+                entry.enabled() ? "tooltip.veiled.roster.role.disable" : "tooltip.veiled.roster.role.enable")));
             addRenderableWidget(checkbox);
             Component roleName = net.methanium.veiled.client.VeiledRoleText.roleName(entry.role());
             if (entry.guaranteed()) roleName = roleName.copy().append(" · ").append(Component.translatable("screen.veiled.roster_setup.guaranteed"));
             else if (entry.impossible()) roleName = roleName.copy().append(" · ").append(Component.translatable("screen.veiled.roster_setup.impossible"));
-            addRenderableWidget(Button.builder(roleName, ignored -> minecraft.gui.setScreen(
+            Button roleButton = addRenderableWidget(Button.builder(roleName, ignored -> minecraft.gui.setScreen(
                     new RoleInfoScreen(this, entry.role())))
                 .bounds(width / 2 - 116, y, 266, 20).build());
+            roleButton.setTooltip(net.minecraft.client.gui.components.Tooltip.create(
+                Component.translatable("tooltip.veiled.roster.role.open")));
             y += 22;
         }
         if (pages > 1) {
@@ -108,12 +112,16 @@ public final class RosterSetupScreen extends Screen implements MatchSetupOwnedSc
         int y = 48;
         for (RoleSetupArchetypeView summary : view.archetypes()) {
             RoleArchetype archetype = RoleArchetype.valueOf(summary.archetype());
-            addRenderableWidget(Button.builder(Component.literal("-"), ignored ->
+            Button decrease = addRenderableWidget(Button.builder(Component.literal("-"), ignored ->
                 changeArchetypeCount(view, archetype, -1))
                 .bounds(width / 2 - 40, y, 20, 20).build());
-            addRenderableWidget(Button.builder(Component.literal("+"), ignored ->
+            decrease.setTooltip(net.minecraft.client.gui.components.Tooltip.create(
+                Component.translatable("tooltip.veiled.roster.count.decrease")));
+            Button increase = addRenderableWidget(Button.builder(Component.literal("+"), ignored ->
                 changeArchetypeCount(view, archetype, 1))
                 .bounds(width / 2 - 15, y, 20, 20).build());
+            increase.setTooltip(net.minecraft.client.gui.components.Tooltip.create(
+                Component.translatable("tooltip.veiled.roster.count.increase")));
             y += 22;
         }
     }

@@ -2,6 +2,7 @@ package net.methanium.veiled.client.screen;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.UUID;
@@ -80,6 +81,54 @@ final class DiagramInteractionControllerTest {
         assertEquals("imp", controller.guessedRole(player));
     }
 
+    @Test
+    void cancellingExistingTargetDoesNotClearIt() {
+        RecordingActionSink sink = new RecordingActionSink();
+        DiagramInteractionController controller = new DiagramInteractionController(sink);
+        controller.activate(abilityWithSelectedTarget(alice));
+
+        controller.cancel();
+
+        assertNull(sink.clearedDecision);
+    }
+
+    @Test
+    void cancellingExistingPassDoesNotClearIt() {
+        RecordingActionSink sink = new RecordingActionSink();
+        DiagramInteractionController controller = new DiagramInteractionController(sink);
+        controller.activate(passedAbility());
+
+        controller.cancel();
+
+        assertNull(sink.clearedDecision);
+    }
+
+    @Test
+    void clearExplicitlyRemovesExistingDecision() {
+        RecordingActionSink sink = new RecordingActionSink();
+        DiagramInteractionController controller = new DiagramInteractionController(sink);
+        controller.activate(abilityWithSelectedTarget(alice));
+
+        controller.clear();
+
+        assertEquals(abilityId, sink.clearedDecision);
+    }
+
+    private static final UUID abilityId = UUID.randomUUID();
+    private static final UUID alice = UUID.randomUUID();
+
+    private static AbilityView abilityWithSelectedTarget(UUID target) {
+        return new AbilityView(abilityId, "test", "name", "description", "test", 1,
+            TargetSpec.player(true, false), net.methanium.veiled.network.view.AbilityTargetData.player(alice),
+            ChoiceRequirement.REQUIRED, NightDecisionState.SELECTED, false, true, true);
+    }
+
+    private static AbilityView passedAbility() {
+        return new AbilityView(abilityId, "test", "name", "description", "test", 1,
+            TargetSpec.player(true, false), null,
+            ChoiceRequirement.OPTIONAL, NightDecisionState.PASSED, false, true, true);
+    }
+
     private static AbilityView ability(TargetSpec spec) {
         return new AbilityView(UUID.randomUUID(), "test", "name", "description", "test", 1, spec, null,
             ChoiceRequirement.REQUIRED, NightDecisionState.UNRESOLVED, false, true, true);
@@ -88,8 +137,9 @@ final class DiagramInteractionControllerTest {
     private static final class RecordingActionSink implements ClientActionSink {
         private UUID ability;
         private AbilityTarget target;
+        private UUID clearedDecision;
         @Override public void selectAbility(UUID id, AbilityTarget selected) { ability = id; target = selected; }
-        @Override public void clearDecision(UUID id) {}
+        @Override public void clearDecision(UUID id) { clearedDecision = id; }
         @Override public void passAbility(UUID id) {}
         @Override public void nominate(UUID player) {}
         @Override public void callEarlyEnd() {}

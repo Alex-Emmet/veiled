@@ -97,6 +97,7 @@ public final class VeiledScreen
                     ignored -> { interaction.submitDraft(); rebuildWidgets(); })
                     .bounds(bounds.left(), bounds.top(), bounds.width(), bounds.height()).build();
                 submit.active = !interaction.pendingSubmission() && interaction.canSubmit();
+                submit.setTooltip(Tooltip.create(Component.translatable("tooltip.veiled.action.submit")));
                 addRenderableWidget(submit);
             }
             if (interaction.optional() && (interaction.activePromptId() != null
@@ -105,30 +106,40 @@ public final class VeiledScreen
                 Button pass = Button.builder(Component.translatable("gui.veiled.pass"), ignored -> {
                     interaction.pass(); rebuildWidgets();
                 }).bounds(bounds.left(), bounds.top(), bounds.width(), bounds.height()).build();
-                pass.active = !interaction.pendingSubmission(); addRenderableWidget(pass);
+                pass.active = !interaction.pendingSubmission();
+                pass.setTooltip(Tooltip.create(Component.translatable("tooltip.veiled.action.pass")));
+                addRenderableWidget(pass);
             }
             if (interaction.clearAvailable()) {
                 UiRect bounds = VeiledActionLayout.contextSlot(actionRail, entries.size(), contextIndex++);
                 Button clear = Button.builder(Component.translatable("gui.veiled.clear"), ignored -> {
                     interaction.clear(); rebuildWidgets();
                 }).bounds(bounds.left(), bounds.top(), bounds.width(), bounds.height()).build();
-                clear.active = !interaction.pendingSubmission(); addRenderableWidget(clear);
+                clear.active = !interaction.pendingSubmission();
+                clear.setTooltip(Tooltip.create(Component.translatable("tooltip.veiled.action.clear")));
+                addRenderableWidget(clear);
             }
             UiRect bounds = VeiledActionLayout.contextSlot(actionRail, entries.size(), contextIndex++);
             Button cancel = Button.builder(Component.translatable("gui.veiled.cancel"), ignored -> {
                 interaction.cancel(); rebuildWidgets();
             }).bounds(bounds.left(), bounds.top(), bounds.width(), bounds.height()).build();
-            cancel.active = !interaction.pendingSubmission(); addRenderableWidget(cancel);
+            cancel.active = !interaction.pendingSubmission();
+            cancel.setTooltip(Tooltip.create(Component.translatable("tooltip.veiled.action.cancel")));
+            addRenderableWidget(cancel);
         }
 
         if (interaction.directionPickerOpen()) {
             UiRect picker = screenLayout().rolePicker();
-            addRenderableWidget(Button.builder(Component.translatable("gui.veiled.direction.clockwise"), ignored -> {
+            Button clockwise = Button.builder(Component.translatable("gui.veiled.direction.clockwise"), ignored -> {
                 interaction.chooseDirection(net.methanium.veiled.game.ability.SeatDirection.CLOCKWISE); rebuildWidgets();
-            }).bounds(picker.left(), picker.top(), picker.width(), 20).build());
-            addRenderableWidget(Button.builder(Component.translatable("gui.veiled.direction.counterclockwise"), ignored -> {
+            }).bounds(picker.left(), picker.top(), picker.width(), 20).build();
+            clockwise.setTooltip(Tooltip.create(Component.translatable("tooltip.veiled.direction.clockwise")));
+            addRenderableWidget(clockwise);
+            Button counterclockwise = Button.builder(Component.translatable("gui.veiled.direction.counterclockwise"), ignored -> {
                 interaction.chooseDirection(net.methanium.veiled.game.ability.SeatDirection.COUNTERCLOCKWISE); rebuildWidgets();
-            }).bounds(picker.left(), picker.top() + 24, picker.width(), 20).build());
+            }).bounds(picker.left(), picker.top() + 24, picker.width(), 20).build();
+            counterclockwise.setTooltip(Tooltip.create(Component.translatable("tooltip.veiled.direction.counterclockwise")));
+            addRenderableWidget(counterclockwise);
         }
 
         if (interaction.rolePickerOpen()) {
@@ -154,9 +165,19 @@ public final class VeiledScreen
                 Component label = role.id().equals(selectedRole)
                     ? Component.literal("✓ ").append(net.methanium.veiled.client.VeiledRoleText.roleName(role))
                     : net.methanium.veiled.client.VeiledRoleText.roleName(role);
-                addRenderableWidget(Button.builder(label, ignored -> {
+                Button roleButton = Button.builder(label, ignored -> {
                     interaction.chooseRole(role.id()); rebuildWidgets();
-                }).bounds(picker.left(), roleY, picker.width(), buttonHeight).build());
+                }).bounds(picker.left(), roleY, picker.width(), buttonHeight).build();
+                roleButton.setTooltip(Tooltip.create(
+                    net.methanium.veiled.client.VeiledRoleText.roleName(role).copy()
+                        .append(Component.literal("\n"))
+                        .append(net.methanium.veiled.client.VeiledRoleText.archetype(role))
+                        .append(Component.literal(" · "))
+                        .append(net.methanium.veiled.client.VeiledRoleText.team(role))
+                        .append(Component.literal("\n"))
+                        .append(RoleBookText.translated(role.ability()))
+                ));
+                addRenderableWidget(roleButton);
                 y += rowHeight;
             }
             UUID rolePlayer = interaction.rolePlayer();

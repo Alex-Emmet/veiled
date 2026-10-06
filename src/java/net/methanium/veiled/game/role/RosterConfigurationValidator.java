@@ -55,4 +55,15 @@ public final class RosterConfigurationValidator {
         }
         return new Result(issues, impossible, guaranteed);
     }
+
+    /**
+     * Smallest number of Villager plus Burdener slots that any legal public
+     * roster scenario can contain. Returns 0 when no legal roster exists.
+     */
+    public int minimumVillagerBurdenerSlots(RosterConfiguration configuration, int playerCount) {
+        return planner.publicScenarios(configuration, playerCount).stream()
+            .mapToInt(scenario -> scenario.actualCounts().villagers() + scenario.actualCounts().burdeners())
+            .min()
+            .orElse(0);
+    }
 }

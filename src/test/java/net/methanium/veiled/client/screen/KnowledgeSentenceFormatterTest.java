@@ -116,7 +116,8 @@ class KnowledgeSentenceFormatterTest {
         for (String locale : List.of("en_us", "de_de")) {
             try (var ignored = new LetterTranslations(locale)) {
                 String rendered = text(KnowledgeSentenceFormatter.format(reference, game, entry));
-                assertTrue(rendered.contains(locale.equals("en_us") ? "Undertaker" : "Totengräber"));
+                assertTrue(rendered.contains(locale.equals("en_us") ? "Undertaker" : "Bestatter"),
+                    () -> locale + ": " + rendered);
                 assertFalse(rendered.contains("ability.veiled."));
                 assertFalse(rendered.contains("role.veiled."));
                 assertFalse(rendered.contains("InformationValue["));
