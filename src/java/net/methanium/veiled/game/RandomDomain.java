@@ -2,6 +2,7 @@ package net.methanium.veiled.game;
 
 public enum RandomDomain {
     ROSTER("roster"),
+    PUBLIC_ROSTER_SETUP("public_roster_setup"),
     SETUP_INFORMATION("setup_information"),
     NIGHT_RESOLUTION("night_resolution"),
     ROLE_TRIGGER("role_trigger"),

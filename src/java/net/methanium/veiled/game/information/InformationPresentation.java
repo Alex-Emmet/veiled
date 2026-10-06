@@ -9,8 +9,12 @@ public record InformationPresentation(
     String sentenceKey,
     DeliveryTiming deliveryTiming,
     boolean usesTargetPlayer,
-    RoleArchetype candidateArchetype
+    RoleArchetype candidateArchetype,
+    String sourceLabelTranslationKey
 ) {
+    public InformationPresentation {
+        java.util.Objects.requireNonNull(sourceLabelTranslationKey);
+    }
     public enum SentenceKind {
         ROLE, CANDIDATE_ROLE, INTEGER, PLAYER_ROLE_PAIRS, ROLE_LIST, BOOLEAN, ROLE_PAIR, PLAYER_PAIR, GRIMOIRE,
         PLAYER, PLAYER_TRIPLE, COUNT_SENTENCE, RECEIVED_INFORMATION

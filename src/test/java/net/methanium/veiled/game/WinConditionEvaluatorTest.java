@@ -3,6 +3,7 @@ package net.methanium.veiled.game;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -94,7 +95,7 @@ class WinConditionEvaluatorTest {
     }
 
     @Test
-    void saintExecutionOverridesGoodVictory() {
+    void ledgerExecutionDoesNotQualifySaintWithoutEventResolution() {
         GameSession session = session(3);
         List<net.methanium.veiled.game.player.GamePlayer> players = session.players();
         players.get(0).setRole(new RoleInstance(saintRole()));
@@ -106,8 +107,7 @@ class WinConditionEvaluatorTest {
 
         var outcome = new WinConditionEvaluator(session).evaluate().orElseThrow();
 
-        assertEquals(Team.BAD, outcome.winningTeam());
-        assertEquals("saint_executed", outcome.ruleId());
+        assertNotEquals("saint_executed", outcome.ruleId());
     }
 
     @Test

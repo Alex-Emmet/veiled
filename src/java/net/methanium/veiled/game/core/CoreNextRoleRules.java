@@ -12,6 +12,7 @@ import net.methanium.veiled.game.role.RoleSetupHook;
 import net.methanium.veiled.game.role.RoleSetupHooks;
 import net.methanium.veiled.game.role.RosterModifiers;
 import net.methanium.veiled.game.role.Team;
+import net.methanium.veiled.game.role.RoleEffectDudPolicy;
 import net.methanium.veiled.game.win.RoleWinRule;
 import net.methanium.veiled.game.win.WinPriority;
 import net.methanium.veiled.game.win.WinRecipient;
@@ -31,25 +32,20 @@ public final class CoreNextRoleRules {
             List.of(plagueWin()), List.of(), plagueSetup(),
             "plaguebearer_infect", "plaguebearer_spread");
 
-        accomplice("martyr", new RoleScores(2, 4, -1), List.of(), List.of(win("martyr_executed", "martyr", context ->
-            context.session().ledger().executions().stream().anyMatch(execution -> execution.died()
-                && execution.player().equals(context.owner().id())
-                && execution.round() >= context.session().matchParameters().roleRules().get(
-                    net.methanium.veiled.config.role.CoreRoleRuleSettings.MARTYR_START_DAY)))), RoleSetupHooks.NONE);
-        accomplice("demagogue", new RoleScores(2, 4, -1), List.of(), List.of(win("demagogue_executions", "demagogue", context -> {
-            return context.session().ledger().executions().stream().filter(execution -> execution.died())
-                .filter(execution -> execution.nominationId() != null)
-                .filter(execution -> context.session().ledger().nomination(execution.nominationId())
-                    .map(nomination -> nomination.nominator().equals(context.owner().id())).orElse(false))
-                .map(net.methanium.veiled.game.history.ExecutionRecord::player).distinct().count()
+        accomplice("martyr", new RoleScores(2, 4, -1), List.of("martyr_execution_qualify"), List.of(
+            qualifiedWin("martyr_executed", "martyr", context -> context.owner().role().memory()
+                .getOrDefault(CoreMemoryKeys.MARTYR_EXECUTION_QUALIFIED, false))), RoleSetupHooks.NONE);
+        accomplice("demagogue", new RoleScores(2, 4, -1), List.of("demagogue_execution_qualify"), List.of(
+            qualifiedWin("demagogue_executions", "demagogue", context -> context.owner().role().memory()
+                .getOrDefault(CoreMemoryKeys.DEMAGOGUE_PROGRESS, DemagogueProgress.empty()).count()
                     >= context.session().matchParameters().roleRules().get(
-                        net.methanium.veiled.config.role.CoreRoleRuleSettings.DEMAGOGUE_EXECUTION_THRESHOLD);
-        })), RoleSetupHooks.NONE);
+                        net.methanium.veiled.config.role.CoreRoleRuleSettings.DEMAGOGUE_EXECUTION_THRESHOLD))), RoleSetupHooks.NONE);
         accomplice("provocateur", new RoleScores(3, 3, -1), List.of("provocateur_registration_report", "provocateur_copy_report"), List.of(), RoleSetupHooks.NONE);
         accomplice("prosecutor", new RoleScores(2, 4, -1), List.of("prosecutor_target", "prosecutor_bind_nomination"), List.of(), prosecutorSetup(),
             net.methanium.veiled.game.role.RoleSetupConstraints.otherRole(
                 "another non-Evil starting player", role -> role.team() != Team.BAD));
-        accomplice("turncoat", new RoleScores(3, 3, -1), List.of("turncoat_choose", "turncoat_arm"), List.of(turncoatWin()), RoleSetupHooks.NONE);
+        accomplice("turncoat", new RoleScores(3, 3, -1), List.of("turncoat_choose", "turncoat_arm",
+            "turncoat_execution_qualify"), List.of(turncoatWin()), RoleSetupHooks.NONE);
         accomplice("heretic", new RoleScores(3, 3, -1), List.of("heretic_name_role"), List.of(), RoleSetupHooks.NONE);
     }
 
@@ -73,23 +69,26 @@ public final class CoreNextRoleRules {
     }
 
     private static RoleWinRule plagueWin() {
-        return win("plaguebearer_infection", "plaguebearer", context -> context.owner().alive()
-            && context.session().players().stream().filter(net.methanium.veiled.game.player.GamePlayer::alive)
-                .filter(player -> player.role().definition().team() != Team.BAD)
-                .allMatch(player -> context.session().statuses()
-                    .find(player, CoreStatuses.PLAGUE_INFECTED, context.owner().id()).isPresent()));
+        return win("plaguebearer_infection", "plaguebearer", context -> {
+            if (!context.owner().alive()) return false;
+            var livingNonEvil = context.session().players().stream()
+                .filter(net.methanium.veiled.game.player.GamePlayer::alive)
+                .filter(player -> player.role().definition().team() != Team.BAD).toList();
+            return !livingNonEvil.isEmpty() && livingNonEvil.stream().allMatch(player ->
+                context.session().statuses().find(player, CoreStatuses.PLAGUE_INFECTED,
+                    context.owner().id()).isPresent());
+        });
     }
 
     private static RoleWinRule turncoatWin() {
-        return win("turncoat_execution", "turncoat", context -> {
-            var memory = context.owner().role().memory();
-            UUID target = memory.get(CoreMemoryKeys.TURNCOAT_TARGET).orElse(null);
-            Long selectedAt = memory.get(CoreMemoryKeys.TURNCOAT_SELECTED_TICK).orElse(null);
-            if (target == null || selectedAt == null || context.session().ledger().diedAfter(context.owner().id(), selectedAt))
-                return false;
-            return context.session().ledger().executions().stream().anyMatch(execution -> execution.died()
-                && execution.player().equals(target) && execution.tick() > selectedAt);
-        });
+        return qualifiedWin("turncoat_execution", "turncoat", context -> context.owner().role().memory()
+            .getOrDefault(CoreMemoryKeys.TURNCOAT_EXECUTION_QUALIFIED, false));
+    }
+
+    private static RoleWinRule qualifiedWin(String ruleId, String roleId,
+            net.methanium.veiled.game.win.WinRulePredicate predicate) {
+        return new RoleWinRule(ruleId, "win.veiled." + roleId + "." + ruleId,
+            WinPriority.ROLE_OVERRIDE, WinRecipient.BAD, predicate, RoleEffectDudPolicy.UNAFFECTED);
     }
 
     private static RoleWinRule win(String ruleId, String roleId,

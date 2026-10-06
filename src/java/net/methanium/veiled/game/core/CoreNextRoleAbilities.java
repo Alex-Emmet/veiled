@@ -39,6 +39,8 @@ public final class CoreNextRoleAbilities {
         registerProsecutor();
         registerHitmanProgress();
         registerPlagueSpread();
+        registerMartyr();
+        registerDemagogue();
     }
 
     private static void registerHitman() {
@@ -236,6 +238,54 @@ public final class CoreNextRoleAbilities {
             net.methanium.veiled.game.ability.PromptVisibility.PRIVATE, (context, intent, effects) -> {
                 effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), CoreMemoryKeys.TURNCOAT_TRIGGER_ROUND,
                     context.session().round()));
+                return true;
+            });
+        AbilityBuilders.eventTrigger("turncoat_execution_qualify", AbilityTrigger.ON_EXECUTION,
+            (session, owner, ability, event) -> {
+                if (!(event instanceof net.methanium.veiled.game.event.GameEvent.PlayerExecuted executed)) return false;
+                UUID target = owner.role().memory().get(CoreMemoryKeys.TURNCOAT_TARGET).orElse(null);
+                Long selectedAt = owner.role().memory().get(CoreMemoryKeys.TURNCOAT_SELECTED_TICK).orElse(null);
+                return target != null && selectedAt != null && target.equals(executed.player())
+                    && executed.execution().tick() > selectedAt
+                    && !session.ledger().diedAfter(owner.id(), selectedAt);
+            }, net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_ONLY, 1,
+            UseResetPolicy.NEVER, net.methanium.veiled.game.ability.DysfunctionPolicy.NO_EFFECT,
+            (context, intent, effects) -> {
+                effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(),
+                    CoreMemoryKeys.TURNCOAT_EXECUTION_QUALIFIED, true));
+                return true;
+            });
+    }
+
+    private static void registerMartyr() {
+        AbilityBuilders.eventTrigger("martyr_execution_qualify", AbilityTrigger.ON_EXECUTION,
+            (session, owner, ability, event) -> event instanceof net.methanium.veiled.game.event.GameEvent.PlayerExecuted executed
+                && executed.player().equals(owner.id())
+                && executed.execution().round() >= session.matchParameters().roleRules().get(
+                    net.methanium.veiled.config.role.CoreRoleRuleSettings.MARTYR_START_DAY),
+            net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_OR_DEAD, 1, UseResetPolicy.NEVER,
+            net.methanium.veiled.game.ability.DysfunctionPolicy.NO_EFFECT, (context, intent, effects) -> {
+                effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(),
+                    CoreMemoryKeys.MARTYR_EXECUTION_QUALIFIED, true));
+                return true;
+            });
+    }
+
+    private static void registerDemagogue() {
+        AbilityBuilders.eventTrigger("demagogue_execution_qualify", AbilityTrigger.ON_EXECUTION,
+            (session, owner, ability, event) -> {
+                if (!(event instanceof net.methanium.veiled.game.event.GameEvent.PlayerExecuted executed)
+                        || executed.execution().nominationId() == null) return false;
+                return session.ledger().nomination(executed.execution().nominationId())
+                    .map(nomination -> nomination.nominator().equals(owner.id())).orElse(false);
+            }, net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_OR_DEAD, -1, UseResetPolicy.NEVER,
+            net.methanium.veiled.game.ability.DysfunctionPolicy.NO_EFFECT, (context, intent, effects) -> {
+                var executed = (net.methanium.veiled.game.event.GameEvent.PlayerExecuted) context.event();
+                var owner = context.session().player(intent.actorId());
+                var progress = owner.role().memory().getOrDefault(CoreMemoryKeys.DEMAGOGUE_PROGRESS,
+                    DemagogueProgress.empty());
+                effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(),
+                    CoreMemoryKeys.DEMAGOGUE_PROGRESS, progress.with(executed.player())));
                 return true;
             });
     }

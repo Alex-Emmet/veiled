@@ -44,7 +44,7 @@ public final class GameSessionFactory {
 
     public GameSession create(MatchId matchId, GameConfig config, RosterConfiguration rosterConfiguration, List<UUID> participants,
             Set<UUID> connectedParticipants, Map<UUID, String> participantNames, PreparedMatchRuntime runtime,
-            RoleRoster roster, long seed) {
+            RoleRoster roster, net.methanium.veiled.game.setup.MatchSetupPlan setupPlan, long seed) {
         net.methanium.veiled.game.core.GeneralRules.validate(config, rosterConfiguration);
         var players = new LinkedHashMap<UUID, GamePlayer>();
         for (UUID id : participants) {
@@ -54,6 +54,6 @@ public final class GameSessionFactory {
         }
         return new GameSession(matchId, new MinecraftMatchHost(server, runtime, worlds.lobby(), participantNames, voice), config, rosterConfiguration,
             runtime.world().definition(),
-            players, roster, seed, hands, audits, content);
+            players, roster, seed, hands, audits, content, setupPlan);
     }
 }

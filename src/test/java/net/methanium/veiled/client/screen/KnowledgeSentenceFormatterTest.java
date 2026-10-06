@@ -104,6 +104,27 @@ class KnowledgeSentenceFormatterTest {
         }
     }
 
+    @Test
+    void copiedInformationUsesItsDeclaredSourceLabel() throws Exception {
+        var reference = LetterTestViews.reference();
+        var game = LetterTestViews.game(reference, List.of());
+        var packet = new net.methanium.veiled.game.information.ReceivedInformationValue(
+            LetterTestViews.ALICE, ObservationType.CUSTOM, InformationSubject.of(LetterTestViews.BOB),
+            InformationValue.role("chef"), "undertaker_info");
+        var entry = new KnowledgeView(ObservationType.CUSTOM, InformationSubject.of(LetterTestViews.ALICE),
+            InformationValue.receivedInformation(packet), "provocateur_copy", 2, MatchPhase.NIGHT_RESOLUTION);
+        for (String locale : List.of("en_us", "de_de")) {
+            try (var ignored = new LetterTranslations(locale)) {
+                String rendered = text(KnowledgeSentenceFormatter.format(reference, game, entry));
+                assertTrue(rendered.contains(locale.equals("en_us") ? "Undertaker" : "Totengräber"));
+                assertFalse(rendered.contains("ability.veiled."));
+                assertFalse(rendered.contains("role.veiled."));
+                assertFalse(rendered.contains("InformationValue["));
+                assertFalse(rendered.contains("[["));
+            }
+        }
+    }
+
     private static KnowledgeView entry(String source, InformationValue value) {
         return new KnowledgeView(ObservationType.CUSTOM, new InformationSubject.Player(LetterTestViews.BOB),
             value, source, 1, MatchPhase.NIGHT_RESOLUTION);

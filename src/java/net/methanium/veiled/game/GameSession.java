@@ -103,10 +103,19 @@ public final class GameSession {
     private final net.methanium.veiled.game.participation.ParticipationService participation;
 
     private final RoleRoster roster;
+    private final net.methanium.veiled.game.setup.MatchSetupPlan setupPlan;
 
     public GameSession(MatchId matchId, MatchHost host, GameConfig config, RosterConfiguration rosterConfiguration,
             MapDefinition map, Map<UUID, GamePlayer> players, RoleRoster preparedRoster, long seed,
             HandStateService hands, MatchAuditStore auditStore, ContentCatalog content) {
+        this(matchId, host, config, rosterConfiguration, map, players, preparedRoster, seed, hands, auditStore,
+            content, net.methanium.veiled.game.setup.MatchSetupPlan.empty());
+    }
+
+    public GameSession(MatchId matchId, MatchHost host, GameConfig config, RosterConfiguration rosterConfiguration,
+            MapDefinition map, Map<UUID, GamePlayer> players, RoleRoster preparedRoster, long seed,
+            HandStateService hands, MatchAuditStore auditStore, ContentCatalog content,
+            net.methanium.veiled.game.setup.MatchSetupPlan setupPlan) {
         this.matchId = java.util.Objects.requireNonNull(matchId);
         this.content = java.util.Objects.requireNonNull(content);
         this.rosterConfiguration = java.util.Objects.requireNonNull(rosterConfiguration);
@@ -121,6 +130,7 @@ public final class GameSession {
         this.map = map;
         this.players = players;
         this.roster = preparedRoster;
+        this.setupPlan = java.util.Objects.requireNonNull(setupPlan);
         this.seed = seed;
         this.hands = hands;
         this.host = java.util.Objects.requireNonNull(host);
@@ -172,6 +182,7 @@ public final class GameSession {
     }
 
     public RosterConfiguration rosterConfiguration() { return rosterConfiguration; }
+    public net.methanium.veiled.game.setup.MatchSetupPlan setupPlan() { return setupPlan; }
     public MatchParameters matchParameters() { return matchParameters; }
     public net.methanium.veiled.game.effect.CommittedEffectService committedEffects() { return committedEffects; }
     public RosterCounts publicRosterCounts() { return rosterConfiguration.publicCounts(); }

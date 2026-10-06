@@ -44,6 +44,37 @@ final class LocalizationParityTest {
         }
     }
 
+    @Test
+    void informationSourceLabelsExistInBothLocales() throws IOException {
+        var english = load("en_us");
+        var german = load("de_de");
+        for (var entry : net.methanium.veiled.game.information.InformationPresentations.all().entrySet()) {
+            String key = entry.getValue().sourceLabelTranslationKey();
+            assertTrue(english.containsKey(key), entry.getKey() + " missing EN " + key);
+            assertTrue(german.containsKey(key), entry.getKey() + " missing DE " + key);
+        }
+    }
+
+    @Test
+    void registeredAbilitiesHaveTranslationsAndRemovedAbilitiesDoNot() throws IOException {
+        net.methanium.veiled.game.ability.AbilityRegistry.initialize();
+        var english = load("en_us");
+        var german = load("de_de");
+        for (var ability : net.methanium.veiled.game.ability.AbilityRegistry.all()) {
+            if (ability.id().startsWith("test_")) continue;
+            for (String key : java.util.List.of(ability.nameTranslationKey(), ability.descriptionTranslationKey())) {
+                assertTrue(english.containsKey(key), ability.id() + " missing EN " + key);
+                assertTrue(german.containsKey(key), ability.id() + " missing DE " + key);
+            }
+        }
+        for (String removed : java.util.List.of("devourer_release", "plaguebearer_cleanup", "provocateur_info", "provocateur_report")) {
+            for (var locale : java.util.List.of(english, german)) {
+                assertFalse(locale.containsKey("ability.veiled." + removed + ".name"));
+                assertFalse(locale.containsKey("ability.veiled." + removed + ".description"));
+            }
+        }
+    }
+
     static Map<String, String> load(String locale) throws IOException {
         Map<String, String> result = new HashMap<>();
         try (var stream = LocalizationParityTest.class.getResourceAsStream("/assets/veiled/lang/" + locale + ".json")) {

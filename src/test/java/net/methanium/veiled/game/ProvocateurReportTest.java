@@ -53,7 +53,7 @@ class ProvocateurReportTest {
         assertEquals(InformationValueType.RECEIVED_INFORMATION, observation.mechanicalValue().type());
         ReceivedInformationValue received = observation.mechanicalValue().receivedInformation();
         assertEquals(voter.id(), received.recipient());
-        assertEquals("undertaker_info", received.sourceAbilityId());
+        assertEquals("undertaker_info", received.sourceId());
         assertEquals(InformationValue.role("monk"), received.deliveredValue());
     }
 

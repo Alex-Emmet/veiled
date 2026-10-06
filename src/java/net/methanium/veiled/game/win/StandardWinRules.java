@@ -4,6 +4,8 @@ import java.util.List;
 
 import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.game.role.Team;
+import net.methanium.veiled.game.role.RoleEffectDudPolicy;
+import net.methanium.veiled.game.core.CoreMemoryKeys;
 
 public final class StandardWinRules {
     public static final String GOOD_NO_INSTIGATOR_ID = "standard_good_no_instigator";
@@ -26,8 +28,8 @@ public final class StandardWinRules {
 
     public static final RoleWinRule SAINT_EXECUTED = new RoleWinRule(
         "saint_executed", "win.veiled.saint.executed", WinPriority.ROLE_OVERRIDE,
-        WinRecipient.OPPOSING_TEAM, context -> context.session().ledger().executions().stream()
-            .anyMatch(record -> record.died() && record.player().equals(context.owner().id())));
+        WinRecipient.OPPOSING_TEAM, context -> context.owner().role().memory()
+            .getOrDefault(CoreMemoryKeys.SAINT_EXECUTION_QUALIFIED, false), RoleEffectDudPolicy.UNAFFECTED);
 
     private StandardWinRules() {}
 

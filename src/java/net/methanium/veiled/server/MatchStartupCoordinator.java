@@ -104,22 +104,26 @@ final class MatchStartupCoordinator {
         Map<UUID, String> participantNames = Map.copyOf(check.playerNames());
         RosterConfiguration rosterConfiguration = manager.configuration.waitingConfig.roster().configuration();
         long matchSeed = new java.util.SplittableRandom().nextLong();
+        MapDefinition map = manager.maps.require(manager.configuration.waitingConfig.mapId());
+        GameConfig effectiveConfig = manager.configuration.resolveGameConfig(map, manager.configuration.waitingConfig.gameOverrides());
+        var parameters = net.methanium.veiled.game.MatchParameters.snapshot(effectiveConfig, rosterConfiguration);
+        var setupPlan = net.methanium.veiled.game.core.CoreNextRoleSetup.planBeforeRoster(rosterConfiguration,
+            parameters, manager.content, participants.size(), matchSeed);
+        List<net.methanium.veiled.game.role.RoleDefinition> forcedRoles = setupPlan.publicHitmanContractRoleIds()
+            .stream().map(manager.content::role).toList();
         RoleRoster preparedRoster = manager.rosterAllocator.allocate(
-            participants, rosterConfiguration, List.of(),
+            participants, rosterConfiguration, forcedRoles,
             new java.util.Random(net.methanium.veiled.game.RandomDomain.ROSTER.seed(matchSeed)));
         List<String> rosterErrors = net.methanium.veiled.game.role.RosterPreflight.validate(
             rosterConfiguration, preparedRoster, manager.content);
         if (!rosterErrors.isEmpty()) throw new IllegalStateException("RosterPlanner produced an invalid roster: " + rosterErrors);
         MatchId matchId = MatchId.create();
-        MapDefinition map = manager.maps.require(manager.configuration.waitingConfig.mapId());
-        GameConfig effectiveConfig = manager.configuration.resolveGameConfig(map, manager.configuration.waitingConfig.gameOverrides());
-        net.methanium.veiled.game.MatchParameters.snapshot(effectiveConfig, rosterConfiguration);
         PendingMatchStart pending = new PendingMatchStart(matchId, initiatedBy, manager.server.getTickCount());
         cancelPendingMatchStart = false;
         try {
             pending.prepare(manager.worldHost, map, () -> cancelPendingMatchStart, manager.server, prepared -> {
                 var session = manager.sessions.create(matchId, effectiveConfig, rosterConfiguration,
-                    participants, connectedParticipants, participantNames, prepared, preparedRoster, matchSeed);
+                    participants, connectedParticipants, participantNames, prepared, preparedRoster, setupPlan, matchSeed);
                 for (var participant : session.players()) {
                     participant.setConnected(manager.server.getPlayerList().getPlayer(participant.id()) != null);
                 }

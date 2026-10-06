@@ -33,5 +33,9 @@ public final class CoreMemoryKeys {
     public static final MemoryKey<Integer> TURNCOAT_TRIGGER_ROUND = new MemoryKey<>("turncoat_trigger_round", Integer.class);
     public static final MemoryKey<java.util.UUID> TURNCOAT_TARGET = new MemoryKey<>("turncoat_target", java.util.UUID.class);
     public static final MemoryKey<Long> TURNCOAT_SELECTED_TICK = new MemoryKey<>("turncoat_selected_tick", Long.class);
+    public static final MemoryKey<Boolean> SAINT_EXECUTION_QUALIFIED = new MemoryKey<>("saint_execution_qualified", Boolean.class);
+    public static final MemoryKey<Boolean> MARTYR_EXECUTION_QUALIFIED = new MemoryKey<>("martyr_execution_qualified", Boolean.class);
+    public static final MemoryKey<Boolean> TURNCOAT_EXECUTION_QUALIFIED = new MemoryKey<>("turncoat_execution_qualified", Boolean.class);
+    public static final MemoryKey<DemagogueProgress> DEMAGOGUE_PROGRESS = new MemoryKey<>("demagogue_progress", DemagogueProgress.class);
 
 }

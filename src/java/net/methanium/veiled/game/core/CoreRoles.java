@@ -101,7 +101,7 @@ public final class CoreRoles {
         register("recluse", RoleArchetype.BURDENER, Team.GOOD, scores(2, 4, 4), List.of(), RosterModifiers.NONE,
             List.of(), List.of(), List.of(RoleModifierBinding.persistsAfterDeath(recluseRegistration())), List.of(),
             RoleSetupHooks.NONE, List.of(), List.of());
-        register("saint", RoleArchetype.BURDENER, Team.GOOD, scores(1, 4, 4), List.of(), RosterModifiers.NONE,
+        register("saint", RoleArchetype.BURDENER, Team.GOOD, scores(1, 4, 4), List.of("saint_execution_qualify"), RosterModifiers.NONE,
             List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE,
             List.of(StandardWinRules.SAINT_EXECUTED), List.of());
         burdener("moonchild", scores(2, 3, 2), "moonchild_choice", "moonchild_resolve");

@@ -4,12 +4,11 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import net.methanium.veiled.text.GameTerm;
 
 import net.methanium.veiled.game.MatchPhase;
-import net.methanium.veiled.game.ability.DeliveryTiming;
-import net.methanium.veiled.game.information.InformationPresentation.SentenceKind;
 import net.methanium.veiled.game.information.InformationPresentations;
 import net.methanium.veiled.network.view.BookReferenceView;
 import net.methanium.veiled.network.view.KnowledgeView;
@@ -25,8 +24,7 @@ final class KnowledgeSentenceFormatter {
         while (!remaining.isEmpty()) {
             var entry = remaining.removeFirst();
             var presentation = InformationPresentations.require(entry.source());
-            boolean history = entry.phase() != MatchPhase.STARTING
-                && (presentation.deliveryTiming() == DeliveryTiming.NEXT_MORNING || presentation.kind() == SentenceKind.GRIMOIRE);
+            boolean history = entry.phase() != MatchPhase.STARTING && supportsHistory(presentation);
             if (!history) {
                 paragraphs.addAll(format(reference, game, entry));
                 continue;
@@ -150,29 +148,92 @@ final class KnowledgeSentenceFormatter {
             case RECEIVED_INFORMATION -> {
                 var received = value.receivedInformation();
                 args.put("player", LetterText.player(game, received.recipient()));
-                args.put("ability", LetterSpan.text(Component.translatable("ability.veiled."
-                    + received.sourceAbilityId() + ".name")));
-                var originalSubject = received.originalSubject().players();
-                args.put("subject", originalSubject.isEmpty() ? LetterSpan.text(Component.translatable("letter.veiled.info.subject.none"))
-                    : LetterText.player(game, originalSubject.getFirst()));
-                args.put("value", receivedValue(reference, game, received.deliveredValue()));
+                var originalPresentation = net.methanium.veiled.game.information.InformationPresentations
+                    .require(received.sourceId());
+                args.put("source", LetterSpan.text(Component.translatable(
+                    originalPresentation.sourceLabelTranslationKey())));
+                var originalSubjects = received.originalSubject().players();
+                if (!originalSubjects.isEmpty()) {
+                    args.put("subject", playerListSpan(game, originalSubjects));
+                    key = "provocateur_received_information.subject";
+                } else {
+                    key = "provocateur_received_information";
+                }
+                var spans = new ArrayList<>(sentence(key, args).spans());
+                spans.addAll(receivedValueSpans(reference, game, received.deliveredValue()));
+                return List.of(new LetterParagraph(spans));
             }
         }
         return List.of(sentence(key, args));
     }
 
-    private static LetterSpan receivedValue(BookReferenceView reference, PlayerGameView game,
+    private static List<LetterSpan> receivedValueSpans(BookReferenceView reference, PlayerGameView game,
             net.methanium.veiled.game.information.InformationValue value) {
         return switch (value.type()) {
-            case BOOLEAN -> LetterSpan.text(Component.literal(Boolean.TRUE.equals(value.booleanValue()) ? "YES" : "NO"));
-            case INTEGER -> LetterText.number(value.integerValue());
-            case ROLE -> LetterText.role(reference, value.roleId());
-            case TEAM -> LetterSpan.text(Component.translatable("team.veiled." + value.roleId().toLowerCase(java.util.Locale.ROOT)));
-            case ARCHETYPE -> LetterText.archetype(value.roleId());
-            case PLAYER -> LetterText.player(game, value.player());
-            case TEXT -> LetterSpan.text(Component.literal(value.textValue()));
-            default -> LetterSpan.text(Component.literal(value.toString()));
+            case BOOLEAN -> List.of(LetterSpan.text(Component.translatable(Boolean.TRUE.equals(value.booleanValue())
+                ? "knowledge.veiled.yes" : "knowledge.veiled.no")));
+            case INTEGER -> List.of(LetterText.number(value.integerValue()));
+            case TEXT -> List.of(LetterText.raw(value.textValue()));
+            case ROLE -> List.of(LetterText.role(reference, value.roleId()));
+            case TEAM -> List.of(LetterSpan.text(Component.translatable("team.veiled." + value.roleId().toLowerCase(Locale.ROOT))));
+            case ARCHETYPE -> List.of(LetterText.archetype(value.roleId()));
+            case PLAYER -> List.of(LetterText.player(game, value.player()));
+            case PLAYERS -> joinSpans(value.players().stream().map(player -> List.of(LetterText.player(game, player))).toList());
+            case ROLES -> joinSpans(value.roleIds().stream().map(role -> List.of(LetterText.role(reference, role))).toList());
+            case PLAYER_ROLE_PAIRS -> playerRolePairSpans(reference, game, value.playerRoles());
+            case CANDIDATE_ROLE -> candidateRoleSpans(reference, game, value.candidateRole());
+            case GRIMOIRE -> List.of(new LetterSpan(RoleBookTermStyle.style(GameTerm.GRIMOIRE,
+                Component.translatable("ui.veiled.open_grimoire"), Component.translatable("tooltip.veiled.grimoire.open")),
+                new LetterAction.OpenGrimoire(value.grimoire())));
+            case RECEIVED_INFORMATION -> throw new IllegalArgumentException("Nested received information is not supported");
         };
+    }
+
+    private static boolean supportsHistory(
+            net.methanium.veiled.game.information.InformationPresentation presentation) {
+        String heading = "letter.veiled.info.history." + presentation.sentenceKey() + ".heading";
+        String row = "letter.veiled.info.history." + presentation.sentenceKey() + ".row";
+        var language = net.minecraft.locale.Language.getInstance();
+        return language.has(heading) && language.has(row);
+    }
+
+    private static List<LetterSpan> joinSpans(List<List<LetterSpan>> values) {
+        if (values.isEmpty()) return List.of();
+        var result = new ArrayList<LetterSpan>();
+        for (int index = 0; index < values.size(); index++) {
+            if (index > 0) {
+                String key = values.size() == 2 ? "letter.veiled.list.join.pair"
+                    : index + 1 == values.size() ? "letter.veiled.list.join.last" : "letter.veiled.list.join.middle";
+                result.add(LetterSpan.text(Component.translatable(key)));
+            }
+            result.addAll(values.get(index));
+        }
+        return List.copyOf(result);
+    }
+
+    private static LetterSpan playerListSpan(PlayerGameView game, List<java.util.UUID> players) {
+        var component = Component.empty();
+        var rows = players.stream().map(player -> List.of(LetterText.player(game, player))).toList();
+        for (LetterSpan span : joinSpans(rows)) component.append(span.text());
+        return LetterSpan.text(component);
+    }
+
+    private static List<LetterSpan> playerRolePairSpans(BookReferenceView reference, PlayerGameView game,
+            List<net.methanium.veiled.game.information.PlayerRoleValue> pairs) {
+        var rows = pairs.stream().map(pair -> LetterTextTemplate.translated(
+            "letter.veiled.info.received_value.player_role", Map.of("player", LetterText.player(game, pair.player()),
+                "role", LetterText.role(reference, pair.roleId()))).spans()).toList();
+        return joinSpans(rows);
+    }
+
+    private static List<LetterSpan> candidateRoleSpans(BookReferenceView reference, PlayerGameView game,
+            net.methanium.veiled.game.information.CandidateRoleValue candidate) {
+        if (candidate.noMatchingRegistration()) return List.of(LetterSpan.text(Component.translatable(
+            "letter.veiled.info.received_value.candidate_none")));
+        return LetterTextTemplate.translated("letter.veiled.info.received_value.candidate_role", Map.of(
+            "first", LetterText.player(game, candidate.players().get(0)),
+            "second", LetterText.player(game, candidate.players().get(1)),
+            "role", LetterText.role(reference, candidate.roleId()))).spans();
     }
 
     private static LetterParagraph sentence(String key, Map<String, LetterSpan> args) {

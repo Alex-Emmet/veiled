@@ -119,6 +119,7 @@ class PoisonSemanticsTest {
         GameSession session = TestSessionFactory.create(3);
         var saint = session.players().getFirst();
         saint.setRole(new RoleInstance(RoleRegistry.get("saint")));
+        saint.role().memory().set(net.methanium.veiled.game.core.CoreMemoryKeys.SAINT_EXECUTION_QUALIFIED, true);
         session.players().get(1).setRole(new RoleInstance(RoleRegistry.get("empath")));
         session.players().get(2).setRole(new RoleInstance(RoleRegistry.get("empath")));
         session.statuses().apply(new StatusApplication(saint.id(), saint.id(), StatusRegistry.POISONED, 1),

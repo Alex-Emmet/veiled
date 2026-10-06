@@ -55,7 +55,4 @@ public final class RoleRuleSetting<T> {
     public List<ConfigValidationIssue> validateResolved(T value, RoleRuleValidationContext context) {
         return feasibility.validate(value, context);
     }
-    public List<ConfigValidationIssue> validate(T value, RoleRuleValidationContext context) {
-        return feasibility.validate(value, context);
-    }
 }

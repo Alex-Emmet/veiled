@@ -91,7 +91,7 @@ public final class InformationValueCodec {
                 if (received.deliveredValue().type() == InformationValueType.RECEIVED_INFORMATION)
                     throw new IllegalArgumentException("Nested received information is not supported");
                 CODEC.encode(buffer, received.deliveredValue());
-                string(buffer, received.sourceAbilityId());
+                string(buffer, received.sourceId());
             }
         }
     }

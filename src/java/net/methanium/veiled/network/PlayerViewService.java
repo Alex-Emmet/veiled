@@ -125,11 +125,12 @@ public final class PlayerViewService {
         var parameters = session.matchParameters();
         var rules = parameters.roleRules();
         boolean publicHitmanTargets = rules.get(net.methanium.veiled.config.role.CoreRoleRuleSettings.HITMAN_PUBLIC_TARGET_LIST);
-        var targets = publicHitmanTargets
-                && session.possibleRoleIds().contains("hitman")
-            ? session.memory().get(net.methanium.veiled.game.core.CoreMemoryKeys.HITMAN_CONTRACT)
-                .map(net.methanium.veiled.game.core.HitmanContract::targetRoleIds).orElse(java.util.List.of())
-            : java.util.List.<String>of();
+        List<String> targets = List.of();
+        if (publicHitmanTargets && session.possibleRoleIds().contains("hitman")) {
+            targets = session.memory().get(net.methanium.veiled.game.core.CoreMemoryKeys.HITMAN_CONTRACT)
+                .orElseThrow(() -> new IllegalStateException("Public Hitman contract was not initialized"))
+                .targetRoleIds();
+        }
         return new net.methanium.veiled.network.view.PublicMatchParametersView(
             net.methanium.veiled.game.core.CoreRolePublicRules.resolve(rules), targets);
     }

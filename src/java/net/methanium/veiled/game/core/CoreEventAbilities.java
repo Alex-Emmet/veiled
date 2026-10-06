@@ -45,6 +45,7 @@ final class CoreEventAbilities {
     private CoreEventAbilities() {}
 
     static void eventAbilities() {
+        registerSaintExecutionQualification();
         tinkererCheck("tinkerer_morning_check", AbilityTrigger.ON_MORNING, EventRules.ANY);
         tinkererCheck("tinkerer_meeting_check", AbilityTrigger.ON_MEETING_START, EventRules.ANY);
         tinkererCheck("tinkerer_evening_check", AbilityTrigger.ON_EVENING, EventRules.ANY);
@@ -280,6 +281,16 @@ final class CoreEventAbilities {
                     vote.nominationId(), new net.methanium.veiled.game.meeting.BoardPlacementEffect(
                         intent.actorId(), "agitator_vote_trigger",
                         net.methanium.veiled.game.meeting.BoardPlacementEffect.ActivationKind.BASE_YES, true, 1)));
+                return true;
+            });
+    }
+
+    private static void registerSaintExecutionQualification() {
+        AbilityBuilders.eventTrigger("saint_execution_qualify", AbilityTrigger.ON_EXECUTION,
+            EventRules.OWNER_EXECUTION, OwnerLifePolicy.ALIVE_OR_DEAD, 1, UseResetPolicy.NEVER,
+            DysfunctionPolicy.NO_EFFECT, (context, intent, effects) -> {
+                effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(),
+                    CoreMemoryKeys.SAINT_EXECUTION_QUALIFIED, true));
                 return true;
             });
     }
