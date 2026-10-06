@@ -61,15 +61,15 @@ final class MapEditCommands {
                  })))
              .then(Commands.literal("save").requires(CommandAccess::administratorPlayer)
                 .executes(context -> CommandRunner.run(context, "Save map", () -> {
-                     var source = context.getSource();
-                     reportSave(source, CommandManagers.require(source).saveMapEditor(source.getPlayerOrException()),
-                         "command.veiled.maps.saved");
+                      var source = context.getSource();
+                      reportSave(source, CommandManagers.require(source).saveMapEditor(source.getPlayerOrException()),
+                          "Save map", "command.veiled.maps.saved");
                 })))
             .then(Commands.literal("save-exit").requires(CommandAccess::administratorPlayer)
                 .executes(context -> CommandRunner.run(context, "Save map and exit editor", () -> {
                     var source = context.getSource();
-                     reportSave(source, CommandManagers.require(source).saveAndExitMapEditor(source.getPlayerOrException()),
-                         "command.veiled.maps.saved_closed");
+                      reportSave(source, CommandManagers.require(source).saveAndExitMapEditor(source.getPlayerOrException()),
+                          "Save map and exit editor", "command.veiled.maps.saved_closed");
                 })))
             .then(Commands.literal("cancel").requires(CommandAccess::administratorPlayer)
                 .executes(context -> CommandRunner.run(context, "Cancel map edit", () -> {
@@ -81,13 +81,11 @@ final class MapEditCommands {
         return root;
     }
 
-    private static void reportSave(CommandSourceStack source, java.util.concurrent.CompletableFuture<Void> save, String successKey) {
+    private static void reportSave(CommandSourceStack source, java.util.concurrent.CompletableFuture<Void> save,
+            String operation, String successKey) {
         save.whenCompleteAsync((ignored, failure) -> {
             if (failure == null) CommandOutput.sendTranslated(source, successKey);
-            else {
-                while (failure instanceof java.util.concurrent.CompletionException && failure.getCause() != null) failure = failure.getCause();
-                source.sendFailure(net.minecraft.network.chat.Component.literal(String.valueOf(failure.getMessage())));
-            }
+            else CommandRunner.reportFailure(source, operation, failure);
         }, source.getServer());
     }
 }

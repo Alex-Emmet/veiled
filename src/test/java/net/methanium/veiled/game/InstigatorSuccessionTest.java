@@ -84,6 +84,12 @@ class InstigatorSuccessionTest {
         assertScarletTakesNormallyDyingRole("po");
     }
 
+    @Test void scarletWomanTakesNormallyDyingHitman() { assertScarletTakesNormallyDyingRole("hitman"); }
+    @Test void scarletWomanTakesNormallyDyingHunter() { assertScarletTakesNormallyDyingRole("hunter"); }
+    @Test void scarletWomanTakesNormallyDyingScythe() { assertScarletTakesNormallyDyingRole("scythe"); }
+    @Test void scarletWomanTakesNormallyDyingPlaguebearer() { assertScarletTakesNormallyDyingRole("plaguebearer"); }
+    @Test void scarletWomanTakesNormallyDyingDevourer() { assertScarletTakesNormallyDyingRole("devourer"); }
+
     @Test
     void scarletWomanDoesNotClaimBelowFiveLivingPlayers() {
         GameSession session = TestSessionFactory.create(6);

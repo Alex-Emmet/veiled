@@ -49,12 +49,18 @@ public final class RosterSetupScreen extends Screen implements MatchSetupOwnedSc
         }
         if (view.issues().size() > 1) {
             issuePage = Math.max(0, Math.min(issuePage, view.issues().size() - 1));
-            if (issuePage > 0) addRenderableWidget(Button.builder(Component.literal("‹"), ignored -> {
+            if (issuePage > 0) {
+                Button previousIssue = addRenderableWidget(Button.builder(Component.literal("‹"), ignored -> {
                 issuePage--; refresh();
-            }).bounds(width / 2 + 82, validationTop() - 2, 20, 20).build());
-            if (issuePage + 1 < view.issues().size()) addRenderableWidget(Button.builder(Component.literal("›"), ignored -> {
+                }).bounds(width / 2 + 82, validationTop() - 2, 20, 20).build());
+                previousIssue.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable("gui.veiled.previous")));
+            }
+            if (issuePage + 1 < view.issues().size()) {
+                Button nextIssue = addRenderableWidget(Button.builder(Component.literal("›"), ignored -> {
                 issuePage++; refresh();
-            }).bounds(width / 2 + 106, validationTop() - 2, 20, 20).build());
+                }).bounds(width / 2 + 106, validationTop() - 2, 20, 20).build());
+                nextIssue.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable("gui.veiled.next")));
+            }
         }
         int listBottom = validationTop() - 6;
         int pageSize = Math.max(1, (listBottom - listTop) / 22);

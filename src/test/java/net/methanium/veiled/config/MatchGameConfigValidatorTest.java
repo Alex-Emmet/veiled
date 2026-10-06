@@ -2,6 +2,7 @@ package net.methanium.veiled.config;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.Set;
 
@@ -46,12 +47,23 @@ class MatchGameConfigValidatorTest {
 
     @Test void rejectsNegativePlagueInterval() {
         assertTrue(net.methanium.veiled.config.role.CoreRoleRuleSettings.PLAGUE_INFECTION_INTERVAL
-            .validateConfigured(-2).stream().anyMatch(issue -> issue.code().equals("role_rule_negative")));
+            .validateConfigured(-2).stream().anyMatch(issue -> issue.code().equals("plague_interval_negative")));
     }
 
     @Test void rejectsNegativeHunterThresholdInsteadOfUsingDefault() {
         assertTrue(net.methanium.veiled.config.role.CoreRoleRuleSettings.HUNTER_TROPHY_THRESHOLD
-            .validateConfigured(-1).stream().anyMatch(issue -> issue.code().equals("role_rule_negative")));
+            .validateConfigured(-1).stream().anyMatch(issue -> issue.code().equals("hunter_threshold_negative")));
+    }
+
+    @Test void matchFeasibilityDoesNotRepeatConfiguredRoleIssues() {
+        var invalid = new GameConfig(1, 1, 1, 1, 1, 1, 1, 5, 1, 5, 1, 1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+            3, 3, 1, 5, 1.0, new net.methanium.veiled.config.role.RoleRuleConfig(
+                java.util.Map.of("plagueInfectionInterval", "-1")));
+        var configured = GameConfigValidator.issues(invalid).stream()
+            .filter(issue -> issue.code().equals("plague_interval_negative")).toList();
+        assertEquals(1, configured.size());
+        assertTrue(MatchGameConfigValidator.issues(invalid, roster(2, 0, "plaguebearer"), 3).stream()
+            .noneMatch(issue -> issue.code().equals("plague_interval_negative")));
     }
 
     private static void assertHas(String code, GameConfig config, RosterConfiguration roster, int players) {

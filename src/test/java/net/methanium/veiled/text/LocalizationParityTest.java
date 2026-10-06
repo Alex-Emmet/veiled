@@ -5,12 +5,28 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Locale;
 import java.util.Set;
 import java.util.TreeSet;
 import net.minecraft.locale.Language;
 import org.junit.jupiter.api.Test;
 
 final class LocalizationParityTest {
+    @Test
+    void everyGameSettingHasSemanticTooltip() throws IOException {
+        var english = load("en_us");
+        var german = load("de_de");
+        for (var definition : net.methanium.veiled.config.GameSettingCatalog.all()) {
+            String snake = definition.id().replaceAll("([a-z0-9])([A-Z])", "$1_$2").toLowerCase(Locale.ROOT);
+            String label = "setting.veiled." + snake;
+            String tooltip = label + ".tooltip";
+            assertTrue(english.containsKey(label), () -> "Missing English label: " + label);
+            assertTrue(german.containsKey(label), () -> "Missing German label: " + label);
+            assertTrue(english.containsKey(tooltip), () -> "Missing English tooltip: " + tooltip);
+            assertTrue(german.containsKey(tooltip), () -> "Missing German tooltip: " + tooltip);
+        }
+    }
+
     @Test
     void germanContainsTheSameKeysAsEnglish() throws IOException {
         var english = load("en_us");
@@ -24,6 +40,8 @@ final class LocalizationParityTest {
     void actionWindowRejectionsHaveTranslations() throws IOException {
         for (String locale : java.util.List.of("en_us", "de_de")) {
             var translations = load(locale);
+            assertTrue(translations.containsKey("error.veiled.nominator_cannot_nominate"),
+                locale + " is missing nominator rejection text");
 
             for (String key : java.util.List.of(
                     "error.veiled.not_free_day",
@@ -79,13 +97,7 @@ final class LocalizationParityTest {
     void requiredRuntimeLetterKeysExist() throws IOException {
         var required = java.util.Set.of(
             "letter.veiled.role.hitman_contract",
-            "letter.veiled.role.hitman_completed",
-            "letter.veiled.roster.rule.plague_interval_once.possible",
-            "letter.veiled.roster.rule.plague_interval_once.guaranteed",
-            "letter.veiled.roster.rule.plague_interval_repeat.possible",
-            "letter.veiled.roster.rule.plague_interval_repeat.guaranteed",
-            "letter.veiled.roster.rule.hitman_progress.possible",
-            "letter.veiled.roster.rule.hitman_progress.guaranteed");
+            "letter.veiled.role.hitman_completed");
 
         for (String locale : java.util.List.of("en_us", "de_de")) {
             var translations = load(locale);
@@ -94,6 +106,59 @@ final class LocalizationParityTest {
                 assertTrue(translations.containsKey(key), () -> locale + " is missing " + key);
             }
         }
+    }
+
+    @Test
+    void publicRoleRulesHaveTranslations() throws IOException {
+        for (String locale : java.util.List.of("en_us", "de_de")) {
+            var translations = load(locale);
+            for (int plagueInterval : java.util.List.of(0, 2)) {
+                var rules = net.methanium.veiled.game.core.CoreRolePublicRules.resolve(publicRuleValues(plagueInterval));
+                for (var rule : rules) {
+                    for (String suffix : java.util.List.of("possible", "guaranteed")) {
+                        String key = "letter.veiled.roster.rule." + rule.ruleId() + "." + suffix;
+                        assertTrue(translations.containsKey(key), () -> locale + " missing public rule " + key);
+                    }
+                    for (var argument : rule.arguments()) {
+                        if (argument.kind() == net.methanium.veiled.network.view.PublicRuleArgumentKind.TRANSLATION) {
+                            assertTrue(translations.containsKey(argument.value()),
+                                () -> locale + " missing argument translation " + argument.value());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void everyPublicRoleSettingIsProjected() {
+        var settings = net.methanium.veiled.config.role.CoreRoleRuleSettings.all().stream()
+            .filter(setting -> setting.disclosure()
+                == net.methanium.veiled.config.role.RoleRuleDisclosure.PUBLIC_ROSTER_RULE)
+            .map(net.methanium.veiled.config.role.RoleRuleSetting::id)
+            .collect(java.util.stream.Collectors.toSet());
+        for (int interval : java.util.List.of(0, 2)) {
+            var rules = net.methanium.veiled.game.core.CoreRolePublicRules.resolve(publicRuleValues(interval));
+            assertTrue(rules.stream().allMatch(rule ->
+                !net.methanium.veiled.game.core.CoreRolePublicRules.settingIds(rule.ruleId()).isEmpty()));
+            assertEquals(settings,
+                net.methanium.veiled.game.core.CoreRolePublicRules.projectedSettingIds(rules));
+        }
+    }
+
+    private static net.methanium.veiled.game.RoleRuleValues publicRuleValues(int plagueInterval) {
+        var values = new java.util.LinkedHashMap<String, Object>();
+        for (var setting : net.methanium.veiled.config.role.CoreRoleRuleSettings.all()) {
+            values.put(setting.id(), setting.standardValue());
+        }
+        values.put("generalDayNumber", 3);
+        values.put("hitmanTargetListLength", 2);
+        values.put("hunterTrophyThreshold", 2);
+        values.put("devourerWinThreshold", 2);
+        values.put("plagueInfectionInterval", plagueInterval);
+        values.put("martyrStartDay", 3);
+        values.put("demagogueExecutionThreshold", 2);
+        return new net.methanium.veiled.game.RoleRuleValues(values);
     }
 
     static Map<String, String> load(String locale) throws IOException {

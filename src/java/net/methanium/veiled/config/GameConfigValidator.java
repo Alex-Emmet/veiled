@@ -16,6 +16,7 @@ public final class GameConfigValidator {
         List<ConfigValidationIssue> issues = new ArrayList<>();
         if (config.morningTicks() < 0 || config.freeDayTicks() < 0 || config.meetingPositioningTicks() < 0
             || config.meetingTicks() < 0 || config.postNominationMinimumTicks() < 0
+            || config.nominationReturnToSeatsTicks() < 0
             || config.voterTurnMinTicks() < 0 || config.voterTurnMaxTicks() < 0 || config.returnHomeTicks() < 0
             || config.nightMinimumTicks() < 0 || config.positionCorrectionGraceTicks() < 0 || config.positionPullTicks() < 0
             || config.gameEndTicks() < 0 || config.nominationDelayTicks() < 0 || config.executionPositioningTicks() < 0
@@ -36,15 +37,17 @@ public final class GameConfigValidator {
         if (config.maxNominationsOfPlayer() < 1) issues.add(new ConfigValidationIssue("nominee_limit_not_positive"));
         if (config.maxEarlyEndCallsByPlayer() < 1) issues.add(new ConfigValidationIssue("early_end_limit_not_positive"));
         if (config.earlyEndVoteTicks() <= 0) issues.add(new ConfigValidationIssue("early_end_duration_not_positive"));
-        if (config.generalDayNumber() < 0) issues.add(new ConfigValidationIssue("general_day_negative"));
         if (!Double.isFinite(config.defenderVoiceGain()) || config.defenderVoiceGain() < 1.0D)
             issues.add(new ConfigValidationIssue("defender_voice_gain_below_unity"));
-        if (config.hitmanTargetListLength() < 0) issues.add(new ConfigValidationIssue("hitman_length_negative"));
-        if (config.hunterTrophyThreshold() < 0) issues.add(new ConfigValidationIssue("hunter_threshold_negative"));
-        if (config.devourerWinThreshold() < 0) issues.add(new ConfigValidationIssue("devourer_threshold_negative"));
-        if (config.plagueInfectionInterval() < 0) issues.add(new ConfigValidationIssue("plague_interval_negative"));
-        if (config.martyrStartDay() < 0) issues.add(new ConfigValidationIssue("martyr_day_negative"));
-        if (config.demagogueExecutionThreshold() < 0) issues.add(new ConfigValidationIssue("demagogue_threshold_negative"));
+        for (var setting : net.methanium.veiled.config.role.CoreRoleRuleSettings.all()) {
+            addConfiguredRoleIssues(issues, config, setting);
+        }
         return List.copyOf(issues);
+    }
+
+    private static <T> void addConfiguredRoleIssues(List<ConfigValidationIssue> issues, GameConfig config,
+            net.methanium.veiled.config.role.RoleRuleSetting<T> setting) {
+        T configured = setting.configuredValue(config.roleRules());
+        issues.addAll(setting.validateConfigured(configured));
     }
 }

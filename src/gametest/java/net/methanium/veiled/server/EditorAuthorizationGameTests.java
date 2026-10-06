@@ -86,7 +86,8 @@ public final class EditorAuthorizationGameTests {
                     .collect(java.util.stream.Collectors.toUnmodifiableSet()));
             var session = manager.sessions.create(net.methanium.veiled.game.MatchId.create(), map.gameDefaults(), roster,
                 java.util.List.of(player.getUUID()), java.util.Set.of(player.getUUID()), java.util.Map.of(player.getUUID(), "EditorProbe"),
-                prepared, new net.methanium.veiled.game.role.RoleRoster(java.util.Map.of(), java.util.List.of(), roster.publicCounts()), 1);
+                prepared, new net.methanium.veiled.game.role.RoleRoster(java.util.Map.of(), java.util.List.of(), roster.publicCounts()),
+                net.methanium.veiled.game.setup.MatchSetupPlan.empty(), 1);
             manager.startup.activeMatch = new MatchStartupCoordinator.ActiveMatch(session, prepared);
             try {
                 helper.assertFalse(manager.canModifyWorld(player), "Creative match participants must not edit worlds");

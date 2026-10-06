@@ -26,4 +26,14 @@ class BookReferenceProjectorTest {
         assertEquals(new RosterConfigurationView(5, 0, 1, 1), limited.baseRoster());
         assertEquals(3, limited.revision());
     }
+
+    @Test
+    void setupForcedRolesAreReportedAsGuaranteed() {
+        AbilityRegistry.initialize();
+        RoleRegistry.initialize();
+        var content = ContentCatalog.fromRegistries();
+        var configuration = new RosterConfiguration(new RosterCounts(5, 0, 1, 1), content.roles().keySet());
+        var view = BookReferenceProjector.project(0, content, configuration, java.util.List.of("monk"));
+        assertTrue(view.guaranteedRoleIds().contains("monk"));
+    }
 }

@@ -3,6 +3,7 @@ package net.methanium.veiled.config.role;
 import java.util.List;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 import net.methanium.veiled.config.ConfigValidationIssue;
 import net.methanium.veiled.config.GameSettingType;
@@ -17,13 +18,16 @@ public final class RoleRuleSetting<T> {
     private final Function<String, T> parser;
     private final Function<T, String> formatter;
     private final Function<T, List<ConfigValidationIssue>> configuredValidation;
+    private final Predicate<T> automaticValue;
     private final BiFunction<T, RosterConfiguration, T> resolver;
     private final RoleRuleFeasibility<T> feasibility;
+    private final RoleRuleDisclosure disclosure;
 
     public RoleRuleSetting(String id, String ownerRoleId, GameSettingType type, Class<T> valueType,
             T standardValue, Function<String, T> parser, Function<T, String> formatter,
-            Function<T, List<ConfigValidationIssue>> configuredValidation,
-            BiFunction<T, RosterConfiguration, T> resolver, RoleRuleFeasibility<T> feasibility) {
+            Function<T, List<ConfigValidationIssue>> configuredValidation, Predicate<T> automaticValue,
+            BiFunction<T, RosterConfiguration, T> resolver, RoleRuleFeasibility<T> feasibility,
+            RoleRuleDisclosure disclosure) {
         this.id = id;
         this.ownerRoleId = ownerRoleId;
         this.type = type;
@@ -32,8 +36,10 @@ public final class RoleRuleSetting<T> {
         this.parser = parser;
         this.formatter = formatter;
         this.configuredValidation = configuredValidation;
+        this.automaticValue = automaticValue;
         this.resolver = resolver;
         this.feasibility = feasibility;
+        this.disclosure = java.util.Objects.requireNonNull(disclosure);
     }
 
     public String id() { return id; }
@@ -51,6 +57,8 @@ public final class RoleRuleSetting<T> {
         return resolveConfigured(configuredValue(config), roster);
     }
     public List<ConfigValidationIssue> validateConfigured(T value) { return configuredValidation.apply(value); }
+    public boolean isAutomaticValue(T value) { return automaticValue.test(value); }
+    public RoleRuleDisclosure disclosure() { return disclosure; }
     public T resolveConfigured(T value, RosterConfiguration roster) { return resolver.apply(value, roster); }
     public List<ConfigValidationIssue> validateResolved(T value, RoleRuleValidationContext context) {
         return feasibility.validate(value, context);

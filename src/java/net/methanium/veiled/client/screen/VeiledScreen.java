@@ -6,6 +6,7 @@ import java.util.UUID;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.renderer.RenderPipelines;
@@ -30,6 +31,7 @@ public final class VeiledScreen
     private final DiagramInteractionController interaction = new DiagramInteractionController();
     private final List<ActionBarSlot> actionBarSlots = new ArrayList<>();
     private int rolePickerPage;
+    private String rolePickerSearch = "";
     public VeiledScreen(Player player) {
         super(
             player,
@@ -144,19 +146,33 @@ public final class VeiledScreen
 
         if (interaction.rolePickerOpen()) {
             var reference = net.methanium.veiled.client.ClientBookReferenceState.view();
-            var candidates = (reference == null ? java.util.stream.Stream.<String>empty() : reference.availableRoleIds().stream())
+            var availableRoles = (reference == null ? java.util.stream.Stream.<String>empty() : reference.availableRoleIds().stream())
                 .map(net.methanium.veiled.client.ClientBookReferenceState::role)
                 .flatMap(java.util.Optional::stream)
-                .sorted(java.util.Comparator.comparing(role -> Component.translatable(role.name()).getString(),
-                    String.CASE_INSENSITIVE_ORDER)).toList();
+                .toList();
+            var candidates = RolePickerSearch.filter(availableRoles, rolePickerSearch,
+                role -> Component.translatable(role.name()).getString());
             UiRect picker = screenLayout().rolePicker();
+            EditBox search = new EditBox(font, picker.left(), picker.top(), picker.width(), 18,
+                Component.translatable("gui.veiled.role_search"));
+            search.setHint(Component.translatable("gui.veiled.role_search"));
+            search.setValue(rolePickerSearch);
+            addRenderableWidget(search);
+            search.setResponder(value -> {
+                if (value.equals(rolePickerSearch)) return;
+                rolePickerSearch = value;
+                rolePickerPage = 0;
+                int cursor = search.getCursorPosition();
+                rebuildWidgets();
+                if (getFocused() instanceof EditBox box) box.setCursorPosition(Math.min(cursor, box.getValue().length()));
+            });
             int rowHeight = 20;
             int buttonHeight = 18;
-            int pageSize = Math.max(1, (picker.height() - 42) / rowHeight);
+            int pageSize = Math.max(1, (picker.height() - 64) / rowHeight);
             int pages = Math.max(1, (candidates.size() + pageSize - 1) / pageSize);
             rolePickerPage = Math.max(0, Math.min(rolePickerPage, pages - 1));
             int start = rolePickerPage * pageSize;
-            int y = picker.top();
+            int y = picker.top() + 22;
             for (int roleIndex = start; roleIndex < Math.min(candidates.size(), start + pageSize); roleIndex++) {
                 var role = candidates.get(roleIndex);
                 int roleY = y;
@@ -191,6 +207,7 @@ public final class VeiledScreen
             if (rolePickerPage + 1 < pages) addRenderableWidget(Button.builder(Component.translatable("gui.veiled.next"), ignored -> {
                 rolePickerPage++; rebuildWidgets();
             }).bounds(picker.right() - 60, footerY, 60, 18).build());
+            setFocused(search);
         }
     }
 
@@ -211,12 +228,17 @@ public final class VeiledScreen
     private void activate(ActionBarEntry entry) {
         if (!entry.interactive()) return;
         switch (entry) {
-            case AbilityActionBarEntry ability -> { rolePickerPage = 0; interaction.activate(ability.ability()); }
-            case PromptActionBarEntry prompt -> { rolePickerPage = 0; interaction.activate(prompt.prompt()); }
-            case NominationActionBarEntry nomination -> { rolePickerPage = 0; interaction.activateNomination(nomination.targetSpec()); }
+            case AbilityActionBarEntry ability -> { resetRolePickerState(); interaction.activate(ability.ability()); }
+            case PromptActionBarEntry prompt -> { resetRolePickerState(); interaction.activate(prompt.prompt()); }
+            case NominationActionBarEntry nomination -> { resetRolePickerState(); interaction.activateNomination(nomination.targetSpec()); }
             case EarlyEndActionBarEntry ignored -> interaction.callEarlyEnd();
         }
         rebuildWidgets();
+    }
+
+    private void resetRolePickerState() {
+        rolePickerPage = 0;
+        rolePickerSearch = "";
     }
 
     private Component actionTooltip(ActionBarEntry entry) {

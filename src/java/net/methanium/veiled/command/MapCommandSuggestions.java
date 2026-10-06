@@ -51,7 +51,7 @@ final class MapCommandSuggestions {
     }
 
     private static void suggestMap(SuggestionsBuilder builder, MapDefinition map) {
-        builder.suggest(map.id(), Component.literal(map.displayName() + " | slots: " + map.capacity()));
+        builder.suggest(map.id(), Component.translatable("command.veiled.suggestion.map", map.displayName(), map.capacity()));
     }
 
     static MapDraft suggestionDraft(CommandContext<CommandSourceStack> context) {
@@ -67,8 +67,11 @@ final class MapCommandSuggestions {
             PlayerSlot slot = draft.playerSlots().get(index);
             String suggestion = Integer.toString(index);
             if (CommandSuggestions.matches(builder, suggestion)) {
-                builder.suggest(suggestion, Component.literal("house=" + (slot.house() == null ? "missing" : "set")
-                    + ", seat=" + (slot.meetingSeat() == null ? "missing" : "set")));
+                Component house = Component.translatable(slot.house() == null
+                    ? "command.veiled.suggestion.state.missing" : "command.veiled.suggestion.state.set");
+                Component seat = Component.translatable(slot.meetingSeat() == null
+                    ? "command.veiled.suggestion.state.missing" : "command.veiled.suggestion.state.set");
+                builder.suggest(suggestion, Component.translatable("command.veiled.suggestion.slot", house, seat));
             }
         }
         return builder.buildFuture();

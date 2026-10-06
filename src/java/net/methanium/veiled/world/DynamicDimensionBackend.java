@@ -15,6 +15,7 @@ public interface DynamicDimensionBackend {
     }
     void saveWorld(String id);
     void deleteWorld(String id);
+    default void rollbackClone(String runtimeId) { deleteWorld(runtimeId); }
     void publishTemplateRevision(String templateId, long revision, String sourceRuntimeId);
     void deleteTemplateRevision(String templateId, long revision);
     Set<Long> templateRevisions(String templateId);

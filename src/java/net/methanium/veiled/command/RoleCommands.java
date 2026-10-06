@@ -21,13 +21,19 @@ final class RoleCommands {
                 .suggests((context, builder) -> CommandSuggestions.suggest(builder,
                     RoleRegistry.all().stream().map(RoleDefinition::id)))
                 .executes(context -> CommandRunner.run(context, "Show role", () -> {
-                    var definition = RoleRegistry.get(StringArgumentType.getString(context, "role"));
-                    CommandOutput.send(context.getSource(), "Role: " + definition.id());
-                    CommandOutput.send(context.getSource(), "Archetype: " + definition.archetype());
-                    CommandOutput.send(context.getSource(), "Team: " + definition.team());
-                    CommandOutput.send(context.getSource(), "Abilities: " + definition.abilityIds());
-                    CommandOutput.send(context.getSource(), "Name text: " + definition.nameTranslationKey());
-                    CommandOutput.send(context.getSource(), "Ability text: " + definition.abilityTranslationKey());
+                    String id = StringArgumentType.getString(context, "role");
+                    var definition = RoleRegistry.find(id).orElseThrow(() ->
+                        net.methanium.veiled.server.VeiledOperationException.translated("error.veiled.role.unknown", id));
+                    CommandOutput.sendTranslated(context.getSource(), "command.veiled.role.id", definition.id());
+                    CommandOutput.sendTranslated(context.getSource(), "command.veiled.role.archetype",
+                        net.minecraft.network.chat.Component.translatable("archetype.veiled."
+                            + definition.archetype().name().toLowerCase(java.util.Locale.ROOT)));
+                    CommandOutput.sendTranslated(context.getSource(), "command.veiled.role.team",
+                        net.minecraft.network.chat.Component.translatable("team.veiled."
+                            + definition.team().name().toLowerCase(java.util.Locale.ROOT)));
+                    CommandOutput.sendTranslated(context.getSource(), "command.veiled.role.abilities", definition.abilityIds());
+                    CommandOutput.sendTranslated(context.getSource(), "command.veiled.role.name_key", definition.nameTranslationKey());
+                    CommandOutput.sendTranslated(context.getSource(), "command.veiled.role.ability_key", definition.abilityTranslationKey());
                 }))));
         root.then(role);
     }

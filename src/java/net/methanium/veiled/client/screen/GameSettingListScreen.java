@@ -57,7 +57,7 @@ public final class GameSettingListScreen extends VeiledSubScreen implements Game
                 .bounds(width / 2 + 74, y + 18, 76, 20).build());
             reset.active = entry.overridden() || draft.changing(entry.id());
             if (definition.type() == net.methanium.veiled.config.GameSettingType.BOOLEAN) {
-                addBooleanEditor(entry, y);
+                addBooleanEditor(entry, definition, y);
             } else {
                 addTextEditor(entry, definition, y, reset);
             }
@@ -73,14 +73,14 @@ public final class GameSettingListScreen extends VeiledSubScreen implements Game
         updateApply();
     }
 
-    private void addBooleanEditor(GameSettingEntryView entry, int y) {
+    private void addBooleanEditor(GameSettingEntryView entry, net.methanium.veiled.config.GameSettingDefinition definition, int y) {
         boolean current = Boolean.parseBoolean(draft.value(entry));
         Button toggle = Button.builder(Component.translatable(current
                 ? "screen.veiled.settings.enabled" : "screen.veiled.settings.disabled"), button -> {
             draft.edit(entry.id(), Boolean.toString(!current));
             refresh();
         }).bounds(width / 2 - 150, y + 18, 220, 20).build();
-        settingTooltip(entry).ifPresent(tooltip -> toggle.setTooltip(Tooltip.create(tooltip)));
+        GameSettingText.tooltip(definition).ifPresent(component -> toggle.setTooltip(Tooltip.create(component)));
         addRenderableWidget(toggle);
     }
 
@@ -89,19 +89,11 @@ public final class GameSettingListScreen extends VeiledSubScreen implements Game
             EditBox value = new EditBox(font, width / 2 - 150, y + 18, 220, 20, Component.empty());
             value.setMaxLength(64);
             value.setValue(draft.value(entry));
-            if (definition.type() == net.methanium.veiled.config.GameSettingType.TICKS)
-                value.setTooltip(Tooltip.create(Component.translatable("screen.veiled.game_settings.duration_hint")));
-            else settingTooltip(entry).ifPresent(tooltip -> value.setTooltip(Tooltip.create(tooltip)));
+            GameSettingText.tooltip(definition).ifPresent(component -> value.setTooltip(Tooltip.create(component)));
             addRenderableWidget(value);
             value.setResponder(text -> {
                 draft.edit(entry.id(), text); reset.active = true; updateApply();
             });
-    }
-
-    private static java.util.Optional<Component> settingTooltip(GameSettingEntryView entry) {
-        String key = "setting.veiled." + snakeCase(entry.id()) + ".tooltip";
-        return net.minecraft.locale.Language.getInstance().has(key)
-            ? java.util.Optional.of(Component.translatable(key)) : java.util.Optional.empty();
     }
 
     private void updateApply() {
@@ -130,20 +122,23 @@ public final class GameSettingListScreen extends VeiledSubScreen implements Game
             graphics.text(font, Component.translatable(entry.overridden()
                     ? "screen.veiled.settings.custom_default" : "screen.veiled.game_settings.using_map_default", entry.mapDefault()),
                 width / 2 - 150, y + 42, 0xFFAAAAAA, false);
-            boolean automatic = definition.ownerRoleId().isPresent()
-                && entry.inputValue().equals("0")
-                && definition.type() == net.methanium.veiled.config.GameSettingType.INTEGER;
+            boolean changing = draft.changing(entry.id());
+            if (draft.invalid(entry.id())) {
+                graphics.text(font, Component.translatable("screen.veiled.game_settings.invalid_value"),
+                    width / 2 - 150, y + 54, 0xFFFF5555, false);
+                continue;
+            }
+            if (changing) continue;
+            Object configured = definition.parse(entry.inputValue());
+            boolean automatic = definition.isAutomaticValue(configured);
             boolean effectiveDiffers = definition.type() != net.methanium.veiled.config.GameSettingType.TICKS
                 && !entry.effectiveValue().equals(entry.inputValue());
-            if (!draft.invalid(entry.id()) && (automatic || effectiveDiffers))
+            if (automatic || effectiveDiffers)
                 graphics.text(font,
                     Component.translatable(automatic
                         ? "screen.veiled.game_settings.automatic_value"
                         : "screen.veiled.game_settings.effective_value", entry.effectiveValue()),
                     width / 2 - 150, y + 54, 0xFFAAAAAA, false);
-            if (draft.invalid(entry.id()))
-                graphics.text(font, Component.translatable("screen.veiled.game_settings.invalid_value"),
-                    width / 2 - 150, y + 54, 0xFFFF5555, false);
         }
         Component status = Component.translatable(view.valid() ? "validation.veiled.configuration.valid" : "validation.veiled.configuration.invalid");
         graphics.text(font, status, width / 2 - 150, height - 91, view.valid() ? 0xFF55FF55 : 0xFFFF5555, false);

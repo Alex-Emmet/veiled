@@ -41,7 +41,7 @@ final class LetterTextLayout {
                 int width = font.width(text);
                 var normal = text.getVisualOrderText();
                 var hovered = span.action() == null ? normal
-                    : text.copy().withStyle(ChatFormatting.UNDERLINE).getVisualOrderText();
+                    : text.copy().withStyle(ChatFormatting.BOLD).getVisualOrderText();
                 positioned.add(new PositionedSpan(normal, hovered, x, line, width, span.action()));
                 x += width;
             }
@@ -77,7 +77,7 @@ final class LetterTextLayout {
                     }
                     var wrapped = font.split(piece, width);
                     var hoveredWrapped = span.action() == null ? wrapped
-                        : font.split(piece.copy().withStyle(ChatFormatting.UNDERLINE), width);
+                        : font.split(piece.copy().withStyle(ChatFormatting.BOLD), width);
                     for (int index = 0; index < wrapped.size(); index++) {
                         if (index > 0) { x = 0; line++; }
                         var text = wrapped.get(index);

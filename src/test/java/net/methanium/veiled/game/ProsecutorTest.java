@@ -12,6 +12,51 @@ import net.methanium.veiled.game.event.GameEvent;
 
 class ProsecutorTest {
     @Test
+    void committedNominationWinsAfterProsecutorDies() {
+        var session = ExpandedRoleTestSupport.session("prosecutor", "monk", "soldier", "spy", "imp");
+        var prosecutor = session.players().getFirst();
+        var target = session.players().get(1);
+        long nominationId = 42L;
+        session.memory().set(CoreMemoryKeys.PROSECUTOR_TARGET, target.id());
+        var ability = ExpandedRoleTestSupport.ability(prosecutor, "prosecutor_bind_nomination");
+        var resolution = session.executeTriggered(new net.methanium.veiled.game.ability.AbilityIntent(
+            prosecutor.id(), ability.instanceId(), new AbilityTarget.NoTarget()),
+            new GameEvent.PlayerNominated(prosecutor.id(), target.id(), session.round(), nominationId));
+        new net.methanium.veiled.game.action.EffectResolver(session)
+            .apply(java.util.List.of(resolution), DeathCause.ABILITY);
+        assertEquals(1, session.committedEffects().executionWins().size());
+
+        prosecutor.markDead();
+        var execution = session.execution().execute(new net.methanium.veiled.game.action.ExecutionEffect(
+            prosecutor.id(), target.id(), true, nominationId));
+        assertTrue(execution.execution().died());
+        var outcome = new net.methanium.veiled.game.win.WinConditionEvaluator(session).evaluate().orElseThrow();
+        assertEquals(net.methanium.veiled.game.role.Team.BAD, outcome.winningTeam());
+        assertEquals("prosecutor_execution", outcome.ruleId());
+    }
+
+    @Test
+    void committedNominationDoesNotMatchAnotherNominationId() {
+        var session = ExpandedRoleTestSupport.session("prosecutor", "monk", "soldier", "spy", "imp");
+        var prosecutor = session.players().getFirst();
+        var target = session.players().get(1);
+        long nominationId = 42L;
+        session.memory().set(CoreMemoryKeys.PROSECUTOR_TARGET, target.id());
+        var ability = ExpandedRoleTestSupport.ability(prosecutor, "prosecutor_bind_nomination");
+        var resolution = session.executeTriggered(new net.methanium.veiled.game.ability.AbilityIntent(
+            prosecutor.id(), ability.instanceId(), new AbilityTarget.NoTarget()),
+            new GameEvent.PlayerNominated(prosecutor.id(), target.id(), session.round(), nominationId));
+        new net.methanium.veiled.game.action.EffectResolver(session)
+            .apply(java.util.List.of(resolution), DeathCause.ABILITY);
+
+        var execution = session.execution().execute(new net.methanium.veiled.game.action.ExecutionEffect(
+            prosecutor.id(), target.id(), true, nominationId + 1));
+        assertTrue(execution.execution().died());
+        assertFalse(new net.methanium.veiled.game.win.WinConditionEvaluator(session).evaluate()
+            .filter(outcome -> outcome.ruleId().equals("prosecutor_execution")).isPresent());
+    }
+
+    @Test
     void nominationOfLearnedTargetQualifies() {
         var session = ExpandedRoleTestSupport.session("prosecutor", "monk", "soldier", "spy", "imp");
         var prosecutor = session.players().getFirst();

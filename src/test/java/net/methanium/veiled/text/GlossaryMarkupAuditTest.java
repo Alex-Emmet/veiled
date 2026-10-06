@@ -37,19 +37,31 @@ final class GlossaryMarkupAuditTest {
         for (String locale : java.util.List.of("en_us", "de_de")) {
             var text = LocalizationParityTest.load(locale);
 
+            assertContainsTerms(text.get("role.veiled.hitman.ability"),
+                "living", "instigator_night_kill", "villager", "burdener", "true_identity", "evil");
+
             assertContainsTerms(text.get("role.veiled.hunter.ability"),
                 "registration", "living", "evil");
 
             assertContainsTerms(text.get("role.veiled.devourer.ability"),
                 "living", "passing_threshold", "instigator_night_kill", "evil");
 
+            assertContainsTerms(text.get("role.veiled.scythe.ability"), "living");
+
             assertContainsTerms(text.get("role.veiled.plaguebearer.ability"),
                 "living", "alive_neighbour", "burdener", "accomplice", "evil");
+
+            assertContainsTerms(text.get("role.veiled.martyr.ability"), "execution", "evil");
+            assertContainsTerms(text.get("role.veiled.demagogue.ability"), "nomination", "execution", "evil");
+            assertContainsTerms(text.get("role.veiled.provocateur.ability"), "nomination", "registration");
+            assertContainsTerms(text.get("role.veiled.prosecutor.ability"),
+                "living", "evil", "nomination", "execution");
 
             assertContainsTerms(text.get("role.veiled.heretic.ability"),
                 "possible_role", "registration", "execution", "evil");
 
-            assertContainsTerms(text.get("role.veiled.hitman.ability"), "burdener");
+            assertContainsTerms(text.get("role.veiled.turncoat.ability"), "evil", "execution", "living", "good");
+
         }
     }
 

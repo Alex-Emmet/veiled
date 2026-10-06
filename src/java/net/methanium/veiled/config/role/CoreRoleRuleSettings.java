@@ -9,9 +9,9 @@ import net.methanium.veiled.config.GameSettingType;
 public final class CoreRoleRuleSettings {
     private CoreRoleRuleSettings() {}
 
-    public static final RoleRuleSetting<Integer> GENERAL_DAY_NUMBER = integer("generalDayNumber", "general", 0,
+    public static final RoleRuleSetting<Integer> GENERAL_DAY_NUMBER = integer("generalDayNumber", "general", 0, true, "general_day_negative",
         (value, roster) -> value > 0 ? value : roster.publicCounts().villagers(), none());
-    public static final RoleRuleSetting<Integer> HITMAN_TARGET_LIST_LENGTH = integer("hitmanTargetListLength", "hitman", 0,
+    public static final RoleRuleSetting<Integer> HITMAN_TARGET_LIST_LENGTH = integer("hitmanTargetListLength", "hitman", 0, true, "hitman_length_negative",
         (value, roster) -> value > 0 ? value : roster.publicCounts().villagers() - 1,
         (value, context) -> {
             if (!context.roster().possibleRoleIds().contains("hitman")) return List.of();
@@ -21,11 +21,11 @@ public final class CoreRoleRuleSettings {
         });
     public static final RoleRuleSetting<Boolean> HITMAN_PUBLIC_TARGET_LIST = bool("hitmanPublicTargetList", "hitman", false);
     public static final RoleRuleSetting<Boolean> HITMAN_SHOW_PROGRESS = bool("hitmanShowProgress", "hitman", true);
-    public static final RoleRuleSetting<Integer> HUNTER_TROPHY_THRESHOLD = integer("hunterTrophyThreshold", "hunter", 0,
+    public static final RoleRuleSetting<Integer> HUNTER_TROPHY_THRESHOLD = integer("hunterTrophyThreshold", "hunter", 0, true, "hunter_threshold_negative",
         (value, roster) -> value > 0 ? value : roster.publicCounts().villagers(),
         (value, context) -> context.roster().possibleRoleIds().contains("hunter") && value < 1
             ? List.of(issue("hunter_threshold_unresolvable", "hunterTrophyThreshold")) : List.of());
-    public static final RoleRuleSetting<Integer> DEVOURER_WIN_THRESHOLD = integer("devourerWinThreshold", "devourer", 0,
+    public static final RoleRuleSetting<Integer> DEVOURER_WIN_THRESHOLD = integer("devourerWinThreshold", "devourer", 0, true, "devourer_threshold_negative",
         (value, roster) -> value > 0 ? value : roster.publicCounts().villagers(),
         (value, context) -> {
             if (!context.roster().possibleRoleIds().contains("devourer")) return List.of();
@@ -33,14 +33,14 @@ public final class CoreRoleRuleSettings {
             if (value < 1) return List.of(issue("devourer_threshold_unresolvable", "devourerWinThreshold"));
             return value > maximum ? List.of(issue("devourer_threshold_exceeds_players", "devourerWinThreshold", value, maximum)) : List.of();
         });
-    public static final RoleRuleSetting<Integer> PLAGUE_INFECTION_INTERVAL = integer("plagueInfectionInterval", "plaguebearer", 0,
+    public static final RoleRuleSetting<Integer> PLAGUE_INFECTION_INTERVAL = integer("plagueInfectionInterval", "plaguebearer", 0, false, "plague_interval_negative",
         (value, roster) -> value, none());
     public static final RoleRuleSetting<Boolean> PLAGUE_SPREAD_BOTH_DIRECTIONS = bool("plagueSpreadBothDirections", "plaguebearer", false);
-    public static final RoleRuleSetting<Integer> MARTYR_START_DAY = integer("martyrStartDay", "martyr", 0,
+    public static final RoleRuleSetting<Integer> MARTYR_START_DAY = integer("martyrStartDay", "martyr", 0, true, "martyr_day_negative",
         (value, roster) -> value > 0 ? value : roster.publicCounts().villagers() + roster.publicCounts().burdeners(),
         (value, context) -> context.roster().possibleRoleIds().contains("martyr") && value < 1
             ? List.of(issue("martyr_day_unresolvable", "martyrStartDay")) : List.of());
-    public static final RoleRuleSetting<Integer> DEMAGOGUE_EXECUTION_THRESHOLD = integer("demagogueExecutionThreshold", "demagogue", 0,
+    public static final RoleRuleSetting<Integer> DEMAGOGUE_EXECUTION_THRESHOLD = integer("demagogueExecutionThreshold", "demagogue", 0, true, "demagogue_threshold_negative",
         (value, roster) -> value > 0 ? value : roster.publicCounts().villagers() + 1,
         (value, context) -> {
             if (!context.roster().possibleRoleIds().contains("demagogue")) return List.of();
@@ -62,16 +62,20 @@ public final class CoreRoleRuleSettings {
     private static <T> String format(RoleRuleSetting<T> setting) { return setting.format(setting.standardValue()); }
 
     private static RoleRuleSetting<Integer> integer(String id, String owner, int standard,
+            boolean zeroIsAutomatic, String negativeIssue,
             BiFunction<Integer, net.methanium.veiled.game.role.RosterConfiguration, Integer> resolver,
             RoleRuleFeasibility<Integer> feasibility) {
         return new RoleRuleSetting<>(id, owner, GameSettingType.INTEGER, Integer.class, standard,
             Integer::parseInt, Object::toString,
-            value -> value < 0 ? List.of(issue("role_rule_negative", id, value)) : List.of(), resolver, feasibility);
+            value -> value < 0 ? List.of(issue(negativeIssue, id, value)) : List.of(),
+            value -> zeroIsAutomatic && value == 0, resolver, feasibility,
+            RoleRuleDisclosure.PUBLIC_ROSTER_RULE);
     }
     private static RoleRuleSetting<Boolean> bool(String id, String owner, boolean standard) {
         return new RoleRuleSetting<>(id, owner, GameSettingType.BOOLEAN, Boolean.class, standard,
             raw -> { if (raw.equalsIgnoreCase("true")) return true; if (raw.equalsIgnoreCase("false")) return false; throw new IllegalArgumentException("Expected true or false"); },
-            Object::toString, value -> List.of(), (value, roster) -> value, (value, context) -> List.of());
+            Object::toString, value -> List.of(), value -> false, (value, roster) -> value,
+            (value, context) -> List.of(), RoleRuleDisclosure.PUBLIC_ROSTER_RULE);
     }
     private static RoleRuleFeasibility<Integer> none() { return (value, context) -> List.of(); }
     private static ConfigValidationIssue issue(String code, String setting, Object... args) {

@@ -114,6 +114,49 @@ final class DiagramInteractionControllerTest {
         assertEquals(abilityId, sink.clearedDecision);
     }
 
+    @Test
+    void rejectedPassKeepsInteractionOpen() {
+        DiagramInteractionController controller = new DiagramInteractionController(new RecordingActionSink());
+        controller.activate(ability(ChoiceRequirement.OPTIONAL, NightDecisionState.UNRESOLVED));
+        controller.pass();
+        controller.actionRejected("pass_ability");
+        assertTrue(controller.active());
+        assertFalse(controller.pendingSubmission());
+    }
+
+    @Test
+    void rejectedClearKeepsExistingSelectionVisible() {
+        DiagramInteractionController controller = new DiagramInteractionController(new RecordingActionSink());
+        controller.activate(abilityWithSelectedTarget(alice));
+        controller.clear();
+        controller.actionRejected("clear_ability_decision");
+        assertTrue(controller.snapshot().selected(alice));
+        assertFalse(controller.pendingSubmission());
+    }
+
+    @Test
+    void acceptedPassClosesInteractionOnReconcile() {
+        DiagramInteractionController controller = new DiagramInteractionController(new RecordingActionSink());
+        AbilityView initial = ability(ChoiceRequirement.OPTIONAL, NightDecisionState.UNRESOLVED);
+        controller.activate(initial);
+        controller.pass();
+        controller.reconcile(view(passed(initial.instanceId())));
+        assertFalse(controller.active());
+    }
+
+    @Test
+    void acceptedClearRemovesOldSelectionOnReconcile() {
+        DiagramInteractionController controller = new DiagramInteractionController(new RecordingActionSink());
+        AbilityView initial = abilityWithSelectedTarget(alice);
+        controller.activate(initial);
+        controller.clear();
+        controller.reconcile(view(new AbilityView(abilityId, "test", "name", "description", "test", 1,
+            TargetSpec.player(true, false), null, ChoiceRequirement.REQUIRED, NightDecisionState.UNRESOLVED,
+            false, true, true)));
+        assertFalse(controller.snapshot().selected(alice));
+        assertFalse(controller.pendingSubmission());
+    }
+
     private static final UUID abilityId = UUID.randomUUID();
     private static final UUID alice = UUID.randomUUID();
 
@@ -132,6 +175,31 @@ final class DiagramInteractionControllerTest {
     private static AbilityView ability(TargetSpec spec) {
         return new AbilityView(UUID.randomUUID(), "test", "name", "description", "test", 1, spec, null,
             ChoiceRequirement.REQUIRED, NightDecisionState.UNRESOLVED, false, true, true);
+    }
+
+    private static AbilityView ability(ChoiceRequirement choice, NightDecisionState state) {
+        return new AbilityView(abilityId, "test", "name", "description", "test", 1,
+            TargetSpec.player(true, false), null, choice, state, false, true, true);
+    }
+
+    private static AbilityView passed(UUID id) {
+        return new AbilityView(id, "test", "name", "description", "test", 1,
+            TargetSpec.player(true, false), null, ChoiceRequirement.OPTIONAL, NightDecisionState.PASSED,
+            false, true, true);
+    }
+
+    private static net.methanium.veiled.network.view.PlayerGameView view(AbilityView ability) {
+        return new net.methanium.veiled.network.view.PlayerGameView(UUID.randomUUID(), UUID.randomUUID(),
+            net.methanium.veiled.game.MatchPhase.NIGHT_SELECTION, 1, 0L,
+            new net.methanium.veiled.network.view.RolePublicView("test", "test", "test", "test", "test",
+                "GOOD", "VILLAGER", 0, 0, 0), java.util.List.of(), true, false, 0,
+            java.util.List.of(ability), java.util.List.of(), java.util.List.of(), java.util.List.of(),
+            java.util.List.of(), java.util.List.of(), null, null,
+            new net.methanium.veiled.network.view.NominationView(false, 3,
+                TargetSpec.publicPlayer(true, true), java.util.List.of()),
+            new net.methanium.veiled.network.view.TableLayoutView(0, 0),
+            new net.methanium.veiled.network.view.MeetingPublicView(
+                net.methanium.veiled.game.meeting.MeetingState.DISCUSSION, null, java.util.List.of(), 0, 0), null, null);
     }
 
     private static final class RecordingActionSink implements ClientActionSink {

@@ -2,6 +2,7 @@ package net.methanium.veiled.config;
 
 public final class GameConfigBuilder {
     public long morningTicks, freeDayTicks, meetingPositioningTicks, meetingTicks, postNominationMinimumTicks;
+    public long nominationReturnToSeatsTicks;
     public long voterTurnMinTicks, voterTurnMaxTicks, voterTurnStepTicks, returnHomeTicks, nightMinimumTicks;
     public long positionCorrectionGraceTicks, positionPullTicks;
     public double pullStrength;
@@ -20,6 +21,7 @@ public final class GameConfigBuilder {
         b.morningTicks = source.morningTicks(); b.freeDayTicks = source.freeDayTicks();
         b.meetingPositioningTicks = source.meetingPositioningTicks(); b.meetingTicks = source.meetingTicks();
         b.postNominationMinimumTicks = source.postNominationMinimumTicks();
+        b.nominationReturnToSeatsTicks = source.nominationReturnToSeatsTicks();
         b.voterTurnMinTicks = source.voterTurnMinTicks(); b.voterTurnMaxTicks = source.voterTurnMaxTicks();
         b.voterTurnStepTicks = source.voterTurnStepTicks(); b.returnHomeTicks = source.returnHomeTicks();
         b.nightMinimumTicks = source.nightMinimumTicks();
@@ -41,7 +43,7 @@ public final class GameConfigBuilder {
 
     public GameConfig build() {
         var result = new GameConfig(morningTicks, freeDayTicks, meetingPositioningTicks, meetingTicks,
-            postNominationMinimumTicks, voterTurnMinTicks, voterTurnMaxTicks, voterTurnStepTicks,
+            postNominationMinimumTicks, nominationReturnToSeatsTicks, voterTurnMinTicks, voterTurnMaxTicks, voterTurnStepTicks,
             returnHomeTicks, nightMinimumTicks, positionCorrectionGraceTicks, positionPullTicks, pullStrength,
             configuredExecutionSlots, deadYesVoteLimit, gameEndTicks, nominationDelayTicks,
             executionPositioningTicks, executionIntervalTicks, triggeredPromptTimeoutTicks,

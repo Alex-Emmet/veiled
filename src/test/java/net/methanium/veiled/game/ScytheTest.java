@@ -12,6 +12,16 @@ import net.methanium.veiled.game.ability.AbilityTarget;
 
 class ScytheTest {
     @Test
+    void successorStartsWithoutPreviousScytheRoute() {
+        var session = ExpandedRoleTestSupport.session("scythe", "scarlet_woman", "monk", "soldier", "spy", "imp");
+        var successor = session.players().get(1);
+        successor.role().memory().set(CoreMemoryKeys.SCYTHE_ROUTE,
+            new net.methanium.veiled.game.core.ScytheRoute(session.players().get(2).id(), SeatDirection.CLOCKWISE));
+        session.roles().transform(successor.id(), session.content().role("scythe"));
+        assertTrue(successor.role().memory().get(CoreMemoryKeys.SCYTHE_ROUTE).isEmpty());
+    }
+
+    @Test
     void anchorRecordsPlayerAndDirectionAndAttacks() {
         var session = ExpandedRoleTestSupport.session("scythe", "monk", "soldier", "spy", "imp");
 

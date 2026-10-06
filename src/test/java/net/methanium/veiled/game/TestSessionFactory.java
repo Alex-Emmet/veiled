@@ -120,9 +120,24 @@ final class TestSessionFactory {
             List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), GameConfigs.standard(), 0);
     }
 
+    static MapDefinition testMap(int playerCount) {
+        return new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "test", "minecraft:overworld", null, null,
+            java.util.stream.IntStream.range(0, playerCount).mapToObj(index -> new net.methanium.veiled.map.PlayerSlot(
+                new PositionRegion(index, 0, 0, 0, 0, 1), new PositionRegion(index, 0, 0, 0, 0, 1))).toList(),
+            List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), GameConfigs.standard(), 0,
+            new PositionRegion(0, 0, 0, 0, 0, playerCount + 2));
+    }
+
     static GameSession create(MatchId matchId, GameConfig config,
             net.methanium.veiled.game.role.RosterConfiguration configuration, List<UUID> ids,
             MapDefinition map, RoleRoster roster) {
+        return create(matchId, config, configuration, ids, map, roster,
+            net.methanium.veiled.game.setup.MatchSetupPlan.empty());
+    }
+
+    static GameSession create(MatchId matchId, GameConfig config,
+            net.methanium.veiled.game.role.RosterConfiguration configuration, List<UUID> ids,
+            MapDefinition map, RoleRoster roster, net.methanium.veiled.game.setup.MatchSetupPlan setupPlan) {
         var players = new java.util.LinkedHashMap<UUID, GamePlayer>();
         for (UUID id : ids) {
             GamePlayer player = new GamePlayer(id, config.deadYesVoteLimit());
@@ -131,6 +146,6 @@ final class TestSessionFactory {
         }
         return new GameSession(matchId, new FakeMatchHost(), config, configuration, map, players, roster,
             0L, new HandStateService(), new net.methanium.veiled.debug.InMemoryMatchAuditStore(),
-            ContentCatalog.fromRegistries());
+            ContentCatalog.fromRegistries(), setupPlan);
     }
 }

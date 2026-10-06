@@ -143,19 +143,20 @@ final class WaitingConfigurationCoordinator {
     net.methanium.veiled.network.view.BookReferenceView bookReferenceView() {
         GameSession active = manager.session();
         var configuration = active == null ? waitingConfig.roster().configuration() : active.rosterConfiguration();
-        if (cachedBookReference == null) {
-            cachedBookReference = net.methanium.veiled.network.BookReferenceProjector.project(0, manager.content, configuration);
-        } else {
-            var counts = configuration.publicCounts();
-            var roster = new net.methanium.veiled.network.view.RosterConfigurationView(
-                counts.villagers(), counts.burdeners(), counts.accomplices(), counts.instigators());
-            var available = configuration.possibleRoleIds().stream().sorted().toList();
-            if (!roster.equals(cachedBookReference.baseRoster()) || !available.equals(cachedBookReference.availableRoleIds())) {
-                cachedBookReference = net.methanium.veiled.network.BookReferenceProjector.project(
-                    cachedBookReference.revision() + 1, manager.content, configuration);
-            }
-        }
+        var setupGuaranteed = active == null ? java.util.Set.<String>of()
+            : java.util.Set.copyOf(active.setupPlan().publicHitmanContractRoleIds());
+        var candidate = net.methanium.veiled.network.BookReferenceProjector.project(
+            cachedBookReference == null ? 0 : cachedBookReference.revision() + 1,
+            manager.content, configuration, setupGuaranteed);
+        if (cachedBookReference == null || !sameBookContents(cachedBookReference, candidate))
+            cachedBookReference = candidate;
         return cachedBookReference;
+    }
+
+    private boolean sameBookContents(net.methanium.veiled.network.view.BookReferenceView a,
+            net.methanium.veiled.network.view.BookReferenceView b) {
+        return a.baseRoster().equals(b.baseRoster()) && a.availableRoleIds().equals(b.availableRoleIds())
+            && a.guaranteedRoleIds().equals(b.guaranteedRoleIds()) && a.roles().equals(b.roles());
     }
 
     void publishBookReference() {

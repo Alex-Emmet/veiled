@@ -18,7 +18,7 @@ final class RoleRuleSettingDefinition implements GameSettingDefinition {
         return configured(setting, config);
     }
     private static <T> T configured(RoleRuleSetting<T> setting, GameConfig config) {
-        return setting.configuredValue(new net.methanium.veiled.config.role.RoleRuleConfig(config.roleRules().values()));
+        return setting.configuredValue(config.roleRules());
     }
     @Override public Object overrideValue(GameConfigOverrides overrides) {
         String raw = overrides == null ? null : overrides.roleRules().raw(id());
@@ -27,6 +27,10 @@ final class RoleRuleSettingDefinition implements GameSettingDefinition {
     @Override public Object parse(String raw) { return setting.parse(raw); }
     @Override public String inputValue(Object value) { return formatValue(setting, value); }
     @Override public String format(Object value) { return formatValue(setting, value); }
+    @Override public boolean isAutomaticValue(Object value) { return automatic(setting, value); }
+    private static <T> boolean automatic(RoleRuleSetting<T> setting, Object value) {
+        return setting.isAutomaticValue(setting.valueType().cast(value));
+    }
     private static <T> String formatValue(RoleRuleSetting<T> setting, Object value) {
         return setting.format(setting.valueType().cast(value));
     }

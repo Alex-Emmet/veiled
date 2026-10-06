@@ -3,6 +3,7 @@ package net.methanium.veiled.game;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 import java.util.List;
 
@@ -15,6 +16,34 @@ import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.status.StatusLifetime;
 
 class PlaguebearerInfectionTest {
+    @Test
+    void plaguebearerDeathRemovesItsInfections() {
+        var session = ExpandedRoleTestSupport.session("plaguebearer", "monk", "soldier", "drunk", "spy", "imp");
+        var plaguebearer = session.players().getFirst();
+        var target = session.players().get(1);
+        var result = ExpandedRoleTestSupport.resolve(session, 0, "plaguebearer_infect",
+            ExpandedRoleTestSupport.target(session, 1));
+        assertTrue(result.successful());
+        var application = result.effects().statusApplications().getFirst();
+        assertEquals(CoreStatuses.PLAGUE_INFECTED, application.status());
+        assertInstanceOf(StatusLifetime.SourceDeath.class, application.lifetime());
+        new net.methanium.veiled.game.action.EffectResolver(session)
+            .apply(List.of(result), net.methanium.veiled.game.DeathCause.ABILITY);
+        assertTrue(session.statuses().find(target, CoreStatuses.PLAGUE_INFECTED, plaguebearer.id()).isPresent());
+        session.statuses().expireSourceDeath(plaguebearer.id());
+        assertTrue(session.statuses().find(target, CoreStatuses.PLAGUE_INFECTED, plaguebearer.id()).isEmpty());
+    }
+
+    @Test
+    void successorStartsNewPlagueSchedule() {
+        var session = ExpandedRoleTestSupport.session("plaguebearer", "scarlet_woman", "monk", "soldier", "spy", "imp");
+        session.advanceRound();
+        var successor = session.players().get(1);
+        session.roles().transform(successor.id(), session.content().role("plaguebearer"));
+        assertEquals(net.methanium.veiled.game.core.CoreNextRoleParameters.firstAvailableNightRound(session),
+            successor.role().memory().get(net.methanium.veiled.game.core.CoreMemoryKeys.PLAGUE_START_ROUND).orElseThrow());
+    }
+
     @Test
     void directInfectionAppliesStatusToOrdinaryTarget() {
         var session = ExpandedRoleTestSupport.session("plaguebearer", "monk", "soldier", "drunk", "spy", "imp");

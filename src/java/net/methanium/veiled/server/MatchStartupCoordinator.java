@@ -178,6 +178,7 @@ final class MatchStartupCoordinator {
                 pending.session().players().stream().map(net.methanium.veiled.game.player.GamePlayer::id)
                     .collect(java.util.stream.Collectors.toUnmodifiableSet()), Map.of()));
             pending.session().start();
+            manager.configuration.publishBookReference();
             manager.worldHost.releasePreparation(pending.runtime());
         } catch (RuntimeException failure) {
             activeMatch = null;

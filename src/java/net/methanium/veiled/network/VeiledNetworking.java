@@ -397,15 +397,16 @@ public final class VeiledNetworking {
 
     private static void sendFailure(net.minecraft.server.level.ServerPlayer player,
             String action, RuntimeException exception) {
-        if (exception instanceof GameRuleException rule) {
-            ServerPlayNetworking.send(player, new ActionResultPayload(action, false, rule.code(), rule.arguments()));
-        } else {
+        var failure = ActionFailureProjector.project(exception);
+        if (!failure.clientSafe()) {
             Veiled.LOGGER.error("Veiled action {} failed for {}", action, player.getUUID(), exception);
-            sendFailure(player, action, "ACTION_REJECTED");
         }
+        ServerPlayNetworking.send(player, new ActionResultPayload(action, false, failure.messageKey(), failure.arguments()));
     }
 
     private static void sendFailure(net.minecraft.server.level.ServerPlayer player, String action, String reason) {
-        ServerPlayNetworking.send(player, new ActionResultPayload(action, false, reason, java.util.List.of()));
+        String key = reason.equals("ACTION_REJECTED") ? "error.veiled.action_rejected"
+            : "error.veiled." + reason.toLowerCase(java.util.Locale.ROOT);
+        ServerPlayNetworking.send(player, new ActionResultPayload(action, false, key, java.util.List.of()));
     }
 }

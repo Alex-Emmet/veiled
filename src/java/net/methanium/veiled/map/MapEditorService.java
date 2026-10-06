@@ -109,8 +109,9 @@ public final class MapEditorService {
     public synchronized MapDefinition prepareSave(ServerPlayer admin) {
         MapDefinition map = prepareDraftSave(admin);
         var report = validation(map, admin.getUUID());
-        if (!report.valid()) throw new IllegalArgumentException(
-            "Cannot save map: " + report.issues().stream().map(issue -> issue.diagnostic()).toList());
+        if (!report.valid()) throw VeiledOperationException.translated("error.veiled.map.publish_blocked",
+            report.issues().stream().map(issue -> issue.diagnostic())
+                .collect(java.util.stream.Collectors.joining(", ")));
         return map;
     }
 
@@ -123,7 +124,7 @@ public final class MapEditorService {
         }
         MapDefinition map = draft.build(session.persisted() ? session.baseMapRevision() + 1L : 1L);
         if (maps.templateUsedByOtherMap(map.worldTemplateId(), map.id())) {
-            throw new IllegalArgumentException("Template is already used by another map");
+            throw VeiledOperationException.translated("error.veiled.map.template_shared");
         }
         return map;
     }

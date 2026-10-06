@@ -98,7 +98,7 @@ public final class VeiledClientNetworking {
                             instanceof net.methanium.veiled.client.screen.MatchSetupScreen setup) setup.startRejected();
                     ClientUiState.showPopup(
                         Component.translatableWithFallback(
-                            "error.veiled." + payload.reason().toLowerCase(java.util.Locale.ROOT),
+                            payload.messageKey(),
                             Component.translatable("error.veiled.action_rejected").getString(), payload.arguments().toArray()),
                         actionRejectedPopupTicks()
                     );

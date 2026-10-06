@@ -14,31 +14,44 @@ public final class CommandRunner {
         try {
             action.run();
             return Command.SINGLE_SUCCESS;
-        } catch (net.methanium.veiled.server.GameRuleException exception) {
-            context.getSource().sendFailure(Component.translatableWithFallback(
-                "error.veiled." + exception.code().toLowerCase(java.util.Locale.ROOT),
-                Component.translatable("error.veiled.action_rejected").getString(), exception.arguments().toArray()));
-            return 0;
-        } catch (VeiledOperationException exception) {
-            exception.messages().forEach(context.getSource()::sendFailure);
-            return 0;
-        } catch (net.methanium.veiled.config.ConfigValidationException exception) {
-            exception.issues().forEach(issue -> context.getSource().sendFailure(Component.translatable(issue.translationKey())));
-            return 0;
-        } catch (IllegalArgumentException exception) {
-            String message = exception.getMessage();
-            context.getSource().sendFailure(Component.literal(
-                message == null || message.isBlank() ? operation + " failed." : message));
-            return 0;
-        } catch (RuntimeException exception) {
-            Veiled.LOGGER.error("Veiled command '{}' failed", operation, exception);
-            context.getSource().sendFailure(Component.translatable("command.veiled.failed"));
-            return 0;
         } catch (Exception exception) {
-            Veiled.LOGGER.error("Veiled command '{}' failed", operation, exception);
-            context.getSource().sendFailure(Component.translatable("command.veiled.failed"));
+            reportFailure(context.getSource(), operation, exception);
             return 0;
         }
+    }
+
+    public static void reportFailure(CommandSourceStack source, String operation, Throwable failure) {
+        Throwable cause = unwrap(failure);
+        if (cause instanceof net.methanium.veiled.server.GameRuleException exception) {
+            source.sendFailure(Component.translatableWithFallback(
+                "error.veiled." + exception.code().toLowerCase(java.util.Locale.ROOT),
+                Component.translatable("error.veiled.action_rejected").getString(), exception.arguments().toArray()));
+            return;
+        }
+        if (cause instanceof VeiledOperationException exception) {
+            exception.messages().forEach(source::sendFailure);
+            return;
+        }
+        if (cause instanceof net.methanium.veiled.config.ConfigValidationException exception) {
+            exception.issues().forEach(issue -> source.sendFailure(Component.translatable(
+                issue.translationKey(), issue.arguments().toArray())));
+            return;
+        }
+        if (cause instanceof IllegalArgumentException exception) {
+            Veiled.LOGGER.warn("Veiled command '{}' rejected an invalid argument", operation, exception);
+            source.sendFailure(Component.translatable("command.veiled.invalid_argument"));
+            return;
+        }
+        Veiled.LOGGER.error("Veiled command '{}' failed", operation, cause);
+        source.sendFailure(Component.translatable("command.veiled.failed"));
+    }
+
+    private static Throwable unwrap(Throwable failure) {
+        Throwable cause = failure;
+        while (cause instanceof java.util.concurrent.CompletionException && cause.getCause() != null) {
+            cause = cause.getCause();
+        }
+        return cause;
     }
 
     @FunctionalInterface

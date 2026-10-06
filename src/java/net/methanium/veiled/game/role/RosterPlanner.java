@@ -40,6 +40,11 @@ public final class RosterPlanner {
         return Optional.ofNullable(search(configuration, playerCount, forcedRoles, null, null, null));
     }
 
+    public Optional<RosterPlan> findWithForcedRolesExcluding(RosterConfiguration configuration, int playerCount,
+            List<RoleDefinition> forcedRoles, String excludedRoleId) {
+        return Optional.ofNullable(search(configuration, playerCount, forcedRoles, null, excludedRoleId, null));
+    }
+
     public Optional<RosterPlan> findMatching(RosterConfiguration configuration,
             List<java.util.function.Predicate<RoleDefinition>> playerConstraints) {
         return Optional.ofNullable(search(configuration, playerConstraints.size(), List.of(), null, null, null,

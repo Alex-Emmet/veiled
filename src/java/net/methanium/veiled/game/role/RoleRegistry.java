@@ -4,6 +4,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 
 public final class RoleRegistry {
     private static final Map<
@@ -42,6 +43,10 @@ public final class RoleRegistry {
         }
 
         return role;
+    }
+
+    public static Optional<RoleDefinition> find(String id) {
+        return Optional.ofNullable(ROLES.get(id));
     }
 
     public static void initialize() {

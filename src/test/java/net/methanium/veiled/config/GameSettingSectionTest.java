@@ -14,7 +14,7 @@ class GameSettingSectionTest {
             }
         }
         assertEquals("general", GameSettingCatalog.require("generalDayNumber").ownerRoleId().orElseThrow());
-        assertEquals(14, java.util.Arrays.stream(GameSettingKey.values()).filter(key -> key.section() == GameSettingSection.TIMING).count());
+        assertEquals(15, java.util.Arrays.stream(GameSettingKey.values()).filter(key -> key.section() == GameSettingSection.TIMING).count());
         assertEquals(5, java.util.Arrays.stream(GameSettingKey.values()).filter(key -> key.section() == GameSettingSection.MATCH_RULES).count());
     }
 }

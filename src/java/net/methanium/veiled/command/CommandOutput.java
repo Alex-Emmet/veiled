@@ -23,6 +23,18 @@ public final class CommandOutput {
         send(source, String.join("\n", lines));
     }
 
+    public static void sendLines(CommandSourceStack source, List<Component> lines) {
+        for (Component line : lines) send(source, line);
+    }
+
+    public static void sendDiagnostic(CommandSourceStack source, String message) {
+        source.sendSuccess(() -> Component.literal(message).withStyle(net.minecraft.ChatFormatting.DARK_GRAY), false);
+    }
+
+    public static void sendDiagnostics(CommandSourceStack source, List<String> lines) {
+        for (String line : lines) sendDiagnostic(source, line);
+    }
+
     public static void fail(CommandSourceStack source, String message) {
         source.sendFailure(Component.literal(message));
     }

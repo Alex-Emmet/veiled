@@ -10,6 +10,15 @@ import net.methanium.veiled.game.core.CoreMemoryKeys;
 
 class HunterTest {
     @Test
+    void successorInheritsHunterTrophies() {
+        var session = ExpandedRoleTestSupport.session("hunter", "scarlet_woman", "monk", "soldier", "spy", "imp");
+        session.memory().set(CoreMemoryKeys.HUNTER_TROPHIES, 2);
+        var successor = session.players().get(1);
+        session.roles().transform(successor.id(), session.content().role("hunter"));
+        assertEquals(2, session.memory().get(CoreMemoryKeys.HUNTER_TROPHIES).orElseThrow());
+    }
+
+    @Test
     void correctRegistrationGuessEarnsTrophyAndAttacks() {
         var session = ExpandedRoleTestSupport.session("hunter", "monk", "soldier", "spy", "imp");
         session.advanceRound();

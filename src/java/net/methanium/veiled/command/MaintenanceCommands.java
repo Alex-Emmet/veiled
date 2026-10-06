@@ -1,6 +1,5 @@
 package net.methanium.veiled.command;
 
-import java.util.ArrayList;
 import java.util.List;
 
 import net.methanium.veiled.server.GameManager;
@@ -38,7 +37,7 @@ final class MaintenanceCommands {
                 }))));
         maintenance.then(Commands.literal("memory")
             .then(Commands.literal("status").executes(context -> CommandRunner.run(context,
-                "Show memory status", () -> CommandOutput.send(context.getSource(),
+                "Show memory status", () -> CommandOutput.sendDiagnostics(context.getSource(),
                     manager(context.getSource()).memoryDiagnostics()))))
             .then(Commands.literal("mark")
                 .then(Commands.argument("label", com.mojang.brigadier.arguments.StringArgumentType.greedyString())
@@ -54,26 +53,27 @@ final class MaintenanceCommands {
 
     private static void showCleanupStatus(CommandSourceStack source) {
         GameManager manager = manager(source);
-        List<String> lines = new ArrayList<>();
         var failedStart = manager.failedStartCleanupStatus();
         if (failedStart.isPresent()) {
             var status = failedStart.get();
-            lines.add("Failed-start cleanup:");
-            lines.add("- match=" + status.matchId() + ", runtime=" + status.runtimeId()
-                + ", failures=" + status.failures() + ", queued=" + status.queuedTicks() + " ticks"
-                + ", retry-in=" + status.nextRetryTicks() + " ticks, last=" + valueOrNone(status.lastFailure()));
-        } else lines.add("Failed-start cleanup: none");
+            CommandOutput.sendTranslated(source, "command.veiled.maintenance.cleanup.failed_start.header");
+            CommandOutput.sendTranslated(source, "command.veiled.maintenance.cleanup.failed_start.entry",
+                status.matchId(), status.runtimeId(), status.failures(), status.queuedTicks(),
+                status.nextRetryTicks(), valueOrNone(status.lastFailure()));
+        } else CommandOutput.sendTranslated(source, "command.veiled.maintenance.cleanup.failed_start.none");
         List<GameManager.AncillaryCleanupStatus> ancillary = manager.ancillaryCleanupStatuses();
-        if (ancillary.isEmpty()) lines.add("Ancillary cleanup: none");
+        if (ancillary.isEmpty()) CommandOutput.sendTranslated(source, "command.veiled.maintenance.cleanup.ancillary.none");
         else {
-            lines.add("Ancillary cleanup (" + ancillary.size() + "):");
-            for (var status : ancillary) lines.add("- match=" + status.matchId() + ", failures=" + status.failures()
-                + ", pending=" + status.pendingSteps() + ", queued=" + status.queuedTicks() + " ticks"
-                + ", retry-in=" + status.nextRetryTicks() + " ticks, last=" + valueOrNone(status.lastFailure()));
+            CommandOutput.sendTranslated(source, "command.veiled.maintenance.cleanup.ancillary.header", ancillary.size());
+            for (var status : ancillary) CommandOutput.sendTranslated(source,
+                "command.veiled.maintenance.cleanup.ancillary.entry", status.matchId(), status.failures(),
+                status.pendingSteps(), status.queuedTicks(), status.nextRetryTicks(), valueOrNone(status.lastFailure()));
         }
-        CommandOutput.send(source, lines);
     }
 
-    private static String valueOrNone(String value) { return value == null ? "none" : value; }
+  private static net.minecraft.network.chat.Component valueOrNone(String value) {
+      return value == null ? net.minecraft.network.chat.Component.translatable("command.veiled.none")
+          : net.minecraft.network.chat.Component.literal(value);
+  }
     private static GameManager manager(CommandSourceStack source) { return ServerRuntime.get(source.getServer()); }
 }

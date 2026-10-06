@@ -322,7 +322,8 @@ public final class MapEditorWorldController {
                 requireSaveStillCurrent(request);
                 var report = new net.methanium.veiled.acoustic.AcousticMapValidator().validate(definition, topology);
                 if (!report.valid()) throw VeiledOperationException.translated("error.veiled.map.publish_blocked",
-                    report.issues().stream().map(net.methanium.veiled.map.validation.ValidationIssue::diagnostic).toList());
+                    report.issues().stream().map(net.methanium.veiled.map.validation.ValidationIssue::diagnostic)
+                        .collect(java.util.stream.Collectors.joining(", ")));
                 revisionCommitter.commitPublished(runtime, definition, topology, () -> {
                     if (exitAfterSave) maps.commitSave(editor, definition);
                     else maps.commitCheckpoint(editor, definition);

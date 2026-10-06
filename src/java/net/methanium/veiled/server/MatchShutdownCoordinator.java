@@ -84,7 +84,8 @@ final class MatchShutdownCoordinator {
         }
         DetachedMatchCleanup detached = finished.detachedShutdownCleanup();
         manager.worldHost.release(active.runtimeMap());
-        manager.startup.activeMatch = null;
+            manager.startup.activeMatch = null;
+            manager.configuration.publishBookReference();
         try {
             manager.connections.resetHands();
         } catch (RuntimeException exception) {

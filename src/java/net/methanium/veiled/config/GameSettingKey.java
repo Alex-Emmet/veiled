@@ -8,6 +8,7 @@ public enum GameSettingKey {
     MEETING_POSITIONING_TICKS("meetingPositioningTicks", SettingType.TICKS, GameConfig::meetingPositioningTicks, GameConfigOverrides::meetingPositioningTicks) { public void set(GameConfigBuilder b, String raw) { b.meetingPositioningTicks = ticks(raw); } },
     MEETING_TICKS("meetingTicks", SettingType.TICKS, GameConfig::meetingTicks, GameConfigOverrides::meetingTicks) { public void set(GameConfigBuilder b, String raw) { b.meetingTicks = ticks(raw); } },
     POST_NOMINATION_MINIMUM_TICKS("postNominationMinimumTicks", SettingType.TICKS, GameConfig::postNominationMinimumTicks, GameConfigOverrides::postNominationMinimumTicks) { public void set(GameConfigBuilder b, String raw) { b.postNominationMinimumTicks = ticks(raw); } },
+    NOMINATION_RETURN_TO_SEATS_TICKS("nominationReturnToSeatsTicks", SettingType.TICKS, GameConfig::nominationReturnToSeatsTicks, GameConfigOverrides::nominationReturnToSeatsTicks) { public void set(GameConfigBuilder b, String raw) { b.nominationReturnToSeatsTicks = ticks(raw); } },
     VOTER_TURN_MIN_TICKS("voterTurnMinTicks", SettingType.TICKS, GameConfig::voterTurnMinTicks, GameConfigOverrides::voterTurnMinTicks) { public void set(GameConfigBuilder b, String raw) { b.voterTurnMinTicks = ticks(raw); } },
     VOTER_TURN_MAX_TICKS("voterTurnMaxTicks", SettingType.TICKS, GameConfig::voterTurnMaxTicks, GameConfigOverrides::voterTurnMaxTicks) { public void set(GameConfigBuilder b, String raw) { b.voterTurnMaxTicks = ticks(raw); } },
     VOTER_TURN_STEP_TICKS("voterTurnStepTicks", SettingType.TICKS, GameConfig::voterTurnStepTicks, GameConfigOverrides::voterTurnStepTicks) { public void set(GameConfigBuilder b, String raw) { b.voterTurnStepTicks = ticks(raw); } },
@@ -53,7 +54,7 @@ public enum GameSettingKey {
     public GameSettingSection section() {
         return switch (this) {
             case MORNING_TICKS, FREE_DAY_TICKS, MEETING_POSITIONING_TICKS, MEETING_TICKS,
-                 POST_NOMINATION_MINIMUM_TICKS, VOTER_TURN_MIN_TICKS, VOTER_TURN_MAX_TICKS,
+                 POST_NOMINATION_MINIMUM_TICKS, NOMINATION_RETURN_TO_SEATS_TICKS, VOTER_TURN_MIN_TICKS, VOTER_TURN_MAX_TICKS,
                  VOTER_TURN_STEP_TICKS, RETURN_HOME_TICKS, NIGHT_MINIMUM_TICKS, NOMINATION_DELAY_TICKS,
                  EXECUTION_POSITIONING_TICKS, EXECUTION_INTERVAL_TICKS, EARLY_END_VOTE_TICKS -> GameSettingSection.TIMING;
             case CONFIGURED_EXECUTION_SLOTS, DEAD_YES_VOTE_LIMIT, MAX_NOMINATIONS_BY_PLAYER,
@@ -98,6 +99,7 @@ public enum GameSettingKey {
             case MEETING_POSITIONING_TICKS -> b.meetingPositioningTicks = (Long) v;
             case MEETING_TICKS -> b.meetingTicks = (Long) v;
             case POST_NOMINATION_MINIMUM_TICKS -> b.postNominationMinimumTicks = (Long) v;
+            case NOMINATION_RETURN_TO_SEATS_TICKS -> b.nominationReturnToSeatsTicks = (Long) v;
             case VOTER_TURN_MIN_TICKS -> b.voterTurnMinTicks = (Long) v;
             case VOTER_TURN_MAX_TICKS -> b.voterTurnMaxTicks = (Long) v;
             case VOTER_TURN_STEP_TICKS -> b.voterTurnStepTicks = (Long) v;

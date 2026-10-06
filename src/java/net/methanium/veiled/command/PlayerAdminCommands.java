@@ -67,39 +67,41 @@ final class PlayerAdminCommands {
     }
 
     private static int showVoiceInfo(CommandSourceStack source, ServerPlayer target) {
-        var lines = new ArrayList<String>();
-        lines.add("Name: " + target.getName().getString());
+        var lines = new ArrayList<net.minecraft.network.chat.Component>();
+        lines.add(net.minecraft.network.chat.Component.translatable("command.veiled.player.info.name", target.getName()));
         addVoiceInfo(lines, ServerRuntime.get(source.getServer()), target.getUUID());
-        CommandOutput.send(source, lines);
+        CommandOutput.sendLines(source, lines);
         return 1;
     }
 
-    private static void addVoiceInfo(ArrayList<String> lines, GameManager manager, UUID id) {
+    private static void addVoiceInfo(ArrayList<net.minecraft.network.chat.Component> lines, GameManager manager, UUID id) {
         var voice = manager.voice();
-        lines.add("Voice muted: " + voice.muted(id));
-        lines.add("Voice administrative gain: " + voice.administrativeGain(id));
-        lines.add("Voice defending: " + voice.defending(id));
-        lines.add("Voice effective gain: " + voice.effectiveGain(id));
+        lines.add(net.minecraft.network.chat.Component.translatable("command.veiled.player.voice.muted_state", voice.muted(id)));
+        lines.add(net.minecraft.network.chat.Component.translatable("command.veiled.player.voice.admin_gain", voice.administrativeGain(id)));
+        lines.add(net.minecraft.network.chat.Component.translatable("command.veiled.player.voice.defending", voice.defending(id)));
+        lines.add(net.minecraft.network.chat.Component.translatable("command.veiled.player.voice.effective_gain", voice.effectiveGain(id)));
     }
 
     private static int showPlayerInfo(CommandSourceStack source, ServerPlayer target) {
         GameManager manager = ServerRuntime.get(source.getServer());
         UUID id = target.getUUID();
-        var lines = new ArrayList<String>();
-        lines.add("Name: " + target.getName().getString());
-        lines.add("UUID: " + id);
-        lines.add("Game mode: " + target.gameMode());
-        lines.add("Lobby eligible: " + manager.lobbyPlayers().contains(id));
+        var lines = new ArrayList<net.minecraft.network.chat.Component>();
+        lines.add(net.minecraft.network.chat.Component.translatable("command.veiled.player.info.name", target.getName()));
+        lines.add(net.minecraft.network.chat.Component.translatable("command.veiled.player.info.uuid", id));
+        lines.add(net.minecraft.network.chat.Component.translatable("command.veiled.player.info.game_mode", target.gameMode()));
+        lines.add(net.minecraft.network.chat.Component.translatable("command.veiled.player.info.lobby_eligible", manager.lobbyPlayers().contains(id)));
         addVoiceInfo(lines, manager, id);
         GameSession session = manager.session();
         if (session != null && session.findPlayer(id) != null) {
             var player = session.findPlayer(id);
-            lines.add("Connected: " + player.connected());
-            lines.add("Alive: " + player.alive());
-            lines.add("Seat: " + player.seatIndex());
-            lines.add("Role: " + (player.role() == null ? "none" : player.role().definition().id()));
+            lines.add(net.minecraft.network.chat.Component.translatable("command.veiled.player.info.connected", player.connected()));
+            lines.add(net.minecraft.network.chat.Component.translatable("command.veiled.player.info.alive", player.alive()));
+            lines.add(net.minecraft.network.chat.Component.translatable("command.veiled.player.info.seat", player.seatIndex()));
+            var role = player.role() == null ? net.minecraft.network.chat.Component.translatable("command.veiled.none")
+                : net.minecraft.network.chat.Component.literal(player.role().definition().id());
+            lines.add(net.minecraft.network.chat.Component.translatable("command.veiled.player.info.role", role));
         }
-        CommandOutput.send(source, lines);
+        CommandOutput.sendLines(source, lines);
         return 1;
     }
 }

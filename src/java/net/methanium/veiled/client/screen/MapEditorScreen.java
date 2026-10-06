@@ -90,8 +90,10 @@ public final class MapEditorScreen extends Screen {
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.select_marker"), button ->
             minecraft.gui.setScreen(new MapEditorMarkerScreen(this))).bounds(x, y, 300, 20).build());
         y += 26;
-        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.inspect_acoustic"), button ->
+        Button inspectAcoustic = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.inspect_acoustic"), button ->
             MapEditorTools.send(new MapEditorAction.InspectAcoustic())).bounds(x, y, 300, 20).build());
+        inspectAcoustic.setTooltip(net.minecraft.client.gui.components.Tooltip.create(
+            Component.translatable("tooltip.veiled.map_editor.inspect_acoustic")));
         y += 26;
         labels.add(new FieldLabel(Component.translatable("screen.veiled.map_editor.display_name"), x, y));
         y += 12;
@@ -109,8 +111,7 @@ public final class MapEditorScreen extends Screen {
             .bounds(x, y, 24, 20).build()).setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable("gui.veiled.previous")));
         addRenderableWidget(Button.builder(Component.literal("›"), button -> changeSetting(1))
             .bounds(x + 276, y, 24, 20).build()).setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable("gui.veiled.next")));
-        labels.add(new FieldLabel(Component.translatable("setting.veiled." + gameSetting.id()
-            .replaceAll("([a-z0-9])([A-Z])", "$1_$2").toLowerCase(java.util.Locale.ROOT)), x + 30, y + 6));
+        labels.add(new FieldLabel(Component.translatable(GameSettingText.labelKey(gameSetting)), x + 30, y + 6));
         y += 26;
         labels.add(new FieldLabel(Component.translatable("screen.veiled.map_editor.game_default"), x, y));
         y += 12;
@@ -118,9 +119,8 @@ public final class MapEditorScreen extends Screen {
         gameSettingValue.setMaxLength(256);
         fields.bind("setting:" + gameSetting.id(), gameSettingValue, view.gameDefaults().getOrDefault(gameSetting.id(), ""));
         addRenderableWidget(gameSettingValue);
-        if (gameSetting.type() == net.methanium.veiled.config.GameSettingType.TICKS)
-            gameSettingValue.setTooltip(net.minecraft.client.gui.components.Tooltip.create(
-                Component.translatable("screen.veiled.game_settings.duration_hint")));
+        GameSettingText.tooltip(gameSetting).ifPresent(component -> gameSettingValue.setTooltip(
+            net.minecraft.client.gui.components.Tooltip.create(component)));
         y += 26;
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.set_game_default"), button -> {
             try {
@@ -245,6 +245,8 @@ public final class MapEditorScreen extends Screen {
         slotOrder.add(addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.insert_slot"), button -> {
             if (slotIndex >= 0) MapEditorTools.send(new MapEditorAction.InsertSlot(slotIndex));
         }).bounds(x, y + 52, 72, 20).build()));
+        slotOrder.getFirst().setTooltip(net.minecraft.client.gui.components.Tooltip.create(
+            Component.translatable("tooltip.veiled.map_editor.insert_slot")));
         slotOrder.add(addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.move_slot_left"), button -> {
             if (slotIndex > 0) MapEditorTools.send(new MapEditorAction.MoveSlot(slotIndex, slotIndex - 1));
         }).bounds(x + 76, y + 52, 72, 20).build()));
@@ -280,13 +282,16 @@ public final class MapEditorScreen extends Screen {
             }).bounds(x + i % 3 * 102, y + i / 3 * 23, 96, 20).build());
         }
         y += 72;
-        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.save_draft"), button ->
+        Button saveDraft = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.save_draft"), button ->
             MapEditorTools.send(new MapEditorAction.SaveDraft())).bounds(x, y, 300, 20).build());
+        saveDraft.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable("tooltip.veiled.map_editor.save_draft")));
         y += 26;
-        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.save"), button ->
+        Button save = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.save"), button ->
             MapEditorTools.send(new MapEditorAction.Save())).bounds(x, y, 96, 20).build());
-        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.save_exit"), button ->
+        save.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable("tooltip.veiled.map_editor.save")));
+        Button saveExit = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.save_exit"), button ->
             MapEditorTools.send(new MapEditorAction.SaveAndExit())).bounds(x + 102, y, 96, 20).build());
+        saveExit.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable("tooltip.veiled.map_editor.save_exit")));
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.cancel"), button ->
             confirmCancel()).bounds(x + 204, y, 96, 20).build());
         contentHeight = y + 26 + scroll.offset() - 36;

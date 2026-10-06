@@ -21,6 +21,7 @@ final class LetterText {
             .append(Component.literal(" · ").withStyle(ChatFormatting.DARK_GRAY)).append(VeiledRoleText.team(role))
             .append("\n").append(Component.translatable("tooltip.veiled.role.open_book").withStyle(ChatFormatting.GRAY));
         return new LetterSpan(VeiledRoleText.roleName(role).withStyle(style -> style
+            .withUnderlined(true)
             .withHoverEvent(new HoverEvent.ShowText(tooltip))), new LetterAction.OpenRole(roleId));
     }
 

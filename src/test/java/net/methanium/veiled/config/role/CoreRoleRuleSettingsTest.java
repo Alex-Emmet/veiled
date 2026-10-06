@@ -2,6 +2,7 @@ package net.methanium.veiled.config.role;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import java.util.Set;
 
@@ -28,5 +29,23 @@ class CoreRoleRuleSettingsTest {
             "plagueSpreadBothDirections", "martyrStartDay", "demagogueExecutionThreshold",
             "provocateurCopiesNightInformation");
         assertTrue(ids.containsAll(referenced));
+    }
+
+    @Test
+    void zeroAutomaticSemanticsAreExplicit() {
+        var hitman = net.methanium.veiled.config.GameSettingCatalog.require("hitmanTargetListLength");
+        var hunter = net.methanium.veiled.config.GameSettingCatalog.require("hunterTrophyThreshold");
+        var plague = net.methanium.veiled.config.GameSettingCatalog.require("plagueInfectionInterval");
+        assertTrue(hitman.isAutomaticValue(hitman.parse("0")));
+        assertTrue(hunter.isAutomaticValue(hunter.parse("0")));
+        assertFalse(plague.isAutomaticValue(plague.parse("0")));
+        assertFalse(plague.isAutomaticValue(plague.parse("1")));
+    }
+
+    @Test
+    void configuredNegativeValuesKeepSpecificIssues() {
+        var issues = CoreRoleRuleSettings.PLAGUE_INFECTION_INTERVAL.validateConfigured(-1);
+        assertEquals(1, issues.size());
+        assertEquals("plague_interval_negative", issues.getFirst().code());
     }
 }

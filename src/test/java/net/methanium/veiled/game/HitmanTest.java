@@ -24,6 +24,16 @@ import net.methanium.veiled.game.role.Team;
 
 class HitmanTest {
     @Test
+    void successorInheritsContractAndProgress() {
+        var session = ExpandedRoleTestSupport.session("hitman", "scarlet_woman", "monk", "soldier", "spy", "imp");
+        var successor = session.players().get(1);
+        var expected = new net.methanium.veiled.game.core.HitmanContract(List.of("monk", "soldier"), Set.of("monk"));
+        session.memory().set(CoreMemoryKeys.HITMAN_CONTRACT, expected);
+        session.roles().transform(successor.id(), session.content().role("hitman"));
+        assertEquals(expected, session.memory().get(CoreMemoryKeys.HITMAN_CONTRACT).orElseThrow());
+    }
+
+    @Test
     void progressNoticeIsSentWhenEnabled() {
         var session = session(true);
         var hitman = session.players().getFirst();

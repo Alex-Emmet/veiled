@@ -14,6 +14,7 @@ public final class GameConfigResolver {
             value(overrides.meetingPositioningTicks(), defaults.meetingPositioningTicks()),
             value(overrides.meetingTicks(), defaults.meetingTicks()),
             value(overrides.postNominationMinimumTicks(), defaults.postNominationMinimumTicks()),
+            value(overrides.nominationReturnToSeatsTicks(), defaults.nominationReturnToSeatsTicks()),
             value(overrides.voterTurnMinTicks(), defaults.voterTurnMinTicks()),
             value(overrides.voterTurnMaxTicks(), defaults.voterTurnMaxTicks()),
             value(overrides.voterTurnStepTicks(), defaults.voterTurnStepTicks()),

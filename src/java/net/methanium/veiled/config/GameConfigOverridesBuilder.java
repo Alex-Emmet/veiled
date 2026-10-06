@@ -2,6 +2,7 @@ package net.methanium.veiled.config;
 
 public final class GameConfigOverridesBuilder {
     public Long morningTicks, freeDayTicks, meetingPositioningTicks, meetingTicks, postNominationMinimumTicks;
+    public Long nominationReturnToSeatsTicks;
     public Long voterTurnMinTicks, voterTurnMaxTicks, voterTurnStepTicks, returnHomeTicks, nightMinimumTicks;
     public Long positionCorrectionGraceTicks, positionPullTicks;
     public Double pullStrength;
@@ -22,6 +23,7 @@ public final class GameConfigOverridesBuilder {
         b.morningTicks = source.morningTicks(); b.freeDayTicks = source.freeDayTicks();
         b.meetingPositioningTicks = source.meetingPositioningTicks(); b.meetingTicks = source.meetingTicks();
         b.postNominationMinimumTicks = source.postNominationMinimumTicks();
+        b.nominationReturnToSeatsTicks = source.nominationReturnToSeatsTicks();
         b.voterTurnMinTicks = source.voterTurnMinTicks(); b.voterTurnMaxTicks = source.voterTurnMaxTicks();
         b.voterTurnStepTicks = source.voterTurnStepTicks(); b.returnHomeTicks = source.returnHomeTicks();
         b.nightMinimumTicks = source.nightMinimumTicks(); b.positionCorrectionGraceTicks = source.positionCorrectionGraceTicks();
@@ -42,7 +44,7 @@ public final class GameConfigOverridesBuilder {
 
     public GameConfigOverrides build() {
         return new GameConfigOverrides(morningTicks, freeDayTicks, meetingPositioningTicks, meetingTicks,
-            postNominationMinimumTicks, voterTurnMinTicks, voterTurnMaxTicks, voterTurnStepTicks, returnHomeTicks,
+            postNominationMinimumTicks, nominationReturnToSeatsTicks, voterTurnMinTicks, voterTurnMaxTicks, voterTurnStepTicks, returnHomeTicks,
             nightMinimumTicks, positionCorrectionGraceTicks, positionPullTicks, pullStrength, configuredExecutionSlots,
             deadYesVoteLimit, gameEndTicks, nominationDelayTicks, executionPositioningTicks, executionIntervalTicks,
             triggeredPromptTimeoutTicks, eventSplashTicks, votingPopupTicks, actionRejectedPopupTicks,

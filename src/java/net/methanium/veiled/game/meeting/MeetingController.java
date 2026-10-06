@@ -149,7 +149,7 @@ public final class MeetingController {
     }
 
     private void beginReturnToSeats(long tick) {
-        PositionTiming timing = new PositionTiming(VeiledTicks.seconds(20), 0);
+        PositionTiming timing = new PositionTiming(session.config().nominationReturnToSeatsTicks(), 0);
         returnToSeatsDeadline = TickMath.deadline(tick, timing.graceTicks());
         for (GamePlayer player : session.players()) {
             if (executionBoard.contains(player.id())) continue;

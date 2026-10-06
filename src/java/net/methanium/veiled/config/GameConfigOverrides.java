@@ -4,7 +4,7 @@ import net.methanium.veiled.config.role.RoleRuleOverrides;
 
 public record GameConfigOverrides(
     Long morningTicks, Long freeDayTicks, Long meetingPositioningTicks, Long meetingTicks,
-    Long postNominationMinimumTicks, Long voterTurnMinTicks, Long voterTurnMaxTicks, Long voterTurnStepTicks,
+    Long postNominationMinimumTicks, Long nominationReturnToSeatsTicks, Long voterTurnMinTicks, Long voterTurnMaxTicks, Long voterTurnStepTicks,
     Long returnHomeTicks, Long nightMinimumTicks, Long positionCorrectionGraceTicks, Long positionPullTicks,
     Double pullStrength, Integer configuredExecutionSlots, Integer deadYesVoteLimit,
     Long gameEndTicks, Long nominationDelayTicks, Long executionPositioningTicks,
@@ -20,7 +20,7 @@ public record GameConfigOverrides(
     }
 
     public GameConfigOverrides(Long morningTicks, Long freeDayTicks, Long meetingPositioningTicks, Long meetingTicks,
-            Long postNominationMinimumTicks, Long voterTurnMinTicks, Long voterTurnMaxTicks, Long voterTurnStepTicks,
+            Long postNominationMinimumTicks, Long nominationReturnToSeatsTicks, Long voterTurnMinTicks, Long voterTurnMaxTicks, Long voterTurnStepTicks,
             Long returnHomeTicks, Long nightMinimumTicks, Long positionCorrectionGraceTicks, Long positionPullTicks,
             Double pullStrength, Integer configuredExecutionSlots, Integer deadYesVoteLimit, Long gameEndTicks,
             Long nominationDelayTicks, Long executionPositioningTicks, Long executionIntervalTicks,
@@ -30,7 +30,7 @@ public record GameConfigOverrides(
             Boolean hitmanPublicTargetList, Boolean hitmanShowProgress, Integer hunterTrophyThreshold,
             Integer devourerWinThreshold, Integer plagueInfectionInterval, Boolean plagueSpreadBothDirections,
             Integer martyrStartDay, Integer demagogueExecutionThreshold, Boolean provocateurCopiesNightInformation) {
-        this(morningTicks, freeDayTicks, meetingPositioningTicks, meetingTicks, postNominationMinimumTicks,
+        this(morningTicks, freeDayTicks, meetingPositioningTicks, meetingTicks, postNominationMinimumTicks, nominationReturnToSeatsTicks,
             voterTurnMinTicks, voterTurnMaxTicks, voterTurnStepTicks, returnHomeTicks, nightMinimumTicks,
             positionCorrectionGraceTicks, positionPullTicks, pullStrength, configuredExecutionSlots, deadYesVoteLimit,
             gameEndTicks, nominationDelayTicks, executionPositioningTicks, executionIntervalTicks,
@@ -80,12 +80,13 @@ public record GameConfigOverrides(
     public static GameConfigOverrides none() {
         return new GameConfigOverrides(null, null, null, null, null, null, null, null, null, null,
             null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-            null, null, null, null, null, null, null, null, null, null);
+            null, null, null, null, null, null, null, null, null, null, null);
     }
 
     public static GameConfigOverrides all(GameConfig config) {
         return new GameConfigOverrides(config.morningTicks(), config.freeDayTicks(),
             config.meetingPositioningTicks(), config.meetingTicks(), config.postNominationMinimumTicks(),
+            config.nominationReturnToSeatsTicks(),
             config.voterTurnMinTicks(), config.voterTurnMaxTicks(), config.voterTurnStepTicks(), config.returnHomeTicks(),
             config.nightMinimumTicks(), config.positionCorrectionGraceTicks(), config.positionPullTicks(),
             config.pullStrength(), config.configuredExecutionSlots(), config.deadYesVoteLimit(),
