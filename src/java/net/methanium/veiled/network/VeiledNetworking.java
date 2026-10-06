@@ -189,18 +189,13 @@ public final class VeiledNetworking {
                         case net.methanium.veiled.map.MapEditorAction.Cancel ignored -> manager.cancelMapEditor(player);
                         case net.methanium.veiled.map.MapEditorAction.InspectAcoustic ignored ->
                             manager.inspectEditorAcoustics(player).whenCompleteAsync((lines, failure) -> {
-                                if (failure != null) {
-                                    while (failure instanceof java.util.concurrent.CompletionException && failure.getCause() != null) failure = failure.getCause();
-                                    sendFailure(player, "inspect_acoustic", failure instanceof RuntimeException exception
-                                        ? exception : new RuntimeException(failure));
-                                } else lines.forEach(line -> player.sendSystemMessage(net.minecraft.network.chat.Component.literal(line)));
+                                if (failure != null) sendFailure(player, "inspect_acoustic", failure);
+                                else lines.forEach(line -> player.sendSystemMessage(net.minecraft.network.chat.Component.literal(line)));
                             }, context.server());
                         case net.methanium.veiled.map.MapEditorAction.FitVerticalBounds ignored ->
                             manager.fitEditorVerticalBounds(player).whenCompleteAsync((bounds, failure) -> {
-                                if (failure != null) {
-                                    while (failure instanceof java.util.concurrent.CompletionException && failure.getCause() != null) failure = failure.getCause();
-                                    sendFailure(player, "fit_vertical_bounds", new RuntimeException(failure));
-                                } else player.sendSystemMessage(net.minecraft.network.chat.Component.translatable(
+                                if (failure != null) sendFailure(player, "fit_vertical_bounds", failure);
+                                else player.sendSystemMessage(net.minecraft.network.chat.Component.translatable(
                                     "command.veiled.map.vertical_bounds.proposed", bounds.minY(), bounds.maxY()));
                             }, context.server());
                         default -> manager.mapAdmin().applyAction(
@@ -388,20 +383,17 @@ public final class VeiledNetworking {
             java.util.concurrent.CompletableFuture<Void> save, String successKey) {
         save.whenCompleteAsync((ignored, failure) -> {
             if (failure == null) player.sendSystemMessage(net.minecraft.network.chat.Component.translatable(successKey));
-            else {
-                while (failure instanceof java.util.concurrent.CompletionException && failure.getCause() != null) failure = failure.getCause();
-                sendFailure(player, "save_map", failure instanceof RuntimeException exception ? exception : new RuntimeException(failure));
-            }
+            else sendFailure(player, "save_map", failure);
         }, player.level().getServer());
     }
 
     private static void sendFailure(net.minecraft.server.level.ServerPlayer player,
-            String action, RuntimeException exception) {
-        var failure = ActionFailureProjector.project(exception);
-        if (!failure.clientSafe()) {
-            Veiled.LOGGER.error("Veiled action {} failed for {}", action, player.getUUID(), exception);
+            String action, Throwable failure) {
+        var projected = ActionFailureProjector.project(failure);
+        if (!projected.clientSafe()) {
+            Veiled.LOGGER.error("Veiled action {} failed for {}", action, player.getUUID(), failure);
         }
-        ServerPlayNetworking.send(player, new ActionResultPayload(action, false, failure.messageKey(), failure.arguments()));
+        ServerPlayNetworking.send(player, new ActionResultPayload(action, false, projected.messageKey(), projected.arguments()));
     }
 
     private static void sendFailure(net.minecraft.server.level.ServerPlayer player, String action, String reason) {

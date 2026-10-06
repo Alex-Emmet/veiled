@@ -34,12 +34,13 @@ public class VeiledOperationException extends RuntimeException {
     }
 
     public static VeiledOperationException translated(String key, Object... arguments) {
-        return new VeiledOperationException(key, List.of(Component.translatable(key, arguments)), key,
-            Arrays.stream(arguments).map(String::valueOf).toList());
+        return translatedSummary(key, List.of(Component.translatable(key, arguments)), arguments);
     }
 
-    public static VeiledOperationException of(String diagnostic, List<Component> messages) {
-        return new VeiledOperationException(diagnostic, messages, null, List.of());
+    public static VeiledOperationException translatedSummary(String summaryKey, List<Component> detailedMessages,
+            Object... summaryArguments) {
+        return new VeiledOperationException(summaryKey, detailedMessages, summaryKey,
+            Arrays.stream(summaryArguments).map(String::valueOf).toList());
     }
 
     public List<Component> messages() {

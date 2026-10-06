@@ -45,14 +45,30 @@ public final class MapStore {
         int schema = json.get("schemaVersion").getAsInt();
         if (schema == 3) {
             GameConfigV3 old = GSON.fromJson(json.get("gameDefaults"), GameConfigV3.class);
-            var config = new net.methanium.veiled.config.GameConfig(old.morningTicks(), old.freeDayTicks(),
-                old.meetingPositioningTicks(), old.meetingTicks(), old.postNominationMinimumTicks(),
-                old.voterTurnMinTicks(), old.voterTurnMaxTicks(), 5, old.returnHomeTicks(), old.nightMinimumTicks(),
-                0, old.positionPullTicks(), old.pullStrength(), old.configuredExecutionSlots(), old.deadYesVoteLimit(),
-                old.gameEndTicks(), old.nominationDelayTicks(), old.executionPositioningTicks(), old.executionIntervalTicks(),
-                old.nightResolutionPromptTicks(), old.eventSplashTicks(), net.methanium.veiled.config.VeiledTicks.seconds(1),
-                net.methanium.veiled.config.VeiledTicks.seconds(2), 3, 3, 1,
-                net.methanium.veiled.config.VeiledTicks.seconds(5));
+            var b = net.methanium.veiled.config.GameConfigBuilder.from(
+                net.methanium.veiled.config.GameConfigs.standard());
+            b.morningTicks = old.morningTicks();
+            b.freeDayTicks = old.freeDayTicks();
+            b.meetingPositioningTicks = old.meetingPositioningTicks();
+            b.meetingTicks = old.meetingTicks();
+            b.postNominationMinimumTicks = old.postNominationMinimumTicks();
+            b.voterTurnMinTicks = old.voterTurnMinTicks();
+            b.voterTurnMaxTicks = old.voterTurnMaxTicks();
+            b.voterTurnStepTicks = 5;
+            b.returnHomeTicks = old.returnHomeTicks();
+            b.nightMinimumTicks = old.nightMinimumTicks();
+            b.positionCorrectionGraceTicks = 0;
+            b.positionPullTicks = old.positionPullTicks();
+            b.pullStrength = old.pullStrength();
+            b.configuredExecutionSlots = old.configuredExecutionSlots();
+            b.deadYesVoteLimit = old.deadYesVoteLimit();
+            b.gameEndTicks = old.gameEndTicks();
+            b.nominationDelayTicks = old.nominationDelayTicks();
+            b.executionPositioningTicks = old.executionPositioningTicks();
+            b.executionIntervalTicks = old.executionIntervalTicks();
+            b.triggeredPromptTimeoutTicks = old.nightResolutionPromptTicks();
+            b.eventSplashTicks = old.eventSplashTicks();
+            var config = b.build();
             json.addProperty("schemaVersion", MapDefinition.CURRENT_SCHEMA);
             json.add("gameDefaults", GSON.toJsonTree(config));
         } else if (schema == 2) {

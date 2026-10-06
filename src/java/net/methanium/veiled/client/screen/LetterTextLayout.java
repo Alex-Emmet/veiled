@@ -11,12 +11,7 @@ import net.minecraft.util.FormattedCharSequence;
 
 final class LetterTextLayout {
     private static final Pattern WORDS = Pattern.compile("\\s+|\\S+");
-    record PositionedSpan(FormattedCharSequence text, FormattedCharSequence hoveredText,
-                          int x, int line, int width, LetterAction action) {
-        FormattedCharSequence rendered(boolean hovered) {
-            return hovered && action != null ? hoveredText : text;
-        }
-    }
+    record PositionedSpan(FormattedCharSequence text, int x, int line, int width, LetterAction action) {}
     record Layout(List<PositionedSpan> spans, int lines) {}
     private LetterTextLayout() {}
 
@@ -40,9 +35,7 @@ final class LetterTextLayout {
                     (style.getColor() == null ? style.withColor(ChatFormatting.DARK_GRAY) : style).withoutShadow());
                 int width = font.width(text);
                 var normal = text.getVisualOrderText();
-                var hovered = span.action() == null ? normal
-                    : text.copy().withStyle(ChatFormatting.BOLD).getVisualOrderText();
-                positioned.add(new PositionedSpan(normal, hovered, x, line, width, span.action()));
+                positioned.add(new PositionedSpan(normal, x, line, width, span.action()));
                 x += width;
             }
             line += paragraph.lineSpacing();
@@ -76,13 +69,11 @@ final class LetterTextLayout {
                         continue;
                     }
                     var wrapped = font.split(piece, width);
-                    var hoveredWrapped = span.action() == null ? wrapped
-                        : font.split(piece.copy().withStyle(ChatFormatting.BOLD), width);
                     for (int index = 0; index < wrapped.size(); index++) {
                         if (index > 0) { x = 0; line++; }
                         var text = wrapped.get(index);
                         int textWidth = font.width(text);
-                        positioned.add(new PositionedSpan(text, hoveredWrapped.get(index), x, line, textWidth, span.action()));
+                        positioned.add(new PositionedSpan(text, x, line, textWidth, span.action()));
                         x += textWidth;
                     }
                 }

@@ -4,13 +4,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
-import net.methanium.veiled.config.GameConfig;
-import net.methanium.veiled.config.role.RoleRuleConfig;
+import net.methanium.veiled.config.GameConfigBuilder;
 import net.methanium.veiled.game.core.CoreMemoryKeys;
 import net.methanium.veiled.game.death.AttackKind;
 import net.methanium.veiled.game.DeathCause;
@@ -79,13 +77,11 @@ class HitmanTest {
     }
 
     private static GameSession session(boolean showProgress) {
-        var rules = new java.util.LinkedHashMap<String, String>();
-        rules.put("hitmanTargetListLength", "2");
-        rules.put("hitmanPublicTargetList", "true");
-        rules.put("hitmanShowProgress", Boolean.toString(showProgress));
-        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 5, 1, 5, 1, 1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            3, 3, 1, 5, 1.0, new RoleRuleConfig(Map.copyOf(rules)));
-        return TestSessionFactory.createConfiguredRoles(config,
+        GameConfigBuilder b = TestSessionFactory.fastConfig();
+        b.setRoleRule("hitmanTargetListLength", "2");
+        b.setRoleRule("hitmanPublicTargetList", "true");
+        b.setRoleRule("hitmanShowProgress", Boolean.toString(showProgress));
+        return TestSessionFactory.createConfiguredRoles(b.build(),
             "hitman", "monk", "soldier", "butler", "poisoner");
     }
 

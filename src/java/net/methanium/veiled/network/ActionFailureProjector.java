@@ -2,6 +2,8 @@ package net.methanium.veiled.network;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
 
 import net.methanium.veiled.config.ConfigValidationException;
 import net.methanium.veiled.server.GameRuleException;
@@ -17,18 +19,28 @@ public final class ActionFailureProjector {
         }
     }
 
-    public static View project(RuntimeException exception) {
-        if (exception instanceof GameRuleException rule) {
+    public static View project(Throwable failure) {
+        Throwable cause = unwrap(failure);
+        if (cause instanceof GameRuleException rule) {
             return new View("error.veiled." + rule.code().toLowerCase(Locale.ROOT), rule.arguments(), true);
         }
-        if (exception instanceof ConfigValidationException validation && !validation.issues().isEmpty()) {
+        if (cause instanceof ConfigValidationException validation && !validation.issues().isEmpty()) {
             var issue = validation.issues().getFirst();
             return new View(issue.translationKey(), issue.arguments(), true);
         }
-        if (exception instanceof VeiledOperationException operation) {
+        if (cause instanceof VeiledOperationException operation) {
             return operation.translationKey().map(key -> new View(key, operation.translationArguments(), true))
                 .orElseGet(View::generic);
         }
         return View.generic();
+    }
+
+    static Throwable unwrap(Throwable failure) {
+        Throwable current = failure;
+        while ((current instanceof CompletionException || current instanceof ExecutionException)
+                && current.getCause() != null) {
+            current = current.getCause();
+        }
+        return current;
     }
 }

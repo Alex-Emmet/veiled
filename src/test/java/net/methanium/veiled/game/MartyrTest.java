@@ -2,12 +2,9 @@ package net.methanium.veiled.game;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.util.Map;
-
 import org.junit.jupiter.api.Test;
 
-import net.methanium.veiled.config.GameConfig;
-import net.methanium.veiled.config.role.RoleRuleConfig;
+import net.methanium.veiled.config.GameConfigBuilder;
 import net.methanium.veiled.game.event.GameEvent;
 import net.methanium.veiled.game.history.ExecutionRecord;
 import net.methanium.veiled.game.history.RoleSnapshot;
@@ -40,9 +37,9 @@ class MartyrTest {
     }
 
     private static GameSession session() {
-        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 5, 1, 5, 1, 1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            3, 3, 1, 5, 1.0, new RoleRuleConfig(Map.of("martyrStartDay", Integer.toString(START_DAY))));
-        var session = TestSessionFactory.createConfiguredRoles(config, "martyr", "monk", "soldier", "spy", "imp");
+        GameConfigBuilder b = TestSessionFactory.fastConfig();
+        b.setRoleRule("martyrStartDay", Integer.toString(START_DAY));
+        var session = TestSessionFactory.createConfiguredRoles(b.build(), "martyr", "monk", "soldier", "spy", "imp");
         for (var player : session.players()) ExpandedRoleTestSupport.assign(session, player, player.role().definition());
         return session;
     }

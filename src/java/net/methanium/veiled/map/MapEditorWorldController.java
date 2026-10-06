@@ -321,9 +321,8 @@ public final class MapEditorWorldController {
                 if (pendingSaves.get(id) != save) throw VeiledOperationException.translated("error.veiled.map.save_cancelled");
                 requireSaveStillCurrent(request);
                 var report = new net.methanium.veiled.acoustic.AcousticMapValidator().validate(definition, topology);
-                if (!report.valid()) throw VeiledOperationException.translated("error.veiled.map.publish_blocked",
-                    report.issues().stream().map(net.methanium.veiled.map.validation.ValidationIssue::diagnostic)
-                        .collect(java.util.stream.Collectors.joining(", ")));
+                if (!report.valid()) throw VeiledOperationException.translatedSummary("error.veiled.map.publish_blocked",
+                    blockingMessages(report));
                 revisionCommitter.commitPublished(runtime, definition, topology, () -> {
                     if (exitAfterSave) maps.commitSave(editor, definition);
                     else maps.commitCheckpoint(editor, definition);
@@ -338,6 +337,14 @@ public final class MapEditorWorldController {
             pendingSaves.remove(id, save);
             throw failure;
         }
+    }
+
+    private static java.util.List<Component> blockingMessages(
+            net.methanium.veiled.map.validation.ValidationReport report) {
+        return report.issues().stream()
+            .filter(issue -> issue.severity() == net.methanium.veiled.map.validation.IssueSeverity.ERROR)
+            .map(issue -> (Component) Component.translatable(issue.translationKey(), issue.arguments().toArray()))
+            .toList();
     }
 
     private void requireSaveStillCurrent(MapSaveRequest request) {

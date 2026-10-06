@@ -262,6 +262,90 @@ public final class RuntimeWorldGameTests {
         }));
     }
 
+    @GameTest(maxTicks = 50000)
+    public void postCloneAcquisitionFailureRollsBackCloneAndLease(GameTestHelper helper) {
+        String id = "rollback-" + UUID.randomUUID();
+        var server = helper.getLevel().getServer();
+        Path root = FabricLoader.getInstance().getGameDir().resolve("veiled-worlds/gametest/" + id);
+        var delegate = new MinecraftDynamicDimensionBackend(server, new MinecraftServerLevelLifecycle(server),
+            new WorldTemplateStore(root.resolve("templates")), root.resolve("runtime"));
+        var rollbacks = new java.util.HashSet<String>();
+        var backend = new DynamicDimensionBackend() {
+            @Override public ServerLevel cloneWorld(WorldSource source, String targetId) {
+                return delegate.cloneWorld(source, targetId);
+            }
+            @Override public java.util.concurrent.CompletableFuture<ServerLevel> cloneWorldAsync(
+                    WorldSource source, String targetId) {
+                return delegate.cloneWorldAsync(source, targetId);
+            }
+            @Override public void saveWorld(String runtimeId) { delegate.saveWorld(runtimeId); }
+            @Override public void deleteWorld(String runtimeId) { delegate.deleteWorld(runtimeId); }
+            @Override public void rollbackClone(String runtimeId) {
+                rollbacks.add(runtimeId);
+                delegate.rollbackClone(runtimeId);
+            }
+            @Override public void publishTemplateRevision(String templateId, long revision, String sourceRuntimeId) {
+                delegate.publishTemplateRevision(templateId, revision, sourceRuntimeId);
+            }
+            @Override public void deleteTemplateRevision(String templateId, long revision) {
+                delegate.deleteTemplateRevision(templateId, revision);
+            }
+            @Override public java.util.Set<Long> templateRevisions(String templateId) {
+                return delegate.templateRevisions(templateId);
+            }
+            @Override public WorldState templateState(String templateId, long revision) {
+                return delegate.templateState(templateId, revision);
+            }
+            @Override public void shutdown() { delegate.shutdown(); }
+        };
+        var origin = new PositionRegion(0.5, 80, 0.5, 0, 0, 1);
+        var host = new MinecraftWorldHost(server, backend,
+            new VeiledWorldConfig("minecraft:overworld", origin, "minecraft:overworld"));
+        ServerLevel source = backend.cloneWorld(new WorldSource.Generated("minecraft:overworld"), id + "-source");
+        String templateId = "rollback-template-" + UUID.randomUUID();
+        source.getChunkSource().addTicketAndLoadWithRadius(TicketType.PLAYER_LOADING, new ChunkPos(0, 0), 1)
+            .whenComplete((loaded, loadFailure) -> helper.runAfterDelay(1, () -> {
+                try {
+                    if (loadFailure != null) throw new IllegalStateException("Source chunk failed to load", loadFailure);
+                    backend.publishTemplateRevision(templateId, 1, id + "-source");
+                    backend.deleteWorld(id + "-source");
+                    attemptBrokenAcquisition(helper, server, host, backend, rollbacks, root, id, templateId);
+                } catch (Throwable error) { helper.fail(error.toString()); }
+            }));
+    }
+
+    private static void attemptBrokenAcquisition(GameTestHelper helper, net.minecraft.server.MinecraftServer server,
+            MinecraftWorldHost host, DynamicDimensionBackend backend, java.util.Set<String> rollbacks,
+            Path root, String id, String templateId) {
+        // A null vertical bounds makes the post-clone lease installation fail inside the host.
+        MapDefinition broken = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, templateId,
+            new CircularPlayArea(0, 0, 5), null, new PositionRegion(0.5, 80, 0.5, 0, 0, 1), List.of(), List.of(),
+            net.methanium.veiled.config.GameConfigs.standard(), 1, new PositionRegion(0.5, 80, 0.5, 0, 0, 1));
+        int leasesBefore = host.diagnostics().leases();
+        host.createPreviewWorldAsync(broken, UUID.randomUUID()).whenComplete((runtime, failure) ->
+            helper.runAfterDelay(1, () -> {
+                try {
+                    if (failure == null) throw new AssertionError("Expected acquisition to fail after cloning");
+                    if (rollbacks.isEmpty()) throw new AssertionError("Clone was not rolled back");
+                    String runtimeId = rollbacks.iterator().next();
+                    if (host.diagnostics().leases() != leasesBefore) throw new AssertionError(
+                        "Lease remained after post-clone failure");
+                    for (var key : server.levelKeys()) {
+                        if (key.identifier().getPath().contains(runtimeId)) throw new AssertionError(
+                            "Runtime dimension survived the rollback: " + key.identifier());
+                    }
+                    if (Files.exists(root.resolve("runtime").resolve(runtimeId))) throw new AssertionError(
+                        "Runtime storage survived the rollback");
+                    host.shutdown();
+                    backend.deleteTemplateRevision(templateId, 1);
+                    helper.succeed();
+                } catch (Throwable error) {
+                    try { host.shutdown(); } catch (Throwable cleanup) { error.addSuppressed(cleanup); }
+                    helper.fail(error.getMessage());
+                }
+            }));
+    }
+
     @GameTest(maxTicks = 100)
     public void stalePlayerDataCanBeReadAfterRepair(GameTestHelper helper) throws Exception {
         var server = helper.getLevel().getServer();

@@ -2,6 +2,7 @@ package net.methanium.veiled.game;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.UUID;
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import net.methanium.veiled.config.GameConfig;
+import net.methanium.veiled.config.GameConfigBuilder;
 import net.methanium.veiled.debug.InMemoryMatchAuditStore;
 import net.methanium.veiled.game.ability.AbilityRegistry;
 import net.methanium.veiled.game.meeting.HandState;
@@ -23,6 +25,8 @@ import net.methanium.veiled.server.HandStateService;
 class MeetingMovementTimingTest {
     private static final long EXECUTION_TICKS = 9;
     private static final long GENERIC_GRACE_TICKS = 40;
+    private static final long STANDARD_RETURN_TO_SEATS_TICKS = 400;
+    private static final long RETURN_TO_SEATS_TICKS = 7;
 
     private GameSession session;
     private HandStateService hands;
@@ -32,9 +36,26 @@ class MeetingMovementTimingTest {
         AbilityRegistry.initialize();
         RoleRegistry.initialize();
         hands = new HandStateService();
+        GameConfigBuilder builder = TestSessionFactory.fastConfig();
+        builder.meetingTicks = 100;
+        builder.positionCorrectionGraceTicks = GENERIC_GRACE_TICKS;
+        builder.configuredExecutionSlots = 4;
+        builder.deadYesVoteLimit = 0;
+        builder.executionPositioningTicks = EXECUTION_TICKS;
+        builder.nominationReturnToSeatsTicks = STANDARD_RETURN_TO_SEATS_TICKS;
+        session = sessionWithConfig(builder.build());
+
+        int seat = 0;
+        for (GamePlayer player : session.players()) player.setSeatIndex(seat++);
+
+        assign(0, "chef");
+        assign(1, "imp");
+        assign(2, "chef");
+        assign(3, "chef");
+    }
+
+    private GameSession sessionWithConfig(GameConfig config) {
         GameSession base = TestSessionFactory.create(4);
-        GameConfig config = new GameConfig(1, 1, 1, 100, 1, 1, 1, 1, 1,
-            GENERIC_GRACE_TICKS, 1, 1.0, 4, 0, 1, 1, EXECUTION_TICKS, 1, 1, 1);
         var slots = java.util.stream.IntStream.range(0, 4)
             .mapToObj(ignored -> new net.methanium.veiled.map.PlayerSlot(
                 new net.methanium.veiled.map.PositionRegion(0, 0, 0, 0, 0, 1),
@@ -46,17 +67,9 @@ class MeetingMovementTimingTest {
             new net.methanium.veiled.map.PositionRegion(0, 0, 0, 0, 0, 10));
         var players = new java.util.LinkedHashMap<UUID, GamePlayer>();
         base.players().forEach(player -> players.put(player.id(), player));
-        session = new GameSession(base.matchId(), new FakeMatchHost(), config, base.rosterConfiguration(),
+        return new GameSession(base.matchId(), new FakeMatchHost(), config, base.rosterConfiguration(),
             map, players, base.roster(), 0L, hands, new InMemoryMatchAuditStore(),
             ContentCatalog.fromRegistries());
-
-        int seat = 0;
-        for (GamePlayer player : session.players()) player.setSeatIndex(seat++);
-
-        assign(0, "chef");
-        assign(1, "imp");
-        assign(2, "chef");
-        assign(3, "chef");
     }
 
     @Test
@@ -125,6 +138,39 @@ class MeetingMovementTimingTest {
         var transition = session.positionController().transition(nominee.id());
         assertEquals(PositionKind.FREE, session.positionFor(nominee.id()).kind());
         assertNull(transition);
+    }
+
+    @Test
+    void nominationUsesConfiguredReturnToSeatDeadline() {
+        GameConfigBuilder builder = TestSessionFactory.fastConfig();
+        builder.nominationReturnToSeatsTicks = RETURN_TO_SEATS_TICKS;
+        builder.nominationDelayTicks = 50;
+        builder.positionCorrectionGraceTicks = 100;
+        session = sessionWithConfig(builder.build());
+        int seat = 0;
+        for (GamePlayer player : session.players()) player.setSeatIndex(seat++);
+        String[] roles = {"chef", "imp", "chef", "chef"};
+        for (int index = 0; index < roles.length; index++) {
+            session.players().get(index).setRole(new RoleInstance(RoleRegistry.get(roles[index])));
+        }
+
+        GamePlayer nominator = session.players().getFirst();
+        GamePlayer nominee = session.players().get(1);
+        long tick = 500;
+
+        session.beginMeetingForTesting(tick);
+        session.beginMeetingDiscussion();
+        session.nominate(nominator.id(), nominee.id());
+
+        var transition = session.positionController().transition(nominator.id());
+        assertNotNull(transition);
+        assertEquals(tick + RETURN_TO_SEATS_TICKS, transition.graceEndTick());
+
+        meetingTick(tick + RETURN_TO_SEATS_TICKS - 1);
+        assertEquals(MeetingState.RETURNING_TO_SEATS, session.meeting().state());
+
+        meetingTick(tick + RETURN_TO_SEATS_TICKS);
+        assertEquals(MeetingState.NOMINATION_PENDING, session.meeting().state());
     }
 
     private void meetingTick(long tick) {

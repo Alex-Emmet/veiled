@@ -6,9 +6,12 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
 
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.methanium.veiled.config.GameConfig;
 import net.methanium.veiled.config.GameConfigValidator;
+import net.methanium.veiled.map.validation.IssueSeverity;
+import net.methanium.veiled.map.validation.ValidationReport;
 import net.methanium.veiled.server.VeiledOperationException;
 
 public final class MapEditorService {
@@ -109,10 +112,16 @@ public final class MapEditorService {
     public synchronized MapDefinition prepareSave(ServerPlayer admin) {
         MapDefinition map = prepareDraftSave(admin);
         var report = validation(map, admin.getUUID());
-        if (!report.valid()) throw VeiledOperationException.translated("error.veiled.map.publish_blocked",
-            report.issues().stream().map(issue -> issue.diagnostic())
-                .collect(java.util.stream.Collectors.joining(", ")));
+        if (!report.valid()) {
+            throw VeiledOperationException.translatedSummary("error.veiled.map.publish_blocked", blockingMessages(report));
+        }
         return map;
+    }
+
+    private static List<Component> blockingMessages(ValidationReport report) {
+        return report.issues().stream().filter(issue -> issue.severity() == IssueSeverity.ERROR)
+            .map(issue -> (Component) Component.translatable(issue.translationKey(), issue.arguments().toArray()))
+            .toList();
     }
 
     public synchronized MapDefinition prepareDraftSave(ServerPlayer admin) {

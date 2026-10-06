@@ -44,8 +44,11 @@ class ConfigValidatorTest {
     }
 
     private static GameConfig config(long min, long max, long step) {
-        return new GameConfig(40, 1200, 200, 1200, 200, min, max, step, 40, 200,
-            0, 40, 0.15, 1, 2, 40, 20, 40, 100, 100, 60, 5, 40, 3, 3, 1, 100);
+        GameConfigBuilder b = GameConfigBuilder.from(GameConfigs.standard());
+        b.voterTurnMinTicks = min;
+        b.voterTurnMaxTicks = max;
+        b.voterTurnStepTicks = step;
+        return b.build();
     }
 
     @Test

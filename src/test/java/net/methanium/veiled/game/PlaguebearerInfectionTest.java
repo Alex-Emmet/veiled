@@ -146,11 +146,10 @@ class PlaguebearerInfectionTest {
     }
 
     private static GameSession sessionWithDeterministicSpread() {
-        var config = new net.methanium.veiled.config.GameConfig(1, 1, 1, 1, 1, 1, 1, 5, 1, 5, 1, 1, 1.0,
-            1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 3, 1, 5, 1.0,
-            new net.methanium.veiled.config.role.RoleRuleConfig(java.util.Map.of(
-                "plagueInfectionInterval", "0",
-                "plagueSpreadBothDirections", "true")));
+        var b = TestSessionFactory.fastConfig();
+        b.setRoleRule("plagueInfectionInterval", "0");
+        b.setRoleRule("plagueSpreadBothDirections", "true");
+        var config = b.build();
         var session = TestSessionFactory.createConfiguredRoles(config,
             "plaguebearer", "monk", "soldier", "drunk", "spy", "imp");
         for (var player : session.players()) ExpandedRoleTestSupport.assign(session, player, player.role().definition());

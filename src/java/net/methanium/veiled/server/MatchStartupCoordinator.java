@@ -96,11 +96,14 @@ final class MatchStartupCoordinator {
     void startGame(UUID initiatedBy) {
         manager.requireWaiting();
         GameStartCheck check = checkStart();
-        if (!check.ready()) throw VeiledOperationException.of("Match start blocked by validation issues",
-            check.issues().stream().filter(issue -> issue.severity() == IssueSeverity.ERROR)
+        if (!check.ready()) {
+            List<net.minecraft.network.chat.Component> messages = check.issues().stream()
+                .filter(issue -> issue.severity() == IssueSeverity.ERROR)
                 .map(issue -> (net.minecraft.network.chat.Component) net.minecraft.network.chat.Component.translatable(
                     issue.translationKey(), issue.arguments().toArray()))
-                .toList());
+                .toList();
+            throw VeiledOperationException.translatedSummary("error.veiled.match.start_blocked", messages);
+        }
         manager.connections.resetHands();
         List<UUID> participants = List.copyOf(check.players());
         Set<UUID> connectedParticipants = Set.copyOf(check.connectedPlayers());

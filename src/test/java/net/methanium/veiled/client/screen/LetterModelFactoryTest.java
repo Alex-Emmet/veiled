@@ -69,6 +69,44 @@ class LetterModelFactoryTest {
     }
 
     @Test
+    void roleSpanIsPersistentlyActionable() {
+        var reference = LetterTestViews.reference();
+        LetterSpan span = LetterText.role(reference, "monk");
+        assertInstanceOf(LetterAction.OpenRole.class, span.action());
+        assertTrue(span.text().getStyle().isUnderlined());
+    }
+
+    @Test
+    void martyrAndDemagoguePublicRulesExposeActionableOwnerSpans() throws Exception {
+        try (var ignored = new LetterTranslations("en_us")) {
+            var base = LetterTestViews.reference();
+            var reference = new net.methanium.veiled.network.view.BookReferenceView(base.revision(), base.baseRoster(),
+                List.of("chef", "baron", "godfather", "imp", "martyr", "demagogue"), List.of(), base.roles());
+            var values = publicRuleValues();
+            var parameters = new net.methanium.veiled.network.view.PublicMatchParametersView(
+                net.methanium.veiled.game.core.CoreRolePublicRules.resolve(values), List.of());
+            var letters = LetterModelFactory.build(reference, LetterTestViews.game(reference, List.of(), parameters));
+            var roster = letters.stream().filter(letter -> letter.kind() == LetterKind.ROSTER).findFirst().orElseThrow();
+            var openRoles = KnowledgeSentenceFormatterTest.actions(roster.paragraphs()).stream()
+                .map(action -> ((LetterAction.OpenRole) action).roleId()).toList();
+            assertTrue(openRoles.contains("martyr"), openRoles.toString());
+            assertTrue(openRoles.contains("demagogue"), openRoles.toString());
+        }
+    }
+
+    private static net.methanium.veiled.game.RoleRuleValues publicRuleValues() {
+        var values = new java.util.LinkedHashMap<String, Object>();
+        for (var setting : net.methanium.veiled.config.role.CoreRoleRuleSettings.all()) {
+            values.put(setting.id(), setting.standardValue());
+        }
+        values.put("generalDayNumber", 3);
+        values.put("hitmanTargetListLength", 2);
+        values.put("martyrStartDay", 3);
+        values.put("demagogueExecutionThreshold", 2);
+        return new net.methanium.veiled.game.RoleRuleValues(values);
+    }
+
+    @Test
     void personalLetterUsesApparentOwnRoleAndSeparatesStartingFromLaterKnowledge() throws Exception {
         try (var ignored = new LetterTranslations("en_us")) {
             var reference = LetterTestViews.reference();

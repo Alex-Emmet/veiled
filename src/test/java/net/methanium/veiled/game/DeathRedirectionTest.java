@@ -13,7 +13,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-import net.methanium.veiled.config.GameConfig;
 import net.methanium.veiled.debug.InMemoryMatchAuditStore;
 import net.methanium.veiled.game.ability.AbilityInstance;
 import net.methanium.veiled.game.ability.AbilityIntent;
@@ -184,7 +183,7 @@ class DeathRedirectionTest {
             var counts = new RosterCounts(3, 1, 0, 1);
             var configuration = new net.methanium.veiled.game.role.RosterConfiguration(
                 counts, TestSessionFactory.allRoleIds());
-            var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1);
+            var config = TestSessionFactory.fastConfig().build();
             Map<UUID, GamePlayer> players = new LinkedHashMap<>();
             for (UUID id : ids) {
                 GamePlayer player = new GamePlayer(id, 1);

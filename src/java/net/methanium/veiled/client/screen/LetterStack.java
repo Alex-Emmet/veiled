@@ -102,7 +102,6 @@ final class LetterStack {
         for (var placed : placements) {
             var paper = placed.bounds();
             var pose = pose(placed);
-            var localMouse = pose.toLocal(paper, mouseX, mouseY);
             graphics.pose().pushMatrix();
             pose.apply(graphics, paper);
             renderer.extract(graphics, placed.model(), paper);
@@ -112,9 +111,7 @@ final class LetterStack {
             for (var span : placed.letter().text().spans()) {
                 int y = visible.top() + (span.line() - scroll(placed)) * lineHeight;
                 if (y < visible.top() || y + lineHeight > visible.bottom()) continue;
-                boolean actionHovered = placed == exposed && span.action() != null
-                    && spanBounds(placed, span).contains(localMouse.x, localMouse.y);
-                collector.accept(visible.left() + span.x(), y, span.rendered(actionHovered));
+                collector.accept(visible.left() + span.x(), y, span.text());
             }
             graphics.pose().popMatrix();
         }

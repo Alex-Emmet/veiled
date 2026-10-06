@@ -5,13 +5,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
 import net.methanium.veiled.config.GameConfig;
-import net.methanium.veiled.config.role.RoleRuleConfig;
+import net.methanium.veiled.config.GameConfigBuilder;
 import net.methanium.veiled.game.core.CoreMemoryKeys;
 import net.methanium.veiled.network.PlayerViewService;
 import net.methanium.veiled.network.view.PublicRuleArgumentKind;
@@ -114,12 +113,11 @@ class HitmanPublicContractViewTest {
 
     @Test
     void positivePlagueIntervalUsesRepeatRuleWithCount() {
-        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 5, 1, 5, 1, 1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            3, 3, 1, 5, 1.0, new RoleRuleConfig(Map.of(
-                "hitmanTargetListLength", "2",
-                "hitmanPublicTargetList", "true",
-                "plagueInfectionInterval", "2")));
-        var session = TestSessionFactory.createConfiguredRoles(config,
+        GameConfigBuilder b = TestSessionFactory.fastConfig();
+        b.setRoleRule("hitmanTargetListLength", "2");
+        b.setRoleRule("hitmanPublicTargetList", "true");
+        b.setRoleRule("plagueInfectionInterval", "2");
+        var session = TestSessionFactory.createConfiguredRoles(b.build(),
             "hitman", "monk", "soldier", "butler", "poisoner");
         session.memory().set(CoreMemoryKeys.HITMAN_CONTRACT,
             new net.methanium.veiled.game.core.HitmanContract(List.of("monk", "soldier"), Set.of()));
@@ -147,10 +145,10 @@ class HitmanPublicContractViewTest {
     }
 
     private static GameConfig config(int hitmanLength, boolean publicContract) {
-        return new GameConfig(1, 1, 1, 1, 1, 1, 1, 5, 1, 5, 1, 1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            3, 3, 1, 5, 1.0, new RoleRuleConfig(Map.of(
-                "hitmanTargetListLength", Integer.toString(hitmanLength),
-                "hitmanPublicTargetList", Boolean.toString(publicContract),
-                "plagueInfectionInterval", "0")));
+        GameConfigBuilder b = TestSessionFactory.fastConfig();
+        b.setRoleRule("hitmanTargetListLength", Integer.toString(hitmanLength));
+        b.setRoleRule("hitmanPublicTargetList", Boolean.toString(publicContract));
+        b.setRoleRule("plagueInfectionInterval", "0");
+        return b.build();
     }
 }

@@ -56,7 +56,8 @@ class MatchGameConfigValidatorTest {
     }
 
     @Test void matchFeasibilityDoesNotRepeatConfiguredRoleIssues() {
-        var invalid = new GameConfig(1, 1, 1, 1, 1, 1, 1, 5, 1, 5, 1, 1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        // Deliberately invalid role rule; the canonical constructor performs no validation.
+        var invalid = new GameConfig(1, 1, 1, 1, 1, 20, 1, 1, 5, 1, 5, 1, 1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
             3, 3, 1, 5, 1.0, new net.methanium.veiled.config.role.RoleRuleConfig(
                 java.util.Map.of("plagueInfectionInterval", "-1")));
         var configured = GameConfigValidator.issues(invalid).stream()

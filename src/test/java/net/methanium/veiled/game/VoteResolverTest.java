@@ -13,7 +13,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import net.methanium.veiled.config.GameConfig;
+import net.methanium.veiled.config.GameConfigBuilder;
 import net.methanium.veiled.config.WaitingConfig;
 import net.methanium.veiled.game.development.DevelopmentAbilities;
 import net.methanium.veiled.game.development.DevelopmentRoles;
@@ -275,8 +275,11 @@ class VoteResolverTest {
 
         var rosterConfiguration = new net.methanium.veiled.game.role.RosterConfiguration(
             new RosterCounts(count, 0, 0, 0), TestSessionFactory.allRoleIds());
-        var config = new GameConfig(1, 1, 1, meetingTicks, postNominationMinimumTicks, 1, 1, 1, 1, 1,
-            1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1);
+        GameConfigBuilder b = TestSessionFactory.fastConfig();
+        b.meetingTicks = meetingTicks;
+        b.postNominationMinimumTicks = postNominationMinimumTicks;
+        b.deadYesVoteLimit = 1;
+        var config = b.build();
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(count, 0, 0, 0));
         var map = new MapDefinition(
             MapDefinition.CURRENT_SCHEMA, "test", "test", "minecraft:overworld", null, null,

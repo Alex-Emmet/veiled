@@ -28,7 +28,6 @@ import net.methanium.veiled.game.role.RosterModifiers;
 import net.methanium.veiled.game.role.RoleRoster;
 import net.methanium.veiled.game.role.RosterCounts;
 import net.methanium.veiled.game.role.Team;
-import net.methanium.veiled.config.GameConfig;
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.PositionRegion;
 import net.methanium.veiled.server.HandStateService;
@@ -79,7 +78,7 @@ class PromptTimeoutPoliciesTest {
         Set<String> rolePool = Set.of("washerwoman", "librarian", "investigator", "chef", "empath", "monk",
             "ravenkeeper", "butler", "drunk", "poisoner", "spy", "imp");
         var configuration = new net.methanium.veiled.game.role.RosterConfiguration(counts, rolePool);
-        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1);
+        var config = TestSessionFactory.fastConfig().build();
         var players = new java.util.LinkedHashMap<UUID, GamePlayer>();
         ids.forEach(id -> players.put(id, new GamePlayer(id, 1)));
         var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "timeout-test", "Timeout test", "minecraft:overworld", null, null,

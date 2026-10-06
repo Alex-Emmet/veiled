@@ -13,8 +13,6 @@ import com.google.gson.JsonParser;
 
 import net.fabricmc.loader.api.FabricLoader;
 
-import static net.methanium.veiled.config.VeiledTicks.*;
-
 public final class ConfigStore {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Path DIRECTORY = FabricLoader.getInstance().getConfigDir().resolve("veiled");
@@ -79,12 +77,29 @@ public final class ConfigStore {
             return GSON.fromJson(json, GameConfig.class);
         }
         LegacyGameConfig old = GSON.fromJson(json, LegacyGameConfig.class);
-        return new GameConfig(old.morningTicks(), old.freeDayTicks(), old.meetingPositioningTicks(),
-            old.meetingTicks(), old.postNominationMinimumTicks(), old.voterTurnMinTicks(), old.voterTurnMaxTicks(),
-            5, old.returnHomeTicks(), old.nightMinimumTicks(), 0, old.positionPullTicks(), old.pullStrength(),
-            old.configuredExecutionSlots(), old.deadYesVoteLimit(), old.gameEndTicks(), old.nominationDelayTicks(),
-            old.executionPositioningTicks(), old.executionIntervalTicks(), old.nightResolutionPromptTicks(),
-            old.eventSplashTicks(), seconds(1), seconds(2), 3, 3, 1, seconds(5));
+        GameConfigBuilder b = GameConfigBuilder.from(GameConfigs.standard());
+        b.morningTicks = old.morningTicks();
+        b.freeDayTicks = old.freeDayTicks();
+        b.meetingPositioningTicks = old.meetingPositioningTicks();
+        b.meetingTicks = old.meetingTicks();
+        b.postNominationMinimumTicks = old.postNominationMinimumTicks();
+        b.voterTurnMinTicks = old.voterTurnMinTicks();
+        b.voterTurnMaxTicks = old.voterTurnMaxTicks();
+        b.voterTurnStepTicks = 5;
+        b.returnHomeTicks = old.returnHomeTicks();
+        b.nightMinimumTicks = old.nightMinimumTicks();
+        b.positionCorrectionGraceTicks = 0;
+        b.positionPullTicks = old.positionPullTicks();
+        b.pullStrength = old.pullStrength();
+        b.configuredExecutionSlots = old.configuredExecutionSlots();
+        b.deadYesVoteLimit = old.deadYesVoteLimit();
+        b.gameEndTicks = old.gameEndTicks();
+        b.nominationDelayTicks = old.nominationDelayTicks();
+        b.executionPositioningTicks = old.executionPositioningTicks();
+        b.executionIntervalTicks = old.executionIntervalTicks();
+        b.triggeredPromptTimeoutTicks = old.nightResolutionPromptTicks();
+        b.eventSplashTicks = old.eventSplashTicks();
+        return b.build();
     }
 
     public static void saveWaitingConfig(WaitingConfig config) {

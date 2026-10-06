@@ -6,6 +6,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import net.methanium.veiled.config.GameConfig;
+import net.methanium.veiled.config.GameConfigBuilder;
 import net.methanium.veiled.config.GameConfigs;
 import net.methanium.veiled.game.role.RoleRoster;
 import net.methanium.veiled.game.role.RosterCounts;
@@ -81,6 +82,29 @@ final class TestSessionFactory {
         return session;
     }
 
+    static GameConfigBuilder fastConfig() {
+        GameConfigBuilder b = GameConfigBuilder.from(GameConfigs.standard());
+        b.morningTicks = 1;
+        b.freeDayTicks = 1;
+        b.meetingPositioningTicks = 1;
+        b.meetingTicks = 1;
+        b.postNominationMinimumTicks = 1;
+        b.nominationReturnToSeatsTicks = 1;
+        b.voterTurnMinTicks = 1;
+        b.voterTurnMaxTicks = 1;
+        b.voterTurnStepTicks = 1;
+        b.returnHomeTicks = 1;
+        b.nightMinimumTicks = 1;
+        b.positionPullTicks = 1;
+        b.gameEndTicks = 1;
+        b.nominationDelayTicks = 1;
+        b.executionPositioningTicks = 1;
+        b.executionIntervalTicks = 1;
+        b.triggeredPromptTimeoutTicks = 1;
+        b.eventSplashTicks = 1;
+        return b;
+    }
+
     private static GameSession create(int count, long nightMinimumTicks) {
         net.methanium.veiled.game.ability.AbilityRegistry.initialize();
         net.methanium.veiled.game.role.RoleRegistry.initialize();
@@ -92,8 +116,9 @@ final class TestSessionFactory {
             .toList();
         var configuration = new net.methanium.veiled.game.role.RosterConfiguration(
             new RosterCounts(count, 0, 0, 0), rolePool);
-        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, nightMinimumTicks,
-            1, 1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1);
+        GameConfigBuilder b = fastConfig();
+        b.nightMinimumTicks = nightMinimumTicks;
+        var config = b.build();
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(count, 0, 0, 0));
         var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "test", "minecraft:overworld", null, null,
             java.util.stream.IntStream.range(0, count).mapToObj(index ->
@@ -105,14 +130,17 @@ final class TestSessionFactory {
     }
 
     private static Set<String> withoutNextRoles(Set<String> roleIds) {
-        return roleIds.stream().filter(id -> !Set.of("hitman", "hunter", "devourer", "scythe", "plaguebearer",
-            "martyr", "demagogue", "provocateur", "prosecutor", "turncoat", "heretic").contains(id))
+        // Development test roles have no production translations; the journal cannot introduce them.
+        return roleIds.stream().filter(id -> !id.startsWith("test_")
+                && !Set.of("hitman", "hunter", "devourer", "scythe", "plaguebearer",
+                    "martyr", "demagogue", "provocateur", "prosecutor", "turncoat", "heretic").contains(id))
             .collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 
     private static GameConfig testConfig(long nightMinimumTicks) {
-        return new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, nightMinimumTicks,
-            1, 1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1);
+        GameConfigBuilder b = fastConfig();
+        b.nightMinimumTicks = nightMinimumTicks;
+        return b.build();
     }
 
     private static MapDefinition testMap() {

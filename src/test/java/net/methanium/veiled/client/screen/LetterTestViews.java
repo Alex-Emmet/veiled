@@ -35,11 +35,24 @@ final class LetterTestViews {
     }
 
     static PlayerGameView game(BookReferenceView reference, List<KnowledgeView> knowledge,
+            net.methanium.veiled.network.view.PublicMatchParametersView publicParameters) {
+        var apparent = reference.roles().stream().filter(role -> role.id().equals("chef")).findFirst().orElseThrow();
+        return game(reference, knowledge, apparent, publicParameters);
+    }
+
+    static PlayerGameView game(BookReferenceView reference, List<KnowledgeView> knowledge,
             net.methanium.veiled.network.view.RolePublicView apparent) {
+        return game(reference, knowledge, apparent, new net.methanium.veiled.network.view.PublicMatchParametersView());
+    }
+
+    private static PlayerGameView game(BookReferenceView reference, List<KnowledgeView> knowledge,
+            net.methanium.veiled.network.view.RolePublicView apparent,
+            net.methanium.veiled.network.view.PublicMatchParametersView publicParameters) {
         return new PlayerGameView(UUID.randomUUID(), ALICE, MatchPhase.NIGHT_SELECTION, 1, 0L, apparent, List.of(),
             true, false, 0, List.of(), List.of(), knowledge, List.of(),
             List.of(new PlayerPublicView(ALICE, "Alice", true, HandState.DOWN, 0),
                 new PlayerPublicView(BOB, "Bob", true, HandState.DOWN, 1)),
-            List.of(), reference.baseRoster(), null, null, null, null, null, null);
+            List.of(), reference.baseRoster(), publicParameters, null, null, null, null, null, null, null, null,
+            List.of(), List.of(), -1);
     }
 }

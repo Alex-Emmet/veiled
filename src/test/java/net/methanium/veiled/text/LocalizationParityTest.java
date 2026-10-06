@@ -3,11 +3,15 @@ package net.methanium.veiled.text;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Locale;
 import java.util.Set;
 import java.util.TreeSet;
+import com.google.gson.stream.JsonReader;
 import net.minecraft.locale.Language;
 import org.junit.jupiter.api.Test;
 
@@ -159,6 +163,26 @@ final class LocalizationParityTest {
         values.put("martyrStartDay", 3);
         values.put("demagogueExecutionThreshold", 2);
         return new net.methanium.veiled.game.RoleRuleValues(values);
+    }
+
+    @Test
+    void localeFilesContainNoDuplicateKeys() throws IOException {
+        for (String locale : java.util.List.of("en_us", "de_de")) {
+            String path = "/assets/veiled/lang/" + locale + ".json";
+            try (var stream = LocalizationParityTest.class.getResourceAsStream(path)) {
+                assertNotNull(stream, "Missing " + path);
+                try (JsonReader reader = new JsonReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+                    Set<String> seen = new HashSet<>();
+                    reader.beginObject();
+                    while (reader.hasNext()) {
+                        String key = reader.nextName();
+                        assertTrue(seen.add(key), () -> locale + " contains duplicate localization key: " + key);
+                        reader.skipValue();
+                    }
+                    reader.endObject();
+                }
+            }
+        }
     }
 
     static Map<String, String> load(String locale) throws IOException {

@@ -176,8 +176,7 @@ class CoreContentTest {
         RoleRegistry.initialize();
         var configuration = new net.methanium.veiled.game.role.RosterConfiguration(
             new net.methanium.veiled.game.role.RosterCounts(1, 0, 0, 0), TestSessionFactory.allRoleIds());
-        var config = new net.methanium.veiled.config.GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            1.0, 1, 1, 1, 1, 1, 1, 1, 1);
+        var config = TestSessionFactory.fastConfig().build();
         var map = new net.methanium.veiled.map.MapDefinition(1, "test", "test", "minecraft:overworld",
             null, null, List.of(), List.of(new net.methanium.veiled.map.PositionRegion(0, 0, 0, 0, 0, 1)),
             net.methanium.veiled.config.GameConfigs.standard(), 0);

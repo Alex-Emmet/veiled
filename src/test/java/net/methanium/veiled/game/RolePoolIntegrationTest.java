@@ -13,7 +13,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-import net.methanium.veiled.config.GameConfig;
 import net.methanium.veiled.debug.MatchAuditStore;
 import net.methanium.veiled.game.information.InformationDomains;
 import net.methanium.veiled.game.information.InformationValueType;
@@ -97,7 +96,7 @@ class RolePoolIntegrationTest {
         Map<UUID, net.methanium.veiled.game.role.RoleDefinition> assignments = new LinkedHashMap<>();
         for (int index = 0; index < ids.size(); index++) assignments.put(ids.get(index), selected.get(index));
         var configuration = new net.methanium.veiled.game.role.RosterConfiguration(counts, pool);
-        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1);
+        var config = TestSessionFactory.fastConfig().build();
         var players = new LinkedHashMap<UUID, GamePlayer>();
         ids.forEach(id -> players.put(id, new GamePlayer(id, 1)));
         var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "claim-overlap", "Claim overlap",
@@ -133,7 +132,7 @@ class RolePoolIntegrationTest {
     private static GameSession sessionWithPool(Set<String> pool) {
         var counts = new RosterCounts(3, 1, 0, 1);
         var configuration = new net.methanium.veiled.game.role.RosterConfiguration(counts, pool);
-        var config = new GameConfig(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.0, 1, 1, 1, 1, 1, 1, 1, 1);
+        var config = TestSessionFactory.fastConfig().build();
         List<UUID> ids = java.util.stream.IntStream.range(0, 5).mapToObj(ignored -> UUID.randomUUID()).toList();
         Map<UUID, GamePlayer> players = new LinkedHashMap<>();
         ids.forEach(id -> players.put(id, new GamePlayer(id, 1)));

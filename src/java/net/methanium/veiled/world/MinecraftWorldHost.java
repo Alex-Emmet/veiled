@@ -479,16 +479,18 @@ public final class MinecraftWorldHost implements WorldHost {
     }
 
     private CompletableFuture<RuntimeMap> acquireAsync(String id, WorldPurpose purpose, UUID owner, MapDefinition map, WorldSource source) {
+        // Lease maps are server-thread confined: clone futures resume via thenApplyAsync(..., server).
+        if (!server.isSameThread()) {
+            throw new IllegalStateException("World host mutation outside server thread");
+        }
         if (leases.containsKey(id)) throw new IllegalStateException("World already leased: " + id);
         return backend.cloneWorldAsync(source, id).thenApply(level -> {
             WorldLease lease = new WorldLease(id, purpose, owner, map.worldTemplateId(), level);
             boolean leaseInstalled = false;
             try {
-                synchronized (leases) {
-                    if (leases.putIfAbsent(id, lease) != null)
-                        throw new IllegalStateException("World already leased: " + id);
-                    leaseInstalled = true;
-                }
+                if (leases.putIfAbsent(id, lease) != null)
+                    throw new IllegalStateException("World already leased: " + id);
+                leaseInstalled = true;
                 MapDefinition bounded = new MapDefinition(map.schemaVersion(), map.id(), map.displayName(), map.worldTemplateId(),
                     map.playArea(), map.verticalBounds().clampedTo(level.getMinY(), level.getMaxY()), map.daySpawn(),
                     map.playerSlots(), map.executionPositions(), map.gameDefaults(), map.revision(), map.meetingArea());
