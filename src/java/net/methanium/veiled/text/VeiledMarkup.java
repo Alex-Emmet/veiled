@@ -7,7 +7,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 public final class VeiledMarkup {
-    private static final Pattern TOKEN = Pattern.compile("\\[\\[(term|chance):([a-z0-9_]+)\\|([^\\]]+)]]");
+    private static final Pattern TOKEN = Pattern.compile("\\[\\[(term|chance|role):([a-z0-9_]+)\\|([^\\]]+)]]");
 
     private VeiledMarkup() {}
 
@@ -20,6 +20,7 @@ public final class VeiledMarkup {
             TokenKind kind = switch (matcher.group(1)) {
                 case "term" -> TokenKind.TERM;
                 case "chance" -> TokenKind.CHANCE;
+                case "role" -> TokenKind.ROLE;
                 default -> throw new IllegalStateException();
             };
             String id = matcher.group(2);
@@ -31,7 +32,7 @@ public final class VeiledMarkup {
         return new Parsed(tokens);
     }
 
-    public enum TokenKind { TEXT, TERM, CHANCE }
+    public enum TokenKind { TEXT, TERM, CHANCE, ROLE }
 
     public record Token(TokenKind kind, String id, String visible) {
         static Token text(String value) { return new Token(TokenKind.TEXT, null, value); }

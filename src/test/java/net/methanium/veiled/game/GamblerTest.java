@@ -105,7 +105,7 @@ class GamblerTest {
                 RoleArchetype.VILLAGER));
         return new RoleDefinition("registered_as_chef", "", "", Team.GOOD, RoleArchetype.VILLAGER,
             List.of(), RosterModifiers.NONE, List.of(), List.of(), List.of(),
-            List.of(RoleModifierBinding.aliveOnly(registration)), List.of(), RoleScores.UNSCORED,
+            List.of(RoleModifierBinding.aliveOnly("registered_as_chef_registration", registration)), List.of(), RoleScores.UNSCORED,
             RoleSetupHooks.NONE, List.of(), List.of());
     }
 

@@ -49,4 +49,22 @@ class HunterTest {
         assertTrue(result.effects().lethalAttempts().isEmpty());
     }
 
+    @Test
+    void protectedHunterTargetKeepsTrophyAndSurvives() {
+        var session = ExpandedRoleTestSupport.session("hunter", "monk", "soldier", "spy", "imp");
+        var hunter = session.players().getFirst();
+        var target = session.players().get(1);
+        session.advanceRound();
+        var result = RoleAbilityTestSupport.resolve(session, hunter, "hunter_guess",
+            new AbilityTarget.PlayerRoleGuessTarget(target.id(), "monk"), null);
+        result.effects().protect(new net.methanium.veiled.game.action.ProtectionEffect(
+            session.players().get(2).id(), target.id(), "test_protection"));
+
+        new net.methanium.veiled.game.action.EffectResolver(session)
+            .apply(java.util.List.of(result), net.methanium.veiled.game.DeathCause.NIGHT_KILL);
+
+        assertTrue(target.alive());
+        assertEquals(1, session.memory().get(CoreMemoryKeys.HUNTER_TROPHIES).orElseThrow());
+    }
+
 }

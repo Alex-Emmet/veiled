@@ -106,7 +106,7 @@ class FangGuTest {
                 var role = victim.role().definition();
                 assign(session, victim, new RoleDefinition(role.id(), role.text(), role.team(), role.archetype(), role.abilityIds(),
                     RosterModifiers.NONE, List.of(), List.of(), List.of(),
-                    List.of(RoleModifierBinding.aliveOnly((context, attempt) -> true)), role.scores(), RoleSetupHooks.NONE, List.of(), List.of()));
+                    List.of(RoleModifierBinding.aliveOnly("test_immunity", (context, attempt) -> true)), role.scores(), RoleSetupHooks.NONE, List.of(), List.of()));
             }
             var effects = new ResolutionAccumulator();
             effects.lethal(new LethalAttempt(old.id(), victim.id(), "fang_gu_kill", AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
@@ -126,7 +126,7 @@ class FangGuTest {
         var original = target.role().definition();
         assign(session, target, new RoleDefinition(original.id(), original.text(), Team.GOOD, RoleArchetype.VILLAGER,
             original.abilityIds(), RosterModifiers.NONE, List.of(),
-            List.of(RoleModifierBinding.aliveOnly((context, request) -> new DeathInterception.Redirected(
+             List.of(RoleModifierBinding.aliveOnly("test_redirect", (context, request) -> new DeathInterception.Redirected(
                 new DeathRequest(redirected.id(), request.cause(), request.sources(), request.replaceable(), request.attempts())))),
             List.of(), List.of(), original.scores(), RoleSetupHooks.NONE, List.of(), List.of()));
         var effects = new ResolutionAccumulator();
@@ -140,7 +140,7 @@ class FangGuTest {
         var role = villager.role().definition();
         assign(registered, villager, new RoleDefinition(role.id(), role.text(), Team.GOOD, RoleArchetype.VILLAGER,
             role.abilityIds(), RosterModifiers.NONE, List.of(), List.of(),
-            List.of(RoleModifierBinding.persistsAfterDeath((context, identity) -> List.of(
+             List.of(RoleModifierBinding.persistsAfterDeath("test_registration", (context, identity) -> List.of(
                 new net.methanium.veiled.game.information.registration.RegistrationIdentity("butler", Team.GOOD, RoleArchetype.BURDENER)))),
             List.of(), role.scores(), RoleSetupHooks.NONE, List.of(), List.of()));
         registered.advanceRound();

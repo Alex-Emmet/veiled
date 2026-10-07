@@ -84,24 +84,28 @@ final class LetterModelFactory {
             paragraphs.add(LetterTextTemplate.translatedList("letter.veiled.roster.available." + archetype,
                 roles.stream().map(role -> LetterText.role(reference, role.id())).toList(), "letter.veiled.list.join"));
         }
+        for (var rule : reference.publicRoleRules()) {
+            String owner = rule.ownerRoleId();
+            if (owner.isEmpty()) {
+                paragraphs.add(LetterTextTemplate.translated("letter.veiled.roster." + rule.ruleId(), Map.of()));
+                continue;
+            }
+            if (!available.contains(owner)) continue;
+            Map<String, LetterSpan> arguments = new LinkedHashMap<>();
+            arguments.put(owner, LetterText.role(reference, owner));
+            for (var argument : rule.arguments()) {
+                arguments.put(argument.name(), switch (argument.kind()) {
+                    case NUMBER -> LetterText.number(Integer.parseInt(argument.value()));
+                    case ROLE -> LetterText.role(reference, argument.value());
+                    case TRANSLATION -> LetterText.translated(argument.value());
+                });
+            }
+            boolean roleGuaranteed = reference.guaranteedRoleIds().contains(owner);
+            paragraphs.add(LetterTextTemplate.translated("letter.veiled.roster.rule." + rule.ruleId() + "."
+                + (roleGuaranteed ? "guaranteed" : "possible"), arguments));
+        }
         if (game != null) {
             var rules = game.publicParameters();
-            for (var rule : rules.roleRules()) {
-                String owner = rule.ownerRoleId();
-                if (!available.contains(owner)) continue;
-                Map<String, LetterSpan> arguments = new LinkedHashMap<>();
-                arguments.put(owner, LetterText.role(reference, owner));
-                for (var argument : rule.arguments()) {
-                    arguments.put(argument.name(), switch (argument.kind()) {
-                        case NUMBER -> LetterText.number(Integer.parseInt(argument.value()));
-                        case ROLE -> LetterText.role(reference, argument.value());
-                        case TRANSLATION -> LetterText.translated(argument.value());
-                    });
-                }
-                boolean roleGuaranteed = reference.guaranteedRoleIds().contains(owner);
-                paragraphs.add(LetterTextTemplate.translated("letter.veiled.roster.rule." + rule.ruleId() + "."
-                    + (roleGuaranteed ? "guaranteed" : "possible"), arguments));
-            }
             if (available.contains("hitman") && !rules.publicHitmanTargetRoleIds().isEmpty()) {
                 paragraphs.add(LetterTextTemplate.translatedList("letter.veiled.roster.hitman_targets",
                     rules.publicHitmanTargetRoleIds().stream().map(id -> LetterText.role(reference, id)).toList(),

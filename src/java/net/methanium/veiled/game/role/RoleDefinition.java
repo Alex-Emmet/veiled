@@ -112,7 +112,7 @@ public record RoleDefinition(
     public RoleDefinition(String id, String name, String description, Team team, RoleArchetype archetype,
             List<String> abilityIds, RosterModifier rosterModifier, List<net.methanium.veiled.game.meeting.VoteModifier> votes) {
         this(id, legacyText(name, description), team, archetype, abilityIds, rosterModifier,
-            votes.stream().map(RoleModifierBinding::aliveOnly).toList(), List.of(), List.of(), List.of(),
+            votes.stream().map(vote -> RoleModifierBinding.aliveOnly("legacy_vote_modifier", vote)).toList(), List.of(), List.of(), List.of(),
             RoleScores.UNSCORED, RoleSetupHooks.NONE, List.of(), List.of());
     }
 
@@ -149,7 +149,7 @@ public record RoleDefinition(
         RosterModifier rosterModifier, List<net.methanium.veiled.game.meeting.VoteModifier> voteModifiers
     ) {
         this(id, text, team, archetype, abilityIds, rosterModifier,
-            voteModifiers.stream().map(RoleModifierBinding::aliveOnly).toList(), List.of(), List.of(), List.of(), List.of(),
+            voteModifiers.stream().map(vote -> RoleModifierBinding.aliveOnly("legacy_vote_modifier", vote)).toList(), List.of(), List.of(), List.of(), List.of(),
             RoleScores.UNSCORED, RoleSetupHooks.NONE, List.of(), List.of());
     }
 

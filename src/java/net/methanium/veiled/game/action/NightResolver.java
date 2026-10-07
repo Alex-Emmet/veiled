@@ -81,7 +81,7 @@ public final class NightResolver {
         }
         ResolutionStep step = STEPS.get(stepIndex++);
         state = stateFor(step);
-        List<AbilityResolution> results = resolveStep(step, intents);
+        List<AbilityResolution> results = resolveStepSnapshot(step, intents);
         session.applyAbilityResolutions(results,
             step == ResolutionStep.PROTECTION_AND_LETHAL ? DeathCause.NIGHT_KILL : DeathCause.ABILITY);
         if (step == ResolutionStep.PROTECTION_AND_LETHAL) {
@@ -134,7 +134,7 @@ public final class NightResolver {
         stepIndex = 0;
     }
 
-    private List<AbilityResolution> resolveStep(ResolutionStep step, Map<UUID, AbilityIntent> intents) {
+    private List<AbilityResolution> resolveStepSnapshot(ResolutionStep step, Map<UUID, AbilityIntent> intents) {
         List<AbilityResolution> results = new ArrayList<>();
         for (AbilityIntent intent : orderedIntents(intents)) {
             GamePlayer actor = session.player(intent.actorId());

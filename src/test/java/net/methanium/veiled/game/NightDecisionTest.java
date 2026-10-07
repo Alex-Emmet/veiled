@@ -124,6 +124,19 @@ class NightDecisionTest {
     }
 
     @Test
+    void targetedForceLeavesOtherPlayersDecisionsUnresolved() {
+        var disconnectedChoice = addAbility("advocate_choose");
+        var connectedChoice = session.newAbilityInstance(target, AbilityRegistry.get("advocate_choose"));
+        target.abilities().add(connectedChoice);
+
+        int forced = session.actions().forceResolveNightDecisions(actor.id());
+
+        assertEquals(1, forced);
+        assertEquals(NightDecisionState.PASSED, session.actions().nightDecisionState(actor, disconnectedChoice));
+        assertEquals(NightDecisionState.UNRESOLVED, session.actions().nightDecisionState(target, connectedChoice));
+    }
+
+    @Test
     void emptyPoTargetIsASelectedChargeDecision() {
         session.beginLaterNightForTesting(0L);
         var ability = addAbility("po_kill");

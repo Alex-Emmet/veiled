@@ -36,7 +36,7 @@ class LetterModelFactoryTest {
                 for (int count : List.of(0, 1, 2)) {
                     var roster = new net.methanium.veiled.network.view.BookReferenceView(reference.revision(),
                         new net.methanium.veiled.network.view.RosterConfigurationView(count, count, count, count),
-                        List.of(), List.of(), reference.roles());
+                        List.of(), List.of(), List.of(), reference.roles());
                     String text = KnowledgeSentenceFormatterTest.text(LetterModelFactory.build(roster, null).getFirst().paragraphs());
                     String expected = locale.equals("en_us")
                         ? count + (count == 1 ? " Villager, 1 Burdener, 1 Accomplice, and 1 Instigator." : " Villagers, " + count + " Burdeners, " + count + " Accomplices, and " + count + " Instigators.")
@@ -80,17 +80,34 @@ class LetterModelFactoryTest {
     void martyrAndDemagoguePublicRulesExposeActionableOwnerSpans() throws Exception {
         try (var ignored = new LetterTranslations("en_us")) {
             var base = LetterTestViews.reference();
-            var reference = new net.methanium.veiled.network.view.BookReferenceView(base.revision(), base.baseRoster(),
-                List.of("chef", "baron", "godfather", "imp", "martyr", "demagogue"), List.of(), base.roles());
             var values = publicRuleValues();
-            var parameters = new net.methanium.veiled.network.view.PublicMatchParametersView(
-                net.methanium.veiled.game.core.CoreRolePublicRules.resolve(values), List.of());
-            var letters = LetterModelFactory.build(reference, LetterTestViews.game(reference, List.of(), parameters));
+            var reference = new net.methanium.veiled.network.view.BookReferenceView(base.revision(), base.baseRoster(),
+                List.of("chef", "baron", "godfather", "imp", "martyr", "demagogue"), List.of(),
+                net.methanium.veiled.game.core.CoreRolePublicRules.resolve(values), base.roles());
+            var letters = LetterModelFactory.build(reference, null);
             var roster = letters.stream().filter(letter -> letter.kind() == LetterKind.ROSTER).findFirst().orElseThrow();
             var openRoles = KnowledgeSentenceFormatterTest.actions(roster.paragraphs()).stream()
                 .map(action -> ((LetterAction.OpenRole) action).roleId()).toList();
             assertTrue(openRoles.contains("martyr"), openRoles.toString());
             assertTrue(openRoles.contains("demagogue"), openRoles.toString());
+        }
+    }
+
+    @Test
+    void waitingRosterIncludesConfiguredPublicRoleRules() throws Exception {
+        try (var ignored = new LetterTranslations("en_us")) {
+            var base = LetterTestViews.reference();
+            var reference = new net.methanium.veiled.network.view.BookReferenceView(base.revision(), base.baseRoster(),
+                java.util.stream.Stream.concat(base.availableRoleIds().stream(), java.util.stream.Stream.of("martyr"))
+                    .distinct().sorted().toList(), base.guaranteedRoleIds(),
+                List.of(new net.methanium.veiled.network.view.PublicRoleRuleView("martyr", "martyr_day",
+                    List.of(net.methanium.veiled.network.view.PublicRuleArgumentView.number("day", 3)))), base.roles());
+            var letters = LetterModelFactory.build(reference, null);
+            assertEquals(1, letters.size());
+            String text = KnowledgeSentenceFormatterTest.text(letters.getFirst().paragraphs());
+            assertTrue(text.contains("If the Martyr is in play, being executed on or after Day 3 causes Evil to win."));
+            assertTrue(KnowledgeSentenceFormatterTest.actions(letters.getFirst().paragraphs())
+                .contains(new LetterAction.OpenRole("martyr")));
         }
     }
 

@@ -106,7 +106,7 @@ class ExorcistProfessorTest {
         var original = target.role().definition();
         assign(session, target, new RoleDefinition(original.id(), original.text(), Team.GOOD, RoleArchetype.VILLAGER,
             original.abilityIds(), RosterModifiers.NONE, List.of(), List.of(),
-            List.of(RoleModifierBinding.persistsAfterDeath((context, identity) ->
+            List.of(RoleModifierBinding.persistsAfterDeath("false_instigator_registration", (context, identity) ->
                 List.of(new RegistrationIdentity("imp", Team.BAD, RoleArchetype.INSTIGATOR)))), List.of(),
             original.scores(), RoleSetupHooks.NONE, List.of(), List.of()));
         assertTrue(resolve(session, 0, "exorcist_choose", target(session, 1)).effects().suppressions().isEmpty());

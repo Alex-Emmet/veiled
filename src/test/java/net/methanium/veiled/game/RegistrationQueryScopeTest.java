@@ -44,7 +44,7 @@ class RegistrationQueryScopeTest {
             new RegistrationIdentity("scarlet_woman", Team.BAD, RoleArchetype.ACCOMPLICE));
         return new RoleDefinition("registered_as_scarlet_woman", "", "", Team.GOOD, RoleArchetype.BURDENER,
             List.of(), RosterModifiers.NONE, List.of(), List.of(), List.of(),
-            List.of(RoleModifierBinding.aliveOnly(modifier)), List.of(), RoleScores.UNSCORED,
+            List.of(RoleModifierBinding.aliveOnly("registered_as_scarlet_woman_registration", modifier)), List.of(), RoleScores.UNSCORED,
             RoleSetupHooks.NONE, List.of(), List.of());
     }
 }

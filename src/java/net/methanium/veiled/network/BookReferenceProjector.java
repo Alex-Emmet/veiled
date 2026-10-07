@@ -12,6 +12,7 @@ import net.methanium.veiled.game.role.RosterConfiguration;
 import net.methanium.veiled.game.role.RosterPlanner;
 import net.methanium.veiled.network.view.BookReferenceView;
 import net.methanium.veiled.network.view.RosterConfigurationView;
+import net.methanium.veiled.network.view.PublicRoleRuleView;
 
 public final class BookReferenceProjector {
     private BookReferenceProjector() {}
@@ -22,6 +23,11 @@ public final class BookReferenceProjector {
 
     public static BookReferenceView project(long revision, ContentCatalog content, RosterConfiguration configuration,
             Collection<String> setupGuaranteedRoleIds) {
+        return project(revision, content, configuration, setupGuaranteedRoleIds, List.of());
+    }
+
+    public static BookReferenceView project(long revision, ContentCatalog content, RosterConfiguration configuration,
+            Collection<String> setupGuaranteedRoleIds, Collection<PublicRoleRuleView> publicRoleRules) {
         var counts = configuration.publicCounts();
         var planner = new RosterPlanner(content);
         Set<String> guaranteed = new TreeSet<>();
@@ -40,6 +46,8 @@ public final class BookReferenceProjector {
             new RosterConfigurationView(counts.villagers(), counts.burdeners(), counts.accomplices(), counts.instigators()),
             configuration.possibleRoleIds().stream().sorted().toList(),
             List.copyOf(guaranteed),
+            publicRoleRules.stream().sorted(Comparator.comparing(PublicRoleRuleView::ownerRoleId)
+                .thenComparing(PublicRoleRuleView::ruleId)).toList(),
             content.allRoles().stream().sorted(Comparator.comparing(RoleDefinition::archetype)
                 .thenComparing(RoleDefinition::id)).map(RoleViewProjector::project).toList());
     }

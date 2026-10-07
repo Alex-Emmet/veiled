@@ -145,9 +145,12 @@ final class WaitingConfigurationCoordinator {
         var configuration = active == null ? waitingConfig.roster().configuration() : active.rosterConfiguration();
         var setupGuaranteed = active == null ? java.util.Set.<String>of()
             : java.util.Set.copyOf(active.setupPlan().publicHitmanContractRoleIds());
+        var publicRules = active == null
+            ? lobbyPublicRoleRules(configuration)
+            : net.methanium.veiled.game.core.CoreRolePublicRules.resolve(active.matchParameters().roleRules());
         var candidate = net.methanium.veiled.network.BookReferenceProjector.project(
             cachedBookReference == null ? 0 : cachedBookReference.revision() + 1,
-            manager.content, configuration, setupGuaranteed);
+            manager.content, configuration, setupGuaranteed, publicRules);
         if (cachedBookReference == null || !sameBookContents(cachedBookReference, candidate))
             cachedBookReference = candidate;
         return cachedBookReference;
@@ -156,7 +159,26 @@ final class WaitingConfigurationCoordinator {
     private boolean sameBookContents(net.methanium.veiled.network.view.BookReferenceView a,
             net.methanium.veiled.network.view.BookReferenceView b) {
         return a.baseRoster().equals(b.baseRoster()) && a.availableRoleIds().equals(b.availableRoleIds())
-            && a.guaranteedRoleIds().equals(b.guaranteedRoleIds()) && a.roles().equals(b.roles());
+            && a.guaranteedRoleIds().equals(b.guaranteedRoleIds())
+            && a.publicRoleRules().equals(b.publicRoleRules()) && a.roles().equals(b.roles());
+    }
+
+    private List<net.methanium.veiled.network.view.PublicRoleRuleView> lobbyPublicRoleRules(
+            net.methanium.veiled.game.role.RosterConfiguration roster) {
+        if (waitingConfig.mapId() == null) return List.of(unresolvedPublicRoleRule("map_unselected"));
+        try {
+            GameConfig effective = GameConfigResolver.resolve(manager.maps.require(waitingConfig.mapId()).gameDefaults(),
+                waitingConfig.gameOverrides());
+            GameConfigValidator.validate(effective);
+            var values = net.methanium.veiled.game.MatchParameters.resolveRoleRules(effective, roster);
+            return net.methanium.veiled.game.core.CoreRolePublicRules.resolve(values);
+        } catch (IllegalArgumentException | IllegalStateException invalidConfiguration) {
+            return List.of(unresolvedPublicRoleRule("configuration_invalid"));
+        }
+    }
+
+    private static net.methanium.veiled.network.view.PublicRoleRuleView unresolvedPublicRoleRule(String ruleId) {
+        return new net.methanium.veiled.network.view.PublicRoleRuleView("", ruleId, List.of());
     }
 
     void publishBookReference() {
@@ -260,7 +282,16 @@ final class WaitingConfigurationCoordinator {
         GameConfig defaults = map.gameDefaults();
         GameConfigOverrides overrides = waitingConfig.gameOverrides();
         GameConfig effective = GameConfigResolver.resolve(defaults, overrides);
-        java.util.Map<String, Object> resolvedRoleValues = resolvedRoleValues(effective);
+        List<net.methanium.veiled.config.ConfigValidationIssue> issues = new ArrayList<>();
+        var gameConfigIssues = GameConfigValidator.issues(effective);
+        issues.addAll(gameConfigIssues);
+        issues.addAll(net.methanium.veiled.config.MatchGameConfigValidator.issues(
+            effective, waitingConfig.roster().configuration(),
+            manager.connections.waitingRosterSnapshot().participants().size()));
+        boolean hasInvalidGameConfig = !gameConfigIssues.isEmpty();
+        java.util.Map<String, Object> resolvedRoleValues = hasInvalidGameConfig
+            ? java.util.Map.of()
+            : resolvedRoleValues(effective);
         List<net.methanium.veiled.network.view.GameSettingEntryView> entries =
             net.methanium.veiled.config.GameSettingCatalog.all().stream().map(key -> {
                 Object override = key.overrideValue(overrides);
@@ -271,11 +302,6 @@ final class WaitingConfigurationCoordinator {
                     key.inputValue(override != null ? override : key.configuredValue(effective)),
                     key.inputValue(key.configuredValue(defaults)));
             }).toList();
-        List<net.methanium.veiled.config.ConfigValidationIssue> issues = new ArrayList<>();
-        issues.addAll(GameConfigValidator.issues(effective));
-        issues.addAll(net.methanium.veiled.config.MatchGameConfigValidator.issues(
-            effective, waitingConfig.roster().configuration(),
-            manager.connections.waitingRosterSnapshot().participants().size()));
         return new net.methanium.veiled.network.view.GameSettingsView(gameSettingsRevision, map.id(), entries,
             issues.stream().map(issue -> new net.methanium.veiled.network.view.GameConfigIssueView(
                 issue.code(), issue.settingId(), issue.arguments())).toList());
@@ -289,6 +315,7 @@ final class WaitingConfigurationCoordinator {
                 if (VeiledPermissions.canAdminister(player.createCommandSourceStack())) ServerPlayNetworking.send(player, payload);
             }
         }
+        publishBookReference();
         publishMatchSetup();
     }
 
@@ -307,17 +334,11 @@ final class WaitingConfigurationCoordinator {
     }
 
     /*
-     * Resolves automatic role rules (0 = derived from the roster) so the
-     * settings screen can display the effective value. Returns an empty map
-     * when the configuration cannot be resolved yet.
+     * Resolves automatic role rules (0 = derived from the roster) for settings display.
      */
     private java.util.Map<String, Object> resolvedRoleValues(GameConfig effective) {
-        try {
-            return net.methanium.veiled.game.MatchParameters.snapshot(effective,
-                waitingConfig.roster().configuration()).roleRules().values();
-        } catch (RuntimeException ignored) {
-            return java.util.Map.of();
-        }
+        return net.methanium.veiled.game.MatchParameters.resolveRoleRules(effective,
+            waitingConfig.roster().configuration()).values();
     }
 
     private static MatchSetupIssueView projectIssue(ValidationIssue issue) {

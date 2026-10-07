@@ -294,6 +294,18 @@ public final class ActionEngine {
         return forced;
     }
 
+    public int forceResolveNightDecisions(UUID playerId) {
+        GamePlayer player = session.player(playerId);
+        int forced = 0;
+        for (AbilityInstance ability : player.abilities()) {
+            if (nightDecisionState(player, ability) != NightDecisionState.UNRESOLVED) continue;
+            passedNightAbilities.add(ability.instanceId());
+            session.audit("night_force_skip", player.id() + ":" + ability.definition().id());
+            forced++;
+        }
+        return forced;
+    }
+
     private boolean nightDecisionApplies(GamePlayer player, AbilityInstance ability) {
         if (session.phase() != MatchPhase.NIGHT_SELECTION) return false;
         AbilityDefinition definition = ability.definition();

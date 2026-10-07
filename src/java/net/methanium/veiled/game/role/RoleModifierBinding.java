@@ -4,9 +4,11 @@ import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.status.StatusFlag;
 
-public record RoleModifierBinding<T>(T modifier, RoleModifierLifePolicy lifePolicy, RoleEffectDudPolicy dudPolicy) {
-    public RoleModifierBinding(T modifier, RoleModifierLifePolicy lifePolicy) {
-        this(modifier, lifePolicy, RoleEffectDudPolicy.AFFECTED_BY_DUD);
+public record RoleModifierBinding<T>(T modifier, RoleModifierLifePolicy lifePolicy,
+        RoleEffectDudPolicy dudPolicy, String id) {
+
+    public RoleModifierBinding {
+        if (id == null || id.isBlank()) throw new IllegalArgumentException("Role modifier ID is required");
     }
 
     public boolean active(GameSession session, GamePlayer owner) {
@@ -15,19 +17,14 @@ public record RoleModifierBinding<T>(T modifier, RoleModifierLifePolicy lifePoli
             || !session.statuses().hasFlag(owner, StatusFlag.DUD_ABILITIES));
     }
 
-    public static <T> RoleModifierBinding<T> aliveOnly(T modifier) {
-        return new RoleModifierBinding<>(modifier, RoleModifierLifePolicy.ALIVE_ONLY);
+    public static <T> RoleModifierBinding<T> aliveOnly(String id, T modifier) {
+        return new RoleModifierBinding<>(modifier, RoleModifierLifePolicy.ALIVE_ONLY,
+            RoleEffectDudPolicy.AFFECTED_BY_DUD, id);
     }
 
-    public static <T> RoleModifierBinding<T> persistsAfterDeath(T modifier) {
-        return new RoleModifierBinding<>(modifier, RoleModifierLifePolicy.ALIVE_OR_DEAD);
+    public static <T> RoleModifierBinding<T> persistsAfterDeath(String id, T modifier) {
+        return new RoleModifierBinding<>(modifier, RoleModifierLifePolicy.ALIVE_OR_DEAD,
+            RoleEffectDudPolicy.AFFECTED_BY_DUD, id);
     }
 
-    public static <T> RoleModifierBinding<T> aliveOnlyUnaffected(T modifier) {
-        return new RoleModifierBinding<>(modifier, RoleModifierLifePolicy.ALIVE_ONLY, RoleEffectDudPolicy.UNAFFECTED);
-    }
-
-    public static <T> RoleModifierBinding<T> persistsAfterDeathUnaffected(T modifier) {
-        return new RoleModifierBinding<>(modifier, RoleModifierLifePolicy.ALIVE_OR_DEAD, RoleEffectDudPolicy.UNAFFECTED);
-    }
 }

@@ -33,13 +33,14 @@ public final class CoreNextRoleRules {
             "plaguebearer_infect", "plaguebearer_spread");
 
         accomplice("martyr", new RoleScores(2, 4, -1), List.of("martyr_execution_qualify"), List.of(
-            qualifiedWin("martyr_executed", "martyr", context -> context.owner().role().memory()
-                .getOrDefault(CoreMemoryKeys.MARTYR_EXECUTION_QUALIFIED, false))), RoleSetupHooks.NONE);
+            win("martyr_executed", "martyr", context -> context.owner().role().memory()
+                .getOrDefault(CoreMemoryKeys.MARTYR_EXECUTION_QUALIFIED, false), RoleEffectDudPolicy.UNAFFECTED)), RoleSetupHooks.NONE);
         accomplice("demagogue", new RoleScores(2, 4, -1), List.of("demagogue_execution_qualify"), List.of(
-            qualifiedWin("demagogue_executions", "demagogue", context -> context.owner().role().memory()
+            win("demagogue_executions", "demagogue", context -> context.owner().role().memory()
                 .getOrDefault(CoreMemoryKeys.DEMAGOGUE_PROGRESS, DemagogueProgress.empty()).count()
                     >= context.session().matchParameters().roleRules().get(
-                        net.methanium.veiled.config.role.CoreRoleRuleSettings.DEMAGOGUE_EXECUTION_THRESHOLD))), RoleSetupHooks.NONE);
+                        net.methanium.veiled.config.role.CoreRoleRuleSettings.DEMAGOGUE_EXECUTION_THRESHOLD),
+                RoleEffectDudPolicy.UNAFFECTED)), RoleSetupHooks.NONE);
         accomplice("provocateur", new RoleScores(3, 3, -1), List.of("provocateur_registration_report", "provocateur_copy_report"), List.of(), RoleSetupHooks.NONE);
         accomplice("prosecutor", new RoleScores(2, 4, -1), List.of("prosecutor_target", "prosecutor_bind_nomination"), List.of(), prosecutorSetup(),
             net.methanium.veiled.game.role.RoleSetupConstraints.otherRole(
@@ -52,20 +53,20 @@ public final class CoreNextRoleRules {
     private static RoleWinRule hitmanWin() {
         return win("hitman_contract_complete", "hitman", context -> context.session().memory()
             .get(CoreMemoryKeys.HITMAN_CONTRACT).map(contract -> contract.completedRoleIds()
-                .containsAll(contract.targetRoleIds())).orElse(false));
+                .containsAll(contract.targetRoleIds())).orElse(false), RoleEffectDudPolicy.AFFECTED_BY_DUD);
     }
 
     private static RoleWinRule hunterWin() {
         return win("hunter_trophies", "hunter", context -> context.session().memory()
             .getOrDefault(CoreMemoryKeys.HUNTER_TROPHIES, 0) >= context.session().matchParameters().roleRules().get(
-                net.methanium.veiled.config.role.CoreRoleRuleSettings.HUNTER_TROPHY_THRESHOLD));
+            net.methanium.veiled.config.role.CoreRoleRuleSettings.HUNTER_TROPHY_THRESHOLD), RoleEffectDudPolicy.AFFECTED_BY_DUD);
     }
 
     private static RoleWinRule devourerWin() {
         return win("devourer_threshold", "devourer", context -> context.owner().alive()
             && CoreNextRoleParameters.livingDevouredBy(context.session(), context.owner())
                 >= context.session().matchParameters().roleRules().get(
-                    net.methanium.veiled.config.role.CoreRoleRuleSettings.DEVOURER_WIN_THRESHOLD));
+                    net.methanium.veiled.config.role.CoreRoleRuleSettings.DEVOURER_WIN_THRESHOLD), RoleEffectDudPolicy.AFFECTED_BY_DUD);
     }
 
     private static RoleWinRule plagueWin() {
@@ -77,24 +78,18 @@ public final class CoreNextRoleRules {
             return !livingNonEvil.isEmpty() && livingNonEvil.stream().allMatch(player ->
                 context.session().statuses().find(player, CoreStatuses.PLAGUE_INFECTED,
                     context.owner().id()).isPresent());
-        });
+        }, RoleEffectDudPolicy.AFFECTED_BY_DUD);
     }
 
     private static RoleWinRule turncoatWin() {
-        return qualifiedWin("turncoat_execution", "turncoat", context -> context.owner().role().memory()
-            .getOrDefault(CoreMemoryKeys.TURNCOAT_EXECUTION_QUALIFIED, false));
-    }
-
-    private static RoleWinRule qualifiedWin(String ruleId, String roleId,
-            net.methanium.veiled.game.win.WinRulePredicate predicate) {
-        return new RoleWinRule(ruleId, "win.veiled." + roleId + "." + ruleId,
-            WinPriority.ROLE_OVERRIDE, WinRecipient.BAD, predicate, RoleEffectDudPolicy.UNAFFECTED);
+        return win("turncoat_execution", "turncoat", context -> context.owner().role().memory()
+            .getOrDefault(CoreMemoryKeys.TURNCOAT_EXECUTION_QUALIFIED, false), RoleEffectDudPolicy.UNAFFECTED);
     }
 
     private static RoleWinRule win(String ruleId, String roleId,
-            net.methanium.veiled.game.win.WinRulePredicate predicate) {
+            net.methanium.veiled.game.win.WinRulePredicate predicate, RoleEffectDudPolicy dudPolicy) {
         return new RoleWinRule(ruleId, "win.veiled." + roleId + "." + ruleId,
-            WinPriority.ROLE_OVERRIDE, WinRecipient.BAD, predicate);
+            WinPriority.ROLE_OVERRIDE, WinRecipient.BAD, predicate, dudPolicy);
     }
 
     private static void accomplice(String id, RoleScores scores, List<String> abilities, List<RoleWinRule> wins,

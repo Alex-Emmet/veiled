@@ -25,10 +25,19 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
                 context.waitFor(client -> ClientBookReferenceState.view().availableRoleIds().contains("witch"));
                 context.runOnClient(client -> {
                     if (ClientGameState.view() != null) throw new AssertionError("Waiting player unexpectedly has private game state");
-                    client.gui.setScreen(new BookAndLetterScreen(client.player));
+                    var lobby = new VeiledScreen(client.player);
+                    client.gui.setScreen(lobby);
                 });
                 context.waitTick();
                 context.runOnClient(client -> {
+                    var lobby = (VeiledScreen) client.gui.screen();
+                    var lobbyLayout = (VeiledScreenLayout) invoke(lobby, "screenLayout");
+                    var bookButton = lobbyLayout.bookAndLettersButton();
+                    lobby.mouseClicked(click(bookButton.left() + bookButton.width() / 2,
+                        bookButton.top() + bookButton.height() / 2), false);
+                    if (!(client.gui.screen() instanceof BookAndLetterScreen)) {
+                        throw new AssertionError("Lobby book button did not open the book");
+                    }
                     var screen = (BookAndLetterScreen) client.gui.screen();
                     var menu = screen.getMenu();
                     var firstHotbar = menu.slots.get(net.minecraft.world.inventory.InventoryMenu.USE_ROW_SLOT_START);
@@ -49,6 +58,24 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
                             chapter == field(screen, "chapter"));
                         screen.mouseClicked(click(marker.left() + 1, marker.top() + 1), false);
                         if (field(screen, "chapter") != chapter) throw new AssertionError("Chapter marker did not select " + chapter);
+                    }
+                    invoke(screen, "openRole", new Class<?>[] { String.class }, new Object[] { "mayor" });
+                    @SuppressWarnings("unchecked")
+                    var detailPages = (RoleBookDetailRenderer.Pages) field(screen, "detailPages");
+                    var body = layout.rightBody();
+                    for (var link : detailPages.roleLinks()) {
+                        if (link.bounds().left() < body.left() || link.bounds().right() > body.right()
+                                || link.bounds().top() < body.top() || link.bounds().bottom() > body.bottom()) {
+                            throw new AssertionError("Role link hitbox is outside the visible book body: " + link);
+                        }
+                    }
+                    var roleLink = detailPages.roleLinks().stream().filter(link -> link.roleId().equals("general"))
+                        .findFirst().orElseThrow(() -> new AssertionError("Mayor description has no General role link"));
+                    setField(screen, "detailPage", roleLink.page());
+                    var linkBounds = roleLink.bounds();
+                    screen.mouseClicked(click(linkBounds.left() + 1, linkBounds.top() + 1), false);
+                    if (!field(screen, "selectedRoleId").equals("general")) {
+                        throw new AssertionError("Role description link did not navigate to General");
                     }
                     var letters = (LetterStack) field(screen, "letters");
                     @SuppressWarnings("unchecked")
@@ -115,6 +142,36 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
             var field = target.getClass().getDeclaredField(name);
             field.setAccessible(true);
             return field.get(target);
+        } catch (ReflectiveOperationException exception) {
+            throw new AssertionError(exception);
+        }
+    }
+
+    private static void setField(Object target, String name, Object value) {
+        try {
+            var field = target.getClass().getDeclaredField(name);
+            field.setAccessible(true);
+            field.set(target, value);
+        } catch (ReflectiveOperationException exception) {
+            throw new AssertionError(exception);
+        }
+    }
+
+    private static Object invoke(Object target, String name) {
+        try {
+            var method = target.getClass().getDeclaredMethod(name);
+            method.setAccessible(true);
+            return method.invoke(target);
+        } catch (ReflectiveOperationException exception) {
+            throw new AssertionError(exception);
+        }
+    }
+
+    private static Object invoke(Object target, String name, Class<?>[] parameterTypes, Object[] arguments) {
+        try {
+            var method = target.getClass().getDeclaredMethod(name, parameterTypes);
+            method.setAccessible(true);
+            return method.invoke(target, arguments);
         } catch (ReflectiveOperationException exception) {
             throw new AssertionError(exception);
         }

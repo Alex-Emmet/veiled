@@ -66,13 +66,41 @@ final class MatchCommands {
                 manager(context.getSource()).skipPhase();
                 CommandOutput.sendTranslated(context.getSource(), "command.veiled.match.phase_skipped");
             }))));
-        match.then(admin("night").then(Commands.literal("force")
+        var night = admin("night");
+        night.then(Commands.literal("force")
             .executes(context -> CommandRunner.run(context, "Force night progress", () -> {
                 manager(context.getSource()).forceNightProgress();
                 CommandOutput.sendTranslated(context.getSource(), "command.veiled.match.night_forced");
-            }))).then(Commands.literal("status")
+            })));
+        night.then(Commands.literal("status")
                 .executes(context -> CommandRunner.run(context, "Show night status",
-                    () -> showNightStatus(context.getSource())))));
+                    () -> showNightStatus(context.getSource()))));
+        night.then(Commands.literal("player")
+            .then(Commands.argument("player", com.mojang.brigadier.arguments.StringArgumentType.word())
+                .suggests((context, builder) -> {
+                    var session = manager(context.getSource()).session();
+                    if (session != null) session.players().forEach(player -> builder.suggest(session.playerName(player.id())));
+                    return builder.buildFuture();
+                })
+                .executes(context -> CommandRunner.run(context, "Recover player night input", () -> {
+                    var source = context.getSource();
+                    var manager = manager(source);
+                    var session = manager.session();
+                    if (session == null) throw new IllegalArgumentException("No active match");
+                    String requested = com.mojang.brigadier.arguments.StringArgumentType.getString(context, "player");
+                    var target = session.players().stream().filter(player -> session.playerName(player.id())
+                        .equalsIgnoreCase(requested)).findFirst().orElse(null);
+                    try {
+                        var requestedId = java.util.UUID.fromString(requested);
+                        if (target == null) target = session.findPlayer(requestedId);
+                    } catch (IllegalArgumentException notUuid) {
+                    }
+                    if (target == null) throw new IllegalArgumentException("Player is not in the active match: " + requested);
+                    manager.forceNightPlayer(target.id());
+                    CommandOutput.sendTranslated(context.getSource(), "command.veiled.match.night_player_forced",
+                        session.playerName(target.id()));
+                }))));
+        match.then(night);
         root.then(match);
     }
 

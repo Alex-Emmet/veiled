@@ -166,7 +166,7 @@ class DeathRedirectionTest {
             new DeathRequest(replacement, request.cause(), request.sources(), request.replaceable(), request.attempts()));
         return new RoleDefinition(id, "role.test." + id + ".name", "role.test." + id + ".description",
             Team.GOOD, RoleArchetype.VILLAGER, List.of(), RosterModifiers.NONE, List.of(), List.of(),
-            List.of(RoleModifierBinding.aliveOnly(interceptor)), List.of(), List.of(), RoleScores.UNSCORED,
+            List.of(RoleModifierBinding.aliveOnly(id + "_redirect", interceptor)), List.of(), List.of(), RoleScores.UNSCORED,
             RoleSetupHooks.NONE, List.of(), List.of());
     }
 

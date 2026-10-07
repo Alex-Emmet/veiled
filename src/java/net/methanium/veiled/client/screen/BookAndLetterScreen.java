@@ -231,6 +231,14 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
             }
             return true;
         }
+        if (detailPages != null) {
+            var roleLink = detailRenderer.roleLinkAt(detailPages, detailPage,
+                event.x(), event.y());
+            if (roleLink != null) {
+                openRole(roleLink.roleId());
+                return true;
+            }
+        }
         var marker = markerRenderer.at(bookLayout.book(), chapter, event.x(), event.y());
         if (marker != null) {
             selectChapter(marker);

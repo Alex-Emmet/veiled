@@ -306,6 +306,14 @@ public final class GameManager {
 
     public void markEditorWorldChanged(ServerPlayer player) { editorRuntimes.markWorldChanged(player.getUUID()); }
 
+    public void invalidateEditorAcoustics(ServerPlayer player) {
+        if (!canModifyEditorWorld(player))
+            throw VeiledOperationException.translated("error.veiled.map.editor_world_required");
+        var runtime = editorRuntimes.requireCurrent(player);
+        editorRuntimes.markWorldChanged(player.getUUID());
+        worldHost.invalidateEditorAcoustics(runtime.runtimeId());
+    }
+
     public java.util.concurrent.CompletableFuture<List<String>> inspectEditorAcoustics(ServerPlayer player) {
         return compileCurrentEditorAcoustics(player).thenApply(topology ->
             AcousticDiagnostics.inspectEditor(mapAdmin.status(player.getUUID()).definition(), topology, player.blockPosition()));
@@ -474,6 +482,17 @@ public final class GameManager {
             }
             default -> throw VeiledOperationException.translated("error.veiled.game.not_waiting_for_night_input");
         }
+        active.views().publishAll();
+    }
+
+    public void forceNightPlayer(UUID playerId) {
+        GameSession active = requireSession();
+        if (active.phase() != net.methanium.veiled.game.MatchPhase.NIGHT_SELECTION)
+            throw VeiledOperationException.translated("error.veiled.game.not_waiting_for_night_input");
+        int forced = active.actions().forceResolveNightDecisions(playerId);
+        forced += active.collectiveNightActions().forceResolveUnresolved(playerId);
+        active.actions().nightReady(playerId);
+        active.audit("admin_force_night_player", playerId + ":decisions=" + forced);
         active.views().publishAll();
     }
 

@@ -186,35 +186,13 @@ public final class PlayerGameViewCodec {
     }
 
     private static void publicParameters(RegistryFriendlyByteBuf buffer, PublicMatchParametersView value) {
-        buffer.writeVarInt(value.roleRules().size());
-        for (var rule : value.roleRules()) {
-            buffer.writeUtf(rule.ownerRoleId());
-            buffer.writeUtf(rule.ruleId());
-            buffer.writeVarInt(rule.arguments().size());
-            for (var argument : rule.arguments()) {
-                buffer.writeUtf(argument.name());
-                buffer.writeEnum(argument.kind());
-                buffer.writeUtf(argument.value());
-            }
-        }
+        PublicRoleRuleViewCodec.writeList(buffer, value.roleRules());
         buffer.writeVarInt(value.publicHitmanTargetRoleIds().size());
         value.publicHitmanTargetRoleIds().forEach(buffer::writeUtf);
     }
 
     private static PublicMatchParametersView publicParameters(RegistryFriendlyByteBuf buffer) {
-        int ruleCount = buffer.readVarInt();
-        if (ruleCount < 0 || ruleCount > 128) throw new IllegalArgumentException("Invalid public role rule count");
-        java.util.List<PublicRoleRuleView> rules = new java.util.ArrayList<>(ruleCount);
-        for (int i = 0; i < ruleCount; i++) {
-            String owner = buffer.readUtf(128);
-            String id = buffer.readUtf(128);
-            int argumentCount = buffer.readVarInt();
-            if (argumentCount < 0 || argumentCount > 32) throw new IllegalArgumentException("Invalid public role rule argument count");
-            java.util.List<PublicRuleArgumentView> arguments = new java.util.ArrayList<>(argumentCount);
-            for (int j = 0; j < argumentCount; j++) arguments.add(new PublicRuleArgumentView(
-                buffer.readUtf(128), buffer.readEnum(PublicRuleArgumentKind.class), buffer.readUtf(256)));
-            rules.add(new PublicRoleRuleView(owner, id, arguments));
-        }
+        var rules = PublicRoleRuleViewCodec.readList(buffer);
         int count = buffer.readVarInt();
         if (count < 0 || count > 128) throw new IllegalArgumentException("Invalid Hitman target list size");
         java.util.List<String> targets = new java.util.ArrayList<>(count);

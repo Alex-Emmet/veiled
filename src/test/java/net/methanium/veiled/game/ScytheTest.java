@@ -91,7 +91,21 @@ class ScytheTest {
             new GameEvent.NightStep(1, net.methanium.veiled.game.ability.ResolutionStep.PROTECTION_AND_LETHAL));
 
         assertTrue(result.successful());
-        var route = (net.methanium.veiled.game.core.ScytheRoute) ((net.methanium.veiled.game.action.RoleMemoryEffect.Set<?>) result.effects().roleMemoryEffects().getFirst()).value();
-        assertEquals(session.players().get(0).id(), route.cursor());
+        assertTrue(result.effects().roleMemoryEffects().isEmpty());
+        assertTrue(result.effects().lethalAttempts().isEmpty());
+    }
+
+    @Test
+    void soleLivingScytheDoesNotAttackItself() {
+        var session = ExpandedRoleTestSupport.session("scythe", "monk", "soldier", "spy", "imp");
+        var scythe = session.players().getFirst();
+        scythe.role().memory().set(CoreMemoryKeys.SCYTHE_ROUTE,
+            new net.methanium.veiled.game.core.ScytheRoute(session.players().get(1).id(), SeatDirection.CLOCKWISE));
+        session.players().stream().filter(player -> player != scythe).forEach(player -> player.markDead());
+        session.advanceRound();
+        var result = RoleAbilityTestSupport.resolve(session, scythe, "scythe_step", new AbilityTarget.NoTarget(),
+            new GameEvent.NightStep(session.round(), net.methanium.veiled.game.ability.ResolutionStep.PROTECTION_AND_LETHAL));
+        assertTrue(result.successful());
+        assertTrue(result.effects().lethalAttempts().isEmpty());
     }
 }

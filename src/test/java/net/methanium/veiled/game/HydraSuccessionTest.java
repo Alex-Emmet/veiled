@@ -66,7 +66,7 @@ class HydraSuccessionTest {
         var role = hydra.role().definition();
         hydra.role().setCurrentDefinition(new net.methanium.veiled.game.role.RoleDefinition(role.id(), role.text(),
             role.team(), role.archetype(), role.abilityIds(), role.rosterModifier(), role.voteModifiers(),
-            role.boardQualificationRules(), List.of(net.methanium.veiled.game.role.RoleModifierBinding.aliveOnly(
+            role.boardQualificationRules(), List.of(net.methanium.veiled.game.role.RoleModifierBinding.aliveOnly("test_hydra_interceptor",
                 (context, request) -> request.cause() == DeathCause.EXECUTION
                     ? new net.methanium.veiled.game.death.DeathInterception.Cancelled()
                     : new net.methanium.veiled.game.death.DeathInterception.Unchanged(request))),

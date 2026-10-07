@@ -35,7 +35,18 @@ final class EditorCommands {
                         return;
                     }
                     CommandOutput.send(context.getSource(), lines);
-                }, context.getSource().getServer()))));
+                 }, context.getSource().getServer()))));
+        editor.then(Commands.literal("recompile-acoustics").executes(context -> CommandRunner.run(context,
+            "Recompile editor acoustics", () -> {
+                var source = context.getSource();
+                var player = source.getPlayerOrException();
+                var manager = CommandManagers.require(source);
+                manager.invalidateEditorAcoustics(player);
+                manager.inspectEditorAcoustics(player).whenCompleteAsync((lines, failure) -> {
+                    if (failure != null) CommandRunner.reportFailure(source, "Recompile editor acoustics", failure);
+                    else CommandOutput.sendTranslated(source, "command.veiled.editor.acoustics_invalidated");
+                }, source.getServer());
+            })));
         var legacy = MapEditCommands.tree().build();
         legacy.getChildren().stream()
             .filter(child -> !child.getName().equals("id") && !child.getName().equals("edit"))

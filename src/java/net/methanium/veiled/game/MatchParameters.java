@@ -17,11 +17,7 @@ public record MatchParameters(int generalDeadlineDay, RoleRuleValues roleRules) 
     }
 
     public static MatchParameters snapshot(GameConfig config, RosterConfiguration roster) {
-        Map<String, Object> resolved = new LinkedHashMap<>();
-        for (RoleRuleSetting<?> setting : CoreRoleRuleSettings.all()) {
-            resolveInto(setting, config, roster, resolved);
-        }
-        var values = new RoleRuleValues(resolved);
+        var values = resolveRoleRules(config, roster);
         int deadline = GeneralRules.deadline(config, roster);
         if (roster.possibleRoleIds().contains("hitman")
                 && values.get(CoreRoleRuleSettings.HITMAN_TARGET_LIST_LENGTH) < 1)
@@ -39,6 +35,14 @@ public record MatchParameters(int generalDeadlineDay, RoleRuleValues roleRules) 
                 && values.get(CoreRoleRuleSettings.DEMAGOGUE_EXECUTION_THRESHOLD) < 1)
             throw new IllegalArgumentException("Demagogue threshold must be positive");
         return new MatchParameters(Math.max(1, deadline), values);
+    }
+
+    public static RoleRuleValues resolveRoleRules(GameConfig config, RosterConfiguration roster) {
+        Map<String, Object> resolved = new LinkedHashMap<>();
+        for (RoleRuleSetting<?> setting : CoreRoleRuleSettings.all()) {
+            resolveInto(setting, config, roster, resolved);
+        }
+        return new RoleRuleValues(resolved);
     }
 
     private static <T> void resolveInto(RoleRuleSetting<T> setting, GameConfig config,

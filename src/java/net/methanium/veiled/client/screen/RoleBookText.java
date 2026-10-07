@@ -28,6 +28,20 @@ final class RoleBookText {
                         .withHoverEvent(new HoverEvent.ShowText(Component.translatable("tooltip.veiled.chance",
                             chance.numerator(), chance.denominator())))));
                 }
+                case ROLE -> {
+                    var role = net.methanium.veiled.client.ClientBookReferenceState.role(token.id()).orElse(null);
+                    if (role == null) {
+                        result.append(token.visible());
+                        break;
+                    }
+                    Component hover = Component.empty()
+                        .append(net.methanium.veiled.client.VeiledRoleText.roleName(role))
+                        .append("\n").append(net.methanium.veiled.client.VeiledRoleText.archetype(role))
+                        .append(Component.literal(" · ")).append(net.methanium.veiled.client.VeiledRoleText.team(role))
+                        .append("\n").append(Component.translatable("tooltip.veiled.role.open"));
+                    result.append(Component.literal(token.visible()).withStyle(style -> style.withUnderlined(true)
+                        .withHoverEvent(new HoverEvent.ShowText(hover))));
+                }
             }
         }
         return result;

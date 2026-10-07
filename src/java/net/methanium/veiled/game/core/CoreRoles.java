@@ -56,9 +56,9 @@ public final class CoreRoles {
         villager("virgin", scores(1, 4, 1), "virgin_trigger");
         villager("slayer", scores(1, 4, 3), "slayer_shot");
         villager("soldier", scores(0, 4, 4), List.of(), RosterModifiers.NONE, List.of(), List.of(), List.of(),
-            List.of(RoleModifierBinding.aliveOnly(soldierImmunity())), RoleSetupHooks.NONE);
+            List.of(RoleModifierBinding.aliveOnly("soldier_immunity", soldierImmunity())), RoleSetupHooks.NONE);
         register("mayor", RoleArchetype.VILLAGER, Team.GOOD, scores(1, 4, 4), List.of(), RosterModifiers.NONE,
-            List.of(), List.of(RoleModifierBinding.aliveOnly(mayorInterceptor())), List.of(), List.of(),
+            List.of(), List.of(RoleModifierBinding.aliveOnly("mayor_interceptor", mayorInterceptor())), List.of(), List.of(),
             RoleSetupHooks.NONE, List.of(CoreAdditionalRoleRules.MAYOR_NO_EXECUTION),
             List.of(CoreAdditionalRoleRules.MAYOR_FINAL_THREE_HOLD));
         villager("grandmother", scores(1, 4, 3), List.of("grandmother_setup", "grandmother_death"),
@@ -90,16 +90,16 @@ public final class CoreRoles {
         villager("farmer", scores(1, 2, 3), "farmer_succession");
         RoleRegistry.register(new RoleDefinition("advocate", text("advocate"),
             Team.GOOD, RoleArchetype.VILLAGER, List.of("advocate_choose"), RosterModifiers.NONE, List.of(),
-            List.of(RoleModifierBinding.persistsAfterDeath(advocateProtection())), List.of(), List.of(), List.of(),
+             List.of(RoleModifierBinding.persistsAfterDeath("advocate_protection", advocateProtection())), List.of(), List.of(), List.of(),
             scores(2, 2, 2), RoleSetupHooks.NONE, List.of(), List.of()));
 
         burdener("butler", scores(1, 4, 4), List.of("butler_pick_master", "butler_clear_master"), RosterModifiers.NONE,
-            List.of(RoleModifierBinding.aliveOnly(butlerVote())), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
+             List.of(RoleModifierBinding.aliveOnly("butler_vote", butlerVote())), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
         RoleRegistry.register(new RoleDefinition("drunk", text("drunk"), Team.GOOD, RoleArchetype.BURDENER,
             List.of(), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), scores(2, 4, 2), drunkSetup(), List.of(), List.of())
             .withSetupConstraints(net.methanium.veiled.game.role.RoleSetupConstraints.apparentVillager()));
         register("recluse", RoleArchetype.BURDENER, Team.GOOD, scores(2, 4, 4), List.of(), RosterModifiers.NONE,
-            List.of(), List.of(), List.of(RoleModifierBinding.persistsAfterDeath(recluseRegistration())), List.of(),
+             List.of(), List.of(), List.of(RoleModifierBinding.persistsAfterDeath("recluse_registration", recluseRegistration())), List.of(),
             RoleSetupHooks.NONE, List.of(), List.of());
         register("saint", RoleArchetype.BURDENER, Team.GOOD, scores(1, 4, 4), List.of("saint_execution_qualify"), RosterModifiers.NONE,
             List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE,
@@ -115,13 +115,13 @@ public final class CoreRoles {
             RoleSetupHooks.NONE, List.of(), List.of())
             .withSetupConstraints(CoreAdditionalRoleRules.snitchClaims()));
         burdener("zealot", scores(1, 4, 4), List.of(), RosterModifiers.NONE,
-            List.of(RoleModifierBinding.aliveOnly(CoreExpandedRoleRules.zealotVote())), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
+             List.of(RoleModifierBinding.aliveOnly("zealot_vote", CoreExpandedRoleRules.zealotVote())), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
         register("klutz", RoleArchetype.BURDENER, Team.GOOD, scores(1, 4, 2), List.of("klutz_choice"), RosterModifiers.NONE,
             List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE, List.of(CoreExpandedRoleRules.KLUTZ_WIN), List.of());
 
         accomplice("poisoner", scores(2, 4, -1), "poisoner_poison");
         register("spy", RoleArchetype.ACCOMPLICE, Team.BAD, scores(3, 4, -1), List.of("spy_grimoire"), RosterModifiers.NONE,
-            List.of(), List.of(), List.of(RoleModifierBinding.aliveOnly(spyRegistration())), List.of(), RoleSetupHooks.NONE,
+             List.of(), List.of(), List.of(RoleModifierBinding.aliveOnly("spy_registration", spyRegistration())), List.of(), RoleSetupHooks.NONE,
             List.of(), List.of());
         accomplice("scarlet_woman", scores(1, 4, -1), "scarlet_woman_change");
         accomplice("baron", scores(0, 4, -1), RosterModifiers.BARON);
@@ -142,7 +142,7 @@ public final class CoreRoles {
         instigator("po", scores(3, 1, -1), "po_kill", "po_charge_expiry");
         instigator("greater_imp", scores(2, 2, -1), "greater_imp_kill", "greater_imp_succession");
         instigator("fang_gu", scores(3, 2, -1), RosterModifiers.EXTRA_BURDENER,
-            List.of(RoleModifierBinding.persistsAfterDeath(CoreExpandedRoleRules.fangGuJump())), "fang_gu_kill");
+             List.of(RoleModifierBinding.persistsAfterDeath("fang_gu_jump", CoreExpandedRoleRules.fangGuJump())), "fang_gu_kill");
 
         villager("hostess", scores(1, 3, 4), "hostess_protection");
         burdener("taster", scores(2, 3, 3), "taster_choose");

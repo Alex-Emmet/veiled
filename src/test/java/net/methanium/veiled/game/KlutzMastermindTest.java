@@ -77,7 +77,7 @@ class KlutzMastermindTest {
             var original = target.role().definition();
             assign(session, target, new RoleDefinition(original.id(), original.text(), Team.GOOD, RoleArchetype.VILLAGER,
                 original.abilityIds(), RosterModifiers.NONE, List.of(), List.of(),
-                List.of(RoleModifierBinding.persistsAfterDeath((context, identity) -> {
+                List.of(RoleModifierBinding.persistsAfterDeath("test_registration", (context, identity) -> {
                     counter.incrementAndGet();
                     return List.of(new RegistrationIdentity(evil ? "imp" : "monk", evil ? Team.BAD : Team.GOOD,
                         evil ? RoleArchetype.INSTIGATOR : RoleArchetype.VILLAGER));

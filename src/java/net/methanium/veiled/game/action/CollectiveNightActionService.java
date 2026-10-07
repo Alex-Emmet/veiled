@@ -123,11 +123,17 @@ public final class CollectiveNightActionService {
     }
 
     public int forceResolveUnresolved() {
+        return forceResolveUnresolved(null);
+    }
+
+    public int forceResolveUnresolved(UUID participant) {
         if (session.phase() != MatchPhase.NIGHT_SELECTION) throw new GameRuleException("NOT_NIGHT");
+        if (lockedHydra != null && participant != null) return 0;
         if (lockedHydra != null) throw new GameRuleException("NIGHT_CHOICES_LOCKED");
         int forced = 0;
         for (var entry : decisions.entrySet()) {
             CollectiveDecision decision = entry.getValue();
+            if (participant != null && !decision.participant().equals(participant)) continue;
             if (decision.target() != null || decision.forcedSkip()) continue;
             entry.setValue(new CollectiveDecision(decision.instanceId(), decision.participant(), decision.source(), null, true));
             session.audit("hydra_collective_forced_skip", decision.participant() + ":" + decision.instanceId());

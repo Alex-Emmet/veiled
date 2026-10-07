@@ -13,7 +13,10 @@ public final class BookReferenceViewCodecGameTests {
     @GameTest
     public void roundTripsEveryPublicReferenceField(GameTestHelper helper) {
         var original = BookReferenceProjector.project(42, ContentCatalog.fromRegistries(),
-            new RosterConfiguration(new RosterCounts(5, 0, 1, 1), Set.of("chef", "imp", "baron")));
+            new RosterConfiguration(new RosterCounts(5, 0, 1, 1), Set.of("chef", "imp", "baron")),
+            java.util.List.of(), java.util.List.of(new net.methanium.veiled.network.view.PublicRoleRuleView(
+                "martyr", "martyr_day", java.util.List.of(
+                    net.methanium.veiled.network.view.PublicRuleArgumentView.number("day", 3)))));
         var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), helper.getLevel().registryAccess());
         try {
             BookReferenceViewCodec.CODEC.encode(buffer, original);

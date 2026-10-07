@@ -90,7 +90,11 @@ public final class DeathService {
         var interceptors = session.playersBySeat().stream().filter(player -> player.role() != null)
             .flatMap(player -> player.role().definition().deathInterceptors().stream()
                 .map(binding -> new SimpleImmutableEntry<>(player, binding)))
-            .sorted(Comparator.comparingInt(entry -> entry.getValue().modifier().priority()))
+            .sorted(Comparator
+                .comparingInt((java.util.AbstractMap.SimpleImmutableEntry<GamePlayer, RoleModifierBinding<DeathInterceptor>> entry) ->
+                    entry.getValue().modifier().priority())
+                .thenComparingInt(entry -> entry.getKey().seatIndex())
+                .thenComparing(entry -> entry.getValue().id()))
             .toList();
         for (var entry : interceptors) {
             GamePlayer player = entry.getKey();
@@ -126,7 +130,10 @@ public final class DeathService {
                     .map(snapshot -> session.content().role(snapshot.roleId())).findFirst()
                     .orElse(player.role().definition()).lethalReplacements().stream()
                     .map(binding -> new BoundRule(player, player.roleGeneration(), binding)))
-                .sorted(Comparator.comparingInt(entry -> entry.binding().modifier().priority()))
+                .sorted(Comparator
+                    .comparingInt((BoundRule entry) -> entry.binding().modifier().priority())
+                    .thenComparingInt(entry -> entry.owner().seatIndex())
+                    .thenComparing(entry -> entry.binding().id()))
                 .toList();
             for (var entry : rules) {
                 var owner = entry.owner();

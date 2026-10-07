@@ -52,6 +52,19 @@ class DemagogueTest {
                 new RoleSnapshot(role.id(), role.team(), role.archetype()), 1L, nomination))));
     }
 
+    @Test
+    void nominationMadeByDeadDemagogueCanCount() {
+        var session = ExpandedRoleTestSupport.session("demagogue", "monk", "soldier", "spy", "imp");
+        var demagogue = session.players().getFirst();
+        var nominee = session.players().get(1);
+        demagogue.markDead();
+        long nomination = nominate(session, demagogue, nominee);
+
+        triggerExecution(session, nominee, nomination);
+
+        assertEquals(1, progress(demagogue).count());
+    }
+
     private static DemagogueProgress progress(GamePlayer demagogue) {
         return demagogue.role().memory().getOrDefault(CoreMemoryKeys.DEMAGOGUE_PROGRESS, DemagogueProgress.empty());
     }

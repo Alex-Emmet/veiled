@@ -36,4 +36,17 @@ class BookReferenceProjectorTest {
         var view = BookReferenceProjector.project(0, content, configuration, java.util.List.of("monk"));
         assertTrue(view.guaranteedRoleIds().contains("monk"));
     }
+
+    @Test
+    void suppliedPublicRoleRulesArePreserved() {
+        AbilityRegistry.initialize();
+        RoleRegistry.initialize();
+        var content = ContentCatalog.fromRegistries();
+        var rule = new net.methanium.veiled.network.view.PublicRoleRuleView("martyr", "martyr_day",
+            java.util.List.of(net.methanium.veiled.network.view.PublicRuleArgumentView.number("day", 3)));
+        var view = BookReferenceProjector.project(1, content,
+            new RosterConfiguration(new RosterCounts(5, 0, 1, 1), Set.of("chef", "imp", "martyr")),
+            java.util.List.of(), java.util.List.of(rule));
+        assertEquals(java.util.List.of(rule), view.publicRoleRules());
+    }
 }

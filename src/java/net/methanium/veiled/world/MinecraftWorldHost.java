@@ -283,6 +283,10 @@ public final class MinecraftWorldHost implements WorldHost {
         publishedAcoustics.remove(new net.methanium.veiled.acoustic.PublishedAcousticKey(templateId, revision));
     }
 
+    public void invalidateEditorAcoustics(String runtimeId) {
+        acoustics.invalidateRuntime(runtimeId);
+    }
+
     @Override
     public CompletableFuture<AcousticTopology> inspectEditorAcoustics(RuntimeMap runtime, MapDefinition definition,
             AcousticCompilationKey key) {
@@ -479,12 +483,12 @@ public final class MinecraftWorldHost implements WorldHost {
     }
 
     private CompletableFuture<RuntimeMap> acquireAsync(String id, WorldPurpose purpose, UUID owner, MapDefinition map, WorldSource source) {
-        // Lease maps are server-thread confined: clone futures resume via thenApplyAsync(..., server).
+        // Lease maps are server-thread confined, regardless of the backend's completion thread.
         if (!server.isSameThread()) {
             throw new IllegalStateException("World host mutation outside server thread");
         }
         if (leases.containsKey(id)) throw new IllegalStateException("World already leased: " + id);
-        return backend.cloneWorldAsync(source, id).thenApply(level -> {
+        return backend.cloneWorldAsync(source, id).thenApplyAsync(level -> {
             WorldLease lease = new WorldLease(id, purpose, owner, map.worldTemplateId(), level);
             boolean leaseInstalled = false;
             try {
@@ -501,9 +505,9 @@ public final class MinecraftWorldHost implements WorldHost {
                 catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
                 throw failure;
             }
-        }).whenComplete((runtime, failure) -> {
+        }, server).whenCompleteAsync((runtime, failure) -> {
             if (failure != null && purpose == WorldPurpose.EDIT) templateEditors.remove(map.worldTemplateId(), owner);
-        });
+        }, server);
     }
 
     private RuntimeMap await(CompletableFuture<RuntimeMap> ready) {

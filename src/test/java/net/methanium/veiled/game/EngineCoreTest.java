@@ -64,6 +64,19 @@ class EngineCoreTest {
     }
 
     @Test
+    void equalScoresExecuteInNominationOrder() {
+        var board = new ExecutionBoard(3);
+        UUID alice = UUID.randomUUID();
+        UUID bob = UUID.randomUUID();
+        UUID charlie = UUID.randomUUID();
+        board.consider(new BoardEntry(alice, 8, 21L));
+        board.consider(new BoardEntry(bob, 8, 17L));
+        board.consider(new BoardEntry(charlie, 9, 30L));
+        assertEquals(java.util.List.of(charlie, bob, alice), board.executionOrder().stream()
+            .map(BoardEntry::nominee).toList());
+    }
+
+    @Test
     void removingBoardOccupantFreesExecutionSlot() {
         ExecutionBoard board = new ExecutionBoard(1);
         UUID dead = UUID.randomUUID();

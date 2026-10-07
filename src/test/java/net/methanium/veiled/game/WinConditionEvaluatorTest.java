@@ -5,12 +5,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -65,6 +67,29 @@ class WinConditionEvaluatorTest {
 
         assertEquals(Team.BAD, outcome.winningTeam());
         assertEquals(StandardWinRules.BAD_FINAL_THREE_ID, outcome.ruleId());
+    }
+
+    @Test
+    void opposingHighestPriorityClaimsAreRejected() {
+        GameSession session = session(4);
+        var players = session.players();
+        var goodClaim = new RoleWinRule("test_good", "test.good", net.methanium.veiled.game.win.WinPriority.ROLE_OVERRIDE,
+            net.methanium.veiled.game.win.WinRecipient.GOOD, context -> true,
+            net.methanium.veiled.game.role.RoleEffectDudPolicy.UNAFFECTED);
+        var badClaim = new RoleWinRule("test_bad", "test.bad", net.methanium.veiled.game.win.WinPriority.ROLE_OVERRIDE,
+            net.methanium.veiled.game.win.WinRecipient.BAD, context -> true,
+            net.methanium.veiled.game.role.RoleEffectDudPolicy.UNAFFECTED);
+        players.get(0).setRole(new RoleInstance(role("conflict_good", Team.GOOD, RoleArchetype.VILLAGER,
+            List.of(goodClaim), List.of())));
+        players.get(1).setRole(new RoleInstance(role("conflict_bad", Team.BAD, RoleArchetype.ACCOMPLICE,
+            List.of(badClaim), List.of())));
+        players.get(2).setRole(new RoleInstance(goodRole("other_good", List.of(), List.of())));
+        players.get(3).setRole(new RoleInstance(goodRole("other_good_2", List.of(), List.of())));
+
+        var exception = assertThrows(net.methanium.veiled.game.win.WinRuleConflictException.class,
+            () -> session.winConditions().evaluate());
+        assertEquals(Set.of(Team.GOOD, Team.BAD), exception.claims().stream()
+            .map(net.methanium.veiled.game.win.WinClaim::winningTeam).collect(Collectors.toSet()));
     }
 
     @Test

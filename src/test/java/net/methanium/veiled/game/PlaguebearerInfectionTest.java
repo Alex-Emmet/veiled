@@ -88,6 +88,23 @@ class PlaguebearerInfectionTest {
     }
 
     @Test
+    void protectedBurdenerSurvivesAndRemainsUninfected() {
+        var session = ExpandedRoleTestSupport.session("plaguebearer", "monk", "soldier", "drunk", "spy", "imp");
+        var plaguebearer = session.players().getFirst();
+        var target = session.players().get(3);
+        var result = ExpandedRoleTestSupport.resolve(session, 0, "plaguebearer_infect",
+            ExpandedRoleTestSupport.target(session, 3));
+        result.effects().protect(new net.methanium.veiled.game.action.ProtectionEffect(
+            session.players().get(1).id(), target.id(), "test_protection"));
+
+        new net.methanium.veiled.game.action.EffectResolver(session)
+            .apply(List.of(result), net.methanium.veiled.game.DeathCause.NIGHT_KILL);
+
+        assertTrue(target.alive());
+        assertTrue(session.statuses().find(target, CoreStatuses.PLAGUE_INFECTED, plaguebearer.id()).isEmpty());
+    }
+
+    @Test
     void alreadyInfectedTargetIsRejectedServerSide() {
         var session = ExpandedRoleTestSupport.session("plaguebearer", "monk", "soldier", "drunk", "spy", "imp");
         var plaguebearer = session.players().getFirst();

@@ -26,7 +26,7 @@ import net.methanium.veiled.game.role.Team;
 
 class ProvocateurReportTest {
     @Test
-    void registrationReportContainsEachYesVoterOnce() {
+    void repeatedYesVoterUsesLatestQualifyingNominationSnapshot() {
         var session = setup();
         session.advanceRound();
         var result = ExpandedRoleTestSupport.trigger(session, 0, "provocateur_registration_report", new GameEvent.MorningStarted(1));
@@ -36,6 +36,23 @@ class ProvocateurReportTest {
         var observation = result.effects().observations().getFirst();
         assertEquals(session.players().get(1).id(), observation.subject().players().getFirst());
         assertEquals(InformationValue.role("soldier"), observation.mechanicalValue());
+    }
+
+    @Test
+    void deathAndRevivalSuppressesTheOldNominationReport() {
+        var session = setup();
+        var owner = session.players().getFirst();
+        var record = new net.methanium.veiled.game.death.DeathRecord(owner.id(),
+            net.methanium.veiled.game.DeathCause.ABILITY, 0, MatchPhase.MEETING, List.of());
+        session.ledger().death(new net.methanium.veiled.game.history.FactContext(0, MatchPhase.MEETING, 21), record);
+        owner.revive();
+        session.advanceRound();
+
+        var result = ExpandedRoleTestSupport.trigger(session, 0,
+            "provocateur_registration_report", new GameEvent.MorningStarted(1));
+
+        assertTrue(result.successful());
+        assertTrue(result.effects().observations().isEmpty());
     }
 
     @Test

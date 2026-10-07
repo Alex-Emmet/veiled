@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 
 final class GlossaryMarkupAuditTest {
     private static final Pattern MARKUP = Pattern.compile("\\[\\[[^]]+]]");
+    private static final Pattern SEMANTIC_MARKUP = Pattern.compile("\\[\\[(term|role):([a-z0-9_]+)\\|");
     private static final Map<String, Pattern> GLOSSARY_WORDS = Map.ofEntries(
         Map.entry("villager", Pattern.compile("\\bVillagers?\\b")),
         Map.entry("burdener", Pattern.compile("\\bBurdeners?\\b")),
@@ -17,13 +18,16 @@ final class GlossaryMarkupAuditTest {
         Map.entry("instigator", Pattern.compile("\\bInstigators?\\b")),
         Map.entry("registration", Pattern.compile("\\bRegistration\\b")),
         Map.entry("execution", Pattern.compile("\\bExecutions?\\b")),
-        Map.entry("nomination", Pattern.compile("\\bNominations?\\b")));
+        Map.entry("nomination", Pattern.compile("\\bNominations?\\b")),
+        Map.entry("protection", Pattern.compile("\\bProtection\\b")),
+        Map.entry("succession", Pattern.compile("\\bSuccession\\b|\\bsuccessor\\b")));
 
     @Test
     void abilitiesMarkCanonicalGlossaryWords() throws IOException {
         var problems = new ArrayList<String>();
         LocalizationParityTest.load("en_us").forEach((key, value) -> {
-            if (!key.startsWith("role.veiled.") || !key.endsWith(".ability")) return;
+            if (!key.startsWith("role.veiled.")) return;
+            if (!key.endsWith(".ability") && !key.endsWith(".after_death")) return;
             String outsideMarkup = MARKUP.matcher(value).replaceAll("");
             GLOSSARY_WORDS.forEach((term, pattern) -> {
                 if (pattern.matcher(outsideMarkup).find()) problems.add(key + " contains unmarked " + term);
@@ -44,7 +48,7 @@ final class GlossaryMarkupAuditTest {
                 "registration", "living", "evil");
 
             assertContainsTerms(text.get("role.veiled.devourer.ability"),
-                "living", "passing_threshold", "instigator_night_kill", "evil");
+                "living", "passing_threshold", "instigator_night_kill", "unreliable_information", "evil");
 
             assertContainsTerms(text.get("role.veiled.scythe.ability"), "living");
 
@@ -63,6 +67,36 @@ final class GlossaryMarkupAuditTest {
             assertContainsTerms(text.get("role.veiled.turncoat.ability"), "evil", "execution", "living", "good");
 
         }
+    }
+
+    @Test
+    void roleDescriptionSemanticMarkupMatchesAcrossLocalesAndUsesKnownRoles() throws IOException {
+        net.methanium.veiled.game.role.RoleRegistry.initialize();
+        var english = LocalizationParityTest.load("en_us");
+        var german = LocalizationParityTest.load("de_de");
+        var problems = new ArrayList<String>();
+        english.keySet().stream().filter(key -> key.startsWith("role.veiled.")
+            && (key.endsWith(".ability") || key.endsWith(".after_death"))).forEach(key -> {
+                var englishMarkup = semanticMarkup(english.get(key));
+                var germanMarkup = semanticMarkup(german.get(key));
+                if (!englishMarkup.equals(germanMarkup)) problems.add(key + " semantic markup differs: EN "
+                    + englishMarkup + ", DE " + germanMarkup);
+                var matcher = SEMANTIC_MARKUP.matcher(english.get(key));
+                while (matcher.find()) {
+                    if (matcher.group(1).equals("role")
+                            && net.methanium.veiled.game.role.RoleRegistry.find(matcher.group(2)).isEmpty()) {
+                        problems.add(key + " links unknown role " + matcher.group(2));
+                    }
+                }
+            });
+        assertTrue(problems.isEmpty(), () -> String.join("\n", problems));
+    }
+
+    private static java.util.List<String> semanticMarkup(String text) {
+        var result = new java.util.TreeSet<String>();
+        var matcher = SEMANTIC_MARKUP.matcher(text);
+        while (matcher.find()) result.add(matcher.group(1) + ":" + matcher.group(2));
+        return java.util.List.copyOf(result);
     }
 
     private static void assertContainsTerms(String value, String... terms) {

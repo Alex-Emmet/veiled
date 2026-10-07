@@ -49,6 +49,35 @@ class NightResolverTest {
     }
 
     @Test
+    void informationModifiersResolveAgainstTheSameStepSnapshot() {
+        for (boolean reversed : List.of(false, true)) {
+            var roles = reversed
+                ? List.of("devourer", "poisoner", "monk", "soldier", "spy", "imp")
+                : List.of("poisoner", "devourer", "monk", "soldier", "spy", "imp");
+            var session = ExpandedRoleTestSupport.session(roles.toArray(String[]::new));
+            var poisoner = session.players().stream().filter(player -> player.role().definition().id().equals("poisoner"))
+                .findFirst().orElseThrow();
+            var devourer = session.players().stream().filter(player -> player.role().definition().id().equals("devourer"))
+                .findFirst().orElseThrow();
+            session.advanceRound();
+            var poison = ExpandedRoleTestSupport.ability(poisoner, "poisoner_poison");
+            var devour = ExpandedRoleTestSupport.ability(devourer, "devourer_devour");
+            var intents = Map.of(
+                poison.instanceId(), new net.methanium.veiled.game.ability.AbilityIntent(poisoner.id(),
+                    poison.instanceId(), new net.methanium.veiled.game.ability.AbilityTarget.PlayerTarget(devourer.id())),
+                devour.instanceId(), new net.methanium.veiled.game.ability.AbilityIntent(devourer.id(),
+                    devour.instanceId(), new net.methanium.veiled.game.ability.AbilityTarget.PlayerTarget(poisoner.id())));
+
+            new NightResolver(session, new AbilityExecutor(session), session.effects()).resolve(intents);
+
+            assertTrue(session.statuses().find(devourer, net.methanium.veiled.game.core.CoreStatuses.POISONED,
+                poisoner.id()).isPresent());
+            assertTrue(session.statuses().find(poisoner, net.methanium.veiled.game.core.CoreStatuses.DEVOURED,
+                devourer.id()).isPresent());
+        }
+    }
+
+    @Test
     void terminalCheckWaitsUntilMechanicalStepsFinish() {
         GameSession session = session();
         session.players().get(0).setRole(new RoleInstance(badRole()));

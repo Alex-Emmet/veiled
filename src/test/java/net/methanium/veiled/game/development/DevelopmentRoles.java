@@ -55,7 +55,7 @@ public final class DevelopmentRoles {
             team,
             archetype,
             abilities,
-            modifier, voteModifiers.stream().map(RoleModifierBinding::aliveOnly).toList(), List.of(), List.of(), List.of(),
+            modifier, voteModifiers.stream().map(vote -> RoleModifierBinding.aliveOnly(id + "_vote", vote)).toList(), List.of(), List.of(), List.of(),
             new RoleScores(0, 1, RoleScores.MIMICRY_NOT_APPLICABLE), RoleSetupHooks.NONE,
             List.of(), List.of()
         ));

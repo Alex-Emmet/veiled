@@ -14,6 +14,7 @@ public interface WorldHost {
     default boolean hasCompiledAcoustics(MapDefinition map) { return false; }
     default void publishCompiledAcoustics(MapDefinition definition, net.methanium.veiled.acoustic.AcousticTopology topology) {}
     default void invalidatePublishedAcoustics(String templateId, long revision) {}
+    default void invalidateEditorAcoustics(String runtimeId) {}
     default java.util.Optional<MatchPreparationProgress> editorAcousticProgress(net.methanium.veiled.acoustic.AcousticCompilationKey key) {
         return java.util.Optional.empty();
     }
