@@ -27,7 +27,7 @@ final class CoreAdditionalRoleRules {
     }
 
     static final RoleWinRule GENERAL_WIN = new RoleWinRule(GENERAL_WIN_ID,
-        "win.veiled.general.deadline", WinPriority.ABSOLUTE, WinRecipient.BAD, context -> {
+        "win.veiled.general.deadline", WinPriority.HIGHEST_PRECEDENCE, WinRecipient.BAD, context -> {
             int deadline = context.session().matchParameters().generalDeadlineDay();
             return context.owner().alive() && context.session().round() == deadline
                 && context.session().ledger().hasMeetingRecord(deadline);

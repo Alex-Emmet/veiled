@@ -3,7 +3,7 @@ package net.methanium.veiled.game.win;
 public enum WinPriority {
     STANDARD(100),
     ROLE_OVERRIDE(200),
-    ABSOLUTE(300);
+    HIGHEST_PRECEDENCE(300);
 
     private final int value;
 

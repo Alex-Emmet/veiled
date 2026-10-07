@@ -92,7 +92,7 @@ public final class DeathService {
                 .map(binding -> new SimpleImmutableEntry<>(player, binding)))
             .sorted(Comparator
                 .comparingInt((java.util.AbstractMap.SimpleImmutableEntry<GamePlayer, RoleModifierBinding<DeathInterceptor>> entry) ->
-                    entry.getValue().modifier().priority())
+                    entry.getValue().modifier().order())
                 .thenComparingInt(entry -> entry.getKey().seatIndex())
                 .thenComparing(entry -> entry.getValue().id()))
             .toList();
@@ -131,7 +131,7 @@ public final class DeathService {
                     .orElse(player.role().definition()).lethalReplacements().stream()
                     .map(binding -> new BoundRule(player, player.roleGeneration(), binding)))
                 .sorted(Comparator
-                    .comparingInt((BoundRule entry) -> entry.binding().modifier().priority())
+                    .comparingInt((BoundRule entry) -> entry.binding().modifier().order())
                     .thenComparingInt(entry -> entry.owner().seatIndex())
                     .thenComparing(entry -> entry.binding().id()))
                 .toList();

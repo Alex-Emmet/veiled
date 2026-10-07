@@ -42,6 +42,18 @@ Each player receives one unique role. The selected archetype preset determines p
 
 For each lethal attempt, protection is checked before role or status immunity, then death redirection runs. A redirected victim goes through protection, immunity and redirection again. A protected or immune player does not redirect the attack. Deaths that survive this process are finalized together, so simultaneous deaths remain simultaneous.
 
+## Night resolution rules
+
+Night actions resolve in ordered steps. Within one step, every action calculates its result against the state that existed before that step's effects are applied. The effects are then applied as a batch. Intent ordering makes evaluation deterministic, but does not normally make same-step state changes visible to later actions. Effects within a batch are applied by effect category, not as complete action-by-action transactions.
+
+For role authors, effect categories apply in this order: status removals, status applications, causal facts and suppressions and notices, nomination placement, committed effects, role transformations, revivals, role memory, match memory, knowledge, executions, lethal attempts, observations, then `AbilityResolved` events. This category order is separate from the ordering of resolution steps and intents.
+
+Lethal deaths and their automatic event reactions settle before later resolution steps. Automatic reactions, including cascades caused by those reactions, finish before prompted reactions are opened. The resolver checks for a win before the final information step. If a win is established, resolution stops and that step does not run.
+
+Registration is observed at the time each mechanic queries or records it. Some abilities query it immediately before an event, while others use historical snapshots such as nomination-time or locked-vote Registration. A recorded snapshot does not change afterward. Executions are sequential, with a win check after each one; a win cancels the remaining executions.
+
+Win rules compare higher `WinPriority` values first. Suppressions are applied before that comparison, so `HIGHEST_PRECEDENCE` does not mean immune to suppression. Death interceptor and lethal replacement `order` values sort lower numbers first.
+
 ## Maps
 
 A map defines its runtime world template, play area, day position, meeting centre and radius, player slots and execution positions. Each player slot has a house and meeting seat. The meeting area must contain every meeting seat and execution position. Slot order defines clockwise meeting and voting order. Supported player count is limited by the map's slots. Executions per meeting are limited by both match configuration and map execution positions.

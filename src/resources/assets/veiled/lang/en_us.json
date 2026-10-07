@@ -1277,7 +1277,7 @@
   "role.veiled.lookout.name": "Lookout",
   "role.veiled.lookout.description": "Once per game at night choose another [[term:living|living]] player. Learn three distinct [[term:possible_role|possible roles]] for them. One is their [[term:true_identity|true identity]], and the list contains at least one [[term:good|Good]] and one [[term:evil|Evil]] role.",
   "role.veiled.lookout.ability": "Once per game at night choose another [[term:living|living]] player. Learn three distinct roles, including their [[term:true_identity|true identity]] and at least one [[term:good|Good]] and one [[term:evil|Evil]] role.",
-  "role.veiled.lookout.after_death": "Information already received remains available.",
+  "role.veiled.lookout.after_death": "If you made your choice before you died, you still receive the information. The chosen player's death does not cancel it either.",
   "ability.veiled.lookout_info.name": "Observe",
   "ability.veiled.lookout_info.description": "Choose another [[term:living|living]] player and learn three [[term:possible_role|possible roles]], including their [[term:true_identity|true identity]].",
   "letter.veiled.info.lookout.plural": "On night [[arg:night]], the [[term:true_identity|true identity]] of [[arg:player]] is one of these roles: %s.",
