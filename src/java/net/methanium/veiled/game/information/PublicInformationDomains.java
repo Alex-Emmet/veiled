@@ -111,7 +111,8 @@ public final class PublicInformationDomains {
     public static InformationDomain candidateRole(UUID observer, RoleArchetype archetype) {
         return (session, request) -> {
             List<InformationValue> values = new ArrayList<>();
-            var players = session.playersBySeat().stream().map(GamePlayer::id).toList();
+            var players = session.playersBySeat().stream().map(GamePlayer::id)
+                .filter(player -> !player.equals(observer)).toList();
             var noMatch = new PublicWorldQuery(session, observer);
             players.forEach(player -> noMatch.registration(player, identity -> identity.archetype() != archetype));
             if (noMatch.possible()) values.add(InformationValue.candidateNoMatch());

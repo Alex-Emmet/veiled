@@ -1,0 +1,69 @@
+package net.methanium.veiled.client.screen;
+
+import static org.junit.jupiter.api.Assertions.*;
+import java.util.List;
+import java.util.stream.IntStream;
+import net.minecraft.world.entity.HumanoidArm;
+import org.junit.jupiter.api.Test;
+
+class EnvelopeDockLayoutTest {
+    static List<LetterModel> models(int count) {
+        return IntStream.range(0, count).mapToObj(i -> new LetterModel("letter_" + i,
+            LetterKind.ROLE_INFORMATION, List.of())).toList();
+    }
+
+    @Test
+    void prefersRightAndReservesOffhandForEitherMainArm() {
+        for (var arm : HumanoidArm.values()) {
+            var layout = EnvelopeDockLayout.calculate(models(3), 640, 360, arm, 0);
+            assertFalse(layout.aboveHotbar());
+            int hotbarRight = HotbarLayout.x(640) + HotbarLayout.WIDTH;
+            int offhandWidth = HotbarLayout.offhandOnLeft(arm) ? 0 : HotbarLayout.OFFHAND_FRAME_WIDTH;
+            assertEquals(hotbarRight + offhandWidth + EnvelopeDockLayout.HOTBAR_GAP,
+                layout.placements().getFirst().restingBounds().left());
+            assertEquals(EnvelopeDockLayout.PREFERRED_STEP, layout.horizontalStep());
+            assertTrue(layout.placements().get(1).restingBounds().left() < layout.placements().getFirst().restingBounds().right());
+        }
+    }
+
+    @Test
+    void usesLeftWhenOffhandMakesRightTooSmall() {
+        var layout = EnvelopeDockLayout.calculate(models(1), 350, 240, HumanoidArm.LEFT, 0);
+        assertFalse(layout.aboveHotbar());
+        assertTrue(layout.placements().getFirst().restingBounds().right() < HotbarLayout.x(350));
+    }
+
+    @Test
+    void narrowScreensUseClippedScrollableFallbackInStableOrder() {
+        var models = models(30);
+        var layout = EnvelopeDockLayout.calculate(models, 320, 180, HumanoidArm.RIGHT, 0);
+        assertTrue(layout.aboveHotbar());
+        assertEquals(HotbarLayout.chromeTop(180), layout.clip().bottom());
+        assertTrue(layout.placements().size() < models.size());
+        assertTrue(layout.horizontalStep() >= EnvelopeDockLayout.MIN_STEP);
+        var end = EnvelopeDockLayout.calculate(models, 320, 180, HumanoidArm.RIGHT, 100);
+        assertEquals(models.getLast(), end.placements().getLast().model());
+        assertEquals(models.subList(end.firstVisible(), models.size()), end.placements().stream().map(EnvelopeDockLayout.Placement::model).toList());
+        for (var placed : end.placements()) {
+            var bounds = placed.restingBounds();
+            assertTrue(bounds.left() >= EnvelopeDockLayout.SCREEN_MARGIN);
+            assertTrue(bounds.right() <= 320 - EnvelopeDockLayout.SCREEN_MARGIN);
+            assertEquals(20, end.clip().bottom() - bounds.top());
+            assertTrue(bounds.top() + EnvelopeRenderer.SEAL_Y + EnvelopeRenderer.SEAL_SIZE <= end.clip().bottom());
+        }
+    }
+
+    @Test
+    void poseIsDeterministicAndLiftRespectsShortScreens() {
+        var models = models(1);
+        var first = EnvelopeDockLayout.calculate(models, 640, 360, HumanoidArm.RIGHT, 0).placements().getFirst();
+        var rebuilt = EnvelopeDockLayout.calculate(models, 640, 360, HumanoidArm.RIGHT, 0).placements().getFirst();
+        assertEquals(EnvelopePose.animated(first, 1), EnvelopePose.animated(rebuilt, 1));
+        assertEquals(-28, EnvelopePose.animated(first, 1).offsetY());
+        assertNotEquals(EnvelopePose.animated(first, 0).rotation(), EnvelopePose.animated(first, 1).rotation());
+        var shortPlacement = new EnvelopeDockLayout.Placement(models.getFirst(), new UiRect(0, 10, 48, 42));
+        assertEquals(-8, EnvelopePose.animated(shortPlacement, 1).offsetY());
+        assertTrue(EnvelopeDockLayout.calculate(models, 40, 100, HumanoidArm.RIGHT, 0).placements().isEmpty());
+        assertTrue(EnvelopeDockLayout.calculate(List.of(), 320, 180, HumanoidArm.RIGHT, 0).placements().isEmpty());
+    }
+}

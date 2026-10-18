@@ -50,6 +50,6 @@ class DevouredParticipationTest {
         assertFalse(participation.contributesVote(devoured));
         assertFalse(participation.countsTowardVoteThreshold(devoured));
         assertFalse(participation.canSpendDeadYes(devoured));
-        assertTrue(participation.canNominate(devoured));
+        assertFalse(participation.canNominate(devoured));
     }
 }

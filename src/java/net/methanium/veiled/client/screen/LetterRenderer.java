@@ -11,9 +11,10 @@ import net.minecraft.resources.Identifier;
 
 final class LetterRenderer {
     private static final Identifier TEXTURE = Identifier.fromNamespaceAndPath("veiled", "textures/gui/sprites/ui/spritesheets/letter.png");
+    private static final Identifier CLOSE_CORNER = Identifier.fromNamespaceAndPath("veiled", "textures/gui/sprites/ui/letter_close_corner.png");
     private final Map<String, Long> seeds = new HashMap<>();
 
-    void extract(GuiGraphicsExtractor graphics, LetterModel model, UiRect paper) {
+    void extract(GuiGraphicsExtractor graphics, LetterModel model, UiRect paper, boolean hoveredClose) {
         int size = LetterPatches.SIZE;
         if (paper.width() < size * 2 || paper.height() < size * 2) return;
         long seed = seeds.computeIfAbsent(model.id(), id -> ThreadLocalRandom.current().nextLong());
@@ -31,6 +32,11 @@ final class LetterRenderer {
         int[] xs = { paper.left(), paper.right() - size, paper.right() - size, paper.left() };
         int[] ys = { paper.top(), paper.top(), paper.bottom() - size, paper.bottom() - size };
         for (int corner = 0; corner < 4; corner++) {
+            if (corner == 1) {
+                graphics.blit(RenderPipelines.GUI_TEXTURED, CLOSE_CORNER, xs[corner], ys[corner], 0, hoveredClose ? 16 : 0,
+                    16, 16, 16, 16, 16, 32, 0xFFFFFFFF);
+                continue;
+            }
             drawRotated(graphics, LetterPatches.CORNERS[random.nextInt(LetterPatches.CORNERS.length)], xs[corner], ys[corner], corner, size, size);
         }
     }

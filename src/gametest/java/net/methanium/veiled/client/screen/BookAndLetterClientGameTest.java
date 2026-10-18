@@ -77,6 +77,7 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
                     if (!field(screen, "selectedRoleId").equals("general")) {
                         throw new AssertionError("Role description link did not navigate to General");
                     }
+                    screen = exerciseEnvelopeLifecycle(screen);
                     var letters = (LetterStack) field(screen, "letters");
                     @SuppressWarnings("unchecked")
                     var placements = (List<LetterStackLayout.Placement>) field(letters, "placements");
@@ -92,9 +93,8 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
                     int top = front.bounds().top() + inset;
                     // Exercise real scrolling and the explicit hit regions before clicking the link.
                     for (int step = 0; step < 200; step++) {
-                        @SuppressWarnings("unchecked")
-                        var scrolls = (Map<String, Integer>) field(letters, "scrollLines");
-                        int y = top + (span.line() - scrolls.getOrDefault(front.model().id(), 0)) * client.font.lineHeight + 1;
+                        int scroll = ClientLetterPresentationStore.get().state(front.model().id()).scrollLine;
+                        int y = top + (span.line() - scroll) * client.font.lineHeight + 1;
                         if (letters.actionAt(x, y) instanceof LetterAction.OpenRole role && role.roleId().equals("witch")) {
                             screen.mouseClicked(click(x, y), false);
                             if (field(screen, "chapter") != RoleArchetype.ACCOMPLICE || !field(screen, "selectedRoleId").equals("witch")) {
@@ -113,6 +113,35 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
                     }
                     throw new AssertionError("Could not reach the roster role link by scrolling");
                 });
+                world.runOnServer(server -> {
+                    var player = server.getPlayerList().getPlayers().getFirst();
+                    player.getInventory().setItem(0, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE));
+                    player.getInventory().setItem(40, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIRT));
+                    player.inventoryMenu.broadcastChanges();
+                });
+                context.waitFor(client -> client.player.getInventory().getItem(0).is(net.minecraft.world.item.Items.STONE)
+                    && client.player.getOffhandItem().is(net.minecraft.world.item.Items.DIRT));
+                context.runOnClient(client -> {
+                    var screen = (BookAndLetterScreen) client.gui.screen();
+                    int hotbarX = HotbarLayout.x(screen.width);
+                    int hotbarY = HotbarLayout.y(screen.height);
+                    screen.mouseClicked(click(hotbarX + HotbarLayout.hotbarSlotX(0) + 8, hotbarY + HotbarLayout.hotbarSlotY() + 8), false);
+                    screen.mouseReleased(click(hotbarX + HotbarLayout.hotbarSlotX(0) + 8, hotbarY + HotbarLayout.hotbarSlotY() + 8));
+                    if (!screen.getMenu().getCarried().is(net.minecraft.world.item.Items.STONE)) {
+                        throw new AssertionError("Envelope dock swallowed hotbar inventory click");
+                    }
+                    screen.mouseClicked(click(hotbarX + HotbarLayout.hotbarSlotX(0) + 8, hotbarY + HotbarLayout.hotbarSlotY() + 8), false);
+                    screen.mouseReleased(click(hotbarX + HotbarLayout.hotbarSlotX(0) + 8, hotbarY + HotbarLayout.hotbarSlotY() + 8));
+                    int offhandX = hotbarX + HotbarLayout.offhandSlotX(client.player.getMainArm()) + 8;
+                    int offhandY = hotbarY + HotbarLayout.offhandSlotY() + 8;
+                    screen.mouseClicked(click(offhandX, offhandY), false);
+                    screen.mouseReleased(click(offhandX, offhandY));
+                    if (!screen.getMenu().getCarried().is(net.minecraft.world.item.Items.DIRT)) {
+                        throw new AssertionError("Envelope dock swallowed offhand inventory click");
+                    }
+                    screen.mouseClicked(click(offhandX, offhandY), false);
+                    screen.mouseReleased(click(offhandX, offhandY));
+                });
                 world.runOnServer(server -> ServerRuntime.get(server).setRoleEnabled("witch", false));
                 context.waitFor(client -> !ClientBookReferenceState.view().availableRoleIds().contains("witch"));
                 context.runOnClient(client -> {
@@ -125,12 +154,100 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
                         .flatMap(paragraph -> paragraph.spans().stream())
                         .anyMatch(span -> span.action() instanceof LetterAction.OpenRole role && role.roleId().equals("witch"));
                     if (staleLink) throw new AssertionError("Open roster letter did not refresh after a public update");
+                    int scroll = ClientLetterPresentationStore.get().state("roster").scrollLine;
                     screen.onClose();
+                    var rebuilt = new BookAndLetterScreen(client.player, client.gui.screen());
+                    client.gui.setScreen(rebuilt);
+                    if (ClientLetterPresentationStore.get().state("roster").scrollLine != scroll) {
+                        throw new AssertionError("Reopening the book lost the roster scroll position");
+                    }
+                    rebuilt.onClose();
                 });
+                for (int scale : List.of(1, 2)) {
+                    context.runOnClient(client -> {
+                        client.options.guiScale().set(scale);
+                        client.resizeGui();
+                        ClientLetterPresentationStore.get().state("roster").open();
+                        var screen = new BookAndLetterScreen(client.player, client.gui.screen());
+                        client.gui.setScreen(screen);
+                        screen = exerciseEnvelopeLifecycle(screen);
+                        invoke(screen, "closeLetter", new Class<?>[] { String.class }, new Object[] { "roster" });
+                    });
+                    context.waitTick();
+                    context.takeScreenshot("veiled-envelopes-scale-" + scale);
+                    context.runOnClient(client -> client.gui.screen().onClose());
+                }
+                context.runOnClient(client -> exercisePostMatchSummary());
             } finally {
                 world.runOnServer(server -> ServerRuntime.get(server).setRoleEnabled("witch", witchAvailable));
             }
         }
+    }
+
+    private static void exercisePostMatchSummary() {
+        var client = net.minecraft.client.Minecraft.getInstance();
+        var reference = ClientBookReferenceState.view();
+        var result = new net.methanium.veiled.network.view.GameResultView("GOOD", "test", "screen.veiled.result.title",
+            List.of(new net.methanium.veiled.network.view.FinalPlayerView(client.player.getUUID(), "VeiledTest", "chef", "imp", false)));
+        var view = new net.methanium.veiled.network.view.PlayerGameView(java.util.UUID.randomUUID(), client.player.getUUID(),
+            net.methanium.veiled.game.MatchPhase.GAME_END, 1, 0, reference.roles().getFirst(), List.of(), true, false, 0,
+            List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), reference.baseRoster(), null, null, null, null, null, result);
+        ClientGameState.update(view);
+        ClientGameState.clearLiveSession();
+        var screen = new GameResultScreen();
+        client.gui.setScreen(screen);
+        screen.mouseClicked(click(screen.width / 2, screen.height - 48), false);
+        if (!(client.gui.screen() instanceof BookAndLetterScreen book)) throw new AssertionError("Result button did not open letters");
+        @SuppressWarnings("unchecked")
+        var models = (List<LetterModel>) field(book, "letterModels");
+        if (!models.stream().map(LetterModel::kind).toList().equals(List.of(LetterKind.ROSTER, LetterKind.SUMMARY))) {
+            throw new AssertionError("Post-match book retained private letters or omitted the summary");
+        }
+        if (ClientLetterPresentationStore.get().state("match_summary").closed) throw new AssertionError("Summary was not opened");
+        book.onClose();
+        if (client.gui.screen() != screen) throw new AssertionError("Summary did not return to result screen");
+        ClientGameState.clear();
+        screen.onClose();
+    }
+
+    private static BookAndLetterScreen exerciseEnvelopeLifecycle(BookAndLetterScreen screen) {
+        var client = net.minecraft.client.Minecraft.getInstance();
+        var letters = (LetterStack) field(screen, "letters");
+        @SuppressWarnings("unchecked")
+        var placements = (List<LetterStackLayout.Placement>) field(letters, "placements");
+        var placed = placements.getFirst();
+        var paper = placed.bounds();
+        var pose = (LetterPose) invoke(letters, "pose", new Class<?>[] { LetterStackLayout.Placement.class }, new Object[] { placed });
+        double centerX = (paper.left() + paper.right()) / 2.0;
+        double centerY = (paper.top() + paper.bottom()) / 2.0;
+        double dx = paper.right() - 8 - centerX;
+        double dy = paper.top() + 8 - centerY;
+        int x = (int) Math.round(centerX + Math.cos(pose.rotation()) * dx - Math.sin(pose.rotation()) * dy);
+        int y = (int) Math.round(centerY + Math.sin(pose.rotation()) * dx + Math.cos(pose.rotation()) * dy + pose.offsetY());
+        screen.mouseClicked(click(x, y), false);
+        var state = ClientLetterPresentationStore.get().state("roster");
+        if (!state.closed || letters.exposedLetterAt(paper.left() + 24, paper.top() + 24) != null) {
+            throw new AssertionError("Close corner did not remove roster from open papers");
+        }
+        var dock = (EnvelopeDock) field(screen, "envelopes");
+        var layout = (EnvelopeDockLayout.Layout) field(dock, "layout");
+        var rest = layout.placements().getFirst().restingBounds();
+        x = rest.left() + 24;
+        y = rest.top() + 10;
+        if (!"roster".equals(dock.clickableAt(x, y))) throw new AssertionError("Closed roster has no envelope");
+        screen.mouseClicked(new MouseButtonEvent(x, y, new MouseButtonInfo(InputConstants.MOUSE_BUTTON_MIDDLE, 0)), false);
+        if (!state.pinned) throw new AssertionError("Middle-click did not pin envelope");
+        screen.onClose();
+        var rebuilt = new BookAndLetterScreen(client.player, client.gui.screen());
+        client.gui.setScreen(rebuilt);
+        if (!state.closed || !state.pinned || ClientLetterPresentationStore.get().state("roster") != state) {
+            throw new AssertionError("Reopening book lost envelope presentation state");
+        }
+        var rebuiltDock = (EnvelopeDock) field(rebuilt, "envelopes");
+        if (!"roster".equals(rebuiltDock.clickableAt(x, y))) throw new AssertionError("Rebuilt envelope is not clickable");
+        rebuilt.mouseClicked(click(x, y), false);
+        if (state.closed || state.pinned) throw new AssertionError("Opening pinned envelope did not restore paper and clear pin");
+        return rebuilt;
     }
 
     private static MouseButtonEvent click(int x, int y) {

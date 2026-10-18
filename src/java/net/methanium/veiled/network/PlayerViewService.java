@@ -87,7 +87,7 @@ public final class PlayerViewService {
             position(session, viewerId),
             new net.methanium.veiled.network.view.NominationView(
                 session.phase() == MatchPhase.MEETING && session.meeting().state() == MeetingState.DISCUSSION
-                    && nominationsRemaining > 0,
+                    && session.participation().canNominate(viewer) && nominationsRemaining > 0,
                 nominationsRemaining, TargetSpec.publicPlayer(true, true), blockedTargets
             ),
             new net.methanium.veiled.network.view.EarlyEndVoteView(

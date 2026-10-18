@@ -9,12 +9,16 @@ import java.util.Set;
 import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.network.view.BookReferenceView;
 import net.methanium.veiled.network.view.PlayerGameView;
+import net.methanium.veiled.network.view.GameResultView;
 
 final class LetterModelFactory {
-    static final int MAX_LETTERS = 4;
     private LetterModelFactory() {}
 
     static List<LetterModel> build(BookReferenceView reference, PlayerGameView game) {
+        return build(reference, game, game == null ? null : game.result());
+    }
+
+    static List<LetterModel> build(BookReferenceView reference, PlayerGameView game, GameResultView matchResult) {
         List<LetterModel> result = new ArrayList<>();
         if (game != null) result.add(roleLetter(reference, game));
         result.add(rosterLetter(reference, game));
@@ -24,24 +28,26 @@ final class LetterModelFactory {
                 var paragraphs = KnowledgeSentenceFormatter.format(reference, game, gained);
                 result.add(new LetterModel(game.matchId() + ":information", LetterKind.ROLE_INFORMATION, paragraphs));
             }
+            if (game.ownRole().id().equals("hitman") && !game.privateHitmanTargetRoleIds().isEmpty()) {
+                result.add(hitmanLetter(reference, game));
+            }
+            if (game.ownRole().id().equals("hydra")) {
+                result.add(new LetterModel(game.matchId() + ":hydra", LetterKind.HYDRA,
+                    List.of(LetterTextTemplate.translated("ability.veiled.hydra_consensus.description", Map.of()))));
+            }
         }
-        if (result.size() > MAX_LETTERS) throw new IllegalStateException("Book screen supports at most four letters");
+        if (matchResult != null) result.add(summaryLetter(matchResult));
         return List.copyOf(result);
     }
 
     private static LetterModel roleLetter(BookReferenceView reference, PlayerGameView game) {
         List<LetterParagraph> paragraphs = new ArrayList<>();
         paragraphs.add(LetterTextTemplate.translated("letter.veiled.role.you_are", Map.of("role", LetterText.role(reference, game.ownRole().id()))));
+        for (String key : game.ownWinConditions()) {
+            paragraphs.add(LetterTextTemplate.translated("letter.veiled.role.win_condition", Map.of("condition", LetterText.translated(key))));
+        }
         paragraphs.addAll(KnowledgeSentenceFormatter.format(reference, game,
             game.knowledge().stream().filter(entry -> entry.phase() == MatchPhase.STARTING).toList()));
-        if (game.ownRole().id().equals("hitman") && !game.privateHitmanTargetRoleIds().isEmpty()) {
-            paragraphs.add(LetterTextTemplate.translatedList("letter.veiled.role.hitman_contract",
-                game.privateHitmanTargetRoleIds().stream().map(id -> LetterText.role(reference, id)).toList(),
-                "letter.veiled.list.join"));
-            if (!game.privateHitmanCompletedRoleIds().isEmpty()) paragraphs.add(LetterTextTemplate.translatedList(
-                "letter.veiled.role.hitman_completed", game.privateHitmanCompletedRoleIds().stream()
-                    .map(id -> LetterText.role(reference, id)).toList(), "letter.veiled.list.join"));
-        }
         if (game.ownRole().id().equals("hunter") && game.privateHunterTrophies() >= 0) {
             paragraphs.add(LetterTextTemplate.translated("letter.veiled.role.hunter_trophies",
                 Map.of("count", LetterText.number(game.privateHunterTrophies()))));
@@ -60,6 +66,29 @@ final class LetterModelFactory {
                 : LetterTextTemplate.translatedList(key + ".plural", players, "letter.veiled.list.join"));
         }
         return new LetterModel(game.matchId() + ":role", LetterKind.ROLE, paragraphs);
+    }
+
+    private static LetterModel hitmanLetter(BookReferenceView reference, PlayerGameView game) {
+        List<LetterParagraph> paragraphs = new ArrayList<>();
+        paragraphs.add(LetterTextTemplate.translatedList("letter.veiled.role.hitman_contract",
+            game.privateHitmanTargetRoleIds().stream().map(id -> LetterText.role(reference, id)).toList(), "letter.veiled.list.join"));
+        if (!game.privateHitmanCompletedRoleIds().isEmpty()) {
+            paragraphs.add(LetterTextTemplate.translatedList("letter.veiled.role.hitman_completed",
+                game.privateHitmanCompletedRoleIds().stream().map(id -> LetterText.role(reference, id)).toList(), "letter.veiled.list.join"));
+        }
+        return new LetterModel(game.matchId() + ":hitman_contract", LetterKind.HITMAN_CONTRACT, paragraphs);
+    }
+
+    private static LetterModel summaryLetter(GameResultView result) {
+        List<LetterParagraph> paragraphs = new ArrayList<>();
+        paragraphs.add(LetterTextTemplate.translated("letter.veiled.summary.winner", Map.of(
+            "team", LetterSpan.text(net.methanium.veiled.client.ClientText.team(result.winningTeam())))));
+        paragraphs.add(new LetterParagraph(List.of(LetterText.translated(result.descriptionTranslationKey()))));
+        for (var player : result.players()) {
+            paragraphs.add(LetterTextTemplate.translated("letter.veiled.summary.player", Map.of(
+                "player", LetterText.raw(player.name()), "role", LetterSpan.text(GameResultText.roleAndStatus(player)))));
+        }
+        return new LetterModel("match_summary", LetterKind.SUMMARY, paragraphs);
     }
 
     private static LetterModel rosterLetter(BookReferenceView reference, PlayerGameView game) {

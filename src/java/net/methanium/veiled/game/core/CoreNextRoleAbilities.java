@@ -315,9 +315,7 @@ public final class CoreNextRoleAbilities {
 
     private static void registerHitmanProgress() {
         AbilityBuilders.eventTrigger("hitman_progress", AbilityTrigger.ON_DEATH,
-            (session, owner, ability, event) -> event instanceof net.methanium.veiled.game.event.GameEvent.PlayerDied died
-                && !died.player().equals(owner.id()) && died.death().sources().stream().anyMatch(source ->
-                    source.actor().equals(owner.id()) && source.abilityId().equals("hitman_kill")),
+            (session, owner, ability, event) -> event instanceof net.methanium.veiled.game.event.GameEvent.PlayerDied,
             TargetRules.NONE, TargetSpec.none(), net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_OR_DEAD,
             net.methanium.veiled.game.ability.TriggerInteraction.AUTOMATIC,
             net.methanium.veiled.game.ability.PromptVisibility.PRIVATE, (context, intent, effects) -> {

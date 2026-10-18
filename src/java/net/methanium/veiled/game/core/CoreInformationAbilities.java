@@ -43,21 +43,21 @@ final class CoreInformationAbilities {
             return true;
         });
         AbilityBuilders.startInfo("washerwoman_info", DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
-            var reading = candidateTruth(context, RoleArchetype.VILLAGER);
+            var reading = candidateTruth(context, intent.actorId(), RoleArchetype.VILLAGER);
             observe(effects, intent.actorId(), null, ObservationType.CUSTOM,
                 reading.truth(), InformationRecipientPolicy.ALIVE_ONLY,
                 net.methanium.veiled.game.information.PublicInformationDomains.candidateRole(intent.actorId(), RoleArchetype.VILLAGER));
             return true;
         });
         AbilityBuilders.startInfo("librarian_info", DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
-            var reading = candidateTruth(context, RoleArchetype.BURDENER);
+            var reading = candidateTruth(context, intent.actorId(), RoleArchetype.BURDENER);
             observe(effects, intent.actorId(), null, ObservationType.CUSTOM,
                 reading.truth(), InformationRecipientPolicy.ALIVE_ONLY,
                 net.methanium.veiled.game.information.PublicInformationDomains.candidateRole(intent.actorId(), RoleArchetype.BURDENER));
             return true;
         });
         AbilityBuilders.startInfo("investigator_info", DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
-            var reading = candidateTruth(context, RoleArchetype.ACCOMPLICE);
+            var reading = candidateTruth(context, intent.actorId(), RoleArchetype.ACCOMPLICE);
             observe(effects, intent.actorId(), null, ObservationType.CUSTOM,
                 reading.truth(), InformationRecipientPolicy.ALIVE_ONLY,
                 net.methanium.veiled.game.information.PublicInformationDomains.candidateRole(intent.actorId(), RoleArchetype.ACCOMPLICE));
@@ -240,14 +240,16 @@ final class CoreInformationAbilities {
     }
 
     static CandidateReading candidateTruth(net.methanium.veiled.game.action.ResolutionContext context,
-            RoleArchetype archetype) {
+            UUID observer, RoleArchetype archetype) {
         var holders = context.session().players().stream()
+            .filter(player -> !player.id().equals(observer))
             .filter(player -> context.registration().resolve(player.id()).archetype() == archetype).toList();
         if (holders.isEmpty()) {
             return new CandidateReading(InformationValue.candidateNoMatch());
         }
         var holder = context.session().random().choose(holders);
-        var decoys = context.session().players().stream().filter(player -> !player.id().equals(holder.id())).toList();
+        var decoys = context.session().players().stream()
+            .filter(player -> !player.id().equals(observer) && !player.id().equals(holder.id())).toList();
         if (decoys.isEmpty()) throw new IllegalStateException("Candidate information needs a decoy");
         UUID decoy = context.session().random().choose(decoys).id();
         List<UUID> pair = java.util.stream.Stream.of(holder.id(), decoy)

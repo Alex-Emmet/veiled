@@ -14,7 +14,7 @@ public final class ParticipationService {
      * players keep nominating and calling early ends, otherwise the hidden
      * status would leak through disappearing interactions.
      */
-    public boolean canNominate(GamePlayer player) { return true; }
+    public boolean canNominate(GamePlayer player) { return player.alive(); }
     public boolean contributesVote(GamePlayer player) { return player.alive() && !devoured(player); }
     public boolean canSpendDeadYes(GamePlayer player) { return !player.alive() && !devoured(player); }
     public boolean countsTowardVoteThreshold(GamePlayer player) { return contributesVote(player); }

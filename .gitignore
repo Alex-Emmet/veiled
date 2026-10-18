@@ -44,3 +44,35 @@ replay_*.log
 *.hprof
 *.jfr
 *.class
+
+# Nix
+.direnv/
+/result
+/result-*
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Minecraft server state
+/eula.txt
+/server.properties
+/usercache.json
+/ops.json
+/whitelist.json
+/banned-ips.json
+/banned-players.json
+/world/
+/world_nether/
+/world_the_end/
+
+# Veiled runtime data
+/config/veiled/logs/
+/config/veiled/map-transactions/
+/config/veiled/roster.json
+
+# Generated world data
+/veiled-worlds/runtime/
+/veiled-worlds/gametest/
+/veiled-worlds/acoustics/

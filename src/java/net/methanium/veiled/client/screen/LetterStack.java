@@ -17,21 +17,25 @@ final class LetterStack {
     private static final float HOVER_TURN = (float) Math.toRadians(1.25);
     private final LetterRenderer renderer = new LetterRenderer();
     private final List<String> zOrder = new ArrayList<>();
-    private final Map<String, Integer> scrollLines = new HashMap<>();
+    private final ClientLetterPresentationStore presentation;
     private final Map<String, LetterHoverAnimation> hoverAnimations = new HashMap<>();
     private final LongSupplier nanoTime;
     private Map<String, LetterModel> models = Map.of();
     private List<LetterStackLayout.Placement> placements = List.of();
     private int lineHeight;
 
-    LetterStack() { this(System::nanoTime); }
+    LetterStack(ClientLetterPresentationStore presentation) { this(presentation, System::nanoTime); }
 
-    LetterStack(LongSupplier nanoTime) { this.nanoTime = nanoTime; }
+    LetterStack(ClientLetterPresentationStore presentation, LongSupplier nanoTime) {
+        this.presentation = presentation;
+        this.nanoTime = nanoTime;
+    }
+
+    List<String> selectionOrder() { return List.copyOf(zOrder); }
 
     void reconcile(List<LetterModel> incoming) {
         models = incoming.stream().collect(Collectors.toMap(LetterModel::id, model -> model));
         zOrder.removeIf(id -> !models.containsKey(id));
-        scrollLines.keySet().retainAll(models.keySet());
         hoverAnimations.keySet().retainAll(models.keySet());
         for (var model : incoming) {
             if (!zOrder.contains(model.id())) zOrder.add(model.id());
@@ -69,8 +73,8 @@ final class LetterStack {
         }
         placements = LetterStackLayout.place(measured, area, lineHeight);
         for (var placed : placements) {
-            scrollLines.compute(placed.model().id(), (id, scroll) -> placed.letter().scrollable()
-                ? Math.clamp(scroll == null ? 0 : scroll, 0, maxScroll(placed)) : 0);
+            var state = presentation.state(placed.model().id());
+            state.scrollLine = placed.letter().scrollable() ? Math.clamp(state.scrollLine, 0, maxScroll(placed)) : 0;
         }
     }
 
@@ -89,7 +93,7 @@ final class LetterStack {
     }
 
     private int scroll(LetterStackLayout.Placement placed) {
-        return placed == placements.getLast() ? scrollLines.getOrDefault(placed.model().id(), 0) : 0;
+        return placed == placements.getLast() ? presentation.state(placed.model().id()).scrollLine : 0;
     }
 
     private int maxScroll(LetterStackLayout.Placement placed) {
@@ -104,7 +108,7 @@ final class LetterStack {
             var pose = pose(placed);
             graphics.pose().pushMatrix();
             pose.apply(graphics, paper);
-            renderer.extract(graphics, placed.model(), paper);
+            renderer.extract(graphics, placed.model(), paper, closeHovered(placed, mouseX, mouseY));
             var visible = visibleTextBounds(placed);
             var collector = graphics.textRenderer(placed == exposed
                 ? GuiGraphicsExtractor.HoveredTextEffects.TOOLTIP_ONLY : GuiGraphicsExtractor.HoveredTextEffects.NONE);
@@ -185,6 +189,18 @@ final class LetterStack {
 
     record Hit(String letterId, LetterAction action) {}
 
+    private boolean closeHovered(LetterStackLayout.Placement placed, double x, double y) {
+        if (placed != topmostAt(x, y)) return false;
+        var point = localPoint(placed, x, y);
+        var paper = placed.bounds();
+        return new UiRect(paper.right() - 16, paper.top(), paper.right(), paper.top() + 16).contains(point.x, point.y);
+    }
+
+    String closeAt(double x, double y) {
+        var placed = topmostAt(x, y);
+        return placed != null && closeHovered(placed, x, y) ? placed.model().id() : null;
+    }
+
     Hit hitAt(double x, double y) {
         var placed = topmostAt(x, y);
         if (placed == null) return null;
@@ -202,7 +218,7 @@ final class LetterStack {
         if (front == null || front != placements.getLast() || !front.letter().scrollable()) return false;
         int current = scroll(front);
         int next = Math.clamp(current - (int) Math.signum(amount) * 3, 0, maxScroll(front));
-        scrollLines.put(front.model().id(), next);
+        presentation.state(front.model().id()).scrollLine = next;
         return next != current;
     }
 }

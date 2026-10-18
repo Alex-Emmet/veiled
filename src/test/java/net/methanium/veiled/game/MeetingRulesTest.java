@@ -159,12 +159,12 @@ class MeetingRulesTest {
     }
 
     @Test
-    void ghostCanStillNominateAndInterruptEarlyEnd() {
+    void ghostCannotNominateOrInterruptEarlyEnd() {
         player(1).markDead();
         session.callEarlyEnd(id(0));
-        session.nominate(id(1), id(2));
-        assertFalse(session.meeting().earlyEndVoteActive());
-        assertEquals(MeetingState.RETURNING_TO_SEATS, session.meeting().state());
+        assertRejectedNomination(1, 2, "NOMINATOR_CANNOT_NOMINATE");
+        assertTrue(session.meeting().earlyEndVoteActive());
+        assertEquals(MeetingState.DISCUSSION, session.meeting().state());
     }
 
     @Test

@@ -31,6 +31,7 @@ public final class VeiledClient
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             ClientUiState.clear(client);
             ClientGameState.clear();
+            net.methanium.veiled.client.screen.ClientLetterPresentationStore.get().clear();
             ClientRosterSetupState.clear();
             ClientBookReferenceState.clear();
             ClientGameSettingsState.clear();

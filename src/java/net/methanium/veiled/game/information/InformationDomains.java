@@ -107,7 +107,8 @@ public final class InformationDomains {
     public static InformationDomain candidateRole(RoleArchetype archetype, Predicate<GameSession> allowNone) {
         return (session, request) -> {
             List<String> roles = publicRoleIds(session, role -> role.archetype() == archetype);
-            List<UUID> players = session.playersBySeat().stream().map(GamePlayer::id).toList();
+            List<UUID> players = session.playersBySeat().stream().map(GamePlayer::id)
+                .filter(player -> !player.equals(request.observer())).toList();
             List<InformationValue> legal = new ArrayList<>();
             if (allowNone.test(session)) legal.add(InformationValue.candidateNoMatch());
             for (String role : roles) for (int first = 0; first < players.size(); first++)

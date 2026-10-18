@@ -32,7 +32,10 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
     private final RoleBookRenderer bookRenderer = new RoleBookRenderer();
     private final RoleBookDetailRenderer detailRenderer = new RoleBookDetailRenderer();
     private final RoleBookMarkerRenderer markerRenderer = new RoleBookMarkerRenderer();
-    private final LetterStack letters = new LetterStack();
+    private final ClientLetterPresentationStore presentation = ClientLetterPresentationStore.get();
+    private final LetterStack letters = new LetterStack(presentation);
+    private final EnvelopeDock envelopes = new EnvelopeDock(presentation);
+    private List<LetterModel> letterModels = List.of();
     private LetterKind initialLetter;
     private RoleArchetype chapter = RoleArchetype.VILLAGER;
     private RoleBookLayout.Layout bookLayout;
@@ -74,12 +77,79 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
             detailPage = Math.clamp(detailPage, 0, detailPages.body().size() - 1);
             addNavigation(bookLayout.rightPage(), detailPage, detailPages.body().size(), true);
         }
-        letters.reconcile(LetterModelFactory.build(view, ClientGameState.view()));
+        var game = ClientGameState.view();
+        var result = game != null ? game.result() : ClientGameState.lastResult();
+        if (game != null) presentation.setMatch(game.matchId());
+        else if (result == null) presentation.setMatch(null);
+        letterModels = LetterModelFactory.build(view, game, result);
+        presentation.reconcile(letterModels);
+        String requestedId = null;
         if (initialLetter != null) {
-            letters.bringKindToFront(initialLetter);
+            var requested = letterModels.stream().filter(model -> model.kind() == initialLetter).findFirst();
+            if (requested.isPresent()) {
+                requestedId = requested.get().id();
+                presentation.state(requestedId).open();
+            }
             initialLetter = null;
         }
+        refreshLetterLayout(requestedId);
+        if (requestedId != null) letters.bringToFront(requestedId);
         letters.layout(bookLayout.letterArea(), font);
+    }
+
+    private List<LetterModel> openModels() {
+        return letterModels.stream().filter(model -> !presentation.state(model.id()).closed).toList();
+    }
+
+    private List<LetterModel> closedModels() {
+        return letterModels.stream().filter(model -> presentation.state(model.id()).closed).toList();
+    }
+
+    private void enforceOpenLetterCapacity(String preferredId) {
+        var area = bookLayout.letterArea();
+        int inset = LetterStackLayout.TEXT_INSET;
+        int minimumHeight = inset * 2 + font.lineHeight;
+        int allowed = area.height() < minimumHeight || area.width() <= inset * 2 ? 0 : Math.min(
+            1 + area.height() - minimumHeight,
+            1 + (area.width() - inset * 2 - 1) / (RoleBookLayout.SCREEN_MARGIN / 2));
+        var open = new java.util.ArrayList<>(openModels());
+        var order = letters.selectionOrder();
+        while (open.size() > allowed) {
+            var candidate = open.stream().filter(model -> !model.id().equals(preferredId))
+                .min(java.util.Comparator.comparingInt(model -> {
+                    int index = order.indexOf(model.id());
+                    return index < 0 ? Integer.MAX_VALUE : index;
+                })).orElse(open.getFirst());
+            presentation.state(candidate.id()).close();
+            open.remove(candidate);
+        }
+    }
+
+    private void refreshLetterLayout(String preferredId) {
+        enforceOpenLetterCapacity(preferredId);
+        letters.reconcile(openModels());
+        letters.layout(bookLayout.letterArea(), font);
+        envelopes.reconcile(closedModels(), width, height, player.getMainArm());
+    }
+
+    private void openEnvelope(String id) {
+        presentation.state(id).open();
+        refreshLetterLayout(id);
+        letters.bringToFront(id);
+        letters.layout(bookLayout.letterArea(), font);
+        playPageTurnSound();
+    }
+
+    private void closeLetter(String id) {
+        presentation.state(id).close();
+        refreshLetterLayout(null);
+        playPageTurnSound();
+    }
+
+    @Override
+    protected void containerTick() {
+        super.containerTick();
+        envelopes.updateMainArm(player.getMainArm());
     }
 
     private void ensureSelection(BookReferenceView view) {
@@ -198,22 +268,57 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
         super.extractRenderState(graphics, mouseX, mouseY, delta);
         if (bookLayout == null) return;
         if (detailPages != null) detailRenderer.extract(graphics, font, detailPages, detailPage, bookLayout.rightBody());
-        letters.extract(graphics, font, mouseX, mouseY);
-        String hoveredLetter = letters.exposedLetterAt(mouseX, mouseY);
+        envelopes.updateMainArm(player.getMainArm());
+        envelopes.updateHover(mouseX, mouseY);
+        String envelopeId = envelopes.clickableAt(mouseX, mouseY);
+        boolean overEnvelope = envelopeId != null;
+        letters.extract(graphics, font, overEnvelope ? Integer.MIN_VALUE : mouseX, overEnvelope ? Integer.MIN_VALUE : mouseY);
+        envelopes.extract(graphics);
+        String hoveredLetter = overEnvelope ? null : letters.exposedLetterAt(mouseX, mouseY);
         if (hoveredLetter != null && letters.actionAt(mouseX, mouseY) == null) {
-            String hint = !letters.isFront(hoveredLetter) ? "tooltip.veiled.letter.bring_forward"
+            String hint = letters.closeAt(mouseX, mouseY) != null ? "tooltip.veiled.letter.close"
+                : !letters.isFront(hoveredLetter) ? "tooltip.veiled.letter.bring_forward"
                 : letters.frontScrollable() ? "tooltip.veiled.letter.scroll" : null;
             if (hint != null) graphics.setComponentTooltipForNextFrame(font,
                 List.of(Component.translatable(hint)), mouseX, mouseY);
         }
         RoleArchetype hoveredChapter = markerRenderer.at(bookLayout.book(), chapter, mouseX, mouseY);
-        if (hoveredLetter == null && hoveredChapter != null) graphics.setComponentTooltipForNextFrame(font,
+        if (!overEnvelope && hoveredLetter == null && hoveredChapter != null) graphics.setComponentTooltipForNextFrame(font,
             List.of(Component.translatable("archetype.veiled." + hoveredChapter.name().toLowerCase(java.util.Locale.ROOT))), mouseX, mouseY);
+        if (overEnvelope) {
+            var model = letterModels.stream().filter(candidate -> candidate.id().equals(envelopeId)).findFirst().orElseThrow();
+            var tooltip = new java.util.ArrayList<Component>();
+            tooltip.add(Component.translatable("letter.veiled.envelope." + model.kind().name().toLowerCase(java.util.Locale.ROOT)));
+            tooltip.add(Component.translatable("tooltip.veiled.envelope.open"));
+            tooltip.add(Component.translatable(presentation.state(envelopeId).pinned
+                ? "tooltip.veiled.envelope.unpin" : "tooltip.veiled.envelope.pin"));
+            if (envelopes.overflowing()) tooltip.add(Component.translatable("tooltip.veiled.envelope.more"));
+            graphics.setComponentTooltipForNextFrame(font, tooltip, mouseX, mouseY);
+        } else if (envelopes.overflowing() && envelopes.insideDock(mouseX, mouseY)) {
+            graphics.setComponentTooltipForNextFrame(font, List.of(Component.translatable("tooltip.veiled.envelope.more")), mouseX, mouseY);
+        }
     }
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (bookLayout == null || event.button() != InputConstants.MOUSE_BUTTON_LEFT) return super.mouseClicked(event, doubleClick);
+        if (bookLayout == null) return super.mouseClicked(event, doubleClick);
+        envelopes.updateMainArm(player.getMainArm());
+        envelopes.updateHover(event.x(), event.y());
+        String envelopeId = envelopes.clickableAt(event.x(), event.y());
+        if (event.button() == InputConstants.MOUSE_BUTTON_MIDDLE && envelopeId != null) {
+            envelopes.togglePin(envelopeId);
+            return true;
+        }
+        if (event.button() != InputConstants.MOUSE_BUTTON_LEFT) return super.mouseClicked(event, doubleClick);
+        if (envelopeId != null) {
+            openEnvelope(envelopeId);
+            return true;
+        }
+        String closeId = letters.closeAt(event.x(), event.y());
+        if (closeId != null) {
+            closeLetter(closeId);
+            return true;
+        }
         var letterHit = letters.hitAt(event.x(), event.y());
         if (letterHit != null) {
             var action = letterHit.action();
@@ -227,7 +332,7 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
                 }
             } else if (!letters.isFront(letterHit.letterId())) {
                 letters.bringToFront(letterHit.letterId());
-                rebuildWidgets();
+                refreshLetterLayout(null);
             }
             return true;
         }
@@ -249,6 +354,8 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double horizontal, double vertical) {
+        if (envelopes.scroll(mouseX, mouseY, vertical)) return true;
+        if (envelopes.clickableAt(mouseX, mouseY) != null) return true;
         return letters.scroll(mouseX, mouseY, vertical) || super.mouseScrolled(mouseX, mouseY, horizontal, vertical);
     }
 
