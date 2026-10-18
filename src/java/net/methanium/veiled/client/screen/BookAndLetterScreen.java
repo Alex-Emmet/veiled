@@ -12,6 +12,7 @@ import net.methanium.veiled.network.view.RolePublicView;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.ImageButton;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.PlainTextButton;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.components.WidgetSprites;
@@ -44,6 +45,7 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
     private int roleListPage;
     private int detailPage;
     private String selectedRoleId;
+    private Button compactAccess;
 
     public BookAndLetterScreen(Player player) {
         this(player, null, null);
@@ -88,40 +90,46 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
             var requested = letterModels.stream().filter(model -> model.kind() == initialLetter).findFirst();
             if (requested.isPresent()) {
                 requestedId = requested.get().id();
-                presentation.state(requestedId).open();
+                if (maximumOpenLetters() > 0) presentation.state(requestedId).open();
             }
             initialLetter = null;
         }
+        compactAccess = addRenderableWidget(Button.builder(Component.translatable("ui.veiled.letters"), ignored ->
+                minecraft.gui.setScreen(new ClosedLetterSelectorScreen(this, closedModels(), this::openEnvelope)))
+                .bounds(0, 0, Math.min(width, 80), Math.min(height, 20)).build());
         refreshLetterLayout(requestedId);
         if (requestedId != null) letters.bringToFront(requestedId);
         letters.layout(bookLayout.letterArea(), font);
+        if (requestedId != null && maximumOpenLetters() == 0) openEnvelope(requestedId);
     }
 
     private List<LetterModel> openModels() {
         return letterModels.stream().filter(model -> !presentation.state(model.id()).closed).toList();
     }
 
-    private List<LetterModel> closedModels() {
+    List<LetterModel> closedModels() {
         return letterModels.stream().filter(model -> presentation.state(model.id()).closed).toList();
     }
 
-    private void enforceOpenLetterCapacity(String preferredId) {
+    private int maximumOpenLetters() {
         var area = bookLayout.letterArea();
         int inset = LetterStackLayout.TEXT_INSET;
         int minimumHeight = inset * 2 + font.lineHeight;
-        int allowed = area.height() < minimumHeight || area.width() <= inset * 2 ? 0 : Math.min(
+        return area.height() < minimumHeight || area.width() <= inset * 2 ? 0 : Math.max(0, Math.min(
             1 + area.height() - minimumHeight,
-            1 + (area.width() - inset * 2 - 1) / (RoleBookLayout.SCREEN_MARGIN / 2));
-        var open = new java.util.ArrayList<>(openModels());
-        var order = letters.selectionOrder();
-        while (open.size() > allowed) {
-            var candidate = open.stream().filter(model -> !model.id().equals(preferredId))
-                .min(java.util.Comparator.comparingInt(model -> {
-                    int index = order.indexOf(model.id());
-                    return index < 0 ? Integer.MAX_VALUE : index;
-                })).orElse(open.getFirst());
-            presentation.state(candidate.id()).close();
-            open.remove(candidate);
+            1 + (area.width() - inset * 2 - 1) / (RoleBookLayout.SCREEN_MARGIN / 2)));
+    }
+
+    private void enforceOpenLetterCapacity(String preferredId) {
+        var openIds = openModels().stream().map(LetterModel::id).toList();
+        presentation.reconcileOpenOrder(openIds);
+        int allowed = maximumOpenLetters();
+        while (openIds.size() > allowed) {
+            String evict = presentation.openOrder().stream().filter(id -> !id.equals(preferredId))
+                .findFirst().orElse(openIds.getFirst());
+            presentation.state(evict).close();
+            openIds = openModels().stream().map(LetterModel::id).toList();
+            presentation.reconcileOpenOrder(openIds);
         }
     }
 
@@ -130,9 +138,15 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
         letters.reconcile(openModels());
         letters.layout(bookLayout.letterArea(), font);
         envelopes.reconcile(closedModels(), width, height, player.getMainArm());
+        if (compactAccess != null) compactAccess.visible = envelopes.needsCompactAccess();
     }
 
     private void openEnvelope(String id) {
+        if (maximumOpenLetters() == 0) {
+            var model = letterModels.stream().filter(letter -> letter.id().equals(id)).findFirst().orElseThrow();
+            minecraft.gui.setScreen(new LetterReaderScreen(this, model, presentation));
+            return;
+        }
         presentation.state(id).open();
         refreshLetterLayout(id);
         letters.bringToFront(id);
@@ -150,6 +164,7 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
     protected void containerTick() {
         super.containerTick();
         envelopes.updateMainArm(player.getMainArm());
+        if (compactAccess != null) compactAccess.visible = envelopes.needsCompactAccess();
     }
 
     private void ensureSelection(BookReferenceView view) {
@@ -292,10 +307,12 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
             tooltip.add(Component.translatable("tooltip.veiled.envelope.open"));
             tooltip.add(Component.translatable(presentation.state(envelopeId).pinned
                 ? "tooltip.veiled.envelope.unpin" : "tooltip.veiled.envelope.pin"));
-            if (envelopes.overflowing()) tooltip.add(Component.translatable("tooltip.veiled.envelope.more"));
+            if (envelopes.overflowing()) tooltip.add(Component.translatable(envelopes.scrollBlocked()
+                ? "tooltip.veiled.envelope.scroll_blocked" : "tooltip.veiled.envelope.more"));
             graphics.setComponentTooltipForNextFrame(font, tooltip, mouseX, mouseY);
         } else if (envelopes.overflowing() && envelopes.insideDock(mouseX, mouseY)) {
-            graphics.setComponentTooltipForNextFrame(font, List.of(Component.translatable("tooltip.veiled.envelope.more")), mouseX, mouseY);
+            graphics.setComponentTooltipForNextFrame(font, List.of(Component.translatable(envelopes.scrollBlocked()
+                ? "tooltip.veiled.envelope.scroll_blocked" : "tooltip.veiled.envelope.more")), mouseX, mouseY);
         }
     }
 
@@ -370,6 +387,10 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
 
     @Override
     public void refreshFromView() { rebuildWidgets(); }
+
+    LetterModel letter(String id) {
+        return letterModels.stream().filter(model -> model.id().equals(id)).findFirst().orElse(null);
+    }
 
     @Override
     public void onClose() { minecraft.gui.setScreen(back); }

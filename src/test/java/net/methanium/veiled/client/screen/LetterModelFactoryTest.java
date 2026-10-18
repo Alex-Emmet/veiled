@@ -136,12 +136,14 @@ class LetterModelFactoryTest {
             var apparent = net.methanium.veiled.network.RoleViewProjector.project(drunk.apparentDefinition());
             assertEquals("drunk", drunk.definition().id());
             var initial = LetterModelFactory.build(reference, LetterTestViews.game(reference, List.of(starting), apparent));
-            assertEquals(List.of(LetterKind.ROLE, LetterKind.ROSTER), initial.stream().map(LetterModel::kind).toList());
+            assertEquals(List.of(LetterKind.ROLE, LetterKind.ROSTER, LetterKind.INITIAL_INFORMATION), initial.stream().map(LetterModel::kind).toList());
             var letters = LetterModelFactory.build(reference, LetterTestViews.game(reference, List.of(starting, night), apparent));
-            assertEquals(3, letters.size());
+            assertEquals(List.of(LetterKind.ROLE, LetterKind.ROSTER, LetterKind.INITIAL_INFORMATION, LetterKind.ROLE_INFORMATION),
+                letters.stream().map(LetterModel::kind).toList());
             assertEquals("You are the Chef.", KnowledgeSentenceFormatterTest.text(List.of(letters.getFirst().paragraphs().getFirst())));
             assertEquals(List.of(new LetterAction.OpenRole("chef")), KnowledgeSentenceFormatterTest.actions(letters.getFirst().paragraphs()));
-            assertTrue(KnowledgeSentenceFormatterTest.text(letters.getFirst().paragraphs()).contains("7"));
+            assertFalse(KnowledgeSentenceFormatterTest.text(letters.getFirst().paragraphs()).contains("7"));
+            assertTrue(KnowledgeSentenceFormatterTest.text(letters.get(2).paragraphs()).contains("7"));
             assertTrue(KnowledgeSentenceFormatterTest.text(letters.getLast().paragraphs()).contains("night 2"));
             assertTrue(KnowledgeSentenceFormatterTest.text(letters.getLast().paragraphs()).contains("0"));
         }

@@ -177,6 +177,7 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
                     context.takeScreenshot("veiled-envelopes-scale-" + scale);
                     context.runOnClient(client -> client.gui.screen().onClose());
                 }
+                context.runOnClient(client -> LetterInteractionChecks.run());
                 context.runOnClient(client -> exercisePostMatchSummary());
             } finally {
                 world.runOnServer(server -> ServerRuntime.get(server).setRoleEnabled("witch", witchAvailable));
@@ -250,11 +251,11 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
         return rebuilt;
     }
 
-    private static MouseButtonEvent click(int x, int y) {
+    static MouseButtonEvent click(int x, int y) {
         return new MouseButtonEvent(x, y, new MouseButtonInfo(InputConstants.MOUSE_BUTTON_LEFT, 0));
     }
 
-    private static Object field(Object target, String name) {
+    static Object field(Object target, String name) {
         try {
             var field = target.getClass().getDeclaredField(name);
             field.setAccessible(true);
@@ -264,7 +265,7 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
         }
     }
 
-    private static void setField(Object target, String name, Object value) {
+    static void setField(Object target, String name, Object value) {
         try {
             var field = target.getClass().getDeclaredField(name);
             field.setAccessible(true);
@@ -284,7 +285,7 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
         }
     }
 
-    private static Object invoke(Object target, String name, Class<?>[] parameterTypes, Object[] arguments) {
+    static Object invoke(Object target, String name, Class<?>[] parameterTypes, Object[] arguments) {
         try {
             var method = target.getClass().getDeclaredMethod(name, parameterTypes);
             method.setAccessible(true);

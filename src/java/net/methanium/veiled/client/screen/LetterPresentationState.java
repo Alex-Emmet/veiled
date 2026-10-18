@@ -30,6 +30,8 @@ final class LetterPresentationState {
         pinned = false;
     }
 
+    void markRead() { unread = false; }
+
     void togglePin() {
         if (closed) pinned = !pinned;
     }

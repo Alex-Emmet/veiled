@@ -8,6 +8,49 @@ import org.junit.jupiter.api.Test;
 
 class ClientLetterPresentationStoreTest {
     @Test
+    void openOrderSurvivesReconstructionClosingAndReopeningAndResetsWithMatch() {
+        var store = new ClientLetterPresentationStore();
+        store.setMatch(UUID.randomUUID());
+        var role = new LetterModel("role", LetterKind.ROLE, List.of());
+        var roster = new LetterModel("roster", LetterKind.ROSTER, List.of());
+        var info = new LetterModel("info", LetterKind.INITIAL_INFORMATION, List.of());
+        var models = List.of(role, roster, info);
+        store.reconcile(models);
+        store.state("info").open();
+        var original = new LetterStack(store);
+        original.reconcile(models);
+        original.bringToFront("role");
+        var rebuilt = new LetterStack(store);
+        rebuilt.reconcile(models);
+        assertEquals(List.of("roster", "info", "role"), rebuilt.selectionOrder());
+        store.state("role").close();
+        rebuilt.reconcile(List.of(roster, info));
+        assertEquals(List.of("roster", "info"), store.openOrder());
+        store.state("role").open();
+        rebuilt.reconcile(models);
+        assertEquals(List.of("roster", "info", "role"), rebuilt.selectionOrder());
+        store.setMatch(UUID.randomUUID());
+        assertTrue(store.openOrder().isEmpty());
+        store.reconcileOpenOrder(List.of("role"));
+        store.clear();
+        assertTrue(store.openOrder().isEmpty());
+    }
+
+    @Test
+    void independentlyRebuiltEquivalentLettersDoNotBecomeUnread() throws Exception {
+        try (var ignored = new LetterTranslations("en_us")) {
+            var reference = LetterTestViews.reference();
+            var game = LetterTestViews.game(reference, List.of());
+            var store = new ClientLetterPresentationStore();
+            store.reconcile(LetterModelFactory.build(reference, game));
+            store.state("roster").open();
+            store.state("roster").close();
+            store.reconcile(LetterModelFactory.build(LetterTestViews.reference(), game));
+            assertFalse(store.state("roster").unread);
+        }
+    }
+
+    @Test
     void rebuildingPreservesClosedPinnedUnreadAndScrollState() {
         var store = new ClientLetterPresentationStore();
         var match = UUID.randomUUID();

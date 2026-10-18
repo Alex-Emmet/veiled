@@ -35,16 +35,19 @@ final class LetterStack {
 
     void reconcile(List<LetterModel> incoming) {
         models = incoming.stream().collect(Collectors.toMap(LetterModel::id, model -> model));
-        zOrder.removeIf(id -> !models.containsKey(id));
+        var order = presentation.reconcileOpenOrder(incoming.stream().map(LetterModel::id).toList());
+        zOrder.clear();
+        zOrder.addAll(order);
         hoverAnimations.keySet().retainAll(models.keySet());
         for (var model : incoming) {
-            if (!zOrder.contains(model.id())) zOrder.add(model.id());
             hoverAnimations.computeIfAbsent(model.id(), ignored -> new LetterHoverAnimation());
         }
     }
 
     void bringToFront(String id) {
-        if (zOrder.remove(id)) zOrder.add(id);
+        if (!zOrder.remove(id)) return;
+        zOrder.add(id);
+        presentation.bringOpenToFront(id);
     }
 
     boolean isFront(String id) { return !zOrder.isEmpty() && zOrder.getLast().equals(id); }

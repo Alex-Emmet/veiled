@@ -1,6 +1,7 @@
 package net.methanium.veiled.client.screen;
 
 import java.util.HashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -11,6 +12,7 @@ public final class ClientLetterPresentationStore {
     private static final ClientLetterPresentationStore INSTANCE = new ClientLetterPresentationStore();
     private UUID matchId;
     private final Map<String, LetterPresentationState> states = new HashMap<>();
+    private final List<String> openOrder = new ArrayList<>();
 
     ClientLetterPresentationStore() {}
 
@@ -20,18 +22,35 @@ public final class ClientLetterPresentationStore {
         if (!Objects.equals(matchId, incomingMatch)) {
             matchId = incomingMatch;
             states.clear();
+            openOrder.clear();
         }
     }
 
     void reconcile(List<LetterModel> models) {
         var ids = models.stream().map(LetterModel::id).collect(Collectors.toSet());
         states.keySet().retainAll(ids);
+        openOrder.removeIf(id -> !ids.contains(id));
         for (var model : models) {
             states.computeIfAbsent(model.id(), ignored -> new LetterPresentationState(switch (model.kind()) {
                 case ROLE, ROSTER -> false;
                 default -> true;
             })).observe(model);
         }
+    }
+
+    List<String> openOrder() { return List.copyOf(openOrder); }
+
+    List<String> reconcileOpenOrder(List<String> openIds) {
+        var valid = new java.util.HashSet<>(openIds);
+        openOrder.removeIf(id -> !valid.contains(id));
+        for (String id : openIds) {
+            if (!openOrder.contains(id)) openOrder.add(id);
+        }
+        return List.copyOf(openOrder);
+    }
+
+    void bringOpenToFront(String id) {
+        if (openOrder.remove(id)) openOrder.add(id);
     }
 
     LetterPresentationState state(String id) {
@@ -43,5 +62,6 @@ public final class ClientLetterPresentationStore {
     public void clear() {
         matchId = null;
         states.clear();
+        openOrder.clear();
     }
 }

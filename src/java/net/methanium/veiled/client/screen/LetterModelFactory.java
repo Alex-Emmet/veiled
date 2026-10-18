@@ -6,7 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
-import net.methanium.veiled.game.MatchPhase;
+import net.methanium.veiled.network.view.KnowledgeView;
 import net.methanium.veiled.network.view.BookReferenceView;
 import net.methanium.veiled.network.view.PlayerGameView;
 import net.methanium.veiled.network.view.GameResultView;
@@ -23,14 +23,20 @@ final class LetterModelFactory {
         if (game != null) result.add(roleLetter(reference, game));
         result.add(rosterLetter(reference, game));
         if (game != null) {
-            var gained = game.knowledge().stream().filter(entry -> entry.phase() != MatchPhase.STARTING).toList();
-            if (!gained.isEmpty()) {
-                var paragraphs = KnowledgeSentenceFormatter.format(reference, game, gained);
-                result.add(new LetterModel(game.matchId() + ":information", LetterKind.ROLE_INFORMATION, paragraphs));
-            }
+            var groups = LetterKnowledgeRouting.partition(game.knowledge());
+            addKnowledgeLetter(result, reference, game, groups.get(LetterKnowledgeRouting.Group.INITIAL),
+                LetterKind.INITIAL_INFORMATION, "initial_information");
+            addKnowledgeLetter(result, reference, game, groups.get(LetterKnowledgeRouting.Group.DAILY),
+                LetterKind.ROLE_INFORMATION, "information");
+            var team = teamLetter(reference, game, groups.get(LetterKnowledgeRouting.Group.TEAM));
+            if (team != null) result.add(team);
+            addKnowledgeLetter(result, reference, game, groups.get(LetterKnowledgeRouting.Group.SAFE_CLAIMS),
+                LetterKind.SAFE_CLAIMS, "safe_claims");
             if (game.ownRole().id().equals("hitman") && !game.privateHitmanTargetRoleIds().isEmpty()) {
                 result.add(hitmanLetter(reference, game));
             }
+            addKnowledgeLetter(result, reference, game, groups.get(LetterKnowledgeRouting.Group.PROSECUTOR),
+                LetterKind.PROSECUTOR_CONTRACT, "prosecutor_contract");
             if (game.ownRole().id().equals("hydra")) {
                 result.add(new LetterModel(game.matchId() + ":hydra", LetterKind.HYDRA,
                     List.of(LetterTextTemplate.translated("ability.veiled.hydra_consensus.description", Map.of()))));
@@ -40,18 +46,28 @@ final class LetterModelFactory {
         return List.copyOf(result);
     }
 
+    private static void addKnowledgeLetter(List<LetterModel> output, BookReferenceView reference,
+            PlayerGameView game, List<KnowledgeView> entries, LetterKind kind, String suffix) {
+        if (entries.isEmpty()) return;
+        var paragraphs = KnowledgeSentenceFormatter.format(reference, game, entries);
+        if (!paragraphs.isEmpty()) output.add(new LetterModel(game.matchId() + ":" + suffix, kind, paragraphs));
+    }
+
     private static LetterModel roleLetter(BookReferenceView reference, PlayerGameView game) {
         List<LetterParagraph> paragraphs = new ArrayList<>();
         paragraphs.add(LetterTextTemplate.translated("letter.veiled.role.you_are", Map.of("role", LetterText.role(reference, game.ownRole().id()))));
         for (String key : game.ownWinConditions()) {
             paragraphs.add(LetterTextTemplate.translated("letter.veiled.role.win_condition", Map.of("condition", LetterText.translated(key))));
         }
-        paragraphs.addAll(KnowledgeSentenceFormatter.format(reference, game,
-            game.knowledge().stream().filter(entry -> entry.phase() == MatchPhase.STARTING).toList()));
         if (game.ownRole().id().equals("hunter") && game.privateHunterTrophies() >= 0) {
             paragraphs.add(LetterTextTemplate.translated("letter.veiled.role.hunter_trophies",
                 Map.of("count", LetterText.number(game.privateHunterTrophies()))));
         }
+        return new LetterModel(game.matchId() + ":role", LetterKind.ROLE, paragraphs);
+    }
+
+    private static LetterModel teamLetter(BookReferenceView reference, PlayerGameView game, List<KnowledgeView> knowledge) {
+        List<LetterParagraph> paragraphs = new ArrayList<>();
         var teammates = game.badTeamMembers().stream().filter(member -> !member.playerId().equals(game.selfId())).toList();
         for (var archetype : teammates.stream().map(member -> member.archetype()).distinct().toList()) {
             String key = switch (archetype) {
@@ -65,11 +81,23 @@ final class LetterModelFactory {
             paragraphs.add(players.size() == 1 ? LetterTextTemplate.translated(key, Map.of("player", players.getFirst()))
                 : LetterTextTemplate.translatedList(key + ".plural", players, "letter.veiled.list.join"));
         }
-        return new LetterModel(game.matchId() + ":role", LetterKind.ROLE, paragraphs);
+        paragraphs.addAll(KnowledgeSentenceFormatter.format(reference, game, knowledge));
+        return paragraphs.isEmpty() ? null : new LetterModel(game.matchId() + ":team", LetterKind.TEAM_DOSSIER, paragraphs);
     }
 
     private static LetterModel hitmanLetter(BookReferenceView reference, PlayerGameView game) {
         List<LetterParagraph> paragraphs = new ArrayList<>();
+        var rules = game.publicParameters().roleRules().isEmpty()
+            ? reference.publicRoleRules() : game.publicParameters().roleRules();
+        boolean publicContract = rules.stream().filter(rule -> rule.ruleId().equals("hitman_contract"))
+            .flatMap(rule -> rule.arguments().stream()).anyMatch(argument -> argument.name().equals("visibility")
+                && argument.value().equals("letter.veiled.roster.visibility.public"));
+        boolean progress = rules.stream().filter(rule -> rule.ruleId().equals("hitman_progress"))
+            .flatMap(rule -> rule.arguments().stream()).anyMatch(argument -> argument.name().equals("mode")
+                && argument.value().equals("letter.veiled.roster.setting.enabled"));
+        paragraphs.add(LetterTextTemplate.translated("letter.veiled.role.hitman_settings", Map.of(
+            "visibility", LetterText.translated("letter.veiled.roster.visibility." + (publicContract ? "public" : "private")),
+            "confirmation", LetterText.translated("letter.veiled.role.hitman_confirmation." + (progress ? "enabled" : "disabled")))));
         paragraphs.add(LetterTextTemplate.translatedList("letter.veiled.role.hitman_contract",
             game.privateHitmanTargetRoleIds().stream().map(id -> LetterText.role(reference, id)).toList(), "letter.veiled.list.join"));
         if (!game.privateHitmanCompletedRoleIds().isEmpty()) {
@@ -115,6 +143,7 @@ final class LetterModelFactory {
         }
         for (var rule : reference.publicRoleRules()) {
             String owner = rule.ownerRoleId();
+            if (owner.equals("hitman")) continue;
             if (owner.isEmpty()) {
                 paragraphs.add(LetterTextTemplate.translated("letter.veiled.roster." + rule.ruleId(), Map.of()));
                 continue;

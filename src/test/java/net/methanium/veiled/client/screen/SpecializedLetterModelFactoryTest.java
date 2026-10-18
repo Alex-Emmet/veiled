@@ -10,6 +10,40 @@ import org.junit.jupiter.api.Test;
 
 class SpecializedLetterModelFactoryTest {
     @Test
+    void contractOpensWithVisibilityAndConfirmationSettingsInsteadOfRosterRules() throws Exception {
+        for (String locale : List.of("en_us", "de_de")) {
+            try (var ignored = new LetterTranslations(locale)) {
+                for (boolean publicContract : List.of(false, true)) {
+                    for (boolean confirmation : List.of(false, true)) {
+                        var base = LetterTestViews.reference();
+                        var rules = List.of(
+                            new net.methanium.veiled.network.view.PublicRoleRuleView("hitman", "hitman_contract", List.of(
+                                net.methanium.veiled.network.view.PublicRuleArgumentView.number("count", 2),
+                                net.methanium.veiled.network.view.PublicRuleArgumentView.translation("visibility",
+                                    "letter.veiled.roster.visibility." + (publicContract ? "public" : "private")))),
+                            new net.methanium.veiled.network.view.PublicRoleRuleView("hitman", "hitman_progress", List.of(
+                                net.methanium.veiled.network.view.PublicRuleArgumentView.translation("mode",
+                                    "letter.veiled.roster.setting." + (confirmation ? "enabled" : "disabled")))));
+                        var reference = new net.methanium.veiled.network.view.BookReferenceView(base.revision(), base.baseRoster(),
+                            List.of("hitman", "chef"), List.of(), rules, base.roles());
+                        var letters = LetterModelFactory.build(reference, game("hitman", List.of("chef"), List.of()));
+                        var contract = letters.stream().filter(letter -> letter.kind() == LetterKind.HITMAN_CONTRACT).findFirst().orElseThrow();
+                        String header = KnowledgeSentenceFormatterTest.text(List.of(contract.paragraphs().getFirst()));
+                        String expected = locale.equals("en_us")
+                            ? "This contract is " + (publicContract ? "public" : "private") + ". Target confirmation "
+                                + (confirmation ? "will be given" : "won't be given") + "."
+                            : "Dieser Auftrag ist " + (publicContract ? "öffentlich" : "privat") + ". Zielbestätigungen "
+                                + (confirmation ? "werden gegeben" : "werden nicht gegeben") + ".";
+                        assertEquals(expected, header);
+                        var roster = letters.stream().filter(letter -> letter.kind() == LetterKind.ROSTER).findFirst().orElseThrow();
+                        assertEquals(4, roster.paragraphs().size());
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     void hitmanContractUsesOnlyProjectedPrivateTargetsAndIsNotDuplicatedInIdentity() throws Exception {
         for (String locale : List.of("en_us", "de_de")) {
             try (var ignored = new LetterTranslations(locale)) {

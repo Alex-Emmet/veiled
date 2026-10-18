@@ -18,6 +18,35 @@ import net.methanium.veiled.network.view.PlayerGameView;
 
 final class BadTeamPlayerViewTest {
     @Test
+    void projectedKnowledgeStaysPrivateAndRetainsLearnedTargetsAfterRoleChange() {
+        var session = TestSessionFactory.createConfiguredRoles("prosecutor", "imp", "monk");
+        var prosecutor = session.playersBySeat().getFirst();
+        var imp = session.playersBySeat().get(1);
+        var monk = session.playersBySeat().get(2);
+        prosecutor.knowledge().add(new net.methanium.veiled.game.information.KnowledgeEntry(
+            net.methanium.veiled.game.information.ObservationType.CUSTOM,
+            net.methanium.veiled.game.information.InformationSubject.none(),
+            net.methanium.veiled.game.information.InformationValue.player(monk.id()),
+            "prosecutor_target", 0, MatchPhase.STARTING));
+        imp.knowledge().add(new net.methanium.veiled.game.information.KnowledgeEntry(
+            net.methanium.veiled.game.information.ObservationType.ROLE_ABSENT,
+            net.methanium.veiled.game.information.InformationSubject.none(),
+            net.methanium.veiled.game.information.InformationValue.roles(java.util.List.of("chef")),
+            "instigator_safe_claims", 0, MatchPhase.STARTING));
+        var projector = new PlayerViewService();
+        assertEquals(java.util.List.of("prosecutor_target"), projector.build(session, prosecutor.id()).knowledge()
+            .stream().map(entry -> entry.source()).toList());
+        assertEquals(java.util.List.of("instigator_safe_claims"), projector.build(session, imp.id()).knowledge()
+            .stream().map(entry -> entry.source()).toList());
+        assertTrue(projector.build(session, monk.id()).knowledge().isEmpty());
+        assertTrue(projector.build(session, monk.id()).badTeamMembers().isEmpty());
+        session.roles().transform(prosecutor.id(), session.content().role("monk"));
+        var changed = projector.build(session, prosecutor.id());
+        assertEquals("monk", changed.ownRole().id());
+        assertEquals(java.util.List.of("prosecutor_target"), changed.knowledge().stream().map(entry -> entry.source()).toList());
+    }
+
+    @Test
     void badPlayerSeesActualBadTeamButNotRecluse() {
         GameSession session = TestSessionFactory.create(4);
         var players = session.playersBySeat();

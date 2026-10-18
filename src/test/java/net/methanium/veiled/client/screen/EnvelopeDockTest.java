@@ -114,8 +114,26 @@ class EnvelopeDockTest {
         dock.togglePin("letter_0");
         assertTrue(dock.scroll(x, y, -1));
         assertTrue(presentation.state("letter_0").pinned);
+        assertTrue(dock.scrollBlocked());
+        assertEquals("letter_0", dock.clickableAt(x, y));
+        dock.togglePin("letter_0");
         for (int i = 0; i < 40; i++) assertTrue(dock.scroll(x, y, -1));
         assertEquals("letter_29", dock.clickableAt(x, y));
-        assertFalse(dock.scroll(x, 359, -1));
+        assertFalse(dock.scroll(x, 361, -1));
+    }
+
+    @Test
+    void compactAccessIsExposedAndMultiplePinsSurviveViewportResize() {
+        setup(3, 640);
+        dock.togglePin("letter_0");
+        dock.togglePin("letter_2");
+        dock.updateHover(0, 0);
+        finishAnimation(0, 0);
+        assertTrue(presentation.state("letter_0").pinned);
+        assertTrue(presentation.state("letter_2").pinned);
+        dock.reconcile(EnvelopeDockLayoutTest.models(3), 320, 360, HumanoidArm.RIGHT);
+        assertTrue(dock.needsCompactAccess());
+        dock.reconcile(EnvelopeDockLayoutTest.models(3), 40, 360, HumanoidArm.RIGHT);
+        assertTrue(dock.needsCompactAccess());
     }
 }

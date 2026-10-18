@@ -13,7 +13,9 @@ final class EnvelopeDockLayout {
     static final int MIN_STEP = 16;
 
     record Placement(LetterModel model, UiRect restingBounds) {}
-    record Layout(List<Placement> placements, UiRect clip, int firstVisible, int total, int horizontalStep, boolean aboveHotbar) {}
+    record Layout(List<Placement> placements, UiRect clip, int firstVisible, int total, int horizontalStep, boolean aboveHotbar) {
+        boolean compact() { return total > 0 && placements.isEmpty(); }
+    }
 
     private EnvelopeDockLayout() {}
 
@@ -26,9 +28,8 @@ final class EnvelopeDockLayout {
         else rightStart += HotbarLayout.OFFHAND_FRAME_WIDTH;
         int rightSpace = Math.max(0, screenWidth - SCREEN_MARGIN - rightStart);
         int leftSpace = Math.max(0, leftEnd - SCREEN_MARGIN);
-        int minimumWidth = EnvelopeRenderer.WIDTH + (count - 1) * MIN_STEP;
-        boolean useRight = rightSpace >= minimumWidth;
-        boolean useLeft = !useRight && leftSpace >= minimumWidth;
+        boolean useRight = rightSpace >= EnvelopeRenderer.WIDTH;
+        boolean useLeft = !useRight && leftSpace >= EnvelopeRenderer.WIDTH;
         boolean aboveHotbar = !useRight && !useLeft;
         int available = aboveHotbar ? screenWidth - SCREEN_MARGIN * 2 : useRight ? rightSpace : leftSpace;
         if (available < EnvelopeRenderer.WIDTH) {

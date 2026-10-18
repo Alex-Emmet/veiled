@@ -34,11 +34,11 @@ class EnvelopeDockLayoutTest {
     }
 
     @Test
-    void narrowScreensUseClippedScrollableFallbackInStableOrder() {
+    void overflowingDockKeepsPreferredSideInStableOrder() {
         var models = models(30);
         var layout = EnvelopeDockLayout.calculate(models, 320, 180, HumanoidArm.RIGHT, 0);
-        assertTrue(layout.aboveHotbar());
-        assertEquals(HotbarLayout.chromeTop(180), layout.clip().bottom());
+        assertFalse(layout.aboveHotbar());
+        assertEquals(180, layout.clip().bottom());
         assertTrue(layout.placements().size() < models.size());
         assertTrue(layout.horizontalStep() >= EnvelopeDockLayout.MIN_STEP);
         var end = EnvelopeDockLayout.calculate(models, 320, 180, HumanoidArm.RIGHT, 100);
@@ -51,6 +51,19 @@ class EnvelopeDockLayoutTest {
             assertEquals(20, end.clip().bottom() - bounds.top());
             assertTrue(bounds.top() + EnvelopeRenderer.SEAL_Y + EnvelopeRenderer.SEAL_SIZE <= end.clip().bottom());
         }
+    }
+
+    @Test
+    void fallbackOnlyUsedWhenNeitherSideFitsAndCompactAccessWhenNoEnvelopeFits() {
+        var fallback = EnvelopeDockLayout.calculate(models(30), 280, 180, HumanoidArm.RIGHT, 0);
+        assertTrue(fallback.aboveHotbar());
+        assertFalse(fallback.placements().isEmpty());
+        assertEquals(HotbarLayout.chromeTop(180), fallback.clip().bottom());
+        assertTrue(EnvelopeDockLayout.calculate(models(1), 40, 100, HumanoidArm.RIGHT, 0).compact());
+        assertFalse(EnvelopeDockLayout.calculate(List.of(), 40, 100, HumanoidArm.RIGHT, 0).compact());
+        var one = EnvelopeDockLayout.calculate(models(1), 320, 180, HumanoidArm.RIGHT, 0);
+        var many = EnvelopeDockLayout.calculate(models(30), 320, 180, HumanoidArm.RIGHT, 0);
+        assertEquals(one.placements().getFirst().restingBounds(), many.placements().getFirst().restingBounds());
     }
 
     @Test

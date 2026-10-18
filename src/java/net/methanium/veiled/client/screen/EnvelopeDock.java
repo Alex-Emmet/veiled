@@ -21,6 +21,7 @@ final class EnvelopeDock {
     private HumanoidArm mainArm;
     private String hoveredId;
     private int firstVisible;
+    private boolean scrollBlocked;
 
     EnvelopeDock(ClientLetterPresentationStore presentation) { this(presentation, System::nanoTime); }
 
@@ -30,6 +31,7 @@ final class EnvelopeDock {
     }
 
     void reconcile(List<LetterModel> closed, int width, int height, HumanoidArm arm) {
+        scrollBlocked = false;
         closedModels = List.copyOf(closed);
         screenWidth = width;
         screenHeight = height;
@@ -40,6 +42,20 @@ final class EnvelopeDock {
         if (!ids.contains(hoveredId)) hoveredId = null;
         layout = EnvelopeDockLayout.calculate(closed, width, height, arm, firstVisible);
         firstVisible = layout.firstVisible();
+        int visible = layout.placements().size();
+        if (visible > 0 && !keepsPinsVisible(firstVisible, visible)) {
+            int minimum = 0;
+            int maximum = closed.size() - visible;
+            for (int index = 0; index < closed.size(); index++) {
+                if (!presentation.state(closed.get(index).id()).pinned) continue;
+                minimum = Math.max(minimum, index - visible + 1);
+                maximum = Math.min(maximum, index);
+            }
+            if (minimum <= maximum) {
+                firstVisible = Math.clamp(firstVisible, minimum, maximum);
+                layout = EnvelopeDockLayout.calculate(closed, width, height, arm, firstVisible);
+            }
+        }
     }
 
     void updateMainArm(HumanoidArm arm) {
@@ -116,6 +132,7 @@ final class EnvelopeDock {
     }
 
     void togglePin(String id) {
+        scrollBlocked = false;
         presentation.state(id).togglePin();
         if (!presentation.state(id).pinned) return;
         int index = -1;
@@ -137,9 +154,27 @@ final class EnvelopeDock {
 
     boolean overflowing() { return layout != null && layout.total() > layout.placements().size(); }
 
+    boolean needsCompactAccess() {
+        return layout != null && (layout.compact() || !keepsPinsVisible(firstVisible, layout.placements().size()));
+    }
+
+    boolean scrollBlocked() { return scrollBlocked; }
+
+    private boolean keepsPinsVisible(int candidateFirst, int visibleCount) {
+        for (int index = 0; index < closedModels.size(); index++) {
+            if (presentation.state(closedModels.get(index).id()).pinned
+                    && (index < candidateFirst || index >= candidateFirst + visibleCount)) return false;
+        }
+        return true;
+    }
+
     boolean scroll(double x, double y, double amount) {
         if (!insideDock(x, y) || !overflowing() || amount == 0) return false;
-        firstVisible = Math.clamp(firstVisible + (amount > 0 ? -1 : 1), 0, layout.total() - layout.placements().size());
+        int visible = layout.placements().size();
+        int candidate = Math.clamp(firstVisible + (amount > 0 ? -1 : 1), 0, layout.total() - visible);
+        scrollBlocked = candidate != firstVisible && !keepsPinsVisible(candidate, visible);
+        if (candidate == firstVisible || scrollBlocked) return true;
+        firstVisible = candidate;
         reconcile(closedModels, screenWidth, screenHeight, mainArm);
         return true;
     }
