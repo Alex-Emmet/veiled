@@ -33,7 +33,12 @@ final class AcousticDiagnostics {
         var trace = runtime.trace(speaker.getUUID(), listener.getUUID());
         long borders = trace.path().stream().filter(pos -> runtime.topology().typeAt(pos) == AcousticCellType.ROOM_BORDER).count();
         long portals = trace.path().stream().filter(pos -> runtime.topology().typeAt(pos) == AcousticCellType.PORTAL).count();
+        var speakerRoom = runtime.locateNightRoom(speaker);
+        var listenerRoom = runtime.locateNightRoom(listener);
         return List.of(speaker.getName().getString() + " -> " + listener.getName().getString(),
+            "Acoustic mode: " + runtime.mode(),
+            "Speaker room: " + (speakerRoom == null ? "none" : speakerRoom.value()),
+            "Listener room: " + (listenerRoom == null ? "none" : listenerRoom.value()),
             "cost: " + (cost == AcousticConstants.IMPASSABLE ? "blocked" : cost + " / " + AcousticConstants.MAX_HEARING_COST),
             "audible: " + (runtime.voiceSnapshot().canHear(speaker.getUUID(), listener.getUUID()) ? "yes" : "no"),
             "portal revision: " + runtime.portalRevision(),

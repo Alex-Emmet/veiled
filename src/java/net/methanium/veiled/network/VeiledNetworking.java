@@ -32,6 +32,10 @@ public final class VeiledNetworking {
     private VeiledNetworking() {}
 
     public static void registerPayloadTypes() {
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.LobbySetupAccessPayload.TYPE,
+            net.methanium.veiled.network.payload.LobbySetupAccessPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.SetLobbyParticipantStatePayload.TYPE,
+            net.methanium.veiled.network.payload.SetLobbyParticipantStatePayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(MatchSetupPayload.TYPE, MatchSetupPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(RequestMatchSetupPayload.TYPE, RequestMatchSetupPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(SelectMatchMapPayload.TYPE, SelectMatchMapPayload.CODEC);
@@ -131,6 +135,19 @@ public final class VeiledNetworking {
     }
 
     public static void registerServerReceivers() {
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.SetLobbyParticipantStatePayload.TYPE,
+            (payload, context) -> {
+                var player = context.player();
+                if (!VeiledPermissions.canAdminister(player.createCommandSourceStack())) {
+                    sendFailure(player, "set_lobby_participant", "PERMISSION_DENIED"); return;
+                }
+                try {
+                    var manager = ServerRuntime.get(context.server());
+                    if (manager.waitingPlayerStatuses().stream().noneMatch(status -> status.playerId().equals(payload.playerId())))
+                        throw new GameRuleException("UNKNOWN_PLAYER");
+                    manager.setWaitingJoinState(payload.playerId(), manager.knownPlayerName(payload.playerId()), payload.state());
+                } catch (RuntimeException exception) { sendFailure(player, "set_lobby_participant", exception); }
+            });
         ServerPlayNetworking.registerGlobalReceiver(RequestMatchSetupPayload.TYPE, (payload, context) -> {
             var player = context.player();
             if (!VeiledPermissions.canAdminister(player.createCommandSourceStack())) {
@@ -138,7 +155,10 @@ public final class VeiledNetworking {
             }
             try {
                 var manager = ServerRuntime.get(context.server());
-                ServerPlayNetworking.send(player, new MatchSetupPayload(manager.matchSetupView(), false));
+                if (!manager.canOpenLobbySetup(player)) {
+                    sendFailure(player, "request_match_setup", "PERMISSION_DENIED"); return;
+                }
+                manager.sendSetupSnapshot(player);
             } catch (RuntimeException exception) { sendFailure(player, "request_match_setup", exception); }
         });
         ServerPlayNetworking.registerGlobalReceiver(SelectMatchMapPayload.TYPE, (payload, context) -> {
@@ -178,12 +198,17 @@ public final class VeiledNetworking {
                     }
                     if (!(payload.action() instanceof net.methanium.veiled.map.MapEditorAction.Goto)
                             && status.draftRevision() != payload.revision()) {
+                        manager.mapAdmin().publishWorkspaceChanged(manager.mapAdmin().workspaceFor(player.getUUID()));
                         throw new GameRuleException("MAP_EDITOR_STALE_ACTION");
                     }
                     switch (payload.action()) {
                          case net.methanium.veiled.map.MapEditorAction.Save ignored ->
                              reportMapSave(player, manager.saveMapEditor(player), "command.veiled.maps.saved");
-                        case net.methanium.veiled.map.MapEditorAction.SaveDraft ignored -> manager.saveMapDraft(player);
+                         case net.methanium.veiled.map.MapEditorAction.SaveDraft ignored ->
+                             reportMapSave(player, manager.saveMapDraft(player), "command.veiled.maps.draft_saved");
+                         case net.methanium.veiled.map.MapEditorAction.SaveDraftAndExit ignored ->
+                             reportMapSave(player, manager.saveDraftAndExitMapEditor(player), "command.veiled.maps.draft_saved_closed");
+                         case net.methanium.veiled.map.MapEditorAction.Exit ignored -> manager.exitMapEditor(player);
                          case net.methanium.veiled.map.MapEditorAction.SaveAndExit ignored ->
                              reportMapSave(player, manager.saveAndExitMapEditor(player), "command.veiled.maps.saved_closed");
                         case net.methanium.veiled.map.MapEditorAction.Cancel ignored -> manager.cancelMapEditor(player);

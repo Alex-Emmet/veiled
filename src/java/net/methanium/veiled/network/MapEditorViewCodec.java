@@ -39,6 +39,10 @@ public final class MapEditorViewCodec {
         buffer.writeBoolean(view.dirty());
         buffer.writeBoolean(view.canUndo());
         buffer.writeBoolean(view.canRedo());
+        buffer.writeVarInt(view.editorNames().size());
+        view.editorNames().forEach(buffer::writeUtf);
+        buffer.writeBoolean(view.saving());
+        buffer.writeUtf(view.undoAuthor());
         buffer.writeVarInt(view.slots().size());
         for (MapEditorSlotView slot : view.slots()) {
             buffer.writeVarInt(slot.index());
@@ -77,6 +81,11 @@ public final class MapEditorViewCodec {
         boolean dirty = buffer.readBoolean();
         boolean canUndo = buffer.readBoolean();
         boolean canRedo = buffer.readBoolean();
+        int editorCount = readSize(buffer);
+        List<String> editors = new ArrayList<>(editorCount);
+        for (int i = 0; i < editorCount; i++) editors.add(buffer.readUtf());
+        boolean saving = buffer.readBoolean();
+        String undoAuthor = buffer.readUtf();
         int slotCount = readSize(buffer);
         List<MapEditorSlotView> slots = new ArrayList<>(slotCount);
         for (int index = 0; index < slotCount; index++) {
@@ -97,7 +106,7 @@ public final class MapEditorViewCodec {
             issues.add(new MapEditorIssueView(severity, code, path, arguments, category, target));
         }
         return new MapEditorView(sessionId, draftRevision, viewRevision, mapId, displayName, levelId, area, vertical, day, slots, executions, issues,
-            meeting, dirty, canUndo, canRedo, gameDefaults);
+            meeting, dirty, canUndo, canRedo, gameDefaults, editors, saving, undoAuthor);
     }
 
     private static void writeRegion(RegistryFriendlyByteBuf buffer, MapEditorRegionView region) {

@@ -9,7 +9,8 @@ import net.methanium.veiled.server.VeiledOperationException;
 
 public final class EditorRuntimeRegistry {
     private final Map<UUID, RuntimeMap> runtimes = new HashMap<>();
-    private final Map<UUID, Long> worldRevisions = new HashMap<>();
+    private final Map<String, Long> worldRevisions = new HashMap<>();
+    private final Map<String, UUID> workspaceIds = new HashMap<>();
 
     public RuntimeMap require(UUID editor) {
         RuntimeMap runtime = runtimes.get(editor);
@@ -26,23 +27,37 @@ public final class EditorRuntimeRegistry {
     }
 
     public void bind(UUID editor, RuntimeMap runtime) {
+        bind(editor, runtime, workspaceIds.getOrDefault(runtime.runtimeId(), UUID.randomUUID()));
+    }
+
+    public void bind(UUID editor, RuntimeMap runtime, UUID workspaceId) {
+        UUID existing = workspaceIds.get(runtime.runtimeId());
+        if (existing != null && !existing.equals(workspaceId)) throw new IllegalStateException("Runtime belongs to another workspace");
         if (runtimes.putIfAbsent(editor, runtime) != null) {
             throw new IllegalStateException("Editor already owns a runtime");
         }
-        worldRevisions.put(editor, 0L);
+        workspaceIds.putIfAbsent(runtime.runtimeId(), workspaceId);
+        worldRevisions.putIfAbsent(runtime.runtimeId(), 0L);
+        EditorWorldMutationTracker.bind(runtime, this);
     }
 
-    public long worldRevision(UUID editor) { return worldRevisions.getOrDefault(editor, 0L); }
+    public long worldRevision(UUID editor) { return worldRevision(runtimes.get(editor)); }
+    public long worldRevision(RuntimeMap runtime) { return runtime == null ? 0L : worldRevisions.getOrDefault(runtime.runtimeId(), 0L); }
+    public void markWorldChanged(RuntimeMap runtime) { worldRevisions.merge(runtime.runtimeId(), 1L, Long::sum); }
+    public void released(RuntimeMap runtime) {
+        worldRevisions.remove(runtime.runtimeId());
+        workspaceIds.remove(runtime.runtimeId());
+        EditorWorldMutationTracker.release(runtime);
+    }
+    public UUID workspaceId(RuntimeMap runtime) { return java.util.Objects.requireNonNull(workspaceIds.get(runtime.runtimeId())); }
     public void markWorldChanged(UUID editor) {
-        if (runtimes.containsKey(editor)) worldRevisions.merge(editor, 1L, Long::sum);
+        if (runtimes.containsKey(editor)) markWorldChanged(runtimes.get(editor));
     }
 
     public RuntimeMap get(UUID editor) { return runtimes.get(editor); }
-    public RuntimeMap remove(UUID editor) { worldRevisions.remove(editor); return runtimes.remove(editor); }
+    public RuntimeMap remove(UUID editor) { return runtimes.remove(editor); }
     public boolean remove(UUID editor, RuntimeMap runtime) {
-        if (!runtimes.remove(editor, runtime)) return false;
-        worldRevisions.remove(editor);
-        return true;
+        return runtimes.remove(editor, runtime);
     }
     public boolean hasAny() { return !runtimes.isEmpty(); }
     public int size() { return runtimes.size(); }

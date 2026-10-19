@@ -37,30 +37,35 @@ public final class MapEditorWorldController {
     private static final class PendingMapSave {
         final MapSaveRequest request;
         final RuntimeMap runtime;
-        final long startedTick;
         CompletableFuture<net.methanium.veiled.acoustic.AcousticTopology> compilation;
         CompletableFuture<Void> result;
 
-        PendingMapSave(MapSaveRequest request, RuntimeMap runtime, long startedTick) {
+        PendingMapSave(MapSaveRequest request, RuntimeMap runtime) {
             this.request = request;
             this.runtime = runtime;
-            this.startedTick = startedTick;
         }
     }
 
-    public boolean hasPendingSave(UUID editor) { return pendingSaves.containsKey(editor); }
+    public boolean hasPendingSave(UUID editor) {
+        var workspace = maps.workspaceFor(editor);
+        return workspace != null && pendingSaves.containsKey(workspace.id());
+    }
 
     public java.util.List<String> saveDiagnostics() {
         return pendingSaves.values().stream().map(save -> {
             var request = save.request;
             var key = net.methanium.veiled.acoustic.AcousticCompilationKey.editor(save.runtime.runtimeId(),
-                request.draftRevision(), request.worldRevision());
+                 request.documentRevision(), request.worldRevision());
             var progress = worlds.editorAcousticProgress(key);
-            return "map save=" + request.definition().id() + ", progress=" + progress.map(Object::toString).orElse("finishing");
+            return "map save=" + request.definition().id() + ", stage=" + maps.workspace(request.workspaceId()).saveState()
+                + ", document revision=" + request.documentRevision() + ", world revision=" + request.worldRevision()
+                + ", elapsed ms=" + maps.workspace(request.workspaceId()).saveStageElapsedNanos() / 1_000_000
+                + ", progress=" + progress.map(Object::toString).orElse("finishing");
         }).toList();
     }
 
     private static final class PendingEditor {
+        final UUID id = UUID.randomUUID();
         final ServerPlayer editor;
         final String mapId;
         RuntimeMap runtime;
@@ -68,6 +73,7 @@ public final class MapEditorWorldController {
         CompletableFuture<Void> ready;
         final java.util.function.Consumer<RuntimeMap> open;
         final boolean prepare;
+        final Map<UUID, ServerPlayer> waiting = new java.util.LinkedHashMap<>();
         boolean cancelled;
 
         PendingEditor(ServerPlayer editor, String mapId, CompletableFuture<RuntimeMap> created,
@@ -77,6 +83,7 @@ public final class MapEditorWorldController {
             this.created = created;
             this.open = open;
             this.prepare = prepare;
+            waiting.put(editor.getUUID(), editor);
         }
     }
 
@@ -93,8 +100,20 @@ public final class MapEditorWorldController {
     }
 
     public void open(ServerPlayer editor, String mapId) {
-        requireNoPending(editor, mapId);
+        if (hasPendingPreparation(editor.getUUID())) throw VeiledOperationException.translated("error.veiled.map.editor_world_loading");
         maps.requireCanEdit(editor, mapId);
+        var workspace = maps.workspace(mapId);
+        if (workspace != null && workspace.state() != MapEditorWorkspace.State.LOADING) {
+            workspace.requireEditable();
+            openExistingEditor(editor, mapId, workspace.runtime(), workspace.document().draft().build());
+            return;
+        }
+        var loading = pending.values().stream().filter(work -> work.mapId.equals(mapId) && work.prepare).findFirst();
+        if (loading.isPresent()) {
+            if (loading.get().cancelled) throw VeiledOperationException.translated("error.veiled.map.preparing_for_edit");
+            loading.get().waiting.put(editor.getUUID(), editor);
+            return;
+        }
         MapDefinition definition = repository.requireEditable(mapId);
         if (MapDefinitionMigration.isLegacyWorldReference(definition)) {
             throw VeiledOperationException.translated("error.veiled.map.legacy_dimension_reference",
@@ -104,8 +123,14 @@ public final class MapEditorWorldController {
             throw VeiledOperationException.translated("error.veiled.map.missing_template",
                 mapId, definition.worldTemplateId() + "@" + definition.revision());
         }
-        queue(editor, mapId, worlds.createEditorWorldAsync(definition, editor.getUUID()),
-            runtime -> openExistingEditor(editor, mapId, runtime, definition));
+        workspace = maps.reserveWorkspace(definition);
+        try {
+            queue(editor, mapId, worlds.createEditorWorldAsync(definition, workspace.id()),
+                runtime -> openExistingEditor(editor, mapId, runtime, definition));
+        } catch (RuntimeException failure) {
+            maps.forgetIdleWorkspace(workspace);
+            throw failure;
+        }
     }
 
     public void migrateLegacy(ServerPlayer administrator, String mapId) {
@@ -128,15 +153,17 @@ public final class MapEditorWorldController {
     public void create(ServerPlayer editor, String mapId, double radius) {
         requireNoPending(editor, mapId);
         maps.requireCanCreate(editor, mapId);
-        queue(editor, mapId, worlds.createNewEditorWorldAsync(mapId, editor.getUUID(), radius),
-            runtime -> initializeNewEditor(editor, mapId, runtime));
+        UUID workspaceId = UUID.randomUUID();
+        queue(editor, mapId, worlds.createNewEditorWorldAsync(mapId, workspaceId, radius),
+            runtime -> initializeNewEditor(editor, mapId, runtime, workspaceId));
     }
 
     public void create(ServerPlayer editor, String mapId, double radius, net.methanium.veiled.world.WorldSource source) {
         requireNoPending(editor, mapId);
         maps.requireCanCreate(editor, mapId);
-        queue(editor, mapId, worlds.createNewEditorWorldAsync(mapId, editor.getUUID(), radius, source),
-            runtime -> initializeNewEditor(editor, mapId, runtime));
+        UUID workspaceId = UUID.randomUUID();
+        queue(editor, mapId, worlds.createNewEditorWorldAsync(mapId, workspaceId, radius, source),
+            runtime -> initializeNewEditor(editor, mapId, runtime, workspaceId));
     }
 
     public void cloneMap(ServerPlayer editor, String sourceId, String targetId) {
@@ -146,9 +173,10 @@ public final class MapEditorWorldController {
         if (worlds.templateState(source) != net.methanium.veiled.world.WorldState.AVAILABLE) {
             throw VeiledOperationException.translated("error.veiled.map.source_template_unavailable");
         }
-        queue(editor, targetId, worlds.createForkEditorWorldAsync(source, targetId, editor.getUUID()), runtime -> {
+        UUID workspaceId = UUID.randomUUID();
+        queue(editor, targetId, worlds.createForkEditorWorldAsync(source, targetId, workspaceId), runtime -> {
             MapDraft draft = MapDraft.fork(targetId, source);
-            runtimes.bind(editor.getUUID(), runtime);
+            runtimes.bind(editor.getUUID(), runtime, workspaceId);
             try {
                 maps.create(editor, draft);
             } catch (RuntimeException failure) {
@@ -166,10 +194,10 @@ public final class MapEditorWorldController {
             Math.min(level.getMaxY(), floorY + VerticalPlayBounds.DEFAULT_MARGIN));
     }
 
-    private void initializeNewEditor(ServerPlayer editor, String mapId, RuntimeMap runtime) {
+    private void initializeNewEditor(ServerPlayer editor, String mapId, RuntimeMap runtime, UUID workspaceId) {
         PositionRegion spawn = worlds.finishNewEditorWorld(runtime);
         MapDefinition initial = runtime.definition();
-        runtimes.bind(editor.getUUID(), runtime);
+        runtimes.bind(editor.getUUID(), runtime, workspaceId);
         try {
             maps.create(editor, mapId, initial.worldTemplateId(),
                 new CircularPlayArea(spawn.x(), spawn.z(), initial.playArea().radius()),
@@ -185,7 +213,9 @@ public final class MapEditorWorldController {
     private void openExistingEditor(ServerPlayer editor, String mapId,
             RuntimeMap runtime, MapDefinition definition) {
         UUID id = editor.getUUID();
-        runtimes.bind(id, runtime);
+        var workspace = maps.workspace(mapId);
+        if (workspace == null) runtimes.bind(id, runtime);
+        else runtimes.bind(id, runtime, workspace.id());
         try {
             maps.edit(editor, mapId);
         } catch (RuntimeException failure) {
@@ -199,7 +229,7 @@ public final class MapEditorWorldController {
     }
 
     private void requireNoPending(ServerPlayer editor, String mapId) {
-        if (pending.containsKey(editor.getUUID())) throw VeiledOperationException.translated("error.veiled.map.editor_world_loading");
+        if (hasPendingPreparation(editor.getUUID())) throw VeiledOperationException.translated("error.veiled.map.editor_world_loading");
         if (pending.values().stream().anyMatch(value -> value.mapId.equals(mapId))) {
             throw VeiledOperationException.translated("error.veiled.map.preparing_for_edit");
         }
@@ -213,7 +243,7 @@ public final class MapEditorWorldController {
     private void queue(ServerPlayer editor, String mapId, CompletableFuture<RuntimeMap> created,
             java.util.function.Consumer<RuntimeMap> open, boolean prepare) {
         PendingEditor work = new PendingEditor(editor, mapId, created, open, prepare);
-        pending.put(editor.getUUID(), work);
+        pending.put(work.id, work);
         work.ready = created.thenCompose(runtime -> {
             work.runtime = runtime;
             CompletableFuture<Void> ready = new CompletableFuture<>();
@@ -239,21 +269,43 @@ public final class MapEditorWorldController {
 
     public void tick() {
         for (var save : java.util.List.copyOf(pendingSaves.values())) {
-            if (server.getTickCount() - save.startedTick > worlds.preparationTimeouts().acousticTicks()) {
-                save.result.completeExceptionally(VeiledOperationException.translated("error.veiled.map.acoustic_compilation_timeout"));
-                worlds.cancelPreparation(save.runtime);
+            if (save.compilation != null && !save.compilation.isDone()) {
+                var workspace = maps.workspace(save.request.workspaceId());
+                var key = net.methanium.veiled.acoustic.AcousticCompilationKey.editor(save.runtime.runtimeId(),
+                    save.request.documentRevision(), save.request.worldRevision());
+                worlds.editorAcousticProgress(key).ifPresent(progress -> workspace.saveStage(switch (progress.stage()) {
+                    case LOADING_CHUNKS -> EditorSaveState.PREPARING;
+                    case BUILDING_ROOMS -> EditorSaveState.COMPILING;
+                    default -> EditorSaveState.CAPTURING;
+                }));
+                long timeoutTicks = workspace.saveState() == EditorSaveState.PREPARING
+                    ? worlds.preparationTimeouts().chunkLoadTicks() : worlds.preparationTimeouts().acousticTicks();
+                if (workspace.saveStageElapsedNanos() > timeoutTicks * 50_000_000L) {
+                    save.compilation.completeExceptionally(VeiledOperationException.translated("error.veiled.map.acoustic_compilation_timeout"));
+                    worlds.cancelPreparation(save.runtime);
+                }
             }
         }
         for (PendingEditor work : java.util.List.copyOf(pending.values())) {
             if (work.ready == null) continue;
             if (!work.ready.isDone()) continue;
-            pending.remove(work.editor.getUUID(), work);
+            pending.remove(work.id, work);
             try {
                 work.ready.getNow(null);
-                if (!work.cancelled && work.editor.level().getServer().getPlayerList()
-                        .getPlayer(work.editor.getUUID()) == work.editor) {
-                    work.open.accept(work.runtime);
-                    if (work.prepare) {
+                var connected = work.waiting.values().stream().filter(player ->
+                    server.getPlayerList().getPlayer(player.getUUID()) == player).toList();
+                if (!work.cancelled && !connected.isEmpty()) {
+                    if (repository.getEditable(work.mapId) != null && work.prepare) {
+                        for (var editor : connected) {
+                            try { openExistingEditor(editor, work.mapId, work.runtime, repository.requireEditable(work.mapId)); }
+                            catch (RuntimeException failure) {
+                                runtimes.remove(editor.getUUID(), work.runtime);
+                                maps.abandonStaleSession(editor.getUUID());
+                                editor.sendSystemMessage(Component.translatable("command.veiled.map.editor_open_failed", String.valueOf(failure.getMessage())));
+                            }
+                        }
+                    } else work.open.accept(work.runtime);
+                    if (work.prepare && runtimes.snapshot().containsValue(work.runtime)) {
                         worlds.releasePreparation(work.runtime);
                         continue;
                     }
@@ -264,6 +316,9 @@ public final class MapEditorWorldController {
                     work.prepare ? "command.veiled.map.editor_open_failed" : "command.veiled.map.migration_failed",
                     String.valueOf(failure.getMessage())));
             }
+            if (work.runtime != null && runtimes.snapshot().containsValue(work.runtime)) continue;
+            var abandoned = maps.workspace(work.mapId);
+            if (abandoned != null && abandoned.participants().isEmpty()) maps.forgetIdleWorkspace(abandoned);
             if (work.runtime == null) continue;
             runtimes.remove(work.editor.getUUID(), work.runtime);
             maps.abandonStaleSession(work.editor.getUUID());
@@ -284,7 +339,7 @@ public final class MapEditorWorldController {
     }
 
     public boolean hasPendingPreparation(UUID administrator) {
-        return pending.containsKey(administrator);
+        return pending.values().stream().anyMatch(work -> work.waiting.containsKey(administrator));
     }
 
     public void save(ServerPlayer editor) {
@@ -292,49 +347,92 @@ public final class MapEditorWorldController {
     }
 
     public CompletableFuture<Void> checkpoint(ServerPlayer editor, MapDefinition definition) {
-        return beginPublishedSave(editor, definition, false);
+        return beginSave(editor, definition, MapSaveTransaction.SaveKind.PUBLISHED, false);
     }
 
-    public void checkpointDraft(ServerPlayer editor, MapDefinition definition) {
-        if (hasPendingSave(editor.getUUID())) throw VeiledOperationException.translated("error.veiled.map.save_in_progress");
-        RuntimeMap runtime = runtimes.require(editor.getUUID());
-        revisionCommitter.commitDraft(runtime, definition, () -> maps.commitDraftCheckpoint(editor, definition));
+    public CompletableFuture<Void> checkpointDraft(ServerPlayer editor, MapDefinition definition) {
+        return beginSave(editor, definition, MapSaveTransaction.SaveKind.DRAFT, false);
+    }
+
+    public CompletableFuture<Void> checkpointDraftAndExit(ServerPlayer editor, MapDefinition definition) {
+        return beginSave(editor, definition, MapSaveTransaction.SaveKind.DRAFT, true);
     }
 
     public CompletableFuture<Void> saveAndExitPrepared(ServerPlayer editor, MapDefinition definition) {
-        return beginPublishedSave(editor, definition, true);
+        return beginSave(editor, definition, MapSaveTransaction.SaveKind.PUBLISHED, true);
     }
 
-    private CompletableFuture<Void> beginPublishedSave(ServerPlayer editor, MapDefinition definition, boolean exitAfterSave) {
-        UUID id = editor.getUUID();
-        if (hasPendingSave(id)) throw VeiledOperationException.translated("error.veiled.map.save_in_progress");
-        RuntimeMap runtime = runtimes.require(id);
-        var status = maps.status(id);
-        long worldRevision = runtimes.worldRevision(id);
-        var request = new MapSaveRequest(id, status.sessionId(), status.draftRevision(), worldRevision, definition, exitAfterSave);
-        var save = new PendingMapSave(request, runtime, server.getTickCount());
+    private CompletableFuture<Void> beginSave(ServerPlayer editor, MapDefinition definition, MapSaveTransaction.SaveKind kind, boolean exitAfterSave) {
+        var workspace = maps.workspaceFor(editor.getUUID());
+        workspace.beginSave();
+        maps.publishWorkspaceChanged(workspace);
+        UUID id = workspace.id();
+        RuntimeMap runtime = workspace.runtime();
+        var status = maps.status(editor.getUUID());
+        long worldRevision = runtimes.worldRevision(runtime);
+        var request = new MapSaveRequest(id, editor.getUUID(), status.draftRevision(), worldRevision, definition,
+            kind, exitAfterSave);
+        var save = new PendingMapSave(request, runtime);
         pendingSaves.put(id, save);
         try {
-            save.compilation = worlds.compileEditorAcoustics(runtime, definition,
-                net.methanium.veiled.acoustic.AcousticCompilationKey.editor(runtime.runtimeId(), status.draftRevision(), worldRevision));
-            save.result = save.compilation.thenAcceptAsync(topology -> {
+            workspace.saveStage(EditorSaveState.CAPTURING);
+            save.compilation = kind == MapSaveTransaction.SaveKind.DRAFT ? CompletableFuture.completedFuture(null)
+                : worlds.compileEditorAcoustics(runtime, definition,
+                    net.methanium.veiled.acoustic.AcousticCompilationKey.editor(runtime.runtimeId(), status.draftRevision(), worldRevision));
+            save.result = save.compilation.thenComposeAsync(topology -> {
                 if (pendingSaves.get(id) != save) throw VeiledOperationException.translated("error.veiled.map.save_cancelled");
                 requireSaveStillCurrent(request);
-                var report = new net.methanium.veiled.acoustic.AcousticMapValidator().validate(definition, topology);
-                if (!report.valid()) throw VeiledOperationException.translatedSummary("error.veiled.map.publish_blocked",
-                    blockingMessages(report));
-                revisionCommitter.commitPublished(runtime, definition, topology, () -> {
-                    if (exitAfterSave) maps.commitSave(editor, definition);
-                    else maps.commitCheckpoint(editor, definition);
-                });
-                if (exitAfterSave && !evacuateAndReleaseOrDefer(editor, runtime, "Saved map " + definition.id())) {
-                    throw VeiledOperationException.translated("error.veiled.map.runtime_release_failed");
+                if (kind == MapSaveTransaction.SaveKind.PUBLISHED) {
+                    long start = System.nanoTime();
+                    var report = new net.methanium.veiled.acoustic.AcousticMapValidator().validate(definition, topology);
+                    if (!report.valid()) throw VeiledOperationException.translatedSummary("error.veiled.map.publish_blocked", blockingMessages(report));
+                    net.methanium.veiled.Veiled.LOGGER.info("Map {} validation completed in {} ms", definition.id(), (System.nanoTime() - start) / 1_000_000.0);
                 }
+                workspace.saveStage(EditorSaveState.FLUSHING);
+                Runnable commit = () -> {
+                    workspace.saveStage(EditorSaveState.COMMITTING);
+                    requireSaveStillCurrent(request);
+                    maps.commitCheckpoint(workspace.id(), definition, false);
+                };
+                var result = kind == MapSaveTransaction.SaveKind.PUBLISHED
+                    ? revisionCommitter.commitPublishedAsync(runtime, definition, topology, commit)
+                    : revisionCommitter.commitDraftAsync(runtime, definition, () -> {
+                        workspace.saveStage(EditorSaveState.COMMITTING);
+                        requireSaveStillCurrent(request);
+                        maps.commitCheckpoint(workspace.id(), definition, true);
+                    });
+                workspace.saveStage(EditorSaveState.COPYING);
+                return result;
             }, server);
-            save.result.whenComplete((ignored, failure) -> pendingSaves.remove(id, save));
+            save.result = save.result.whenComplete((ignored, failure) -> {
+                pendingSaves.remove(id, save);
+                if (failure != null && definition.equals(repository.getEditable(definition.id())))
+                    workspace.markSaved(definition.revision(), runtimes.worldRevision(runtime));
+                if (failure != null) workspace.saveStage(EditorSaveState.FAILED);
+                workspace.endSave();
+                maps.publishWorkspaceChanged(workspace);
+                if (workspace.participants().isEmpty()) {
+                    maps.forgetIdleWorkspace(workspace);
+                    deferredCleanup.put(runtime.runtimeId(), runtime);
+                    return;
+                }
+                var attachment = maps.status(editor.getUUID());
+                if (failure == null && exitAfterSave && attachment != null
+                        && attachment.sessionId().equals(status.sessionId())
+                        && server.getPlayerList().getPlayer(editor.getUUID()) == editor) {
+                    try { cancel(editor); }
+                    catch (RuntimeException cleanup) {
+                        var committed = VeiledOperationException.translated("error.veiled.map.checkpoint_committed_cleanup_failed");
+                        committed.addSuppressed(cleanup);
+                        throw committed;
+                    }
+                }
+            });
             return save.result;
         } catch (RuntimeException failure) {
             pendingSaves.remove(id, save);
+            workspace.endSave();
+            maps.publishWorkspaceChanged(workspace);
             throw failure;
         }
     }
@@ -348,30 +446,20 @@ public final class MapEditorWorldController {
     }
 
     private void requireSaveStillCurrent(MapSaveRequest request) {
-        var current = maps.status(request.editor());
-        if (current == null || !current.sessionId().equals(request.sessionId())) {
-            throw VeiledOperationException.translated("error.veiled.map.session_changed_while_compiling");
-        }
-        if (current.draftRevision() != request.draftRevision()) {
+        var workspace = maps.workspace(request.workspaceId());
+        if (workspace.document().draftRevision() != request.documentRevision()) {
             throw VeiledOperationException.translated("error.veiled.map.definition_changed_save_again");
         }
-        if (runtimes.worldRevision(request.editor()) != request.worldRevision()) {
+        if (runtimes.worldRevision(workspace.runtime()) != request.worldRevision()) {
             throw VeiledOperationException.translated("error.veiled.map.blocks_changed_save_again");
         }
     }
 
-    private void cancelSave(UUID editorId) {
-        var save = pendingSaves.remove(editorId);
-        if (save == null) return;
-        save.result.cancel(false);
-        worlds.cancelPreparation(save.runtime);
-    }
-
     public void cancel(ServerPlayer editor) {
-        cancelSave(editor.getUUID());
-        PendingEditor work = pending.get(editor.getUUID());
+        PendingEditor work = pending.values().stream().filter(value -> value.waiting.containsKey(editor.getUUID())).findFirst().orElse(null);
         if (work != null) {
-            work.cancelled = true;
+            work.waiting.remove(editor.getUUID());
+            if (work.waiting.isEmpty()) work.cancelled = true;
             return;
         }
         RuntimeMap runtime = runtimes.get(editor.getUUID());
@@ -399,12 +487,15 @@ public final class MapEditorWorldController {
     }
 
     public void deferDisconnected(UUID editorId) {
-        cancelSave(editorId);
-        PendingEditor work = pending.get(editorId);
-        if (work != null) work.cancelled = true;
+        PendingEditor work = pending.values().stream().filter(value -> value.waiting.containsKey(editorId)).findFirst().orElse(null);
+        if (work != null) {
+            work.waiting.remove(editorId);
+            if (work.waiting.isEmpty()) work.cancelled = true;
+        }
         RuntimeMap runtime = runtimes.remove(editorId);
         if (runtime == null) return;
         maps.abandonStaleSession(editorId);
+        if (runtimes.snapshot().containsValue(runtime) || saving(runtime)) return;
         RuntimeMap existing = deferredCleanup.putIfAbsent(runtime.runtimeId(), runtime);
         if (existing != null && existing != runtime) {
             throw new IllegalStateException("Editor runtime cleanup collision: " + runtime.runtimeId());
@@ -412,9 +503,11 @@ public final class MapEditorWorldController {
     }
 
     private boolean releaseDeferredIfEmpty(RuntimeMap runtime) {
+        if (runtimes.snapshot().containsValue(runtime) || saving(runtime)) return false;
         if (!runtime.level().players().isEmpty()) return false;
         try {
             worlds.release(runtime);
+            runtimes.released(runtime);
             deferredCleanup.remove(runtime.runtimeId(), runtime);
             return true;
         } catch (RuntimeException failure) {
@@ -440,9 +533,11 @@ public final class MapEditorWorldController {
         int released = 0;
         RuntimeException failure = null;
         for (RuntimeMap runtime : java.util.List.copyOf(deferredCleanup.values())) {
+            if (runtimes.snapshot().containsValue(runtime) || saving(runtime)) continue;
             try {
                 evacuateRuntime(runtime);
                 worlds.release(runtime);
+                runtimes.released(runtime);
                 deferredCleanup.remove(runtime.runtimeId(), runtime);
                 released++;
             } catch (RuntimeException exception) {
@@ -455,7 +550,14 @@ public final class MapEditorWorldController {
     }
 
     public void shutdown() {
-        for (UUID editorId : java.util.List.copyOf(pendingSaves.keySet())) cancelSave(editorId);
+        // Publication owns a stable filesystem reader. Drain it before unloading its runtime.
+        for (var save : java.util.List.copyOf(pendingSaves.values())) {
+            if (save.compilation != null && !save.compilation.isDone()) {
+                worlds.cancelPreparation(save.runtime);
+                save.compilation.cancel(false);
+            }
+            server.managedBlock(save.result::isDone);
+        }
         for (PendingEditor work : java.util.List.copyOf(pending.values())) {
             work.cancelled = true;
             server.managedBlock(work.created::isDone);
@@ -466,13 +568,16 @@ public final class MapEditorWorldController {
         RuntimeException failure = null;
         try { retryDeferredCleanup(); }
         catch (RuntimeException exception) { failure = exception; }
-        for (var entry : runtimes.snapshot().entrySet()) {
-            RuntimeMap runtime = entry.getValue();
+        for (RuntimeMap runtime : java.util.Set.copyOf(runtimes.snapshot().values())) {
             try {
                 evacuateRuntime(runtime);
-                worlds.release(runtime);
-                runtimes.remove(entry.getKey(), runtime);
-                maps.abandon(entry.getKey());
+                for (var entry : runtimes.snapshot().entrySet()) {
+                    if (entry.getValue() != runtime) continue;
+                    runtimes.remove(entry.getKey(), runtime);
+                    maps.abandon(entry.getKey());
+                }
+                if (!releaseOrDefer(runtime, null, "Editor shutdown"))
+                    throw VeiledOperationException.translated("error.veiled.map.runtime_queued_for_cleanup");
             } catch (RuntimeException exception) {
                 if (failure == null) failure = exception;
                 else failure.addSuppressed(exception);
@@ -497,24 +602,17 @@ public final class MapEditorWorldController {
         saveLobbyPosition(editor);
     }
 
-    private boolean evacuateAndReleaseOrDefer(
-            ServerPlayer editor,
-            RuntimeMap runtime,
-            String operation) {
-        evacuateEditor(editor, runtime);
-        return releaseOrDefer(runtime, editor.getUUID(), operation);
-    }
-
     boolean releaseOrDefer(
             RuntimeMap runtime,
             UUID editorId,
             String operation) {
+        if (editorId != null) runtimes.remove(editorId, runtime);
+        if (runtimes.snapshot().containsValue(runtime) || saving(runtime)) return true;
         try {
             worlds.release(runtime);
-            if (editorId != null) runtimes.remove(editorId, runtime);
+            runtimes.released(runtime);
             return true;
         } catch (RuntimeException failure) {
-            if (editorId != null) runtimes.remove(editorId, runtime);
             deferredCleanup.put(runtime.runtimeId(), runtime);
             net.methanium.veiled.Veiled.LOGGER.error(
                 "{} could not release runtime {}. Runtime entered deferred cleanup.",
@@ -526,6 +624,7 @@ public final class MapEditorWorldController {
     private void deferRuntimeWithoutRelease(RuntimeMap runtime, UUID editorId, String operation,
             RuntimeException failure) {
         if (editorId != null) runtimes.remove(editorId, runtime);
+        if (runtimes.snapshot().containsValue(runtime) || saving(runtime)) return;
         RuntimeMap existing = deferredCleanup.putIfAbsent(runtime.runtimeId(), runtime);
         if (existing != null && existing != runtime) {
             failure.addSuppressed(new IllegalStateException(
@@ -544,6 +643,7 @@ public final class MapEditorWorldController {
             saveLobbyPosition(editor);
         }
         worlds.release(runtime);
+        runtimes.released(runtime);
     }
 
     private void saveLobbyPosition(ServerPlayer player) {
@@ -551,6 +651,10 @@ public final class MapEditorWorldController {
             ((PlayerListDataAccess) worlds.lobby().level().getServer().getPlayerList())
                 .veiled$playerDataStorage().save(player);
         }
+    }
+
+    private boolean saving(RuntimeMap runtime) {
+        return pendingSaves.values().stream().anyMatch(save -> save.runtime == runtime);
     }
 
 }

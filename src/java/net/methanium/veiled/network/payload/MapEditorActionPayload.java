@@ -20,7 +20,7 @@ public record MapEditorActionPayload(UUID sessionId, long revision, MapEditorAct
         PLACE, GOTO, RESIZE, VERTICAL_TOLERANCE, ROTATE, UNDO, REDO, ADD_SLOT,
         INSERT_SLOT, REMOVE_SLOT, MOVE_SLOT, SWAP_SLOTS, ADD_EXECUTION, REMOVE_EXECUTION,
         SAVE, SAVE_AND_EXIT, CANCEL, CLEAR, SET_PLAY_AREA_RADIUS, SET_PLAY_AREA_CENTER, SET_DISPLAY_NAME,
-        SET_GAME_DEFAULT, SAVE_DRAFT, INSPECT_ACOUSTIC, SET_VERTICAL_BOUNDS, FIT_VERTICAL_BOUNDS
+        SET_GAME_DEFAULT, SAVE_DRAFT, INSPECT_ACOUSTIC, SET_VERTICAL_BOUNDS, FIT_VERTICAL_BOUNDS, SAVE_DRAFT_AND_EXIT, EXIT
     }
 
     @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
@@ -63,6 +63,8 @@ public record MapEditorActionPayload(UUID sessionId, long revision, MapEditorAct
             case MapEditorAction.Cancel ignored -> buffer.writeEnum(Kind.CANCEL);
             case MapEditorAction.InspectAcoustic ignored -> buffer.writeEnum(Kind.INSPECT_ACOUSTIC);
             case MapEditorAction.FitVerticalBounds ignored -> buffer.writeEnum(Kind.FIT_VERTICAL_BOUNDS);
+            case MapEditorAction.SaveDraftAndExit ignored -> buffer.writeEnum(Kind.SAVE_DRAFT_AND_EXIT);
+            case MapEditorAction.Exit ignored -> buffer.writeEnum(Kind.EXIT);
         }
     }
 
@@ -96,6 +98,8 @@ public record MapEditorActionPayload(UUID sessionId, long revision, MapEditorAct
             case CANCEL -> new MapEditorAction.Cancel();
             case INSPECT_ACOUSTIC -> new MapEditorAction.InspectAcoustic();
             case FIT_VERTICAL_BOUNDS -> new MapEditorAction.FitVerticalBounds();
+            case SAVE_DRAFT_AND_EXIT -> new MapEditorAction.SaveDraftAndExit();
+            case EXIT -> new MapEditorAction.Exit();
         };
         return new MapEditorActionPayload(sessionId, revision, action);
     }

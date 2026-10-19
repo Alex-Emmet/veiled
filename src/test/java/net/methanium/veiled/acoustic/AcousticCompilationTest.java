@@ -130,4 +130,19 @@ class AcousticCompilationTest {
         assertTrue(job.future().isCompletedExceptionally());
         assertEquals(AcousticCompilationJob.Phase.CANCELLED, job.phase());
     }
+
+    @Test void classificationUsesCapturedStatesAfterTheLiveReaderChanges() {
+        var tasks = new java.util.ArrayList<Runnable>();
+        var state = new java.util.concurrent.atomic.AtomicReference<>(Blocks.AIR.defaultBlockState());
+        Thread serverThread = Thread.currentThread();
+        var job = new AcousticCompilationJob(map(), pos -> {
+            assertSame(serverThread, Thread.currentThread(), "Live reads belong to the capture thread");
+            return state.get();
+        }, -64, 319, tasks::add);
+        job.step(new AcousticCompilationBudget(1000, 1_000_000_000));
+        state.set(Blocks.STONE.defaultBlockState());
+        tasks.getFirst().run();
+        job.step(new AcousticCompilationBudget(1000, 1_000_000_000));
+        assertEquals(AcousticCellType.AIR, job.future().join().typeAt(BlockPos.ZERO));
+    }
 }

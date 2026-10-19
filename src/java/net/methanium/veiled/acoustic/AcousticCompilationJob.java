@@ -1,6 +1,5 @@
 package net.methanium.veiled.acoustic;
 
-import java.util.ArrayList;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CancellationException;
 import net.methanium.veiled.map.MapDefinition;
@@ -8,23 +7,22 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 
 public final class AcousticCompilationJob {
     public enum Phase { SCANNING, BUILDING_ROOMS, COMPLETE, FAILED, CANCELLED }
     private final MapDefinition map;
     private final java.util.function.Function<BlockPos, BlockState> blockState;
     private final AcousticGrid grid;
-    private final AcousticClassifier classifier = new AcousticClassifier();
-    private final ArrayList<BlockPos> borders = new ArrayList<>();
-    private final ArrayList<PortalDescriptor> portals = new ArrayList<>();
+    private AcousticSnapshotCapture capture;
+    private BlockState[] cells;
     private final BlockPos.MutableBlockPos mutable = new BlockPos.MutableBlockPos();
     private final CompletableFuture<AcousticTopology> future = new CompletableFuture<>();
     private Phase phase = Phase.SCANNING;
     private int scanIndex;
-    private CompletableFuture<NightRoomIndex> roomFuture;
+    private CompletableFuture<AcousticTopology> roomFuture;
     private java.util.concurrent.Future<?> roomTask;
     private final java.util.concurrent.Executor worker;
+    private final long captureStarted = System.nanoTime();
 
     public AcousticCompilationJob(ServerLevel level, MapDefinition map) {
         this(level, map, java.util.concurrent.ForkJoinPool.commonPool());
@@ -35,6 +33,8 @@ public final class AcousticCompilationJob {
             if (!level.getServer().isSameThread()) throw new IllegalStateException("Acoustic compilation requires the server thread");
             return level.getBlockState(pos);
         }, level.getMinY(), level.getMaxY(), worker);
+        capture = new AcousticSnapshotCapture(level, grid);
+        cells = null;
     }
 
     AcousticCompilationJob(MapDefinition map, java.util.function.Function<BlockPos, BlockState> blockState,
@@ -51,6 +51,7 @@ public final class AcousticCompilationJob {
         var bounds = map.verticalBounds().clampedTo(worldMinY, worldMaxY);
         grid = new AcousticGrid(Mth.floor(area.centerX() - area.radius()), Mth.floor(area.centerX() + area.radius()),
             bounds.minY(), bounds.maxY(), Mth.floor(area.centerZ() - area.radius()), Mth.floor(area.centerZ() + area.radius()));
+        cells = new BlockState[grid.cellCount()];
     }
 
     public CompletableFuture<AcousticTopology> future() { return future; }
@@ -64,9 +65,9 @@ public final class AcousticCompilationJob {
                 case SCANNING -> scan(budget);
                 case BUILDING_ROOMS -> {
                     if (roomFuture.isDone()) {
-                        NightRoomIndex rooms = roomFuture.join();
+                        AcousticTopology topology = roomFuture.join();
                         phase = Phase.COMPLETE;
-                        future.complete(new AcousticTopology(grid, rooms, borders, portals));
+                        future.complete(topology);
                     }
                 }
                 default -> {}
@@ -79,6 +80,12 @@ public final class AcousticCompilationJob {
 
     private void scan(AcousticCompilationBudget budget) {
         long started = System.nanoTime();
+        if (capture != null) {
+            boolean complete = capture.step(budget);
+            scanIndex = (int) (capture.progress() * grid.cellCount());
+            if (complete) startCompiler();
+            return;
+        }
         int remaining = budget.maxScanCells();
         while (remaining-- > 0 && scanIndex < grid.cellCount()
                 && System.nanoTime() - started < budget.scanNanosPerTick()) {
@@ -87,29 +94,30 @@ public final class AcousticCompilationJob {
             if (!map.playArea().contains(x, z)) continue;
             mutable.set(x, y, z);
             BlockState state = blockState.apply(mutable);
-            AcousticCellType type = classifier.classify(state);
-            grid.set(index, type);
-            switch (type) {
-                case ROOM_BORDER -> borders.add(mutable.immutable());
-                case PORTAL -> {
-                    if (!state.hasProperty(BlockStateProperties.OPEN)) throw new IllegalStateException("Invalid portal state at " + mutable.toShortString());
-                    portals.add(new PortalDescriptor(mutable.immutable(), AcousticClassifier.portalKind(state)));
-                }
-                default -> {}
-            }
+            cells[index] = state;
         }
         if (scanIndex == grid.cellCount()) {
-            grid.seal();
-            roomFuture = new CompletableFuture<>();
-            var task = new java.util.concurrent.FutureTask<Void>(() -> {
-                try { roomFuture.complete(NightRoomIndexBuilder.buildAll(grid)); }
-                catch (Throwable failure) { roomFuture.completeExceptionally(failure); }
-                return null;
-            });
-            roomTask = task;
-            worker.execute(task);
-            phase = Phase.BUILDING_ROOMS;
+            startCompiler();
         }
+    }
+
+    private void startCompiler() {
+        net.methanium.veiled.Veiled.LOGGER.info("Map {} section capture completed in {} ms", map.id(), (System.nanoTime() - captureStarted) / 1_000_000.0);
+        var sections = capture == null ? java.util.Map.<Long, AcousticSectionSnapshot>of() : capture.finish();
+        BlockState[] capturedCells = cells;
+        MapDefinition definition = map;
+        AcousticGrid bounds = grid;
+        var completion = new CompletableFuture<AcousticTopology>();
+        roomFuture = completion;
+        // Capture only detached inputs. The worker must not retain this job or its live-world reader.
+        var task = new java.util.concurrent.FutureTask<Void>(() -> {
+            try { completion.complete(AcousticTopologyCompiler.compile(definition, bounds, sections, capturedCells)); }
+            catch (Throwable failure) { completion.completeExceptionally(failure); }
+            return null;
+        });
+        roomTask = task;
+        worker.execute(task);
+        phase = Phase.BUILDING_ROOMS;
     }
 
     public void cancel() {

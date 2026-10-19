@@ -16,8 +16,9 @@ import net.methanium.veiled.server.VeiledOperationException;
 
 public final class MapEditorService {
     private final Map<UUID, MapEditorSession> sessions = new HashMap<>();
-    private final Map<String, UUID> owners = new HashMap<>();
+    private final Map<String, MapEditorWorkspace> workspaces = new HashMap<>();
     private final Map<UUID, net.methanium.veiled.map.validation.ValidationReport> publishedValidation = new HashMap<>();
+    private final Map<UUID, Long> publishedWorldRevisions = new HashMap<>();
     private final MapRepository maps;
     private final EditorRuntimeRegistry editorWorlds;
     private final MapEditorListener listener;
@@ -39,19 +40,20 @@ public final class MapEditorService {
         if (maps.getEditable(id) != null || maps.getLegacy(id) != null) {
             throw new IllegalArgumentException("Map already exists: " + id);
         }
-        refuseConcurrent(admin, id);
+        if (workspaces.containsKey(id)) throw new IllegalArgumentException("Map already being created: " + id);
     }
 
     public synchronized void requireCanEdit(ServerPlayer admin, String id) {
         requireValidId(id);
         if (sessions.containsKey(admin.getUUID())) throw VeiledOperationException.translated("error.veiled.map.already_editing");
-        if (maps.getEditable(id) == null) throw new IllegalArgumentException("Unknown map: " + id);
-        refuseConcurrent(admin, id);
+        if (maps.getEditable(id) == null && !workspaces.containsKey(id)) throw new IllegalArgumentException("Unknown map: " + id);
+        if (workspaces.containsKey(id) && workspaces.get(id).state() != MapEditorWorkspace.State.LOADING)
+            workspaces.get(id).requireEditable();
     }
 
     public synchronized MapDraft editing(UUID administrator) {
         MapEditorSession session = sessions.get(administrator);
-        return session == null ? null : session.draft();
+        return session == null ? null : session.document().draft();
     }
 
     public synchronized boolean hasActiveSession(UUID administrator) {
@@ -75,9 +77,7 @@ public final class MapEditorService {
 
     public synchronized MapDraft createMap(ServerPlayer admin, MapDraft draft) {
         requireCanCreate(admin, draft.id());
-        String id = draft.id();
-        sessions.put(admin.getUUID(), new MapEditorSession(admin.getUUID(), draft, 0L, false));
-        owners.put(id, admin.getUUID());
+        attach(admin, newWorkspace(draft, 0L, false, editorWorlds.require(admin.getUUID())));
         notifyOpened(admin.getUUID(), status(admin.getUUID()));
         return draft;
     }
@@ -91,12 +91,24 @@ public final class MapEditorService {
 
     public synchronized MapDraft editMap(ServerPlayer admin, String id) {
         requireCanEdit(admin, id);
+        MapEditorWorkspace existing = workspaces.get(id);
+        if (existing != null) {
+            if (existing.state() == MapEditorWorkspace.State.LOADING) {
+                var runtime = editorWorlds.require(admin.getUUID());
+                existing.document().draft().setVerticalBounds(existing.document().draft().verticalBounds()
+                    .clampedTo(runtime.level().getMinY(), runtime.level().getMaxY()));
+                existing.ready(runtime);
+            }
+            attach(admin, existing);
+            notifyOpened(admin.getUUID(), status(admin.getUUID()));
+            publishChanged(admin.getUUID());
+            return existing.document().draft();
+        }
         MapDefinition map = maps.getEditable(id);
         MapDraft draft = MapDraft.from(map);
         var level = editorWorlds.require(admin.getUUID()).level();
         draft.setVerticalBounds(draft.verticalBounds().clampedTo(level.getMinY(), level.getMaxY()));
-        sessions.put(admin.getUUID(), new MapEditorSession(admin.getUUID(), draft, map.revision(), true));
-        owners.put(id, admin.getUUID());
+        attach(admin, newWorkspace(draft, map.revision(), true, editorWorlds.require(admin.getUUID())));
         notifyOpened(admin.getUUID(), status(admin.getUUID()));
         return draft;
     }
@@ -104,7 +116,7 @@ public final class MapEditorService {
     public synchronized void cancel(ServerPlayer admin) {
         MapEditorSession session = sessions.remove(admin.getUUID());
         if (session != null) {
-            owners.remove(session.draft().id(), admin.getUUID());
+            detach(session);
             notifyClosed(admin.getUUID(), session.sessionId());
         }
     }
@@ -126,12 +138,14 @@ public final class MapEditorService {
 
     public synchronized MapDefinition prepareDraftSave(ServerPlayer admin) {
         MapEditorSession session = session(admin);
-        MapDraft draft = session.draft();
+        session.workspace().requireEditable();
+        MapEditorDocument document = session.document();
+        MapDraft draft = document.draft();
         MapDefinition current = maps.getEditable(draft.id());
-        if (session.persisted() && (current == null || current.revision() != session.baseMapRevision())) {
+        if (document.persisted() && (current == null || current.revision() != document.baseMapRevision())) {
             throw VeiledOperationException.translated("error.veiled.map.changed_since_edit_start");
         }
-        MapDefinition map = draft.build(session.persisted() ? session.baseMapRevision() + 1L : 1L);
+        MapDefinition map = draft.build(document.persisted() ? document.baseMapRevision() + 1L : 1L);
         if (maps.templateUsedByOtherMap(map.worldTemplateId(), map.id())) {
             throw VeiledOperationException.translated("error.veiled.map.template_shared");
         }
@@ -140,13 +154,11 @@ public final class MapEditorService {
 
     public synchronized void commitSave(ServerPlayer admin, MapDefinition map) {
         MapEditorSession session = sessions.get(admin.getUUID());
-        if (session == null || !session.draft().id().equals(map.id())) {
+        if (session == null || !session.document().draft().id().equals(map.id())) {
             throw new IllegalStateException("Definition does not belong to editor session");
         }
-        maps.save(map);
-        sessions.remove(admin.getUUID());
-        owners.remove(map.id(), admin.getUUID());
-        notifyClosed(admin.getUUID(), session.sessionId());
+        commitCheckpoint(admin, map);
+        cancel(admin);
     }
 
     public synchronized void commitCheckpoint(ServerPlayer admin, MapDefinition map) {
@@ -155,39 +167,55 @@ public final class MapEditorService {
 
     public synchronized void commitCheckpoint(ServerPlayer admin, MapDefinition map, boolean draft) {
         MapEditorSession session = session(admin);
-        if (!session.draft().id().equals(map.id())) {
+        commitCheckpoint(session.workspace().id(), map, draft);
+    }
+
+    public synchronized void commitCheckpoint(UUID workspaceId, MapDefinition map, boolean draft) {
+        MapEditorWorkspace workspace = workspace(workspaceId);
+        if (!workspace.mapId().equals(map.id())) {
             throw new IllegalStateException("Definition does not belong to editor session");
         }
         if (draft) maps.saveDraft(map);
         else maps.save(map);
-        session.markSaved(map.revision());
-        publishChanged(admin.getUUID());
+        workspace.markSaved(map.revision(), editorWorlds.worldRevision(workspace.runtime()));
+        publishWorkspaceChanged(workspace);
     }
 
     public synchronized void save(ServerPlayer admin) {
         commitSave(admin, prepareSave(admin));
     }
 
-    public synchronized boolean hasActiveSessions() { return !sessions.isEmpty(); }
+    public synchronized boolean hasActiveSessions() { return !workspaces.isEmpty(); }
 
-    public synchronized boolean hasActiveSessionFor(String mapId) { return owners.containsKey(mapId); }
+    public synchronized boolean hasActiveSessionFor(String mapId) { return workspaces.containsKey(mapId); }
 
     public synchronized void undo(ServerPlayer admin) {
-        if (!session(admin).undo()) throw VeiledOperationException.translated("error.veiled.map.nothing_to_undo");
+        session(admin).workspace().requireEditable();
+        if (!session(admin).document().undo()) throw VeiledOperationException.translated("error.veiled.map.nothing_to_undo");
         publishChanged(admin.getUUID());
     }
 
     public synchronized void redo(ServerPlayer admin) {
-        if (!session(admin).redo()) throw VeiledOperationException.translated("error.veiled.map.nothing_to_redo");
+        session(admin).workspace().requireEditable();
+        if (!session(admin).document().redo()) throw VeiledOperationException.translated("error.veiled.map.nothing_to_redo");
         publishChanged(admin.getUUID());
     }
 
     public synchronized MapEditorStatus status(UUID administrator) {
         MapEditorSession session = sessions.get(administrator);
         if (session == null) return null;
-        MapDefinition definition = session.draft().build();
-        return new MapEditorStatus(administrator, session.sessionId(), session.draftRevision(), session.viewRevision(),
-            session.dirty(), session.canUndo(), session.canRedo(), definition, validation(definition, administrator));
+        var document = session.document();
+        MapDefinition definition = document.draft().build();
+        return new MapEditorStatus(administrator, session.sessionId(), document.draftRevision(), document.viewRevision(),
+            session.workspace().hasUnsavedChanges(editorWorlds.worldRevision(session.workspace().runtime())),
+            document.canUndo(), document.canRedo(), definition, validation(definition, administrator),
+            session.workspace().participants().stream().map(participant -> editorName(session.workspace(), participant.administrator())).toList(),
+            session.workspace().state() == MapEditorWorkspace.State.SAVING, document.undoAuthor());
+    }
+
+    private String editorName(MapEditorWorkspace workspace, UUID administrator) {
+        var player = workspace.runtime().level().getServer().getPlayerList().getPlayer(administrator);
+        return player == null ? administrator.toString() : player.getName().getString();
     }
 
     public synchronized void applyAction(ServerPlayer admin, UUID sessionId,
@@ -196,7 +224,8 @@ public final class MapEditorService {
         if (!current.sessionId().equals(sessionId)) {
             throw VeiledOperationException.translated("error.veiled.map.editor_session_inactive");
         }
-        if (!(action instanceof MapEditorAction.Goto) && observedRevision != current.draftRevision()) {
+        if (!(action instanceof MapEditorAction.Goto) && observedRevision != current.document().draftRevision()) {
+            notifyChanged(admin.getUUID(), status(admin.getUUID()));
             throw VeiledOperationException.translated("error.veiled.map.editor_action_stale");
         }
         switch (action) {
@@ -223,6 +252,10 @@ public final class MapEditorService {
             case MapEditorAction.Save ignored ->
                 throw VeiledOperationException.translated("error.veiled.map.action_handled_elsewhere");
             case MapEditorAction.SaveDraft ignored ->
+                throw VeiledOperationException.translated("error.veiled.map.action_handled_elsewhere");
+            case MapEditorAction.SaveDraftAndExit ignored ->
+                throw VeiledOperationException.translated("error.veiled.map.action_handled_elsewhere");
+            case MapEditorAction.Exit ignored ->
                 throw VeiledOperationException.translated("error.veiled.map.action_handled_elsewhere");
             case MapEditorAction.SaveAndExit ignored ->
                 throw VeiledOperationException.translated("error.veiled.map.action_handled_elsewhere");
@@ -295,14 +328,52 @@ public final class MapEditorService {
     public synchronized void abandon(UUID administrator) {
         MapEditorSession session = sessions.remove(administrator);
         if (session != null) {
-            owners.remove(session.draft().id(), administrator);
+            detach(session);
             notifyClosed(administrator, session.sessionId());
         }
     }
 
-    private void refuseConcurrent(ServerPlayer admin, String id) {
-        UUID owner = owners.get(id);
-        if (owner != null && !owner.equals(admin.getUUID())) throw VeiledOperationException.translated("error.veiled.map.already_edited");
+    public synchronized MapEditorWorkspace workspaceFor(UUID administrator) {
+        var session = sessions.get(administrator);
+        return session == null ? null : session.workspace();
+    }
+
+    public synchronized MapEditorWorkspace workspace(String mapId) { return workspaces.get(mapId); }
+
+    public synchronized MapEditorWorkspace reserveWorkspace(MapDefinition definition) {
+        if (workspaces.containsKey(definition.id())) throw new IllegalStateException("Workspace already exists");
+        var workspace = new MapEditorWorkspace(UUID.randomUUID(), new MapEditorDocument(MapDraft.from(definition), definition.revision(), true));
+        workspaces.put(definition.id(), workspace);
+        return workspace;
+    }
+
+    public synchronized void forgetIdleWorkspace(MapEditorWorkspace workspace) {
+        if (!workspace.participants().isEmpty() || workspace.state() == MapEditorWorkspace.State.SAVING)
+            throw new IllegalStateException("Workspace still in use");
+        workspaces.remove(workspace.mapId(), workspace);
+    }
+
+    public synchronized MapEditorWorkspace workspace(UUID id) {
+        return workspaces.values().stream().filter(workspace -> workspace.id().equals(id)).findFirst().orElseThrow();
+    }
+
+    private MapEditorWorkspace newWorkspace(MapDraft draft, long revision, boolean persisted, RuntimeMap runtime) {
+        var workspace = new MapEditorWorkspace(editorWorlds.workspaceId(runtime), new MapEditorDocument(draft, revision, persisted));
+        workspace.ready(runtime);
+        workspaces.put(draft.id(), workspace);
+        return workspace;
+    }
+
+    private void attach(ServerPlayer admin, MapEditorWorkspace workspace) {
+        sessions.put(admin.getUUID(), workspace.attach(admin.getUUID()));
+    }
+
+    private void detach(MapEditorSession session) {
+        var workspace = session.workspace();
+        workspace.detach(session.administrator());
+        if (workspace.participants().isEmpty() && workspace.state() != MapEditorWorkspace.State.SAVING)
+            workspaces.remove(workspace.mapId(), workspace);
+        else publishWorkspaceChanged(workspace);
     }
 
     private static void requireValidId(String id) {
@@ -349,9 +420,7 @@ public final class MapEditorService {
     }
     public synchronized int addSlot(ServerPlayer admin) {
         MapDraft draft = draft(admin);
-        if (session(admin).mutate(MapDraft::addPlayerSlot)) {
-            publishChanged(admin.getUUID());
-        }
+        mutate(admin, MapDraft::addPlayerSlot);
         return draft.playerSlots().size() - 1;
     }
     public synchronized void removeSlot(ServerPlayer admin, int index) {
@@ -422,37 +491,48 @@ public final class MapEditorService {
 
     private void mutate(ServerPlayer admin, Consumer<MapDraft> mutation) {
         MapEditorSession session = session(admin);
-        boolean changed = session.mutate(mutation);
+        session.workspace().requireEditable();
+        boolean changed = session.document().mutate(mutation, admin.getName().getString());
         if (changed) publishChanged(admin.getUUID());
     }
 
     private void publishChanged(UUID administrator) {
-        notifyChanged(administrator, status(administrator));
+        publishWorkspaceChanged(sessions.get(administrator).workspace());
+    }
+
+    public synchronized void publishWorkspaceChanged(MapEditorWorkspace workspace) {
+        for (var participant : workspace.participants())
+            notifyChanged(participant.administrator(), status(participant.administrator()));
     }
 
     public synchronized void refreshWorldValidation() {
         for (var entry : sessions.entrySet()) {
             if (editorWorlds.get(entry.getKey()) == null) continue;
-            var current = validation(entry.getValue().draft().build(), entry.getKey());
+            var current = validation(entry.getValue().document().draft().build(), entry.getKey());
             var previous = publishedValidation.get(entry.getKey());
-            if (previous == null || !previous.issues().equals(current.issues())) {
-                entry.getValue().refreshPresentation();
+            long worldRevision = editorWorlds.worldRevision(entry.getKey());
+            if (previous == null || !previous.issues().equals(current.issues())
+                    || publishedWorldRevisions.getOrDefault(entry.getKey(), -1L) != worldRevision) {
+                entry.getValue().document().refreshPresentation();
                 publishChanged(entry.getKey());
             }
         }
     }
 
     private void notifyOpened(UUID administrator, MapEditorStatus status) {
+        publishedWorldRevisions.put(administrator, editorWorlds.worldRevision(administrator));
         publishedValidation.put(administrator, status.validation());
         notifySafely("opened", administrator, () -> listener.opened(administrator, status));
     }
 
     private void notifyChanged(UUID administrator, MapEditorStatus status) {
+        publishedWorldRevisions.put(administrator, editorWorlds.worldRevision(administrator));
         publishedValidation.put(administrator, status.validation());
         notifySafely("changed", administrator, () -> listener.changed(administrator, status));
     }
 
     private void notifyClosed(UUID administrator, UUID sessionId) {
+        publishedWorldRevisions.remove(administrator);
         publishedValidation.remove(administrator);
         notifySafely("closed", administrator, () -> listener.closed(administrator, sessionId));
     }

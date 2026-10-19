@@ -25,6 +25,7 @@ public final class WorldConfigStore {
                 0, 0, 2);
             String level = values.getProperty("lobbyLevelId", fallback.dimension().identifier().toString());
             String newMapStem = values.getProperty("newMapStemId", "minecraft:overworld");
+            var scanMode = net.methanium.veiled.acoustic.AcousticScanMode.valueOf(values.getProperty("acousticScanMode", "BUDGETED"));
             var budget = new net.methanium.veiled.acoustic.AcousticCompilationBudget(
                 Integer.parseInt(values.getProperty("acousticScanCellsPerTick", Integer.toString(VeiledWorldConfig.DEFAULT_SCAN_CELLS))),
                 Long.parseLong(values.getProperty("acousticScanNanosPerTick", Long.toString(VeiledWorldConfig.DEFAULT_SCAN_NANOS))));
@@ -45,6 +46,7 @@ public final class WorldConfigStore {
                 values.setProperty("newMapStemId", newMapStem);
                 values.setProperty("acousticScanCellsPerTick", Integer.toString(budget.maxScanCells()));
                 values.setProperty("acousticScanNanosPerTick", Long.toString(budget.scanNanosPerTick()));
+                values.setProperty("acousticScanMode", scanMode.name());
                 values.setProperty("lobbyX", Double.toString(spawn.x()));
                 values.setProperty("lobbyY", Double.toString(spawn.y()));
                 values.setProperty("lobbyZ", Double.toString(spawn.z()));
@@ -56,7 +58,7 @@ public final class WorldConfigStore {
                     values.store(writer, "Veiled permanent lobby");
                 }
             }
-            return new VeiledWorldConfig(level, spawn, newMapStem, budget, timeouts);
+            return new VeiledWorldConfig(level, spawn, newMapStem, budget, timeouts, scanMode);
         } catch (IOException | NumberFormatException exception) {
             throw new IllegalStateException("Could not load Veiled world configuration at " + path, exception);
         }

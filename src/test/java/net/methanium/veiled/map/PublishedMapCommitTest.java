@@ -50,4 +50,42 @@ class PublishedMapCommitTest {
         assertTrue(artifacts.exists("village", 7));
         assertEquals(MapSaveTransaction.Stage.ACOUSTICS_PUBLISHED, transactions.loadAll().getFirst().stage());
     }
+
+    @Test void asynchronousCopyFailureRecoversWithoutReplacingThePreviousRevision() {
+        var artifacts = new AcousticArtifactStore(root.resolve("acoustics"));
+        var transactions = new MapSaveTransactionStore(root.resolve("transactions"));
+        var templates = new net.methanium.veiled.world.WorldTemplateStore(root.resolve("templates"));
+        var maps = new MapRepository(new MapStore(root.resolve("maps")), new MapValidationService());
+        var previous = MapStoreTest.map("village", 6);
+        maps.save(previous);
+        var copying = new java.util.concurrent.CompletableFuture<Void>();
+        var worlds = (WorldHost) Proxy.newProxyInstance(WorldHost.class.getClassLoader(), new Class<?>[]{WorldHost.class},
+            (proxy, method, arguments) -> {
+                assertEquals("publishEditorWorldAsync", method.getName());
+                return copying;
+            });
+        var committer = new MapRevisionCommitter(worlds, artifacts, transactions, Runnable::run,
+            id -> new MapSaveRecovery(maps, templates, artifacts, transactions).recover(id));
+        var definition = MapStoreTest.map("village", 7);
+        var topology = AcousticTestGrid.topology(new AcousticGrid(0, 0, 0, 0, 0, 0));
+        var saved = committer.commitPublishedAsync(null, definition, topology, () -> maps.save(definition));
+        assertFalse(saved.isDone());
+        assertEquals(previous, maps.get("village"));
+        copying.completeExceptionally(new IllegalStateException("copy failed"));
+        assertThrows(java.util.concurrent.CompletionException.class, saved::join);
+        assertEquals(previous, maps.get("village"));
+        assertFalse(artifacts.exists("village", 7));
+        assertTrue(transactions.loadAll().isEmpty());
+    }
+
+    @Test void obsoleteDraftCleanupFailureCannotUndoCommittedMetadata() throws Exception {
+        var directory = root.resolve("maps");
+        var maps = new MapRepository(new MapStore(directory), new MapValidationService());
+        // A nonempty directory makes deleteIfExists fail after map.json has already been renamed.
+        java.nio.file.Files.createDirectories(directory.resolve("village/draft.json/blocked"));
+        var definition = MapStoreTest.map("village", 7);
+        maps.save(definition);
+        assertEquals(definition, maps.get("village"));
+        assertEquals(definition, new MapRepository(new MapStore(directory), new MapValidationService()).get("village"));
+    }
 }

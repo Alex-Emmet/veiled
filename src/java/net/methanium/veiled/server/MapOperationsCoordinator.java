@@ -21,9 +21,7 @@ final class MapOperationsCoordinator {
     }
 
     boolean canOpenMapEditor(MapDefinition map) {
-        return hasUsableMapWorld(map)
-            && !manager.mapAdmin.hasActiveSessionFor(map.id())
-            && !manager.editorWorlds.hasPendingPreparationForMap(map.id());
+        return hasUsableMapWorld(map);
     }
 
     boolean hasDeferredMapCleanup() {
@@ -112,8 +110,20 @@ final class MapOperationsCoordinator {
         });
     }
 
-    void saveMapDraft(ServerPlayer editor) {
-        manager.editorWorlds.checkpointDraft(editor, manager.mapAdmin.prepareDraftSave(editor));
+    java.util.concurrent.CompletableFuture<Void> saveMapDraft(ServerPlayer editor) {
+        return manager.editorWorlds.checkpointDraft(editor, manager.mapAdmin.prepareDraftSave(editor));
+    }
+
+    java.util.concurrent.CompletableFuture<Void> saveDraftAndExitMapEditor(ServerPlayer editor) {
+        return manager.editorWorlds.checkpointDraftAndExit(editor, manager.mapAdmin.prepareDraftSave(editor));
+    }
+
+    void exitMapEditor(ServerPlayer editor) {
+        var workspace = manager.mapAdmin.workspaceFor(editor.getUUID());
+        workspace.requireEditable();
+        if (manager.mapAdmin.status(editor.getUUID()).dirty())
+            throw VeiledOperationException.translated("error.veiled.map.editor_unsaved_changes");
+        manager.editorWorlds.cancel(editor);
     }
 
     java.util.concurrent.CompletableFuture<Void> saveAndExitMapEditor(ServerPlayer editor) {

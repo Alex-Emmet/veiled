@@ -47,6 +47,11 @@ public final class ConfigStore {
                 overrides.remove("nightResolutionPromptTicks");
                 overrides.remove("positionGraceTicks");
             }
+            if (json.has("roster") && json.get("roster").isJsonObject()) {
+                var roster = json.getAsJsonObject("roster");
+                if (!roster.has("automaticallyAdapt")) roster.addProperty("automaticallyAdapt",
+                    roster.has("sourcePresetId") && !roster.get("sourcePresetId").isJsonNull());
+            }
             if (json.has("gameConfig") && !json.has("gameOverrides")) {
                 GameConfig old = migrateLegacyGameConfig(json.getAsJsonObject("gameConfig"));
                 WaitingConfig migrated = new WaitingConfig(

@@ -27,6 +27,9 @@ public final class MapPublicationGameTests {
     @GameTest
     public void changedDefinitionRejectsCompiledSave(GameTestHelper helper) { save(helper, "definition"); }
 
+    @GameTest
+    public void initiatorDepartureDoesNotCancelWorkspacePublication(GameTestHelper helper) { save(helper, "disconnect"); }
+
     private static void save(GameTestHelper helper, String scenario) {
         var player = helper.makeMockServerPlayerInLevel();
         String id = "publication_" + UUID.randomUUID().toString().replace("-", "");
@@ -40,11 +43,11 @@ public final class MapPublicationGameTests {
         var worlds = (WorldHost) Proxy.newProxyInstance(WorldHost.class.getClassLoader(), new Class<?>[]{WorldHost.class},
             (proxy, method, arguments) -> switch (method.getName()) {
                 case "compileEditorAcoustics" -> compiled;
-                case "publishEditorWorld" -> {
+                case "publishEditorWorldAsync" -> {
                     var source = Files.createDirectories(root.resolve("source/region"));
                     Files.writeString(source.resolve("r.0.0.mca"), "region");
                     templates.publish(id, 1, source.getParent(), "minecraft:overworld");
-                    yield null;
+                    yield CompletableFuture.completedFuture(null);
                 }
                 case "publishCompiledAcoustics" -> null;
                 default -> throw new UnsupportedOperationException(method.getName());
@@ -74,10 +77,20 @@ public final class MapPublicationGameTests {
             helper.fail("A second save was accepted");
         } catch (net.methanium.veiled.server.VeiledOperationException expected) {}
         if (scenario.equals("blocks")) runtimes.markWorldChanged(player.getUUID());
-        if (scenario.equals("definition")) admin.setDisplayName(player, "Changed");
+        if (scenario.equals("definition")) {
+            try {
+                admin.setDisplayName(player, "Changed");
+                helper.fail("A protected save accepted a document mutation");
+            } catch (net.methanium.veiled.server.VeiledOperationException expected) {}
+        }
+        if (scenario.equals("disconnect")) {
+            controller.deferDisconnected(player.getUUID());
+            helper.assertFalse(admin.hasActiveSession(player.getUUID()), "Disconnect must detach the requester");
+            helper.assertTrue(admin.hasActiveSessions(), "An in-flight workspace must keep match start and incompatible operations blocked");
+        }
         compiled.complete(compiler.future().join());
         saved.whenComplete((ignored, failure) -> helper.runAfterDelay(1, () -> {
-            boolean valid = scenario.equals("valid");
+            boolean valid = scenario.equals("valid") || scenario.equals("definition") || scenario.equals("disconnect");
             helper.assertTrue((failure == null) == valid, "Only a valid unchanged topology may publish: " + failure);
             helper.assertTrue(templates.exists(id, 1) == valid, "Template publication must match save success");
             helper.assertTrue(artifacts.exists(id, 1) == valid, "Acoustic publication must match save success");
@@ -85,6 +98,7 @@ public final class MapPublicationGameTests {
             helper.assertFalse(controller.hasPendingSave(player.getUUID()), "Completed saves must clear pending state");
             admin.cancel(player);
             runtimes.remove(player.getUUID());
+            runtimes.released(runtime);
             player.discard();
             helper.succeed();
         }));

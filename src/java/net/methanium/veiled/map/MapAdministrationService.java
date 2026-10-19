@@ -40,6 +40,15 @@ public final class MapAdministrationService {
         return editor().createMap(admin, id, templateId, area, bounds, spawn);
     }
     public MapDraft edit(ServerPlayer admin, String id) { return editor().editMap(admin, id); }
+    public MapEditorWorkspace workspace(String mapId) { return editor.workspace(mapId); }
+    public MapEditorWorkspace reserveWorkspace(MapDefinition definition) { return editor.reserveWorkspace(definition); }
+    public void forgetIdleWorkspace(MapEditorWorkspace workspace) { editor.forgetIdleWorkspace(workspace); }
+    public MapEditorWorkspace workspace(UUID id) { return editor.workspace(id); }
+    public MapEditorWorkspace workspaceFor(UUID administrator) { return editor.workspaceFor(administrator); }
+    public void publishWorkspaceChanged(MapEditorWorkspace workspace) { editor.publishWorkspaceChanged(workspace); }
+    public void commitCheckpoint(UUID workspaceId, MapDefinition definition, boolean draft) {
+        editor().commitCheckpoint(workspaceId, definition, draft);
+    }
     public void requireCanCreate(ServerPlayer admin, String id) { editor().requireCanCreate(admin, id); }
     public void requireCanEdit(ServerPlayer admin, String id) { editor().requireCanEdit(admin, id); }
     public void save(ServerPlayer admin) { editor().save(admin); }

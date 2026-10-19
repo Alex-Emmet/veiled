@@ -9,7 +9,15 @@ public record MapEditorView(UUID sessionId, long draftRevision, long viewRevisio
         MapEditorVerticalBoundsView verticalBounds, MapEditorRegionView daySpawn,
         List<MapEditorSlotView> slots, List<MapEditorRegionView> executionPositions,
         List<MapEditorIssueView> issues, MapEditorRegionView meetingArea,
-        boolean dirty, boolean canUndo, boolean canRedo, Map<String, String> gameDefaults) {
+        boolean dirty, boolean canUndo, boolean canRedo, Map<String, String> gameDefaults,
+        List<String> editorNames, boolean saving, String undoAuthor) {
+    public MapEditorView(UUID sessionId, long draftRevision, long viewRevision, String mapId, String displayName,
+            String levelId, MapEditorAreaView playArea, MapEditorVerticalBoundsView verticalBounds, MapEditorRegionView daySpawn,
+            List<MapEditorSlotView> slots, List<MapEditorRegionView> executionPositions, List<MapEditorIssueView> issues,
+            MapEditorRegionView meetingArea, boolean dirty, boolean canUndo, boolean canRedo, Map<String, String> gameDefaults) {
+        this(sessionId, draftRevision, viewRevision, mapId, displayName, levelId, playArea, verticalBounds, daySpawn,
+            slots, executionPositions, issues, meetingArea, dirty, canUndo, canRedo, gameDefaults, List.of(), false, "");
+    }
     public MapEditorView(UUID sessionId, long revision, String mapId, String levelId,
             MapEditorAreaView playArea, MapEditorRegionView daySpawn, List<MapEditorSlotView> slots,
             List<MapEditorRegionView> executionPositions, List<MapEditorIssueView> issues,
@@ -40,5 +48,6 @@ public record MapEditorView(UUID sessionId, long draftRevision, long viewRevisio
         executionPositions = List.copyOf(executionPositions);
         issues = List.copyOf(issues);
         gameDefaults = Map.copyOf(gameDefaults);
+        editorNames = List.copyOf(editorNames);
     }
 }

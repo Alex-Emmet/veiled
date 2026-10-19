@@ -5,6 +5,7 @@ import net.methanium.veiled.client.screen.MapEditorScreen;
 import net.methanium.veiled.client.screen.VeiledScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
 
 public final class VeiledScreenHooks {
     private VeiledScreenHooks() {}
@@ -17,8 +18,7 @@ public final class VeiledScreenHooks {
                 width,
                 height
             ) -> {
-                if (!(screen
-                        instanceof InventoryScreen)) {
+                if (!(screen instanceof InventoryScreen) && !(screen instanceof CreativeModeInventoryScreen)) {
                     return;
                 }
 
@@ -30,6 +30,8 @@ public final class VeiledScreenHooks {
                 Screen replacement;
                 if (ClientMapEditorState.view() != null) {
                     replacement = new MapEditorScreen();
+                } else if (ClientLobbySetupAccessState.canOpen() && !ClientGameState.inGame()) {
+                    replacement = new net.methanium.veiled.client.screen.MatchSetupScreen();
                 } else if (!player.isCreative()) {
                     replacement = new VeiledScreen(player);
                 } else {

@@ -37,7 +37,8 @@ public final class MapEditorViewProjector {
             region(map.meetingArea()), status.dirty(), status.canUndo(), status.canRedo(),
              net.methanium.veiled.config.GameSettingCatalog.all().stream().collect(
                  java.util.stream.Collectors.toMap(net.methanium.veiled.config.GameSettingDefinition::id,
-                     key -> key.inputValue(key.configuredValue(map.gameDefaults())))));
+                      key -> key.inputValue(key.configuredValue(map.gameDefaults())))),
+            status.editorNames(), status.saving(), status.undoAuthor());
     }
 
     private static MapEditorRegionView region(PositionRegion value) {

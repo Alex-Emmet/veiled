@@ -61,7 +61,13 @@ public final class AcousticCompilationCoordinator {
     }
 
     public void tick() {
-        for (AcousticCompilationJob job : List.copyOf(jobs.values())) job.step(budget);
+        tick(AcousticScanMode.BUDGETED);
+    }
+
+    public void tick(AcousticScanMode mode) {
+        var activeBudget = mode == AcousticScanMode.FAST_BLOCKING
+            ? new AcousticCompilationBudget(Integer.MAX_VALUE, Long.MAX_VALUE) : budget;
+        for (AcousticCompilationJob job : List.copyOf(jobs.values())) job.step(activeBudget);
     }
 
     public void invalidateRuntime(String runtimeId) {

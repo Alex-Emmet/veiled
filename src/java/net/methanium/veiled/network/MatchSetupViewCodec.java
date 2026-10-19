@@ -23,6 +23,12 @@ public final class MatchSetupViewCodec {
         buf.writeNullable(view.selectedMapId(), (buffer, value) -> buffer.writeUtf(value));
         buf.writeVarInt(view.overrideCount()); buf.writeVarInt(view.timingOverrideCount());
         buf.writeVarInt(view.ruleOverrideCount()); buf.writeVarInt(view.advancedOverrideCount());
+        buf.writeVarInt(view.roleOverrideCount());
+        buf.writeVarInt(view.participants().size());
+        for (var player : view.participants()) {
+            buf.writeUUID(player.playerId()); buf.writeUtf(player.name()); buf.writeEnum(player.state());
+            buf.writeBoolean(player.online()); buf.writeBoolean(player.included());
+        }
         buf.writeVarInt(view.maps().size());
         for (var map : view.maps()) {
             buf.writeUtf(map.id()); buf.writeUtf(map.displayName());
@@ -39,17 +45,23 @@ public final class MatchSetupViewCodec {
             buf.readVarInt(), buf.readBoolean());
         String selected = buf.readNullable(buffer -> buffer.readUtf());
         int total = buf.readVarInt(), timing = buf.readVarInt(), rules = buf.readVarInt(), advanced = buf.readVarInt();
+        int role = buf.readVarInt();
+        int participantCount = size(buf);
+        List<LobbyParticipantView> participants = new ArrayList<>(participantCount);
+        for (int i = 0; i < participantCount; i++) participants.add(new LobbyParticipantView(buf.readUUID(), buf.readUtf(),
+            buf.readEnum(net.methanium.veiled.server.JoinState.class), buf.readBoolean(), buf.readBoolean()));
         int count = size(buf);
         List<MatchSetupMapView> maps = new ArrayList<>(count);
         for (int i = 0; i < count; i++) maps.add(new MatchSetupMapView(buf.readUtf(), buf.readUtf(),
             buf.readVarInt(), buf.readVarInt(), buf.readBoolean(), readIssues(buf)));
-        return new MatchSetupView(revision, roster, selected, total, timing, rules, advanced, maps, readIssues(buf));
+        return new MatchSetupView(revision, roster, selected, total, timing, rules, advanced, role, participants, maps, readIssues(buf));
     }
 
     private static void writeIssues(RegistryFriendlyByteBuf buf, List<MatchSetupIssueView> issues) {
         buf.writeVarInt(issues.size());
         for (var issue : issues) {
             buf.writeEnum(issue.severity()); buf.writeUtf(issue.code()); buf.writeUtf(issue.path());
+            buf.writeEnum(issue.destination());
             buf.writeVarInt(issue.arguments().size()); issue.arguments().forEach(buf::writeUtf);
         }
     }
@@ -60,10 +72,11 @@ public final class MatchSetupViewCodec {
         for (int i = 0; i < count; i++) {
             var severity = buf.readEnum(IssueSeverity.class);
             String code = buf.readUtf(), path = buf.readUtf();
+            var destination = buf.readEnum(SetupIssueDestination.class);
             int argumentsCount = size(buf);
             List<String> arguments = new ArrayList<>(argumentsCount);
             for (int j = 0; j < argumentsCount; j++) arguments.add(buf.readUtf());
-            issues.add(new MatchSetupIssueView(severity, code, path, arguments));
+            issues.add(new MatchSetupIssueView(severity, code, path, destination, arguments));
         }
         return List.copyOf(issues);
     }

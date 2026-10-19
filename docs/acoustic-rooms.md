@@ -6,13 +6,15 @@ Place borders across semantic room exits, including openings without doors. A bo
 
 Placing a room border during an editor session also places one above it if that cell is replaceable. Sneak while placing to create a single cell for horizontal or custom-shaped boundaries. Map validation rejects house rooms that reach the vertical grid limits or circular play-area boundary. Borders and portal cells must have at least two distinct adjacent night rooms, otherwise validation reports a possible bypass.
 
-Full map saves compile acoustic topology over the map's configured horizontal play area and explicit vertical bounds. Compilation is incremental on the server thread for Minecraft world reads, while night-room component construction runs on the acoustic worker. A successful full save publishes the map definition, template revision, and compiled acoustic artifact together.
+Full map saves compile acoustic topology over the map's configured horizontal play area and explicit vertical bounds. The server copies detached section palettes within a capture budget. A worker classifies those copies and builds night rooms without reading the live world. A successful full save publishes the map definition, template revision, and compiled acoustic artifact together. Shared workspaces stay protected until the template copy finishes.
 
 Normal match startup does not rescan map blocks. It clones the published template, loads the corresponding acoustic artifact, validates runtime house assignments, and constructs the acoustic runtime. Each house anchor must resolve to a distinct air room. Anchors in water, solid blocks, portals or borders, and houses sharing a room, fail validation.
 
 The saved template keeps marker blocks. Match preparation removes them only from the match clone, after recording their positions in the immutable topology.
 
-Voice uses six face-adjacent neighbours. Each step costs one point. Entering a room border or open portal adds five points. Closed portals and solids block sound. Air and water never connect. The maximum weighted path is 30, inclusive. Portal changes update voice permissions without rediscovering night rooms.
+Day voice uses six face-adjacent neighbours. Each step costs one point. Entering a room border or open portal adds five points. Closed portals and solids block sound. Air and water never connect. The maximum weighted path is 30, inclusive. Portal changes update voice permissions without rediscovering night rooms.
+
+Both `NIGHT_SELECTION` and `NIGHT_RESOLUTION` block every portal and room border acoustically, even if the physical door, gate or trapdoor stays open. Speakers and listeners must also occupy the same non-null compiled night room. A boundary-cell fallback cannot move a player's acoustic location into another room. Missing room IDs never match, so underwater speech is denied at night with the current air-room index. Mode changes clear cached fields and first publish a participant snapshot without audible pairs. Day restores ordinary weighted routing without rebuilding topology or changing door blocks.
 
 At night, every portal and room border is a movement boundary, even when the portal is open. Players can move anywhere in their assigned room. Both feet and upper body must occupy air or water cells in that room. Voxel traversal checks both movement segments since the last valid position, so crossing a border, portal or solid restores that position even if both endpoints belong to the same room through another route. Leaving the room also immediately restores the last valid position, with the house anchor as fallback. Return-home arrival still uses the house circle. Meeting locks retain their grace, pull and teleport correction.
 
@@ -20,7 +22,7 @@ At night, every portal and room border is a movement boundary, even when the por
 
 Use the editor's "Inspect acoustic room" action, or `/veiled editor inspect-acoustic`, to report the current cell, night room, nearest portal and acoustic validation errors. Editor acoustic inspection uses the same cached incremental compiler as map saving. If neither the editor draft nor physical world revision changed, the compiled topology may be reused.
 
-Administrators can run `/veiled debug acoustic <player-a> <player-b>` during a match to inspect the cached weighted cost, hearability, portal revision, shortest-path cell count, and counts of room borders and portals on that path. The debug trace uses the same traversal costs and maximum range as normal pathfinding. A finite cost can indicate a legitimate route around an apparent wall. A blocked cost with `audible: no` means the acoustic runtime denies that pair.
+Administrators can run `/veiled debug acoustic <player-a> <player-b>` during a match to inspect the acoustic mode, real compiled room IDs, cached weighted cost, hearability, portal revision, shortest-path cell count, and counts of room borders and portals on that path. The debug trace uses the same traversal costs and maximum range as normal pathfinding. A finite daytime cost can indicate a legitimate route around an apparent wall. A blocked cost with `audible: no` means the acoustic runtime denies that pair.
 
 `/veiled debug voice` reports plugin registration, participants, audible directed pairs, proximity events by packet type, allowed and cancelled proximity packets, cancelled bypass packets, and unhandled sources touching match participants. Normal speech involving match participants should increment `entity proximity events`. If that counter stays unchanged while speaking, investigate the SVC plugin entrypoint or version compatibility. For a blocked pair, speech should increase `proximity cancelled`. If packets are cancelled but audio still arrives, inspect bypass and unhandled-source counters. Counters reset when routing is cleared, while plugin registration remains recorded. Audible directed pairs exclude sender-to-self connections. Ordinary players cannot run these commands.
 
@@ -38,14 +40,14 @@ Deploy `config/voicechat/voicechat-server.properties` with `enable_groups=false`
 
 Use two voice-enabled clients in a match to check these cases:
 
-| Route | Voice | Night movement across boundary |
-| --- | --- | --- |
-| Same open room, within range | Allowed | Allowed within assigned room |
-| Solid wall, no alternate route | Blocked | Blocked |
-| Closed door, no alternate route | Blocked | Blocked |
-| Open door, weighted path within range | Allowed | Blocked |
-| Open door, weighted path beyond range | Blocked | Blocked |
-| Manual room border | Allowed only within weighted range, with border penalty | Blocked |
+| Route | Day voice | Night voice | Night movement across boundary |
+| --- | --- | --- | --- |
+| Same open room, within range | Allowed | Allowed within the same registered air room | Allowed within assigned room |
+| Solid wall, no alternate route | Blocked | Blocked | Blocked |
+| Closed door, no alternate route | Blocked | Blocked | Blocked |
+| Open door, weighted path within range | Allowed | Blocked | Blocked |
+| Open door, weighted path beyond range | Blocked | Blocked | Blocked |
+| Manual room border | Allowed only within weighted range, with border penalty | Blocked | Blocked |
 
 During wall and closed-door checks, run both debug commands. Expect `cost: blocked`, `audible: no`, increasing `entity proximity events`, and increasing `proximity cancelled`. Automated client GameTests disable voice and do not replace this live audio check.
 

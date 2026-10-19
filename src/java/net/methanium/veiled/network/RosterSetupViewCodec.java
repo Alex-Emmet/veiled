@@ -26,6 +26,8 @@ public final class RosterSetupViewCodec {
         for (RosterPresetOptionView preset : view.presets()) {
             buffer.writeUtf(preset.id());
             buffer.writeBoolean(preset.supportsCurrentPlayerCount());
+            buffer.writeVarInt(preset.minimumPlayers());
+            buffer.writeVarInt(preset.maximumPlayers());
         }
         buffer.writeVarInt(view.archetypes().size());
         for (RoleSetupArchetypeView summary : view.archetypes()) {
@@ -54,7 +56,8 @@ public final class RosterSetupViewCodec {
         int playerCount = buffer.readVarInt();
         int presetCount = readSize(buffer, "preset");
         List<RosterPresetOptionView> presets = new ArrayList<>(presetCount);
-        for (int index = 0; index < presetCount; index++) presets.add(new RosterPresetOptionView(buffer.readUtf(), buffer.readBoolean()));
+        for (int index = 0; index < presetCount; index++) presets.add(new RosterPresetOptionView(
+            buffer.readUtf(), buffer.readBoolean(), buffer.readVarInt(), buffer.readVarInt()));
         int archetypeCount = readSize(buffer, "archetype");
         List<RoleSetupArchetypeView> archetypes = new ArrayList<>(archetypeCount);
         for (int index = 0; index < archetypeCount; index++) {

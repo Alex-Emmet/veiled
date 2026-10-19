@@ -8,6 +8,9 @@ import net.methanium.veiled.network.view.MatchSetupIssueView;
 import net.methanium.veiled.network.view.MatchSetupMapView;
 import net.methanium.veiled.network.view.MatchSetupRosterView;
 import net.methanium.veiled.network.view.MatchSetupView;
+import net.methanium.veiled.network.view.SetupIssueDestination;
+import net.methanium.veiled.network.view.LobbyParticipantView;
+import net.methanium.veiled.server.JoinState;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 
@@ -24,13 +27,15 @@ public final class MatchSetupViewCodecGameTests {
         helper.succeed();
     }
     @GameTest public void roundTripsNullableSelectionsAndEveryIssueField(GameTestHelper helper) {
-        var warning = new MatchSetupIssueView(IssueSeverity.WARNING, "player.roster.offline_explicit", "players", List.of("Alice"));
-        var error = new MatchSetupIssueView(IssueSeverity.ERROR, "map.acoustic.missing", "map", List.of("village", "7"));
+        var warning = new MatchSetupIssueView(IssueSeverity.WARNING, "player.roster.offline_explicit", "players", SetupIssueDestination.PARTICIPANTS, List.of("Alice"));
+        var error = new MatchSetupIssueView(IssueSeverity.ERROR, "map.acoustic.missing", "map", SetupIssueDestination.MAP_MAINTENANCE, List.of("village", "7"));
+        var participants = java.util.Arrays.stream(JoinState.values()).map(state -> new LobbyParticipantView(
+            java.util.UUID.randomUUID(), state.name(), state, state != JoinState.EXPLICIT_YES, state.participates(state != JoinState.EXPLICIT_YES))).toList();
         var maps = List.of(new MatchSetupMapView("village", "Village", 14, 2, false, List.of(error)),
             new MatchSetupMapView("monastery", "Monastery", 12, 3, true, List.of()));
         for (String selection : new String[] { null, "village" }) {
             var original = new MatchSetupView(42, new MatchSetupRosterView(selection == null ? null : "standard",
-                10, 6, 2, 1, 1, 18, true), selection, 4, 1, 2, 1, maps, List.of(warning, error));
+                10, 6, 2, 1, 1, 18, true), selection, 5, 1, 2, 1, 1, participants, maps, List.of(warning, error));
             var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), helper.getLevel().registryAccess());
             try {
                 MatchSetupViewCodec.CODEC.encode(buffer, original);
@@ -42,7 +47,7 @@ public final class MatchSetupViewCodecGameTests {
             } finally { buffer.release(); }
         }
         var ready = new MatchSetupView(43, new MatchSetupRosterView(null, 10, 6, 2, 1, 1, 18, true),
-            null, 0, 0, 0, 0, List.of(), List.of(warning));
+            null, 0, 0, 0, 0, 0, participants, List.of(), List.of(warning));
         helper.assertTrue(ready.ready(), "Warnings alone must not block start");
         helper.succeed();
     }

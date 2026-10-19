@@ -7,12 +7,77 @@ public final class MapRevisionCommitter {
     private final WorldHost worlds;
     private final MapSaveTransactionStore transactions;
     private final net.methanium.veiled.acoustic.AcousticArtifactStore acoustics;
+    private final java.util.concurrent.Executor server;
+    private final java.util.function.Consumer<String> recover;
+    private final java.util.function.Predicate<MapDefinition> isCommitted;
 
     public MapRevisionCommitter(WorldHost worlds, net.methanium.veiled.acoustic.AcousticArtifactStore acoustics,
             MapSaveTransactionStore transactions) {
+        this(worlds, acoustics, transactions, Runnable::run, ignored -> {});
+    }
+
+    public MapRevisionCommitter(WorldHost worlds, net.methanium.veiled.acoustic.AcousticArtifactStore acoustics,
+            MapSaveTransactionStore transactions, java.util.concurrent.Executor server, java.util.function.Consumer<String> recover) {
+        this(worlds, acoustics, transactions, server, recover, ignored -> false);
+    }
+
+    public MapRevisionCommitter(WorldHost worlds, net.methanium.veiled.acoustic.AcousticArtifactStore acoustics,
+            MapSaveTransactionStore transactions, java.util.concurrent.Executor server, java.util.function.Consumer<String> recover,
+            java.util.function.Predicate<MapDefinition> isCommitted) {
         this.worlds = worlds;
         this.acoustics = java.util.Objects.requireNonNull(acoustics);
         this.transactions = transactions;
+        this.server = server;
+        this.recover = recover;
+        this.isCommitted = isCommitted;
+    }
+
+    public java.util.concurrent.CompletableFuture<Void> commitPublishedAsync(RuntimeMap runtime, MapDefinition definition,
+            net.methanium.veiled.acoustic.AcousticTopology topology, Runnable mapCommit) {
+        return commitAsync(MapSaveTransaction.SaveKind.PUBLISHED, runtime, definition, java.util.Objects.requireNonNull(topology), mapCommit);
+    }
+
+    public java.util.concurrent.CompletableFuture<Void> commitDraftAsync(RuntimeMap runtime, MapDefinition definition, Runnable mapCommit) {
+        return commitAsync(MapSaveTransaction.SaveKind.DRAFT, runtime, definition, null, mapCommit);
+    }
+
+    private java.util.concurrent.CompletableFuture<Void> commitAsync(MapSaveTransaction.SaveKind kind, RuntimeMap runtime,
+            MapDefinition definition, net.methanium.veiled.acoustic.AcousticTopology topology, Runnable mapCommit) {
+        if (transactions.loadAll().stream().anyMatch(value -> value.mapId().equals(definition.id()))) recover.accept(definition.id());
+        if (transactions.loadAll().stream().anyMatch(value -> value.mapId().equals(definition.id())))
+            throw new IllegalStateException("Map has an unresolved save transaction: " + definition.id());
+        var tx = new MapSaveTransaction(definition.id(), definition.worldTemplateId(), definition.revision(), definition, kind,
+            MapSaveTransaction.Stage.PREPARED);
+        transactions.write(tx);
+        java.util.concurrent.CompletableFuture<Void> published;
+        try { published = worlds.publishEditorWorldAsync(runtime, definition); }
+        catch (RuntimeException failure) { published = java.util.concurrent.CompletableFuture.failedFuture(failure); }
+        return published.thenRunAsync(() -> {
+            transactions.write(tx.withStage(MapSaveTransaction.Stage.TEMPLATE_PUBLISHED));
+            if (kind == MapSaveTransaction.SaveKind.PUBLISHED) {
+                acoustics.save(definition.worldTemplateId(), definition.revision(), topology);
+                transactions.write(tx.withStage(MapSaveTransaction.Stage.ACOUSTICS_PUBLISHED));
+            }
+            long start = System.nanoTime();
+            mapCommit.run();
+            Veiled.LOGGER.info("Map {} metadata commitment completed in {} ms", definition.id(), (System.nanoTime() - start) / 1_000_000.0);
+            if (kind == MapSaveTransaction.SaveKind.PUBLISHED) worlds.publishCompiledAcoustics(definition, topology);
+            try { transactions.delete(definition.id()); }
+            catch (RuntimeException cleanup) { Veiled.LOGGER.error("Map {} committed but transaction cleanup failed", definition.id(), cleanup); }
+        }, server).handleAsync((ignored, failure) -> {
+            if (failure != null) {
+                try { recover.accept(definition.id()); }
+                catch (RuntimeException recoveryFailure) { failure.addSuppressed(recoveryFailure); }
+                if (isCommitted.test(definition)) {
+                    Veiled.LOGGER.error("Map {} checkpoint committed, but post-save processing failed", definition.id(), failure);
+                    var committed = net.methanium.veiled.server.VeiledOperationException.translated("error.veiled.map.checkpoint_committed_cleanup_failed");
+                    committed.addSuppressed(failure);
+                    throw committed;
+                }
+                throw new java.util.concurrent.CompletionException(failure);
+            }
+            return null;
+        }, server);
     }
 
     public void commitDraft(RuntimeMap runtime, MapDefinition definition, Runnable mapCommit) {

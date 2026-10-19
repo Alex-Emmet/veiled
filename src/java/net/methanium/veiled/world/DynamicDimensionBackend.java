@@ -17,6 +17,10 @@ public interface DynamicDimensionBackend {
     void deleteWorld(String id);
     default void rollbackClone(String runtimeId) { deleteWorld(runtimeId); }
     void publishTemplateRevision(String templateId, long revision, String sourceRuntimeId);
+    default java.util.concurrent.CompletableFuture<Void> publishTemplateRevisionAsync(String templateId, long revision, String sourceRuntimeId) {
+        publishTemplateRevision(templateId, revision, sourceRuntimeId);
+        return java.util.concurrent.CompletableFuture.completedFuture(null);
+    }
     void deleteTemplateRevision(String templateId, long revision);
     Set<Long> templateRevisions(String templateId);
     WorldState templateState(String id, long revision);

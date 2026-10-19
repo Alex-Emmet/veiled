@@ -71,6 +71,10 @@ public interface WorldHost {
     }
     CompletableFuture<Void> preparePreviewWorld(RuntimeMap runtime);
     void publishEditorWorld(RuntimeMap editorWorld, MapDefinition definition);
+    default CompletableFuture<Void> publishEditorWorldAsync(RuntimeMap editorWorld, MapDefinition definition) {
+        publishEditorWorld(editorWorld, definition);
+        return CompletableFuture.completedFuture(null);
+    }
     void discardPublishedRevision(MapDefinition definition);
     void release(RuntimeMap runtimeMap);
     default void releasePreparation(RuntimeMap runtime) {}

@@ -20,6 +20,9 @@ public final class RoleInfoScreen extends VeiledSubScreen implements GameSetting
         super(back, net.methanium.veiled.client.VeiledRoleText.roleName(role));
         this.role = role;
     }
+    @Override public boolean isPauseScreen() {
+        return !(backScreen() instanceof MatchSetupOwnedScreen) && super.isPauseScreen();
+    }
 
     @Override
     public void refreshFromView() { clearWidgets(); init(); }
@@ -41,12 +44,12 @@ public final class RoleInfoScreen extends VeiledSubScreen implements GameSetting
                 ignored -> minecraft.gui.setScreen(new GameSettingListScreen(this,
                     Component.translatable("screen.veiled.role.rules", VeiledRoleText.roleName(role)),
                     key -> key.ownerRoleId().filter(role.id()::equals).isPresent())))
-                .bounds(width / 2 - 150, 70, 300, 20).build());
+                .bounds(SetupLayout.left(width), 70, SetupLayout.contentWidth(width), 20).build());
             configure.setTooltip(net.minecraft.client.gui.components.Tooltip.create(
                 Component.translatable("tooltip.veiled.role.configure")));
         }
         addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), ignored -> goBack())
-            .bounds(width / 2 - 100, height - 34, 200, 20).build());
+            .bounds(SetupLayout.left(width), SetupLayout.footerY(height), SetupLayout.contentWidth(width), 20).build());
     }
 
     private void addSetupControls() {
@@ -55,7 +58,7 @@ public final class RoleInfoScreen extends VeiledSubScreen implements GameSetting
         Button toggle = Button.builder(Component.translatable(entry.enabled()
                 ? "screen.veiled.roster_setup.disable" : "screen.veiled.roster_setup.enable"), ignored ->
             ClientPlayNetworking.send(new SetRoleEnabledPayload(role.id(), !entry.enabled())))
-            .bounds(width / 2 + 46, 32, 104, 20).build();
+            .bounds(SetupLayout.right(width) - 104, 32, 104, 20).build();
         toggle.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable(
             entry.enabled() ? "tooltip.veiled.roster.role.disable" : "tooltip.veiled.roster.role.enable")));
         addRenderableWidget(toggle);
@@ -64,7 +67,7 @@ public final class RoleInfoScreen extends VeiledSubScreen implements GameSetting
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
         super.extractRenderState(graphics, mouseX, mouseY, delta);
-        int left = width / 2 - 150;
+        int left = SetupLayout.left(width), contentWidth = SetupLayout.contentWidth(width);
         RoleSetupEntryView entry = ClientRosterSetupState.entry(role.id()).orElse(null);
         if (entry != null) graphics.text(font, Component.translatable(entry.guaranteed()
                 ? "screen.veiled.roster_setup.guaranteed" : entry.impossible()
@@ -79,7 +82,7 @@ public final class RoleInfoScreen extends VeiledSubScreen implements GameSetting
                 left, 56, 0xFFAAAAAA, false);
         }
         scroll.clamp(contentHeight, Math.max(0, height - top - 44));
-        graphics.enableScissor(left, top, left + 300, height - 44);
+        graphics.enableScissor(left, top, left + contentWidth, height - 44);
         int y = top - scroll.offset();
         Component identity = Component.empty().append(VeiledRoleText.archetype(role))
             .append(Component.literal(" · ").withStyle(ChatFormatting.DARK_GRAY)).append(VeiledRoleText.team(role));
@@ -90,12 +93,12 @@ public final class RoleInfoScreen extends VeiledSubScreen implements GameSetting
         graphics.text(font, Component.translatable("screen.veiled.role.ability").withStyle(ChatFormatting.BOLD), left, y, 0xFFFFFFFF, true);
         y += font.lineHeight + 3;
         y = RoleBookTextRenderer.drawWrapped(graphics, font,
-            RoleBookText.translated(role.ability()).copy().withStyle(ChatFormatting.WHITE), left, y, 300);
+             RoleBookText.translated(role.ability()).copy().withStyle(ChatFormatting.WHITE), left, y, contentWidth);
         y += 7;
         graphics.text(font, Component.translatable("screen.veiled.role.after_death").withStyle(ChatFormatting.GRAY, ChatFormatting.BOLD), left, y, 0xFFFFFFFF, true);
         y += font.lineHeight + 3;
         y = RoleBookTextRenderer.drawWrapped(graphics, font,
-            RoleBookText.translated(role.afterDeath()).copy().withStyle(ChatFormatting.GRAY), left, y, 300);
+             RoleBookText.translated(role.afterDeath()).copy().withStyle(ChatFormatting.GRAY), left, y, contentWidth);
         y += 9;
         drawScores(graphics, left, y);
         contentHeight = y + 3 * (font.lineHeight + 4) - top + scroll.offset();

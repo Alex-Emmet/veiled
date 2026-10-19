@@ -41,18 +41,31 @@ final class WaitingConfigurationCoordinator {
     private net.methanium.veiled.network.view.BookReferenceView cachedBookReference;
     private long gameSettingsRevision;
     private long matchSetupRevision;
+    private MatchSetupView cachedMatchSetup;
+    private MatchSetupView publishedMatchSetup;
+    private List<GameManager.WaitingPlayerStatus> previousParticipants = List.of();
+    private int previousParticipantCount = -1;
     private boolean roleSetupDirty;
     private record ValidationKey(RosterCounts counts, int playerCount, List<String> roleIds) {}
 
     WaitingConfigurationCoordinator(GameManager manager) { this.manager = manager; }
 
     void flushRoleSetupChanges() {
+        if (!manager.isWaitingOperational()) return;
+        var participants = manager.waitingPlayerStatuses();
+        if (!participants.equals(previousParticipants)) {
+            previousParticipants = participants;
+            int count = (int) participants.stream().filter(GameManager.WaitingPlayerStatus::included).count();
+            onParticipantCountChanged(previousParticipantCount, count);
+            previousParticipantCount = count;
+            roleSetupDirty = true;
+        }
         if (!roleSetupDirty || !manager.isWaitingOperational()) return;
         roleSetupDirty = false;
         roleSetupRevision++;
         validationCache.clear();
         publishRoleSetup();
-        publishMatchSetup();
+        gameSettingsChanged();
     }
 
     void setRoleEnabled(String roleId, boolean enabled) {
@@ -81,8 +94,7 @@ final class WaitingConfigurationCoordinator {
         roleSetupRevision++;
         validationCache.clear();
         publishRoleSetup();
-        publishBookReference();
-        publishMatchSetup();
+        gameSettingsChanged();
     }
 
     RosterConfigurationValidator.Result validateRosterConfiguration(RosterConfiguration configuration, int playerCount) {
@@ -124,7 +136,7 @@ final class WaitingConfigurationCoordinator {
         List<net.methanium.veiled.network.view.RosterPresetOptionView> presets = manager.content.presets().values().stream()
             .sorted(java.util.Comparator.comparing(RosterPreset::id))
             .map(preset -> new net.methanium.veiled.network.view.RosterPresetOptionView(
-                preset.id(), preset.supports(playerCount))).toList();
+                preset.id(), preset.supports(playerCount), preset.minimumPlayers(), preset.maximumPlayers())).toList();
         return new net.methanium.veiled.network.view.RosterSetupView(roleSetupRevision,
             waitingConfig.roster().sourcePresetId(), playerCount, presets, summaries, roles, issues);
     }
@@ -222,6 +234,14 @@ final class WaitingConfigurationCoordinator {
     }
 
     void applyPreset(String id) { applyPreset(id, manager.connections.waitingParticipants().size()); }
+
+    void onParticipantCountChanged(int previousCount, int newCount) {
+        if (previousCount == newCount) return;
+        var roster = waitingConfig.roster();
+        if (!roster.automaticallyAdapt() || roster.sourcePresetId() == null) return;
+        var preset = manager.content.presets().get(roster.sourcePresetId());
+        if (preset != null && preset.supports(newCount)) commitRoster(manager.rosterEditor.applyPreset(preset.id(), newCount));
+    }
 
     void reloadConfig() {
         manager.requireWaiting();
@@ -341,11 +361,32 @@ final class WaitingConfigurationCoordinator {
             waitingConfig.roster().configuration()).values();
     }
 
-    private static MatchSetupIssueView projectIssue(ValidationIssue issue) {
-        return new MatchSetupIssueView(issue.severity(), issue.code(), issue.path(), issue.arguments());
+    static MatchSetupIssueView projectIssue(ValidationIssue issue) {
+        return new MatchSetupIssueView(issue.severity(), issue.code(), issue.path(), destination(issue), issue.arguments());
+    }
+
+    private static net.methanium.veiled.network.view.SetupIssueDestination destination(ValidationIssue issue) {
+        var path = issue.path();
+        if (path.equals("roster")) return net.methanium.veiled.network.view.SetupIssueDestination.ROLES;
+        if (path.equals("players")) return net.methanium.veiled.network.view.SetupIssueDestination.PARTICIPANTS;
+        if (path.equals("presetId")) return net.methanium.veiled.network.view.SetupIssueDestination.PRESET_SELECTION;
+        if (path.equals("mapId") || issue.code().equals("map.capacity.players"))
+            return net.methanium.veiled.network.view.SetupIssueDestination.MAP_SELECTION;
+        if (path.equals("runtime")) return net.methanium.veiled.network.view.SetupIssueDestination.RUNTIME;
+        if (net.methanium.veiled.config.GameSettingCatalog.all().stream().anyMatch(key -> key.id().equals(path)))
+            return net.methanium.veiled.network.view.SetupIssueDestination.GAME_SETTING;
+        if (issue.code().startsWith("map.")) return net.methanium.veiled.network.view.SetupIssueDestination.MAP_MAINTENANCE;
+        return net.methanium.veiled.network.view.SetupIssueDestination.NONE;
     }
 
     MatchSetupView matchSetupView() {
+        var candidate = buildMatchSetupView(matchSetupRevision);
+        if (candidate.equals(cachedMatchSetup)) return cachedMatchSetup;
+        cachedMatchSetup = candidate.withRevision(++matchSetupRevision);
+        return cachedMatchSetup;
+    }
+
+    private MatchSetupView buildMatchSetupView(long revision) {
         int playerCount = manager.connections.waitingParticipants().size();
         var roster = waitingConfig.roster().configuration();
         var counts = roster.publicCounts();
@@ -360,7 +401,7 @@ final class WaitingConfigurationCoordinator {
                     map.executionPositions().size(), issues.stream().noneMatch(issue -> issue.severity() == IssueSeverity.ERROR),
                     issues.stream().map(WaitingConfigurationCoordinator::projectIssue).toList());
             }).toList();
-        int total = 0, timing = 0, rules = 0, advanced = 0;
+        int total = 0, timing = 0, rules = 0, advanced = 0, role = 0;
         for (var key : net.methanium.veiled.config.GameSettingCatalog.all()) {
             if (key.overrideValue(waitingConfig.gameOverrides()) == null) continue;
             total++;
@@ -368,16 +409,22 @@ final class WaitingConfigurationCoordinator {
                 case TIMING -> timing++;
                 case MATCH_RULES -> rules++;
                 case MOVEMENT, PRESENTATION, PROMPTS, VOICE -> advanced++;
-                case ROLE -> {}
+                case ROLE -> role++;
             }
         }
-        return new MatchSetupView(++matchSetupRevision, summary, waitingConfig.mapId(), total, timing, rules, advanced,
+        var participants = manager.waitingPlayerStatuses().stream().map(player ->
+            new net.methanium.veiled.network.view.LobbyParticipantView(player.playerId(), player.name(),
+                player.state(), player.online(), player.included())).toList();
+        return new MatchSetupView(revision, summary, waitingConfig.mapId(), total, timing, rules, advanced, role, participants,
             maps, manager.startup.checkStart().issues().stream().map(WaitingConfigurationCoordinator::projectIssue).toList());
     }
 
     void publishMatchSetup() {
         if (manager.session() != null) return;
-        var payload = new net.methanium.veiled.network.payload.MatchSetupPayload(matchSetupView(), false);
+        var view = matchSetupView();
+        if (view == publishedMatchSetup) return;
+        publishedMatchSetup = view;
+        var payload = new net.methanium.veiled.network.payload.MatchSetupPayload(view, false);
         for (ServerPlayer player : manager.server.getPlayerList().getPlayers()) {
             if (VeiledPermissions.canAdminister(player.createCommandSourceStack())) ServerPlayNetworking.send(player, payload);
         }

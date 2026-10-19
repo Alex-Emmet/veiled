@@ -7,6 +7,7 @@ public final class ClientGameSettingsState {
     private ClientGameSettingsState() {}
     public static boolean update(GameSettingsView next) {
         if (view != null && next.revision() < view.revision()) return false;
+        if (next.equals(view)) return false;
         view = next; return true;
     }
     public static GameSettingsView view() { return view; }

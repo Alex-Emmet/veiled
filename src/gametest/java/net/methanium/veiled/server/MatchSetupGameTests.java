@@ -44,13 +44,31 @@ public final class MatchSetupGameTests {
                 "Map switch must retain overrides when requested");
             helper.assertTrue(ConfigStore.loadWaitingConfig().equals(manager.waitingConfig()), "Persisted config must match final selection");
             var setup = manager.matchSetupView();
+            helper.assertTrue(setup == manager.matchSetupView(), "Unchanged requests must reuse the semantic setup revision");
             var selected = setup.selectedMap();
             var expected = manager.checkStart().issues().stream()
                 .filter(issue -> !List.of("runtime", "roster", "players", "config", "mapId").contains(issue.path()))
-                .map(issue -> new MatchSetupIssueView(issue.severity(), issue.code(), issue.path(), issue.arguments())).toList();
+                .map(WaitingConfigurationCoordinator::projectIssue).toList();
             helper.assertTrue(selected.issues().equals(expected), "Picker map issues must exactly match map-specific startup issues");
             helper.assertTrue(!selected.compatible(), "Unavailable map with missing acoustics must be incompatible");
             helper.assertTrue(setup.timingOverrideCount() == 1 && setup.overrideCount() == 1, "Projection must classify overrides");
+            manager.setGameOverride("generalDayNumber", "3");
+            helper.assertTrue(manager.matchSetupView().roleOverrideCount() == 1, "Projection must count role-specific overrides");
+            manager.applyGameSettingChanges(List.of(
+                new net.methanium.veiled.network.payload.ApplyGameSettingOverridesPayload.Change("freeDayTicks", true, "")));
+            helper.assertTrue(GameSettingKey.FREE_DAY_TICKS.overrideValue(manager.waitingConfig().gameOverrides()) == null
+                && manager.matchSetupView().roleOverrideCount() == 1, "Section reset must retain role-specific overrides");
+            var beforeBatch = manager.waitingConfig();
+            byte[] beforeBatchFile = Files.readAllBytes(path);
+            try {
+                manager.applyGameSettingChanges(List.of(
+                    new net.methanium.veiled.network.payload.ApplyGameSettingOverridesPayload.Change("freeDayTicks", false, "6m30s"),
+                    new net.methanium.veiled.network.payload.ApplyGameSettingOverridesPayload.Change("voterTurnMinTicks", false, "99m")));
+                throw new AssertionError("Invalid related settings must reject the whole batch");
+            } catch (IllegalArgumentException expectedFailure) {
+                helper.assertTrue(manager.waitingConfig().equals(beforeBatch), "Failed batch must not change memory");
+                helper.assertTrue(java.util.Arrays.equals(beforeBatchFile, Files.readAllBytes(path)), "Failed batch must not change persisted settings");
+            }
             manager.setGameOverride(GameSettingKey.VOTER_TURN_MIN_TICKS, "3s");
             var incompatible = manager.matchSetupView().maps().stream().filter(option -> option.id().equals(other.id())).findFirst().orElseThrow();
             helper.assertTrue(incompatible.issues().stream().anyMatch(issue -> issue.code().equals("game.config.invalid")),
@@ -77,6 +95,112 @@ public final class MatchSetupGameTests {
             if (existed) Files.write(path, originalFile); else Files.deleteIfExists(path);
             manager.maps().delete(id);
             manager.maps().delete(other.id());
+        }
+        helper.succeed();
+    }
+
+    @GameTest public void accessRequiresAdministratorInOperationalLobby(GameTestHelper helper) {
+        var manager = ServerRuntime.get(helper.getLevel().getServer());
+        var player = helper.makeMockServerPlayerInLevel();
+        var identity = new net.minecraft.server.players.NameAndId(player.getGameProfile());
+        var lobby = manager.worldHost.lobby();
+        var originalPending = manager.startup.pendingMatchStart;
+        var originalActive = manager.startup.activeMatch;
+        try {
+            MinecraftPlayerAdapter.teleport(player, lobby.level(), lobby.position());
+            helper.assertFalse(manager.canOpenLobbySetup(player), "Ordinary lobby players must not receive setup access");
+            manager.server.getPlayerList().op(identity, java.util.Optional.of(net.minecraft.server.permissions.LevelBasedPermissionSet.MODERATOR), java.util.Optional.empty());
+            helper.assertTrue(manager.canOpenLobbySetup(player), "Operational lobby administrator must receive access");
+            manager.startup.pendingMatchStart = new MatchStartupCoordinator.PendingMatchStart(net.methanium.veiled.game.MatchId.create());
+            helper.assertFalse(manager.canOpenLobbySetup(player), "Pending preparation must revoke access even though state reports waiting");
+            manager.startup.pendingMatchStart = originalPending;
+            String id = "setup_access_" + UUID.randomUUID().toString().replace("-", "");
+            var origin = lobby.position();
+            var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id,
+                new CircularPlayArea(origin.x(), origin.z(), 3), origin,
+                List.of(new net.methanium.veiled.map.PlayerSlot(origin, origin)), List.of(origin), GameConfigs.standard(), 1);
+            var runtime = new net.methanium.veiled.map.RuntimeMap(map, id, lobby.level(), net.methanium.veiled.world.WorldPurpose.EDIT);
+            manager.editorRuntimes.bind(player.getUUID(), runtime);
+            manager.mapAdmin.create(player, id, id, map.playArea(), origin);
+            helper.assertFalse(manager.canOpenLobbySetup(player), "An active editor session takes priority even in the lobby level");
+            manager.mapAdmin.cancel(player);
+            manager.editorRuntimes.remove(player.getUUID());
+            var grid = new net.methanium.veiled.acoustic.AcousticGrid(0, 0, 0, 0, 0, 0);
+            var rooms = new net.methanium.veiled.acoustic.NightRoomIndexBuilder(grid);
+            rooms.step(1);
+            var topology = new net.methanium.veiled.acoustic.AcousticTopology(grid, rooms.finish(), List.of(), List.of());
+            var prepared = new net.methanium.veiled.world.PreparedMatchRuntime(runtime,
+                new net.methanium.veiled.acoustic.AcousticRuntime(lobby.level(), topology),
+                new net.methanium.veiled.position.RuntimePositionPlan(java.util.Map.of()));
+            var counts = new net.methanium.veiled.game.role.RosterCounts(1, 0, 0, 0);
+            var roster = new net.methanium.veiled.game.role.RosterConfiguration(counts, java.util.Set.of("soldier"));
+            var session = manager.sessions.create(net.methanium.veiled.game.MatchId.create(), GameConfigs.standard(), roster,
+                List.of(player.getUUID()), java.util.Set.of(player.getUUID()), java.util.Map.of(player.getUUID(), "SetupAdmin"),
+                prepared, new net.methanium.veiled.game.role.RoleRoster(java.util.Map.of(), List.of(), counts),
+                net.methanium.veiled.game.setup.MatchSetupPlan.empty(), 1);
+            manager.startup.activeMatch = new MatchStartupCoordinator.ActiveMatch(session, prepared);
+            helper.assertFalse(manager.canOpenLobbySetup(player), "An administrator in an active match must not receive setup access");
+            manager.startup.activeMatch = originalActive;
+            player.setServerLevel(helper.getLevel());
+            if (helper.getLevel() != lobby.level()) helper.assertFalse(manager.canOpenLobbySetup(player), "Outside the lobby, setup must be unavailable");
+        } finally {
+            manager.startup.pendingMatchStart = originalPending;
+            manager.startup.activeMatch = originalActive;
+            manager.mapAdmin.cancel(player);
+            manager.editorRuntimes.remove(player.getUUID());
+            manager.server.getPlayerList().deop(identity); player.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest public void participantIdentityAndStateChangesAdvanceSetupRevision(GameTestHelper helper) {
+        var manager = ServerRuntime.get(helper.getLevel().getServer());
+        UUID first = UUID.randomUUID(), second = UUID.randomUUID();
+        var previous = manager.waitingConfig();
+        try {
+            manager.waitingRoster.setState(first, "SetupFirst", JoinState.EXPLICIT_YES);
+            manager.waitingRoster.setState(second, "SetupSecond", JoinState.EXPLICIT_NO);
+            var before = manager.matchSetupView();
+            manager.waitingRoster.setState(first, "SetupFirst", JoinState.EXPLICIT_NO);
+            manager.waitingRoster.setState(second, "SetupSecond", JoinState.EXPLICIT_YES);
+            var after = manager.matchSetupView();
+            helper.assertTrue(before.roster().playerCount() == after.roster().playerCount(), "Fixture must preserve participant count");
+            helper.assertTrue(after.revision() > before.revision(), "Participant identity change must advance setup revision");
+            helper.assertTrue(after.participants().stream().anyMatch(player -> player.playerId().equals(second) && player.included()),
+                "Projection must contain the newly included offline participant");
+            manager.waitingRoster.setState(second, "SetupSecond", JoinState.UNDECIDED);
+            helper.assertTrue(manager.matchSetupView().roster().playerCount() == before.roster().playerCount() - 1,
+                "Participant count change must refresh the projected roster");
+        } finally {
+            manager.configuration.waitingConfig = previous;
+            manager.waitingRoster.setState(first, "SetupFirst", JoinState.UNDECIDED);
+            manager.waitingRoster.setState(second, "SetupSecond", JoinState.UNDECIDED);
+        }
+        helper.succeed();
+    }
+
+    @GameTest public void onlyUntouchedPresetsAutomaticallyAdapt(GameTestHelper helper) throws Exception {
+        var manager = ServerRuntime.get(helper.getLevel().getServer());
+        var previous = manager.waitingConfig();
+        var path = FabricLoader.getInstance().getConfigDir().resolve("veiled/waiting.json");
+        boolean existed = Files.exists(path);
+        byte[] original = existed ? Files.readAllBytes(path) : null;
+        try {
+            manager.configuration.waitingConfig = new WaitingConfig(null, manager.rosterEditor.applyPreset("auto_standard", 5), GameConfigOverrides.none());
+            manager.configuration.onParticipantCountChanged(5, 6);
+            helper.assertTrue(manager.waitingConfig().roster().configuration().publicCounts().total() == 6, "Untouched preset must adapt to supported counts");
+            helper.assertTrue(ConfigStore.loadWaitingConfig().roster().automaticallyAdapt(), "Automatic adaptation policy must persist");
+            var supported = manager.waitingConfig();
+            manager.configuration.onParticipantCountChanged(6, 2);
+            helper.assertTrue(manager.waitingConfig().equals(supported), "Unsupported counts must retain the roster");
+            manager.setRoleEnabled("washerwoman", false);
+            var customized = manager.waitingConfig();
+            helper.assertFalse(customized.roster().automaticallyAdapt(), "Manual customization must disable automatic adaptation");
+            manager.configuration.onParticipantCountChanged(6, 7);
+            helper.assertTrue(manager.waitingConfig().equals(customized), "Participant changes must not replace manual edits");
+        } finally {
+            manager.configuration.waitingConfig = previous;
+            if (existed) Files.write(path, original); else Files.deleteIfExists(path);
         }
         helper.succeed();
     }

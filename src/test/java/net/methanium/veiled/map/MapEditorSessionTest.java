@@ -4,14 +4,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.util.UUID;
-
 import org.junit.jupiter.api.Test;
 
 class MapEditorSessionTest {
     @Test
     void mutationUndoAndRedoAdvanceDraftAndViewRevisions() {
-        MapEditorSession session = new MapEditorSession(UUID.randomUUID(),
+        MapEditorDocument session = new MapEditorDocument(
             new MapDraft("test", "Test", "test", new CircularPlayArea(0, 0, 10)));
 
         assertEquals(0L, session.draftRevision());
@@ -40,7 +38,7 @@ class MapEditorSessionTest {
 
     @Test
     void undoToInitialStateClearsDirty() {
-        MapEditorSession session = new MapEditorSession(UUID.randomUUID(),
+        MapEditorDocument session = new MapEditorDocument(
             new MapDraft("test", "Test", "test", new CircularPlayArea(0, 0, 10)));
 
         session.mutate(draft -> draft.setDisplayName("Changed"));
@@ -53,7 +51,7 @@ class MapEditorSessionTest {
 
     @Test
     void noOpMutationDoesNotCreateHistory() {
-        MapEditorSession session = new MapEditorSession(UUID.randomUUID(),
+        MapEditorDocument session = new MapEditorDocument(
             new MapDraft("test", "Test", "test", new CircularPlayArea(0, 0, 10)));
         String current = session.draft().displayName();
 
@@ -64,7 +62,7 @@ class MapEditorSessionTest {
 
     @Test
     void presentationRefreshDoesNotChangeDraftRevisionAndSaveCreatesCheckpoint() {
-        MapEditorSession session = new MapEditorSession(UUID.randomUUID(),
+        MapEditorDocument session = new MapEditorDocument(
             new MapDraft("test", "Test", "test", new CircularPlayArea(0, 0, 10)));
         session.mutate(draft -> draft.setDisplayName("Changed"));
         long draftRevision = session.draftRevision();

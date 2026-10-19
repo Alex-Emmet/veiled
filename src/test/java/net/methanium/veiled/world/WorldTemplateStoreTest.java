@@ -67,6 +67,33 @@ class WorldTemplateStoreTest {
         assertEquals(java.util.Set.of(), store.revisions("missing"));
     }
 
+    @Test void recoveryDeletesPartialStagingButPreservesCommittedRevisions() throws Exception {
+        var root = temp.resolve("templates");
+        var store = new WorldTemplateStore(root);
+        store.publish("village", 1, createDimension(temp.resolve("source"), "committed"), "minecraft:overworld");
+        Path revisions = store.require("village", 1).dimension().getParent().getParent();
+        Path abandoned = Files.createDirectories(revisions.resolve("2.staging-abandoned/dimension/region"));
+        Files.writeString(abandoned.resolve("partial.mca"), "partial");
+        store.cleanupOrphanedStaging();
+        assertFalse(Files.exists(revisions.resolve("2.staging-abandoned")));
+        assertTrue(store.exists("village", 1));
+        assertEquals("committed", Files.readString(store.require("village", 1).dimension().resolve("region/region.txt")));
+    }
+
+    @Test void cancelledCopyPreservesPriorTemplateAndRemovesStaging() throws Exception {
+        var root = temp.resolve("templates");
+        var store = new WorldTemplateStore(root);
+        var source = createDimension(temp.resolve("source"), "original");
+        store.publish("village", 1, source, "minecraft:overworld");
+        assertThrows(java.util.concurrent.CancellationException.class,
+            () -> store.publish("village", 2, source, "minecraft:overworld", () -> true));
+        assertTrue(store.exists("village", 1));
+        assertFalse(store.exists("village", 2));
+        try (var paths = Files.walk(root)) {
+            assertTrue(paths.noneMatch(path -> path.getFileName().toString().contains(".staging-")));
+        }
+    }
+
     private static Path createDimension(Path root, String contents) throws Exception {
         Files.createDirectories(root);
         Files.createDirectories(root.resolve("region"));

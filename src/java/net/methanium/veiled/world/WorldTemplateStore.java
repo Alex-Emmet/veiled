@@ -11,6 +11,7 @@ public final class WorldTemplateStore {
     public record TemplateDescriptor(Path dimension, String stemSourceId) {}
 
     private final Path root;
+    private final Set<Path> activeStaging = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     public WorldTemplateStore(Path root) {
         this.root = root;
@@ -32,17 +33,23 @@ public final class WorldTemplateStore {
     }
 
     public void publish(String id, long revision, Path sourceDimension, String stemSourceId) {
+        publish(id, revision, sourceDimension, stemSourceId, () -> false);
+    }
+
+    public void publish(String id, long revision, Path sourceDimension, String stemSourceId, java.util.function.BooleanSupplier cancelled) {
         Path target = revisionPath(id, revision);
         Path staging = target.resolveSibling(target.getFileName() + ".staging-" + java.util.UUID.randomUUID());
         if (Files.exists(target)) throw new IllegalStateException("Template revision already exists: " + id + "@" + revision);
+        activeStaging.add(staging);
         try {
             if (!Files.isDirectory(sourceDimension.resolve("region"))) {
                 throw new IllegalArgumentException("Runtime contains no region data");
             }
             Files.createDirectories(staging);
-            copyTree(sourceDimension, staging.resolve("dimension"));
+            FileTreeOps.copyTree(sourceDimension, staging.resolve("dimension"), cancelled);
             Files.writeString(staging.resolve("stem"), stemSourceId);
             Files.createDirectories(target.getParent());
+            if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException("Template publication cancelled");
             try {
                 Files.move(staging, target, StandardCopyOption.ATOMIC_MOVE);
             } catch (java.nio.file.AtomicMoveNotSupportedException ignored) {
@@ -54,6 +61,19 @@ public final class WorldTemplateStore {
         } catch (RuntimeException failure) {
             try { deleteTree(staging); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
             throw failure;
+        } finally {
+            activeStaging.remove(staging);
+        }
+    }
+
+    public void cleanupOrphanedStaging() {
+        if (!Files.isDirectory(root)) return;
+        try (var entries = Files.walk(root, 3)) {
+            for (var path : entries.filter(path -> path.getFileName().toString().matches("[0-9]+\\.staging-.*")).toList()) {
+                if (!activeStaging.contains(path)) deleteTree(path);
+            }
+        } catch (IOException failure) {
+            throw new IllegalStateException("Could not clean abandoned template staging directories", failure);
         }
     }
 
@@ -90,10 +110,6 @@ public final class WorldTemplateStore {
 
     private Path revisionPath(String id, long revision) {
         return revisionsRoot(id).resolve(Long.toString(revision));
-    }
-
-    private static void copyTree(Path source, Path target) throws IOException {
-        FileTreeOps.copyTree(source, target, () -> false);
     }
 
     private static void deleteTree(Path root) throws IOException {

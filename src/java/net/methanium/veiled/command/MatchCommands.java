@@ -24,10 +24,7 @@ final class MatchCommands {
                 var source = context.getSource();
                 var player = source.getPlayerOrException();
                 var manager = manager(source);
-                net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
-                    new net.methanium.veiled.network.payload.RosterSetupPayload(manager.rosterSetupView(), false));
-                if (manager.waitingConfig().mapId() != null) net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
-                    new net.methanium.veiled.network.payload.GameSettingsPayload(manager.gameSettingsView(), false));
+                manager.sendSetupSnapshot(player);
                 net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
                     new net.methanium.veiled.network.payload.MatchSetupPayload(manager.matchSetupView(), true));
             })));

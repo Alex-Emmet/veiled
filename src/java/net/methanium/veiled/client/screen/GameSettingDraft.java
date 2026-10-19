@@ -22,6 +22,9 @@ final class GameSettingDraft {
     boolean invalid(String id) { return dirty.contains(id) && !validInput(id, values.get(id)); }
     boolean valid() { return dirty.stream().noneMatch(this::invalid); }
     boolean empty() { return dirty.isEmpty() && clear.isEmpty(); }
+    void discard(List<GameSettingEntryView> entries) {
+        for (var entry : entries) { values.remove(entry.id()); dirty.remove(entry.id()); clear.remove(entry.id()); }
+    }
     void reconcile(List<GameSettingEntryView> entries) {
         for (var entry : entries) {
             if (clear.contains(entry.id()) && !entry.overridden()) clear.remove(entry.id());

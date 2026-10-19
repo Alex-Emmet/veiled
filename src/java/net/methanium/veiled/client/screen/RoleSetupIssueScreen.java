@@ -7,14 +7,14 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
-public final class RoleSetupIssueScreen extends Screen {
+public final class RoleSetupIssueScreen extends SetupScreen {
     private final Screen parent;
     private final List<RoleSetupIssueView> issues;
     private int page;
     private final VerticalScrollState scroll = new VerticalScrollState();
 
     public RoleSetupIssueScreen(Screen parent, List<RoleSetupIssueView> issues, int page) {
-        super(Component.translatable("screen.veiled.roster_setup.issue_details"));
+        super(parent, Component.translatable("screen.veiled.roster_setup.issue_details"));
         this.parent = parent;
         this.issues = List.copyOf(issues);
         this.page = Math.max(0, Math.min(page, issues.size() - 1));
@@ -38,10 +38,11 @@ public final class RoleSetupIssueScreen extends Screen {
             .bounds(width / 2 - 50, height - 58, 100, 20).build());
     }
 
+    @Override public void refreshFromView() {}
+
     @Override
     public void extractRenderState(net.minecraft.client.gui.GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
         super.extractRenderState(graphics, mouseX, mouseY, delta);
-        VeiledScreenText.title(graphics, font, title, width);
         if (issues.isEmpty()) return;
         RoleSetupIssueView issue = issues.get(page);
         scroll.clamp(contentHeight(), viewportHeight());
@@ -61,7 +62,7 @@ public final class RoleSetupIssueScreen extends Screen {
         graphics.text(font, Component.literal((page + 1) + "/" + issues.size()), width / 2 - 10, height - 72, 0xFFAAAAAA, false);
     }
 
-    private int contentWidth() { return Math.max(1, Math.min(300, width - 40)); }
+    private int contentWidth() { return SetupLayout.contentWidth(width); }
     private int viewportHeight() { return Math.max(0, height - 118); }
 
     private int contentHeight() {

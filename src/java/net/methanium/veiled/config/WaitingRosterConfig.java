@@ -3,7 +3,10 @@ package net.methanium.veiled.config;
 import java.util.Objects;
 import net.methanium.veiled.game.role.RosterConfiguration;
 
-public record WaitingRosterConfig(RosterConfiguration configuration, String sourcePresetId) {
+public record WaitingRosterConfig(RosterConfiguration configuration, String sourcePresetId, boolean automaticallyAdapt) {
+    public WaitingRosterConfig(RosterConfiguration configuration, String sourcePresetId) {
+        this(configuration, sourcePresetId, sourcePresetId != null);
+    }
     public WaitingRosterConfig {
         Objects.requireNonNull(configuration, "configuration");
         if (sourcePresetId != null && sourcePresetId.isBlank()) sourcePresetId = null;

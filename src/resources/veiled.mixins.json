@@ -2,6 +2,12 @@
   "required": true,
   "package": "net.methanium.veiled.mixin",
   "mixins": [
+    "EditorCommandMixin",
+    "EditorBlockEntityMixin",
+    "LevelMixin",
+    "EditorLevelTickMixin",
+    "MsgCommandMixin",
+    "TeamMsgCommandMixin",
     "InventoryMixin",
     "SlotMixin",
     "MinecraftServerWorldAccess",

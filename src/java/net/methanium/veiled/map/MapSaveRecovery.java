@@ -17,7 +17,13 @@ public final class MapSaveRecovery {
     }
 
     public void recover() {
+        recover(null);
+        templates.cleanupOrphanedStaging();
+    }
+
+    public void recover(String mapId) {
         for (MapSaveTransaction transaction : transactions.loadAll()) {
+            if (mapId != null && !transaction.mapId().equals(mapId)) continue;
             MapDefinition current = maps.get(transaction.mapId());
             if (current == null) current = maps.getLegacy(transaction.mapId());
             boolean committed = transaction.targetDefinition().equals(current)

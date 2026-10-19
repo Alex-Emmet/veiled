@@ -64,7 +64,7 @@ final class PlayerConnectionCoordinator {
         boolean changed = manager.waitingRoster.setState(playerId, knownName, state);
         boolean after = manager.waitingRoster.participates(playerId, online);
         if (changed) manager.waitingRosterStore.save(manager.waitingRoster);
-        if (before != after) manager.configuration.markRoleSetupDirty();
+        if (changed || before != after) manager.configuration.markRoleSetupDirty();
     }
 
     void explicitlyJoin(UUID playerId, String name) { setWaitingJoinState(playerId, name, JoinState.EXPLICIT_YES); }

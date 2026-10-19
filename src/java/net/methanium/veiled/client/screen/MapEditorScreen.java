@@ -268,6 +268,8 @@ public final class MapEditorScreen extends Screen {
         Button undo = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.undo"), button ->
             MapEditorTools.send(new MapEditorAction.Undo())).bounds(x, y, 145, 20).build());
         undo.active = view.canUndo();
+        undo.setTooltip(net.minecraft.client.gui.components.Tooltip.create(
+            Component.translatable("tooltip.veiled.map_editor.undo_author", view.undoAuthor())));
         Button redo = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.redo"), button ->
             MapEditorTools.send(new MapEditorAction.Redo())).bounds(x + 155, y, 145, 20).build());
         redo.active = view.canRedo();
@@ -283,8 +285,11 @@ public final class MapEditorScreen extends Screen {
         }
         y += 72;
         Button saveDraft = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.save_draft"), button ->
-            MapEditorTools.send(new MapEditorAction.SaveDraft())).bounds(x, y, 300, 20).build());
+            MapEditorTools.send(new MapEditorAction.SaveDraft())).bounds(x, y, 147, 20).build());
         saveDraft.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable("tooltip.veiled.map_editor.save_draft")));
+        Button saveDraftExit = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.save_draft_exit"), button ->
+            MapEditorTools.send(new MapEditorAction.SaveDraftAndExit())).bounds(x + 153, y, 147, 20).build());
+        saveDraftExit.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable("tooltip.veiled.map_editor.save_draft_exit")));
         y += 26;
         Button save = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.save"), button ->
             MapEditorTools.send(new MapEditorAction.Save())).bounds(x, y, 96, 20).build());
@@ -292,9 +297,16 @@ public final class MapEditorScreen extends Screen {
         Button saveExit = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.save_exit"), button ->
             MapEditorTools.send(new MapEditorAction.SaveAndExit())).bounds(x + 102, y, 96, 20).build());
         saveExit.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable("tooltip.veiled.map_editor.save_exit")));
-        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.cancel"), button ->
-            confirmCancel()).bounds(x + 204, y, 96, 20).build());
-        contentHeight = y + 26 + scroll.offset() - 36;
+        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.exit"), button -> {
+            if (view.dirty()) confirmCancel();
+            else MapEditorTools.send(new MapEditorAction.Exit());
+        }).bounds(x + 204, y, 96, 20).build());
+        y += 26;
+        labels.add(new FieldLabel(Component.translatable("screen.veiled.map_editor.editors", String.join(", ", view.editorNames())), x, y));
+        if (view.saving()) labels.add(new FieldLabel(Component.translatable("screen.veiled.map_editor.saving"), x, y + 14));
+        contentHeight = y + 40 + scroll.offset() - 36;
+        if (view.saving()) for (var child : children())
+            if (child instanceof net.minecraft.client.gui.components.AbstractWidget widget) widget.active = false;
         int offset = scroll.offset();
         scroll.clamp(contentHeight, Math.max(0, height - 48));
         if (scroll.offset() != offset) { clearWidgets(); init(); return; }

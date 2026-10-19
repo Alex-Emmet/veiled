@@ -1,0 +1,168 @@
+package net.methanium.veiled.client.screen;
+
+import java.util.List;
+import com.mojang.blaze3d.platform.InputConstants;
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.methanium.veiled.client.*;
+import net.methanium.veiled.config.*;
+import net.methanium.veiled.network.view.*;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.network.chat.Component;
+
+@SuppressWarnings("UnstableApiUsage")
+public final class MatchSetupClientGameTest implements FabricClientGameTest {
+    @Override public void runTest(ClientGameTestContext context) {
+        try (var world = context.worldBuilder().create()) {
+            context.waitFor(client -> client.player != null && ClientBookReferenceState.view() != null);
+            world.getServer().runOnServer(server -> server.getPlayerList().op(
+                new net.minecraft.server.players.NameAndId(server.getPlayerList().getPlayers().getFirst().getGameProfile()),
+                java.util.Optional.of(net.minecraft.server.permissions.LevelBasedPermissionSet.MODERATOR), java.util.Optional.empty()));
+            context.waitFor(client -> ClientLobbySetupAccessState.canOpen());
+            context.runOnClient(client -> client.gui.setScreen(new InventoryScreen(client.player)));
+            context.waitFor(client -> client.gui.screen() instanceof MatchSetupScreen && ClientRosterSetupState.view() != null);
+            context.runOnClient(client -> {
+                ClientLobbySetupAccessState.update(false);
+                client.gui.setScreen(new InventoryScreen(client.player));
+            });
+            context.waitFor(client -> client.gui.screen() instanceof VeiledScreen);
+            world.getServer().runOnServer(server -> server.getPlayerList().getPlayers().getFirst()
+                .setGameMode(net.minecraft.world.level.GameType.CREATIVE));
+            context.waitFor(client -> client.player.isCreative() && client.player.hasInfiniteMaterials());
+            context.runOnClient(client -> {
+                ClientLobbySetupAccessState.update(true);
+                var position = new MapEditorRegionView(client.player.getX(), client.player.getY(), client.player.getZ(), 1, 0, 0);
+                ClientMapEditorState.update(new MapEditorView(java.util.UUID.randomUUID(), 1, "setup_priority",
+                    client.level.dimension().identifier().toString(), new MapEditorAreaView(client.player.getX(), client.player.getZ(), 3),
+                    position, List.of(), List.of(), List.of()));
+                client.gui.setScreen(new InventoryScreen(client.player));
+            });
+            context.waitFor(client -> client.gui.screen() instanceof MapEditorScreen);
+            context.runOnClient(client -> {
+                ClientMapEditorState.clear(); ClientLobbySetupAccessState.update(false);
+                client.gui.setScreen(new InventoryScreen(client.player));
+            });
+            context.waitFor(client -> client.gui.screen() instanceof net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen);
+            context.runOnClient(client -> {
+                ClientLobbySetupAccessState.update(true);
+                client.gui.setScreen(new InventoryScreen(client.player));
+            });
+            context.waitFor(client -> client.gui.screen() instanceof MatchSetupScreen);
+            world.getServer().runOnServer(server -> server.getPlayerList().getPlayers().getFirst()
+                .setGameMode(net.minecraft.world.level.GameType.ADVENTURE));
+            context.waitFor(client -> !client.player.isCreative() && !client.player.hasInfiniteMaterials());
+            context.runOnClient(client -> {
+                ClientLobbySetupAccessState.update(true);
+                var maps = java.util.stream.IntStream.range(0, 18).mapToObj(i ->
+                    new MatchSetupMapView("map_" + i, "Map " + i, 12, 2, true, List.of())).toList();
+                var setup = ClientMatchSetupState.view();
+                ClientMatchSetupState.update(new MatchSetupView(Long.MAX_VALUE, setup.roster(), "map_0", 0, 0, 0, 0, 0,
+                    setup.participants(), maps, List.of()));
+                var defaults = GameConfigs.standard();
+                var settings = GameSettingCatalog.all().stream().map(key -> new GameSettingEntryView(key.id(),
+                    key.format(key.configuredValue(defaults)), null, key.format(key.configuredValue(defaults)), key.type().name(),
+                    key.inputValue(key.configuredValue(defaults)), key.inputValue(key.configuredValue(defaults)))).toList();
+                ClientGameSettingsState.update(new GameSettingsView(Long.MAX_VALUE, "map_0", settings, List.of()));
+                for (int[] size : List.of(new int[] {320, 240}, new int[] {426, 240}, new int[] {640, 360}, new int[] {854, 480}))
+                    checkLayoutAndNavigation(client, size[0], size[1]);
+                client.gui.setScreen(null);
+            });
+        }
+    }
+
+    private static void checkLayoutAndNavigation(Minecraft client, int width, int height) {
+        var root = new MatchSetupScreen();
+        client.gui.setScreen(root); root.resize(width, height);
+        Button start = button(root, Component.translatable("screen.veiled.match_setup.start").getString());
+        if (start.active) throw new AssertionError("Cached configuration enabled Start before the initial snapshot");
+        root.tick(); root.snapshotReceived(true);
+        root.showMaps();
+        for (int step = 0; step < 24; step++) {
+            assertBounds(root);
+            for (var child : root.children()) if (child instanceof AbstractWidget widget && !widget.visible
+                    && widget.isMouseOver(widget.getX() + 1, widget.getY() + 1))
+                throw new AssertionError("Clipped setup widget remained clickable");
+            root.mouseScrolled(width / 2.0, 50, 0, -1);
+        }
+        var roles = new RosterSetupScreen(root);
+        client.gui.setScreen(roles); roles.resize(width, height); assertBounds(roles);
+        long roleRows = roles.children().stream().filter(child -> child instanceof Button b && b.getMessage().getString().startsWith("[")).count();
+        if (roleRows == 0) throw new AssertionError("Roster has no usable rows at " + width + "x" + height);
+        EditBox search = roles.children().stream().filter(EditBox.class::isInstance).map(EditBox.class::cast).findFirst().orElseThrow();
+        roles.setFocused(search); search.setValue("witch");
+        roles.keyPressed(inventory());
+        if (client.gui.screen() != roles) throw new AssertionError("The inventory binding intercepted text-field typing");
+        if (roles.getFocused() != search || !roles.children().contains(search)) throw new AssertionError("Filtering replaced the focused search box");
+        search.setCursorPosition(2); roles.refresh();
+        if (!(roles.getFocused() instanceof EditBox refreshed) || refreshed.getCursorPosition() != 2 || !refreshed.getValue().equals("witch"))
+            throw new AssertionError("Snapshot refresh lost the search cursor or query");
+        search = (EditBox) roles.getFocused(); search.setValue("");
+        var role = ClientRosterSetupState.view().roles().getFirst().role();
+        checkBack(client, new RoleInfoScreen(roles, role), roles, width, height);
+        checkBack(client, new RoleSetupIssueScreen(roles, ClientRosterSetupState.view().issues(), 0), roles, width, height);
+        checkBack(client, new MapOverrideChoiceScreen(root, ClientMatchSetupState.view().maps().getFirst()), root, width, height);
+        checkBack(client, new SetupConfirmScreen(root, Component.literal("Confirm fixture"), () -> {}), root, width, height);
+        checkBack(client, new SetupGameSettingsScreen(root), root, width, height);
+        checkBack(client, roles, root, width, height);
+        checkSettingsDraft(client, root, width, height);
+        client.gui.setScreen(root); root.resize(width, height); root.keyPressed(inventory());
+        if (client.gui.screen() != null) throw new AssertionError("Inventory did not close the setup root");
+        client.gui.setScreen(root); root.keyPressed(escape());
+        if (client.gui.screen() != null) throw new AssertionError("Escape did not close the setup root");
+    }
+
+    private static void checkSettingsDraft(Minecraft client, Screen back, int width, int height) {
+        var settings = new SetupGameSettingsScreen(back);
+        client.gui.setScreen(settings); settings.resize(width, height);
+        EditBox value = settings.children().stream().filter(EditBox.class::isInstance).map(EditBox.class::cast).findFirst().orElseThrow();
+        settings.setFocused(value); value.setValue("6m30s"); value.setCursorPosition(2);
+        settings.refreshFromGameSettings();
+        if (!(settings.getFocused() instanceof EditBox refreshed) || !refreshed.getValue().equals("6m30s") || refreshed.getCursorPosition() != 2)
+            throw new AssertionError("Live settings refresh lost pending text or cursor");
+        var pending = settings.draft.changes();
+        for (int i = 0; i < 6; i++) {
+            Button category = settings.children().stream().filter(child -> child instanceof Button b && b.getY() == 30 && b.getWidth() > 24)
+                .map(Button.class::cast).findFirst().orElseThrow();
+            click(settings, category); assertBounds(settings);
+        }
+        if (!pending.equals(settings.draft.changes())) throw new AssertionError("Category navigation discarded pending edits");
+        settings.clearFocus(); settings.keyPressed(inventory());
+        if (!(client.gui.screen() instanceof SetupConfirmScreen)) throw new AssertionError("Unsaved settings did not request confirmation");
+        client.gui.screen().keyPressed(escape());
+        if (client.gui.screen() != settings || settings.draft.empty()) throw new AssertionError("Cancelling discard lost the settings draft");
+        settings.keyPressed(escape());
+        click(client.gui.screen(), button(client.gui.screen(), Component.translatable("gui.yes").getString()));
+        if (client.gui.screen() != back) throw new AssertionError("Discard confirmation did not return to setup");
+    }
+
+    private static void checkBack(Minecraft client, Screen screen, Screen back, int width, int height) {
+        client.gui.setScreen(screen); screen.resize(width, height); assertBounds(screen);
+        screen.keyPressed(inventory());
+        if (client.gui.screen() != back) throw new AssertionError("Inventory did not go Back from " + screen.getClass());
+        client.gui.setScreen(screen); screen.resize(width, height); screen.keyPressed(escape());
+        if (client.gui.screen() != back) throw new AssertionError("Escape did not go Back from " + screen.getClass());
+    }
+    private static void assertBounds(Screen screen) {
+        if (screen.isPauseScreen()) throw new AssertionError("Setup must not pause server-side configuration updates");
+        for (var child : screen.children()) if (child instanceof AbstractWidget widget && widget.visible) {
+            if (widget.getX() < 0 || widget.getY() < 0 || widget.getX() + widget.getWidth() > screen.width
+                    || widget.getY() + widget.getHeight() > screen.height)
+                throw new AssertionError("Widget outside " + screen.width + "x" + screen.height + " in " + screen.getClass());
+        }
+    }
+    private static Button button(Screen screen, String text) {
+        return screen.children().stream().filter(child -> child instanceof Button b && b.getMessage().getString().equals(text))
+            .map(Button.class::cast).findFirst().orElseThrow();
+    }
+    private static void click(Screen screen, AbstractWidget widget) {
+        screen.mouseClicked(BookAndLetterClientGameTest.click(widget.getX() + widget.getWidth() / 2, widget.getY() + widget.getHeight() / 2), false);
+    }
+    private static KeyEvent inventory() { return new KeyEvent(InputConstants.KEY_E, 0, 0); }
+    private static KeyEvent escape() { return new KeyEvent(InputConstants.KEY_ESCAPE, 0, 0); }
+}

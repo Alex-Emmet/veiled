@@ -99,7 +99,11 @@ public final class MapStore {
         var report = validation.validateDefinition(map);
         if (!report.valid()) throw new IllegalArgumentException("Invalid map: " + report.issues());
         write(map, "map.json");
-        Files.deleteIfExists(directory.resolve(map.id()).resolve("draft.json"));
+        // The atomic metadata rename has committed. Draft cleanup must not turn that into a failed save.
+        try { Files.deleteIfExists(directory.resolve(map.id()).resolve("draft.json")); }
+        catch (IOException cleanup) {
+            Veiled.LOGGER.warn("Map {} committed, but obsolete draft cleanup failed", map.id(), cleanup);
+        }
     }
 
     public void saveDraft(MapDefinition map) throws IOException {

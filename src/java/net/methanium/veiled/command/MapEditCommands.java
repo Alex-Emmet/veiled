@@ -56,15 +56,24 @@ final class MapEditCommands {
                 (manager, player, index) -> manager.mapAdmin().removeExecutionPosition(player, index)))
              .then(Commands.literal("save-draft").requires(CommandAccess::administratorPlayer)
                  .executes(context -> CommandRunner.run(context, "Save map draft", () -> {
-                     CommandManagers.require(context.getSource()).saveMapDraft(context.getSource().getPlayerOrException());
-                      CommandOutput.sendTranslated(context.getSource(), "command.veiled.maps.draft_saved");
+                      reportSave(context.getSource(), CommandManagers.require(context.getSource()).saveMapDraft(context.getSource().getPlayerOrException()),
+                          "Save map draft", "command.veiled.maps.draft_saved");
                  })))
              .then(Commands.literal("save").requires(CommandAccess::administratorPlayer)
                 .executes(context -> CommandRunner.run(context, "Save map", () -> {
                       var source = context.getSource();
                       reportSave(source, CommandManagers.require(source).saveMapEditor(source.getPlayerOrException()),
                           "Save map", "command.veiled.maps.saved");
+                 })))
+            .then(Commands.literal("save-draft-exit").requires(CommandAccess::administratorPlayer)
+                .executes(context -> CommandRunner.run(context, "Save draft and exit", () -> {
+                    var source = context.getSource();
+                    reportSave(source, CommandManagers.require(source).saveDraftAndExitMapEditor(source.getPlayerOrException()),
+                        "Save draft and exit", "command.veiled.maps.draft_saved_closed");
                 })))
+            .then(Commands.literal("exit").requires(CommandAccess::administratorPlayer)
+                .executes(context -> CommandRunner.run(context, "Exit editor", () ->
+                    CommandManagers.require(context.getSource()).exitMapEditor(context.getSource().getPlayerOrException()))))
             .then(Commands.literal("save-exit").requires(CommandAccess::administratorPlayer)
                 .executes(context -> CommandRunner.run(context, "Save map and exit editor", () -> {
                     var source = context.getSource();

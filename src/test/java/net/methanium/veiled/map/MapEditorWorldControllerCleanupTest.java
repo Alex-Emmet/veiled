@@ -16,6 +16,22 @@ import net.methanium.veiled.world.WorldSource;
 import net.methanium.veiled.world.WorldState;
 
 class MapEditorWorldControllerCleanupTest {
+    @Test void leavingOneOfTwoEditorsDoesNotReleaseTheirSharedRuntime() {
+        UUID first = UUID.randomUUID(), second = UUID.randomUUID();
+        var runtime = new RuntimeMap(null, "shared", null, WorldPurpose.EDIT);
+        var registry = new EditorRuntimeRegistry();
+        registry.bind(first, runtime);
+        registry.markWorldChanged(first);
+        registry.bind(second, runtime);
+        org.junit.jupiter.api.Assertions.assertEquals(1L, registry.worldRevision(second));
+        var controller = new MapEditorWorldController(null, null, null, null, new FailingReleaseWorldHost(), null, registry);
+        assertTrue(controller.releaseOrDefer(runtime, first, "Leave shared map"));
+        assertFalse(controller.hasDeferredCleanup());
+        assertTrue(registry.get(second) == runtime);
+        assertFalse(controller.releaseOrDefer(runtime, second, "Final departure"));
+        assertTrue(controller.hasDeferredCleanup());
+    }
+
     @Test
     void failedRuntimeReleaseRemovesActiveRegistrationAndDefersCleanup() {
         UUID editor = UUID.randomUUID();

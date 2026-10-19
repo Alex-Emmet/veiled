@@ -1,0 +1,14 @@
+package net.methanium.veiled.network.payload;
+
+import net.methanium.veiled.Veiled;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+
+public record LobbySetupAccessPayload(boolean allowed) implements CustomPacketPayload {
+    public static final Type<LobbySetupAccessPayload> TYPE = new Type<>(Veiled.id("lobby_setup_access"));
+    public static final StreamCodec<RegistryFriendlyByteBuf, LobbySetupAccessPayload> CODEC =
+        StreamCodec.composite(ByteBufCodecs.BOOL, LobbySetupAccessPayload::allowed, LobbySetupAccessPayload::new);
+    @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+}

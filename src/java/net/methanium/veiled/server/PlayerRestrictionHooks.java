@@ -11,18 +11,24 @@ public final class PlayerRestrictionHooks {
             if (!(player instanceof ServerPlayer serverPlayer)) return true;
             return ServerRuntime.get(serverPlayer.level().getServer()).canModifyWorld(serverPlayer);
         });
-        PlayerBlockBreakEvents.AFTER.register((level, player, pos, state, blockEntity) -> {
-            if (player instanceof ServerPlayer serverPlayer) markEditorChanged(serverPlayer);
-        });
         net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
-            if (player instanceof ServerPlayer serverPlayer) markEditorChanged(serverPlayer);
+            if (level instanceof net.minecraft.server.level.ServerLevel serverLevel
+                    && net.methanium.veiled.map.EditorWorldMutationTracker.protectedForSave(serverLevel))
+                return net.minecraft.world.InteractionResult.FAIL;
             return net.minecraft.world.InteractionResult.PASS;
         });
-    }
-
-    private static void markEditorChanged(ServerPlayer player) {
-        GameManager manager = ServerRuntime.find(player.level().getServer());
-        if (manager != null && manager.canModifyEditorWorld(player)) manager.markEditorWorldChanged(player);
+        net.fabricmc.fabric.api.event.player.UseItemCallback.EVENT.register((player, level, hand) ->
+            level instanceof net.minecraft.server.level.ServerLevel serverLevel
+                && net.methanium.veiled.map.EditorWorldMutationTracker.protectedForSave(serverLevel)
+                ? net.minecraft.world.InteractionResult.FAIL : net.minecraft.world.InteractionResult.PASS);
+        net.fabricmc.fabric.api.event.player.UseEntityCallback.EVENT.register((player, level, hand, entity, hit) ->
+            level instanceof net.minecraft.server.level.ServerLevel serverLevel
+                && net.methanium.veiled.map.EditorWorldMutationTracker.protectedForSave(serverLevel)
+                ? net.minecraft.world.InteractionResult.FAIL : net.minecraft.world.InteractionResult.PASS);
+        net.fabricmc.fabric.api.event.player.AttackEntityCallback.EVENT.register((player, level, hand, entity, hit) ->
+            level instanceof net.minecraft.server.level.ServerLevel serverLevel
+                && net.methanium.veiled.map.EditorWorldMutationTracker.protectedForSave(serverLevel)
+                ? net.minecraft.world.InteractionResult.FAIL : net.minecraft.world.InteractionResult.PASS);
     }
 
 }

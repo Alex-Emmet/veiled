@@ -29,6 +29,7 @@ public final class VeiledClient
         VeiledHandAnimations.register();
         PointingNomination.register();
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            ClientLobbySetupAccessState.clear();
             ClientUiState.clear(client);
             ClientGameState.clear();
             net.methanium.veiled.client.screen.ClientLetterPresentationStore.get().clear();

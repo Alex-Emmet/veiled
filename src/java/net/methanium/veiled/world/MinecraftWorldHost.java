@@ -25,7 +25,8 @@ public final class MinecraftWorldHost implements WorldHost {
     private final VeiledWorldConfig config;
     private final WorldPreparationService preparation;
     private final AcousticCompilationCoordinator acoustics;
-    private final java.util.concurrent.ExecutorService acousticWorkers = java.util.concurrent.Executors.newSingleThreadExecutor(runnable -> {
+    private final java.util.concurrent.ExecutorService acousticWorkers = java.util.concurrent.Executors.newFixedThreadPool(
+        Math.max(1, Runtime.getRuntime().availableProcessors() - 1), runnable -> {
         Thread thread = new Thread(runnable, "Veiled-Acoustic-Worker");
         thread.setDaemon(true);
         return thread;
@@ -68,7 +69,7 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public void tick() {
-        acoustics.tick();
+        acoustics.tick(config.acousticScanMode());
         for (var entry : java.util.List.copyOf(progressListeners.entrySet())) {
             var chunks = preparations.get(entry.getKey());
             if (chunks != null && !chunks.future().isDone()) entry.getValue().accept(new MatchPreparationProgress(
@@ -301,10 +302,13 @@ public final class MinecraftWorldHost implements WorldHost {
         if (cached.isPresent()) return CompletableFuture.completedFuture(cached.get());
         var existing = inspections.get(key);
         if (existing != null) return existing;
+        long loadingStarted = System.nanoTime();
         var loading = preparation.prepareAcousticAreaAsync(runtime.level(), definition);
         inspectionLoads.put(key, loading);
         var result = loading.future().thenComposeAsync(lease -> {
             try {
+                net.methanium.veiled.Veiled.LOGGER.info("Map {} chunk loading completed in {} ms", definition.id(),
+                    (System.nanoTime() - loadingStarted) / 1_000_000.0);
                 requireLease(runtime, WorldPurpose.EDIT);
                 return acoustics.submit(key, runtime.level(), definition)
                     .whenComplete((ignored, failure) -> lease.release());
@@ -425,14 +429,23 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public void publishEditorWorld(RuntimeMap editorWorld, MapDefinition definition) {
+        requirePublicationLease(editorWorld, definition);
+        backend.publishTemplateRevision(definition.worldTemplateId(), definition.revision(), editorWorld.runtimeId());
+    }
+
+    @Override
+    public CompletableFuture<Void> publishEditorWorldAsync(RuntimeMap editorWorld, MapDefinition definition) {
+        requirePublicationLease(editorWorld, definition);
+        return backend.publishTemplateRevisionAsync(definition.worldTemplateId(), definition.revision(), editorWorld.runtimeId());
+    }
+
+    private void requirePublicationLease(RuntimeMap editorWorld, MapDefinition definition) {
         WorldLease lease = requireLease(editorWorld, WorldPurpose.EDIT);
         if (!definition.worldTemplateId().equals(lease.templateId())) {
             throw new IllegalStateException("Editor lease does not own template " + definition.worldTemplateId());
         }
         if (definition.worldTemplateId().equals(config.lobbyLevelId())) throw
             new IllegalStateException("The permanent lobby dimension cannot be a map template");
-        backend.saveWorld(editorWorld.runtimeId());
-        backend.publishTemplateRevision(definition.worldTemplateId(), definition.revision(), editorWorld.runtimeId());
     }
 
     @Override
@@ -455,6 +468,7 @@ public final class MinecraftWorldHost implements WorldHost {
         cancelPreparation(runtimeMap);
         backend.deleteWorld(lease.id());
         leases.remove(lease.id(), lease);
+        net.methanium.veiled.map.EditorWorldMutationTracker.runtimeReleased(runtimeMap);
         if (lease.purpose() == WorldPurpose.MATCH) net.methanium.veiled.voice.VeiledVoiceRouting.clear();
         if (lease.purpose() == WorldPurpose.EDIT) templateEditors.remove(lease.templateId(), lease.owner());
     }

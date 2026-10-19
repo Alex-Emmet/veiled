@@ -1,5 +1,7 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.acoustic.AcousticMode;
+
 import java.util.List;
 import java.util.UUID;
 import java.util.Map;
@@ -76,6 +78,7 @@ public final class GameManager {
             long nextRetryTicks, List<String> pendingSteps, String lastFailure) {}
 
     private static final int INVENTORY_SWEEP_INTERVAL = 20;
+    private final Map<UUID, Boolean> lobbySetupAccess = new java.util.HashMap<>();
 
     public GameManager(MinecraftServer server) {
         this.server = server;
@@ -124,7 +127,9 @@ public final class GameManager {
         mapAdmin = new MapAdministrationService(new MapEditorService(maps, editorRuntimes, editorPublisher),
             this::isWaitingOperational);
         editorWorlds = new MapEditorWorldController(server, nextTick, mapAdmin, maps, worldHost,
-            new MapRevisionCommitter(worldHost, acousticArtifacts, transactionStore), editorRuntimes);
+            new MapRevisionCommitter(worldHost, acousticArtifacts, transactionStore, server,
+                mapId -> new MapSaveRecovery(maps, templateStore, acousticArtifacts, transactionStore).recover(mapId),
+                definition -> definition.equals(maps.getEditable(definition.id()))), editorRuntimes);
     }
 
     public void tick() {
@@ -138,6 +143,7 @@ public final class GameManager {
             previews.releaseEmptyDeferredPreviews();
             editorWorlds.releaseEmptyDeferredCleanup();
             connections.processPendingConnections(tick);
+            publishChangedLobbySetupAccess();
             if (tick % INVENTORY_SWEEP_INTERVAL == 0) connections.enforceInventories();
             shutdown.retryFailedStartCleanup(tick);
             shutdown.retryDetachedCleanups(tick);
@@ -145,13 +151,18 @@ public final class GameManager {
             if (active == null) {
                 if (tick % 200 == 0) verifyWaitingOwnership("waiting");
                 configuration.flushRoleSetupChanges();
+                if (isWaitingOperational() && tick % 20 == 0) configuration.publishMatchSetup();
                 return;
             }
             if (!active.finished()) active.tick(tick);
             if (!active.finished() && startup.activeMatch != null) MapBoundaryController.enforce(server, active, startup.activeMatch.runtimeMap());
+            AcousticMode acousticMode = switch (active.phase()) {
+                case NIGHT_SELECTION, NIGHT_RESOLUTION -> AcousticMode.NIGHT;
+                default -> AcousticMode.DAY;
+            };
             startup.activeMatch.runtime().acoustics().tick(active.players().stream()
                 .map(player -> server.getPlayerList().getPlayer(player.id()))
-                .filter(java.util.Objects::nonNull).toList());
+                .filter(java.util.Objects::nonNull).toList(), acousticMode);
         if (active.finished()) shutdown.tryFinishAutomatically(active, tick);
     }
 
@@ -239,6 +250,35 @@ public final class GameManager {
             && shutdown.pendingFailedStartCleanup == null;
     }
 
+    public boolean canOpenLobbySetup(ServerPlayer player) {
+        return VeiledPermissions.canAdminister(player.createCommandSourceStack())
+            && isWaitingOperational() && player.level() == worldHost.lobby().level()
+            && !mapAdmin.hasActiveSession(player.getUUID());
+    }
+
+    private void publishChangedLobbySetupAccess() {
+        var online = new java.util.HashSet<UUID>();
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            UUID id = player.getUUID();
+            online.add(id);
+            boolean allowed = canOpenLobbySetup(player);
+            Boolean previous = lobbySetupAccess.put(id, allowed);
+            if (previous == null || previous != allowed) net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(
+                player, new net.methanium.veiled.network.payload.LobbySetupAccessPayload(allowed));
+        }
+        lobbySetupAccess.keySet().retainAll(online);
+    }
+
+    public void sendSetupSnapshot(ServerPlayer player) {
+        if (!canOpenLobbySetup(player)) throw new IllegalStateException("Match setup is not available");
+        net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
+            new net.methanium.veiled.network.payload.RosterSetupPayload(rosterSetupView(), false));
+        if (waitingConfig().mapId() != null) net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
+            new net.methanium.veiled.network.payload.GameSettingsPayload(gameSettingsView(), false));
+        net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
+            new net.methanium.veiled.network.payload.MatchSetupPayload(matchSetupView(), false));
+    }
+
     public AdministrationAvailability administrationAvailability(UUID administrator) {
         boolean active = session() != null;
         boolean starting = startup.pendingMatchStart != null;
@@ -301,6 +341,7 @@ public final class GameManager {
     }
 
     public boolean canModifyWorld(ServerPlayer player) {
+        if (net.methanium.veiled.map.EditorWorldMutationTracker.protectedForSave(player.level())) return false;
         return canModifyEditorWorld(player) || !connections.veiledParticipant(player);
     }
 
@@ -310,6 +351,7 @@ public final class GameManager {
         if (!canModifyEditorWorld(player))
             throw VeiledOperationException.translated("error.veiled.map.editor_world_required");
         var runtime = editorRuntimes.requireCurrent(player);
+        mapAdmin.workspaceFor(player.getUUID()).requireEditable();
         editorRuntimes.markWorldChanged(player.getUUID());
         worldHost.invalidateEditorAcoustics(runtime.runtimeId());
     }
@@ -432,7 +474,9 @@ public final class GameManager {
     public java.util.concurrent.CompletableFuture<Void> saveAndExitMapEditor(ServerPlayer editor) { return mapOperations.saveAndExitMapEditor(editor); }
 
     public void cancelMapEditor(ServerPlayer editor) { mapOperations.cancelMapEditor(editor); }
-    public void saveMapDraft(ServerPlayer editor) { mapOperations.saveMapDraft(editor); }
+    public java.util.concurrent.CompletableFuture<Void> saveMapDraft(ServerPlayer editor) { return mapOperations.saveMapDraft(editor); }
+    public java.util.concurrent.CompletableFuture<Void> saveDraftAndExitMapEditor(ServerPlayer editor) { return mapOperations.saveDraftAndExitMapEditor(editor); }
+    public void exitMapEditor(ServerPlayer editor) { mapOperations.exitMapEditor(editor); }
     public int cleanupMapRuntimes() { return mapOperations.cleanupMapRuntimes(); }
 
     public boolean restrictedPlayer(ServerPlayer player) { return connections.restrictedPlayer(player); }
@@ -567,6 +611,9 @@ public final class GameManager {
 
     public void queuePlayerInitialization(ServerPlayer player) { connections.queuePlayerInitialization(player); }
 
-    public void onDisconnectEvent(ServerPlayer player) { connections.onDisconnectEvent(player); }
+    public void onDisconnectEvent(ServerPlayer player) {
+        lobbySetupAccess.remove(player.getUUID());
+        connections.onDisconnectEvent(player);
+    }
 
 }

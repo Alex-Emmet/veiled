@@ -3,10 +3,17 @@ package net.methanium.veiled.world;
 import net.methanium.veiled.map.PositionRegion;
 
 public record VeiledWorldConfig(String lobbyLevelId, PositionRegion lobbySpawn, String newMapStemId,
-        net.methanium.veiled.acoustic.AcousticCompilationBudget acousticBudget, PreparationTimeouts preparationTimeouts) {
+        net.methanium.veiled.acoustic.AcousticCompilationBudget acousticBudget, PreparationTimeouts preparationTimeouts,
+        net.methanium.veiled.acoustic.AcousticScanMode acousticScanMode) {
     public static final int DEFAULT_SCAN_CELLS = 10_000;
     public static final long DEFAULT_SCAN_NANOS = 10_000_000;
     public static final PreparationTimeouts DEFAULT_TIMEOUTS = new PreparationTimeouts(2400, 2400, 12000, 1200);
+
+    public VeiledWorldConfig(String lobbyLevelId, PositionRegion lobbySpawn, String newMapStemId,
+            net.methanium.veiled.acoustic.AcousticCompilationBudget acousticBudget, PreparationTimeouts preparationTimeouts) {
+        this(lobbyLevelId, lobbySpawn, newMapStemId, acousticBudget, preparationTimeouts,
+            net.methanium.veiled.acoustic.AcousticScanMode.BUDGETED);
+    }
 
     public VeiledWorldConfig(String lobbyLevelId, PositionRegion lobbySpawn, String newMapStemId,
             net.methanium.veiled.acoustic.AcousticCompilationBudget acousticBudget) {

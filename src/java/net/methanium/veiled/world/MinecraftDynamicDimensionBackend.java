@@ -241,7 +241,12 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
             existing.readers++;
             return;
         }
-        level.save(null, true, false);
+        net.methanium.veiled.map.EditorWorldMutationTracker.protect(level);
+        try { level.save(null, true, false); }
+        catch (RuntimeException | Error failure) {
+            net.methanium.veiled.map.EditorWorldMutationTracker.unprotect(level);
+            throw failure;
+        }
         sourceSnapshots.put(level, new SourceSnapshot(level.noSave));
         // Keep the flushed source stable while workers read its region files.
         level.noSave = true;
@@ -252,6 +257,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         if (--snapshot.readers == 0) {
             level.noSave = snapshot.noSave;
             sourceSnapshots.remove(level);
+            net.methanium.veiled.map.EditorWorldMutationTracker.unprotect(level);
         }
     }
 
@@ -369,6 +375,31 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     @Override
     public void deleteTemplateRevision(String templateId, long revision) {
         templates.delete(templateId, revision);
+    }
+
+    @Override
+    public CompletableFuture<Void> publishTemplateRevisionAsync(String targetId, long revision, String sourceId) {
+        requireServerThread();
+        RuntimeLevel source = requireRuntime(sourceId);
+        if (sourceSnapshots.containsKey(source.level())) throw new IllegalStateException("Runtime is already being copied: " + sourceId);
+        long flushStart = System.nanoTime();
+        holdSourceSnapshot(source.level());
+        try {
+            source.storage().saveDataTag(server.getWorldData());
+            Path dimension = source.storage().getDimensionPath(source.key());
+            String stemSourceId = source.stemSourceId();
+            Veiled.LOGGER.info("Template {} world flushing completed in {} ms", targetId, (System.nanoTime() - flushStart) / 1_000_000.0);
+            return io.run(() -> {
+                long start = System.nanoTime();
+                long timeout = java.time.Duration.ofMinutes(10).toNanos();
+                templates.publish(targetId, revision, dimension, stemSourceId,
+                    () -> Thread.currentThread().isInterrupted() || System.nanoTime() - start > timeout);
+                Veiled.LOGGER.info("Template {} copying completed in {} ms", targetId, (System.nanoTime() - start) / 1_000_000.0);
+            }).whenCompleteAsync((ignored, failure) -> releaseSourceSnapshot(source.level()), server);
+        } catch (RuntimeException | Error failure) {
+            releaseSourceSnapshot(source.level());
+            throw failure;
+        }
     }
 
     @Override

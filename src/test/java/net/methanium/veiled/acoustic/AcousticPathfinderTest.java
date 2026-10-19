@@ -5,6 +5,24 @@ import org.junit.jupiter.api.Test;
 import net.minecraft.core.BlockPos;
 
 class AcousticPathfinderTest {
+    @Test void nightBlocksOpenPortalsAndBordersWithoutChangingDayRouting() {
+        for (var boundary : java.util.List.of(AcousticCellType.PORTAL, AcousticCellType.ROOM_BORDER)) {
+            var grid = line(2, AcousticCellType.AIR);
+            grid.set(grid.index(1, 0, 0), boundary);
+            var topology = AcousticTestGrid.topology(grid);
+            var tracker = new PortalStateTracker(topology.portals(), ignored -> true);
+            tracker.tick();
+            var pathfinder = new AcousticPathfinder(topology, tracker);
+            var source = new AcousticLocation(BlockPos.ZERO, AcousticMedium.AIR);
+            var target = new AcousticLocation(new BlockPos(2, 0, 0), AcousticMedium.AIR);
+            for (var mode : java.util.List.of(AcousticMode.DAY, AcousticMode.NIGHT, AcousticMode.DAY)) {
+                int expected = mode == AcousticMode.DAY ? 7 : AcousticConstants.IMPASSABLE;
+                assertEquals(expected, pathfinder.search(source, mode).costAt(target.pos()));
+                assertEquals(expected, pathfinder.trace(source, target, mode).cost());
+            }
+        }
+    }
+
     static AcousticGrid line(int length, AcousticCellType type) {
         return AcousticTestGrid.line(length, type);
     }
@@ -12,7 +30,7 @@ class AcousticPathfinderTest {
         var topology = AcousticTestGrid.topology(cells);
         var tracker = new PortalStateTracker(topology.portals(), ignored -> open);
         tracker.tick();
-        return new AcousticPathfinder(topology, tracker).search(new AcousticLocation(BlockPos.ZERO, medium));
+        return new AcousticPathfinder(topology, tracker).search(new AcousticLocation(BlockPos.ZERO, medium), AcousticMode.DAY);
     }
 
     @Test void thirtyIsAudibleAndThirtyOneIsExcluded() {
@@ -60,8 +78,8 @@ class AcousticPathfinderTest {
         tracker.tick();
         var pathfinder = new AcousticPathfinder(topology, tracker);
         var source = new AcousticLocation(BlockPos.ZERO, AcousticMedium.AIR);
-        var trace = pathfinder.trace(source, new AcousticLocation(target, AcousticMedium.AIR));
-        assertEquals(pathfinder.search(source).costAt(target), trace.cost());
+        var trace = pathfinder.trace(source, new AcousticLocation(target, AcousticMedium.AIR), AcousticMode.DAY);
+        assertEquals(pathfinder.search(source, AcousticMode.DAY).costAt(target), trace.cost());
         for (BlockPos pos : trace.path()) assertNotEquals(AcousticCellType.SOLID, topology.typeAt(pos));
         return trace;
     }
@@ -94,9 +112,9 @@ class AcousticPathfinderTest {
         var topology = AcousticTestGrid.topology(cells);
         var pathfinder = new AcousticPathfinder(topology, new PortalStateTracker(topology.portals(), ignored -> false));
         assertFalse(pathfinder.trace(new AcousticLocation(BlockPos.ZERO, AcousticMedium.AIR),
-            new AcousticLocation(BlockPos.ZERO, AcousticMedium.WATER)).reachable());
+            new AcousticLocation(BlockPos.ZERO, AcousticMedium.WATER), AcousticMode.DAY).reachable());
         assertFalse(pathfinder.trace(new AcousticLocation(BlockPos.ZERO, AcousticMedium.WATER),
-            new AcousticLocation(new BlockPos(1, 0, 0), AcousticMedium.WATER)).reachable());
+            new AcousticLocation(new BlockPos(1, 0, 0), AcousticMedium.WATER), AcousticMode.DAY).reachable());
         assertFalse(trace(cells, false, new BlockPos(31, 0, 0)).reachable());
         assertTrue(trace(cells, false, new BlockPos(30, 0, 0)).reachable());
     }

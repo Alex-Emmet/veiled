@@ -83,7 +83,7 @@ final class MapDraftSlotTest {
     @Test
     void editorUndoAndRedoRestoreSlotState() {
         MapDraft draft = draft();
-        MapEditorSession session = new MapEditorSession(java.util.UUID.randomUUID(), draft);
+        MapEditorDocument session = new MapEditorDocument(draft);
         session.mutate(MapDraft::addPlayerSlot);
 
         session.undo();
@@ -98,7 +98,7 @@ final class MapDraftSlotTest {
         MapDraft draft = draft();
         GameConfig before = draft.gameDefaults();
         GameConfig changed = GameConfigEditor.set(before, GameSettingKey.FREE_DAY_TICKS, "9000");
-        MapEditorSession session = new MapEditorSession(java.util.UUID.randomUUID(), draft);
+        MapEditorDocument session = new MapEditorDocument(draft);
         session.mutate(value -> value.setGameDefaults(changed));
 
         assertEquals(changed, draft.gameDefaults());

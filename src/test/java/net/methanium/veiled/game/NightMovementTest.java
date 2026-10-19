@@ -51,7 +51,7 @@ class NightMovementTest {
                 assertEquals(BlockPos.ZERO, position[0]);
                 assertNull(controller.transition(id));
                 int expected = boundary == AcousticCellType.PORTAL && !open ? AcousticConstants.IMPASSABLE : 7;
-                assertEquals(expected, pathfinder.search(new AcousticLocation(BlockPos.ZERO, AcousticMedium.AIR)).costAt(listener));
+                assertEquals(expected, pathfinder.search(new AcousticLocation(BlockPos.ZERO, AcousticMedium.AIR), net.methanium.veiled.acoustic.AcousticMode.DAY).costAt(listener));
             }
         }
     }

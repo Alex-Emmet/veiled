@@ -215,7 +215,10 @@ final class MatchStartupCoordinator {
     private void notifyInitiator(PendingMatchStart pending, net.minecraft.network.chat.Component message) {
         if (pending.initiatedBy == null) return;
         var player = manager.server.getPlayerList().getPlayer(pending.initiatedBy);
-        if (player != null) player.sendSystemMessage(message);
+        if (player != null) player.sendSystemMessage(message.copy().append(" ").append(
+            net.minecraft.network.chat.Component.translatable("screen.veiled.setup.reopen")
+                .withStyle(style -> style.withColor(net.minecraft.ChatFormatting.AQUA)
+                    .withUnderlined(true).withClickEvent(new net.minecraft.network.chat.ClickEvent.RunCommand("/veiled match setup")))));
     }
 
     private void reportStartFailure(PendingMatchStart pending, Throwable failure) {
@@ -262,16 +265,26 @@ final class MatchStartupCoordinator {
         RosterConfiguration rosterConfiguration = manager.configuration.waitingConfig.roster().configuration();
         manager.configuration.validateRosterConfiguration(rosterConfiguration, playerCount).issues().forEach(issue ->
             issues.add(new ValidationIssue(IssueSeverity.ERROR, issue.code(), "roster", issue.arguments())));
+        var waitingRoster = manager.configuration.waitingConfig.roster();
+        if (waitingRoster.automaticallyAdapt() && waitingRoster.sourcePresetId() != null) {
+            var preset = manager.content.presets().get(waitingRoster.sourcePresetId());
+            if (preset == null || !preset.supports(playerCount)) issues.add(new ValidationIssue(
+                IssueSeverity.ERROR, "roster.preset.unsupported", "presetId",
+                List.of(waitingRoster.sourcePresetId(), Integer.toString(playerCount))));
+        }
         if (map != null) {
             issues.addAll(manager.configuration.matchMapIssues(map, playerCount));
-            GameConfig effective = manager.configuration.resolveGameConfig(map,
+            GameConfig effective = net.methanium.veiled.config.GameConfigResolver.resolve(map.gameDefaults(),
                 manager.configuration.waitingConfig.gameOverrides());
+            var configIssues = net.methanium.veiled.config.GameConfigValidator.issues(effective);
+            configIssues.forEach(issue -> issues.add(new ValidationIssue(IssueSeverity.ERROR, "game_config." + issue.code(),
+                issue.settingId(), issue.arguments())));
             var matchConfigIssues = net.methanium.veiled.config.MatchGameConfigValidator.issues(
                 effective, rosterConfiguration, playerCount);
             matchConfigIssues.forEach(issue -> issues.add(
                 new ValidationIssue(IssueSeverity.ERROR, "game_config." + issue.code(),
                     issue.settingId(), issue.arguments())));
-            if (matchConfigIssues.stream().noneMatch(issue -> issue.code().startsWith("hitman_"))) {
+            if (configIssues.isEmpty() && matchConfigIssues.stream().noneMatch(issue -> issue.code().startsWith("hitman_"))) {
                 issues.addAll(hitmanContractIssues(rosterConfiguration, playerCount, effective));
             }
         }
@@ -294,7 +307,7 @@ final class MatchStartupCoordinator {
             .get(net.methanium.veiled.config.role.CoreRoleRuleSettings.HITMAN_TARGET_LIST_LENGTH);
         int minimumEligible = manager.configuration.minimumHitmanEligibleSlots(rosterConfiguration, playerCount);
         if (contractLength > minimumEligible) {
-            return List.of(new ValidationIssue(IssueSeverity.ERROR, "game.hitman.contract_too_large", "config",
+            return List.of(new ValidationIssue(IssueSeverity.ERROR, "game.hitman.contract_too_large", "hitmanTargetListLength",
                 List.of(Integer.toString(contractLength), Integer.toString(minimumEligible))));
         }
         return List.of();

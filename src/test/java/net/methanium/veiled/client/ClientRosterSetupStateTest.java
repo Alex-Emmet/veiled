@@ -28,13 +28,13 @@ class ClientRosterSetupStateTest {
     }
 
     @Test
-    void sameAndNewerRevisionsAreAccepted() {
+    void unchangedSnapshotsAreIgnoredAndNewerRevisionsAreAccepted() {
         RosterSetupView first = view(10);
         RosterSetupView same = view(10);
         RosterSetupView newer = view(11);
 
         assertTrue(ClientRosterSetupState.update(first));
-        assertTrue(ClientRosterSetupState.update(same));
+        assertFalse(ClientRosterSetupState.update(same));
         assertTrue(ClientRosterSetupState.update(newer));
         assertEquals(newer, ClientRosterSetupState.view());
     }

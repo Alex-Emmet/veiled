@@ -22,13 +22,22 @@ public final class VeiledClientNetworking {
     private VeiledClientNetworking() {}
 
     public static void register() {
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.LobbySetupAccessPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> {
+                ClientLobbySetupAccessState.update(payload.allowed());
+                if (!payload.allowed() && context.client().gui.screen()
+                        instanceof net.methanium.veiled.client.screen.MatchSetupOwnedScreen)
+                    context.client().gui.setScreen(null);
+            }));
         ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.MatchSetupPayload.TYPE,
             (payload, context) -> context.client().execute(() -> {
-                if (!ClientMatchSetupState.update(payload.view())) return;
+                boolean changed = ClientMatchSetupState.update(payload.view());
+                if (!payload.view().equals(ClientMatchSetupState.view())) return;
                 if (payload.view().selectedMapId() == null) ClientGameSettingsState.clear();
                 Screen current = context.client().gui.screen();
                 if (payload.open()) context.client().gui.setScreen(new net.methanium.veiled.client.screen.MatchSetupScreen());
-                else if (current instanceof net.methanium.veiled.client.screen.MatchSetupViewConsumer consumer) consumer.refreshFromMatchSetup();
+                else if (current instanceof net.methanium.veiled.client.screen.MatchSetupScreen setup) setup.snapshotReceived(changed);
+                else if (changed && current instanceof net.methanium.veiled.client.screen.MatchSetupViewConsumer consumer) consumer.refreshFromMatchSetup();
             }));
         ClientPlayNetworking.registerGlobalReceiver(VoiceGainSnapshotPayload.TYPE,
             (payload, context) -> context.client().execute(() -> ClientVoiceGainState.replace(payload.gains())));
@@ -45,18 +54,21 @@ public final class VeiledClientNetworking {
             (payload, context) -> context.client().execute(() -> ClientMapEditorState.close(payload.sessionId())));
         ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.GameSettingsPayload.TYPE, (payload, context) ->
             context.client().execute(() -> {
-                if (!ClientGameSettingsState.update(payload.view())) return;
+                boolean changed = ClientGameSettingsState.update(payload.view());
+                if (!payload.view().equals(ClientGameSettingsState.view())) return;
                 Screen current = context.client().gui.screen();
-                if (payload.open()) context.client().gui.setScreen(new net.methanium.veiled.client.screen.GameSettingsHubScreen(null));
-                else if (current instanceof net.methanium.veiled.client.screen.GameSettingsViewConsumer consumer) consumer.refreshFromGameSettings();
+                if (payload.open()) context.client().gui.setScreen(new net.methanium.veiled.client.screen.SetupGameSettingsScreen(null));
+                else if (changed && current instanceof net.methanium.veiled.client.screen.GameSettingsViewConsumer consumer) consumer.refreshFromGameSettings();
             }));
         ClientPlayNetworking.registerGlobalReceiver(RosterSetupPayload.TYPE, (payload, context) ->
             context.client().execute(() -> {
-                if (!ClientRosterSetupState.update(payload.view())) return;
+                boolean changed = ClientRosterSetupState.update(payload.view());
+                if (!payload.view().equals(ClientRosterSetupState.view())) return;
                 Screen current = context.client().gui.screen();
                 if (payload.open()) context.client().gui.setScreen(new RosterSetupScreen());
-                else if (current instanceof RosterSetupScreen screen) screen.refresh();
-                else if (current instanceof RoleInfoScreen info) info.refreshFromView();
+                else if (changed && current instanceof RosterSetupScreen screen) screen.refresh();
+                else if (changed && current instanceof RoleInfoScreen info) info.refreshFromView();
+                else if (changed && current instanceof net.methanium.veiled.client.screen.MatchSetupScreen setup) setup.refreshFromMatchSetup();
             }));
         ClientPlayNetworking.registerGlobalReceiver(
             HandStatePayload.TYPE,

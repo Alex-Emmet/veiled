@@ -1,159 +1,161 @@
 package net.methanium.veiled.client.screen;
 
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Predicate;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.ClientGameSettingsState;
+import net.methanium.veiled.config.*;
 import net.methanium.veiled.network.payload.ApplyGameSettingOverridesPayload;
 import net.methanium.veiled.network.view.GameSettingEntryView;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
-import net.minecraft.client.gui.components.Tooltip;
 
-public final class GameSettingListScreen extends VeiledSubScreen implements GameSettingsViewConsumer, MatchSetupOwnedScreen {
+public class GameSettingListScreen extends SetupScreen implements GameSettingsViewConsumer {
     private int page;
     private Button apply;
-    private final GameSettingDraft draft = new GameSettingDraft();
-    private final java.util.function.Predicate<net.methanium.veiled.config.GameSettingDefinition> filter;
-    public GameSettingListScreen(Screen back, Component title, java.util.function.Predicate<net.methanium.veiled.config.GameSettingDefinition> filter) {
-        super(back, title);
-        this.filter = filter;
+    protected final GameSettingDraft draft = new GameSettingDraft();
+    private final Predicate<GameSettingDefinition> filter;
+    private final Map<String, EditBox> fields = new HashMap<>();
+    private String highlightedSettingId;
+    private boolean positionedHighlight;
+
+    public GameSettingListScreen(Screen back, Component title, Predicate<GameSettingDefinition> filter) {
+        super(back, title); this.filter = filter;
     }
-    public static GameSettingListScreen timing(Screen back) {
-        return section(back, net.methanium.veiled.config.GameSettingSection.TIMING, "timing");
-    }
-    public static GameSettingListScreen rules(Screen back) {
-        return section(back, net.methanium.veiled.config.GameSettingSection.MATCH_RULES, "rules");
-    }
-    public static GameSettingListScreen section(Screen back, net.methanium.veiled.config.GameSettingSection section, String title) {
+    public static GameSettingListScreen timing(Screen back) { return section(back, GameSettingSection.TIMING, "timing"); }
+    public static GameSettingListScreen rules(Screen back) { return section(back, GameSettingSection.MATCH_RULES, "rules"); }
+    public static GameSettingListScreen section(Screen back, GameSettingSection section, String title) {
         return new GameSettingListScreen(back, Component.translatable("screen.veiled.settings." + title),
             key -> key.ownerRoleId().isEmpty() && key.section() == section);
     }
-    private java.util.List<GameSettingEntryView> entries() {
+    public GameSettingListScreen highlight(String id) { highlightedSettingId = id; positionedHighlight = false; return this; }
+    protected boolean includes(GameSettingDefinition key) { return filter.test(key); }
+    protected List<GameSettingEntryView> entries() {
         var view = ClientGameSettingsState.view();
-        return view == null ? java.util.List.of() : view.settings().stream()
-            .filter(entry -> filter.test(net.methanium.veiled.config.GameSettingCatalog.require(entry.id()))).toList();
+        return view == null ? List.of() : view.settings().stream()
+            .filter(entry -> includes(GameSettingCatalog.require(entry.id()))).toList();
     }
+    protected void addCategoryControls() {}
+    protected void addResetControls() {}
+    protected final void categoryChanged() { page = 0; refresh(); }
     @Override public void refreshFromView() { refresh(); }
-    @Override public void refreshFromGameSettings() { draft.reconcile(entries()); refresh(); }
-    public void refresh() {
-        clearWidgets(); init();
+    @Override public void refreshFromGameSettings() {
+        var view = ClientGameSettingsState.view();
+        if (view != null) draft.reconcile(view.settings());
+        refresh();
     }
+    public void refresh() {
+        String focused = fields.entrySet().stream().filter(entry -> entry.getValue() == getFocused())
+            .map(Map.Entry::getKey).findFirst().orElse(null);
+        int cursor = focused == null ? 0 : fields.get(focused).getCursorPosition();
+        clearWidgets(); init();
+        EditBox field = fields.get(focused);
+        if (field != null) {
+            setFocused(field); field.setCursorPosition(Math.min(cursor, field.getValue().length()));
+            field.setHighlightPos(field.getCursorPosition());
+        }
+    }
+    private int rowTop() { return 58; }
+    private int rowHeight() { return 20 + font.lineHeight + 7; }
+    private int pageSize() { return Math.max(0, (height - 88 - rowTop()) / rowHeight()); }
 
     @Override protected void init() {
-        var view = ClientGameSettingsState.view();
-        if (view == null) return;
+        fields.clear();
+        int x = SetupLayout.left(width), w = SetupLayout.contentWidth(width);
+        addCategoryControls();
         var entries = entries();
-        int perPage = Math.max(1, (height - 150) / 70);
-        int pages = Math.max(1, (entries.size() + perPage - 1) / perPage);
+        int perPage = pageSize();
+        int pages = perPage == 0 ? 1 : Math.max(1, (entries.size() + perPage - 1) / perPage);
+        if (!positionedHighlight && highlightedSettingId != null && perPage > 0) {
+            for (int i = 0; i < entries.size(); i++) if (entries.get(i).id().equals(highlightedSettingId)) page = i / perPage;
+            positionedHighlight = true;
+        }
         page = Math.max(0, Math.min(page, pages - 1));
-        int start = page * perPage;
-        for (int i = start; i < Math.min(entries.size(), start + perPage); i++) {
-            GameSettingEntryView entry = entries.get(i);
-            int row = i - start, y = 52 + row * 70;
-            var definition = net.methanium.veiled.config.GameSettingCatalog.require(entry.id());
+        for (int i = page * perPage; i < Math.min(entries.size(), (page + 1) * perPage); i++) {
+            var entry = entries.get(i);
+            int y = rowTop() + (i - page * perPage) * rowHeight();
+            var definition = GameSettingCatalog.require(entry.id());
+            int resetWidth = 48, valueWidth = Math.min(100, w / 3), valueX = x + w - resetWidth - valueWidth - 4;
             Button reset = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.settings.reset"),
-                button -> { draft.reset(entry.id()); refresh(); })
-                .bounds(width / 2 + 74, y + 18, 76, 20).build());
+                ignored -> { draft.reset(entry.id()); refresh(); }).bounds(x + w - resetWidth, y, resetWidth, 20).build());
             reset.active = entry.overridden() || draft.changing(entry.id());
-            if (definition.type() == net.methanium.veiled.config.GameSettingType.BOOLEAN) {
-                addBooleanEditor(entry, definition, y);
+            if (definition.type() == GameSettingType.BOOLEAN) {
+                boolean current = Boolean.parseBoolean(draft.value(entry));
+                Button toggle = addRenderableWidget(Button.builder(Component.translatable(current
+                    ? "screen.veiled.settings.enabled" : "screen.veiled.settings.disabled"), ignored -> {
+                    draft.edit(entry.id(), Boolean.toString(!current)); refresh();
+                }).bounds(valueX, y, valueWidth, 20).build());
+                GameSettingText.tooltip(definition).ifPresent(text -> toggle.setTooltip(Tooltip.create(text)));
             } else {
-                addTextEditor(entry, definition, y, reset);
+                EditBox value = new EditBox(font, valueX, y, valueWidth, 20, settingName(entry.id()));
+                value.setMaxLength(64); value.setValue(draft.value(entry));
+                GameSettingText.tooltip(definition).ifPresent(text -> value.setTooltip(Tooltip.create(text)));
+                addRenderableWidget(value); fields.put(entry.id(), value);
+                value.setResponder(text -> { draft.edit(entry.id(), text); reset.active = true; updateApply(); });
             }
         }
-        if (page > 0) addRenderableWidget(Button.builder(Component.translatable("gui.veiled.previous"),
-            button -> { page--; refresh(); }).bounds(width / 2 - 150, height - 74, 70, 20).build());
-        if (page + 1 < pages) addRenderableWidget(Button.builder(Component.translatable("gui.veiled.next"),
-            button -> { page++; refresh(); }).bounds(width / 2 + 80, height - 74, 70, 20).build());
-        apply = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.game_settings.apply"), button -> applyPendingChanges())
-            .bounds(width / 2 - 150, height - 50, 146, 20).build());
-        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"),
-            button -> goBack()).bounds(width / 2 + 4, height - 50, 146, 20).build());
+        if (page > 0) addRenderableWidget(Button.builder(Component.literal("<"), ignored -> { page--; refresh(); })
+            .bounds(x, height - 82, 24, 20).build());
+        if (page + 1 < pages) addRenderableWidget(Button.builder(Component.literal(">"), ignored -> { page++; refresh(); })
+            .bounds(x + w - 24, height - 82, 24, 20).build());
+        addResetControls();
+        apply = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.game_settings.apply"), ignored -> {
+            if (draft.valid() && !draft.empty()) ClientPlayNetworking.send(new ApplyGameSettingOverridesPayload(draft.changes()));
+        }).bounds(x, SetupLayout.footerY(height), (w - 6) / 2, 20).build());
+        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), ignored -> onClose())
+            .bounds(x + (w + 6) / 2, SetupLayout.footerY(height), (w - 6) / 2, 20).build());
         updateApply();
     }
-
-    private void addBooleanEditor(GameSettingEntryView entry, net.methanium.veiled.config.GameSettingDefinition definition, int y) {
-        boolean current = Boolean.parseBoolean(draft.value(entry));
-        Button toggle = Button.builder(Component.translatable(current
-                ? "screen.veiled.settings.enabled" : "screen.veiled.settings.disabled"), button -> {
-            draft.edit(entry.id(), Boolean.toString(!current));
-            refresh();
-        }).bounds(width / 2 - 150, y + 18, 220, 20).build();
-        GameSettingText.tooltip(definition).ifPresent(component -> toggle.setTooltip(Tooltip.create(component)));
-        addRenderableWidget(toggle);
-    }
-
-    private void addTextEditor(GameSettingEntryView entry,
-            net.methanium.veiled.config.GameSettingDefinition definition, int y, Button reset) {
-            EditBox value = new EditBox(font, width / 2 - 150, y + 18, 220, 20, Component.empty());
-            value.setMaxLength(64);
-            value.setValue(draft.value(entry));
-            GameSettingText.tooltip(definition).ifPresent(component -> value.setTooltip(Tooltip.create(component)));
-            addRenderableWidget(value);
-            value.setResponder(text -> {
-                draft.edit(entry.id(), text); reset.active = true; updateApply();
-            });
-    }
-
     private void updateApply() {
         if (apply == null) return;
         apply.active = !draft.empty() && draft.valid();
         apply.setTooltip(draft.valid() ? null : Tooltip.create(Component.translatable("screen.veiled.game_settings.invalid_value")));
     }
-
-    private void applyPendingChanges() {
-        if (!draft.valid() || draft.empty()) return;
-        ClientPlayNetworking.send(new ApplyGameSettingOverridesPayload(draft.changes()));
+    @Override public void onClose() {
+        if (draft.empty()) goBack();
+        else minecraft.gui.setScreen(new SetupConfirmScreen(this, Component.translatable("screen.veiled.setup.discard_changes"), this::goBack));
     }
-
-    @Override public void extractRenderState(net.minecraft.client.gui.GuiGraphicsExtractor graphics,
-            int mouseX, int mouseY, float delta) {
+    @Override public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
+        if (minecraft.options.keyInventory.matches(event)) {
+            if (getFocused() instanceof EditBox field) return field.keyPressed(event);
+            onClose(); return true;
+        }
+        return super.keyPressed(event);
+    }
+    @Override public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
         super.extractRenderState(graphics, mouseX, mouseY, delta);
-        var view = ClientGameSettingsState.view(); if (view == null) return;
+        int x = SetupLayout.left(width), w = SetupLayout.contentWidth(width), perPage = pageSize();
         var entries = entries();
-        graphics.text(font, Component.translatable("screen.veiled.game_settings.map", view.mapId()),
-            width / 2 - 150, 28, 0xFFFFFFFF, false);
-        int perPage = Math.max(1, (height - 150) / 70), start = page * perPage;
-        for (int i = start; i < Math.min(entries.size(), start + perPage); i++) {
-            var entry = entries.get(i); int y = 52 + (i - start) * 70;
-            var definition = net.methanium.veiled.config.GameSettingCatalog.require(entry.id());
-            graphics.text(font, Component.translatable("setting.veiled." + snakeCase(entry.id())), width / 2 - 150, y, 0xFFFFFFFF, false);
-            graphics.text(font, Component.translatable(entry.overridden()
-                    ? "screen.veiled.settings.custom_default" : "screen.veiled.game_settings.using_map_default", entry.mapDefault()),
-                width / 2 - 150, y + 42, 0xFFAAAAAA, false);
-            boolean changing = draft.changing(entry.id());
-            if (draft.invalid(entry.id())) {
-                graphics.text(font, Component.translatable("screen.veiled.game_settings.invalid_value"),
-                    width / 2 - 150, y + 54, 0xFFFF5555, false);
-                continue;
-            }
-            if (changing) continue;
-            Object configured = definition.parse(entry.inputValue());
-            boolean automatic = definition.isAutomaticValue(configured);
-            boolean effectiveDiffers = definition.type() != net.methanium.veiled.config.GameSettingType.TICKS
-                && !entry.effectiveValue().equals(entry.inputValue());
-            if (automatic || effectiveDiffers)
-                graphics.text(font,
-                    Component.translatable(automatic
-                        ? "screen.veiled.game_settings.automatic_value"
-                        : "screen.veiled.game_settings.effective_value", entry.effectiveValue()),
-                    width / 2 - 150, y + 54, 0xFFAAAAAA, false);
+        for (int i = page * perPage; i < Math.min(entries.size(), (page + 1) * perPage); i++) {
+            var entry = entries.get(i);
+            int y = rowTop() + (i - page * perPage) * rowHeight();
+            int nameWidth = w - 48 - Math.min(100, w / 3) - 10;
+            var name = settingName(entry.id());
+            graphics.text(font, font.plainSubstrByWidth(name.getString(), nameWidth), x, y + 5,
+                entry.id().equals(highlightedSettingId) ? 0xFFFFFF55 : 0xFFFFFFFF, false);
+            var definition = GameSettingCatalog.require(entry.id());
+            if (mouseX >= x && mouseX < x + nameWidth && mouseY >= y && mouseY < y + 20)
+                graphics.setTooltipForNextFrame(font, name.copy().append("\n").append(GameSettingText.tooltip(definition).orElse(Component.empty())), mouseX, mouseY);
+            Component detail = null;
+            if (draft.invalid(entry.id())) detail = Component.translatable("screen.veiled.game_settings.invalid_value");
+            else if (entry.overridden() || draft.changing(entry.id())) detail = Component.translatable("screen.veiled.settings.custom_default", entry.mapDefault());
+            else if (definition.isAutomaticValue(definition.parse(entry.inputValue())))
+                detail = Component.translatable("screen.veiled.game_settings.automatic_value", entry.effectiveValue());
+            if (detail != null) graphics.text(font, font.plainSubstrByWidth(detail.getString(), w), x, y + 22,
+                draft.invalid(entry.id()) ? 0xFFFF5555 : 0xFFAAAAAA, false);
         }
-        Component status = Component.translatable(view.valid() ? "validation.veiled.configuration.valid" : "validation.veiled.configuration.invalid");
-        graphics.text(font, status, width / 2 - 150, height - 91, view.valid() ? 0xFF55FF55 : 0xFFFF5555, false);
-        if (!view.valid() && !view.issues().isEmpty()) {
-            var issue = view.issues().stream()
-                .filter(candidate -> entries.stream().anyMatch(entry -> entry.id().equals(candidate.settingId())))
-                .findFirst().orElse(view.issues().getFirst());
-            graphics.text(font,
-                Component.translatable("validation.veiled.game_config." + issue.code(),
-                    issue.arguments().toArray(Object[]::new)),
-                width / 2 - 150, height - 80, 0xFFFF5555, false);
-        }
+        Component status = Component.translatable(!draft.empty() ? "screen.veiled.setup.unsaved_changes"
+            : ClientGameSettingsState.view() == null ? "screen.veiled.setup.loading"
+            : ClientGameSettingsState.view().valid() ? "validation.veiled.configuration.valid" : "validation.veiled.configuration.invalid");
+        graphics.text(font, font.plainSubstrByWidth(status.getString(), Math.max(1, w - 58)), x + 28, height - 76, 0xFFAAAAAA, false);
     }
-
-    private static String snakeCase(String value) {
-        return value.replaceAll("([a-z0-9])([A-Z])", "$1_$2").toLowerCase(java.util.Locale.ROOT);
+    private static Component settingName(String id) {
+        return Component.translatable("setting.veiled." + id.replaceAll("([a-z0-9])([A-Z])", "$1_$2").toLowerCase(java.util.Locale.ROOT));
     }
 }

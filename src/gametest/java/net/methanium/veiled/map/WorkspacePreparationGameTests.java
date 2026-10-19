@@ -1,0 +1,72 @@
+package net.methanium.veiled.map;
+
+import java.lang.reflect.Proxy;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.fabricmc.loader.api.FabricLoader;
+import net.methanium.veiled.server.ServerNextTickQueue;
+import net.methanium.veiled.world.*;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTestHelper;
+
+public final class WorkspacePreparationGameTests {
+    @GameTest
+    public void departingCreatorDoesNotCancelAnotherEditorsPreparation(GameTestHelper helper) {
+        var first = helper.makeMockServerPlayerInLevel();
+        var second = helper.makeMockServerPlayerInLevel();
+        var server = helper.getLevel().getServer();
+        String id = "waiting_" + UUID.randomUUID().toString().replace("-", "");
+        var repository = new MapRepository(new MapStore(FabricLoader.getInstance().getGameDir().resolve("veiled-worlds/gametest/" + id)), new MapValidationService());
+        var point = helper.absolutePos(BlockPos.ZERO);
+        var spawn = new PositionRegion(point.getX(), point.getY(), point.getZ(), 0, 0, 1);
+        var draft = new MapDraft(id, id, id, new CircularPlayArea(spawn.x(), spawn.z(), 2), spawn);
+        var definition = draft.build(1);
+        repository.saveDraft(definition);
+        var runtimes = new EditorRuntimeRegistry();
+        var maps = new MapAdministrationService(new MapEditorService(repository, runtimes), () -> true);
+        var created = new CompletableFuture<RuntimeMap>();
+        var leases = new AtomicInteger();
+        var releases = new AtomicInteger();
+        var leaseOwner = new AtomicReference<UUID>();
+        var worlds = (WorldHost) Proxy.newProxyInstance(WorldHost.class.getClassLoader(), new Class<?>[]{WorldHost.class},
+            (proxy, method, arguments) -> switch (method.getName()) {
+                case "templateState" -> WorldState.AVAILABLE;
+                case "createEditorWorldAsync" -> { leases.incrementAndGet(); leaseOwner.set((UUID) arguments[1]); yield created; }
+                case "prepareEditorWorld" -> CompletableFuture.completedFuture(null);
+                case "releasePreparation" -> null;
+                case "lobby" -> new WorldLocation(helper.getLevel(), spawn);
+                case "release" -> { releases.incrementAndGet(); yield null; }
+                default -> throw new UnsupportedOperationException(method.getName());
+            });
+        var queue = new ServerNextTickQueue();
+        var controller = new MapEditorWorldController(server, queue, maps, repository, worlds, null, runtimes);
+        controller.open(first, id);
+        controller.open(second, id);
+        helper.assertTrue(leases.get() == 1, "Waiting editors must share one pending lease");
+        controller.deferDisconnected(first.getUUID());
+        helper.assertTrue(controller.hasPendingPreparation(second.getUUID()), "Second editor must remain waiting");
+        helper.assertFalse(controller.hasPendingPreparation(first.getUUID()), "Departing editor must leave only their request");
+        var runtime = new RuntimeMap(definition, id, helper.getLevel(), WorldPurpose.EDIT);
+        created.complete(runtime);
+        helper.runAfterDelay(2, () -> {
+            try {
+                queue.runScheduled(server);
+                controller.tick();
+                helper.assertTrue(runtimes.get(second.getUUID()) == runtime, "Waiting participant must receive the prepared runtime");
+                helper.assertTrue(maps.workspaceFor(second.getUUID()).id().equals(leaseOwner.get()), "Template lease owner must be the stable workspace ID");
+                helper.assertFalse(maps.hasActiveSession(first.getUUID()), "Departing creator must not be attached");
+                helper.assertTrue(releases.get() == 0, "Creator departure must not release the shared preparation");
+                controller.cancel(second);
+                helper.assertTrue(releases.get() == 1, "Final departure must release exactly once");
+                helper.succeed();
+            } finally {
+                maps.abandonStaleSession(first.getUUID());
+                maps.abandonStaleSession(second.getUUID());
+                first.discard(); second.discard();
+            }
+        });
+    }
+}

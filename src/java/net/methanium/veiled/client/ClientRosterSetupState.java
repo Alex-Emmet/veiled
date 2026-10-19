@@ -8,6 +8,7 @@ public final class ClientRosterSetupState {
     public static RosterSetupView view() { return view; }
     public static boolean update(RosterSetupView incoming) {
         if (view != null && incoming.revision() < view.revision()) return false;
+        if (incoming.equals(view)) return false;
         view = incoming;
         return true;
     }

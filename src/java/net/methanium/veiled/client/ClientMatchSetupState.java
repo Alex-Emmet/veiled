@@ -8,6 +8,7 @@ public final class ClientMatchSetupState {
     public static MatchSetupView view() { return view; }
     public static boolean update(MatchSetupView incoming) {
         if (view != null && incoming.revision() < view.revision()) return false;
+        if (incoming.equals(view)) return false;
         view = incoming;
         return true;
     }
