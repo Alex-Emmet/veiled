@@ -15,12 +15,8 @@ public final class RoleSetupConstraints {
                 long subjects = context.roster().selectedRoles().stream()
                     .filter(role -> !role.id().equals(context.actualOwner().id()))
                     .filter(role -> {
-                        var identities = java.util.List.of(new net.methanium.veiled.game.information.registration.RegistrationIdentity(
-                            role.id(), role.team(), role.archetype()));
-                        for (var binding : role.registrationModifiers()) {
-                            identities = identities.stream().flatMap(identity -> binding.modifier().publicPossibilities(pool, identity).stream())
-                                .distinct().toList();
-                        }
+                        var identities = net.methanium.veiled.game.information.registration.PublicRegistrations
+                            .possibleRegistrations(role, pool);
                         return !identities.isEmpty() && identities.stream().allMatch(predicate);
                     }).count();
                 return subjects >= minimum ? Optional.empty() : Optional.of(context.owner().id()

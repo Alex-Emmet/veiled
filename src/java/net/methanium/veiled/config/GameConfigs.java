@@ -28,7 +28,6 @@ public final class GameConfigs {
         b.triggeredPromptTimeoutTicks = seconds(5);
         b.eventSplashTicks = seconds(3);
         b.votingPopupTicks = seconds(1);
-        b.actionRejectedPopupTicks = seconds(2);
         b.maxNominationsByPlayer = 3;
         b.maxNominationsOfPlayer = 3;
         b.maxEarlyEndCallsByPlayer = 1;

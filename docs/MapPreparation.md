@@ -16,7 +16,11 @@ Artifacts live at `veiled-worlds/acoustics/<base64url-template-id>/revisions/<re
 
 ## Progress and cancellation
 
-`/veiled match status` and memory diagnostics report the current preparation stage and chunk counts. Asynchronous failures and timeouts report the stage and error to the player who started the match. Console starts report errors in the server log.
+`/veiled match status` and memory diagnostics report the current preparation stage and chunk counts. Asynchronous failures send safe diagnostics to the player who started the match. Timeouts identify the preparation stage. Unexpected failures retain their stack traces in the server log. Console starts report errors in the server log.
+
+Rejected actions and preparation failures stay in the client's error inbox until Dismiss acknowledges that individual notice. Escape closes the inbox without acknowledging anything. Open the inbox with J by default, or use View errors in an open screen. The inbox does not pause the server, and incoming errors do not replace an active voting or night-decision screen. Informational popups and phase splashes still expire according to their presentation settings.
+
+Failed compilation also adds structured issues to the editor's Validation tab. Each issue can include block coordinates. Fix issue selects the Play Area tab and marks the affected block in the world without teleporting the player. Compilation issues belong to the captured document and world revisions and appear for every administrator sharing that workspace. Changing either revision excludes the old issues; successful compilation clears them. Dismissing a personal notice does not change the shared validation report or the published map.
 
 Cancellation releases pending chunk tickets and cancels acoustic work. Cancelling world creation stops copying between files and prevents attaching the cancelled runtime.
 

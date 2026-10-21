@@ -61,7 +61,7 @@ public final class PlayerViewService {
             new MeetingPublicView(session.meeting().state(), session.meeting().currentNominee(), session.meeting().boardOccupants(),
                 session.meeting().discussionRemainingTicks(), session.meeting().nominationEndTick()),
             new net.methanium.veiled.network.view.ClientTimingView(session.config().eventSplashTicks(),
-                session.config().votingPopupTicks(), session.config().actionRejectedPopupTicks()), result(session));
+                session.config().votingPopupTicks()), result(session));
     }
 
     public net.methanium.veiled.network.view.PrivatePlayerView buildPrivate(GameSession session, UUID viewerId, long revision,

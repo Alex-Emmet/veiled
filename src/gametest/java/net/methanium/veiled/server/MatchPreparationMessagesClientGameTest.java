@@ -4,12 +4,10 @@ import java.lang.reflect.Proxy;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
-import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+import net.methanium.veiled.client.hud.ClientUiState;
 import net.methanium.veiled.game.MatchId;
 import net.methanium.veiled.world.*;
 
@@ -17,13 +15,9 @@ import net.methanium.veiled.world.*;
 public final class MatchPreparationMessagesClientGameTest implements FabricClientGameTest {
     @Override
     public void runTest(ClientGameTestContext context) {
-        var captured = new AtomicReference<List<String>>(new CopyOnWriteArrayList<>());
-        ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
-            var messages = captured.get();
-            if (messages != null) messages.add(message.getString());
-        });
         try (var world = context.worldBuilder().create()) {
             context.waitFor(client -> client.player != null);
+            context.runOnClient(ClientUiState::clear);
             UUID playerId = context.computeOnClient(client -> client.player.getUUID());
             world.getServer().runOnServer(server -> {
                 var manager = ServerRuntime.get(server);
@@ -31,12 +25,20 @@ public final class MatchPreparationMessagesClientGameTest implements FabricClien
                 failPreparation(manager, null, false);
                 failPreparation(manager, playerId, true);
             });
-            context.waitFor(client -> captured.get().stream().anyMatch(message -> message.contains("VALIDATING_ACOUSTICS")
-                && message.contains("Player slots 0 and 1 share the same night room")));
-            context.waitFor(client -> captured.get().stream().anyMatch(message -> message.contains("timed out")
-                && message.contains("LOADING_CHUNKS")));
+            context.waitFor(client -> ClientUiState.errorCount() == 2);
+            context.runOnClient(client -> {
+                var errors = ClientUiState.errors();
+                if (errors.stream().noneMatch(error -> error.details().stream().anyMatch(detail ->
+                        detail.getString().contains("Player slots 0 and 1"))))
+                    throw new AssertionError("Preparation lost structured validation details");
+                if (errors.stream().noneMatch(error -> error.summary().getString().contains("timed out")
+                        && error.summary().getString().contains("LOADING_CHUNKS")))
+                    throw new AssertionError("Preparation timeout was not retained");
+                for (int tick = 0; tick < 1000; tick++) ClientUiState.tick(client);
+                if (ClientUiState.errorCount() != 2) throw new AssertionError("Preparation errors expired");
+            });
         } finally {
-            captured.set(null);
+            context.runOnClient(ClientUiState::clear);
         }
     }
 
@@ -49,7 +51,10 @@ public final class MatchPreparationMessagesClientGameTest implements FabricClien
                     @SuppressWarnings("unchecked")
                     var progress = (Consumer<MatchPreparationProgress>) arguments[1];
                     progress.accept(MatchPreparationProgress.stage(MatchPreparationStage.VALIDATING_ACOUSTICS));
-                    yield CompletableFuture.failedFuture(new IllegalStateException("Player slots 0 and 1 share the same night room"));
+                    yield CompletableFuture.failedFuture(new net.methanium.veiled.map.validation.MapCompilationException(
+                        new net.methanium.veiled.map.validation.ValidationIssue(
+                            net.methanium.veiled.map.validation.IssueSeverity.ERROR, "map.acoustic.shared_house_room",
+                            "acoustics.houses", List.of("0", "1"))));
                 }
                 default -> throw new UnsupportedOperationException(method.getName());
             });

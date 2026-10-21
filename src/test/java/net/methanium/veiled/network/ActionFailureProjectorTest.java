@@ -28,14 +28,16 @@ class ActionFailureProjectorTest {
 
     @Test void hidesLiteralOperationFailure() {
         var result = ActionFailureProjector.project(new VeiledOperationException("filesystem path / internal state"));
-        assertEquals("error.veiled.action_rejected", result.messageKey());
+        assertEquals("error.veiled.operation_failed", result.messageKey());
         assertFalse(result.clientSafe());
     }
 
     @Test void projectsConfigValidationFailure() {
         var result = ActionFailureProjector.project(new ConfigValidationException(
-            List.of(new ConfigValidationIssue("voter_min_above_max"))));
-        assertEquals("validation.veiled.game_config.voter_min_above_max", result.messageKey());
+            List.of(new ConfigValidationIssue("voter_min_above_max"), new ConfigValidationIssue("hunter_threshold_negative"))));
+        assertEquals("error.veiled.config.invalid", result.messageKey());
+        assertEquals(2, result.details().size());
+        assertEquals("validation.veiled.game_config.voter_min_above_max", result.details().getFirst().translationKey());
     }
 
     @Test void unwrapsCompletionException() {
@@ -47,8 +49,29 @@ class ActionFailureProjectorTest {
 
     @Test void unwrapsNestedAsyncWrappers() {
         var result = ActionFailureProjector.project(new CompletionException(
-            new CompletionException(new GameRuleException("MAP_EDITOR_STALE_ACTION"))));
+            new java.util.concurrent.ExecutionException(new GameRuleException("MAP_EDITOR_STALE_ACTION"))));
         assertEquals("error.veiled.map_editor_stale_action", result.messageKey());
+    }
+
+    @Test void structuredCompilationAndOperationPreserveEveryIssue() {
+        var issue = new net.methanium.veiled.map.validation.ValidationIssue(
+            net.methanium.veiled.map.validation.IssueSeverity.ERROR, "map.acoustic.ambiguous_entrance", "acoustics.portals",
+            List.of("120", "65", "-38"), new net.methanium.veiled.map.validation.IssueLocation(120, 65, -38));
+        var issues = List.of(issue, issue);
+        var compilation = ActionFailureProjector.project(new net.methanium.veiled.map.validation.MapCompilationException(issues));
+        var operation = ActionFailureProjector.project(VeiledOperationException.validation("error.veiled.map.publish_blocked", issues));
+        assertEquals(2, compilation.details().size());
+        assertEquals(compilation.details(), operation.details());
+        assertEquals(issue.location(), operation.details().getFirst().location());
+        assertTrue(operation.clientSafe());
+    }
+
+    @Test void internalArgumentFailureDoesNotLeakOrSearchArbitraryCauses() {
+        var result = ActionFailureProjector.project(new IllegalArgumentException("private path",
+            VeiledOperationException.translated("error.veiled.map.publish_blocked")));
+        assertFalse(result.clientSafe());
+        assertTrue(result.arguments().isEmpty());
+        assertTrue(result.details().isEmpty());
     }
 
     @Test void translatedSummarySeparatesGuiAndCommandMessages() {

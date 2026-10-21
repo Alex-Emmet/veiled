@@ -33,6 +33,16 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
 
     private void onMicrophonePacket(MicrophonePacketEvent event) {
         var sender = event.getSenderConnection();
+        if (sender != null) {
+            var speaker = sender.getPlayer().getUuid();
+            var snapshot = VeiledVoiceRouting.snapshot();
+            if (snapshot.participants().contains(speaker)) {
+                var performance = net.methanium.veiled.debug.performance.PerformanceRegistry.shared;
+                performance.add(net.methanium.veiled.debug.performance.PerformanceCounter.ACOUSTIC_MATCH_MICROPHONE_PACKETS, 1);
+                if (snapshot.pendingSources().contains(speaker)) performance.add(
+                    net.methanium.veiled.debug.performance.PerformanceCounter.ACOUSTIC_PENDING_MICROPHONE_PACKETS, 1);
+            }
+        }
         if (sender != null && VoiceModerationBridge.snapshot().muted(sender.getPlayer().getUuid())) {
             event.cancel();
         }

@@ -37,7 +37,7 @@ public final class NavigationGraphValidator {
         var required = destinations.stream().filter(java.util.Objects::nonNull).toList();
         if (required.isEmpty()) return;
         int start = graph.nodes().stream().filter(node -> contains(required.getFirst(), node.position()))
-            .mapToInt(NavigationNode::id).findFirst().orElseThrow(() -> new IllegalArgumentException("Navigation origin has no supported standing position"));
+            .mapToInt(NavigationNode::id).findFirst().orElseThrow(() -> destinationFailure("origin_invalid", required.getFirst()));
         int[] offsets = new int[graph.nodes().size() + 1];
         for (var edges : graph.adjacency()) for (var edge : edges) offsets[edge.to() + 1]++;
         for (int i = 1; i < offsets.length; i++) offsets[i] += offsets[i - 1];
@@ -59,10 +59,19 @@ public final class NavigationGraphValidator {
         }
         for (var target : required) {
             if (graph.nodes().stream().noneMatch(node -> forward.get(node.id()) && backward.get(node.id()) && contains(target, node.position())))
-                throw new IllegalArgumentException("Required navigation destination is unreachable: " + target.x() + ", " + target.y() + ", " + target.z());
+                throw destinationFailure("destination_unreachable", target);
         }
     }
     private static boolean contains(net.methanium.veiled.map.PositionRegion target, Vec3 point) {
         return target.target().contains(point.x, point.y, point.z);
+    }
+
+    private static net.methanium.veiled.map.validation.MapCompilationException destinationFailure(String code,
+            net.methanium.veiled.map.PositionRegion target) {
+        return new net.methanium.veiled.map.validation.MapCompilationException(
+            new net.methanium.veiled.map.validation.ValidationIssue(
+                net.methanium.veiled.map.validation.IssueSeverity.ERROR, "map.navigation." + code,
+                "navigation.destinations", List.of(Double.toString(target.x()), Double.toString(target.y()), Double.toString(target.z())),
+                net.methanium.veiled.map.validation.IssueLocation.from(BlockPos.containing(target.x(), target.y(), target.z()))));
     }
 }

@@ -92,9 +92,11 @@ final class MapEditCommands {
 
     private static void reportSave(CommandSourceStack source, java.util.concurrent.CompletableFuture<Void> save,
             String operation, String successKey) {
+        var status = source.getEntity() == null ? null : CommandManagers.require(source).mapAdmin().status(source.getEntity().getUUID());
+        String label = status == null ? operation : operation + " '" + status.definition().id() + "'";
         save.whenCompleteAsync((ignored, failure) -> {
             if (failure == null) CommandOutput.sendTranslated(source, successKey);
-            else CommandRunner.reportFailure(source, operation, failure);
+            else CommandRunner.reportFailure(source, label, failure);
         }, source.getServer());
     }
 }

@@ -6,6 +6,25 @@ import net.methanium.veiled.world.WorldPurpose;
 import org.junit.jupiter.api.Test;
 
 class MapEditorWorkspaceTest {
+    @Test void compilationDiagnosticsAreImmutableAndRevisionBoundAcrossAttachments() {
+        var document = new MapEditorDocument(new MapDraft("test", "Test", "test", new CircularPlayArea(0, 0, 10)));
+        var workspace = new MapEditorWorkspace(UUID.randomUUID(), document);
+        workspace.ready(new RuntimeMap(document.draft().build(), "editor_test", null, WorldPurpose.EDIT));
+        var issues = new java.util.ArrayList<net.methanium.veiled.map.validation.ValidationIssue>();
+        issues.add(new net.methanium.veiled.map.validation.ValidationIssue(
+            net.methanium.veiled.map.validation.IssueSeverity.ERROR, "map.acoustic.malformed_door", "acoustics.portals",
+            java.util.List.of("1", "2", "3"), new net.methanium.veiled.map.validation.IssueLocation(1, 2, 3)));
+        workspace.recordCompilationIssues(4, 7, issues);
+        issues.clear();
+        assertEquals(1, workspace.compilationIssues(4, 7).size());
+        assertTrue(workspace.compilationIssues(5, 7).isEmpty());
+        assertTrue(workspace.compilationIssues(4, 8).isEmpty());
+        workspace.attach(UUID.randomUUID());
+        assertEquals(1, workspace.compilationIssues(4, 7).size(), "Joining an editor must preserve shared diagnostics");
+        workspace.clearCompilationIssues();
+        assertTrue(workspace.compilationIssues(4, 7).isEmpty());
+    }
+
     @Test void attachmentsShareHistoryButKeepDistinctTokensAndWorldDirtyState() {
         var document = new MapEditorDocument(new MapDraft("test", "Test", "test", new CircularPlayArea(0, 0, 10)));
         var workspace = new MapEditorWorkspace(UUID.randomUUID(), document);

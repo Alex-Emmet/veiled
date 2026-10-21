@@ -10,15 +10,19 @@ public final class NavigationArtifactStore {
     public NavigationArtifactStore(Path root) { this.root = root; }
     public boolean exists(String template, long revision) { return Files.isRegularFile(path(template, revision)); }
     public NavigationGraph load(String template, long revision) {
+        return loadArtifact(template, revision).graph();
+    }
+    public LoadedNavigationArtifact loadArtifact(String template, long revision) {
         try {
             Path path = path(template, revision);
             if (Files.size(path) > NavigationArtifactCodec.MAX_BYTES) throw new IOException("Navigation artifact is too large");
-            var graph = NavigationArtifactCodec.decode(Files.readAllBytes(path));
+            byte[] encoded = Files.readAllBytes(path);
+            var graph = NavigationArtifactCodec.decode(encoded);
             if (graph.revision() != revision) throw new IOException("Navigation revision mismatch");
-            return graph;
+            return new LoadedNavigationArtifact(graph, encoded, NavigationArtifactCodec.hash(encoded));
         } catch (IOException failure) { throw new IllegalStateException("Could not load navigation " + template + "@" + revision, failure); }
     }
-    public void save(String template, long revision, NavigationGraph graph) {
+    public long save(String template, long revision, NavigationGraph graph) {
         if (graph.revision() != revision) throw new IllegalArgumentException("Navigation revision mismatch");
         Path target = path(template, revision), staging = target.resolveSibling(target.getFileName() + ".tmp");
         try {
@@ -26,6 +30,7 @@ public final class NavigationArtifactStore {
             net.methanium.veiled.world.DurableFiles.createDirectories(target.getParent());
             Files.write(staging, bytes);
             net.methanium.veiled.world.DurableFiles.replace(staging, target);
+            return bytes.length;
         } catch (IOException failure) {
             try { Files.deleteIfExists(staging); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
             throw new IllegalStateException("Could not publish navigation", failure);

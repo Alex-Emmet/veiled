@@ -10,17 +10,15 @@ public final class NavigationGraphPathfinder {
         return find(graph, access, origin, target, NavigationObstacles.EMPTY);
     }
     public NavigationRoute find(NavigationGraph graph, NavigationAccessSnapshot access, Vec3 origin, PositionRegion target, NavigationObstacles obstacles) {
+        var result = search(PreparedNavigationGraph.build(graph), access, origin, target, obstacles);
+        return result instanceof NavigationSearchResult.Found found ? found.route() : NavigationRoute.EMPTY;
+    }
+    public NavigationSearchResult search(PreparedNavigationGraph prepared, NavigationAccessSnapshot access, Vec3 origin, PositionRegion target, NavigationObstacles obstacles) {
         try (var ignored = PerformanceTimer.start(PerformanceStage.NAVIGATION_SEARCH)) {
-            if (!access.permitted() || graph.nodes().isEmpty()) return NavigationRoute.EMPTY;
-            int start = -1;
-            double nearest = 2.25;
-            for (var node : graph.nodes()) {
-                double distance = node.position().distanceToSqr(origin);
-                if (distance < nearest && Math.abs(node.position().y - origin.y) <= .6 && obstacles.allows(origin, List.of(node.position()))) {
-                    start = node.id(); nearest = distance;
-                }
-            }
-            if (start < 0) return NavigationRoute.EMPTY;
+            var graph = prepared.graph();
+            if (!access.permitted()) return new NavigationSearchResult.Unreachable();
+            int start = prepared.spatialIndex().nearest(graph, origin, obstacles);
+            if (start < 0) return new NavigationSearchResult.NoStartingNode();
             record Candidate(int id, double cost) {}
             var queue = new PriorityQueue<Candidate>(Comparator.comparingDouble(Candidate::cost));
             double[] costs = new double[graph.nodes().size()]; Arrays.fill(costs, Double.POSITIVE_INFINITY);
@@ -40,9 +38,9 @@ public final class NavigationGraphPathfinder {
                     var route = new ArrayList<Vec3>(); route.add(graph.nodes().get(start).position());
                     for (var piece : pieces) {
                         route.addAll(piece);
-                        if (route.size() > NavigationRoute.MAX_WAYPOINTS) return NavigationRoute.EMPTY;
+                        if (route.size() > NavigationRoute.MAX_WAYPOINTS) throw new IllegalStateException("Navigation route exceeds waypoint limit");
                     }
-                    return new NavigationRoute(route);
+                    return new NavigationSearchResult.Found(new NavigationRoute(route));
                 }
                 for (var edge : graph.adjacency().get(current.id())) {
                     if (!access.allows(edge) || !obstacles.allows(point, edge.passage())) continue;
@@ -52,7 +50,7 @@ public final class NavigationGraphPathfinder {
                     queue.add(new Candidate(edge.to(), cost));
                 }
             }
-            return NavigationRoute.EMPTY;
+            return new NavigationSearchResult.Unreachable();
         }
     }
 }

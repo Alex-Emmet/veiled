@@ -17,6 +17,8 @@ final class NavigationCollisionSnapshot implements WorldCollisionAdapter {
     private final CapturedMapGeometry geometry;
     private final Map<Long, Cell> cells = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
     NavigationCollisionSnapshot(CapturedMapGeometry geometry) { this.geometry = geometry; }
+    List<AABB> supportShapes(BlockPos pos) { return cell(pos).shapes(); }
+    int cacheEntries() { return cells.size(); }
     @Override public boolean loaded(AABB box) {
         var area = geometry.definition().playArea();
         return box.minY >= geometry.getMinY() && box.maxY < geometry.getMinY() + geometry.getHeight()

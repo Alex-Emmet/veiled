@@ -12,14 +12,27 @@ import net.minecraft.gametest.framework.GameTestHelper;
 public final class PublishedAcousticsGameTests {
     @GameTest(maxTicks = 50000)
     public void publicationBuildsNavigationAndMarkerFreeMatchVariant(GameTestHelper helper) {
+        publicationVariant(helper, net.methanium.veiled.navigation.NavigationPublicationMode.REQUIRED, true);
+    }
+    @GameTest(maxTicks = 50000)
+    public void disabledNavigationStillBuildsMarkerFreeMatchVariant(GameTestHelper helper) {
+        publicationVariant(helper, net.methanium.veiled.navigation.NavigationPublicationMode.DISABLED, true);
+    }
+    @GameTest(maxTicks = 50000)
+    public void disabledSharingStillPublishesRequiredNavigation(GameTestHelper helper) {
+        publicationVariant(helper, net.methanium.veiled.navigation.NavigationPublicationMode.REQUIRED, false);
+    }
+    private void publicationVariant(GameTestHelper helper, net.methanium.veiled.navigation.NavigationPublicationMode mode, boolean sharing) {
         var server = helper.getLevel().getServer();
         String id = "variants_" + UUID.randomUUID().toString().replace("-", "");
         var root = FabricLoader.getInstance().getGameDir().resolve("veiled-worlds/gametest/" + id);
         var artifacts = new AcousticArtifactStore(root.resolve("acoustics"));
         var templates = new WorldTemplateStore(root.resolve("templates"));
         var backend = new MinecraftDynamicDimensionBackend(server, new MinecraftServerLevelLifecycle(server), templates, root.resolve("runtime"));
-        var host = new MinecraftWorldHost(server, backend, new VeiledWorldConfig("minecraft:overworld",
-            new PositionRegion(.5, 80, .5, 0, 0, 1), "minecraft:overworld"), artifacts);
+        var defaults = new VeiledWorldConfig("minecraft:overworld", new PositionRegion(.5, 80, .5, 0, 0, 1), "minecraft:overworld");
+        var host = new MinecraftWorldHost(server, backend, new VeiledWorldConfig(defaults.lobbyLevelId(), defaults.lobbySpawn(),
+            defaults.newMapStemId(), defaults.acousticBudget(), defaults.preparationTimeouts(), defaults.acousticScanMode(),
+            defaults.preparationLimits(), sharing, mode), artifacts);
         helper.onEachTick(host::tick);
         host.createNewEditorWorldAsync(id, UUID.randomUUID(), 3).thenCompose(editor -> host.prepareEditorWorld(editor)
             .thenCompose(ignored -> {
@@ -36,12 +49,12 @@ public final class PublishedAcousticsGameTests {
                     net.methanium.veiled.config.GameConfigs.standard(), 1, null);
                 return host.compileEditorAcoustics(editor, map, AcousticCompilationKey.publication(editor.runtimeId(), 0, 0))
                     .thenCompose(topology -> {
-                        helper.assertTrue(topology.navigation() != null, "Publication must compile navigation from detached palettes");
+                         helper.assertTrue((topology.navigation() != null) == (mode != net.methanium.veiled.navigation.NavigationPublicationMode.DISABLED), "Publication mode controls detached compilation");
                         var committer = new MapRevisionCommitter(host, artifacts, new MapSaveTransactionStore(root.resolve("transactions")), server, ignoredId -> {});
                         return committer.commitPublishedAsync(editor, map, topology, () -> {});
                     }).thenCompose(nothing -> {
                         helper.assertTrue(templates.matchVariants().validate(id, 1, true).valid(), "Match variant must have a valid manifest");
-                        helper.assertTrue(artifacts.navigationArtifacts().load(id, 1).revision() == 1, "Graph must be durable before metadata commits");
+                         helper.assertTrue(artifacts.navigationArtifacts().exists(id, 1) == (mode != net.methanium.veiled.navigation.NavigationPublicationMode.DISABLED), "Navigation durability follows publication mode independently of sharing");
                         helper.assertTrue(editor.level().getBlockState(marker).is(net.methanium.veiled.block.VeiledBlocks.ROOM_BORDER), "Editor markers must remain intact");
                         return host.createMatchWorldAsync(map, MatchId.create()).thenCompose(runtime -> {
                             // Inspect the clone before prepareMatchWorld can run any compatibility cleanup.
@@ -50,9 +63,16 @@ public final class PublishedAcousticsGameTests {
                                 finally { loaded.release(); }
                                 return host.prepareMatchWorld(runtime);
                             });
-                        }).thenAccept(prepared -> {
-                            helper.assertTrue(prepared.world().level().getBlockState(marker).isAir(), "Match clone must omit editor markers");
-                            host.release(prepared.world()); host.release(editor);
+                         }).thenCompose(prepared -> {
+                             helper.assertTrue(prepared.world().level().getBlockState(marker).isAir(), "Match clone must omit editor markers");
+                             var transfer = prepared.navigation();
+                             helper.assertTrue((transfer != null) == (sharing && mode != net.methanium.veiled.navigation.NavigationPublicationMode.DISABLED), "Sharing controls runtime transfer only");
+                             host.release(prepared.world());
+                             artifacts.navigationArtifacts().delete(id, 1);
+                             return host.createMatchWorldAsync(map, MatchId.create()).thenCompose(host::prepareMatchWorld).thenAccept(warm -> {
+                                 helper.assertTrue(warm.navigation() == transfer, "Warm startup reuses the exact transfer without reading or encoding");
+                                 host.release(warm.world()); host.release(editor);
+                             });
                         });
                     });
             })).whenComplete((ignored, failure) -> helper.runAfterDelay(1, () -> {

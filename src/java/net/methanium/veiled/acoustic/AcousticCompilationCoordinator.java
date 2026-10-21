@@ -16,13 +16,19 @@ public final class AcousticCompilationCoordinator {
     private final Map<AcousticCompilationKey, AcousticCompilationJob> jobs = new LinkedHashMap<>();
     private final Map<AcousticCompilationKey, AcousticTopology> cache = new HashMap<>();
     private int rotation;
+    private final net.methanium.veiled.navigation.NavigationPublicationMode navigationMode;
 
     public AcousticCompilationCoordinator(AcousticCompilationBudget budget) {
         this(budget, java.util.concurrent.ForkJoinPool.commonPool());
     }
     public AcousticCompilationCoordinator(AcousticCompilationBudget budget, java.util.concurrent.Executor worker) {
+        this(budget, worker, net.methanium.veiled.navigation.NavigationPublicationMode.REQUIRED);
+    }
+    public AcousticCompilationCoordinator(AcousticCompilationBudget budget, java.util.concurrent.Executor worker,
+            net.methanium.veiled.navigation.NavigationPublicationMode navigationMode) {
         this.budget = budget;
         this.worker = worker;
+        this.navigationMode = navigationMode;
     }
     public Optional<AcousticCompilationProgress> progress(AcousticCompilationKey key) {
         var job = jobs.get(key);
@@ -33,7 +39,8 @@ public final class AcousticCompilationCoordinator {
     public Optional<AcousticTopology> cached(AcousticCompilationKey key) { return Optional.ofNullable(cache.get(key)); }
 
     public CompletableFuture<AcousticTopology> submit(AcousticCompilationKey key, ServerLevel level, MapDefinition map) {
-        return submit(key, () -> new AcousticCompilationJob(level, map, worker, key.purpose() == AcousticCompilationKey.Purpose.PUBLICATION));
+        return submit(key, () -> new AcousticCompilationJob(level, map, worker, key.purpose() == AcousticCompilationKey.Purpose.PUBLICATION
+            ? navigationMode : net.methanium.veiled.navigation.NavigationPublicationMode.DISABLED));
     }
 
     CompletableFuture<AcousticTopology> submit(AcousticCompilationKey key, java.util.function.Supplier<AcousticCompilationJob> factory) {

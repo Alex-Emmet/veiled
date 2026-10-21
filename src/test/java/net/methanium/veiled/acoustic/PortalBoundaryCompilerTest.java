@@ -64,15 +64,34 @@ class PortalBoundaryCompilerTest {
         }
     }
 
-    @Test void incompleteOrMismatchedAssembliesAndSharedOwnedEntrancesFailCompilation() {
+    @Test void incompleteOrMismatchedAssembliesFailCompilation() {
         for (var invalid : List.of(Blocks.AIR.defaultBlockState(), Blocks.IRON_DOOR.defaultBlockState()
                 .setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER), Blocks.OAK_DOOR.defaultBlockState()
                 .setValue(DoorBlock.FACING, Direction.EAST).setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER)
                 .setValue(DoorBlock.HINGE, DoorHingeSide.RIGHT))) {
             var cells = cells(Direction.EAST);
             cells[bounds.index(door.above())] = invalid;
-            assertThrows(IllegalArgumentException.class, () -> AcousticTopologyCompiler.compile(map(false), bounds, Map.of(), cells));
+            var error = assertThrows(net.methanium.veiled.map.validation.MapCompilationException.class,
+                () -> AcousticTopologyCompiler.compile(map(false), bounds, Map.of(), cells));
+            assertEquals("map.acoustic.malformed_door", error.issues().getFirst().code());
+            assertEquals(net.methanium.veiled.map.validation.IssueLocation.from(door), error.issues().getFirst().location());
         }
-        assertThrows(IllegalArgumentException.class, () -> AcousticTopologyCompiler.compile(map(true), bounds, Map.of(), cells(Direction.EAST)));
+    }
+
+    @Test void sharedOwnedEntranceCompiles() {
+        for (var facing : List.of(Direction.EAST, Direction.WEST)) {
+            var map = map(true);
+            var topology = AcousticTopologyCompiler.compile(map, bounds, Map.of(), cells(facing));
+            assertTrue(new AcousticMapValidator().validate(map, topology).valid());
+            var left = topology.nightRooms().roomAt(BlockPos.ZERO);
+            var right = topology.nightRooms().roomAt(new BlockPos(2, 0, 0));
+            assertNotEquals(left, right);
+            for (var pos : List.of(door, door.above())) {
+                assertEquals(Direction.EAST, topology.portalAt(pos).referenceFace());
+                assertEquals(left, topology.nightRooms().roomAt(pos));
+                assertFalse(topology.publishedGeometry().canCross(
+                    bounds.index(pos), bounds.index(pos.east()), Direction.EAST));
+            }
+        }
     }
 }

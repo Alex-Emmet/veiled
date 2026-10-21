@@ -30,7 +30,10 @@ public final class WorldTemplateStore {
 
     public TemplateDescriptor require(String id, long revision) {
         Path path = revisionPath(id, revision);
-        if (!exists(id, revision)) throw new IllegalStateException("Template revision is unavailable: " + id + "@" + revision);
+        if (!exists(id, revision)) throw net.methanium.veiled.server.VeiledOperationException.validation(
+            "error.veiled.map.publish_blocked", java.util.List.of(new net.methanium.veiled.map.validation.ValidationIssue(
+                net.methanium.veiled.map.validation.IssueSeverity.ERROR, "map.world.template_missing", "worldTemplateId",
+                java.util.List.of(id, Long.toString(revision)))));
         try {
             return new TemplateDescriptor(path.resolve("dimension"), Files.readString(path.resolve("stem")).trim());
         } catch (IOException exception) {

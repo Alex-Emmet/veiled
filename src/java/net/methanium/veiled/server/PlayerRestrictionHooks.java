@@ -26,9 +26,12 @@ public final class PlayerRestrictionHooks {
             BlockPos pos = hit.getBlockPos();
             var state = level.getBlockState(pos);
             if (!requiresPortalAuthorization(state)) return InteractionResult.PASS;
-            if (ServerRuntime.get(serverLevel.getServer()).mayUseMatchPortal(serverPlayer, serverLevel, pos))
-                return InteractionResult.PASS;
-            serverPlayer.sendOverlayMessage(Component.translatable("message.veiled.portal.access_denied"));
+            var manager = ServerRuntime.get(serverLevel.getServer());
+            if (manager.mayUseMatchPortal(serverPlayer, serverLevel, pos))
+                return manager.operateMatchPortal(serverPlayer, serverLevel, hit);
+            boolean night = net.methanium.veiled.acoustic.access.MatchPortalStateController.isNightLocked(serverLevel, pos);
+            serverPlayer.sendOverlayMessage(Component.translatable(night
+                ? "message.veiled.portal.night_locked" : "message.veiled.portal.access_denied"));
             return InteractionResult.FAIL;
         });
         net.fabricmc.fabric.api.event.player.UseItemCallback.EVENT.register((player, level, hand) ->

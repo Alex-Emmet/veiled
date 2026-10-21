@@ -88,5 +88,6 @@ public interface WorldHost {
     void discardPublishedRevision(MapDefinition definition);
     void release(RuntimeMap runtimeMap);
     default void releasePreparation(RuntimeMap runtime) {}
+    default void activatePreparedRuntime(RuntimeMap runtime) { releasePreparation(runtime); }
     void pruneTemplateHistory(java.util.Collection<MapDefinition> liveDefinitions, int retainedUnreferencedRevisions);
 }

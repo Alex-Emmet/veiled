@@ -5,17 +5,22 @@ import java.util.Arrays;
 import java.util.Optional;
 
 import net.minecraft.network.chat.Component;
+import net.methanium.veiled.map.validation.ValidationIssue;
+import net.methanium.veiled.map.validation.IssueSeverity;
+import net.methanium.veiled.server.diagnostic.DiagnosticIssue;
 
 public class VeiledOperationException extends RuntimeException {
     private final List<Component> messages;
     private final String translationKey;
     private final List<String> translationArguments;
+    private final List<DiagnosticIssue> details;
 
     public VeiledOperationException(String literal) {
         super(literal);
         this.messages = List.of(Component.literal(literal));
         this.translationKey = null;
         this.translationArguments = List.of();
+        this.details = List.of();
     }
 
     public VeiledOperationException(List<String> literals) {
@@ -23,14 +28,21 @@ public class VeiledOperationException extends RuntimeException {
         this.messages = literals.stream().<Component>map(Component::literal).toList();
         this.translationKey = null;
         this.translationArguments = List.of();
+        this.details = List.of();
     }
 
     private VeiledOperationException(String diagnostic, List<Component> messages, String translationKey,
             List<String> translationArguments) {
+        this(diagnostic, messages, translationKey, translationArguments, List.of());
+    }
+
+    private VeiledOperationException(String diagnostic, List<Component> messages, String translationKey,
+            List<String> translationArguments, List<DiagnosticIssue> details) {
         super(diagnostic);
         this.messages = List.copyOf(messages);
         this.translationKey = translationKey;
         this.translationArguments = List.copyOf(translationArguments);
+        this.details = List.copyOf(details);
     }
 
     public static VeiledOperationException translated(String key, Object... arguments) {
@@ -50,4 +62,13 @@ public class VeiledOperationException extends RuntimeException {
     public Optional<String> translationKey() { return Optional.ofNullable(translationKey); }
 
     public List<String> translationArguments() { return translationArguments; }
+
+    public List<DiagnosticIssue> details() { return details; }
+
+    public static VeiledOperationException validation(String summaryKey, List<ValidationIssue> issues,
+            Object... summaryArguments) {
+        return new VeiledOperationException(summaryKey, List.of(Component.translatable(summaryKey, summaryArguments)),
+            summaryKey, Arrays.stream(summaryArguments).map(String::valueOf).toList(),
+            issues.stream().filter(issue -> issue.severity() == IssueSeverity.ERROR).map(DiagnosticIssue::from).toList());
+    }
 }

@@ -167,7 +167,8 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
                 case WorldSource.Template ignored -> template.dimensionData();
                 case WorldSource.ExistingLevel ignored -> {
                     ServerLevel level = server.getLevel(sourceKey);
-                    if (level == null) throw new IllegalArgumentException("Level is not loaded: " + sourceKey.identifier());
+                    if (level == null) throw net.methanium.veiled.server.VeiledOperationException.translated(
+                        "error.veiled.world.level_unloaded", sourceKey.identifier());
                     yield ((MinecraftServerWorldAccess) server).veiled$storageAccess().getDimensionPath(sourceKey);
                 }
                 case WorldSource.Directory directory -> validateWorldDirectory(directory.path());
@@ -381,7 +382,9 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         server.managedBlock(() -> waitingClones.isEmpty() && preparing.isEmpty() && sourceSnapshots.isEmpty());
         var drained = io.drain();
         server.managedBlock(drained::isDone);
-        drained.join();
+        // Operation futures already report failures. Draining must not rethrow a settled recovery failure
+        // depending on whether its worker removed it from the pending set before shutdown arrived.
+        drained.handle((ignored, failure) -> null).join();
     }
 
     private void reapReleasedLevels() {
@@ -520,11 +523,12 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     private Path validateWorldDirectory(Path requested) throws IOException {
         Path serverFolder = FabricLoader.getInstance().getGameDir().toRealPath();
         Path world = requested.isAbsolute() ? requested.toRealPath() : serverFolder.resolve(requested).toRealPath();
-        if (!world.startsWith(serverFolder)) throw new IllegalArgumentException("Imported world must be inside the server directory");
+        if (!world.startsWith(serverFolder)) throw net.methanium.veiled.server.VeiledOperationException.translated(
+            "error.veiled.world.import_outside_server", requested);
         if (!Files.isRegularFile(world.resolve("level.dat")))
-            throw new IllegalArgumentException("Imported directory is not a Minecraft world: " + world);
+            throw net.methanium.veiled.server.VeiledOperationException.translated("error.veiled.world.import_level_missing", requested);
         if (!Files.isDirectory(world.resolve("region")))
-            throw new IllegalArgumentException("Imported world contains no Overworld region data");
+            throw net.methanium.veiled.server.VeiledOperationException.translated("error.veiled.world.import_regions_missing", requested);
         return world;
     }
 

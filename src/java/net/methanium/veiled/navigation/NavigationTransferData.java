@@ -5,10 +5,11 @@ public final class NavigationTransferData {
     public static final int FRAGMENT_BYTES = 16384;
     private final byte[] encoded;
     private final String hash;
-    public NavigationTransferData(NavigationGraph graph) throws java.io.IOException {
-        encoded = NavigationArtifactCodec.encode(graph);
-        hash = NavigationArtifactCodec.hash(encoded);
+    private final NavigationGraph graph;
+    public NavigationTransferData(LoadedNavigationArtifact artifact) {
+        graph = artifact.graph(); encoded = artifact.encoded(); hash = artifact.hash();
     }
+    public NavigationGraph graph() { return graph; }
     public int length() { return encoded.length; }
     public String hash() { return hash; }
     public int fragments() { return (encoded.length + FRAGMENT_BYTES - 1) / FRAGMENT_BYTES; }

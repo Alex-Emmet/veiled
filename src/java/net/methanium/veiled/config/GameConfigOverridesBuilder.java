@@ -7,7 +7,7 @@ public final class GameConfigOverridesBuilder {
     public Long positionCorrectionGraceTicks;
     public Integer configuredExecutionSlots, deadYesVoteLimit;
     public Long gameEndTicks, nominationDelayTicks, executionPositioningTicks, executionIntervalTicks;
-    public Long triggeredPromptTimeoutTicks, eventSplashTicks, votingPopupTicks, actionRejectedPopupTicks;
+    public Long triggeredPromptTimeoutTicks, eventSplashTicks, votingPopupTicks;
     public Integer maxNominationsByPlayer, maxNominationsOfPlayer, maxEarlyEndCallsByPlayer;
     public Long earlyEndVoteTicks;
     public Double defenderVoiceGain;
@@ -30,7 +30,7 @@ public final class GameConfigOverridesBuilder {
         b.gameEndTicks = source.gameEndTicks(); b.nominationDelayTicks = source.nominationDelayTicks();
         b.executionPositioningTicks = source.executionPositioningTicks(); b.executionIntervalTicks = source.executionIntervalTicks();
         b.triggeredPromptTimeoutTicks = source.triggeredPromptTimeoutTicks(); b.eventSplashTicks = source.eventSplashTicks();
-        b.votingPopupTicks = source.votingPopupTicks(); b.actionRejectedPopupTicks = source.actionRejectedPopupTicks();
+        b.votingPopupTicks = source.votingPopupTicks();
         b.maxNominationsByPlayer = source.maxNominationsByPlayer();
         b.maxNominationsOfPlayer = source.maxNominationsOfPlayer();
         b.maxEarlyEndCallsByPlayer = source.maxEarlyEndCallsByPlayer();
@@ -45,7 +45,7 @@ public final class GameConfigOverridesBuilder {
             postNominationMinimumTicks, nominationReturnToSeatsTicks, voterTurnMinTicks, voterTurnMaxTicks, voterTurnStepTicks, returnHomeTicks,
             nightMinimumTicks, positionCorrectionGraceTicks, configuredExecutionSlots,
             deadYesVoteLimit, gameEndTicks, nominationDelayTicks, executionPositioningTicks, executionIntervalTicks,
-            triggeredPromptTimeoutTicks, eventSplashTicks, votingPopupTicks, actionRejectedPopupTicks,
+            triggeredPromptTimeoutTicks, eventSplashTicks, votingPopupTicks,
             maxNominationsByPlayer, maxNominationsOfPlayer, maxEarlyEndCallsByPlayer, earlyEndVoteTicks,
             defenderVoiceGain, new net.methanium.veiled.config.role.RoleRuleOverrides(roleRules));
     }

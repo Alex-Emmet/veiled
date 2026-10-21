@@ -23,6 +23,8 @@ public final class PerformanceReportWriter {
         snapshot.counters().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey())
             .filter(entry -> entry.getKey().name().startsWith(prefix) && entry.getValue() != 0)
             .forEach(entry -> lines.add(entry.getKey() + "=" + entry.getValue()));
+        snapshot.gauges().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey())
+            .filter(entry -> entry.getKey().name().startsWith(prefix)).forEach(entry -> lines.add(entry.getKey() + "=" + entry.getValue()));
         if (lines.isEmpty()) lines.add("No observations recorded.");
         return List.copyOf(lines);
     }
@@ -38,7 +40,8 @@ public final class PerformanceReportWriter {
             snapshot.queueWait().get(stage).totalNanos(), snapshot.execution().get(stage),
             snapshot.queueWait().get(stage), snapshot.wall().get(stage))).toList();
         var report = java.util.Map.of("formatVersion", 1, "createdAt", java.time.Instant.now().toString(),
-            "stages", stages, "startups", snapshot.startups(), "counters", snapshot.counters());
+            "stages", stages, "startups", snapshot.startups(), "counters", snapshot.counters(),
+            "publications", snapshot.publications(), "gauges", snapshot.gauges());
         try (var writer = Files.newBufferedWriter(target)) { json.toJson(report, writer); }
         return target;
     }

@@ -7,7 +7,7 @@ public final class GameConfigBuilder {
     public long positionCorrectionGraceTicks;
     public int configuredExecutionSlots, deadYesVoteLimit;
     public long gameEndTicks, nominationDelayTicks, executionPositioningTicks, executionIntervalTicks;
-    public long triggeredPromptTimeoutTicks, eventSplashTicks, votingPopupTicks, actionRejectedPopupTicks;
+    public long triggeredPromptTimeoutTicks, eventSplashTicks, votingPopupTicks;
     public int maxNominationsByPlayer, maxNominationsOfPlayer, maxEarlyEndCallsByPlayer;
     public long earlyEndVoteTicks;
     public double defenderVoiceGain;
@@ -30,7 +30,6 @@ public final class GameConfigBuilder {
         b.nominationDelayTicks = source.nominationDelayTicks(); b.executionPositioningTicks = source.executionPositioningTicks();
         b.executionIntervalTicks = source.executionIntervalTicks(); b.triggeredPromptTimeoutTicks = source.triggeredPromptTimeoutTicks();
         b.eventSplashTicks = source.eventSplashTicks(); b.votingPopupTicks = source.votingPopupTicks();
-        b.actionRejectedPopupTicks = source.actionRejectedPopupTicks();
         b.maxNominationsByPlayer = source.maxNominationsByPlayer();
         b.maxNominationsOfPlayer = source.maxNominationsOfPlayer();
         b.maxEarlyEndCallsByPlayer = source.maxEarlyEndCallsByPlayer();
@@ -46,7 +45,7 @@ public final class GameConfigBuilder {
             returnHomeTicks, nightMinimumTicks, positionCorrectionGraceTicks,
             configuredExecutionSlots, deadYesVoteLimit, gameEndTicks, nominationDelayTicks,
             executionPositioningTicks, executionIntervalTicks, triggeredPromptTimeoutTicks,
-            eventSplashTicks, votingPopupTicks, actionRejectedPopupTicks,
+            eventSplashTicks, votingPopupTicks,
             maxNominationsByPlayer, maxNominationsOfPlayer, maxEarlyEndCallsByPlayer, earlyEndVoteTicks,
             defenderVoiceGain, roleRules);
         GameConfigValidator.validate(result);

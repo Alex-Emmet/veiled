@@ -31,6 +31,8 @@ public final class VeiledNetworking {
     private VeiledNetworking() {}
 
     public static void registerPayloadTypes() {
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.KnockDoorPayload.TYPE,
+            net.methanium.veiled.network.payload.KnockDoorPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.KnockTargetsPayload.TYPE,
             net.methanium.veiled.network.payload.KnockTargetsPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.NavigationManifestPayload.TYPE,
@@ -147,6 +149,8 @@ public final class VeiledNetworking {
     }
 
     public static void registerServerReceivers() {
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.KnockDoorPayload.TYPE,
+            (payload, context) -> ServerRuntime.get(context.server()).knockOnMatchDoor(context.player(), payload.position()));
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.NavigationGraphRequestPayload.TYPE,
             (payload, context) -> ServerRuntime.get(context.server()).requestNavigationGraph(
                 context.player().getUUID(), payload.matchId(), payload.hash()));
@@ -194,7 +198,8 @@ public final class VeiledNetworking {
             }
             try {
                 ServerRuntime.get(context.server()).startGame(player.getUUID());
-                ServerPlayNetworking.send(player, new ActionResultPayload("start_match", true, "", java.util.List.of()));
+                ServerPlayNetworking.send(player, new ActionResultPayload("start_match", true,
+                    "", java.util.List.of(), "", java.util.List.of(), java.util.List.of()));
             } catch (RuntimeException exception) {
                 sendFailure(player, "start_match", exception);
                 var manager = ServerRuntime.get(context.server());
@@ -204,6 +209,8 @@ public final class VeiledNetworking {
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.MapEditorActionPayload.TYPE,
             (payload, context) -> {
                 var player = context.player();
+                var operation = new net.methanium.veiled.server.diagnostic.OperationContext(
+                    "error.veiled.operation.action", java.util.List.of("map_editor_action"));
                 if (!VeiledPermissions.canAdminister(player.createCommandSourceStack())) {
                     sendFailure(player, "map_editor_action", "PERMISSION_DENIED");
                     return;
@@ -214,6 +221,16 @@ public final class VeiledNetworking {
                     if (status == null || !status.sessionId().equals(payload.sessionId())) {
                         throw new GameRuleException("MAP_EDITOR_SESSION_INACTIVE");
                     }
+                    operation = switch (payload.action()) {
+                        case net.methanium.veiled.map.MapEditorAction.Save ignored -> new net.methanium.veiled.server.diagnostic.OperationContext(
+                            "error.veiled.operation.publish_map", java.util.List.of(status.definition().id()));
+                        case net.methanium.veiled.map.MapEditorAction.SaveAndExit ignored -> new net.methanium.veiled.server.diagnostic.OperationContext(
+                            "error.veiled.operation.publish_map", java.util.List.of(status.definition().id()));
+                        case net.methanium.veiled.map.MapEditorAction.SetGameDefault setting -> new net.methanium.veiled.server.diagnostic.OperationContext(
+                            "error.veiled.operation.set_setting", java.util.List.of(setting.setting()));
+                        default -> new net.methanium.veiled.server.diagnostic.OperationContext(
+                            "error.veiled.operation.edit_map", java.util.List.of(status.definition().id()));
+                    };
                     if (!(payload.action() instanceof net.methanium.veiled.map.MapEditorAction.Goto)
                             && status.draftRevision() != payload.revision()) {
                         manager.mapAdmin().publishWorkspaceChanged(manager.mapAdmin().workspaceFor(player.getUUID()));
@@ -221,14 +238,14 @@ public final class VeiledNetworking {
                     }
                     switch (payload.action()) {
                          case net.methanium.veiled.map.MapEditorAction.Save ignored ->
-                             reportMapSave(player, manager.saveMapEditor(player), "command.veiled.maps.saved");
+                              reportMapSave(player, status.definition().id(), manager.saveMapEditor(player), "command.veiled.maps.saved");
                          case net.methanium.veiled.map.MapEditorAction.SaveDraft ignored ->
-                             reportMapSave(player, manager.saveMapDraft(player), "command.veiled.maps.draft_saved");
+                              reportMapSave(player, status.definition().id(), manager.saveMapDraft(player), "command.veiled.maps.draft_saved");
                          case net.methanium.veiled.map.MapEditorAction.SaveDraftAndExit ignored ->
-                             reportMapSave(player, manager.saveDraftAndExitMapEditor(player), "command.veiled.maps.draft_saved_closed");
+                              reportMapSave(player, status.definition().id(), manager.saveDraftAndExitMapEditor(player), "command.veiled.maps.draft_saved_closed");
                          case net.methanium.veiled.map.MapEditorAction.Exit ignored -> manager.exitMapEditor(player);
                          case net.methanium.veiled.map.MapEditorAction.SaveAndExit ignored ->
-                             reportMapSave(player, manager.saveAndExitMapEditor(player), "command.veiled.maps.saved_closed");
+                              reportMapSave(player, status.definition().id(), manager.saveAndExitMapEditor(player), "command.veiled.maps.saved_closed");
                         case net.methanium.veiled.map.MapEditorAction.Cancel ignored -> manager.cancelMapEditor(player);
                         case net.methanium.veiled.map.MapEditorAction.InspectAcoustic ignored ->
                             manager.inspectEditorAcoustics(player).whenCompleteAsync((lines, failure) -> {
@@ -245,7 +262,7 @@ public final class VeiledNetworking {
                             player, payload.sessionId(), payload.revision(), payload.action());
                     }
                 } catch (RuntimeException exception) {
-                    sendFailure(player, "map_editor_action", exception);
+                    sendFailure(player, "map_editor_action", operation, exception);
                 }
             });
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.SetRosterCountsPayload.TYPE, (payload, context) -> {
@@ -282,7 +299,8 @@ public final class VeiledNetworking {
                 try {
                     ServerRuntime.get(context.server()).setGameOverride(payload.setting(), payload.value());
                 } catch (RuntimeException exception) {
-                    sendFailure(context.player(), "set_game_setting", exception);
+                    sendFailure(context.player(), "set_game_setting", new net.methanium.veiled.server.diagnostic.OperationContext(
+                        "error.veiled.operation.set_setting", java.util.List.of(payload.setting())), exception);
                 }
             });
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.ClearGameSettingOverridePayload.TYPE,
@@ -422,26 +440,47 @@ public final class VeiledNetworking {
         );
     }
 
-    private static void reportMapSave(net.minecraft.server.level.ServerPlayer player,
+    private static void reportMapSave(net.minecraft.server.level.ServerPlayer player, String mapId,
             java.util.concurrent.CompletableFuture<Void> save, String successKey) {
+        var operation = new net.methanium.veiled.server.diagnostic.OperationContext(
+            successKey.startsWith("command.veiled.maps.draft_") ? "error.veiled.operation.save_draft" : "error.veiled.operation.publish_map",
+            java.util.List.of(mapId));
         save.whenCompleteAsync((ignored, failure) -> {
             if (failure == null) player.sendSystemMessage(net.minecraft.network.chat.Component.translatable(successKey));
-            else sendFailure(player, "save_map", failure);
+            else sendFailure(player, "save_map", operation, failure);
         }, player.level().getServer());
     }
 
     private static void sendFailure(net.minecraft.server.level.ServerPlayer player,
             String action, Throwable failure) {
+        String key = switch (action) {
+            case "start_match" -> "error.veiled.operation.start_match";
+            case "nominate" -> "error.veiled.operation.nominate";
+            case "toggle_hand" -> "error.veiled.operation.toggle_hand";
+            case "select_ability", "clear_ability_decision", "pass_ability", "answer_prompt" -> "error.veiled.operation.night_decision";
+            default -> "error.veiled.operation.action";
+        };
+        sendFailure(player, action, new net.methanium.veiled.server.diagnostic.OperationContext(key,
+            key.equals("error.veiled.operation.action") ? java.util.List.of(action) : java.util.List.of()), failure);
+    }
+
+    public static void sendFailure(net.minecraft.server.level.ServerPlayer player, String action,
+            net.methanium.veiled.server.diagnostic.OperationContext operation, Throwable failure) {
         var projected = ActionFailureProjector.project(failure);
-        if (!projected.clientSafe()) {
+        if (!projected.clientSafe() || failure.getSuppressed().length > 0
+                || net.methanium.veiled.server.diagnostic.FailureCauses.unwrap(failure).getSuppressed().length > 0) {
             Veiled.LOGGER.error("Veiled action {} failed for {}", action, player.getUUID(), failure);
         }
-        ServerPlayNetworking.send(player, new ActionResultPayload(action, false, projected.messageKey(), projected.arguments()));
+        var payload = new ActionResultPayload(action, false, operation.translationKey(),
+            operation.arguments(), projected.messageKey(), projected.arguments(), projected.details().stream()
+                .map(net.methanium.veiled.network.payload.DiagnosticIssuePayload::from).toList());
+        if (payload.details().stream().anyMatch(issue -> issue.translationKey().equals("error.veiled.diagnostics.truncated"))) {
+            Veiled.LOGGER.warn("Complete validation report for action {} by {}: {}", action, player.getUUID(), projected.details());
+        }
+        ServerPlayNetworking.send(player, payload);
     }
 
     private static void sendFailure(net.minecraft.server.level.ServerPlayer player, String action, String reason) {
-        String key = reason.equals("ACTION_REJECTED") ? "error.veiled.action_rejected"
-            : "error.veiled." + reason.toLowerCase(java.util.Locale.ROOT);
-        ServerPlayNetworking.send(player, new ActionResultPayload(action, false, key, java.util.List.of()));
+        sendFailure(player, action, new GameRuleException(reason));
     }
 }

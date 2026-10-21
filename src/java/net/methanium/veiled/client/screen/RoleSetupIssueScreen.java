@@ -16,7 +16,9 @@ public final class RoleSetupIssueScreen extends SetupScreen {
     public RoleSetupIssueScreen(Screen parent, List<RoleSetupIssueView> issues, int page) {
         super(parent, Component.translatable("screen.veiled.roster_setup.issue_details"));
         this.parent = parent;
-        this.issues = List.copyOf(issues);
+        this.issues = issues.stream().sorted(java.util.Comparator.comparing((RoleSetupIssueView issue) ->
+            issue.severity() != net.methanium.veiled.network.view.RoleSetupIssueSeverity.ERROR)
+            .thenComparing(RoleSetupIssueView::code)).toList();
         this.page = Math.max(0, Math.min(page, issues.size() - 1));
     }
 
@@ -49,8 +51,12 @@ public final class RoleSetupIssueScreen extends SetupScreen {
         int left = (width - contentWidth()) / 2;
         graphics.enableScissor(left, 32, left + contentWidth(), height - 86);
         int y = 32 - scroll.offset();
-        for (var line : font.split(Component.translatable("validation.veiled." + issue.code() + ".title"), contentWidth())) {
-            graphics.text(font, line, left, y, 0xFFFFCC66, false);
+        int titleColor = switch (issue.severity()) {
+            case ERROR -> 0xFFFF5555;
+            case WARNING -> 0xFFFFFF55;
+        };
+        for (var line : font.split(issueTitle(issue), contentWidth())) {
+            graphics.text(font, line, left, y, titleColor, false);
             y += font.lineHeight + 2;
         }
         y += 8;
@@ -65,10 +71,19 @@ public final class RoleSetupIssueScreen extends SetupScreen {
     private int contentWidth() { return SetupLayout.contentWidth(width); }
     private int viewportHeight() { return Math.max(0, height - 118); }
 
+    private Component issueTitle(RoleSetupIssueView issue) {
+        String severityKey = switch (issue.severity()) {
+            case ERROR -> "screen.veiled.setup.severity.error";
+            case WARNING -> "screen.veiled.setup.severity.warning";
+        };
+        return Component.translatable(severityKey).append(": ")
+            .append(Component.translatable("validation.veiled." + issue.code() + ".title"));
+    }
+
     private int contentHeight() {
         if (issues.isEmpty()) return 0;
         var issue = issues.get(page);
-        return (font.split(Component.translatable("validation.veiled." + issue.code() + ".title"), contentWidth()).size()
+        return (font.split(issueTitle(issue), contentWidth()).size()
             + font.split(net.methanium.veiled.client.RoleSetupIssueText.message(issue), contentWidth()).size())
             * (font.lineHeight + 2) + 8;
     }

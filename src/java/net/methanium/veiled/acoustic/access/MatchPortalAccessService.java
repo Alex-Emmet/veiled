@@ -88,7 +88,9 @@ public final class MatchPortalAccessService {
         float pitch = 0.9F + player.getRandom().nextFloat() * 0.2F;
         var packet = new ClientboundSoundPacket(VeiledSounds.DOOR_KNOCK, SoundSource.BLOCKS,
             origin.x, origin.y, origin.z, 1.0F, pitch, player.getRandom().nextLong());
+        player.connection.send(packet);
         for (var listener : player.level().players()) {
+            if (listener.getUUID().equals(player.getUUID())) continue;
             if (session.findPlayer(listener.getUUID()) == null || listener.isSpectator()) continue;
             if (listener.position().distanceToSqr(origin) > KNOCK_RANGE * KNOCK_RANGE) continue;
             var room = resolver.occupiedRoom(listener, topology);

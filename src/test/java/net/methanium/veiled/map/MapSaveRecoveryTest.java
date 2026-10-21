@@ -14,6 +14,19 @@ import net.methanium.veiled.world.WorldTemplateStore;
 
 class MapSaveRecoveryTest {
     @TempDir Path root;
+    @Test void requiredMatchVariantIsIndependentOfNavigation() throws Exception {
+        var fixture = new Fixture(root);
+        var map = MapStoreTest.map("village", 1);
+        fixture.transactions.write(new MapSaveTransaction(map.id(), map.worldTemplateId(), 1, map,
+            MapSaveTransaction.SaveKind.PUBLISHED, MapSaveTransaction.Stage.ACOUSTICS_PUBLISHED, false,
+            new PublicationRequirements(true, false, true)));
+        fixture.publish(1); fixture.maps.save(map);
+        fixture.acoustics.save("village", 1, net.methanium.veiled.acoustic.AcousticTestGrid.topology(
+            new net.methanium.veiled.acoustic.AcousticGrid(0, 0, 0, 0, 0, 0)).requiringMatchTemplate());
+        assertThrows(IllegalStateException.class, fixture::recover);
+        assertFalse(fixture.transactions.loadAll().isEmpty());
+        assertTrue(fixture.templates.exists("village", 1));
+    }
 
     @Test
     void removesOrphanPublishedRevision() throws Exception {

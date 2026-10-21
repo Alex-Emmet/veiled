@@ -21,7 +21,8 @@ public final class EditorWorldMutationTracker {
     }
 
     static void release(RuntimeMap runtime) {
-        bindings.remove(runtime.level());
+        var binding = bindings.remove(runtime.level());
+        if (binding != null) binding.geometry().snapshots.clear();
         protectedLevels.remove(runtime.level());
     }
 

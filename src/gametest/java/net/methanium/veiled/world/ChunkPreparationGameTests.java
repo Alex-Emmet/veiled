@@ -9,6 +9,42 @@ import net.minecraft.gametest.framework.GameTestHelper;
 
 public final class ChunkPreparationGameTests {
     @GameTest
+    public void activationRetainsBackgroundOwnershipAndShutdownStopsLateCallbacks(GameTestHelper helper) {
+        var preparation = new WorldPreparationService(1);
+        var requests = new HashMap<Long, CompletableFuture<Object>>();
+        var plan = new MatchChunkPlan(java.util.Set.of(1L), java.util.Set.of(2L), java.util.Set.of(3L, 4L));
+        var chunks = preparation.prepareMatchStaged(helper.getLevel(), plan, pos -> {
+            var future = new CompletableFuture<Object>(); requests.put(net.minecraft.world.level.ChunkPos.pack(pos.x(), pos.z()), future); return future;
+        });
+        requests.get(1L).complete(null);
+        int[] step = {0};
+        helper.onEachTick(() -> {
+            switch (step[0]) {
+                case 0 -> {
+                    if (!chunks.readiness().initialReady().isDone() || !requests.containsKey(2L)) return;
+                    helper.assertFalse(chunks.readiness().phaseReady().isDone(), "Phase barrier still waits");
+                    step[0]++; requests.get(2L).complete(null);
+                }
+                case 1 -> {
+                    if (!chunks.readiness().phaseReady().isDone() || !requests.containsKey(3L)) return;
+                    chunks.readiness().phaseReady().join(); chunks.transferToRuntime();
+                    helper.assertFalse(chunks.readiness().allReady().isDone(), "Activation does not require background");
+                    helper.assertTrue(preparation.ticketOwnerCount(helper.getLevel()) == 3, "Active runtime retains issued tickets");
+                    step[0]++; requests.get(3L).complete(null);
+                }
+                case 2 -> {
+                    if (!requests.containsKey(4L)) return;
+                    step[0]++; chunks.cancel(); requests.get(4L).complete(null);
+                }
+                case 3 -> {
+                    helper.assertTrue(preparation.ticketOwnerCount(helper.getLevel()) == 0, "Shutdown releases all ticket owners");
+                    helper.assertTrue(chunks.readiness().allReady().isCompletedExceptionally(), "Late callbacks cannot revive cancellation");
+                    helper.succeed();
+                }
+            }
+        });
+    }
+    @GameTest
     public void everyRequiredChunkHasItsOwnReadinessFuture(GameTestHelper helper) {
         var preparation = new WorldPreparationService(128);
         var spawn = new PositionRegion(0, 80, 0, 0, 0, 1);

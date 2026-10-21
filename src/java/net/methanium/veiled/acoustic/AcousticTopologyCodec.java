@@ -7,7 +7,7 @@ import net.minecraft.core.Direction;
 
 public final class AcousticTopologyCodec {
     private static final String MAGIC = "VEILED_ACOUSTICS";
-    private static final int FORMAT_VERSION = 4;
+    private static final int FORMAT_VERSION = 5;
     private static final int MAX_CELLS = 64 * 1024 * 1024;
 
     private AcousticTopologyCodec() {}
@@ -18,6 +18,7 @@ public final class AcousticTopologyCodec {
         data.writeUTF(MAGIC);
         data.writeInt(FORMAT_VERSION);
         data.writeBoolean(topology.requiresNavigation());
+        data.writeBoolean(topology.requiresMatchTemplate());
         data.writeInt(grid.minX());
         data.writeInt(grid.minY());
         data.writeInt(grid.minZ());
@@ -45,9 +46,10 @@ public final class AcousticTopologyCodec {
         var data = new DataInputStream(new BufferedInputStream(input));
         if (!MAGIC.equals(data.readUTF())) throw new IOException("Incorrect acoustic artifact magic");
         int version = data.readInt();
-        if (version != FORMAT_VERSION)
+        if (version != 4 && version != FORMAT_VERSION)
             throw new IOException("Unsupported acoustic artifact version. Reopen and publish the map to rebuild its acoustics.");
         boolean navigationRequired = data.readBoolean();
+        boolean matchTemplateRequired = version >= 5 ? data.readBoolean() : navigationRequired;
         try {
             int minX = data.readInt(), minY = data.readInt(), minZ = data.readInt();
             int sizeX = data.readInt(), sizeY = data.readInt(), sizeZ = data.readInt();
@@ -88,7 +90,8 @@ public final class AcousticTopologyCodec {
                     throw new IOException("Missing acoustic portal geometry");
             }
             topology.publishedGeometry().validateRooms(topology.nightRooms());
-            return navigationRequired ? topology.requiringNavigation() : topology;
+            if (navigationRequired) topology = topology.requiringNavigation();
+            return matchTemplateRequired ? topology.requiringMatchTemplate() : topology;
         } catch (IllegalArgumentException | ArithmeticException failure) {
             throw new IOException("Invalid acoustic topology", failure);
         }

@@ -5,7 +5,26 @@ import net.methanium.veiled.map.PositionRegion;
 public record VeiledWorldConfig(String lobbyLevelId, PositionRegion lobbySpawn, String newMapStemId,
         net.methanium.veiled.acoustic.AcousticCompilationBudget acousticBudget, PreparationTimeouts preparationTimeouts,
         net.methanium.veiled.acoustic.AcousticScanMode acousticScanMode, PreparationLimits preparationLimits,
-        boolean navigationGraphSharing) {
+        boolean navigationGraphSharing, net.methanium.veiled.navigation.NavigationPublicationMode navigationPublicationMode,
+        net.methanium.veiled.acoustic.AcousticSearchMode acousticSearchMode, int geometryCacheSections) {
+    public VeiledWorldConfig {
+        java.util.Objects.requireNonNull(navigationPublicationMode);
+        java.util.Objects.requireNonNull(acousticSearchMode);
+        if (geometryCacheSections <= 0) throw new IllegalArgumentException("Geometry cache sections must be positive");
+    }
+    public VeiledWorldConfig(String lobbyLevelId, PositionRegion lobbySpawn, String newMapStemId,
+            net.methanium.veiled.acoustic.AcousticCompilationBudget acousticBudget, PreparationTimeouts timeouts,
+            net.methanium.veiled.acoustic.AcousticScanMode mode, PreparationLimits limits, boolean sharing,
+            net.methanium.veiled.navigation.NavigationPublicationMode publicationMode) {
+        this(lobbyLevelId, lobbySpawn, newMapStemId, acousticBudget, timeouts, mode, limits, sharing, publicationMode,
+            net.methanium.veiled.acoustic.AcousticSearchMode.SYNCHRONOUS_INDEXED, 1024);
+    }
+    public VeiledWorldConfig(String lobbyLevelId, PositionRegion lobbySpawn, String newMapStemId,
+            net.methanium.veiled.acoustic.AcousticCompilationBudget acousticBudget, PreparationTimeouts timeouts,
+            net.methanium.veiled.acoustic.AcousticScanMode mode, PreparationLimits limits, boolean sharing) {
+        this(lobbyLevelId, lobbySpawn, newMapStemId, acousticBudget, timeouts, mode, limits, sharing,
+            net.methanium.veiled.navigation.NavigationPublicationMode.REQUIRED);
+    }
     public VeiledWorldConfig(String lobbyLevelId, PositionRegion lobbySpawn, String newMapStemId,
             net.methanium.veiled.acoustic.AcousticCompilationBudget acousticBudget, PreparationTimeouts timeouts,
             net.methanium.veiled.acoustic.AcousticScanMode mode, PreparationLimits limits) {

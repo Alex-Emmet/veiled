@@ -15,15 +15,21 @@ final class ChunkLoadQueue {
     private final LongConsumer acquire;
     private final LongFunction<CompletableFuture<?>> request;
     private final Runnable completed;
+    private final LongConsumer onChunkReady;
     private final CompletableFuture<Void> future = new CompletableFuture<>();
     private int inFlight;
 
     ChunkLoadQueue(Collection<Long> chunks, int capacity, Consumer<Runnable> schedule,
             LongConsumer acquire, LongFunction<CompletableFuture<?>> request, Runnable completed) {
+        this(chunks, capacity, schedule, acquire, request, completed, ignored -> {});
+    }
+    ChunkLoadQueue(Collection<Long> chunks, int capacity, Consumer<Runnable> schedule,
+            LongConsumer acquire, LongFunction<CompletableFuture<?>> request, Runnable completed, LongConsumer onChunkReady) {
         if (capacity <= 0) throw new IllegalArgumentException("Outstanding chunk limit must be positive");
         pending = new ArrayDeque<>(new java.util.LinkedHashSet<>(chunks));
         this.capacity = capacity; this.schedule = schedule; this.acquire = acquire;
         this.request = request; this.completed = completed;
+        this.onChunkReady = onChunkReady;
     }
     CompletableFuture<Void> future() { return future; }
     void cancel() { future.cancel(false); pending.clear(); }
@@ -41,6 +47,7 @@ final class ChunkLoadQueue {
                     if (future.isDone()) return;
                     if (failure != null) { future.completeExceptionally(failure); pending.clear(); return; }
                     completed.run();
+                    onChunkReady.accept(packed);
                     pump();
                 }));
             } catch (RuntimeException failure) {

@@ -70,6 +70,9 @@ public final class WorldConfigStore {
                 values.setProperty("preparationBorderNanosPerTick", Long.toString(limits.borderNanosPerTick()));
                 values.setProperty("performanceDetailedTracing", "false");
                 values.setProperty("navigationGraphSharing", "true");
+                values.setProperty("navigationPublicationMode", "REQUIRED");
+                values.setProperty("acousticSearchMode", "SYNCHRONOUS_INDEXED");
+                values.setProperty("geometryCacheSections", "1024");
                 values.setProperty("geometryWorkers", Integer.toString(limits.geometryWorkers()));
                 values.setProperty("geometryQueueCapacity", Integer.toString(limits.geometryQueueCapacity()));
                 try (var writer = Files.newBufferedWriter(path)) {
@@ -77,7 +80,10 @@ public final class WorldConfigStore {
                 }
             }
             return new VeiledWorldConfig(level, spawn, newMapStem, budget, timeouts, scanMode, limits,
-                Boolean.parseBoolean(values.getProperty("navigationGraphSharing", "true")));
+                Boolean.parseBoolean(values.getProperty("navigationGraphSharing", "true")),
+                net.methanium.veiled.navigation.NavigationPublicationMode.valueOf(values.getProperty("navigationPublicationMode", "REQUIRED")),
+                net.methanium.veiled.acoustic.AcousticSearchMode.valueOf(values.getProperty("acousticSearchMode", "SYNCHRONOUS_INDEXED")),
+                Integer.parseInt(values.getProperty("geometryCacheSections", "1024")));
         } catch (IOException | NumberFormatException exception) {
             throw new IllegalStateException("Could not load Veiled world configuration at " + path, exception);
         }

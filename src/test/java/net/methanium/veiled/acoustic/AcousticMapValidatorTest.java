@@ -6,6 +6,8 @@ import org.junit.jupiter.api.Test;
 import net.methanium.veiled.map.*;
 import net.methanium.veiled.position.RuntimePositionPlanBuilder;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 
 class AcousticMapValidatorTest {
     private static MapDefinition map() {
@@ -18,8 +20,8 @@ class AcousticMapValidatorTest {
     @Test void missingAndSharedRoomsRejectStartupWithUsefulMessages() {
         var cells = AcousticPathfinderTest.line(2, AcousticCellType.AIR);
         var shared = AcousticTestGrid.topology(cells);
-        assertTrue(assertThrows(IllegalStateException.class, () -> new RuntimePositionPlanBuilder().build(map(), shared))
-            .getMessage().contains("Player slots 0 and 1 share the same night room"));
+        assertTrue(assertThrows(net.methanium.veiled.map.validation.MapCompilationException.class, () -> new RuntimePositionPlanBuilder().build(map(), shared))
+            .getMessage().contains("map.acoustic.shared_house_room"));
         cells = AcousticPathfinderTest.line(2, AcousticCellType.AIR);
         cells.set(cells.index(BlockPos.ZERO), AcousticCellType.SOLID);
         assertFalse(new AcousticMapValidator().validate(map(), AcousticTestGrid.topology(cells)).valid());
@@ -38,10 +40,10 @@ class AcousticMapValidatorTest {
         var cells = AcousticPathfinderTest.line(2, AcousticCellType.AIR);
         cells.set(cells.index(1, 0, 0), AcousticCellType.ROOM_BORDER);
         var report = new AcousticMapValidator().validate(map(), AcousticTestGrid.topology(cells));
-        assertTrue(report.issues().stream().anyMatch(issue -> issue.diagnostic().contains("night room reaches the acoustic map boundary")));
+        assertTrue(report.issues().stream().anyMatch(issue -> issue.code().equals("map.acoustic.house_room_leak")));
     }
 
-    @Test void sharedOwnedDoorAndAnUpperAirBypassAreRejected() {
+    @Test void sharedOwnedDoorIsValidButAnUpperAirBypassIsRejected() {
         for (boolean bypass : List.of(false, true)) {
             var cells = new AcousticGrid(-1, 3, -1, 2, -1, 1);
             for (int y = 0; y <= 1; y++) {
@@ -50,12 +52,19 @@ class AcousticMapValidatorTest {
                 cells.set(cells.index(1, y, 0), AcousticCellType.PORTAL);
             }
             if (bypass) cells.set(cells.index(1, 1, 0), AcousticCellType.AIR);
-            var report = new AcousticMapValidator().validate(map(), AcousticTestGrid.topology(cells));
-            assertFalse(report.valid());
-            if (!bypass) assertTrue(report.issues().stream().anyMatch(issue ->
-                issue.diagnostic().contains("one house on its voxel side")));
-            if (bypass) assertTrue(report.issues().stream().anyMatch(issue ->
-                issue.diagnostic().contains("Player slots 0 and 1 share the same night room")));
+            var lower = new PortalDescriptor(new BlockPos(1, 0, 0), PortalKind.DOOR,
+                Direction.EAST, AcousticMedium.AIR, DoubleBlockHalf.LOWER);
+            var upper = new PortalDescriptor(new BlockPos(1, 1, 0), PortalKind.DOOR,
+                Direction.EAST, AcousticMedium.AIR, DoubleBlockHalf.UPPER);
+            var report = new AcousticMapValidator().validate(map(),
+                AcousticTestGrid.topology(cells, bypass ? List.of(lower) : List.of(lower, upper)));
+            if (bypass) {
+                assertFalse(report.valid());
+                assertTrue(report.issues().stream().anyMatch(issue ->
+                    issue.code().equals("map.acoustic.shared_house_room")));
+            } else {
+                assertTrue(report.valid());
+            }
         }
     }
 
@@ -63,7 +72,7 @@ class AcousticMapValidatorTest {
         var cells = new AcousticGrid(-7, 7, -1, 1, -7, 7);
         for (int x = 0; x <= 5; x++) cells.set(cells.index(x, 0, 0), AcousticCellType.AIR);
         var report = new AcousticMapValidator().validate(map(), AcousticTestGrid.topology(cells));
-        assertTrue(report.issues().stream().anyMatch(issue -> issue.diagnostic().contains("night room reaches the acoustic map boundary")));
+        assertTrue(report.issues().stream().anyMatch(issue -> issue.code().equals("map.acoustic.house_room_leak")));
         cells = new AcousticGrid(-1, 3, -1, 1, -2, 1);
         for (int x = 0; x <= 2; x++) {
             cells.set(cells.index(x, 0, 0), AcousticCellType.AIR);
@@ -75,7 +84,7 @@ class AcousticMapValidatorTest {
         while (!rooms.complete()) rooms.step(10);
         var topology = new AcousticTopology(cells, rooms.finish(), List.of(border), List.of());
         report = new AcousticMapValidator().validate(map(), topology);
-        assertTrue(report.issues().stream().anyMatch(issue -> issue.diagnostic().contains("does not separate two night rooms")));
+        assertTrue(report.issues().stream().anyMatch(issue -> issue.code().equals("map.acoustic.ineffective_room_border")));
     }
     @Test void underwaterAndOutOfBoundsAnchorsAreInvalid() {
         var cells = AcousticPathfinderTest.line(2, AcousticCellType.WATER);
@@ -83,5 +92,31 @@ class AcousticMapValidatorTest {
         cells = AcousticPathfinderTest.line(2, AcousticCellType.AIR);
         cells.set(cells.index(2, 0, 0), AcousticCellType.SOLID);
         assertFalse(new AcousticMapValidator().validate(map(), AcousticTestGrid.topology(cells)).valid());
+    }
+
+    @Test void ownedEntranceRequiresExteriorInsideTheAcousticGridOnTheCorrectSide() {
+        var house = new PositionRegion(0, 0, 0, 0, 0, 1);
+        var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "entrance", "Entrance", "test",
+            new CircularPlayArea(0, 0, 5), house, List.of(new PlayerSlot(house, house)), List.of(house),
+            net.methanium.veiled.config.GameConfigs.standard(), 1);
+        for (boolean outsideGrid : List.of(false, true)) {
+            var grid = new AcousticGrid(-1, outsideGrid ? 1 : 3, -1, 1, -1, 1);
+            grid.set(grid.index(BlockPos.ZERO), AcousticCellType.AIR);
+            var entrance = new BlockPos(1, 0, 0);
+            grid.set(grid.index(entrance), AcousticCellType.PORTAL);
+            var topology = AcousticTestGrid.topology(grid, List.of(new PortalDescriptor(entrance, PortalKind.FENCE_GATE,
+                net.minecraft.core.Direction.EAST, AcousticMedium.AIR)));
+            var report = new AcousticMapValidator().validate(map, topology);
+            assertFalse(report.valid());
+            assertTrue(report.issues().stream().anyMatch(issue -> issue.code().equals("map.acoustic.invalid_entrance_boundary")));
+        }
+        var grid = new AcousticGrid(-1, 3, -1, 1, -1, 1);
+        for (int x = 0; x <= 2; x++) grid.set(grid.index(x, 0, 0), AcousticCellType.AIR);
+        var entrance = new BlockPos(1, 0, 0);
+        grid.set(grid.index(entrance), AcousticCellType.PORTAL);
+        var wrongSide = AcousticTestGrid.topology(grid, List.of(new PortalDescriptor(entrance, PortalKind.FENCE_GATE,
+            net.minecraft.core.Direction.WEST, AcousticMedium.AIR)));
+        assertTrue(new AcousticMapValidator().validate(map, wrongSide).issues().stream().anyMatch(issue ->
+            issue.code().equals("map.acoustic.invalid_entrance_boundary")));
     }
 }

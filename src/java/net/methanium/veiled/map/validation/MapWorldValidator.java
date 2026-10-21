@@ -29,12 +29,14 @@ public final class MapWorldValidator {
     private static void check(ServerLevel level, PositionRegion region, String path, List<ValidationIssue> issues) {
         if (region == null) return;
         if (region.y() < level.getMinY() || region.y() + 1.8 >= level.getMaxY()) {
-            issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.world.height", path));
+            issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.world.height", path, List.of(),
+                IssueLocation.from(BlockPos.containing(region.x(), region.y(), region.z()))));
             return;
         }
         String problem = terrainProblem(level, region);
         if (problem != null) {
-            issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.world." + problem, path));
+            issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.world." + problem, path, List.of(),
+                IssueLocation.from(BlockPos.containing(region.x(), region.y(), region.z()))));
         }
     }
 

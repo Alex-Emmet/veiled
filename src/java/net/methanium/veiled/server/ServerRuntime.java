@@ -12,6 +12,7 @@ import net.minecraft.server.MinecraftServer;
 public final class ServerRuntime {
     private static final Map<MinecraftServer, GameManager> MANAGERS =
         new IdentityHashMap<>();
+    private static final Map<MinecraftServer, Long> tickStarted = new IdentityHashMap<>();
 
     private ServerRuntime() {}
 
@@ -21,6 +22,7 @@ public final class ServerRuntime {
             if (manager != null) manager.worldHost.invalidateEditorGeometry();
         });
         ServerTickEvents.START_SERVER_TICK.register(server -> {
+            tickStarted.put(server, System.nanoTime());
             GameManager manager = MANAGERS.get(server);
             if (manager != null) {
                 try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
@@ -57,6 +59,9 @@ public final class ServerRuntime {
                     manager.tick();
                 }
             }
+            var started = tickStarted.remove(server);
+            if (started != null) net.methanium.veiled.debug.performance.PerformanceRegistry.shared.record(
+                net.methanium.veiled.debug.performance.PerformanceStage.SERVER_TICK, System.nanoTime() - started);
         });
 
         ServerPlayConnectionEvents.JOIN.register(
@@ -82,6 +87,7 @@ public final class ServerRuntime {
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             net.methanium.veiled.voice.VeiledVoiceRouting.clear();
             GameManager removed = MANAGERS.remove(server);
+            tickStarted.remove(server);
             if (removed != null && removed.startup.activeMatch != null
                     && removed.startup.activeMatch.portalStates() != null)
                 removed.startup.activeMatch.portalStates().release();

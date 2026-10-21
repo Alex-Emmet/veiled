@@ -200,11 +200,15 @@ public final class MapEditorScreen extends Screen {
                 settingError = null;
                 applyField("setting:" + gameSetting.id(), new MapEditorAction.SetGameDefault(gameSetting.id(), gameSettingValue.getValue()));
             } catch (RuntimeException ignored) {
-                settingError = Component.translatable("screen.veiled.game_settings.invalid_value");
+                settingError = Component.translatable("screen.veiled.game_settings.invalid_setting_value",
+                    Component.translatable(GameSettingText.labelKey(gameSetting)), gameSettingValue.getValue());
+                GameSettingText.tooltip(gameSetting).ifPresent(help -> settingError = settingError.copy().append("\n").append(help));
+                refresh();
             }
         })
             .bounds(x, y, 300, 20).build());
-        y += 26 + errorHeight("screen.veiled.game_settings.invalid_value", 300);
+        y += 26 + (settingError == null ? errorHeight("screen.veiled.game_settings.invalid_value", 300)
+            : font.split(settingError, 300).size() * font.lineHeight);
         return y;
     }
 
@@ -263,7 +267,7 @@ public final class MapEditorScreen extends Screen {
                 Integer.parseInt(minimumY.getValue()), Integer.parseInt(maximumY.getValue())));
         }).bounds(x, y, 300, 20).build());
         applyVertical.active = validVerticalBounds();
-        y += 26;
+        y += 26 + errorHeight("screen.veiled.map_editor.vertical_bounds_invalid", 300);
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.set_play_area_center"), button ->
             MapEditorTools.send(new MapEditorAction.SetPlayAreaCenter())).bounds(x, y, 145, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.fit_vertical_bounds"), button ->
@@ -443,7 +447,7 @@ public final class MapEditorScreen extends Screen {
     private void applyField(String key, MapEditorAction action) {
         if (fields.conflicted(key)) {
             net.methanium.veiled.client.hud.ClientUiState.showError("map_editor_conflict",
-                Component.translatable("screen.veiled.map_editor.conflict"), 40);
+                Component.translatable("screen.veiled.map_editor.title"), Component.translatable("screen.veiled.map_editor.conflict"), java.util.List.of());
             return;
         }
         MapEditorTools.send(action);
@@ -510,7 +514,10 @@ public final class MapEditorScreen extends Screen {
     }
 
     private void focusIssue(net.methanium.veiled.network.view.MapEditorIssueView issue) {
-        if (issue.target() != null) {
+        if (issue.location() != null) {
+            ClientMapEditorState.focusIssue(issue);
+            activeTab = MapEditorTab.PLAY_AREA;
+        } else if (issue.target() != null) {
             ClientMapEditorState.select(issue.target());
             activeTab = MapEditorTab.LOCATIONS;
         } else if (issue.path().contains("playArea") || issue.path().contains("vertical") || issue.category().equals("world")) {
@@ -532,7 +539,7 @@ public final class MapEditorScreen extends Screen {
             var current = ClientMapEditorState.view();
             if (current == null || !current.sessionId().equals(view.sessionId()) || current.draftRevision() != view.draftRevision()) {
                 net.methanium.veiled.client.hud.ClientUiState.showError("map_editor_remove",
-                    Component.translatable("screen.veiled.map_editor.stale_confirmation"), 40);
+                    Component.translatable("screen.veiled.map_editor.title"), Component.translatable("screen.veiled.map_editor.stale_confirmation"), java.util.List.of());
                 return;
             }
             MapEditorTools.send(execution ? new MapEditorAction.RemoveExecution(target.index()) : new MapEditorAction.RemoveSlot(target.index()));
@@ -617,6 +624,14 @@ public final class MapEditorScreen extends Screen {
         else if (!ClientMapEditorState.view().sessionId().equals(sessionId) || ClientMapEditorState.view().viewRevision() != revision) refresh();
         if (applyVertical != null) applyVertical.active = validVerticalBounds() && !ClientMapEditorState.view().saving()
             && !fields.conflicted("minY") && !fields.conflicted("maxY");
+        if (settingError != null && gameSettingValue != null) {
+            try {
+                Object value = net.methanium.veiled.config.GameSettingCatalog.all().get(gameSettingIndex).parse(gameSettingValue.getValue());
+                if (!(value instanceof Double number) || Double.isFinite(number)) settingError = null;
+            } catch (IllegalArgumentException invalid) {
+                // Keep the inline explanation until the parser accepts the edited input.
+            }
+        }
     }
 
     private boolean validVerticalBounds() {
@@ -647,6 +662,10 @@ public final class MapEditorScreen extends Screen {
         drawError(graphics, toleranceError, x + 155, verticalTolerance == null ? 0 : verticalTolerance.getY() + 52, 145);
         drawError(graphics, playAreaError, x, playAreaRadius == null ? 0 : playAreaRadius.getY() + 24, 300);
         drawError(graphics, settingError, x, gameSettingValue == null ? 0 : gameSettingValue.getY() + 52, 300);
+        if (minimumY != null && !validVerticalBounds()) drawError(graphics,
+            Component.translatable("screen.veiled.map_editor.vertical_bounds_invalid",
+                minecraft.level == null ? "?" : minecraft.level.getMinY(),
+                minecraft.level == null ? "?" : minecraft.level.getMaxY()), x, minimumY.getY() + 52, 300);
         var view = ClientMapEditorState.view();
         if (view != null && activeTab == MapEditorTab.VALIDATION) {
             int count = view.issues().size();

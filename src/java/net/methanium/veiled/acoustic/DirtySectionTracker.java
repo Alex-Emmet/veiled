@@ -22,5 +22,6 @@ public final class DirtySectionTracker {
     public Set<Long> dirtySections() { return Set.copyOf(dirty); }
     public boolean allDirty() { return all; }
     public long revision() { return revision; }
-    public void markPublished() { all = false; dirty.clear(); }
+    /** Acknowledges physical capture, independently of publication commit or compiler success. */
+    public void markCapturedRevision() { all = false; dirty.clear(); }
 }

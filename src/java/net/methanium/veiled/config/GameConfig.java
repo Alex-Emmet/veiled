@@ -24,7 +24,6 @@ public record GameConfig(
     long triggeredPromptTimeoutTicks,
     long eventSplashTicks,
     long votingPopupTicks,
-    long actionRejectedPopupTicks,
     int maxNominationsByPlayer,
     int maxNominationsOfPlayer,
     int maxEarlyEndCallsByPlayer,

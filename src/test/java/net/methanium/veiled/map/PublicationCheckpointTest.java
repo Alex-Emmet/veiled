@@ -68,7 +68,7 @@ class PublicationCheckpointTest {
                 assertEquals(committed == 2, templates.exists("village", 2));
                 assertEquals(committed == 2, acoustics.exists("village", 2));
                 assertEquals(async && committed == 2, acoustics.navigationArtifacts().exists("village", 2));
-                assertEquals(async && committed == 2, templates.matchVariants().exists("village", 2));
+                assertEquals(committed == 2, templates.matchVariants().exists("village", 2));
                 assertTrue(transactions.loadAll().isEmpty());
                 recovery.recover();
                 assertEquals(committed, restarted.require("village").revision());

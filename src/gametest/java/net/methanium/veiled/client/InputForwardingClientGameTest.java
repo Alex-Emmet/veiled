@@ -44,7 +44,7 @@ public final class InputForwardingClientGameTest implements FabricClientGameTest
                     throw new AssertionError("Typing permits gameplay input");
                 ScreenKeyboardEvents.beforeKeyRelease(screen).invoker().beforeKeyRelease(screen, new KeyEvent(InputConstants.KEY_W, 0, 0));
                 if (client.options.keyUp.isDown()) throw new AssertionError("Focus change left movement stuck");
-                ClientUiState.dismissError();
+                ClientUiState.clear(client);
                 for (int key : new int[] { InputConstants.KEY_H, InputConstants.KEY_N }) {
                     var event = new KeyEvent(key, 0, 0);
                     ScreenKeyboardEvents.beforeKeyPress(screen).invoker().beforeKeyPress(screen, event);
@@ -99,11 +99,15 @@ public final class InputForwardingClientGameTest implements FabricClientGameTest
                 ClientUiState.showSplash(Component.literal("old match splash"), Component.empty(), 100);
                 ClientGameState.update(view(client.player.getUUID()));
                 if (ClientUiState.popupText() != null || ClientUiState.splashTitle() != null) throw new AssertionError("New match retained old notices");
-                ClientUiState.showError("test", Component.literal("retained error"), 1);
-                ClientUiState.tick(client);
+                long firstError = ClientUiState.showError("test", Component.literal("operation"), Component.literal("retained error"), List.of());
+                for (int tick = 0; tick < 1000; tick++) ClientUiState.tick(client);
                 if (ClientUiState.lastError() == null) throw new AssertionError("Transient timeout acknowledged an error");
-                ClientUiState.showError("other", Component.literal("other operation"), 1);
-                ClientUiState.dismissError();
+                long secondError = ClientUiState.showError("test", Component.literal("operation"), Component.literal("different cause"), List.of());
+                if (ClientUiState.errorCount() != 2) throw new AssertionError("Same action replaced a distinct error");
+                ClientUiState.dismissError(firstError);
+                if (ClientUiState.lastError().id() != secondError) throw new AssertionError("Dismiss acknowledged the wrong error");
+                firstError = ClientUiState.showError("test", Component.literal("operation"), Component.literal("retained error"), List.of());
+                ClientUiState.dismissError(secondError);
                 if (ClientUiState.lastError() == null || !ClientUiState.lastError().action().equals("test"))
                     throw new AssertionError("An unrelated rejection replaced an unacknowledged error");
                 var next = view(client.player.getUUID());

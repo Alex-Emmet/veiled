@@ -60,6 +60,12 @@ public final class MapEditorViewCodec {
             buffer.writeUtf(issue.category());
             buffer.writeBoolean(issue.target() != null);
             if (issue.target() != null) writeTarget(buffer, issue.target());
+            buffer.writeBoolean(issue.location() != null);
+            if (issue.location() != null) {
+                buffer.writeInt(issue.location().x());
+                buffer.writeInt(issue.location().y());
+                buffer.writeInt(issue.location().z());
+            }
         }
     }
 
@@ -103,7 +109,9 @@ public final class MapEditorViewCodec {
             List<String> arguments = TranslationArgumentsCodec.read(buffer);
             String category = buffer.readUtf();
             EditorTarget target = buffer.readBoolean() ? readTarget(buffer) : null;
-            issues.add(new MapEditorIssueView(severity, code, path, arguments, category, target));
+            var location = buffer.readBoolean() ? new net.methanium.veiled.map.validation.IssueLocation(
+                buffer.readInt(), buffer.readInt(), buffer.readInt()) : null;
+            issues.add(new MapEditorIssueView(severity, code, path, arguments, category, target, location));
         }
         return new MapEditorView(sessionId, draftRevision, viewRevision, mapId, displayName, levelId, area, vertical, day, slots, executions, issues,
             meeting, dirty, canUndo, canRedo, gameDefaults, editors, saving, undoAuthor);

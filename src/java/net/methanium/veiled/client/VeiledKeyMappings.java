@@ -63,6 +63,9 @@ public final class VeiledKeyMappings {
         new KeyMapping("key.veiled.open_map_editor", InputConstants.Type.KEYBOARD,
             InputConstants.UNKNOWN.getValue(), CATEGORY));
 
+    public static final KeyMapping OPEN_ERRORS = KeyMappingHelper.registerKeyMapping(
+        new KeyMapping("key.veiled.open_errors", InputConstants.Type.KEYBOARD, InputConstants.KEY_J, CATEGORY));
+
     public static void onScreenKeyPressed(Minecraft client, KeyEvent event) {
         if (TOGGLE_HAND.matches(event)) {
             toggleHand(client);
@@ -108,6 +111,11 @@ public final class VeiledKeyMappings {
         ClientTickEvents
             .END_CLIENT_TICK
             .register(client -> {
+                while (OPEN_ERRORS.consumeClick()) {
+                    if (client.player != null && client.gui.screen() == null
+                            && net.methanium.veiled.client.hud.ClientUiState.errorCount() > 0)
+                        client.gui.setScreen(new net.methanium.veiled.client.screen.VeiledErrorScreen(null));
+                }
                 while (TOGGLE_HAND
                         .consumeClick()) {
 

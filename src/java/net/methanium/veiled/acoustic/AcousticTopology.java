@@ -16,6 +16,7 @@ public final class AcousticTopology {
     private final PublishedAcousticGeometry publishedGeometry;
     private final net.methanium.veiled.navigation.NavigationGraph navigation;
     private final boolean navigationRequired;
+    private final boolean matchTemplateRequired;
 
     public AcousticTopology(AcousticGrid grid, NightRoomIndex nightRooms,
             List<BlockPos> roomBorders, List<PortalDescriptor> portals) {
@@ -33,13 +34,22 @@ public final class AcousticTopology {
         publishedGeometry = new PublishedAcousticGeometry(grid, portals);
         navigation = null;
         navigationRequired = false;
+        matchTemplateRequired = false;
     }
 
     private AcousticTopology(AcousticTopology source, net.methanium.veiled.navigation.NavigationGraph navigation, boolean required) {
         grid = source.grid; nightRooms = source.nightRooms; roomBorders = source.roomBorders;
         portals = source.portals; portalsByPos = source.portalsByPos; publishedGeometry = source.publishedGeometry;
         this.navigation = navigation; navigationRequired = required;
+        matchTemplateRequired = source.matchTemplateRequired;
     }
+    private AcousticTopology(AcousticTopology source) {
+        grid = source.grid; nightRooms = source.nightRooms; roomBorders = source.roomBorders;
+        portals = source.portals; portalsByPos = source.portalsByPos; publishedGeometry = source.publishedGeometry;
+        navigation = source.navigation; navigationRequired = source.navigationRequired; matchTemplateRequired = true;
+    }
+    public AcousticTopology requiringMatchTemplate() { return new AcousticTopology(this); }
+    public boolean requiresMatchTemplate() { return matchTemplateRequired; }
     public AcousticTopology withNavigation(net.methanium.veiled.navigation.NavigationGraph graph) {
         return new AcousticTopology(this, java.util.Objects.requireNonNull(graph), true);
     }

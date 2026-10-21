@@ -5,6 +5,9 @@ import net.methanium.veiled.map.PositionKind;
 
 public final class NavigationGuidancePolicy {
     private NavigationGuidancePolicy() {}
+    public static boolean permitted(MatchPhase phase) {
+        return phase == MatchPhase.MEETING || phase == MatchPhase.RETURN_HOME;
+    }
     public static boolean active(PositionKind kind, MatchPhase phase) {
         return switch (kind) {
             case HOUSE -> phase == MatchPhase.RETURN_HOME;

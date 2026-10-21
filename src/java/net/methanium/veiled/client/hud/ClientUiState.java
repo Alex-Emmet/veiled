@@ -22,8 +22,11 @@ public final class ClientUiState {
     private static final UiNoticeQueue<Component> POPUPS = new UiNoticeQueue<>();
     private record SplashContent(Component title, Component subtitle) {}
     private static final UiNoticeQueue<SplashContent> SPLASHES = new UiNoticeQueue<>();
-    public record ErrorNotice(String action, Component message) {}
-    private static final java.util.LinkedHashMap<String, ErrorNotice> ERRORS = new java.util.LinkedHashMap<>();
+    public record ErrorNotice(long id, String action, Component operation, Component summary, java.util.List<Component> details) {
+        public ErrorNotice { details = java.util.List.copyOf(details); }
+    }
+    private static long nextErrorId;
+    private static final java.util.LinkedHashMap<Long, ErrorNotice> ERRORS = new java.util.LinkedHashMap<>();
     private static java.util.UUID noticeMatchId;
     private static TimedActionBar timedActionBar;
     private static boolean ownsActionBar;
@@ -130,15 +133,16 @@ public final class ClientUiState {
     public static Component splashTitle() { var current = SPLASHES.current(); return current == null ? null : current.title(); }
     public static Component splashSubtitle() { var current = SPLASHES.current(); return current == null ? null : current.subtitle(); }
 
-    public static void showError(String action, Component message, long durationTicks) {
-        ERRORS.remove(action);
-        ERRORS.put(action, new ErrorNotice(action, message));
-        if (durationTicks > 0) POPUPS.offer(new UiNotice<>("error:" + action, "error", message,
-            UiNoticePriority.ERROR, durationTicks));
+    public static long showError(String action, Component operation, Component summary, java.util.List<Component> details) {
+        long id = ++nextErrorId;
+        ERRORS.put(id, new ErrorNotice(id, action, operation, summary, details));
+        return id;
     }
 
     public static ErrorNotice lastError() { return ERRORS.isEmpty() ? null : ERRORS.lastEntry().getValue(); }
-    public static void dismissError() { ERRORS.pollLastEntry(); POPUPS.invalidateGroup("error"); }
+    public static void dismissError(long id) { ERRORS.remove(id); }
+    public static int errorCount() { return ERRORS.size(); }
+    public static java.util.List<ErrorNotice> errors() { return java.util.List.copyOf(ERRORS.values()); }
 
     private static Component inventoryKey() {
         return Minecraft.getInstance().options.keyInventory.getTranslatedKeyMessage();
@@ -180,6 +184,8 @@ public final class ClientUiState {
         }
         if (view != null && view.requiredPosition() != null && view.requiredPosition().kind() != PositionKind.FREE) {
             Component message = positionMessage(view.requiredPosition().kind());
+            if (net.methanium.veiled.client.navigation.ClientNavigationService.noRouteAvailable())
+                message = message.copy().append(". ").append(Component.translatable("hud.veiled.navigation.no_route"));
             showOwnedActionBar(minecraft, arrivalRemainingTicks() > 0
                 ? Component.translatable("hud.veiled.position.countdown", message, formatDuration(arrivalRemainingTicks())) : message);
             return;

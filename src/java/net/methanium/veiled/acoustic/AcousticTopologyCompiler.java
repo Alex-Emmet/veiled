@@ -33,7 +33,7 @@ public final class AcousticTopologyCompiler {
         grid.seal();
         java.util.function.Function<BlockPos, BlockState> stateAt = pos -> {
             int index = grid.index(pos);
-            if (index < 0) throw new IllegalArgumentException("Door assembly extends outside acoustic bounds at " + pos);
+            if (index < 0) throw PortalBoundaryCompiler.failure("door_outside_bounds", pos);
             return cells == null ? sections.get(SectionPos.asLong(pos)).stateAt(pos.getX(), pos.getY(), pos.getZ()) : cells[index];
         };
         PortalBoundaryCompiler.resolve(map, grid, portals, stateAt);

@@ -62,8 +62,15 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
                 var maps = java.util.stream.IntStream.range(0, 18).mapToObj(i ->
                     new MatchSetupMapView("map_" + i, "Map " + i, 12, 2, true, List.of())).toList();
                 var setup = ClientMatchSetupState.view();
+                var warning = new MatchSetupIssueView(net.methanium.veiled.map.validation.IssueSeverity.WARNING,
+                    "roster.synergy.no_instigator_night_kill.unusable.possible", "roster", SetupIssueDestination.ROLES,
+                    List.of("sage"));
                 ClientMatchSetupState.update(new MatchSetupView(Long.MAX_VALUE, setup.roster(), "map_0", 0, 0, 0, 0, 0,
-                    setup.participants(), maps, List.of()));
+                    setup.participants(), maps, List.of(warning)));
+                var roster = ClientRosterSetupState.view();
+                ClientRosterSetupState.update(new RosterSetupView(Long.MAX_VALUE, roster.sourcePresetId(), roster.playerCount(),
+                    roster.presets(), roster.archetypes(), roster.roles(), List.of(new RoleSetupIssueView(
+                        RoleSetupIssueSeverity.WARNING, warning.code(), warning.arguments()))));
                 var defaults = GameConfigs.standard();
                 var settings = GameSettingCatalog.all().stream().map(key -> new GameSettingEntryView(key.id(),
                     key.format(key.configuredValue(defaults)), null, key.format(key.configuredValue(defaults)), key.type().name(),
@@ -82,6 +89,8 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
         Button start = button(root, Component.translatable("screen.veiled.match_setup.start").getString());
         if (start.active) throw new AssertionError("Cached configuration enabled Start before the initial snapshot");
         root.tick(); root.snapshotReceived(true);
+        if (!button(root, Component.translatable("screen.veiled.match_setup.start").getString()).active)
+            throw new AssertionError("Compatibility warnings disabled Start");
         root.showMaps();
         for (int step = 0; step < 24; step++) {
             assertBounds(root);

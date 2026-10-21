@@ -18,44 +18,43 @@ public final class AcousticMapValidator {
         try {
             topology.publishedGeometry().validateRooms(topology.nightRooms());
         } catch (IllegalArgumentException failure) {
-            issues.add(error(failure.getMessage()));
+            net.methanium.veiled.Veiled.LOGGER.warn("Invalid published acoustic geometry for {}@{}", map.id(), map.revision(), failure);
+            issues.add(error("geometry_invalid", "acoustics", null));
         }
         Map<AcousticRoomId, Integer> houses = new HashMap<>();
         Set<Integer> leakingRooms = boundaryRooms(map, topology);
         for (int i = 0; i < map.playerSlots().size(); i++) {
             var house = map.playerSlots().get(i).house();
             if (house == null) {
-                issues.add(error("Player slot " + i + " has no house anchor."));
+                issues.add(error("house_anchor_missing", "player_slots[" + i + "].house", null, Integer.toString(i)));
                 continue;
             }
             var pos = BlockPos.containing(house.x(), house.y(), house.z());
             var room = topology.locateRoom(house);
             if (topology.typeAt(pos) != AcousticCellType.AIR || room == null) {
-                issues.add(error("Player slot " + i + " house does not resolve to an AIR night room."));
+                issues.add(error("house_room_invalid", "acoustics.houses", pos, Integer.toString(i)));
                 continue;
             }
             Integer previous = houses.putIfAbsent(room, i);
-            if (previous != null) issues.add(error("Player slots " + previous + " and " + i
-                + " share the same night room. Check room borders around their houses."));
-            if (leakingRooms.contains(room.value())) issues.add(error("Player slot " + i
-                + " night room reaches the acoustic map boundary. The house is not fully enclosed by solids, portals or room borders."));
+            if (previous != null) issues.add(error("shared_house_room", "acoustics.houses", pos,
+                Integer.toString(previous), Integer.toString(i)));
+            if (leakingRooms.contains(room.value())) issues.add(error("house_room_leak", "acoustics.houses", pos, Integer.toString(i)));
         }
         for (var border : topology.roomBorderPositions()) {
-            if (!separatesRooms(topology, border)) issues.add(error("Room border at " + border.toShortString()
-                + " does not separate two night rooms. The boundary can probably be bypassed around or above."));
+            if (!separatesRooms(topology, border)) issues.add(error("ineffective_room_border", "acoustics.borders", border));
         }
         var entrances = new net.methanium.veiled.acoustic.access.PortalRoomIndex(topology);
         for (var portal : topology.portals()) {
             if (portal.kind() == null || topology.typeAt(portal.position()) != AcousticCellType.PORTAL)
-                issues.add(error("Invalid portal at " + portal.position()));
+                issues.add(error("invalid_portal", "acoustics.portals", portal.position()));
             var connected = entrances.rooms(portal.position());
-            if (connected.isEmpty()) issues.add(error("Portal at " + portal.position() + " has no associated night rooms."));
+            if (connected.isEmpty()) issues.add(error("orphan_portal", "acoustics.portals", portal.position()));
             var inside = topology.nightRooms().roomAt(portal.position());
             var outside = topology.nightRooms().roomAt(portal.position().relative(portal.referenceFace()));
-            if (connected.size() > 1 && connected.stream().anyMatch(houses::containsKey)) {
-                if (inside == null || inside.equals(outside) || !houses.containsKey(inside) || houses.containsKey(outside))
-                    issues.add(error("Entrance at " + portal.position()
-                        + " must have one house on its voxel side and a distinct unowned room across its boundary face."));
+            if (connected.stream().anyMatch(houses::containsKey)) {
+                if (connected.size() != 2 || inside == null || outside == null || inside.equals(outside)
+                        || !houses.containsKey(inside))
+                    issues.add(error("invalid_entrance_boundary", "acoustics.portals", portal.position()));
             }
             if (portal.kind() == PortalKind.DOOR) {
                 var half = portal.doorHalf();
@@ -64,14 +63,16 @@ public final class AcousticMapValidator {
                 if (half == null || other == null || other.kind() != PortalKind.DOOR || other.doorHalf() == half
                         || other.referenceFace() != portal.referenceFace()
                         || inside == null || !inside.equals(topology.nightRooms().roomAt(other.position())))
-                    issues.add(error("Invalid door assembly or inconsistent room assignment at " + portal.position()));
+                    issues.add(error("malformed_door", "acoustics.portals", portal.position(),
+                        Integer.toString(portal.position().getX()), Integer.toString(portal.position().getY()),
+                        Integer.toString(portal.position().getZ())));
             }
         }
         for (int i = 0; i < topology.grid().cellCount(); i++) {
             var grid = topology.grid();
             if (grid.typeAt(i) == AcousticCellType.PORTAL
                     && topology.portalAt(new BlockPos(grid.xAt(i), grid.yAt(i), grid.zAt(i))) == null)
-                issues.add(error("Missing portal geometry at " + grid.xAt(i) + ", " + grid.yAt(i) + ", " + grid.zAt(i)));
+                issues.add(error("portal_geometry_missing", "acoustics.portals", new BlockPos(grid.xAt(i), grid.yAt(i), grid.zAt(i))));
         }
         return new ValidationReport(issues);
     }
@@ -105,7 +106,8 @@ public final class AcousticMapValidator {
         return rooms.size() >= 2;
     }
 
-    private static ValidationIssue error(String message) {
-        return new ValidationIssue(IssueSeverity.ERROR, "map.acoustic.invalid", "acoustics", java.util.List.of(message));
+    private static ValidationIssue error(String code, String path, BlockPos position, String... arguments) {
+        return new ValidationIssue(IssueSeverity.ERROR, "map.acoustic." + code, path, java.util.List.of(arguments),
+            position == null ? null : net.methanium.veiled.map.validation.IssueLocation.from(position));
     }
 }

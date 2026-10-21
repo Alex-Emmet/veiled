@@ -299,11 +299,10 @@ public final class PlayerGameViewCodec {
     private static void clientTiming(RegistryFriendlyByteBuf buffer, ClientTimingView value) {
         buffer.writeLong(value.eventSplashTicks());
         buffer.writeLong(value.votingPopupTicks());
-        buffer.writeLong(value.actionRejectedPopupTicks());
     }
 
     private static ClientTimingView clientTiming(RegistryFriendlyByteBuf buffer) {
-        return new ClientTimingView(buffer.readLong(), buffer.readLong(), buffer.readLong());
+        return new ClientTimingView(buffer.readLong(), buffer.readLong());
     }
 
     private static void write(RegistryFriendlyByteBuf buffer, PlayerGameView view) {

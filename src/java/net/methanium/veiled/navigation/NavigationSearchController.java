@@ -19,7 +19,7 @@ public final class NavigationSearchController {
             task = null;
         }
     }
-    public void request(Callable<NavigationRoute> calculate, Consumer<NavigationRoute> completed, Consumer<Exception> failed) {
+    public <T> void request(Callable<T> calculate, Consumer<T> completed, Consumer<Exception> failed) {
         cancel();
         long request = generation;
         task = new FutureTask<>(() -> {

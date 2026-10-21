@@ -3,36 +3,50 @@ package net.methanium.veiled.acoustic.access;
 import java.util.HashMap;
 import java.util.Map;
 import net.methanium.veiled.acoustic.AcousticTopology;
+import net.methanium.veiled.acoustic.AcousticClassifier;
+import net.methanium.veiled.acoustic.AcousticMedium;
+import net.methanium.veiled.acoustic.DoorGeometry;
+import net.methanium.veiled.acoustic.PortalDescriptor;
 import net.methanium.veiled.acoustic.TrapdoorGeometry;
 import net.methanium.veiled.game.MatchPhase;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.phys.BlockHitResult;
 
 /** Owns only the disposable match world's physical entrance states. */
 public final class MatchPortalStateController {
     private static final Map<ServerLevel, MatchPortalStateController> ACTIVE = new java.util.IdentityHashMap<>();
     private final ServerLevel level;
+    private final Map<BlockPos, PortalDescriptor> entrances = new HashMap<>();
     private final Map<BlockPos, BlockState> boundaryStates = new HashMap<>();
+    private final Map<BlockPos, BlockState> originalDoors = new HashMap<>();
+    private Map<BlockPos, BlockState> authorizedChanges = Map.of();
+    private MatchPhase phase;
     private boolean locked;
-    private boolean reconciling;
 
     public MatchPortalStateController(ServerLevel level, AcousticTopology topology, RoomOwnership ownership) {
         this.level = level;
         var rooms = new PortalRoomIndex(topology);
         for (var portal : topology.portals()) {
             var connected = rooms.rooms(portal.position());
-            if (connected.size() < 2 || connected.stream().noneMatch(ownership.owners()::containsKey)) continue;
+            if (connected.stream().noneMatch(ownership.owners()::containsKey)) continue;
+            var inside = topology.nightRooms().roomAt(portal.position());
+            var outside = topology.nightRooms().roomAt(portal.position().relative(portal.referenceFace()));
+            if (inside == null || outside == null || inside.equals(outside)
+                    || !ownership.owners().containsKey(inside) || ownership.owners().containsKey(outside))
+                throw new IllegalStateException("Owned entrance requires an owned interior and distinct unowned exterior at " + portal.position());
             var state = level.getBlockState(portal.position());
-            if (net.methanium.veiled.acoustic.AcousticClassifier.portalKind(state) != portal.kind())
+            if (AcousticClassifier.portalKind(state) != portal.kind())
                 throw new IllegalStateException("Published entrance is missing at " + portal.position());
-            state = portal.kind() == net.methanium.veiled.acoustic.PortalKind.TRAPDOOR
-                ? TrapdoorGeometry.boundaryState(state, portal.referenceFace()).setValue(BlockStateProperties.WATERLOGGED,
-                    portal.medium() == net.methanium.veiled.acoustic.AcousticMedium.WATER)
-                : state.setValue(BlockStateProperties.OPEN, false);
-            boundaryStates.put(portal.position(), state.setValue(BlockStateProperties.POWERED, false));
+            entrances.put(portal.position(), portal);
         }
         if (ACTIVE.putIfAbsent(level, this) != null) throw new IllegalStateException("World already owns portal locks");
     }
@@ -40,36 +54,108 @@ public final class MatchPortalStateController {
     public void synchronize(MatchPhase phase) {
         boolean night = phase == MatchPhase.NIGHT_SELECTION || phase == MatchPhase.NIGHT_RESOLUTION;
         boolean entering = night && !locked;
+        boolean leaving = !night && locked;
+        this.phase = phase;
         locked = night;
-        if (entering) reconcilePhysicalStates();
+        if (entering) {
+            boundaryStates.clear();
+            for (var portal : entrances.values()) {
+                var state = level.getBlockState(portal.position());
+                if (AcousticClassifier.portalKind(state) != portal.kind())
+                    throw new IllegalStateException("Published entrance is missing at " + portal.position());
+                state = switch (portal.kind()) {
+                    case DOOR -> {
+                        originalDoors.put(portal.position(), state);
+                        yield DoorGeometry.boundaryState(state, portal.referenceFace());
+                    }
+                    case TRAPDOOR -> TrapdoorGeometry.boundaryState(state, portal.referenceFace())
+                        .setValue(BlockStateProperties.WATERLOGGED, portal.medium() == AcousticMedium.WATER);
+                    case FENCE_GATE -> state.setValue(BlockStateProperties.OPEN, false);
+                };
+                boundaryStates.put(portal.position(), state.setValue(BlockStateProperties.POWERED, false));
+            }
+            reconcilePhysicalStates();
+        }
+        if (leaving) restoreDoorFacings();
     }
 
-    public boolean isNightLocked(BlockPos pos) { return locked && boundaryStates.containsKey(pos); }
+    public boolean isNightLocked(BlockPos pos) { return locked && entrances.containsKey(pos); }
+
+    public static boolean isNightLocked(ServerLevel level, BlockPos pos) {
+        var controller = ACTIVE.get(level);
+        return controller != null && controller.isNightLocked(pos);
+    }
+
+    /** Invoke vanilla operation with permission only for its exact expected writes, including the other door half. */
+    public InteractionResult operate(ServerPlayer player, BlockHitResult hit, MatchPortalAccessService access) {
+        var pos = hit.getBlockPos();
+        if (!entrances.containsKey(pos) || phase != MatchPhase.FREE_DAY) return InteractionResult.PASS;
+        if (player.level() != level || player.isSpectator() || !player.isWithinBlockInteractionRange(pos, 0.0)
+                || !access.mayOperate(player, pos)) return InteractionResult.FAIL;
+        var state = level.getBlockState(pos);
+        var target = state.cycle(BlockStateProperties.OPEN);
+        if (state.getBlock() instanceof FenceGateBlock && target.getValue(BlockStateProperties.OPEN)
+                && state.getValue(FenceGateBlock.FACING) == player.getDirection().getOpposite())
+            target = target.setValue(FenceGateBlock.FACING, player.getDirection());
+        var changes = new HashMap<BlockPos, BlockState>();
+        changes.put(pos, target);
+        if (state.getBlock() instanceof DoorBlock) {
+            var other = state.getValue(DoorBlock.HALF) == DoubleBlockHalf.LOWER ? pos.above() : pos.below();
+            changes.put(other, target.setValue(DoorBlock.HALF, state.getValue(DoorBlock.HALF) == DoubleBlockHalf.LOWER
+                ? DoubleBlockHalf.UPPER : DoubleBlockHalf.LOWER));
+        }
+        var previous = authorizedChanges;
+        authorizedChanges = Map.copyOf(changes);
+        try {
+            return state.useWithoutItem(level, player, hit);
+        } finally {
+            authorizedChanges = previous;
+        }
+    }
 
     /** Reject external writes before redstone or neighbor updates can briefly open a locked boundary. */
     public static boolean permitsChange(ServerLevel level, BlockPos pos, BlockState state) {
         var controller = ACTIVE.get(level);
-        return controller == null || controller.reconciling || !controller.isNightLocked(pos)
-            || controller.boundaryStates.get(pos).equals(state);
+        return controller == null || !controller.entrances.containsKey(pos)
+            || (!controller.locked && controller.phase != MatchPhase.FREE_DAY)
+            || state.equals(controller.authorizedChanges.get(pos)) || state.equals(level.getBlockState(pos));
     }
 
     public void reconcilePhysicalStates() {
         if (!locked) return;
-        reconciling = true;
+        for (var entry : boundaryStates.entrySet()) writeState(entry.getKey(), entry.getValue());
+    }
+
+    private void writeState(BlockPos pos, BlockState target) {
+        if (level.getBlockState(pos).equals(target)) return;
+        var previous = authorizedChanges;
+        authorizedChanges = Map.of(pos, target);
         try {
-            // Publish both door halves without neighbor callbacks observing a partially updated assembly.
-            for (var entry : boundaryStates.entrySet()) {
-                if (!level.getBlockState(entry.getKey()).equals(entry.getValue()))
-                    level.setBlock(entry.getKey(), entry.getValue(), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
-            }
+            level.setBlock(pos, target, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
         } finally {
-            reconciling = false;
+            authorizedChanges = previous;
         }
     }
 
-    public void release() {
-        locked = false;
-        ACTIVE.remove(level, this);
+    private void restoreDoorFacings() {
+        for (var entry : originalDoors.entrySet()) {
+            var current = level.getBlockState(entry.getKey());
+            if (current.getBlock() == entry.getValue().getBlock())
+                writeState(entry.getKey(), current.setValue(DoorBlock.FACING, entry.getValue().getValue(DoorBlock.FACING)));
+        }
+        originalDoors.clear();
         boundaryStates.clear();
+    }
+
+    public void release() {
+        try {
+            restoreDoorFacings();
+        } finally {
+            locked = false;
+            phase = null;
+            ACTIVE.remove(level, this);
+            entrances.clear();
+            authorizedChanges = Map.of();
+        }
     }
 }

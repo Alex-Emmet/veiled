@@ -24,7 +24,6 @@ public enum GameSettingKey {
     TRIGGERED_PROMPT_TIMEOUT_TICKS("triggeredPromptTimeoutTicks", SettingType.TICKS, GameConfig::triggeredPromptTimeoutTicks, GameConfigOverrides::triggeredPromptTimeoutTicks) { public void set(GameConfigBuilder b, String raw) { b.triggeredPromptTimeoutTicks = ticks(raw); } },
     EVENT_SPLASH_TICKS("eventSplashTicks", SettingType.TICKS, GameConfig::eventSplashTicks, GameConfigOverrides::eventSplashTicks) { public void set(GameConfigBuilder b, String raw) { b.eventSplashTicks = ticks(raw); } },
     VOTING_POPUP_TICKS("votingPopupTicks", SettingType.TICKS, GameConfig::votingPopupTicks, GameConfigOverrides::votingPopupTicks) { public void set(GameConfigBuilder b, String raw) { b.votingPopupTicks = ticks(raw); } },
-    ACTION_REJECTED_POPUP_TICKS("actionRejectedPopupTicks", SettingType.TICKS, GameConfig::actionRejectedPopupTicks, GameConfigOverrides::actionRejectedPopupTicks) { public void set(GameConfigBuilder b, String raw) { b.actionRejectedPopupTicks = ticks(raw); } },
     MAX_NOMINATIONS_BY_PLAYER("maxNominationsByPlayer", SettingType.INTEGER, GameConfig::maxNominationsByPlayer, GameConfigOverrides::maxNominationsByPlayer) { public void set(GameConfigBuilder b, String raw) { b.maxNominationsByPlayer = Integer.parseInt(raw); } },
     MAX_NOMINATIONS_OF_PLAYER("maxNominationsOfPlayer", SettingType.INTEGER, GameConfig::maxNominationsOfPlayer, GameConfigOverrides::maxNominationsOfPlayer) { public void set(GameConfigBuilder b, String raw) { b.maxNominationsOfPlayer = Integer.parseInt(raw); } },
     MAX_EARLY_END_CALLS_BY_PLAYER("maxEarlyEndCallsByPlayer", SettingType.INTEGER, GameConfig::maxEarlyEndCallsByPlayer, GameConfigOverrides::maxEarlyEndCallsByPlayer) { public void set(GameConfigBuilder b, String raw) { b.maxEarlyEndCallsByPlayer = Integer.parseInt(raw); } },
@@ -58,7 +57,7 @@ public enum GameSettingKey {
             case CONFIGURED_EXECUTION_SLOTS, DEAD_YES_VOTE_LIMIT, MAX_NOMINATIONS_BY_PLAYER,
                  MAX_NOMINATIONS_OF_PLAYER, MAX_EARLY_END_CALLS_BY_PLAYER -> GameSettingSection.MATCH_RULES;
             case POSITION_CORRECTION_GRACE_TICKS -> GameSettingSection.MOVEMENT;
-            case GAME_END_TICKS, EVENT_SPLASH_TICKS, VOTING_POPUP_TICKS, ACTION_REJECTED_POPUP_TICKS -> GameSettingSection.PRESENTATION;
+            case GAME_END_TICKS, EVENT_SPLASH_TICKS, VOTING_POPUP_TICKS -> GameSettingSection.PRESENTATION;
             case TRIGGERED_PROMPT_TIMEOUT_TICKS -> GameSettingSection.PROMPTS;
             case DEFENDER_VOICE_GAIN -> GameSettingSection.VOICE;
         };
@@ -73,12 +72,16 @@ public enum GameSettingKey {
     public Object overrideValue(GameConfigOverrides overrides) { return overrides == null ? null : overrideGetter.apply(overrides); }
     public abstract void set(GameConfigBuilder builder, String raw);
     public Object parse(String raw) {
-        return switch (type) {
-            case TICKS -> SettingParser.ticks(raw);
-            case INTEGER -> Integer.parseInt(raw);
-            case DECIMAL -> Double.parseDouble(raw);
-            case BOOLEAN -> bool(raw);
-        };
+        try {
+            return switch (type) {
+                case TICKS -> SettingParser.ticks(raw);
+                case INTEGER -> Integer.parseInt(raw);
+                case DECIMAL -> Double.parseDouble(raw);
+                case BOOLEAN -> bool(raw);
+            };
+        } catch (IllegalArgumentException invalid) {
+            throw new ConfigValidationException(java.util.List.of(new ConfigValidationIssue("invalid_input", id, id, raw)));
+        }
     }
     public void setOverride(GameConfigOverridesBuilder b, String raw) { assignOverride(b, parse(raw)); }
     public void clearOverride(GameConfigOverridesBuilder b) { assignOverride(b, null); }
@@ -113,7 +116,6 @@ public enum GameSettingKey {
             case TRIGGERED_PROMPT_TIMEOUT_TICKS -> b.triggeredPromptTimeoutTicks = (Long) v;
             case EVENT_SPLASH_TICKS -> b.eventSplashTicks = (Long) v;
             case VOTING_POPUP_TICKS -> b.votingPopupTicks = (Long) v;
-            case ACTION_REJECTED_POPUP_TICKS -> b.actionRejectedPopupTicks = (Long) v;
             case MAX_NOMINATIONS_BY_PLAYER -> b.maxNominationsByPlayer = (Integer) v;
             case MAX_NOMINATIONS_OF_PLAYER -> b.maxNominationsOfPlayer = (Integer) v;
             case MAX_EARLY_END_CALLS_BY_PLAYER -> b.maxEarlyEndCallsByPlayer = (Integer) v;

@@ -17,7 +17,8 @@ public final class PortalStateTracker {
     private long revision;
 
     public PortalStateTracker(ServerLevel level, AcousticTopology topology) {
-        this(topology.portals(), portal -> PortalRuntimeState.read(portal, level.getBlockState(portal.position())));
+        this(topology.portals(), portal -> level.getChunkSource().getChunkNow(portal.position().getX() >> 4, portal.position().getZ() >> 4) == null
+            ? PortalRuntimeState.invalid() : PortalRuntimeState.read(portal, level.getBlockState(portal.position())));
     }
 
     public PortalStateTracker(List<PortalDescriptor> portals, Function<PortalDescriptor, PortalRuntimeState> readState) {

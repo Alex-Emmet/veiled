@@ -22,6 +22,7 @@
   ],
   "client": [
     "client.VeiledClientDefaultsMixin",
+    "client.VeiledDisconnectMixin",
     "client.VeiledTitleBackgroundMixin",
     "client.SlotPositionMixin",
     "client.SpyglassScrollMixin",

@@ -26,7 +26,10 @@ class MapEditorViewCodecTest {
             List.of(new MapEditorSlotView(0, new MapEditorRegionView(6, 7, 8, 2), null)),
             List.of(new MapEditorRegionView(9, 10, 11, 1)),
             List.of(new MapEditorIssueView(IssueSeverity.WARNING, "map.position.meeting_seat_overlap", "playerSlots[0].house", List.of("1", "2"), "geometry",
-                new net.methanium.veiled.map.EditorTarget(net.methanium.veiled.map.EditorTargetKind.HOUSE, 0))),
+                new net.methanium.veiled.map.EditorTarget(net.methanium.veiled.map.EditorTargetKind.HOUSE, 0)),
+                new MapEditorIssueView(IssueSeverity.ERROR, "map.acoustic.malformed_door", "acoustics.portals",
+                    List.of("120", "65", "-38"), "acoustics", null,
+                    new net.methanium.veiled.map.validation.IssueLocation(120, 65, -38))),
             new MapEditorRegionView(12, 13, 14, 15, 90, -30), true, true, false,
             java.util.Map.of("morningTicks", "500", "returnHomeTicks", "300"), List.of("Alice", "Bob"), true, "Alice");
         RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);

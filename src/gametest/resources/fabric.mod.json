@@ -30,6 +30,7 @@
 			"net.methanium.veiled.network.BookReferenceViewCodecGameTests"
 		],
 		"fabric-client-gametest": [
+            "net.methanium.veiled.server.PortalKnockingClientGameTest",
             "net.methanium.veiled.client.screen.EditorPanelClientGameTest",
             "net.methanium.veiled.client.InputForwardingClientGameTest",
             "net.methanium.veiled.client.screen.MatchSetupClientGameTest",

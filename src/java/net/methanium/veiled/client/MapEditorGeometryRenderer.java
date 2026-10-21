@@ -24,6 +24,12 @@ public final class MapEditorGeometryRenderer {
         if (minecraft.level == null || minecraft.player == null || view == null || camera == null
                 || camera.pos == null || !minecraft.level.dimension().identifier().toString().equals(view.levelId())) return;
         List<Line> lines = new ArrayList<>();
+        var issue = ClientMapEditorState.issueLocation();
+        if (issue != null) {
+            ring(lines, issue.x() + .5, issue.y() + .05, issue.z() + .5, .8, 0xFFFF5555, 4, false);
+            var bottom = new Vec3(issue.x() + .5, issue.y(), issue.z() + .5);
+            lines.add(new Line(bottom, bottom.add(0, 4, 0), 0xFFFF5555, 4));
+        }
         var focus = MapEditorMarkers.focused(minecraft, view);
         for (var marker : MapEditorMarkers.markers(view)) {
             if (!ClientMapEditorState.overlay(marker.overlay())) continue;

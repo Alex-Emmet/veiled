@@ -25,7 +25,7 @@ class AcousticCompilationTest {
         }
         var store = new GeometrySnapshotStore();
         store.snapshots.replace(new GeometryRevision(definition.playArea(), definition.verticalBounds(), 0), previous);
-        store.dirty.markPublished();
+        store.dirty.markCapturedRevision();
         palettes.get(net.minecraft.core.SectionPos.asLong(0, 0, 0)).set(0, 0, 0, Blocks.AIR.defaultBlockState());
         store.dirty.blockChanged(BlockPos.ZERO);
         var reusable = store.snapshots.reusable(new GeometryRevision(definition.playArea(), definition.verticalBounds(), 1), store.dirty);

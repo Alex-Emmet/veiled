@@ -7,6 +7,9 @@ public final class MapEditorIssueText {
     private MapEditorIssueText() {}
 
     public static Component message(MapEditorIssueView issue) {
-        return Component.translatable("validation.veiled." + issue.code(), issue.arguments().toArray());
+        var text = Component.translatable("validation.veiled." + issue.code(), issue.arguments().toArray());
+        if (issue.location() != null) text.append("\n").append(Component.translatable("hud.veiled.notification.location",
+            issue.location().x(), issue.location().y(), issue.location().z()));
+        return text;
     }
 }

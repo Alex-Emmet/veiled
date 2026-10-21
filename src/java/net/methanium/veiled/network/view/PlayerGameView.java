@@ -75,7 +75,6 @@ public record PlayerGameView(
             deadYesVotesRemaining, abilities, prompts, knowledge, badTeamMembers, players,
             publicActions, publicRoster, new PublicMatchParametersView(), requiredPosition, nomination, EarlyEndVoteView.inactive(), tableLayout, meeting, vote,
             new ClientTimingView(net.methanium.veiled.config.VeiledTicks.seconds(3),
-                net.methanium.veiled.config.VeiledTicks.seconds(1),
-                net.methanium.veiled.config.VeiledTicks.seconds(2)), result, List.of(), List.of(), -1);
+                net.methanium.veiled.config.VeiledTicks.seconds(1)), result, List.of(), List.of(), -1);
     }
 }

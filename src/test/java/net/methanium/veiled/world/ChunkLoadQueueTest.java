@@ -6,6 +6,26 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ChunkLoadQueueTest {
+    @Test void stagedBarriersAdvanceBeforeBackgroundAndIgnoreDuplicateCompletions() {
+        var tracker = new ChunkReadinessTracker(new MatchChunkPlan(Set.of(1L), Set.of(2L), Set.of(3L, 4L)));
+        tracker.completed(2);
+        assertFalse(tracker.readiness().phaseReady().isDone());
+        tracker.completed(1);
+        assertTrue(tracker.readiness().initialReady().isDone());
+        assertTrue(tracker.readiness().phaseReady().isDone());
+        tracker.completed(3); tracker.completed(3);
+        assertFalse(tracker.readiness().allReady().isDone());
+        tracker.completed(4); assertTrue(tracker.readiness().allReady().isDone());
+        var empty = new ChunkReadinessTracker(new MatchChunkPlan(Set.of(), Set.of(), Set.of()));
+        assertTrue(empty.readiness().allReady().isDone());
+    }
+    @Test void requiredFailureFailsOutstandingBarriersButBackgroundFailurePreservesReadyBarriers() {
+        var tracker = new ChunkReadinessTracker(new MatchChunkPlan(Set.of(1L), Set.of(2L), Set.of(3L)));
+        tracker.completed(1); tracker.fail(new IllegalStateException("phase failed"));
+        assertFalse(tracker.readiness().initialReady().isCompletedExceptionally());
+        assertTrue(tracker.readiness().phaseReady().isCompletedExceptionally());
+        assertTrue(tracker.readiness().allReady().isCompletedExceptionally());
+    }
     @Test void requestsAreBoundedOrderedAndLateCompletionsCannotRestartCancellation() {
         var callbacks = new ArrayDeque<Runnable>();
         var issued = new ArrayList<Long>();

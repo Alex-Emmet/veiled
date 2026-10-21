@@ -38,15 +38,15 @@ public final class MapEditorService {
         requireValidId(id);
         if (sessions.containsKey(admin.getUUID())) throw VeiledOperationException.translated("error.veiled.map.already_editing");
         if (maps.getEditable(id) != null || maps.getLegacy(id) != null) {
-            throw new IllegalArgumentException("Map already exists: " + id);
+            throw VeiledOperationException.translated("error.veiled.map.duplicate_id", id);
         }
-        if (workspaces.containsKey(id)) throw new IllegalArgumentException("Map already being created: " + id);
+        if (workspaces.containsKey(id)) throw VeiledOperationException.translated("error.veiled.map.duplicate_id", id);
     }
 
     public synchronized void requireCanEdit(ServerPlayer admin, String id) {
         requireValidId(id);
         if (sessions.containsKey(admin.getUUID())) throw VeiledOperationException.translated("error.veiled.map.already_editing");
-        if (maps.getEditable(id) == null && !workspaces.containsKey(id)) throw new IllegalArgumentException("Unknown map: " + id);
+        if (maps.getEditable(id) == null && !workspaces.containsKey(id)) throw VeiledOperationException.translated("error.veiled.map.unknown_id", id);
         if (workspaces.containsKey(id) && workspaces.get(id).state() != MapEditorWorkspace.State.LOADING)
             workspaces.get(id).requireEditable();
     }
@@ -125,15 +125,9 @@ public final class MapEditorService {
         MapDefinition map = prepareDraftSave(admin);
         var report = validation(map, admin.getUUID());
         if (!report.valid()) {
-            throw VeiledOperationException.translatedSummary("error.veiled.map.publish_blocked", blockingMessages(report));
+            throw VeiledOperationException.validation("error.veiled.map.publish_blocked", report.issues());
         }
         return map;
-    }
-
-    private static List<Component> blockingMessages(ValidationReport report) {
-        return report.issues().stream().filter(issue -> issue.severity() == IssueSeverity.ERROR)
-            .map(issue -> (Component) Component.translatable(issue.translationKey(), issue.arguments().toArray()))
-            .toList();
     }
 
     public synchronized MapDefinition prepareDraftSave(ServerPlayer admin) {
@@ -270,7 +264,7 @@ public final class MapEditorService {
 
     public synchronized void setVerticalTolerance(ServerPlayer admin, EditorTarget target, double tolerance) {
         if (!Double.isFinite(tolerance) || tolerance <= 0) {
-            throw new IllegalArgumentException("Vertical tolerance must be positive and finite.");
+            throw VeiledOperationException.translated("error.veiled.map.tolerance_invalid", tolerance);
         }
         PositionRegion old = requireTarget(admin, target);
         mutate(admin, draft -> EditorTargets.set(draft, target,
@@ -280,7 +274,8 @@ public final class MapEditorService {
     public synchronized void setVerticalBounds(ServerPlayer admin, int minY, int maxY) {
         editorWorlds.requireCurrent(admin);
         if (minY < admin.level().getMinY() || maxY > admin.level().getMaxY() || maxY < minY) {
-            throw new IllegalArgumentException("Invalid vertical map bounds");
+            throw VeiledOperationException.translated("error.veiled.map.vertical_bounds_invalid", minY, maxY,
+                admin.level().getMinY(), admin.level().getMaxY());
         }
         mutate(admin, draft -> draft.setVerticalBounds(new VerticalPlayBounds(minY, maxY)));
     }
@@ -322,6 +317,9 @@ public final class MapEditorService {
         var issues = new java.util.ArrayList<>(maps.validateDefinition(definition).issues());
         RuntimeMap runtime = editorWorlds.get(administrator);
         if (runtime != null) issues.addAll(new net.methanium.veiled.map.validation.MapWorldValidator().validate(definition, runtime.level()).issues());
+        var workspace = workspaceFor(administrator);
+        if (workspace != null) issues.addAll(workspace.compilationIssues(
+            workspace.document().draftRevision(), editorWorlds.worldRevision(administrator)));
         return new net.methanium.veiled.map.validation.ValidationReport(issues);
     }
 
@@ -378,8 +376,7 @@ public final class MapEditorService {
 
     private static void requireValidId(String id) {
         if (id == null || !id.matches("[a-z0-9_-]+")) {
-            throw new IllegalArgumentException("Invalid map ID '" + id
-                + "'. Use lowercase letters, numbers, underscores, or hyphens.");
+            throw VeiledOperationException.translated("error.veiled.map.id_invalid", id);
         }
     }
 
@@ -402,7 +399,7 @@ public final class MapEditorService {
     }
     public synchronized void setMapRadius(ServerPlayer admin, double radius) {
         if (!Double.isFinite(radius) || radius < 0.1) {
-            throw new IllegalArgumentException("Play area radius must be at least 0.1 and finite.");
+            throw VeiledOperationException.translated("error.veiled.map.radius_invalid", radius);
         }
         if (draft(admin).playArea() == null) editorWorlds.requireCurrent(admin);
         mutate(admin, draft -> {
@@ -468,7 +465,7 @@ public final class MapEditorService {
 
     public synchronized void rotate(ServerPlayer admin, EditorTarget target, float yaw, float pitch) {
         PositionRegion old = requireTarget(admin, target);
-        if (pitch < -90 || pitch > 90) throw new IllegalArgumentException("Pitch must be between -90 and 90");
+        if (pitch < -90 || pitch > 90) throw VeiledOperationException.translated("error.veiled.map.pitch_invalid", pitch);
         mutate(admin, draft -> EditorTargets.set(draft, target, new PositionRegion(new PositionTarget(
             new PositionAnchor(old.x(), old.y(), old.z(), yaw, pitch), old.radius(), old.target().verticalTolerance()))));
     }

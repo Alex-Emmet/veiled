@@ -14,17 +14,20 @@ public final class MatchNavigation {
         final ServerPlayer player;
         int next = -1;
         long retryAfter;
-        MatchPhase phase;
+        net.methanium.veiled.navigation.NavigationAccessSnapshot access;
         Delivery(ServerPlayer player) { this.player = player; }
     }
     private final MinecraftMatchHost host;
     private final GameSession session;
     private final NavigationTransferData data;
+    private final NavigationAccessProjector projector;
     private final Map<UUID, Delivery> deliveries = new LinkedHashMap<>();
     private int rotation;
     private long revision;
     public MatchNavigation(MinecraftMatchHost host, GameSession session, NavigationTransferData data) {
         this.host = host; this.session = session; this.data = data;
+        projector = new NavigationAccessProjector(pos ->
+            net.methanium.veiled.acoustic.access.MatchPortalStateController.isNightLocked(host.runtimeLevel(), pos));
     }
     public void tick() {
         if (data == null) return; // Older published maps remain playable without guidance.
@@ -39,12 +42,11 @@ public final class MatchNavigation {
                 ServerPlayNetworking.send(player, new NavigationManifestPayload(session.matchId().value(), host.runtimeWorldId(),
                     session.map().revision(), data.hash(), data.length(), data.fragments()));
             }
-            if (delivery.phase != session.phase()) {
-                delivery.phase = session.phase();
-                // These are the only guidance phases. Server portal interaction policy permits doors in both.
-                // No per-role or other player's ownership data is sent to the client.
-                boolean allowed = session.phase() == MatchPhase.RETURN_HOME || session.phase() == MatchPhase.MEETING;
-                ServerPlayNetworking.send(player, new NavigationAccessPayload(session.matchId().value(), ++revision, allowed, Set.of()));
+            var projected = projector.forPlayer(session, participant.id(), data.graph(), 0);
+            if (!projected.equals(delivery.access)) {
+                delivery.access = projected;
+                ServerPlayNetworking.send(player, new NavigationAccessPayload(session.matchId().value(), ++revision,
+                    projected.permitted(), projected.blockedPortals()));
             }
         }
         deliveries.keySet().retainAll(online);

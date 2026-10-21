@@ -61,8 +61,10 @@ public final class MapSaveRecovery {
                     + " is missing compiled acoustics " + transaction.targetRevision());
             }
             if (committed) {
-                if (transaction.navigationRequired()) {
+                if (transaction.requirements().navigationRequired()) {
                     acoustics.navigationArtifacts().load(transaction.templateId(), transaction.targetRevision());
+                }
+                if (transaction.requirements().matchTemplateRequired()) {
                     var match = templates.matchVariants().validate(transaction.templateId(), transaction.targetRevision(), true);
                     if (!match.valid()) throw new IllegalStateException("Missing or invalid committed match template: " + match.reason());
                 }

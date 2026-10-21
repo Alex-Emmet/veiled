@@ -1,9 +1,14 @@
 package net.methanium.veiled.acoustic;
 
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 import net.methanium.veiled.map.MapDefinition;
+import net.methanium.veiled.map.validation.MapCompilationException;
+import net.methanium.veiled.map.validation.ValidationIssue;
+import net.methanium.veiled.map.validation.IssueSeverity;
+import net.methanium.veiled.map.validation.IssueLocation;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -17,12 +22,12 @@ final class PortalBoundaryCompiler {
             Function<BlockPos, BlockState> stateAt) {
         if (portals.stream().allMatch(portal -> portal.kind() == PortalKind.TRAPDOOR)) return;
         var separated = NightRoomIndexBuilder.buildAll(grid, new PublishedAcousticGeometry(grid, portals, false));
-        var houses = new HashSet<AcousticRoomId>();
-        for (var slot : map.playerSlots()) {
-            if (slot.house() == null) continue;
-            var house = slot.house();
+        Map<AcousticRoomId, Integer> houses = new HashMap<>();
+        for (int i = 0; i < map.playerSlots().size(); i++) {
+            var house = map.playerSlots().get(i).house();
+            if (house == null) continue;
             var room = separated.roomAt(BlockPos.containing(house.x(), house.y(), house.z()));
-            if (room != null) houses.add(room);
+            if (room != null) houses.putIfAbsent(room, i);
         }
         for (int i = 0; i < portals.size(); i++) {
             var portal = portals.get(i);
@@ -30,12 +35,17 @@ final class PortalBoundaryCompiler {
             var pos = portal.position();
             if (portal.kind() == PortalKind.DOOR) validateDoor(pos, stateAt);
             var face = portal.referenceFace();
-            boolean forward = houses.contains(separated.roomAt(pos.relative(face)));
-            boolean backward = houses.contains(separated.roomAt(pos.relative(face.getOpposite())));
-            if (forward && backward && !separated.roomAt(pos.relative(face)).equals(
-                    separated.roomAt(pos.relative(face.getOpposite())))) throw new IllegalArgumentException(
-                "Ambiguous entrance between owned rooms at " + pos + ". Use separate entrances and a shared room.");
-            if (forward) face = face.getOpposite();
+            // Resolve both door halves using the lower block.
+            var reference = portal.kind() == PortalKind.DOOR && portal.doorHalf() == DoubleBlockHalf.UPPER
+                ? pos.below() : pos;
+            var frontRoom = separated.roomAt(reference.relative(face));
+            var backRoom = separated.roomAt(reference.relative(face.getOpposite()));
+            Integer frontSlot = houses.get(frontRoom);
+            Integer backSlot = houses.get(backRoom);
+            // Prefer the owned room, breaking ties with the lower player-slot index.
+            if (frontSlot != null && (backSlot == null || frontSlot < backSlot)) {
+                face = face.getOpposite();
+            }
             portals.set(i, new PortalDescriptor(pos, portal.kind(), face, portal.medium(), portal.doorHalf()));
         }
     }
@@ -49,6 +59,12 @@ final class PortalBoundaryCompiler {
                 || other.getValue(DoorBlock.HINGE) != state.getValue(DoorBlock.HINGE)
                 || other.getValue(DoorBlock.OPEN) != state.getValue(DoorBlock.OPEN)
                 || other.getValue(DoorBlock.POWERED) != state.getValue(DoorBlock.POWERED))
-            throw new IllegalArgumentException("Malformed door assembly at " + pos);
+            throw failure("malformed_door", pos);
+    }
+
+    static MapCompilationException failure(String code, BlockPos pos) {
+        return new MapCompilationException(new ValidationIssue(IssueSeverity.ERROR, "map.acoustic." + code,
+            "acoustics.portals", List.of(Integer.toString(pos.getX()), Integer.toString(pos.getY()),
+                Integer.toString(pos.getZ())), IssueLocation.from(pos)));
     }
 }

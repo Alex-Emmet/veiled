@@ -8,10 +8,10 @@ import net.methanium.veiled.navigation.*;
 /** Artifact-worker-owned cache. Only complete, checked artifacts get a final filename. */
 final class ClientNavigationCache {
     private final Path directory;
-    private final LinkedHashMap<String, NavigationGraph> graphs = new LinkedHashMap<>(4, .75f, true);
+    private final LinkedHashMap<String, PreparedNavigationGraph> graphs = new LinkedHashMap<>(4, .75f, true);
     private long retainedBytes;
     ClientNavigationCache(Path directory) { this.directory = directory; }
-    NavigationGraph load(String hash) throws IOException {
+    PreparedNavigationGraph load(String hash) throws IOException {
         var cached = graphs.get(hash);
         if (cached != null) return cached;
         Path path = path(hash);
@@ -24,7 +24,7 @@ final class ClientNavigationCache {
             return graph;
         } catch (IOException failure) { Files.deleteIfExists(path); return null; }
     }
-    NavigationGraph store(String hash, byte[] bytes) throws IOException {
+    PreparedNavigationGraph store(String hash, byte[] bytes) throws IOException {
         var graph = validate(hash, bytes);
         Files.createDirectories(directory);
         Path finalPath = path(hash), staging = directory.resolve(hash + ".tmp");
@@ -40,11 +40,11 @@ final class ClientNavigationCache {
         retain(hash, graph);
         return graph;
     }
-    private NavigationGraph validate(String hash, byte[] bytes) throws IOException {
+    private PreparedNavigationGraph validate(String hash, byte[] bytes) throws IOException {
         if (!NavigationArtifactCodec.hash(bytes).equals(hash)) throw new IOException("Navigation content hash mismatch");
-        return NavigationArtifactCodec.decode(bytes);
+        return PreparedNavigationGraph.build(NavigationArtifactCodec.decode(bytes));
     }
-    private void retain(String hash, NavigationGraph graph) {
+    private void retain(String hash, PreparedNavigationGraph graph) {
         long bytes = estimate(graph);
         if (bytes > 64L * 1024 * 1024 || graphs.containsKey(hash)) return;
         graphs.put(hash, graph); retainedBytes += bytes;
@@ -52,8 +52,9 @@ final class ClientNavigationCache {
             var oldest = graphs.entrySet().iterator(); retainedBytes -= estimate(oldest.next().getValue()); oldest.remove();
         }
     }
-    private long estimate(NavigationGraph graph) {
-        return graph.nodes().size() * 128L + graph.adjacency().stream().mapToLong(List::size).sum() * 512L;
+    private long estimate(PreparedNavigationGraph prepared) {
+        var graph = prepared.graph();
+        return graph.nodes().size() * 256L + graph.adjacency().stream().mapToLong(List::size).sum() * 512L;
     }
     private Path path(String hash) {
         if (!hash.matches("[0-9a-f]{64}")) throw new IllegalArgumentException("Invalid graph hash");

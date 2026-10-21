@@ -161,21 +161,53 @@ public final class EditorPanelClientGameTest implements FabricClientGameTest {
                 click(client.gui.screen(), "gui.yes");
                 if (ClientUiState.lastError() == null || !ClientUiState.lastError().action().equals("map_editor_remove"))
                     throw new AssertionError("Stale destructive confirmation was not rejected");
-                ClientUiState.dismissError();
+                ClientUiState.clear(client);
                 if (ClientMapEditorState.view().slots().size() != 1) throw new AssertionError("Stale removal changed the map");
             });
             world.runOnServer(server -> ServerPlayNetworking.send(server.getPlayerList().getPlayers().getFirst(),
-                new ActionResultPayload("editor_test", false, "screen.veiled.map_editor.stale_confirmation", List.of())));
+                new ActionResultPayload("editor_test", false, "screen.veiled.map_editor.title", List.of(),
+                    "screen.veiled.map_editor.stale_confirmation", List.of(), List.of())));
             context.waitFor(client -> ClientUiState.lastError() != null && ClientUiState.lastError().action().equals("editor_test"));
             context.waitTicks(50);
             context.runOnClient(client -> {
                 if (ClientGameState.inGame() || ClientUiState.lastError() == null) throw new AssertionError("Error was lost outside a match");
+                var panel = ClientMapEditorState.panel();
+                panel.resize(panel.width, panel.height);
             });
+            context.waitTick();
             context.takeScreenshot("editor-persistent-rejection");
             context.runOnClient(client -> {
                 click(client.gui.screen(), "hud.veiled.notification.dismiss");
                 if (ClientUiState.lastError() != null) throw new AssertionError("Error dismissal failed");
                 client.gui.setScreen(null);
+            });
+            world.runOnServer(server -> ServerPlayNetworking.send(server.getPlayerList().getPlayers().getFirst(),
+                new ActionResultPayload("gameplay_test", false, "screen.veiled.map_editor.title", List.of(),
+                    "screen.veiled.map_editor.stale_confirmation", List.of(), List.of())));
+            context.waitFor(client -> client.gui.screen() instanceof VeiledErrorScreen);
+            context.runOnClient(client -> {
+                var inbox = (VeiledErrorScreen) client.gui.screen();
+                long selected = inbox.selectedNoticeId();
+                long other = ClientUiState.showError("gameplay_test", Component.literal("Second operation"),
+                    Component.literal("A different cause"), List.of(Component.literal("Details\n".repeat(150))));
+                inbox.tick();
+                if (inbox.selectedNoticeId() != selected || ClientUiState.errorCount() != 2)
+                    throw new AssertionError("New error changed the selected notice or replaced an existing error");
+                inbox.onClose();
+                if (ClientUiState.errorCount() != 2) throw new AssertionError("Escape acknowledged errors");
+                client.gui.setScreen(new VeiledErrorScreen(null));
+                inbox = (VeiledErrorScreen) client.gui.screen();
+                if (inbox.selectedNoticeId() != other) throw new AssertionError("Inbox did not select the expected error");
+                for (int[] size : new int[][]{{320, 240}, {426, 240}, {640, 360}}) {
+                    inbox.resize(size[0], size[1]);
+                    assertBounds(inbox);
+                    inbox.mouseScrolled(50, 50, 0, -100);
+                }
+                click(inbox, "hud.veiled.notification.dismiss");
+                if (ClientUiState.errorCount() != 1 || ClientUiState.lastError().id() != selected)
+                    throw new AssertionError("Dismiss removed a different error");
+                click(inbox, "hud.veiled.notification.dismiss");
+                if (ClientUiState.errorCount() != 0) throw new AssertionError("Final error was not acknowledged");
             });
             world.runOnServer(server -> ServerRuntime.get(server).cancelMapEditor(server.getPlayerList().getPlayers().getFirst()));
             context.waitFor(client -> ClientMapEditorState.view() == null && ClientInventoryPolicyState.restricted());

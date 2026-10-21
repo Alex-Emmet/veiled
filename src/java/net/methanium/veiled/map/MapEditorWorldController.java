@@ -301,7 +301,9 @@ public final class MapEditorWorldController {
                             catch (RuntimeException failure) {
                                 runtimes.remove(editor.getUUID(), work.runtime);
                                 maps.abandonStaleSession(editor.getUUID());
-                                editor.sendSystemMessage(Component.translatable("command.veiled.map.editor_open_failed", String.valueOf(failure.getMessage())));
+                                net.methanium.veiled.network.VeiledNetworking.sendFailure(editor, "prepare_editor",
+                                    new net.methanium.veiled.server.diagnostic.OperationContext("error.veiled.operation.prepare_editor",
+                                        java.util.List.of(work.mapId)), failure);
                             }
                         }
                     } else work.open.accept(work.runtime);
@@ -312,9 +314,12 @@ public final class MapEditorWorldController {
                 }
             } catch (RuntimeException failure) {
                 net.methanium.veiled.Veiled.LOGGER.error("Could not prepare editor world for {}", work.mapId, failure);
-                work.editor.sendSystemMessage(Component.translatable(
-                    work.prepare ? "command.veiled.map.editor_open_failed" : "command.veiled.map.migration_failed",
-                    String.valueOf(failure.getMessage())));
+                for (var editor : work.waiting.values()) {
+                    if (server.getPlayerList().getPlayer(editor.getUUID()) == editor)
+                        net.methanium.veiled.network.VeiledNetworking.sendFailure(editor, "prepare_editor",
+                            new net.methanium.veiled.server.diagnostic.OperationContext("error.veiled.operation.prepare_editor",
+                                java.util.List.of(work.mapId)), failure);
+                }
             }
             if (work.runtime != null && runtimes.snapshot().containsValue(work.runtime)) continue;
             var abandoned = maps.workspace(work.mapId);
@@ -363,6 +368,7 @@ public final class MapEditorWorldController {
     }
 
     private CompletableFuture<Void> beginSave(ServerPlayer editor, MapDefinition definition, MapSaveTransaction.SaveKind kind, boolean exitAfterSave) {
+        long publicationStarted = System.nanoTime();
         var workspace = maps.workspaceFor(editor.getUUID());
         workspace.beginSave();
         maps.publishWorkspaceChanged(workspace);
@@ -385,7 +391,8 @@ public final class MapEditorWorldController {
                 if (kind == MapSaveTransaction.SaveKind.PUBLISHED) {
                     long start = System.nanoTime();
                     var report = new net.methanium.veiled.acoustic.AcousticMapValidator().validate(definition, topology);
-                    if (!report.valid()) throw VeiledOperationException.translatedSummary("error.veiled.map.publish_blocked", blockingMessages(report));
+                    if (!report.valid()) throw new net.methanium.veiled.map.validation.MapCompilationException(report.issues());
+                    workspace.clearCompilationIssues();
                     net.methanium.veiled.Veiled.LOGGER.info("Map {} validation completed in {} ms", definition.id(), (System.nanoTime() - start) / 1_000_000.0);
                 }
                 workspace.saveStage(EditorSaveState.FLUSHING);
@@ -404,7 +411,19 @@ public final class MapEditorWorldController {
                 workspace.saveStage(EditorSaveState.COPYING);
                 return result;
             }, server);
-            save.result = save.result.whenComplete((ignored, failure) -> {
+            save.result = save.result.whenCompleteAsync((ignored, failure) -> {
+                if (kind == MapSaveTransaction.SaveKind.PUBLISHED) {
+                    if (failure == null) workspace.clearCompilationIssues();
+                    else if (net.methanium.veiled.server.diagnostic.FailureCauses.unwrap(failure)
+                            instanceof net.methanium.veiled.map.validation.MapCompilationException compilation) {
+                        workspace.recordCompilationIssues(request.documentRevision(), request.worldRevision(), compilation.issues());
+                    }
+                    long elapsed = System.nanoTime() - publicationStarted;
+                    net.methanium.veiled.debug.performance.PerformanceRegistry.shared.recordWall(
+                        net.methanium.veiled.debug.performance.PerformanceStage.MAP_PUBLICATION, elapsed);
+                    if (failure == null) net.methanium.veiled.debug.performance.PerformanceRegistry.shared.publicationCommitted(
+                        definition.id(), definition.revision(), elapsed);
+                }
                 pendingSaves.remove(id, save);
                 if (failure != null && definition.equals(repository.getEditable(definition.id())))
                     workspace.markSaved(definition.revision(), runtimes.worldRevision(runtime));
@@ -427,22 +446,18 @@ public final class MapEditorWorldController {
                         throw committed;
                     }
                 }
-            });
+            }, server);
             return save.result;
         } catch (RuntimeException failure) {
             pendingSaves.remove(id, save);
+            if (net.methanium.veiled.server.diagnostic.FailureCauses.unwrap(failure)
+                    instanceof net.methanium.veiled.map.validation.MapCompilationException compilation) {
+                workspace.recordCompilationIssues(request.documentRevision(), request.worldRevision(), compilation.issues());
+            }
             workspace.endSave();
             maps.publishWorkspaceChanged(workspace);
             throw failure;
         }
-    }
-
-    private static java.util.List<Component> blockingMessages(
-            net.methanium.veiled.map.validation.ValidationReport report) {
-        return report.issues().stream()
-            .filter(issue -> issue.severity() == net.methanium.veiled.map.validation.IssueSeverity.ERROR)
-            .map(issue -> (Component) Component.translatable(issue.translationKey(), issue.arguments().toArray()))
-            .toList();
     }
 
     private void requireSaveStillCurrent(MapSaveRequest request) {

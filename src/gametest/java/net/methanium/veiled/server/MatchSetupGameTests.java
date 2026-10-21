@@ -18,6 +18,63 @@ import net.methanium.veiled.network.view.MatchSetupIssueView;
 import net.minecraft.gametest.framework.GameTestHelper;
 
 public final class MatchSetupGameTests {
+    @GameTest public void compatibilityCacheTracksEffectiveRulesMapsAndRolePools(GameTestHelper helper) throws Exception {
+        var manager = ServerRuntime.get(helper.getLevel().getServer());
+        var previous = manager.waitingConfig();
+        var path = FabricLoader.getInstance().getConfigDir().resolve("veiled/waiting.json");
+        boolean existed = Files.exists(path);
+        byte[] original = existed ? Files.readAllBytes(path) : null;
+        String id = "synergy_" + UUID.randomUUID().toString().replace("-", "");
+        var origin = new PositionRegion(0, 80, 0, 0, 0, 1);
+        var defaults = net.methanium.veiled.config.GameConfigBuilder.from(GameConfigs.standard());
+        String interval = net.methanium.veiled.config.role.CoreRoleRuleSettings.PLAGUE_INFECTION_INTERVAL.id();
+        defaults.setRoleRule(interval, "0");
+        var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id,
+            new CircularPlayArea(0, 0, 3), new VerticalPlayBounds(70, 90), origin,
+            List.of(new net.methanium.veiled.map.PlayerSlot(origin, origin)), List.of(origin), defaults.build(), 1, origin);
+        defaults.setRoleRule(interval, "2");
+        var other = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id + "_other", id, id + "_other",
+            map.playArea(), map.verticalBounds(), origin, map.playerSlots(), map.executionPositions(), defaults.build(), 1, origin);
+        manager.maps().save(map);
+        manager.maps().save(other);
+        var pool = java.util.Set.of("exorcist", "sage", "monk", "soldier", "chef", "washerwoman", "empath", "plaguebearer");
+        var configuration = new net.methanium.veiled.game.role.RosterConfiguration(
+            new net.methanium.veiled.game.role.RosterCounts(3, 0, 0, 1), pool);
+        try {
+            manager.configuration.waitingConfig = new WaitingConfig(null, previous.roster(), GameConfigOverrides.none());
+            helper.assertFalse(hasExorcistWarning(manager.configuration.roleSynergyIssues(configuration, 4)),
+                "Without a map, rule-dependent analysis must remain unresolved");
+            manager.selectMap(id, true);
+            var warnings = manager.configuration.roleSynergyIssues(configuration, 4);
+            helper.assertTrue(hasExorcistWarning(warnings), "Initial-only infection cannot be suppressed after the first night");
+            helper.assertTrue(warnings == manager.configuration.roleSynergyIssues(configuration, 4), "Repeated analysis must reuse cached findings");
+            long revision = manager.rosterSetupView().revision();
+            manager.setGameOverride(interval, "2");
+            helper.assertFalse(hasExorcistWarning(manager.configuration.roleSynergyIssues(configuration, 4)),
+                "Changing an effective role rule must recompute warnings");
+            helper.assertTrue(manager.rosterSetupView().revision() > revision, "Rule changes must refresh the roster setup view");
+            manager.selectMap(id, true);
+            helper.assertTrue(hasExorcistWarning(manager.configuration.roleSynergyIssues(configuration, 4)), "Clearing overrides must restore the warning");
+            manager.selectMap(other.id(), true);
+            helper.assertFalse(hasExorcistWarning(manager.configuration.roleSynergyIssues(configuration, 4)), "Map defaults must participate in the cache key");
+            var changedPool = new java.util.HashSet<>(pool);
+            changedPool.remove("plaguebearer");
+            changedPool.add("general");
+            var changed = new net.methanium.veiled.game.role.RosterConfiguration(configuration.publicCounts(), changedPool);
+            helper.assertTrue(hasExorcistWarning(manager.configuration.roleSynergyIssues(changed, 4)), "Role-pool changes must not reuse previous findings");
+        } finally {
+            manager.configuration.waitingConfig = previous;
+            if (existed) Files.write(path, original); else Files.deleteIfExists(path);
+            manager.maps().delete(id);
+            manager.maps().delete(other.id());
+        }
+        helper.succeed();
+    }
+
+    private static boolean hasExorcistWarning(List<net.methanium.veiled.game.role.synergy.RoleSynergyIssue> issues) {
+        return issues.stream().anyMatch(issue -> issue.roleId().equals("exorcist"));
+    }
+
     @GameTest public void projectionMatchesPreflightAndMapSwitchPersistsAtomically(GameTestHelper helper) throws Exception {
         var manager = ServerRuntime.get(helper.getLevel().getServer());
         var previous = manager.waitingConfig();
@@ -76,7 +133,7 @@ public final class MatchSetupGameTests {
             var before = manager.waitingConfig();
             byte[] persisted = Files.readAllBytes(path);
             try { manager.selectMap("missing_" + id, true); throw new AssertionError("Missing map must reject selection"); }
-            catch (IllegalArgumentException expectedFailure) {
+            catch (VeiledOperationException expectedFailure) {
                 helper.assertTrue(manager.waitingConfig().equals(before), "Rejected switch must retain all waiting state");
                 helper.assertTrue(java.util.Arrays.equals(persisted, Files.readAllBytes(path)), "Rejected switch must not persist a partial config");
             }

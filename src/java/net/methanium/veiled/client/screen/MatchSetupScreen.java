@@ -200,8 +200,12 @@ public final class MatchSetupScreen extends Screen implements MatchSetupViewCons
             graphics.disableScissor();
         }
         var view = ClientMatchSetupState.view();
-        graphics.text(font, Component.translatable(view.ready() ? "screen.veiled.setup.configuration_ready" : "screen.veiled.setup.cannot_start"),
-            x, height - 88, view.ready() ? 0xFF55FF55 : 0xFFFF5555, false);
+        boolean ready = view.ready();
+        boolean warnings = view.issues().stream().anyMatch(issue -> issue.severity() == IssueSeverity.WARNING);
+        String statusKey = !ready ? "screen.veiled.setup.cannot_start"
+            : warnings ? "screen.veiled.setup.ready_with_warnings" : "screen.veiled.setup.configuration_ready";
+        graphics.text(font, Component.translatable(statusKey), x, height - 88,
+            !ready ? 0xFFFF5555 : warnings ? 0xFFFFFF55 : 0xFF55FF55, false);
         var issue = firstIssue();
         if (issue != null) {
             var message = MatchSetupIssueText.message(issue);

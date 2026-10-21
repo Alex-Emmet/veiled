@@ -69,6 +69,10 @@ public final class WorldPreparationService {
 
     private ChunkPreparationHandle loadChunks(ServerLevel level, java.util.List<Long> requiredChunks,
             java.util.function.Function<ChunkPos, CompletableFuture<?>> request) {
+        return loadChunks(level, requiredChunks, request, ignored -> {});
+    }
+    private ChunkPreparationHandle loadChunks(ServerLevel level, java.util.List<Long> requiredChunks,
+            java.util.function.Function<ChunkPos, CompletableFuture<?>> request, java.util.function.LongConsumer onChunkReady) {
         if (!level.getServer().isSameThread()) throw new IllegalStateException("Chunk preparation requires server thread");
         Set<Long> added = new HashSet<>();
         var completed = new java.util.concurrent.atomic.AtomicInteger();
@@ -87,18 +91,18 @@ public final class WorldPreparationService {
                         throw new IllegalStateException("Could not prepare map chunk " + pos + ": " + chunk.getError());
                     }
                 });
-            }, completed::incrementAndGet);
+            }, completed::incrementAndGet, onChunkReady);
         queue.future().whenComplete((ignored, failure) -> {
             net.methanium.veiled.debug.performance.PerformanceRegistry.shared.recordWall(
                 net.methanium.veiled.debug.performance.PerformanceStage.CHUNK_PREPARE, System.nanoTime() - started);
-            if (failure != null) result.completeExceptionally(failure);
+            if (failure != null) { lease.release(); result.completeExceptionally(failure); }
             else result.complete(lease);
         });
         result.whenCompleteAsync((ignored, failure) -> {
             if (failure != null) { queue.cancel(); lease.release(); }
         }, level.getServer());
         queue.pump();
-        return new ChunkPreparationHandle(requiredChunks.size(), completed, lease, result);
+        return new ChunkPreparationHandle(requiredChunks.size(), completed, lease, result, queue::cancel);
     }
 
     int ticketOwnerCount(ServerLevel level) {
@@ -120,10 +124,30 @@ public final class WorldPreparationService {
     public ChunkPreparationHandle prepareAcousticAreaAsync(ServerLevel level, MapDefinition map) {
         return loadChunks(level, matchChunks(map));
     }
+    public ChunkPreparationHandle prepareRequiredChunks(ServerLevel level, Set<Long> chunks) { return loadChunks(level, chunks); }
 
     public ChunkPreparationHandle prepareMatch(ServerLevel level, MapDefinition map) {
         return loadChunks(level, planMatchChunks(map).ordered(), pos -> level.getChunkSource().addTicketAndLoadWithRadius(
             preparationTicket, pos, PREPARATION_TICKET_RADIUS));
+    }
+
+    public MatchChunkPreparation prepareMatchStaged(ServerLevel level, MapDefinition map) {
+        return prepareMatchStaged(level, planMatchChunks(map), pos -> level.getChunkSource().addTicketAndLoadWithRadius(
+            preparationTicket, pos, PREPARATION_TICKET_RADIUS));
+    }
+    MatchChunkPreparation prepareMatchStaged(ServerLevel level, MatchChunkPlan plan,
+            java.util.function.Function<ChunkPos, CompletableFuture<?>> request) {
+        long started = System.nanoTime();
+        var tracker = new ChunkReadinessTracker(plan);
+        tracker.readiness().initialReady().whenComplete((ignored, failure) -> net.methanium.veiled.debug.performance.PerformanceRegistry.shared.recordWall(
+            net.methanium.veiled.debug.performance.PerformanceStage.CHUNK_INITIAL_READINESS, System.nanoTime() - started));
+        tracker.readiness().phaseReady().whenComplete((ignored, failure) -> net.methanium.veiled.debug.performance.PerformanceRegistry.shared.recordWall(
+            net.methanium.veiled.debug.performance.PerformanceStage.CHUNK_PHASE_READINESS, System.nanoTime() - started));
+        tracker.readiness().allReady().whenComplete((ignored, failure) -> net.methanium.veiled.debug.performance.PerformanceRegistry.shared.recordWall(
+            net.methanium.veiled.debug.performance.PerformanceStage.CHUNK_BACKGROUND_PREPARE, System.nanoTime() - started));
+        var handle = loadChunks(level, plan.ordered(), request, tracker::completed);
+        handle.future().whenComplete((ignored, failure) -> { if (failure != null) tracker.fail(failure); });
+        return new MatchChunkPreparation(tracker.readiness(), handle);
     }
 
     public MatchChunkPlan planMatchChunks(MapDefinition map) {

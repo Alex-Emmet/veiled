@@ -47,7 +47,13 @@ public final class RoleRuleSetting<T> {
     public GameSettingType type() { return type; }
     public Class<T> valueType() { return valueType; }
     public T standardValue() { return standardValue; }
-    public T parse(String raw) { return parser.apply(raw); }
+    public T parse(String raw) {
+        try { return parser.apply(raw); }
+        catch (IllegalArgumentException invalid) {
+            throw new net.methanium.veiled.config.ConfigValidationException(List.of(
+                new ConfigValidationIssue("invalid_input", id, id, raw)));
+        }
+    }
     public String format(T value) { return formatter.apply(value); }
     public T configuredValue(RoleRuleConfig config) {
         String raw = config.raw(id);

@@ -3,6 +3,7 @@ package net.methanium.veiled.debug.performance;
 import java.util.EnumMap;
 import java.util.ArrayDeque;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.LongAccumulator;
 import java.util.concurrent.atomic.LongAdder;
 
@@ -35,6 +36,28 @@ public final class PerformanceRegistry {
     private volatile EnumMap<PerformanceStage, Metric> wall = metrics();
     private volatile EnumMap<PerformanceCounter, LongAdder> counters = counters();
     private final ArrayDeque<StartupTrace.Snapshot> traces = new ArrayDeque<>();
+    private final ArrayDeque<PublicationReport> publications = new ArrayDeque<>();
+    private final EnumMap<PerformanceGauge, Long> gauges = new EnumMap<>(PerformanceGauge.class);
+    private final EnumMap<PerformanceGauge, Map<String, Long>> ownedGauges = new EnumMap<>(PerformanceGauge.class);
+    public synchronized void gauge(PerformanceGauge gauge, long value) { gauges.put(gauge, value); }
+    public synchronized void gauge(PerformanceGauge gauge, String owner, long value) {
+        var values = ownedGauges.computeIfAbsent(gauge, ignored -> new java.util.HashMap<>());
+        if (value == 0) values.remove(owner); else values.put(owner, value);
+        gauges.put(gauge, values.values().stream().mapToLong(Long::longValue).sum());
+    }
+    public synchronized void retainPublication(PublicationReport report) {
+        publications.removeIf(value -> value.mapId().equals(report.mapId()) && value.revision() == report.revision());
+        if (publications.size() == 32) publications.removeFirst();
+        publications.addLast(report);
+    }
+    public synchronized void navigationArtifactBytes(String mapId, long revision, long bytes) {
+        var report = publications.stream().filter(value -> value.mapId().equals(mapId) && value.revision() == revision).findFirst();
+        report.ifPresent(value -> retainPublication(value.withArtifactBytes(bytes)));
+    }
+    public synchronized void publicationCommitted(String mapId, long revision, long wallNanos) {
+        var report = publications.stream().filter(value -> value.mapId().equals(mapId) && value.revision() == revision).findFirst();
+        report.ifPresent(value -> retainPublication(value.committed(wallNanos)));
+    }
     private volatile boolean detailed = Boolean.getBoolean("veiled.performance.detailed");
 
     private static EnumMap<PerformanceStage, Metric> metrics() {
@@ -59,7 +82,7 @@ public final class PerformanceRegistry {
         traces.addLast(trace);
     }
     public synchronized void reset() {
-        execution = metrics(); queue = metrics(); wall = metrics(); counters = counters(); traces.clear();
+        execution = metrics(); queue = metrics(); wall = metrics(); counters = counters(); traces.clear(); publications.clear(); gauges.clear(); ownedGauges.clear();
     }
     private static java.util.Map<PerformanceStage, PerformanceSnapshot.Metric> copy(EnumMap<PerformanceStage, Metric> source) {
         var result = new EnumMap<PerformanceStage, PerformanceSnapshot.Metric>(PerformanceStage.class);
@@ -67,8 +90,13 @@ public final class PerformanceRegistry {
         return result;
     }
     public synchronized PerformanceSnapshot snapshot() {
+        long peakHeap = java.lang.management.ManagementFactory.getMemoryPoolMXBeans().stream()
+            .filter(pool -> pool.getType() == java.lang.management.MemoryType.HEAP)
+            .mapToLong(pool -> pool.getPeakUsage().getUsed()).sum();
+        gauges.put(PerformanceGauge.PEAK_HEAP_BYTES, peakHeap);
         var counts = new EnumMap<PerformanceCounter, Long>(PerformanceCounter.class);
         counters.forEach((key, value) -> counts.put(key, value.sum()));
-        return new PerformanceSnapshot(copy(execution), copy(queue), copy(wall), List.copyOf(traces), counts);
+        return new PerformanceSnapshot(copy(execution), copy(queue), copy(wall), List.copyOf(traces), counts,
+            List.copyOf(publications), Map.copyOf(gauges));
     }
 }

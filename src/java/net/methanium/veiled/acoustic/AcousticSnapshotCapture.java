@@ -42,6 +42,7 @@ public final class AcousticSnapshotCapture {
             long packed = SectionPos.asLong(x, y, z);
             var cached = previous.get(packed);
             if (cached != null && !dirty.contains(packed)) {
+                store.snapshots.reused(packed);
                 sections.put(packed, cached); next++; reused++; continue;
             }
             var chunk = level.getChunkSource().getChunkNow(x, z);
@@ -65,7 +66,7 @@ public final class AcousticSnapshotCapture {
             net.methanium.veiled.debug.performance.PerformanceCounter.ACOUSTIC_REUSED_SECTIONS, reused);
         if (store != null && store.dirty.revision() == revision.worldRevision()) {
             store.snapshots.replace(revision, result);
-            store.dirty.markPublished();
+            store.dirty.markCapturedRevision();
         }
         return result;
     }

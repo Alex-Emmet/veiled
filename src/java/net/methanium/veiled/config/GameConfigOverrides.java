@@ -9,7 +9,7 @@ public record GameConfigOverrides(
     Integer configuredExecutionSlots, Integer deadYesVoteLimit,
     Long gameEndTicks, Long nominationDelayTicks, Long executionPositioningTicks,
     Long executionIntervalTicks, Long triggeredPromptTimeoutTicks, Long eventSplashTicks,
-    Long votingPopupTicks, Long actionRejectedPopupTicks,
+    Long votingPopupTicks,
     Integer maxNominationsByPlayer, Integer maxNominationsOfPlayer, Integer maxEarlyEndCallsByPlayer,
     Long earlyEndVoteTicks,
     Double defenderVoiceGain,
@@ -36,7 +36,7 @@ public record GameConfigOverrides(
         builder.gameEndTicks = config.gameEndTicks(); builder.nominationDelayTicks = config.nominationDelayTicks();
         builder.executionPositioningTicks = config.executionPositioningTicks(); builder.executionIntervalTicks = config.executionIntervalTicks();
         builder.triggeredPromptTimeoutTicks = config.triggeredPromptTimeoutTicks(); builder.eventSplashTicks = config.eventSplashTicks();
-        builder.votingPopupTicks = config.votingPopupTicks(); builder.actionRejectedPopupTicks = config.actionRejectedPopupTicks();
+        builder.votingPopupTicks = config.votingPopupTicks();
         builder.maxNominationsByPlayer = config.maxNominationsByPlayer(); builder.maxNominationsOfPlayer = config.maxNominationsOfPlayer();
         builder.maxEarlyEndCallsByPlayer = config.maxEarlyEndCallsByPlayer(); builder.earlyEndVoteTicks = config.earlyEndVoteTicks();
         builder.defenderVoiceGain = config.defenderVoiceGain();

@@ -17,6 +17,31 @@ public final class MapEditorWorkspace {
     private EditorSaveState saveState = EditorSaveState.IDLE;
     private long stageStarted;
     private long savedWorldRevision;
+    private CompilationDiagnostics compilationDiagnostics;
+
+    public record CompilationDiagnostics(long documentRevision, long worldRevision,
+            List<net.methanium.veiled.map.validation.ValidationIssue> issues) {
+        public CompilationDiagnostics { issues = List.copyOf(issues); }
+        public boolean appliesTo(long documentRevision, long worldRevision) {
+            return this.documentRevision == documentRevision && this.worldRevision == worldRevision;
+        }
+    }
+
+    public void recordCompilationIssues(long documentRevision, long worldRevision,
+            List<net.methanium.veiled.map.validation.ValidationIssue> issues) {
+        compilationDiagnostics = new CompilationDiagnostics(documentRevision, worldRevision, issues);
+        document.refreshPresentation();
+    }
+
+    public List<net.methanium.veiled.map.validation.ValidationIssue> compilationIssues(long documentRevision, long worldRevision) {
+        return compilationDiagnostics != null && compilationDiagnostics.appliesTo(documentRevision, worldRevision)
+            ? compilationDiagnostics.issues() : List.of();
+    }
+
+    public void clearCompilationIssues() {
+        compilationDiagnostics = null;
+        document.refreshPresentation();
+    }
 
     public MapEditorWorkspace(UUID id, MapEditorDocument document) {
         this.id = id;

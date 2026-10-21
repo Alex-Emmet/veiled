@@ -32,8 +32,9 @@ public final class MapEditorViewProjector {
             map.executionPositions().stream().map(MapEditorViewProjector::region).toList(),
             status.validation().issues().stream().map(issue ->
                 new MapEditorIssueView(issue.severity(), issue.code(), issue.path(), issue.arguments(),
+                    issue.code().startsWith("map.acoustic.") ? "acoustics" : issue.code().startsWith("map.navigation.") ? "navigation" :
                     issue.code().startsWith("map.world.") ? "world" : issue.code().startsWith("map.position.") ? "geometry" : "definition",
-                    EditorTargetProjection.fromValidationPath(issue.path()))).toList(),
+                    EditorTargetProjection.fromValidationPath(issue.path()), issue.location())).toList(),
             region(map.meetingArea()), status.dirty(), status.canUndo(), status.canRedo(),
              net.methanium.veiled.config.GameSettingCatalog.all().stream().collect(
                  java.util.stream.Collectors.toMap(net.methanium.veiled.config.GameSettingDefinition::id,

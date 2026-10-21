@@ -1,0 +1,15 @@
+package net.methanium.veiled.client;
+
+import java.util.List;
+import net.minecraft.network.chat.Component;
+
+public final class SynergyIssueText {
+    private SynergyIssueText() {}
+
+    public static Component message(String code, List<String> arguments) {
+        Object[] localized = arguments.toArray();
+        if (code.startsWith("roster.synergy.") && localized.length > 0)
+            localized[0] = ClientText.role(arguments.getFirst());
+        return Component.translatable("validation.veiled." + code, localized);
+    }
+}

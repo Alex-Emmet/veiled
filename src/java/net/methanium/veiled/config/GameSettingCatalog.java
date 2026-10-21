@@ -20,7 +20,7 @@ public final class GameSettingCatalog {
     public static List<GameSettingDefinition> all() { return ALL; }
     public static GameSettingDefinition require(String id) {
         var definition = BY_ID.get(id);
-        if (definition == null) throw new IllegalArgumentException("Unknown game setting: " + id);
+        if (definition == null) throw new ConfigValidationException(List.of(new ConfigValidationIssue("unknown_setting", id, id)));
         return definition;
     }
 

@@ -26,7 +26,9 @@ public final class RosterSetupViewCodecGameTests {
             List.of(new RosterPresetOptionView("auto_standard", true, 5, 15)),
             List.of(new RoleSetupArchetypeView("VILLAGER", 6, 11)),
             List.of(new RoleSetupEntryView(role, true, false, false)),
-            List.of(new RoleSetupIssueView(RoleSetupIssueSeverity.ERROR, "roster.player_count", List.of("6", "5"))));
+            List.of(new RoleSetupIssueView(RoleSetupIssueSeverity.ERROR, "roster.player_count", List.of("6", "5")),
+                new RoleSetupIssueView(RoleSetupIssueSeverity.WARNING,
+                    "roster.synergy.minimum_players.unusable.guaranteed", List.of("scarlet_woman", "5"))));
         RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(),
             helper.getLevel().registryAccess());
 
@@ -34,6 +36,12 @@ public final class RosterSetupViewCodecGameTests {
         RosterSetupView decoded = RosterSetupViewCodec.CODEC.decode(buffer);
 
         if (!original.equals(decoded)) throw new AssertionError("Role setup view codec changed fields");
+        helper.assertTrue(!decoded.valid(), "Errors must remain blocking alongside warnings");
+        var warningOnly = new RosterSetupView(43L, null, 4, List.of(), List.of(), List.of(),
+            List.of(original.issues().getLast()));
+        RosterSetupViewCodec.CODEC.encode(buffer, warningOnly);
+        helper.assertTrue(RosterSetupViewCodec.CODEC.decode(buffer).valid(), "Warnings alone must remain valid");
+        buffer.release();
         helper.succeed();
     }
 

@@ -114,13 +114,22 @@ public final class VeiledClientNetworking {
                 if (!payload.success()) {
                     if (payload.action().equals("start_match") && context.client().gui.screen()
                             instanceof net.methanium.veiled.client.screen.MatchSetupScreen setup) setup.startRejected();
-                    ClientUiState.showError(payload.action(),
-                        Component.translatableWithFallback(
-                            payload.messageKey(),
-                            Component.translatable("error.veiled.action_rejected").getString(), payload.arguments().toArray()),
-                        actionRejectedPopupTicks()
-                    );
+                    var details = new java.util.ArrayList<Component>();
+                    for (var issue : payload.details()) {
+                        details.add(diagnosticText(issue.translationKey(), issue.arguments()));
+                        if (!issue.path().isBlank()) details.add(Component.literal(issue.path()));
+                        if (issue.location() != null) details.add(Component.translatable("hud.veiled.notification.location",
+                            issue.location().x(), issue.location().y(), issue.location().z()));
+                    }
+                    ClientUiState.showError(payload.action(), diagnosticText(payload.operationKey(), payload.operationArguments()),
+                        diagnosticText(payload.messageKey(), payload.arguments()), details);
                     if (context.client().gui.screen() instanceof LiveVeiledScreen live) live.actionRejected(payload.action());
+                    var view = ClientGameState.view();
+                    if (context.client().gui.screen() == null
+                            && (view == null || view.vote() == null)
+                            && !ClientNightInput.from(view).pending()) {
+                        context.client().gui.setScreen(new net.methanium.veiled.client.screen.VeiledErrorScreen(null));
+                    }
                 }
             })
         );
@@ -136,10 +145,8 @@ public final class VeiledClientNetworking {
             }));
     }
 
-    private static long actionRejectedPopupTicks() {
-        PlayerGameView view = ClientGameState.view();
-        return view == null || view.clientTiming() == null
-            ? net.methanium.veiled.config.VeiledTicks.seconds(2)
-            : view.clientTiming().actionRejectedPopupTicks();
+    private static Component diagnosticText(String key, java.util.List<String> arguments) {
+        return Component.translatableWithFallback(key,
+            Component.translatable("error.veiled.operation_failed").getString(), arguments.toArray());
     }
 }

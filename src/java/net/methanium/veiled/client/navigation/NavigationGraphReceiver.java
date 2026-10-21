@@ -22,6 +22,26 @@ public final class NavigationGraphReceiver {
     private NavigationGraphReceiver() {}
     public static void register() {
         ClientNavigationService.register();
+        net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback.EVENT.register((dispatcher, registries) -> {
+            var commands = net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal("veiled-client-performance");
+            commands.then(net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal("reset").executes(context -> {
+                net.methanium.veiled.debug.performance.PerformanceRegistry.shared.reset();
+                context.getSource().sendFeedback(net.minecraft.network.chat.Component.literal("Client performance measurements reset"));
+                return 1;
+            }));
+            commands.then(net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal("export").executes(context -> {
+                var snapshot = net.methanium.veiled.debug.performance.PerformanceRegistry.shared.snapshot();
+                var directory = net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("debug/veiled/performance-client");
+                worker.supplyTimed(PerformanceStage.NAVIGATION_ARTIFACT_WRITE,
+                    () -> net.methanium.veiled.debug.performance.PerformanceReportWriter.write(directory, snapshot))
+                    .whenComplete((path, failure) -> Minecraft.getInstance().execute(() -> {
+                        if (failure == null) context.getSource().sendFeedback(net.minecraft.network.chat.Component.literal("Client performance report: " + path));
+                        else context.getSource().sendError(net.minecraft.network.chat.Component.literal("Could not export client performance report"));
+                    }));
+                return 1;
+            }));
+            dispatcher.register(commands);
+        });
         ClientPlayNetworking.registerGlobalReceiver(NavigationManifestPayload.TYPE,
             (payload, context) -> context.client().execute(() -> receive(payload)));
         ClientPlayNetworking.registerGlobalReceiver(NavigationGraphFragmentPayload.TYPE,
@@ -68,8 +88,8 @@ public final class NavigationGraphReceiver {
                 }));
         } catch (IllegalArgumentException failure) { transfer = null; }
     }
-    private static void install(NavigationManifestPayload current, NavigationGraph graph) {
-        if (graph.revision() != current.revision()) { retryAt = ticks + 400; return; }
+    private static void install(NavigationManifestPayload current, PreparedNavigationGraph graph) {
+        if (graph.graph().revision() != current.revision()) { retryAt = ticks + 400; return; }
         ready = true;
         ClientNavigationService.install(current.matchId(), current.dimension(), graph);
     }

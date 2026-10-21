@@ -27,7 +27,6 @@ Map game defaults and waiting-room overrides support these identifiers. Waiting-
 | `triggeredPromptTimeoutTicks` | `5s` | match | `setting.veiled.triggered_prompt_timeout_ticks` |
 | `eventSplashTicks` | `3s` | match | `setting.veiled.event_splash_ticks` |
 | `votingPopupTicks` | `1s` | match | `setting.veiled.voting_popup_ticks` |
-| `actionRejectedPopupTicks` | `2s` | match | `setting.veiled.action_rejected_popup_ticks` |
 | `maxNominationsByPlayer` | `3` | match | `setting.veiled.max_nominations_by_player` |
 | `maxNominationsOfPlayer` | `3` | match | `setting.veiled.max_nominations_of_player` |
 | `maxEarlyEndCallsByPlayer` | `1` | match | `setting.veiled.max_early_end_calls_by_player` |

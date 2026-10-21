@@ -19,7 +19,7 @@ class AcousticSectionPlanTest {
     @Test void dirtySectionsIncludeNeighborGeometryAndUnknownWritesInvalidateReuse() {
         var dirty = new DirtySectionTracker();
         assertTrue(dirty.allDirty());
-        dirty.markPublished();
+        dirty.markCapturedRevision();
         dirty.blockChanged(new net.minecraft.core.BlockPos(-1, -1, -1));
         assertEquals(27, dirty.dirtySections().size());
         assertTrue(dirty.dirtySections().contains(net.minecraft.core.SectionPos.asLong(0, 0, 0)));

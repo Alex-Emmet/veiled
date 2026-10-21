@@ -22,6 +22,9 @@ import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.role.RosterConfiguration;
 import net.methanium.veiled.game.role.RosterCounts;
 import net.methanium.veiled.game.role.RosterConfigurationValidator;
+import net.methanium.veiled.game.RoleRuleValues;
+import net.methanium.veiled.game.MatchParameters;
+import net.methanium.veiled.game.role.synergy.RoleSynergyIssue;
 import net.methanium.veiled.network.payload.RolePoolOperation;
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.validation.ValidationIssue;
@@ -37,6 +40,7 @@ final class WaitingConfigurationCoordinator {
     private final GameManager manager;
     WaitingConfig waitingConfig;
     private final Map<ValidationKey, RosterConfigurationValidator.Result> validationCache = new HashMap<>();
+    private final Map<SynergyKey, List<RoleSynergyIssue>> synergyCache = new HashMap<>();
     private long roleSetupRevision;
     private net.methanium.veiled.network.view.BookReferenceView cachedBookReference;
     private long gameSettingsRevision;
@@ -47,11 +51,13 @@ final class WaitingConfigurationCoordinator {
     private int previousParticipantCount = -1;
     private boolean roleSetupDirty;
     private record ValidationKey(RosterCounts counts, int playerCount, List<String> roleIds) {}
+    private record SynergyKey(ValidationKey roster, RoleRuleValues rules) {}
 
     WaitingConfigurationCoordinator(GameManager manager) { this.manager = manager; }
 
     void flushRoleSetupChanges() {
         if (!manager.isWaitingOperational()) return;
+        long revisionBefore = roleSetupRevision;
         var participants = manager.waitingPlayerStatuses();
         if (!participants.equals(previousParticipants)) {
             previousParticipants = participants;
@@ -62,10 +68,8 @@ final class WaitingConfigurationCoordinator {
         }
         if (!roleSetupDirty || !manager.isWaitingOperational()) return;
         roleSetupDirty = false;
-        roleSetupRevision++;
-        validationCache.clear();
-        publishRoleSetup();
-        gameSettingsChanged();
+        // Automatic preset adaptation may already have published the complete update.
+        if (roleSetupRevision == revisionBefore) gameSettingsChanged();
     }
 
     void setRoleEnabled(String roleId, boolean enabled) {
@@ -91,9 +95,6 @@ final class WaitingConfigurationCoordinator {
         WaitingConfig candidate = waitingConfig.withRoster(roster);
         ConfigStore.saveWaitingConfig(candidate);
         waitingConfig = candidate;
-        roleSetupRevision++;
-        validationCache.clear();
-        publishRoleSetup();
         gameSettingsChanged();
     }
 
@@ -108,6 +109,23 @@ final class WaitingConfigurationCoordinator {
         return manager.rosterConfigurationValidator.minimumVillagerBurdenerSlots(configuration, playerCount);
     }
 
+    List<RoleSynergyIssue> roleSynergyIssues(RosterConfiguration configuration, int playerCount) {
+        if (!validateRosterConfiguration(configuration, playerCount).valid()) return List.of();
+        RoleRuleValues rules = null;
+        if (waitingConfig.mapId() != null) {
+            var map = manager.maps.get(waitingConfig.mapId());
+            if (map != null) {
+                var effective = GameConfigResolver.resolve(map.gameDefaults(), waitingConfig.gameOverrides());
+                if (GameConfigValidator.issues(effective).isEmpty())
+                    rules = MatchParameters.resolveRoleRules(effective, configuration);
+            }
+        }
+        var key = new SynergyKey(new ValidationKey(configuration.publicCounts(), playerCount,
+            configuration.possibleRoleIds().stream().sorted().toList()), rules);
+        return synergyCache.computeIfAbsent(key,
+            ignored -> manager.roleSynergyValidator.analyze(configuration, playerCount, key.rules()));
+    }
+
     net.methanium.veiled.network.view.RosterSetupView rosterSetupView() {
         manager.requireWaiting();
         RosterConfiguration configuration = waitingConfig.roster().configuration();
@@ -118,10 +136,16 @@ final class WaitingConfigurationCoordinator {
             .map(issue -> new net.methanium.veiled.network.view.RoleSetupIssueView(
                 net.methanium.veiled.network.view.RoleSetupIssueSeverity.ERROR, issue.code(), issue.arguments()))
             .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+        roleSynergyIssues(configuration, playerCount).forEach(warning -> issues.add(
+            new net.methanium.veiled.network.view.RoleSetupIssueView(
+                net.methanium.veiled.network.view.RoleSetupIssueSeverity.WARNING, warning.code(), warning.arguments())));
+        issues.sort(java.util.Comparator.comparing((net.methanium.veiled.network.view.RoleSetupIssueView issue) ->
+            issue.severity() != net.methanium.veiled.network.view.RoleSetupIssueSeverity.ERROR)
+            .thenComparing(net.methanium.veiled.network.view.RoleSetupIssueView::code));
         List<net.methanium.veiled.network.view.RoleSetupArchetypeView> summaries = new ArrayList<>();
         for (var archetype : net.methanium.veiled.game.role.RoleArchetype.values()) {
-            int candidates = (int) selectedRoles.stream().map(manager.content::role)
-                .filter(role -> role.archetype() == archetype).count();
+            int candidates = (int) selectedRoles.stream().map(manager.content.roles()::get)
+                .filter(role -> role != null && role.archetype() == archetype).count();
             summaries.add(new net.methanium.veiled.network.view.RoleSetupArchetypeView(
                 archetype.name(), configuration.publicCounts().get(archetype), candidates));
         }
@@ -249,10 +273,6 @@ final class WaitingConfigurationCoordinator {
         validateWaitingConfiguration(loaded);
         waitingConfig = loaded;
         gameSettingsChanged();
-        roleSetupRevision++;
-        validationCache.clear();
-        publishRoleSetup();
-        publishBookReference();
     }
 
     void saveConfig() {
@@ -328,6 +348,10 @@ final class WaitingConfigurationCoordinator {
     }
 
     void gameSettingsChanged() {
+        roleSetupRevision++;
+        validationCache.clear();
+        synergyCache.clear();
+        publishRoleSetup();
         gameSettingsRevision++;
         if (waitingConfig.mapId() != null) {
             var payload = new net.methanium.veiled.network.payload.GameSettingsPayload(gameSettingsView(), false);

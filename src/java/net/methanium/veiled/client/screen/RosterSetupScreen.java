@@ -135,8 +135,15 @@ public final class RosterSetupScreen extends SetupScreen {
             if (mouseX >= x + i * cell && mouseX < x + (i + 1) * cell && mouseY >= 28 && mouseY < 40)
                 graphics.setTooltipForNextFrame(font, name, mouseX, mouseY);
         }
-        graphics.text(font, Component.translatable(view.valid() ? "screen.veiled.setup.configuration_ready" : "screen.veiled.setup.error_count",
-            view.issues().size()), x, height - 72, view.valid() ? 0xFF55FF55 : 0xFFFF5555, false);
+        long errors = view.issues().stream().filter(issue -> issue.severity()
+            == net.methanium.veiled.network.view.RoleSetupIssueSeverity.ERROR).count();
+        long warnings = view.issues().stream().filter(issue -> issue.severity()
+            == net.methanium.veiled.network.view.RoleSetupIssueSeverity.WARNING).count();
+        Component status = errors > 0 ? Component.translatable("screen.veiled.setup.error_count", errors)
+            : warnings > 0 ? Component.translatable("screen.veiled.setup.warning_count", warnings)
+            : Component.translatable("screen.veiled.setup.configuration_ready");
+        graphics.text(font, status, x, height - 72,
+            errors > 0 ? 0xFFFF5555 : warnings > 0 ? 0xFFFFFF55 : 0xFF55FF55, false);
     }
     private void changeArchetypeCount(RosterSetupView view, RoleArchetype target, int delta) {
         int[] counts = java.util.Arrays.stream(RoleArchetype.values()).mapToInt(archetype -> view.archetypes().stream()

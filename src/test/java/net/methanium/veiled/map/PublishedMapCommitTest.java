@@ -21,10 +21,16 @@ class PublishedMapCommitTest {
         var worlds = (WorldHost) Proxy.newProxyInstance(WorldHost.class.getClassLoader(), new Class<?>[]{WorldHost.class},
             (proxy, method, arguments) -> {
                 calls.add(method.getName());
-                if (method.getName().equals("publishEditorWorld")) {
+                if (method.getName().equals("submitArtifact")) return java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, arguments);
+                if (method.getName().equals("publishEditorWorldAsync")) {
                     assertEquals(MapSaveTransaction.Stage.PREPARED, transactions.loadAll().getFirst().stage());
+                    return java.util.concurrent.CompletableFuture.completedFuture(null);
+                } else if (method.getName().equals("publishMatchTemplateAsync")) {
+                    assertTrue(transactions.loadAll().getFirst().requirements().matchTemplateRequired());
+                    return java.util.concurrent.CompletableFuture.completedFuture(null);
                 } else if (method.getName().equals("publishCompiledAcoustics")) {
-                    assertSame(topology, arguments[1]);
+                    assertSame(topology.grid(), ((AcousticTopology) arguments[1]).grid());
+                    assertTrue(((AcousticTopology) arguments[1]).requiresMatchTemplate());
                     assertEquals("map", calls.get(calls.size() - 2));
                 } else fail("Unexpected world operation " + method.getName());
                 return null;
@@ -35,7 +41,7 @@ class PublishedMapCommitTest {
             assertEquals(MapSaveTransaction.SaveKind.PUBLISHED, transactions.loadAll().getFirst().kind());
             calls.add("map");
         });
-        assertEquals(java.util.List.of("publishEditorWorld", "map", "publishCompiledAcoustics"), calls);
+        assertEquals(java.util.List.of("publishEditorWorldAsync", "publishMatchTemplateAsync", "submitArtifact", "map", "publishCompiledAcoustics"), calls);
         assertTrue(transactions.loadAll().isEmpty());
     }
 
@@ -43,7 +49,11 @@ class PublishedMapCommitTest {
         var artifacts = new AcousticArtifactStore(root.resolve("acoustics"));
         var transactions = new MapSaveTransactionStore(root.resolve("transactions"));
         var worlds = (WorldHost) Proxy.newProxyInstance(WorldHost.class.getClassLoader(), new Class<?>[]{WorldHost.class},
-            (proxy, method, arguments) -> { assertEquals("publishEditorWorld", method.getName()); return null; });
+            (proxy, method, arguments) -> {
+                if (method.getName().equals("submitArtifact")) return java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, arguments);
+                assertTrue(java.util.Set.of("publishEditorWorldAsync", "publishMatchTemplateAsync").contains(method.getName()));
+                return java.util.concurrent.CompletableFuture.completedFuture(null);
+            });
         var topology = AcousticTestGrid.topology(new AcousticGrid(0, 0, 0, 0, 0, 0));
         assertThrows(IllegalStateException.class, () -> new MapRevisionCommitter(worlds, artifacts, transactions)
             .commitPublished(null, MapStoreTest.map("village", 7), topology, () -> { throw new IllegalStateException("map write failed"); }));

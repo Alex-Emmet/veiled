@@ -47,7 +47,7 @@ public final class MapRepository {
 
     public MapDefinition requireEditable(String id) {
         MapDefinition map = getEditable(id);
-        if (map == null) throw new IllegalArgumentException("Unknown map: " + id);
+        if (map == null) throw net.methanium.veiled.server.VeiledOperationException.translated("error.veiled.map.unknown_id", id);
         return map;
     }
 
@@ -59,7 +59,7 @@ public final class MapRepository {
 
     public MapDefinition require(String id) {
         MapDefinition map = maps.get(id);
-        if (map == null) throw new IllegalArgumentException("Unknown map: " + id);
+        if (map == null) throw net.methanium.veiled.server.VeiledOperationException.translated("error.veiled.map.unknown_id", id);
         return map;
     }
 
@@ -72,7 +72,7 @@ public final class MapRepository {
     public MapDefinition getLegacy(String id) { return legacyMaps.get(id); }
     public MapDefinition requireLegacy(String id) {
         MapDefinition map = legacyMaps.get(id);
-        if (map == null) throw new IllegalArgumentException("Unknown legacy map: " + id);
+        if (map == null) throw net.methanium.veiled.server.VeiledOperationException.translated("error.veiled.map.unknown_id", id);
         return map;
     }
     public Collection<MapDefinition> legacyMaps() { return List.copyOf(legacyMaps.values()); }
@@ -83,7 +83,7 @@ public final class MapRepository {
         if (current != null && MapDefinitionMigration.isLegacyWorldReference(current)) return current;
         MapDefinition legacy = legacyMaps.get(id);
         if (legacy != null) return legacy;
-        throw new IllegalArgumentException("Map is not available for migration: " + id);
+        throw net.methanium.veiled.server.VeiledOperationException.translated("error.veiled.map.migration_unavailable", id);
     }
 
     public boolean templateUsedByOtherMap(String templateId, String mapId) {

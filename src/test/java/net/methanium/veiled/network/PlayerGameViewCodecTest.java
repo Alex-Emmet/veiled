@@ -43,7 +43,7 @@ class PlayerGameViewCodecTest {
                     .withExclusions(List.of(new net.methanium.veiled.game.ability.TargetExclusion(nominee,
                         "tooltip.veiled.target.exorcist_previous"))), List.of(nominee)), earlyEnd,
                 new TableLayoutView(8, 2), new MeetingPublicView(MeetingState.DISCUSSION, null, List.of(nominee), 852, 0),
-                new PrivateVoteView(false, 0), new ClientTimingView(60, 20, 40),
+                new PrivateVoteView(false, 0), new ClientTimingView(60, 20),
                 new GameResultView("GOOD", "test", "test", List.of()), List.of(), List.of(), -1);
             RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
             try {

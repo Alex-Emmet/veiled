@@ -28,6 +28,9 @@ public final class MatchSetupViewCodecGameTests {
     }
     @GameTest public void roundTripsNullableSelectionsAndEveryIssueField(GameTestHelper helper) {
         var warning = new MatchSetupIssueView(IssueSeverity.WARNING, "player.roster.offline_explicit", "players", SetupIssueDestination.PARTICIPANTS, List.of("Alice"));
+        var synergy = new MatchSetupIssueView(IssueSeverity.WARNING,
+            "roster.synergy.minimum_players.unusable.guaranteed", "roster", SetupIssueDestination.ROLES,
+            List.of("scarlet_woman", "5"));
         var error = new MatchSetupIssueView(IssueSeverity.ERROR, "map.acoustic.missing", "map", SetupIssueDestination.MAP_MAINTENANCE, List.of("village", "7"));
         var participants = java.util.Arrays.stream(JoinState.values()).map(state -> new LobbyParticipantView(
             java.util.UUID.randomUUID(), state.name(), state, state != JoinState.EXPLICIT_YES, state.participates(state != JoinState.EXPLICIT_YES))).toList();
@@ -35,7 +38,7 @@ public final class MatchSetupViewCodecGameTests {
             new MatchSetupMapView("monastery", "Monastery", 12, 3, true, List.of()));
         for (String selection : new String[] { null, "village" }) {
             var original = new MatchSetupView(42, new MatchSetupRosterView(selection == null ? null : "standard",
-                10, 6, 2, 1, 1, 18, true), selection, 5, 1, 2, 1, 1, participants, maps, List.of(warning, error));
+                10, 6, 2, 1, 1, 18, true), selection, 5, 1, 2, 1, 1, participants, maps, List.of(warning, synergy, error));
             var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), helper.getLevel().registryAccess());
             try {
                 MatchSetupViewCodec.CODEC.encode(buffer, original);
@@ -47,7 +50,7 @@ public final class MatchSetupViewCodecGameTests {
             } finally { buffer.release(); }
         }
         var ready = new MatchSetupView(43, new MatchSetupRosterView(null, 10, 6, 2, 1, 1, 18, true),
-            null, 0, 0, 0, 0, 0, participants, List.of(), List.of(warning));
+            null, 0, 0, 0, 0, 0, participants, List.of(), List.of(warning, synergy));
         helper.assertTrue(ready.ready(), "Warnings alone must not block start");
         helper.succeed();
     }

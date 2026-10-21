@@ -9,7 +9,10 @@ public final class GameConfigEditor {
 
     public static GameConfig apply(GameConfig base, java.util.Map<GameSettingKey, String> changes) {
         GameConfigBuilder builder = GameConfigBuilder.from(base);
-        changes.forEach((key, raw) -> key.set(builder, raw));
+        changes.forEach((key, raw) -> {
+            key.parse(raw);
+            key.set(builder, raw);
+        });
         return builder.build();
     }
 }

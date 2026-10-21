@@ -1,7 +1,11 @@
 package net.methanium.veiled.map;
 
 public record MapSaveTransaction(String mapId, String templateId, long targetRevision,
-        MapDefinition targetDefinition, SaveKind kind, Stage stage, boolean navigationRequired) {
+        MapDefinition targetDefinition, SaveKind kind, Stage stage, boolean navigationRequired, PublicationRequirements requirements) {
+    public MapSaveTransaction(String mapId, String templateId, long targetRevision, MapDefinition definition,
+            SaveKind kind, Stage stage, boolean navigationRequired) {
+        this(mapId, templateId, targetRevision, definition, kind, stage, navigationRequired, null);
+    }
     public enum SaveKind { DRAFT, PUBLISHED }
     public enum Stage { PREPARED, TEMPLATE_PUBLISHED, ACOUSTICS_PUBLISHED, NAVIGATION_PUBLISHED }
 
@@ -13,6 +17,7 @@ public record MapSaveTransaction(String mapId, String templateId, long targetRev
     public MapSaveTransaction {
         // Transactions written before compiled acoustics existed contain no save kind.
         if (kind == null) kind = SaveKind.DRAFT;
+        if (requirements == null) requirements = new PublicationRequirements(kind == SaveKind.PUBLISHED, navigationRequired, navigationRequired);
     }
 
     public MapSaveTransaction(String mapId, String templateId, long targetRevision, MapDefinition targetDefinition, Stage stage) {
@@ -20,6 +25,6 @@ public record MapSaveTransaction(String mapId, String templateId, long targetRev
     }
 
     public MapSaveTransaction withStage(Stage value) {
-        return new MapSaveTransaction(mapId, templateId, targetRevision, targetDefinition, kind, value, navigationRequired);
+        return new MapSaveTransaction(mapId, templateId, targetRevision, targetDefinition, kind, value, navigationRequired, requirements);
     }
 }

@@ -20,7 +20,8 @@ public final class ClientNavigationService {
     private static final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
         new ArrayBlockingQueue<>(1), task -> { var thread = new Thread(task, "Veiled-Client-Navigation"); thread.setDaemon(true); return thread; },
         new ThreadPoolExecutor.AbortPolicy());
-    private static NavigationGraph graph;
+    private static PreparedNavigationGraph graph;
+    private static final NavigationSearchCache searchCache = new NavigationSearchCache();
     private static UUID match;
     private static String dimension;
     private static NavigationAccessSnapshot access = new NavigationAccessSnapshot(0, false, Set.of());
@@ -30,11 +31,12 @@ public final class ClientNavigationService {
     private static NavigationRoute route = NavigationRoute.EMPTY;
     private static int nextWaypoint, tick, retryAt;
     private ClientNavigationService() {}
+    public static boolean noRouteAvailable() { return searchCache.unreachable(); }
     static void register() {
         ClientTickEvents.END_CLIENT_TICK.register(ClientNavigationService::tick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> { clear(); worker.shutdownNow(); });
     }
-    static void install(UUID matchId, String level, NavigationGraph next) {
+    static void install(UUID matchId, String level, PreparedNavigationGraph next) {
         invalidate(); graph = next; match = matchId; dimension = level;
     }
     static void access(NavigationAccessSnapshot next) {
@@ -47,6 +49,7 @@ public final class ClientNavigationService {
     }
     private static void invalidate() {
         searches.cancel();
+        searchCache.clear();
         destination = null; route = NavigationRoute.EMPTY; nextWaypoint = 0; retryAt = 0;
         NavigationPathRenderer.clear();
     }
@@ -83,14 +86,37 @@ public final class ClientNavigationService {
                 NavigationPathRenderer.clear();
             }
         }
-        if (!changed && !points.isEmpty() && !deviated) return;
+        if (!changed && !points.isEmpty() && !deviated) {
+            net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
+                net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_ROUTE_CACHE_HITS, 1);
+            return;
+        }
         var immutableGraph = graph; var immutableAccess = access;
         var immutableObstacles = obstacles == null ? captureObstacles(client) : obstacles;
+        int start = graph.spatialIndex().nearest(graph.graph(), position, immutableObstacles);
+        var key = new NavigationSearchKey(match, graph.graph().revision(), access.revision(), target.kind(), region, start, immutableObstacles);
+        if (searchCache.blocks(key, position)) {
+            net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
+                net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_UNREACHABLE_CACHE_HITS, 1);
+            retryAt = tick + 20;
+            return;
+        }
+        searchCache.clear();
+        var requestDestination = destination;
         var phase = view.phase(); var matchId = match;
-        searches.request(() -> new NavigationGraphPathfinder().find(immutableGraph, immutableAccess, position, region, immutableObstacles), completed -> {
-            route = completed; nextWaypoint = 0; retryAt = tick + 40;
-            NavigationPathRenderer.update(new NavigationRoutePayload(matchId, phase, target, completed));
+        searches.request(() -> new NavigationGraphPathfinder().search(immutableGraph, immutableAccess, position, region, immutableObstacles), completed -> {
+            if (!requestDestination.equals(destination) || immutableGraph != graph || immutableAccess != access) return;
+            searchCache.remember(key, position, completed);
+            nextWaypoint = 0; retryAt = tick + 40;
+            if (completed instanceof NavigationSearchResult.Found found) {
+                route = found.route();
+                NavigationPathRenderer.update(new NavigationRoutePayload(matchId, phase, target, route));
+            } else {
+                route = NavigationRoute.EMPTY; NavigationPathRenderer.clear();
+            }
         }, failure -> {
+            net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
+                net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_SEARCH_FAILURES, 1);
             route = NavigationRoute.EMPTY; retryAt = tick + 40; NavigationPathRenderer.clear();
             net.methanium.veiled.Veiled.LOGGER.warn("Navigation search failed", failure);
         });

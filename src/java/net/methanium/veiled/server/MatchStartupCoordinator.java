@@ -133,12 +133,7 @@ final class MatchStartupCoordinator {
         manager.requireWaiting();
         GameStartCheck check = checkStart();
         if (!check.ready()) {
-            List<net.minecraft.network.chat.Component> messages = check.issues().stream()
-                .filter(issue -> issue.severity() == IssueSeverity.ERROR)
-                .map(issue -> (net.minecraft.network.chat.Component) net.minecraft.network.chat.Component.translatable(
-                    issue.translationKey(), issue.arguments().toArray()))
-                .toList();
-            throw VeiledOperationException.translatedSummary("error.veiled.match.start_blocked", messages);
+            throw VeiledOperationException.validation("error.veiled.match.start_blocked", check.issues());
         }
         manager.connections.resetHands();
         List<UUID> participants = List.copyOf(check.players());
@@ -160,6 +155,10 @@ final class MatchStartupCoordinator {
         List<String> rosterErrors = net.methanium.veiled.game.role.RosterPreflight.validate(
             rosterConfiguration, preparedRoster, manager.content);
         if (!rosterErrors.isEmpty()) throw new IllegalStateException("RosterPlanner produced an invalid roster: " + rosterErrors);
+        // Selected-roster findings stay in server diagnostics, never in public setup views.
+        for (var warning : manager.roleSynergyValidator.analyzeSelected(preparedRoster, rosterConfiguration, parameters.roleRules())) {
+            net.methanium.veiled.Veiled.LOGGER.info("Starting roster compatibility: {} {}", warning.code(), warning.arguments());
+        }
         if (rosterConfiguration.possibleRoleIds().contains("hitman")
                 && parameters.roleRules().get(net.methanium.veiled.config.role.CoreRoleRuleSettings.HITMAN_TARGET_LIST_LENGTH)
                     > preparedRoster.actualCounts().villagers() + preparedRoster.actualCounts().burdeners()) {
@@ -203,6 +202,7 @@ final class MatchStartupCoordinator {
         if (!pending.ready().isDone()) return;
         try {
             pending.ready().join();
+            if (pending.prepared.phaseChunksReady().isCompletedExceptionally()) pending.prepared.phaseChunksReady().join();
             if (pending.initialization == null) {
                 // Claim the roster before any teleport. Pending sessions publish no audible pairs.
                 net.methanium.veiled.voice.VeiledVoiceRouting.publish(new net.methanium.veiled.acoustic.AcousticVoiceSnapshot(
@@ -243,6 +243,8 @@ final class MatchStartupCoordinator {
             }
             pending.updateProgress(new MatchPreparationProgress(MatchPreparationStage.WAITING_FOR_CLIENTS, received, required, ""), tick);
             if (received < required) return;
+            if (!pending.prepared.phaseChunksReady().isDone()) return;
+            pending.prepared.phaseChunksReady().join();
             manager.shutdown.finishRetryFailures = 0;
             manager.shutdown.finishRetryNotBeforeTick = 0;
             pending.trace.finish(PerformanceStage.CLIENT_READINESS);
@@ -256,7 +258,7 @@ final class MatchStartupCoordinator {
             states.synchronize(pending.session().phase());
             access.synchronize();
             manager.configuration.publishBookReference();
-            manager.worldHost.releasePreparation(pending.runtime());
+            manager.worldHost.activatePreparedRuntime(pending.runtime());
             pending.trace.complete();
             pendingMatchStart = null;
         } catch (RuntimeException failure) {
@@ -307,9 +309,9 @@ final class MatchStartupCoordinator {
             pending.matchId(), pending.session(), pending.runtime(), tick);
         String message = (cancelled ? "Map preparation cancelled" : "Map preparation timed out")
             + " during " + pending.progress().stage();
-        notifyInitiator(pending, net.minecraft.network.chat.Component.translatable(cancelled
-            ? "command.veiled.match.preparation_cancelled"
-            : "command.veiled.match.preparation_timeout",
+        if (cancelled) notifyInitiator(pending, net.minecraft.network.chat.Component.translatable(
+            "command.veiled.match.preparation_cancelled", pending.progress().stage().name()));
+        else reportStartFailure(pending, VeiledOperationException.translated("command.veiled.match.preparation_timeout",
             pending.progress().stage().name()));
         if (cleanup != null) net.methanium.veiled.Veiled.LOGGER.error(message, cleanup);
         else if (!cancelled) net.methanium.veiled.Veiled.LOGGER.error(message);
@@ -325,12 +327,10 @@ final class MatchStartupCoordinator {
     }
 
     private void reportStartFailure(PendingMatchStart pending, Throwable failure) {
-        Throwable root = failure;
-        while (root instanceof java.util.concurrent.CompletionException && root.getCause() != null) root = root.getCause();
-        notifyInitiator(pending, net.minecraft.network.chat.Component.translatable(
-            "command.veiled.match.start_failed", pending.progress().stage().name(),
-            String.valueOf(root.getMessage())));
-        net.methanium.veiled.Veiled.LOGGER.error("Could not start match {} during {}", pending.matchId(), pending.progress().stage(), root);
+        var player = pending.initiatedBy == null ? null : manager.server.getPlayerList().getPlayer(pending.initiatedBy);
+        if (player != null) net.methanium.veiled.network.VeiledNetworking.sendFailure(player, "start_match",
+            new net.methanium.veiled.server.diagnostic.OperationContext("error.veiled.operation.start_match", List.of()), failure);
+        net.methanium.veiled.Veiled.LOGGER.error("Could not start match {} during {}", pending.matchId(), pending.progress().stage(), failure);
     }
 
     GameStartCheck checkStart() {
@@ -368,6 +368,8 @@ final class MatchStartupCoordinator {
         RosterConfiguration rosterConfiguration = manager.configuration.waitingConfig.roster().configuration();
         manager.configuration.validateRosterConfiguration(rosterConfiguration, playerCount).issues().forEach(issue ->
             issues.add(new ValidationIssue(IssueSeverity.ERROR, issue.code(), "roster", issue.arguments())));
+        manager.configuration.roleSynergyIssues(rosterConfiguration, playerCount).forEach(warning ->
+            issues.add(new ValidationIssue(IssueSeverity.WARNING, warning.code(), "roster", warning.arguments())));
         var waitingRoster = manager.configuration.waitingConfig.roster();
         if (waitingRoster.automaticallyAdapt() && waitingRoster.sourcePresetId() != null) {
             var preset = manager.content.presets().get(waitingRoster.sourcePresetId());

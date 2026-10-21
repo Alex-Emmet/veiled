@@ -22,6 +22,8 @@ import net.methanium.veiled.game.role.RosterCounts;
 import net.methanium.veiled.game.role.RosterAllocator;
 import net.methanium.veiled.game.role.RosterConfigurationValidator;
 import net.methanium.veiled.game.role.RosterPlanner;
+import net.methanium.veiled.game.role.synergy.RoleSynergyQueries;
+import net.methanium.veiled.game.role.synergy.RoleSynergyValidator;
 import net.methanium.veiled.network.payload.RolePoolOperation;
 import net.methanium.veiled.server.match.MinecraftPresentation;
 import net.methanium.veiled.map.MapAdministrationService;
@@ -70,6 +72,7 @@ public final class GameManager {
     final ContentCatalog content;
     final RosterAllocator rosterAllocator;
     final RosterConfigurationValidator rosterConfigurationValidator;
+    final RoleSynergyValidator roleSynergyValidator;
     final WaitingRosterConfigurationEditor rosterEditor;
 
     public record FailedStartCleanupStatus(MatchId matchId, String runtimeId, int failures,
@@ -95,6 +98,7 @@ public final class GameManager {
         RosterPlanner rosterPlanner = new RosterPlanner(content);
         rosterAllocator = new RosterAllocator(content, rosterPlanner);
         rosterConfigurationValidator = new RosterConfigurationValidator(content, rosterPlanner);
+        roleSynergyValidator = new RoleSynergyValidator(rosterPlanner, new RoleSynergyQueries(content, rosterPlanner));
         maps = new MapRepository(new MapStore(net.fabricmc.loader.api.FabricLoader.getInstance()
             .getConfigDir().resolve("veiled").resolve("maps"), validation), validation);
         if (hasPersistedWaitingConfig) configuration.validateWaitingConfiguration(loadedWaiting);
@@ -216,6 +220,15 @@ public final class GameManager {
                 || active.runtime().world().level() != player.level()
                 || !player.isWithinBlockInteractionRange(pos, 0.0)) return false;
         return active.portalAccess().knock(player, pos);
+    }
+
+    public net.minecraft.world.InteractionResult operateMatchPortal(ServerPlayer player,
+            net.minecraft.server.level.ServerLevel level, net.minecraft.world.phys.BlockHitResult hit) {
+        var active = startup.activeMatch;
+        if (active == null || active.session().finished() || active.runtimeMap().level() != level
+                || active.portalStates() == null || active.portalAccess() == null)
+            return net.minecraft.world.InteractionResult.PASS;
+        return active.portalStates().operate(player, hit, active.portalAccess());
     }
 
     public java.util.Optional<net.methanium.veiled.world.MatchPreparationProgress> matchPreparationProgress() {

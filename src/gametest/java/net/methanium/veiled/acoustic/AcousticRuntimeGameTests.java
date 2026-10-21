@@ -10,6 +10,65 @@ import net.methanium.veiled.voice.VeiledVoiceRouting;
 import net.minecraft.world.phys.Vec3;
 
 public final class AcousticRuntimeGameTests {
+    @GameTest public void asynchronousFieldsUseCurrentPositionsAndRejectOldPortalCompletions(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var source = helper.absolutePos(new BlockPos(1, 2, 1));
+        var door = source.east();
+        var target = source.east(2);
+        var moved = source.east(3);
+        var open = Blocks.OAK_DOOR.defaultBlockState().setValue(BlockStateProperties.OPEN, true)
+            .setValue(net.minecraft.world.level.block.DoorBlock.FACING, net.minecraft.core.Direction.EAST);
+        level.setBlockAndUpdate(door.below(), Blocks.STONE.defaultBlockState());
+        level.setBlock(door, open, 2);
+        var grid = new AcousticGrid(source.getX(), moved.getX(), source.getY(), source.getY(), source.getZ(), source.getZ());
+        for (int i = 0; i < grid.cellCount(); i++) grid.set(i, AcousticCellType.AIR);
+        grid.set(grid.index(door), AcousticCellType.PORTAL);
+        var descriptors = List.of(PortalDescriptor.capture(door, open));
+        var topology = new AcousticTopology(grid, NightRoomIndexBuilder.buildAll(grid,
+            new PublishedAcousticGeometry(grid, descriptors)), List.of(), descriptors);
+        var worker = new java.util.ArrayDeque<Runnable>();
+        var runtime = new AcousticRuntime(level, topology, AcousticSearchMode.ASYNCHRONOUS_INDEXED, worker::add);
+        var speaker = helper.makeMockServerPlayerInLevel();
+        var listener = helper.makeMockServerPlayerInLevel();
+        speaker.setPos(source.getX() + .5, source.getY(), source.getZ() + .5);
+        listener.setPos(target.getX() + .5, target.getY(), target.getZ() + .5);
+        var players = List.of(speaker, listener);
+        runtime.tick(players, AcousticMode.DAY);
+        helper.assertFalse(runtime.voiceSnapshot().canHear(speaker.getUUID(), listener.getUUID()), "Missing fields fail closed");
+        while (!worker.isEmpty()) worker.removeFirst().run();
+        speaker.setPos(moved.getX() + .5, moved.getY(), moved.getZ() + .5);
+        Runnable placeCurrent = () -> {
+            speaker.setPos(moved.getX() + .5, moved.getY(), moved.getZ() + .5);
+            listener.setPos(target.getX() + .5, target.getY(), target.getZ() + .5);
+        };
+        helper.runAfterDelay(1, () -> {
+            placeCurrent.run();
+            runtime.tick(players, AcousticMode.DAY);
+            helper.assertFalse(runtime.voiceSnapshot().canHear(speaker.getUUID(), listener.getUUID()), "Old source field cannot authorize moved speaker");
+            while (!worker.isEmpty()) worker.removeFirst().run();
+            // The completed moved-source field is still queued to the owner when the portal changes.
+            runtime.blockChanging(door);
+            level.setBlock(door, open.setValue(BlockStateProperties.OPEN, false), 2);
+            runtime.tick(players, AcousticMode.DAY);
+            helper.runAfterDelay(1, () -> {
+                placeCurrent.run();
+                runtime.tick(players, AcousticMode.DAY);
+                helper.assertFalse(runtime.voiceSnapshot().canHear(speaker.getUUID(), listener.getUUID()), "Old portal completion cannot restore permissions");
+                while (!worker.isEmpty()) worker.removeFirst().run();
+                helper.runAfterDelay(1, () -> {
+                    placeCurrent.run();
+                    runtime.tick(players, AcousticMode.DAY);
+                    helper.assertTrue(runtime.voiceSnapshot().canHear(speaker.getUUID(), listener.getUUID()), "Current same-side listeners recover after valid fields complete: "
+                        + runtime.cacheDiagnostics() + ", queued=" + worker.size() + ", revision=" + runtime.portalRevision()
+                        + ", speaker=" + speaker.position() + ", listener=" + listener.position());
+                    runtime.release();
+                    while (!worker.isEmpty()) worker.removeFirst().run();
+                    helper.assertFalse(runtime.voiceSnapshot().canHear(speaker.getUUID(), listener.getUUID()), "Shutdown clears permissions");
+                    VeiledVoiceRouting.clear(); speaker.discard(); listener.discard(); helper.succeed();
+                });
+            });
+        });
+    }
     @GameTest public void trapdoorRotationAndRedstoneChangeDaySoundButNotNightGeometry(GameTestHelper helper) {
         var level = helper.getLevel();
         var source = helper.absolutePos(new BlockPos(1, 2, 1));

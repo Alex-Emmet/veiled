@@ -12,18 +12,9 @@ public final class VeiledNotificationRenderer {
         y = draw(graphics, ClientUiState.popupText(), y, 0xFFFFFFFF);
         y = draw(graphics, ClientUiState.splashTitle(), y + 6, 0xFFFFFFFF);
         draw(graphics, ClientUiState.splashSubtitle(), y + 4, 0xFFDDDDDD);
-        var error = ClientUiState.lastError();
-        if (error != null) {
-            var font = Minecraft.getInstance().font;
-            int width = Math.max(1, graphics.guiWidth() - 32);
-            var lines = font.split(error.message(), width);
-            int top = 34;
-            graphics.fill(8, top - 4, graphics.guiWidth() - 8,
-                top + lines.size() * font.lineHeight + 4, 0xF0501616);
-            for (var line : lines) {
-                graphics.text(font, line, 16, top, 0xFFFFFFFF, true);
-                top += font.lineHeight;
-            }
+        if (ClientUiState.errorCount() > 0 && Minecraft.getInstance().gui.screen() == null) {
+            draw(graphics, Component.translatable("hud.veiled.notification.pending", ClientUiState.errorCount())
+                .append(" ").append(net.methanium.veiled.client.VeiledKeyMappings.OPEN_ERRORS.getTranslatedKeyMessage()), 8, 0xFFFF8888);
         }
     }
 

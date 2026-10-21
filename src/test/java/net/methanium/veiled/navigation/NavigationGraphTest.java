@@ -32,7 +32,7 @@ class NavigationGraphTest {
         assertTrue(finder.find(graph, new NavigationAccessSnapshot(2, true, Set.of(0)), new Vec3(0, 1, 0), target).waypoints().isEmpty());
         assertTrue(finder.find(graph, allowed, new Vec3(1, 1, 0), new PositionRegion(0, 1, 0, 0, 0, .1)).waypoints().isEmpty());
         assertTrue(finder.find(graph, allowed, new Vec3(0, 1, 0), new PositionRegion(1, 5, 0, 0, 0, .1)).waypoints().isEmpty());
-        assertThrows(IllegalArgumentException.class, () -> NavigationGraphValidator.validateDestinations(graph,
+        assertThrows(net.methanium.veiled.map.validation.MapCompilationException.class, () -> NavigationGraphValidator.validateDestinations(graph,
             List.of(new PositionRegion(0, 1, 0, 0, 0, .1), target)));
     }
     @Test void artifactRoundTripChecksumAndBounds() throws Exception {
@@ -64,11 +64,13 @@ class NavigationGraphTest {
         palette.set(8, 5, 8, Blocks.OAK_SLAB.defaultBlockState());
         palette.set(7, 4, 8, Blocks.MAGMA_BLOCK.defaultBlockState());
         var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "graph", "Graph", "graph", new CircularPlayArea(8, 8, 4),
-            new VerticalPlayBounds(0, 12), new PositionRegion(6, 5, 8, 0, 0, .2), List.of(), List.of(),
+            new VerticalPlayBounds(0, 12), new PositionRegion(6.1, 5, 8.1, 0, 0, .2), List.of(), List.of(),
             net.methanium.veiled.config.GameConfigs.standard(), 7, null);
         var geometry = new CapturedMapGeometry(map, Map.of(SectionPos.asLong(0, 0, 0), new AcousticSectionSnapshot(palette)));
         palette.set(8, 5, 8, Blocks.BEDROCK.defaultBlockState());
         var graph = NavigationGraphCompiler.compile(geometry);
+        assertTrue(graph.nodes().stream().anyMatch(node -> node.position().equals(new Vec3(6.1, 5, 8.1))));
+        assertTrue(graph.nodes().stream().anyMatch(node -> node.position().equals(new Vec3(6, 5, 8))));
         assertTrue(graph.nodes().stream().anyMatch(node -> node.position().equals(new Vec3(8.5, 5.5, 8.5))));
         assertFalse(graph.nodes().stream().anyMatch(node -> node.position().equals(new Vec3(7.5, 5, 8.5))));
         var target = new PositionRegion(9, 5, 8, 0, 0, .2);
@@ -78,5 +80,44 @@ class NavigationGraphTest {
         assertEquals(reference.waypoints().isEmpty(), route.waypoints().isEmpty());
         assertFalse(route.waypoints().isEmpty());
         assertTrue(evaluator.valid(route, route.waypoints().getFirst()));
+    }
+
+    @Test void surfaceDiscoveryMatchesFullColumnsAcrossPartialBlocksFloorsAndAreaBoundary() {
+        var palette = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY));
+        for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++) palette.set(x, 1, z, Blocks.STONE.defaultBlockState());
+        var shapes = List.of(Blocks.OAK_SLAB, Blocks.OAK_STAIRS, Blocks.OAK_FENCE, Blocks.COBBLESTONE_WALL,
+            Blocks.OAK_DOOR, Blocks.MAGMA_BLOCK, Blocks.CACTUS, Blocks.SNOW, Blocks.OAK_TRAPDOOR);
+        for (int x = 3; x < 12; x++) palette.set(x, 2, 8, shapes.get(x - 3).defaultBlockState());
+        for (int x = 5; x < 10; x++) for (int z = 5; z < 7; z++) palette.set(x, 7, z, Blocks.STONE.defaultBlockState());
+        var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "parity", "Parity", "parity", new CircularPlayArea(8, 8, 7),
+            new VerticalPlayBounds(0, 14), null, List.of(), List.of(), net.methanium.veiled.config.GameConfigs.standard(), 1, null);
+        var geometry = new CapturedMapGeometry(map, Map.of(SectionPos.asLong(0, 0, 0), new AcousticSectionSnapshot(palette)));
+        var world = new NavigationCollisionSnapshot(geometry);
+        var evaluator = new WalkabilityEvaluator(world, .6, 1.8);
+        var candidates = NavigationSurfaceScanner.scan(geometry, world);
+        var actual = new HashSet<Vec3>();
+        for (long key : candidates.keys()) for (double y : candidates.heights(key)) {
+            var point = new Vec3(NavigationSampling.x(key), y, NavigationSampling.z(key));
+            if (evaluator.standing(point)) actual.add(point);
+        }
+        var expected = new HashSet<Vec3>();
+        for (int x = 2; x <= 30; x++) for (int z = 2; z <= 30; z++)
+            if (map.playArea().contains(x / 2.0, z / 2.0)) expected.addAll(evaluator.landings(x / 2.0, z / 2.0, .01, 13.19));
+        assertEquals(expected, actual);
+        assertTrue(actual.stream().anyMatch(point -> point.y == 8));
+    }
+
+    @Test void storedArtifactTransferPreservesBytesAndDoesNotExposeBackingStorage(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root) throws Exception {
+        var store = new NavigationArtifactStore(root);
+        var graph = simple(); store.save("village", graph.revision(), graph);
+        var artifact = store.loadArtifact("village", graph.revision());
+        byte[] original = artifact.encoded();
+        var transfer = new NavigationTransferData(artifact);
+        artifact.encoded()[0] ^= 1;
+        var assembled = new java.io.ByteArrayOutputStream();
+        for (int i = 0; i < transfer.fragments(); i++) assembled.write(transfer.fragment(i));
+        assertArrayEquals(original, assembled.toByteArray());
+        assertEquals(NavigationArtifactCodec.hash(original), transfer.hash());
+        assertEquals(graph, NavigationArtifactCodec.decode(assembled.toByteArray()));
     }
 }

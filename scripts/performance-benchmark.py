@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Record reproducible Veiled report metadata and compare repeated run totals."""
+"""Record reproducible workloads and compare run totals and pooled operation histograms."""
 
 import argparse
 import datetime
@@ -44,17 +44,55 @@ def compare(args):
         raise ValueError("Runs have different environments or workloads; compare equivalent runs separately")
     print(f'{baseline["workload"]}: {len(runs)} runs, {baseline["participants"]} participants, {baseline["cache"]} caches')
     samples = {}
+    histograms = {}
+    quantities = {}
     for run in runs:
         for stage in run["report"]["stages"]:
             for domain in ("executionDurationNanos", "queueWaitNanos", "wallDurationNanos"):
                 samples.setdefault((stage["stage"], domain), []).append(stage[domain])
+            for domain in ("execution", "queueWait", "wall"):
+                metric = stage.get(domain, {})
+                if not metric.get("count"):
+                    continue
+                key = (stage["stage"], domain)
+                histogram = metric["histogram"]
+                pooled = histograms.setdefault(key, [0] * len(histogram))
+                if len(pooled) != len(histogram):
+                    raise ValueError("Histogram formats differ")
+                for i, count in enumerate(histogram):
+                    pooled[i] += count
+        for key, value in run["report"].get("counters", {}).items():
+            quantities.setdefault(("counter", key), []).append(value)
+        for key, value in run["report"].get("gauges", {}).items():
+            quantities.setdefault(("gauge", key), []).append(value)
+        for startup in run["report"].get("startups", []):
+            quantities.setdefault(("startup", "wallDurationNanos"), []).append(startup["wallDurationNanos"])
+        for publication in run["report"].get("publications", []):
+            for key in ("publicationWallNanos", "captureWallNanos", "workerQueueNanos", "acousticCompilationNanos",
+                        "navigationCompilationNanos", "navigationArtifactBytes", "capturedSections", "reusedSections"):
+                quantities.setdefault(("publication", key), []).append(publication[key])
+            for key, value in (publication.get("navigation") or {}).items():
+                quantities.setdefault(("graph", key), []).append(value)
     for (stage, domain), values in sorted(samples.items()):
         if not any(values):
             continue
         ordered = sorted(values)
         p95 = ordered[max(0, math.ceil(len(ordered) * .95) - 1)]
-        print(f"{stage} {domain}: median={statistics.median(values) / 1e6:.3f}ms "
-              f"p95={p95 / 1e6:.3f}ms max={max(values) / 1e6:.3f}ms")
+        print(f"run totals {stage} {domain}: median={statistics.median(values) / 1e6:.3f}ms "
+               f"p95={p95 / 1e6:.3f}ms max={max(values) / 1e6:.3f}ms")
+    for (stage, domain), buckets in sorted(histograms.items()):
+        count = sum(buckets)
+        def percentile(fraction):
+            target = max(1, math.ceil(count * fraction))
+            seen = 0
+            for i, bucket in enumerate(buckets):
+                seen += bucket
+                if seen >= target:
+                    return ((1 << i) - 1) / 1e6
+        print(f"operations {stage} {domain}: n={count} p50<={percentile(.5):.3f}ms "
+              f"p95<={percentile(.95):.3f}ms p99<={percentile(.99):.3f}ms")
+    for (domain, key), values in sorted(quantities.items()):
+        print(f"{domain} {key}: median={statistics.median(values):g} max={max(values):g}")
 
 
 def main():
