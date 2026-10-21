@@ -1,0 +1,146 @@
+package net.methanium.veiled.client;
+
+import java.util.List;
+import java.util.UUID;
+import com.mojang.blaze3d.platform.InputConstants;
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents;
+import net.fabricmc.fabric.api.client.screen.v1.Screens;
+import net.methanium.veiled.client.hud.ClientUiState;
+import net.methanium.veiled.client.screen.BookAndLetterScreen;
+import net.methanium.veiled.client.screen.VeiledScreen;
+import net.methanium.veiled.game.MatchPhase;
+import net.methanium.veiled.game.ability.ChoiceRequirement;
+import net.methanium.veiled.game.ability.TargetSpec;
+import net.methanium.veiled.game.action.NightDecisionState;
+import net.methanium.veiled.game.meeting.MeetingState;
+import net.methanium.veiled.network.view.*;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.network.chat.Component;
+
+@SuppressWarnings("UnstableApiUsage")
+public final class InputForwardingClientGameTest implements FabricClientGameTest {
+    @Override public void runTest(ClientGameTestContext context) {
+        try (var world = context.worldBuilder().create()) {
+            context.waitFor(client -> client.player != null && ClientBookReferenceState.view() != null);
+            context.runOnClient(client -> {
+                ClientGameState.update(view(client.player.getUUID()));
+                var screen = new VeiledScreen(client.player);
+                client.gui.setScreen(screen);
+                if (!VeiledMenuInput.allowMovement(client, screen) || !VeiledMenuInput.allowGameplayHotkeys(client, screen))
+                    throw new AssertionError("Veiled screen did not opt into gameplay input");
+                var edit = new EditBox(client.font, 100, 100, 100, 20, Component.literal("Search"));
+                Screens.getWidgets(screen).add(edit);
+                ScreenKeyboardEvents.beforeKeyPress(screen).invoker().beforeKeyPress(screen, new KeyEvent(InputConstants.KEY_W, 0, 0));
+                if (!client.options.keyUp.isDown()) throw new AssertionError("Movement was not forwarded");
+                screen.setFocused(edit);
+                if (VeiledMenuInput.allowMovement(client, screen) || VeiledMenuInput.allowGameplayHotkeys(client, screen))
+                    throw new AssertionError("Typing permits gameplay input");
+                ScreenKeyboardEvents.beforeKeyRelease(screen).invoker().beforeKeyRelease(screen, new KeyEvent(InputConstants.KEY_W, 0, 0));
+                if (client.options.keyUp.isDown()) throw new AssertionError("Focus change left movement stuck");
+                ClientUiState.dismissError();
+                for (int key : new int[] { InputConstants.KEY_H, InputConstants.KEY_N }) {
+                    var event = new KeyEvent(key, 0, 0);
+                    ScreenKeyboardEvents.beforeKeyPress(screen).invoker().beforeKeyPress(screen, event);
+                    KeyMapping.click(InputConstants.getKey(event));
+                }
+                net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.invoker().onEndTick(client);
+            });
+            context.waitTicks(5);
+            context.runOnClient(client -> {
+                if (ClientUiState.lastError() != null) throw new AssertionError("Typing H/N dispatched a server action");
+                var book = new BookAndLetterScreen(client.player);
+                client.gui.setScreen(book);
+                if (!VeiledMenuInput.allowMovement(client, book) || VeiledMenuInput.allowGameplayHotkeys(client, book))
+                    throw new AssertionError("Role-book input policy is incorrect");
+                client.gui.setScreen(new net.minecraft.client.gui.screens.ConfirmScreen(ignored -> {}, Component.literal("Confirm"), Component.empty()));
+                if (VeiledMenuInput.allowMovement(client, client.gui.screen()) || VeiledMenuInput.allowGameplayHotkeys(client, client.gui.screen()))
+                    throw new AssertionError("Confirmation forwarded gameplay input");
+                var screen = new VeiledScreen(client.player);
+                client.gui.setScreen(screen);
+                for (int[] size : new int[][] { {320, 240}, {426, 240}, {640, 360}, {854, 480} }) {
+                    screen.resize(size[0], size[1]);
+                    assertBounds(screen);
+                    var action = screen.children().stream().filter(child -> child.getClass().getSimpleName().equals("ActionButton"))
+                        .map(AbstractWidget.class::cast).findFirst().orElseThrow();
+                    click(screen, action);
+                    if (screen.children().stream().noneMatch(child -> child instanceof Button button
+                            && button.getMessage().getString().equals(Component.translatable("gui.veiled.cancel").getString())))
+                        throw new AssertionError("Ability selection did not expose context controls at " + screen.width + "x" + screen.height
+                            + ", action " + action.active + "/" + action.visible + "@" + action.getX() + "," + action.getY() + ": "
+                            + screen.children().stream().filter(AbstractWidget.class::isInstance).map(AbstractWidget.class::cast)
+                                .map(widget -> widget.getMessage().getString() + "@" + widget.getX() + "," + widget.getY()).toList());
+                    assertBounds(screen);
+                    var pager = screen.children().stream().filter(child -> child instanceof Button button
+                        && List.of("‹", "›").contains(button.getMessage().getString()) && button.active)
+                        .map(AbstractWidget.class::cast).findFirst();
+                    if (size[1] == 240 && pager.isEmpty()) throw new AssertionError("Long action list has no pager");
+                    pager.ifPresent(button -> click(screen, button));
+                    assertBounds(screen);
+                }
+                screen.resize(320, 110);
+                assertBounds(screen);
+                var compact = screen.children().stream().filter(child -> child instanceof Button button
+                    && button.getMessage().getString().equals(Component.translatable("gui.veiled.actions").getString()))
+                    .map(AbstractWidget.class::cast).findFirst().orElseThrow(() -> new AssertionError("Missing compact selector at "
+                        + screen.width + "x" + screen.height + ": " + screen.children().stream().filter(AbstractWidget.class::isInstance)
+                            .map(AbstractWidget.class::cast).map(widget -> widget.getMessage().getString() + "@" + widget.getY()).toList()));
+                click(screen, compact);
+                if (client.gui.screen() == screen) throw new AssertionError("Compact selector did not open");
+                assertBounds(client.gui.screen());
+                client.gui.screen().onClose();
+                ClientUiState.showPopup(Component.literal("old match popup"), 100);
+                ClientUiState.showSplash(Component.literal("old match splash"), Component.empty(), 100);
+                ClientGameState.update(view(client.player.getUUID()));
+                if (ClientUiState.popupText() != null || ClientUiState.splashTitle() != null) throw new AssertionError("New match retained old notices");
+                ClientUiState.showError("test", Component.literal("retained error"), 1);
+                ClientUiState.tick(client);
+                if (ClientUiState.lastError() == null) throw new AssertionError("Transient timeout acknowledged an error");
+                ClientUiState.showError("other", Component.literal("other operation"), 1);
+                ClientUiState.dismissError();
+                if (ClientUiState.lastError() == null || !ClientUiState.lastError().action().equals("test"))
+                    throw new AssertionError("An unrelated rejection replaced an unacknowledged error");
+                var next = view(client.player.getUUID());
+                ClientUiState.beginMatchNotices(next.matchId());
+                ClientUiState.showSplash(Component.literal("early presentation"), Component.empty(), 100);
+                ClientGameState.update(next);
+                if (ClientUiState.splashTitle() == null) throw new AssertionError("Initial player view dropped an early presentation packet");
+                ClientUiState.clear(client);
+                if (ClientUiState.lastError() != null) throw new AssertionError("Disconnect clearing retained an error");
+                client.gui.setScreen(null);
+                ClientGameState.clear();
+            });
+        } finally {
+            context.runOnClient(client -> { ClientGameState.clear(); ClientUiState.clear(client); });
+        }
+    }
+
+    private static PlayerGameView view(UUID self) {
+        var abilities = java.util.stream.IntStream.range(0, 40).mapToObj(i -> new AbilityView(UUID.randomUUID(), "test" + i,
+            "role.veiled.chef.name", "role.veiled.chef.ability", "test", 1, TargetSpec.playerList(1, 2, true, true),
+            null, ChoiceRequirement.OPTIONAL, NightDecisionState.NOT_APPLICABLE, false, true, true)).toList();
+        return new PlayerGameView(UUID.randomUUID(), self, MatchPhase.NIGHT_SELECTION, 1, 100,
+            ClientBookReferenceState.view().roles().getFirst(), List.of(), true, false, 1, abilities, List.of(), List.of(),
+            List.of(), List.of(), List.of(), new RosterConfigurationView(1, 0, 0, 0), null,
+            new NominationView(false, 0, TargetSpec.none(), List.of()), new TableLayoutView(1, 0),
+            new MeetingPublicView(MeetingState.DISCUSSION, null, List.of(), 0, 0), new PrivateVoteView(false, 0), null);
+    }
+
+    private static void click(Screen screen, AbstractWidget widget) {
+        screen.mouseClicked(new net.minecraft.client.input.MouseButtonEvent(widget.getX() + widget.getWidth() / 2.0,
+            widget.getY() + widget.getHeight() / 2.0,
+            new net.minecraft.client.input.MouseButtonInfo(InputConstants.MOUSE_BUTTON_LEFT, 0)), false);
+    }
+
+    private static void assertBounds(Screen screen) {
+        for (var child : screen.children()) if (child instanceof AbstractWidget widget && widget.visible
+                && (widget.getX() < 0 || widget.getY() < 0 || widget.getX() + widget.getWidth() > screen.width
+                    || widget.getY() + widget.getHeight() > screen.height)) throw new AssertionError("Action widget outside viewport");
+    }
+}

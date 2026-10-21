@@ -43,11 +43,68 @@ public final class GameEventBus {
     }
 
     public List<AbilityResolution> dispatchAutomatic(Collection<GameEvent> events) {
-        List<AbilityResolution> automatic = new ArrayList<>();
-        for (GameEvent event : events) {
-            automatic.addAll(dispatchAutomatic(event, ability -> true));
-        }
-        return List.copyOf(automatic);
+        AutomaticDispatchCursor cursor = automaticCursor(List.copyOf(events));
+        while (cursor.hasNext()) cursor.step();
+        return cursor.completedResults();
+    }
+
+    public AutomaticDispatchCursor automaticCursor(List<GameEvent> events) {
+        return new AutomaticDispatchCursor() {
+            private final List<AbilityResolution> results = new ArrayList<>();
+            private int eventIndex;
+            private int playerIndex;
+            private int abilityIndex;
+            private List<GamePlayer> players = List.of();
+            private List<AbilityInstance> abilities = List.of();
+            private String position = "start";
+
+            @Override
+            public boolean hasNext() {
+                while (eventIndex < events.size()) {
+                    if (players.isEmpty()) players = session.playersBySeat();
+                    while (playerIndex < players.size()) {
+                        if (abilityIndex < abilities.size()) return true;
+                        if (!abilities.isEmpty()) {
+                            playerIndex++;
+                            abilityIndex = 0;
+                            abilities = List.of();
+                            continue;
+                        }
+                        abilities = orderedAbilities(players.get(playerIndex));
+                        if (!abilities.isEmpty()) return true;
+                        playerIndex++;
+                    }
+                    eventIndex++;
+                    playerIndex = 0;
+                    players = List.of();
+                }
+                return false;
+            }
+
+            @Override
+            public void step() {
+                if (!hasNext()) throw new IllegalStateException("Automatic dispatch is complete");
+                GameEvent event = events.get(eventIndex);
+                GamePlayer player = players.get(playerIndex);
+                AbilityInstance ability = abilities.get(abilityIndex++);
+                position = event + ":" + player.id() + ":" + ability.definition().id() + ":" + ability.instanceId();
+                if (matches(player, ability, event)
+                        && ability.definition().triggerInteraction() == TriggerInteraction.AUTOMATIC
+                        && executor.canTrigger(player, ability, event)) {
+                    results.add(executor.execute(new AbilityIntent(player.id(), ability.instanceId(),
+                        new AbilityTarget.NoTarget()), event));
+                }
+            }
+
+            @Override
+            public List<AbilityResolution> completedResults() {
+                if (hasNext()) throw new IllegalStateException("Automatic dispatch is incomplete");
+                return List.copyOf(results);
+            }
+
+            @Override
+            public String position() { return position; }
+        };
     }
 
     public List<PendingAbilityPrompt> collectPrompts(Collection<GameEvent> events) {

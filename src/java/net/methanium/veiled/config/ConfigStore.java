@@ -20,12 +20,28 @@ public final class ConfigStore {
 
     private record LegacyGameConfig(long morningTicks, long freeDayTicks, long meetingPositioningTicks,
             long meetingTicks, long postNominationMinimumTicks, long voterTurnMinTicks, long voterTurnMaxTicks,
-            long returnHomeTicks, long nightMinimumTicks, long positionGraceTicks, long positionPullTicks,
-            double pullStrength, int configuredExecutionSlots, int deadYesVoteLimit, long gameEndTicks,
+            long returnHomeTicks, long nightMinimumTicks, long positionGraceTicks,
+            int configuredExecutionSlots, int deadYesVoteLimit, long gameEndTicks,
             long nominationDelayTicks, long executionPositioningTicks, long executionIntervalTicks,
             long nightResolutionPromptTicks, long eventSplashTicks) {}
 
     private ConfigStore() {}
+
+    public static net.methanium.veiled.navigation.NavigationSettings loadNavigationSettings() {
+        Path path = DIRECTORY.resolve("navigation.json");
+        try {
+            Files.createDirectories(DIRECTORY);
+            if (!Files.exists(path)) {
+                var defaults = net.methanium.veiled.navigation.NavigationSettings.defaults();
+                Files.writeString(path, GSON.toJson(defaults), StandardCharsets.UTF_8);
+                return defaults;
+            }
+            return java.util.Objects.requireNonNull(GSON.fromJson(Files.readString(path, StandardCharsets.UTF_8),
+                net.methanium.veiled.navigation.NavigationSettings.class));
+        } catch (IOException | RuntimeException exception) {
+            throw new IllegalStateException("Unable to load navigation settings", exception);
+        }
+    }
 
     public static boolean waitingConfigExists() { return Files.isRegularFile(WAITING); }
 
@@ -94,8 +110,6 @@ public final class ConfigStore {
         b.returnHomeTicks = old.returnHomeTicks();
         b.nightMinimumTicks = old.nightMinimumTicks();
         b.positionCorrectionGraceTicks = 0;
-        b.positionPullTicks = old.positionPullTicks();
-        b.pullStrength = old.pullStrength();
         b.configuredExecutionSlots = old.configuredExecutionSlots();
         b.deadYesVoteLimit = old.deadYesVoteLimit();
         b.gameEndTicks = old.gameEndTicks();

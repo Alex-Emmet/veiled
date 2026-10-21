@@ -15,8 +15,6 @@ public enum GameSettingKey {
     RETURN_HOME_TICKS("returnHomeTicks", SettingType.TICKS, GameConfig::returnHomeTicks, GameConfigOverrides::returnHomeTicks) { public void set(GameConfigBuilder b, String raw) { b.returnHomeTicks = ticks(raw); } },
     NIGHT_MINIMUM_TICKS("nightMinimumTicks", SettingType.TICKS, GameConfig::nightMinimumTicks, GameConfigOverrides::nightMinimumTicks) { public void set(GameConfigBuilder b, String raw) { b.nightMinimumTicks = ticks(raw); } },
     POSITION_CORRECTION_GRACE_TICKS("positionCorrectionGraceTicks", SettingType.TICKS, GameConfig::positionCorrectionGraceTicks, GameConfigOverrides::positionCorrectionGraceTicks) { public void set(GameConfigBuilder b, String raw) { b.positionCorrectionGraceTicks = ticks(raw); } },
-    POSITION_PULL_TICKS("positionPullTicks", SettingType.TICKS, GameConfig::positionPullTicks, GameConfigOverrides::positionPullTicks) { public void set(GameConfigBuilder b, String raw) { b.positionPullTicks = ticks(raw); } },
-    PULL_STRENGTH("pullStrength", SettingType.DECIMAL, GameConfig::pullStrength, GameConfigOverrides::pullStrength) { public void set(GameConfigBuilder b, String raw) { b.pullStrength = Double.parseDouble(raw); } },
     CONFIGURED_EXECUTION_SLOTS("configuredExecutionSlots", SettingType.INTEGER, GameConfig::configuredExecutionSlots, GameConfigOverrides::configuredExecutionSlots) { public void set(GameConfigBuilder b, String raw) { b.configuredExecutionSlots = Integer.parseInt(raw); } },
     DEAD_YES_VOTE_LIMIT("deadYesVoteLimit", SettingType.INTEGER, GameConfig::deadYesVoteLimit, GameConfigOverrides::deadYesVoteLimit) { public void set(GameConfigBuilder b, String raw) { b.deadYesVoteLimit = Integer.parseInt(raw); } },
     GAME_END_TICKS("gameEndTicks", SettingType.TICKS, GameConfig::gameEndTicks, GameConfigOverrides::gameEndTicks) { public void set(GameConfigBuilder b, String raw) { b.gameEndTicks = ticks(raw); } },
@@ -59,7 +57,7 @@ public enum GameSettingKey {
                  EXECUTION_POSITIONING_TICKS, EXECUTION_INTERVAL_TICKS, EARLY_END_VOTE_TICKS -> GameSettingSection.TIMING;
             case CONFIGURED_EXECUTION_SLOTS, DEAD_YES_VOTE_LIMIT, MAX_NOMINATIONS_BY_PLAYER,
                  MAX_NOMINATIONS_OF_PLAYER, MAX_EARLY_END_CALLS_BY_PLAYER -> GameSettingSection.MATCH_RULES;
-            case POSITION_CORRECTION_GRACE_TICKS, POSITION_PULL_TICKS, PULL_STRENGTH -> GameSettingSection.MOVEMENT;
+            case POSITION_CORRECTION_GRACE_TICKS -> GameSettingSection.MOVEMENT;
             case GAME_END_TICKS, EVENT_SPLASH_TICKS, VOTING_POPUP_TICKS, ACTION_REJECTED_POPUP_TICKS -> GameSettingSection.PRESENTATION;
             case TRIGGERED_PROMPT_TIMEOUT_TICKS -> GameSettingSection.PROMPTS;
             case DEFENDER_VOICE_GAIN -> GameSettingSection.VOICE;
@@ -106,8 +104,6 @@ public enum GameSettingKey {
             case RETURN_HOME_TICKS -> b.returnHomeTicks = (Long) v;
             case NIGHT_MINIMUM_TICKS -> b.nightMinimumTicks = (Long) v;
             case POSITION_CORRECTION_GRACE_TICKS -> b.positionCorrectionGraceTicks = (Long) v;
-            case POSITION_PULL_TICKS -> b.positionPullTicks = (Long) v;
-            case PULL_STRENGTH -> b.pullStrength = (Double) v;
             case CONFIGURED_EXECUTION_SLOTS -> b.configuredExecutionSlots = (Integer) v;
             case DEAD_YES_VOTE_LIMIT -> b.deadYesVoteLimit = (Integer) v;
             case GAME_END_TICKS -> b.gameEndTicks = (Long) v;

@@ -122,6 +122,11 @@ public final class MinecraftWorldHost implements WorldHost {
     }
 
     @Override
+    public WorldState templateState(MapDefinition map, WorldPurpose purpose) {
+        return backend.templateState(map.worldTemplateId(), map.revision(), purpose == WorldPurpose.EDIT);
+    }
+
+    @Override
     public RuntimeMap createMatchWorld(MapDefinition map, MatchId matchId) {
         return await(createMatchWorldAsync(map, matchId));
     }
@@ -165,7 +170,7 @@ public final class MinecraftWorldHost implements WorldHost {
                 throw new IllegalStateException("Template already has an editor world");
             }
             return acquireAsync(runtimeId, WorldPurpose.EDIT, editor, map,
-                new WorldSource.Template(map.worldTemplateId(), map.revision()));
+                new WorldSource.Template(map.worldTemplateId(), map.revision(), true));
         } catch (RuntimeException failure) {
             templateEditors.remove(map.worldTemplateId(), editor);
             throw failure;
@@ -388,7 +393,7 @@ public final class MinecraftWorldHost implements WorldHost {
                 newId, source.playArea(), source.verticalBounds(), source.daySpawn(), source.playerSlots(), source.executionPositions(),
                 source.gameDefaults(), 0L, source.meetingArea());
             return acquireAsync(runtimeId, WorldPurpose.EDIT, editor, definition,
-                new WorldSource.Template(source.worldTemplateId(), source.revision()));
+                new WorldSource.Template(source.worldTemplateId(), source.revision(), true));
         } catch (RuntimeException failure) {
             templateEditors.remove(newId, editor);
             throw failure;

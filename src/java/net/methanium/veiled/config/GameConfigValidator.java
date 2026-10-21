@@ -24,8 +24,6 @@ public final class GameConfigValidator {
         if (config.voterTurnStepTicks() > 0 && (config.voterTurnMinTicks() % config.voterTurnStepTicks() != 0
             || config.voterTurnMaxTicks() % config.voterTurnStepTicks() != 0))
             issues.add(new ConfigValidationIssue("voter_bounds_not_multiples", "voterTurnStepTicks"));
-        if (!Double.isFinite(config.pullStrength()) || config.pullStrength() < 0)
-            issues.add(new ConfigValidationIssue("pull_strength_invalid", "pullStrength"));
         if (config.configuredExecutionSlots() < 1) issues.add(new ConfigValidationIssue("execution_slots_not_positive", "configuredExecutionSlots"));
         if (config.deadYesVoteLimit() < 0) issues.add(new ConfigValidationIssue("dead_yes_votes_negative", "deadYesVoteLimit"));
         if (config.maxNominationsByPlayer() < 1) issues.add(new ConfigValidationIssue("nominator_limit_not_positive", "maxNominationsByPlayer"));

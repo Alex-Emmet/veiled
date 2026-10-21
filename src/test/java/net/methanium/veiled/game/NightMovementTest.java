@@ -18,7 +18,7 @@ class NightMovementTest {
                 var grid = AcousticTestGrid.line(2, AcousticCellType.AIR);
                 AcousticTestGrid.set(grid, door, boundary);
                 var topology = AcousticTestGrid.topology(grid);
-                var tracker = new PortalStateTracker(topology.portals(), ignored -> open);
+                var tracker = new PortalStateTracker(topology.portals(), ignored -> new PortalRuntimeState(true, open ? FaceMask.NONE : FaceMask.ALL, AcousticMedium.AIR));
                 tracker.tick();
                 var pathfinder = new AcousticPathfinder(topology, tracker);
                 var room = topology.nightRooms().roomAt(BlockPos.ZERO);
@@ -34,7 +34,6 @@ class NightMovementTest {
                     public void rememberValidPosition(UUID player) { valid[0] = position[0]; }
                     public void clearValidPosition(UUID player) { valid[0] = null; }
                     public void restoreLastValidPosition(UUID player, PositionRegion fallback) { restores[0]++; position[0] = valid[0]; }
-                    public void pullToward(UUID player, PositionRegion target, double strength) { fail("Night must never pull through walls"); }
                     public void teleport(UUID player, PositionRegion target) { fail("A valid previous position should be restored"); }
                 };
                 var controller = new PositionController(net.methanium.veiled.config.GameConfigs.standard(), movement, ignored -> {});

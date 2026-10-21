@@ -21,8 +21,6 @@ public final class GameConfigResolver {
             value(overrides.returnHomeTicks(), defaults.returnHomeTicks()),
             value(overrides.nightMinimumTicks(), defaults.nightMinimumTicks()),
             value(overrides.positionCorrectionGraceTicks(), defaults.positionCorrectionGraceTicks()),
-            value(overrides.positionPullTicks(), defaults.positionPullTicks()),
-            value(overrides.pullStrength(), defaults.pullStrength()),
             value(overrides.configuredExecutionSlots(), defaults.configuredExecutionSlots()),
             value(overrides.deadYesVoteLimit(), defaults.deadYesVoteLimit()),
             value(overrides.gameEndTicks(), defaults.gameEndTicks()),

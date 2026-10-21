@@ -7,6 +7,21 @@ import net.methanium.veiled.network.view.GameResultView;
 public final class ClientGameState {
     private static PlayerGameView view;
     private static GameResultView lastResult;
+    private static final net.methanium.veiled.network.MatchSnapshots snapshots = new net.methanium.veiled.network.MatchSnapshots();
+
+    public static boolean receive(net.methanium.veiled.network.view.PublicMatchView snapshot) {
+        var combined = snapshots.receive(snapshot);
+        if (combined == null) return false;
+        update(combined);
+        return true;
+    }
+
+    public static boolean receive(net.methanium.veiled.network.view.PrivatePlayerView snapshot, java.util.UUID viewerId) {
+        var combined = snapshots.receive(snapshot, viewerId);
+        if (combined == null) return false;
+        update(combined);
+        return true;
+    }
 
     private ClientGameState() {}
 
@@ -26,15 +41,22 @@ public final class ClientGameState {
         view = newView;
         if (newView.result() != null) lastResult = newView.result();
         ClientUiState.onViewChanged(previous, newView);
+        NavigationPathRenderer.reconcile(newView);
         ClientHandState.reconcile(newView.players());
     }
 
     public static void clear() {
+        snapshots.clear();
+        NavigationPathRenderer.clear();
         view = null;
         lastResult = null;
     }
 
-    public static void clearLiveSession() { view = null; }
+    public static void clearLiveSession() {
+        if (view != null) snapshots.end(view.matchId());
+        view = null;
+        NavigationPathRenderer.clear();
+    }
     public static GameResultView lastResult() { return lastResult; }
     public static void clearResult() { lastResult = null; }
 }

@@ -18,8 +18,8 @@ class MapStoreTest {
 
     private record GameConfigV3(long morningTicks, long freeDayTicks, long meetingPositioningTicks,
             long meetingTicks, long postNominationMinimumTicks, long voterTurnMinTicks, long voterTurnMaxTicks,
-            long returnHomeTicks, long nightMinimumTicks, long positionGraceTicks, long positionPullTicks,
-            double pullStrength, int configuredExecutionSlots, int deadYesVoteLimit, long gameEndTicks,
+            long returnHomeTicks, long nightMinimumTicks, long positionGraceTicks,
+            int configuredExecutionSlots, int deadYesVoteLimit, long gameEndTicks,
             long nominationDelayTicks, long executionPositioningTicks, long executionIntervalTicks,
             long nightResolutionPromptTicks, long eventSplashTicks) {}
     private record MapV3(int schemaVersion, String id, String displayName, String worldTemplateId,
@@ -57,7 +57,7 @@ class MapStoreTest {
         GameConfigV3 legacy = new GameConfigV3(defaults.morningTicks(), defaults.freeDayTicks(),
             defaults.meetingPositioningTicks(), defaults.meetingTicks(), defaults.postNominationMinimumTicks(),
             defaults.voterTurnMinTicks(), defaults.voterTurnMaxTicks(), defaults.returnHomeTicks(),
-            defaults.nightMinimumTicks(), 7_200, defaults.positionPullTicks(), defaults.pullStrength(),
+            defaults.nightMinimumTicks(), 7_200,
             defaults.configuredExecutionSlots(), defaults.deadYesVoteLimit(), defaults.gameEndTicks(),
             defaults.nominationDelayTicks(), defaults.executionPositioningTicks(), defaults.executionIntervalTicks(),
             defaults.triggeredPromptTimeoutTicks(), defaults.eventSplashTicks());

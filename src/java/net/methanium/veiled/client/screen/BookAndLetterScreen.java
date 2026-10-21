@@ -26,7 +26,9 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.entity.player.Player;
 
-public final class BookAndLetterScreen extends HotbarInventoryScreen implements LiveVeiledScreen {
+public final class BookAndLetterScreen extends HotbarInventoryScreen implements LiveVeiledScreen, net.methanium.veiled.client.VeiledScreenInputPolicy {
+    @Override public boolean allowMovement() { return true; }
+    private boolean followSelectedRole;
     private static final WidgetSprites NEXT_PAGE = new WidgetSprites(Identifier.fromNamespaceAndPath("veiled", "ui/next_page"));
     private static final WidgetSprites PREVIOUS_PAGE = new WidgetSprites(Identifier.fromNamespaceAndPath("veiled", "ui/previous_page"));
     private final Screen back;
@@ -69,7 +71,13 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
         var view = ClientBookReferenceState.view();
         if (view == null) return;
         ensureSelection(view);
-        rolePages = RoleBookRoleList.paginate(RoleBookRoleList.roles(view, chapter), bookLayout.leftBody(), font);
+        rolePages = RoleBookRoleList.paginate(view, RoleBookRoleList.roles(view, chapter), bookLayout.leftBody(), font);
+        if (followSelectedRole) {
+            for (int page = 0; page < rolePages.size(); page++) {
+                if (rolePages.get(page).stream().anyMatch(role -> role.id().equals(selectedRoleId))) { roleListPage = page; break; }
+            }
+            followSelectedRole = false;
+        }
         roleListPage = Math.clamp(roleListPage, 0, rolePages.size() - 1);
         addRoleListWidgets();
         addNavigation(bookLayout.leftPage(), roleListPage, rolePages.size(), false);
@@ -199,7 +207,7 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
         chapter = RoleArchetype.valueOf(role.archetype());
         selectedRoleId = role.id();
         detailPage = 0;
-        var pages = RoleBookRoleList.paginate(RoleBookRoleList.roles(reference, chapter), bookLayout.leftBody(), font);
+        var pages = RoleBookRoleList.paginate(reference, RoleBookRoleList.roles(reference, chapter), bookLayout.leftBody(), font);
         for (int page = 0; page < pages.size(); page++) {
             if (pages.get(page).stream().anyMatch(candidate -> candidate.id().equals(roleId))) {
                 roleListPage = page;
@@ -225,7 +233,7 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
         if (bounds.width() == 0 || bounds.height() == 0) return;
         int y = bounds.top();
         for (var role : rolePages.get(roleListPage)) {
-            Component label = RoleBookRoleList.label(role, role.id().equals(selectedRoleId));
+            Component label = RoleBookRoleList.label(ClientBookReferenceState.view(), role, role.id().equals(selectedRoleId), bounds.width());
             int textHeight = font.split(label, bounds.width()).size() * font.lineHeight;
             var button = addRenderableWidget(new PlainTextButton(bounds.left(), y, bounds.width(), textHeight,
                 label, ignored -> selectRole(role.id()), font) {
@@ -241,8 +249,11 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
                     RoleBookTextRenderer.drawWrapped(graphics, font, text, getX(), getY(), getWidth());
                 }
             });
-            button.setTooltip(Tooltip.create(Component.translatable("tooltip.veiled.role.open")));
-            y += RoleBookRoleList.height(role, font, bounds.width());
+            var eligibility = RoleBookEligibility.of(ClientBookReferenceState.view(), role.id());
+            button.setTooltip(Tooltip.create(net.methanium.veiled.client.VeiledRoleText.roleName(role).copy()
+                .append(eligibility.suffix(false)).append("\n").append(eligibility.tooltip())
+                .append("\n").append(Component.translatable("tooltip.veiled.role.open"))));
+            y += RoleBookRoleList.height(ClientBookReferenceState.view(), role, font, bounds.width());
         }
     }
 
@@ -386,7 +397,7 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
     }
 
     @Override
-    public void refreshFromView() { rebuildWidgets(); }
+    public void refreshFromView() { followSelectedRole = true; rebuildWidgets(); }
 
     LetterModel letter(String id) {
         return letterModels.stream().filter(model -> model.id().equals(id)).findFirst().orElse(null);

@@ -22,4 +22,5 @@ public interface MatchHost {
     String runtimeWorldId();
     MatchPresentation presentation(GameSession session);
     MatchViews views(GameSession session);
+    default void tickNavigation(GameSession session) {}
 }

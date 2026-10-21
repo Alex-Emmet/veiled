@@ -13,6 +13,8 @@ final class SessionOutcome {
     private GameOutcome outcome;
     private boolean narrativeSaved;
     private boolean narrativeDetached;
+    // Keep chained deaths together, and conceal night deaths until the public reveal.
+    private final java.util.Set<UUID> pendingDeathAnnouncements = new java.util.HashSet<>();
 
     SessionOutcome(GameSession session) {
         this.session = session;
@@ -78,10 +80,27 @@ final class SessionOutcome {
     void onDeathsFinalized(List<DeathRecord> deaths) {
         boolean publicNow = !concealLifeChanges();
         for (DeathRecord death : deaths) {
-            session.presentation().splash(death.victim(), "splash.veiled.death.title", "splash.veiled.death.subtitle");
+            pendingDeathAnnouncements.add(death.victim());
+            if (!publicNow) session.presentation().splash(death.victim(), "splash.veiled.death.title", "splash.veiled.death.subtitle", "",
+                net.methanium.veiled.network.notice.UiNoticePriority.LIFE_EVENT, "life");
             if (publicNow) session.presentation().revealLifeState(death.victim());
         }
         if (publicNow && !deaths.isEmpty()) session.views().publishAll();
+    }
+
+    void announceDeaths() {
+        var victims = session.playersBySeat().stream()
+            .filter(player -> pendingDeathAnnouncements.contains(player.id()) && !player.alive()).toList();
+        pendingDeathAnnouncements.clear();
+        if (victims.isEmpty()) return;
+        session.presentation().splashAll(victims.size() == 1
+                ? "splash.veiled.public_death.single" : "splash.veiled.public_death.multiple", "",
+            victims.stream().map(player -> session.playerName(player.id())).collect(java.util.stream.Collectors.joining(", ")),
+            net.methanium.veiled.network.notice.UiNoticePriority.LIFE_EVENT, "life");
+    }
+
+    void announcePublicDeaths() {
+        if (!concealLifeChanges()) announceDeaths();
     }
 
     private boolean concealLifeChanges() {

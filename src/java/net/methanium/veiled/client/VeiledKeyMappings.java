@@ -2,9 +2,11 @@ package net.methanium.veiled.client;
 
 import com.mojang.blaze3d.platform.InputConstants;
 
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.loader.api.FabricLoader;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.game.meeting.HandState;
 import net.methanium.veiled.network.payload.ToggleHandPayload;
@@ -57,6 +59,10 @@ public final class VeiledKeyMappings {
         return OPEN_BOOK_AND_LETTER.matches(event);
     }
 
+    public static final KeyMapping OPEN_MAP_EDITOR = KeyMappingHelper.registerKeyMapping(
+        new KeyMapping("key.veiled.open_map_editor", InputConstants.Type.KEYBOARD,
+            InputConstants.UNKNOWN.getValue(), CATEGORY));
+
     public static void onScreenKeyPressed(Minecraft client, KeyEvent event) {
         if (TOGGLE_HAND.matches(event)) {
             toggleHand(client);
@@ -82,13 +88,30 @@ public final class VeiledKeyMappings {
     }
 
     public static void register() {
+        ClientLifecycleEvents.CLIENT_STARTED.register(client -> {
+            if (!FabricLoader.getInstance().isModLoaded("voicechat")) return;
+            boolean changed = false;
+            // Wait until all mods and saved keybindings have loaded before resolving conflicts.
+            for (KeyMapping mapping : client.options.keyMappings) {
+                if (!mapping.getName().equals("key.disable_voice_chat")
+                        && !mapping.getName().equals("key.hide_icons")) continue;
+                if (!mapping.isUnbound() && (mapping.same(TOGGLE_HAND) || mapping.same(NOMINATE))) {
+                    mapping.setKey(InputConstants.UNKNOWN);
+                    changed = true;
+                }
+            }
+            if (changed) {
+                KeyMapping.resetMapping();
+                client.options.save();
+            }
+        });
         ClientTickEvents
             .END_CLIENT_TICK
             .register(client -> {
                 while (TOGGLE_HAND
                         .consumeClick()) {
 
-                    toggleHand(client);
+                    if (client.gui.screen() == null) toggleHand(client);
                 }
                 while (OPEN_BOOK_AND_LETTER.consumeClick()) {
                     // Only open from gameplay so another GUI is never replaced.
@@ -97,7 +120,12 @@ public final class VeiledKeyMappings {
                     }
                 }
                 while (NOMINATE.consumeClick()) {
-                    nominate(client);
+                    if (client.gui.screen() == null) nominate(client);
+                }
+                while (OPEN_MAP_EDITOR.consumeClick()) {
+                    if (client.player != null && ClientMapEditorState.view() != null && client.gui.screen() == null) {
+                        client.gui.setScreen(ClientMapEditorState.panel());
+                    }
                 }
             });
     }

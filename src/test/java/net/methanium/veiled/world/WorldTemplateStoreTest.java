@@ -100,4 +100,31 @@ class WorldTemplateStoreTest {
         Files.writeString(root.resolve("region/region.txt"), contents);
         return root;
     }
+
+    @Test void manifestDetectsMissingTruncatedAndSameLengthCorruption() throws Exception {
+        var store = new WorldTemplateStore(temp.resolve("templates"));
+        store.publish("village", 1, createDimension(temp.resolve("source"), "original"), "minecraft:overworld");
+        Path file = store.require("village", 1).dimension().resolve("region/region.txt");
+        assertTrue(store.validate("village", 1, true).valid());
+        Files.writeString(file, "corrupt!");
+        assertTrue(store.validate("village", 1).valid());
+        assertFalse(store.validate("village", 1, true).valid());
+        Files.writeString(file, "short");
+        assertFalse(store.validate("village", 1).valid());
+        Files.delete(file);
+        assertFalse(store.validate("village", 1).valid());
+        assertTrue(store.exists("village", 1));
+    }
+
+    @Test void legacyRevisionRemainsUnverifiedUntilANewRevisionIsPublished() throws Exception {
+        var store = new WorldTemplateStore(temp.resolve("templates"));
+        store.publish("village", 1, createDimension(temp.resolve("source"), "legacy"), "minecraft:overworld");
+        var legacy = store.require("village", 1);
+        Files.delete(legacy.dimension().getParent().resolve("manifest.json"));
+        assertFalse(store.hasManifest("village", 1));
+        assertFalse(store.validate("village", 1, true).valid());
+        store.publish("village", 2, legacy.dimension(), legacy.stemSourceId());
+        assertTrue(store.validate("village", 2, true).valid());
+        assertFalse(store.hasManifest("village", 1));
+    }
 }

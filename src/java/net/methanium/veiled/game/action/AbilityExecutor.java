@@ -99,8 +99,11 @@ public final class AbilityExecutor {
         ResolutionContext context = new ResolutionContext(session, ability, event, intent.actorId(), unreliableInformation);
         boolean success = definition.effect().resolve(context, intent, output);
         output.registrationTrace(context.registration().trace());
+        if (!success && output.hasGameplayEffects()) {
+            session.audit("discarded_failed_ability_effects", definition.id() + ":" + ability.instanceId());
+        }
 
-        if (definition.dysfunctionPolicy() == DysfunctionPolicy.UNRELIABLE_INFORMATION) {
+        if (success && definition.dysfunctionPolicy() == DysfunctionPolicy.UNRELIABLE_INFORMATION) {
             if (output.hasUnsafeMechanicalEffects()) {
                 throw new IllegalStateException("Unreliable information ability " + definition.id()
                     + " produced an unsafe mechanical effect");

@@ -1,0 +1,69 @@
+package net.methanium.veiled.acoustic;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import net.minecraft.core.Direction;
+
+/** Immutable face connectivity shared by room compilation and night confinement. */
+public final class PublishedAcousticGeometry {
+    private final AcousticGrid grid;
+    private final Map<Integer, PortalDescriptor> portalsByIndex;
+
+    public PublishedAcousticGeometry(AcousticGrid grid, List<PortalDescriptor> portals) {
+        this.grid = grid;
+        var lookup = new HashMap<Integer, PortalDescriptor>();
+        for (var portal : portals) {
+            int index = grid.index(portal.position());
+            if (index < 0 || grid.typeAt(index) != AcousticCellType.PORTAL)
+                throw new IllegalArgumentException("Invalid acoustic portal at " + portal.position());
+            if (lookup.putIfAbsent(index, portal) != null)
+                throw new IllegalArgumentException("Duplicate acoustic portal at " + portal.position());
+        }
+        portalsByIndex = Map.copyOf(lookup);
+    }
+
+    public AcousticMedium mediumAt(int index) {
+        if (index < 0 || index >= grid.cellCount()) return null;
+        return switch (grid.typeAt(index)) {
+            case AIR -> AcousticMedium.AIR;
+            case WATER -> AcousticMedium.WATER;
+            case PORTAL -> {
+                var portal = portalsByIndex.get(index);
+                yield portal != null && portal.kind() == PortalKind.TRAPDOOR ? portal.medium() : null;
+            }
+            default -> null;
+        };
+    }
+
+    public FaceMask blockedFacesAt(int index) {
+        if (mediumAt(index) == null) return FaceMask.ALL;
+        var portal = portalsByIndex.get(index);
+        return portal != null ? FaceMask.blocking(portal.referenceFace()) : FaceMask.NONE;
+    }
+
+    public boolean canCross(int from, int to, Direction direction) {
+        var source = mediumAt(from);
+        return source != null && source == mediumAt(to)
+            && !blockedFacesAt(from).blocks(direction)
+            && !blockedFacesAt(to).blocks(direction.getOpposite());
+    }
+
+    // Compare partitions, allowing stored IDs to differ from flood-fill numbering.
+    public void validateRooms(NightRoomIndex rooms) {
+        var expected = NightRoomIndexBuilder.buildAll(grid, this);
+        var forward = new HashMap<Integer, Integer>();
+        var reverse = new HashMap<Integer, Integer>();
+        for (int i = 0; i < grid.cellCount(); i++) {
+            int actual = rooms.roomAtIndex(i);
+            int rebuilt = expected.roomAtIndex(i);
+            if ((actual == NightRoomIndex.NO_ROOM) != (rebuilt == NightRoomIndex.NO_ROOM))
+                throw new IllegalArgumentException("Night room membership disagrees with published geometry");
+            if (actual == NightRoomIndex.NO_ROOM) continue;
+            Integer oldActual = forward.putIfAbsent(rebuilt, actual);
+            Integer oldRebuilt = reverse.putIfAbsent(actual, rebuilt);
+            if ((oldActual != null && oldActual != actual) || (oldRebuilt != null && oldRebuilt != rebuilt))
+                throw new IllegalArgumentException("Night room connectivity disagrees with published geometry");
+        }
+    }
+}

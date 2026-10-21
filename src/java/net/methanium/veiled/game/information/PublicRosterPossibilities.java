@@ -122,42 +122,13 @@ public final class PublicRosterPossibilities {
     }
 
     private static Set<Integer> possibleNearestDistances(int seats, int instigators, int accomplices) {
-        Set<Integer> result = new java.util.TreeSet<>();
         if (instigators == 0 || accomplices == 0) return Set.of(0);
-        for (Set<Integer> demons : indexCombinations(seats, instigators)) {
-            List<Integer> free = java.util.stream.IntStream.range(0, seats)
-                .filter(index -> !demons.contains(index)).boxed().toList();
-            for (Set<Integer> relative : indexCombinations(free.size(), accomplices)) {
-                Set<Integer> minions = relative.stream().map(free::get).collect(java.util.stream.Collectors.toSet());
-                int nearest = Integer.MAX_VALUE;
-                for (int demon : demons) for (int minion : minions) {
-                    int clockwise = Math.floorMod(minion - demon, seats);
-                    int counterClockwise = Math.floorMod(demon - minion, seats);
-                    nearest = Math.min(nearest, Math.min(clockwise, counterClockwise));
-                }
-                result.add(nearest);
-            }
-        }
-        return result;
-    }
-
-    private static List<Set<Integer>> indexCombinations(int size, int amount) {
-        List<Set<Integer>> result = new ArrayList<>();
-        buildIndexCombinations(0, size, amount, new LinkedHashSet<>(), result);
-        return result;
-    }
-
-    private static void buildIndexCombinations(int next, int size, int remaining, LinkedHashSet<Integer> current,
-            List<Set<Integer>> result) {
-        if (remaining == 0) {
-            result.add(Set.copyOf(current));
-            return;
-        }
-        for (int index = next; index <= size - remaining; index++) {
-            current.add(index);
-            buildIndexCombinations(index + 1, size, remaining - 1, current, result);
-            current.remove(index);
-        }
+        if (instigators < 0 || accomplices < 0 || instigators > seats - accomplices) return Set.of();
+        // A circle has at least two boundaries between the two groups. Distance d needs
+        // d - 1 empty seats at each boundary. Contiguous groups attain every such d.
+        int maximum = (seats - instigators - accomplices) / 2 + 1;
+        return java.util.stream.IntStream.rangeClosed(1, maximum).boxed()
+            .collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 
     public static boolean registeredArchetypeCanBeAbsent(GameSession session, RoleArchetype archetype) {

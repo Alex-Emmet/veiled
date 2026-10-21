@@ -1,7 +1,5 @@
 package net.methanium.veiled.acoustic;
 
-import static net.methanium.veiled.acoustic.AcousticConstants.STEP_COST;
-import static net.methanium.veiled.acoustic.AcousticConstants.ROOM_BORDER_PENALTY;
 import static net.methanium.veiled.acoustic.AcousticConstants.MAX_HEARING_COST;
 import static net.methanium.veiled.acoustic.AcousticConstants.IMPASSABLE;
 import java.util.HashMap;
@@ -15,20 +13,21 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 
 public final class AcousticPathfinder {
-    private final AcousticTopology topology;
-    private final PortalStateTracker portals;
+    private final AcousticTraversal traversal;
 
     public AcousticPathfinder(AcousticTopology topology, PortalStateTracker portals) {
-        this.topology = topology;
-        this.portals = portals;
+        this(new AcousticTraversal(topology, portals));
+    }
+
+    public AcousticPathfinder(AcousticTraversal traversal) {
+        this.traversal = traversal;
     }
 
     private record Node(BlockPos pos, int cost) {}
 
     public AcousticDistanceField search(AcousticLocation source, AcousticMode mode) {
         Map<Long, Integer> distances = new HashMap<>();
-        AcousticCellType sourceType = topology.typeAt(source.pos());
-        if (sourceType != (source.medium() == AcousticMedium.AIR ? AcousticCellType.AIR : AcousticCellType.WATER)) {
+        if (traversal.mediumAt(source.pos(), mode) != source.medium()) {
             return new AcousticDistanceField(distances);
         }
         PriorityQueue<Node> queue = new PriorityQueue<>(Comparator.comparingInt(Node::cost));
@@ -40,7 +39,7 @@ public final class AcousticPathfinder {
             if (current.cost() > MAX_HEARING_COST) break;
             for (Direction direction : Direction.values()) {
                 BlockPos next = current.pos().relative(direction);
-                int edge = traversalCost(next, source.medium(), mode);
+                int edge = traversal.traversalCost(current.pos(), next, direction, source.medium(), mode);
                 if (edge == IMPASSABLE) continue;
                 int cost = current.cost() + edge;
                 if (cost > MAX_HEARING_COST || cost >= distances.getOrDefault(next.asLong(), IMPASSABLE)) continue;
@@ -54,8 +53,7 @@ public final class AcousticPathfinder {
     /** Debug-only shortest path, using the same traversal rules and range as the cached distance fields. */
     public AcousticPathTrace trace(AcousticLocation source, AcousticLocation target, AcousticMode mode) {
         if (source.medium() != target.medium()) return AcousticPathTrace.blocked();
-        AcousticCellType expected = source.medium() == AcousticMedium.AIR ? AcousticCellType.AIR : AcousticCellType.WATER;
-        if (topology.typeAt(source.pos()) != expected) return AcousticPathTrace.blocked();
+        if (traversal.mediumAt(source.pos(), mode) != source.medium()) return AcousticPathTrace.blocked();
         Map<Long, Integer> distances = new HashMap<>();
         Map<Long, Long> previous = new HashMap<>();
         PriorityQueue<Node> queue = new PriorityQueue<>(Comparator.comparingInt(Node::cost));
@@ -71,7 +69,7 @@ public final class AcousticPathfinder {
             if (currentKey == targetKey) return reconstruct(sourceKey, targetKey, current.cost(), previous);
             for (Direction direction : Direction.values()) {
                 BlockPos next = current.pos().relative(direction);
-                int edge = traversalCost(next, source.medium(), mode);
+                int edge = traversal.traversalCost(current.pos(), next, direction, source.medium(), mode);
                 if (edge == IMPASSABLE) continue;
                 int cost = current.cost() + edge;
                 long nextKey = next.asLong();
@@ -98,14 +96,4 @@ public final class AcousticPathfinder {
         return new AcousticPathTrace(cost, reversed);
     }
 
-    private int traversalCost(BlockPos to, AcousticMedium medium, AcousticMode mode) {
-        AcousticCellType target = topology.typeAt(to);
-        if (medium == AcousticMedium.WATER) return target == AcousticCellType.WATER ? STEP_COST : IMPASSABLE;
-        return switch (target) {
-            case AIR -> STEP_COST;
-            case ROOM_BORDER -> mode == AcousticMode.NIGHT ? IMPASSABLE : STEP_COST + ROOM_BORDER_PENALTY;
-            case PORTAL -> mode == AcousticMode.DAY && portals.isOpen(to) ? STEP_COST + ROOM_BORDER_PENALTY : IMPASSABLE;
-            default -> IMPASSABLE;
-        };
-    }
 }

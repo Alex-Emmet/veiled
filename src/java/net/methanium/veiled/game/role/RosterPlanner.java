@@ -19,6 +19,50 @@ public final class RosterPlanner {
     private record ScenarioKey(RosterCounts counts, Set<String> modifiers) {}
 
     private final ContentCatalog content;
+    private record QueryKey(Set<String> selectedIds, String required, String excluded, boolean exactModifiers) {
+        private QueryKey { selectedIds = Set.copyOf(selectedIds); }
+    }
+    private RosterConfiguration cachedConfiguration;
+    private int cachedPlayerCount;
+    private final Map<QueryKey, Optional<RosterPlan>> feasibility = new java.util.HashMap<>();
+    private Map<RoleArchetype, List<RoleDefinition>> indexedRoles = Map.of();
+    private long queries;
+    private long cacheHits;
+    private long fillCalls;
+    private long searchNodes;
+    private long scenarioNanos;
+
+    public record SearchDiagnostics(long queries, long cacheHits, long fillCalls, long searchNodes, long scenarioNanos) {}
+    public SearchDiagnostics diagnostics() { return new SearchDiagnostics(queries, cacheHits, fillCalls, searchNodes, scenarioNanos); }
+
+    private void scope(RosterConfiguration configuration, int playerCount) {
+        if (configuration.equals(cachedConfiguration) && playerCount == cachedPlayerCount) return;
+        cachedConfiguration = configuration;
+        cachedPlayerCount = playerCount;
+        feasibility.clear();
+        queries = cacheHits = fillCalls = searchNodes = scenarioNanos = 0;
+        var indexed = new java.util.EnumMap<RoleArchetype, List<RoleDefinition>>(RoleArchetype.class);
+        for (var archetype : RoleArchetype.values()) {
+            indexed.put(archetype, content.allRoles().stream().filter(role -> role.archetype() == archetype
+                && configuration.possibleRoleIds().contains(role.id())).sorted(Comparator.comparing(RoleDefinition::id)).toList());
+        }
+        indexedRoles = indexed;
+    }
+
+    private RosterPlan cached(List<RoleDefinition> selected, String required, String excluded, boolean exact,
+            java.util.function.Supplier<RosterPlan> search) {
+        queries++;
+        var key = new QueryKey(selected.stream().map(RoleDefinition::id).collect(java.util.stream.Collectors.toSet()),
+            required, excluded, exact);
+        var previous = feasibility.get(key);
+        if (previous != null) {
+            cacheHits++;
+            return previous.orElse(null);
+        }
+        var result = search.get();
+        feasibility.put(key, Optional.ofNullable(result));
+        return result;
+    }
 
     public RosterPlanner(ContentCatalog content) {
         this.content = content;
@@ -71,6 +115,8 @@ public final class RosterPlanner {
 
     /** Whether every legal roster contains this role. Returns false if no legal roster exists. */
     public List<RosterScenario> publicScenarios(RosterConfiguration configuration, int playerCount) {
+        scope(configuration, playerCount);
+        long start = System.nanoTime();
         Set<String> rolePool = configuration.possibleRoleIds();
         if (configuration.publicCounts().total() != playerCount || !content.roles().keySet().containsAll(rolePool)) return List.of();
         RosterCounts base = configuration.publicCounts();
@@ -80,6 +126,7 @@ public final class RosterPlanner {
         Map<ScenarioKey, RosterScenario> scenarios = new LinkedHashMap<>();
         collectPublicScenarios(configuration, playerCount, rolePool, base, modifiers, 0,
             new ArrayList<>(), scenarios);
+        scenarioNanos += System.nanoTime() - start;
         return List.copyOf(scenarios.values());
     }
 
@@ -102,12 +149,15 @@ public final class RosterPlanner {
         RosterPlan witness = fill(configuration, playerCount, rolePool, base, selectedModifiers, null, null, null);
         if (witness == null) return;
         Set<String> canAppear = new LinkedHashSet<>();
+        witness.selectedRoles().forEach(role -> canAppear.add(role.id()));
         for (String roleId : rolePool.stream().sorted().toList()) {
+            if (canAppear.contains(roleId)) continue;
             RoleDefinition role = content.role(roleId);
             if (role.rosterModifier().changesRoster()) {
                 if (selectedModifiers.stream().anyMatch(selected -> selected.id().equals(roleId))) canAppear.add(roleId);
-                } else if (fill(configuration, playerCount, rolePool, base, selectedModifiers, roleId, null, null) != null) {
-                canAppear.add(roleId);
+            } else {
+                var including = fill(configuration, playerCount, rolePool, base, selectedModifiers, roleId, null, null);
+                if (including != null) including.selectedRoles().forEach(candidate -> canAppear.add(candidate.id()));
             }
         }
         Set<String> modifierIds = selectedModifiers.stream().map(RoleDefinition::id)
@@ -122,6 +172,22 @@ public final class RosterPlanner {
     }
 
     private RosterPlan search(RosterConfiguration configuration, int playerCount,
+            List<RoleDefinition> forcedRoles, String requiredRoleId, String excludedRoleId, Random random,
+            List<java.util.function.Predicate<RoleDefinition>> playerConstraints) {
+        scope(configuration, playerCount);
+        if (forcedRoles.stream().anyMatch(role -> !role.equals(content.roles().get(role.id()))
+                || !configuration.possibleRoleIds().contains(role.id()))
+                || forcedRoles.stream().map(RoleDefinition::id).distinct().count() != forcedRoles.size()) {
+            throw new IllegalArgumentException("Invalid forced roles");
+        }
+        if (random == null && playerConstraints.isEmpty()) {
+            return cached(forcedRoles, requiredRoleId, excludedRoleId, false, () -> searchUncached(configuration,
+                playerCount, forcedRoles, requiredRoleId, excludedRoleId, null, playerConstraints));
+        }
+        return searchUncached(configuration, playerCount, forcedRoles, requiredRoleId, excludedRoleId, random, playerConstraints);
+    }
+
+    private RosterPlan searchUncached(RosterConfiguration configuration, int playerCount,
             List<RoleDefinition> forcedRoles, String requiredRoleId, String excludedRoleId, Random random,
             List<java.util.function.Predicate<RoleDefinition>> playerConstraints) {
         Set<String> rolePool = configuration.possibleRoleIds();
@@ -179,6 +245,20 @@ public final class RosterPlanner {
             RosterCounts base, List<RoleDefinition> modifiersSelected,
             String requiredRoleId, String excludedRoleId, Random random,
             List<java.util.function.Predicate<RoleDefinition>> playerConstraints) {
+        scope(configuration, playerCount);
+        if (random == null && playerConstraints.isEmpty()) {
+            return cached(modifiersSelected, requiredRoleId, excludedRoleId, true, () -> fillUncached(configuration,
+                playerCount, rolePool, base, modifiersSelected, requiredRoleId, excludedRoleId, null, playerConstraints));
+        }
+        return fillUncached(configuration, playerCount, rolePool, base, modifiersSelected, requiredRoleId, excludedRoleId,
+            random, playerConstraints);
+    }
+
+    private RosterPlan fillUncached(RosterConfiguration configuration, int playerCount, Set<String> rolePool,
+            RosterCounts base, List<RoleDefinition> modifiersSelected,
+            String requiredRoleId, String excludedRoleId, Random random,
+            List<java.util.function.Predicate<RoleDefinition>> playerConstraints) {
+        fillCalls++;
         RosterCounts actual = base;
         for (RoleDefinition role : modifiersSelected.stream().sorted(Comparator.comparing(RoleDefinition::id)).toList()) {
             if (role.rosterModifier().changesRoster()) actual = role.rosterModifier().modify(actual);
@@ -194,8 +274,7 @@ public final class RosterPlanner {
             int missing = actual.get(archetype) - (int) selected.stream()
                 .filter(role -> role.archetype() == archetype).count();
             if (missing < 0) return null;
-            List<RoleDefinition> candidates = new ArrayList<>(content.allRoles().stream()
-                .filter(role -> rolePool.contains(role.id()) && role.archetype() == archetype)
+            List<RoleDefinition> candidates = new ArrayList<>(indexedRoles.get(archetype).stream()
                 .filter(role -> !role.rosterModifier().changesRoster() && !selected.contains(role)
                     && !role.id().equals(excludedRoleId))
                 .sorted(Comparator.comparing(RoleDefinition::id))
@@ -246,6 +325,21 @@ public final class RosterPlanner {
             List<RoleDefinition> selected, List<List<RoleDefinition>> candidatesByArchetype,
             String requiredRoleId, int archetypeIndex, int candidateIndex,
             List<java.util.function.Predicate<RoleDefinition>> playerConstraints) {
+        searchNodes++;
+        var possible = new ArrayList<>(selected);
+        for (int index = archetypeIndex; index < candidatesByArchetype.size(); index++) {
+            var archetype = RoleArchetype.values()[index];
+            int missing = actual.get(archetype) - (int) selected.stream().filter(role -> role.archetype() == archetype).count();
+            var remaining = candidatesByArchetype.get(index).subList(index == archetypeIndex ? candidateIndex : 0,
+                candidatesByArchetype.get(index).size());
+            if (missing < 0 || remaining.size() < missing) return null;
+            if (missing > 0) possible.addAll(remaining);
+        }
+        var possibleRoster = new RoleRoster(Map.of(), possible, actual);
+        for (var role : selected) {
+            var context = new RoleSetupConstraintContext(role, configuration, possibleRoster, content);
+            if (role.setupConstraints().stream().anyMatch(constraint -> !constraint.canComplete(context))) return null;
+        }
         if (!playerConstraints.isEmpty()) {
             var available = new ArrayList<List<RoleDefinition>>();
             selected.forEach(role -> available.add(List.of(role)));

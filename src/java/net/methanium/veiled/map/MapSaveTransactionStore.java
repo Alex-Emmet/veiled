@@ -2,10 +2,8 @@ package net.methanium.veiled.map;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -22,15 +20,11 @@ public final class MapSaveTransactionStore {
 
     public void write(MapSaveTransaction transaction) {
         try {
-            Files.createDirectories(root);
+            net.methanium.veiled.world.DurableFiles.createDirectories(root);
             Path target = path(transaction.mapId());
             Path temporary = target.resolveSibling(target.getFileName() + ".tmp");
             Files.writeString(temporary, GSON.toJson(transaction), StandardCharsets.UTF_8);
-            try {
-                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException ignored) {
-                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
-            }
+            net.methanium.veiled.world.DurableFiles.replace(temporary, target);
         } catch (IOException failure) {
             throw new IllegalStateException("Could not persist map save transaction for " + transaction.mapId(), failure);
         }
@@ -38,7 +32,7 @@ public final class MapSaveTransactionStore {
 
     public void delete(String mapId) {
         try {
-            Files.deleteIfExists(path(mapId));
+            if (Files.deleteIfExists(path(mapId))) net.methanium.veiled.world.DurableFiles.forceDirectory(root);
         } catch (IOException failure) {
             throw new IllegalStateException("Could not remove map save transaction for " + mapId, failure);
         }

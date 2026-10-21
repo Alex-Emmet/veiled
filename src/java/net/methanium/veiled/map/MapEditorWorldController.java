@@ -119,7 +119,7 @@ public final class MapEditorWorldController {
             throw VeiledOperationException.translated("error.veiled.map.legacy_dimension_reference",
                 mapId, definition.worldTemplateId());
         }
-        if (worlds.templateState(definition) != net.methanium.veiled.world.WorldState.AVAILABLE) {
+        if (worlds.templateState(definition, net.methanium.veiled.world.WorldPurpose.EDIT) != net.methanium.veiled.world.WorldState.AVAILABLE) {
             throw VeiledOperationException.translated("error.veiled.map.missing_template",
                 mapId, definition.worldTemplateId() + "@" + definition.revision());
         }
@@ -170,7 +170,7 @@ public final class MapEditorWorldController {
         requireNoPending(editor, targetId);
         maps.requireCanCreate(editor, targetId);
         MapDefinition source = repository.require(sourceId);
-        if (worlds.templateState(source) != net.methanium.veiled.world.WorldState.AVAILABLE) {
+        if (worlds.templateState(source, net.methanium.veiled.world.WorldPurpose.EDIT) != net.methanium.veiled.world.WorldState.AVAILABLE) {
             throw VeiledOperationException.translated("error.veiled.map.source_template_unavailable");
         }
         UUID workspaceId = UUID.randomUUID();

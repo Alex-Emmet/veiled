@@ -15,6 +15,11 @@ import net.minecraft.core.Direction;
 public final class AcousticMapValidator {
     public ValidationReport validate(MapDefinition map, AcousticTopology topology) {
         var issues = new ArrayList<ValidationIssue>();
+        try {
+            topology.publishedGeometry().validateRooms(topology.nightRooms());
+        } catch (IllegalArgumentException failure) {
+            issues.add(error(failure.getMessage()));
+        }
         Map<AcousticRoomId, Integer> houses = new HashMap<>();
         Set<Integer> leakingRooms = boundaryRooms(map, topology);
         for (int i = 0; i < map.playerSlots().size(); i++) {
@@ -39,9 +44,23 @@ public final class AcousticMapValidator {
             if (!separatesRooms(topology, border)) issues.add(error("Room border at " + border.toShortString()
                 + " does not separate two night rooms. The boundary can probably be bypassed around or above."));
         }
+        var entrances = new net.methanium.veiled.acoustic.access.PortalRoomIndex(topology);
         for (var portal : topology.portals()) {
             if (portal.kind() == null || topology.typeAt(portal.position()) != AcousticCellType.PORTAL)
                 issues.add(error("Invalid portal at " + portal.position()));
+            if (entrances.rooms(portal.position()).isEmpty() && map.playerSlots().stream().anyMatch(slot ->
+                    slot.house() != null && BlockPos.containing(slot.house().x(), slot.house().y(), slot.house().z())
+                        .distSqr(portal.position()) <= 16)) {
+                issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.acoustic.invalid", "acoustics",
+                    java.util.List.of("Portal near a house at " + portal.position().toShortString()
+                        + " has no associated night rooms and will be unrestricted.")));
+            }
+        }
+        for (int i = 0; i < topology.grid().cellCount(); i++) {
+            var grid = topology.grid();
+            if (grid.typeAt(i) == AcousticCellType.PORTAL
+                    && topology.portalAt(new BlockPos(grid.xAt(i), grid.yAt(i), grid.zAt(i))) == null)
+                issues.add(error("Missing portal geometry at " + grid.xAt(i) + ", " + grid.yAt(i) + ", " + grid.zAt(i)));
         }
         return new ValidationReport(issues);
     }
@@ -54,6 +73,7 @@ public final class AcousticMapValidator {
             int room = topology.nightRooms().roomAtIndex(index);
             if (room == NightRoomIndex.NO_ROOM) continue;
             for (Direction direction : directions) {
+                if (topology.publishedGeometry().blockedFacesAt(index).blocks(direction)) continue;
                 int neighbor = grid.neighbor(index, direction);
                 // Compilation clips X/Z using integer cell coordinates, so validation uses the same convention.
                 if (neighbor < 0 || !map.playArea().contains(grid.xAt(neighbor), grid.zAt(neighbor))) {

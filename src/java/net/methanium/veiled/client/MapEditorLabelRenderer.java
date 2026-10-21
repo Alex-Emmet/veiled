@@ -43,8 +43,7 @@ public final class MapEditorLabelRenderer {
     private static void renderLabel(LevelRenderContext context, Minecraft minecraft,
             Component label, MapEditorRegionView region, EditorMarkerKind kind, float scale) {
         var camera = context.levelState().cameraRenderState;
-        if (!MapEditorMarkers.visible(minecraft, region)
-                || camera == null || camera.pos == null) return;
+        if (camera == null || camera.pos == null) return;
 
         var pose = context.poseStack();
         pose.pushPose();

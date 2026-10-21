@@ -15,6 +15,29 @@ import net.minecraft.client.input.MouseButtonInfo;
 
 @SuppressWarnings("UnstableApiUsage")
 public final class BookAndLetterClientGameTest implements FabricClientGameTest {
+    private static void assertTranslatedRolePagination(net.minecraft.client.Minecraft client,
+            net.methanium.veiled.network.view.BookReferenceView reference) {
+        var original = net.minecraft.locale.Language.getInstance();
+        try {
+            for (String locale : List.of("en_us", "de_de")) {
+                net.minecraft.locale.Language.inject(net.minecraft.client.resources.language.ClientLanguage.loadFrom(
+                    client.getResourceManager(), List.of("en_us", locale), false));
+                for (int[] size : new int[][] {{320, 240}, {426, 240}, {640, 360}, {854, 480}}) {
+                    var bounds = RoleBookLayout.calculate(size[0], size[1]).leftBody();
+                    for (var chapter : RoleArchetype.values()) {
+                        var roles = RoleBookRoleList.roles(reference, chapter);
+                        var pages = RoleBookRoleList.paginate(reference, roles, bounds, client.font);
+                        if (pages.stream().mapToInt(List::size).sum() != roles.size()) throw new AssertionError("Pagination removed catalogue roles");
+                        for (var page : pages) {
+                            int used = page.stream().mapToInt(role -> RoleBookRoleList.height(reference, role, client.font, bounds.width())).sum();
+                            if (used > bounds.height()) throw new AssertionError("Eligibility labels overflow in " + locale + " at " + size[0] + "x" + size[1]
+                                + ", bounds " + bounds + ", used " + used + ", roles " + page.stream().map(role -> role.id()).toList());
+                        }
+                    }
+                }
+            }
+        } finally { net.minecraft.locale.Language.inject(original); }
+    }
     @Override
     public void runTest(ClientGameTestContext context) {
         try (var world = context.worldBuilder().createServer(); var connection = world.connect()) {
@@ -51,6 +74,7 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
                         throw new AssertionError("Role Book offhand slot was not relocated");
                     }
                     var reference = ClientBookReferenceState.view();
+                    assertTranslatedRolePagination(client, reference);
                     var layout = (RoleBookLayout.Layout) field(screen, "bookLayout");
                     for (var chapter : RoleArchetype.values()) {
                         if (RoleBookRoleList.roles(reference, chapter).isEmpty()) throw new AssertionError("Missing waiting chapter " + chapter);
@@ -147,6 +171,11 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
                 context.runOnClient(client -> {
                     var screen = (BookAndLetterScreen) client.gui.screen();
                     if (!field(screen, "selectedRoleId").equals("witch")) throw new AssertionError("Disabling a role removed it from the book");
+                    @SuppressWarnings("unchecked")
+                    var rolePages = (List<List<net.methanium.veiled.network.view.RolePublicView>>) field(screen, "rolePages");
+                    int selectedPage = (int) field(screen, "roleListPage");
+                    if (rolePages.get(selectedPage).stream().noneMatch(role -> role.id().equals("witch")))
+                        throw new AssertionError("Eligibility update moved the selected role off its visible page");
                     var letters = (LetterStack) field(screen, "letters");
                     @SuppressWarnings("unchecked")
                     var models = (Map<String, LetterModel>) field(letters, "models");

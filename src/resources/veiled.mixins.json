@@ -2,6 +2,7 @@
   "required": true,
   "package": "net.methanium.veiled.mixin",
   "mixins": [
+    "TrapDoorBlockAccess",
     "EditorCommandMixin",
     "EditorBlockEntityMixin",
     "LevelMixin",
@@ -21,11 +22,9 @@
   ],
   "client": [
     "client.SlotPositionMixin",
-    "client.InventoryScreenMixin",
     "client.PointingNominationMixin",
     "client.PointingGlowColorMixin",
-    "client.PlayerNameVisibilityMixin",
-    "client.AbstractContainerScreenAccessor"
+    "client.PlayerNameVisibilityMixin"
   ],
   "injectors": {
     "defaultRequire": 1

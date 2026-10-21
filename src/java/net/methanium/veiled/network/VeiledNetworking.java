@@ -3,7 +3,6 @@ import net.methanium.veiled.Veiled;
 
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.methanium.veiled.network.payload.GameViewPayload;
 import net.methanium.veiled.network.payload.NominatePayload;
 import net.methanium.veiled.network.payload.CallEarlyEndPayload;
 import net.methanium.veiled.network.payload.SelectAbilityPayload;
@@ -32,6 +31,12 @@ public final class VeiledNetworking {
     private VeiledNetworking() {}
 
     public static void registerPayloadTypes() {
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.PublicMatchViewPayload.TYPE,
+            net.methanium.veiled.network.payload.PublicMatchViewPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.PrivatePlayerViewPayload.TYPE,
+            net.methanium.veiled.network.payload.PrivatePlayerViewPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.NavigationRoutePayload.TYPE,
+            net.methanium.veiled.network.payload.NavigationRoutePayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.LobbySetupAccessPayload.TYPE,
             net.methanium.veiled.network.payload.LobbySetupAccessPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.SetLobbyParticipantStatePayload.TYPE,
@@ -97,13 +102,6 @@ public final class VeiledNetworking {
             .register(
                 AnswerPromptPayload.TYPE,
                 AnswerPromptPayload.CODEC
-            );
-
-        PayloadTypeRegistry
-            .clientboundPlay()
-            .register(
-                GameViewPayload.TYPE,
-                GameViewPayload.CODEC
             );
 
         PayloadTypeRegistry

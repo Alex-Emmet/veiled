@@ -9,6 +9,7 @@ import java.util.TreeSet;
 
 public final class WorldTemplateStore {
     public record TemplateDescriptor(Path dimension, String stemSourceId) {}
+    public record TemplateValidation(boolean valid, String reason) {}
 
     private final Path root;
     private final Set<Path> activeStaging = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -22,6 +23,10 @@ public final class WorldTemplateStore {
         return Files.isDirectory(path.resolve("dimension")) && Files.isRegularFile(path.resolve("stem"));
     }
 
+    public boolean hasManifest(String id, long revision) {
+        return Files.exists(revisionPath(id, revision).resolve("manifest.json"), java.nio.file.LinkOption.NOFOLLOW_LINKS);
+    }
+
     public TemplateDescriptor require(String id, long revision) {
         Path path = revisionPath(id, revision);
         if (!exists(id, revision)) throw new IllegalStateException("Template revision is unavailable: " + id + "@" + revision);
@@ -29,6 +34,17 @@ public final class WorldTemplateStore {
             return new TemplateDescriptor(path.resolve("dimension"), Files.readString(path.resolve("stem")).trim());
         } catch (IOException exception) {
             throw new IllegalStateException("Could not read template revision " + id + "@" + revision, exception);
+        }
+    }
+
+    public TemplateValidation validate(String id, long revision) { return validate(id, revision, false); }
+
+    public TemplateValidation validate(String id, long revision, boolean verifyHashes) {
+        try {
+            TemplateManifest.validate(revisionPath(id, revision), id, revision, verifyHashes);
+            return new TemplateValidation(true, "");
+        } catch (IOException | RuntimeException failure) {
+            return new TemplateValidation(false, revisionPath(id, revision) + ": " + failure.getMessage());
         }
     }
 
@@ -45,16 +61,20 @@ public final class WorldTemplateStore {
             if (!Files.isDirectory(sourceDimension.resolve("region"))) {
                 throw new IllegalArgumentException("Runtime contains no region data");
             }
-            Files.createDirectories(staging);
+            DurableFiles.createDirectories(staging);
             FileTreeOps.copyTree(sourceDimension, staging.resolve("dimension"), cancelled);
             Files.writeString(staging.resolve("stem"), stemSourceId);
-            Files.createDirectories(target.getParent());
+            TemplateManifest.write(staging, id, revision, stemSourceId);
+            TemplateManifest.validate(staging, id, revision, true);
+            DurableFiles.forceTree(staging);
+            DurableFiles.createDirectories(target.getParent());
             if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException("Template publication cancelled");
             try {
                 Files.move(staging, target, StandardCopyOption.ATOMIC_MOVE);
             } catch (java.nio.file.AtomicMoveNotSupportedException ignored) {
                 Files.move(staging, target);
             }
+            DurableFiles.forceDirectory(target.getParent());
         } catch (IOException failure) {
             try { deleteTree(staging); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
             throw new IllegalStateException("Could not publish template revision " + id + "@" + revision, failure);

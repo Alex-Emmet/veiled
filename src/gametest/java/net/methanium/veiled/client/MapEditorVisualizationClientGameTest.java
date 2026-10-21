@@ -21,6 +21,9 @@ public final class MapEditorVisualizationClientGameTest implements FabricClientG
             context.runOnClient(client -> {
                 var player = client.player;
                 double x = player.getX(), y = player.getY(), z = player.getZ() + 4;
+                if (!MapEditorMarkers.visible(client, new MapEditorRegionView(x + 100_000, y, z, 1))) {
+                    throw new AssertionError("Editor overlays must stay visible beyond the render distance");
+                }
                 var meeting = new MapEditorRegionView(x, y, z, 5, 0, 0);
                 var house = new MapEditorRegionView(x - 2, y, z, 1, 90, 0);
                 var seat = new MapEditorRegionView(x + 2, y, z, 1, -90, 15);

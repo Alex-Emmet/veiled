@@ -4,8 +4,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.util.List;
 import java.util.ArrayList;
 
@@ -36,8 +34,8 @@ public final class MapStore {
 
     private record GameConfigV3(long morningTicks, long freeDayTicks, long meetingPositioningTicks,
             long meetingTicks, long postNominationMinimumTicks, long voterTurnMinTicks, long voterTurnMaxTicks,
-            long returnHomeTicks, long nightMinimumTicks, long positionGraceTicks, long positionPullTicks,
-            double pullStrength, int configuredExecutionSlots, int deadYesVoteLimit, long gameEndTicks,
+            long returnHomeTicks, long nightMinimumTicks, long positionGraceTicks,
+            int configuredExecutionSlots, int deadYesVoteLimit, long gameEndTicks,
             long nominationDelayTicks, long executionPositioningTicks, long executionIntervalTicks,
             long nightResolutionPromptTicks, long eventSplashTicks) {}
 
@@ -58,8 +56,6 @@ public final class MapStore {
             b.returnHomeTicks = old.returnHomeTicks();
             b.nightMinimumTicks = old.nightMinimumTicks();
             b.positionCorrectionGraceTicks = 0;
-            b.positionPullTicks = old.positionPullTicks();
-            b.pullStrength = old.pullStrength();
             b.configuredExecutionSlots = old.configuredExecutionSlots();
             b.deadYesVoteLimit = old.deadYesVoteLimit();
             b.gameEndTicks = old.gameEndTicks();
@@ -111,6 +107,24 @@ public final class MapStore {
         write(map, "draft.json");
     }
 
+    /** Recovery must inspect disk, even if a post-rename failure left the repository cache stale. */
+    public List<MapDefinition> persistedDefinitions(String id) throws IOException {
+        if (id == null || !id.matches("[a-z0-9_-]+")) throw new IllegalArgumentException("Invalid map ID");
+        var definitions = new ArrayList<MapDefinition>();
+        for (String filename : List.of("map.json", "draft.json")) {
+            Path file = directory.resolve(id).resolve(filename);
+            try { Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes.class); }
+            catch (java.nio.file.NoSuchFileException missing) { continue; }
+            var definition = readMap(directory.resolve(id), filename);
+            if (filename.equals("draft.json")) requireDraftStructure(definition);
+            else if (!validation.validateDefinition(definition).valid()) {
+                throw new IOException("Invalid committed map metadata: " + file);
+            }
+            definitions.add(definition);
+        }
+        return List.copyOf(definitions);
+    }
+
     private static void requireDraftStructure(MapDefinition map) {
         if (map.id() == null || !map.id().matches("[a-z0-9_-]+")
                 || map.schemaVersion() != MapDefinition.CURRENT_SCHEMA
@@ -122,12 +136,12 @@ public final class MapStore {
     }
 
     private void write(MapDefinition map, String filename) throws IOException {
-        Files.createDirectories(
+        net.methanium.veiled.world.DurableFiles.createDirectories(
             directory
         );
 
         Path mapDirectory = directory.resolve(map.id());
-        Files.createDirectories(mapDirectory);
+        net.methanium.veiled.world.DurableFiles.createDirectories(mapDirectory);
         Path target = mapDirectory.resolve(filename);
 
         Path temp =
@@ -139,11 +153,7 @@ public final class MapStore {
             StandardCharsets.UTF_8
         );
 
-        try {
-            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException ignored) {
-            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
-        }
+        net.methanium.veiled.world.DurableFiles.replace(temp, target);
     }
 
     public LoadedMaps loadAll() throws IOException {

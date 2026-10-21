@@ -10,6 +10,12 @@ public final class ClientMapEditorState {
     private static MapEditorView view;
     private static EditorTarget selectedTarget;
     private static boolean pointing;
+    private static net.methanium.veiled.client.screen.MapEditorScreen panel;
+
+    public static net.methanium.veiled.client.screen.MapEditorScreen panel() {
+        if (panel == null) panel = new net.methanium.veiled.client.screen.MapEditorScreen();
+        return panel;
+    }
     private static final java.util.Set<String> hiddenOverlays = new java.util.HashSet<>(java.util.Set.of("order", "pairing"));
 
     public static boolean overlay(String name) { return !hiddenOverlays.contains(name); }
@@ -36,6 +42,7 @@ public final class ClientMapEditorState {
         if (!newSession && incoming.viewRevision() < view.viewRevision()) return;
         view = incoming;
         if (newSession) {
+            panel = null;
             selectedTarget = null;
             pointing = false;
             return;
@@ -57,6 +64,7 @@ public final class ClientMapEditorState {
     public static void close(UUID sessionId) {
         if (view != null && view.sessionId().equals(sessionId)) {
             view = null;
+            panel = null;
             selectedTarget = null;
             pointing = false;
         }
@@ -64,6 +72,7 @@ public final class ClientMapEditorState {
 
     public static void clear() {
         view = null;
+        panel = null;
         selectedTarget = null;
         pointing = false;
         hiddenOverlays.clear();

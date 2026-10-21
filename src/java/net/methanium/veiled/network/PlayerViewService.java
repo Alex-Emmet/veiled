@@ -40,30 +40,46 @@ import net.methanium.veiled.network.view.RolePublicView;
 
 public final class PlayerViewService {
     public PlayerGameView build(GameSession session, UUID viewerId) {
-        GamePlayer viewer = session.player(viewerId);
+        var shared = buildPublic(session, 0);
+        return buildPrivate(session, viewerId, 0, shared).combine(shared);
+    }
+
+    public net.methanium.veiled.network.view.PublicMatchView buildPublic(GameSession session, long revision) {
         List<PlayerPublicView> players = session.players().stream()
             .map(player -> new PlayerPublicView(
                 player.id(), session.playerName(player.id()),
-                player.id().equals(viewerId)
-                    ? player.alive()
-                    : session.presentation().publiclyAlive(player.id()),
+                session.presentation().publiclyAlive(player.id()),
                 session.handState(player.id()), player.seatIndex()
             )).toList();
+        return new net.methanium.veiled.network.view.PublicMatchView(session.matchId().value(), revision, session.currentTick(),
+            session.phase(), session.round(), session.meeting().state() == MeetingState.VOTING ? 0 : session.phaseTicksRemaining(),
+            players, session.ledger().publicActions().stream().map(record -> new PublicActionView(
+                record.round(), record.tick(), record.actor(), ActionPresentationRegistry.presentationIdForAbility(record.abilityId()),
+                net.methanium.veiled.network.view.PublicActionKind.PLAYER_ACTION, AbilityTargetData.from(record.target()))).toList(),
+            rosterConfiguration(session), publicParameters(session),
+            new net.methanium.veiled.network.view.TableLayoutView(session.map().playerSlots().size(), session.meeting().executionSlotCount()),
+            new MeetingPublicView(session.meeting().state(), session.meeting().currentNominee(), session.meeting().boardOccupants(),
+                session.meeting().discussionRemainingTicks(), session.meeting().nominationEndTick()),
+            new net.methanium.veiled.network.view.ClientTimingView(session.config().eventSplashTicks(),
+                session.config().votingPopupTicks(), session.config().actionRejectedPopupTicks()), result(session));
+    }
 
+    public net.methanium.veiled.network.view.PrivatePlayerView buildPrivate(GameSession session, UUID viewerId, long revision,
+            net.methanium.veiled.network.view.PublicMatchView shared) {
+        GamePlayer viewer = session.player(viewerId);
         RoleDefinition role = viewer.role().apparentDefinition();
         boolean voting = session.meeting().state() == MeetingState.VOTING;
         UUID currentVoter = session.meeting().currentVoter();
         boolean yourVoteTurn = voting && viewerId.equals(currentVoter);
-        long publicTicksRemaining = voting ? 0 : session.phaseTicksRemaining();
         int nominationsRemaining = session.meeting().nominationsRemaining(viewerId);
         List<UUID> blockedTargets = session.players().stream().map(GamePlayer::id)
             .filter(target -> session.meeting().nominationBlockedByHistory(viewerId, target)).toList();
         boolean earlyEndActive = session.phase() == MatchPhase.MEETING && viewer.alive()
             && viewer.connected() && session.meeting().earlyEndVoteActive();
-        return new PlayerGameView(
+        return new net.methanium.veiled.network.view.PrivatePlayerView(
             session.matchId().value(),
+            revision, shared.revision(), session.currentTick(),
             viewer.id(),
-            session.phase(), session.round(), publicTicksRemaining,
             RoleViewProjector.project(role), role.winRules().stream().map(value -> value.descriptionTranslationKey()).toList(),
             viewer.alive(), session.actions().nightReady(viewer.id()),
             viewer.voting().deadYesVotesRemaining(),
@@ -75,15 +91,6 @@ public final class PlayerViewService {
                 entry.type(), entry.subject(), entry.value(), entry.source(), entry.round(), entry.phase()
             )).toList(),
             badTeamMembers(session, viewer),
-            players,
-            session.ledger().publicActions().stream().map(record -> new PublicActionView(
-                record.round(), record.tick(), record.actor(),
-                ActionPresentationRegistry.presentationIdForAbility(record.abilityId()),
-                net.methanium.veiled.network.view.PublicActionKind.PLAYER_ACTION,
-                AbilityTargetData.from(record.target())
-            )).toList(),
-            rosterConfiguration(session),
-            publicParameters(session),
             position(session, viewerId),
             new net.methanium.veiled.network.view.NominationView(
                 session.phase() == MatchPhase.MEETING && session.meeting().state() == MeetingState.DISCUSSION
@@ -94,26 +101,12 @@ public final class PlayerViewService {
                 earlyEndActive,
                 session.phase() == MatchPhase.MEETING && session.meeting().canCallEarlyEnd(viewerId),
                 earlyEndActive ? session.meeting().earlyEndVoteRemainingTicks(session.currentTick()) : 0),
-            new net.methanium.veiled.network.view.TableLayoutView(
-                session.map().playerSlots().size(),
-                session.meeting().executionSlotCount()
-            ),
-            new MeetingPublicView(
-                session.meeting().state(),
-                session.meeting().currentNominee(),
-                session.meeting().boardOccupants(),
-                session.meeting().discussionRemainingTicks(),
-                session.meeting().nominationEndTick()
-            ),
             yourVoteTurn
                 ? new PrivateVoteView(
                     true,
                         session.meeting().remainingTicks(session.currentTick())
                 )
                 : PrivateVoteView.inactive(),
-            new net.methanium.veiled.network.view.ClientTimingView(
-                session.config().eventSplashTicks(), session.config().votingPopupTicks(), session.config().actionRejectedPopupTicks()),
-            result(session),
             privateHitmanContract(session, viewer),
             privateHitmanCompleted(session, viewer),
             viewer.role().definition().id().equals("hunter")
@@ -264,7 +257,7 @@ public final class PlayerViewService {
         var transition = session.positionController().transition(playerId);
         return new PositionView(
             assignment.kind(), session.host().runtimeWorldId(), region.x(), region.y(), region.z(),
-            region.radius(), transition == null ? 0 : transition.graceEndTick()
+            region.radius(), transition == null ? 0 : Math.max(0, transition.deadlineTick() - session.currentTick())
         );
     }
 }

@@ -10,6 +10,7 @@ public final class MapRevisionCommitter {
     private final java.util.concurrent.Executor server;
     private final java.util.function.Consumer<String> recover;
     private final java.util.function.Predicate<MapDefinition> isCommitted;
+    private final PublicationFaultInjector faults;
 
     public MapRevisionCommitter(WorldHost worlds, net.methanium.veiled.acoustic.AcousticArtifactStore acoustics,
             MapSaveTransactionStore transactions) {
@@ -24,12 +25,19 @@ public final class MapRevisionCommitter {
     public MapRevisionCommitter(WorldHost worlds, net.methanium.veiled.acoustic.AcousticArtifactStore acoustics,
             MapSaveTransactionStore transactions, java.util.concurrent.Executor server, java.util.function.Consumer<String> recover,
             java.util.function.Predicate<MapDefinition> isCommitted) {
+        this(worlds, acoustics, transactions, server, recover, isCommitted, PublicationFaultInjector.NONE);
+    }
+
+    public MapRevisionCommitter(WorldHost worlds, net.methanium.veiled.acoustic.AcousticArtifactStore acoustics,
+            MapSaveTransactionStore transactions, java.util.concurrent.Executor server, java.util.function.Consumer<String> recover,
+            java.util.function.Predicate<MapDefinition> isCommitted, PublicationFaultInjector faults) {
         this.worlds = worlds;
         this.acoustics = java.util.Objects.requireNonNull(acoustics);
         this.transactions = transactions;
         this.server = server;
         this.recover = recover;
         this.isCommitted = isCommitted;
+        this.faults = java.util.Objects.requireNonNull(faults);
     }
 
     public java.util.concurrent.CompletableFuture<Void> commitPublishedAsync(RuntimeMap runtime, MapDefinition definition,
@@ -49,21 +57,26 @@ public final class MapRevisionCommitter {
         var tx = new MapSaveTransaction(definition.id(), definition.worldTemplateId(), definition.revision(), definition, kind,
             MapSaveTransaction.Stage.PREPARED);
         transactions.write(tx);
+        faults.after(PublicationCheckpoint.TRANSACTION_PREPARED);
         java.util.concurrent.CompletableFuture<Void> published;
         try { published = worlds.publishEditorWorldAsync(runtime, definition); }
         catch (RuntimeException failure) { published = java.util.concurrent.CompletableFuture.failedFuture(failure); }
         return published.thenRunAsync(() -> {
             transactions.write(tx.withStage(MapSaveTransaction.Stage.TEMPLATE_PUBLISHED));
+            faults.after(PublicationCheckpoint.TEMPLATE_PUBLISHED);
             if (kind == MapSaveTransaction.SaveKind.PUBLISHED) {
                 acoustics.save(definition.worldTemplateId(), definition.revision(), topology);
                 transactions.write(tx.withStage(MapSaveTransaction.Stage.ACOUSTICS_PUBLISHED));
+                faults.after(PublicationCheckpoint.ACOUSTICS_PUBLISHED);
             }
             long start = System.nanoTime();
             mapCommit.run();
+            faults.after(PublicationCheckpoint.MAP_METADATA_COMMITTED);
             Veiled.LOGGER.info("Map {} metadata commitment completed in {} ms", definition.id(), (System.nanoTime() - start) / 1_000_000.0);
             if (kind == MapSaveTransaction.SaveKind.PUBLISHED) worlds.publishCompiledAcoustics(definition, topology);
             try { transactions.delete(definition.id()); }
             catch (RuntimeException cleanup) { Veiled.LOGGER.error("Map {} committed but transaction cleanup failed", definition.id(), cleanup); }
+            faults.after(PublicationCheckpoint.TRANSACTION_REMOVED);
         }, server).handleAsync((ignored, failure) -> {
             if (failure != null) {
                 try { recover.accept(definition.id()); }
@@ -98,16 +111,20 @@ public final class MapRevisionCommitter {
         MapSaveTransaction transaction = new MapSaveTransaction(definition.id(), definition.worldTemplateId(),
             definition.revision(), definition, kind, MapSaveTransaction.Stage.PREPARED);
         transactions.write(transaction);
+        faults.after(PublicationCheckpoint.TRANSACTION_PREPARED);
 
         // A failed publication may have reached its final directory. Recovery inspects the filesystem.
         worlds.publishEditorWorld(runtime, definition);
         transactions.write(transaction.withStage(MapSaveTransaction.Stage.TEMPLATE_PUBLISHED));
+        faults.after(PublicationCheckpoint.TEMPLATE_PUBLISHED);
         if (kind == MapSaveTransaction.SaveKind.PUBLISHED) {
             acoustics.save(definition.worldTemplateId(), definition.revision(), topology);
             transactions.write(transaction.withStage(MapSaveTransaction.Stage.ACOUSTICS_PUBLISHED));
+            faults.after(PublicationCheckpoint.ACOUSTICS_PUBLISHED);
         }
         // Once the map write begins, only recovery may decide which artifact won the race.
         mapCommit.run();
+        faults.after(PublicationCheckpoint.MAP_METADATA_COMMITTED);
         if (kind == MapSaveTransaction.SaveKind.PUBLISHED) worlds.publishCompiledAcoustics(definition, topology);
         try {
             transactions.delete(definition.id());
@@ -115,5 +132,6 @@ public final class MapRevisionCommitter {
             Veiled.LOGGER.error("Map {} was committed but its completed save transaction could not be removed",
                 definition.id(), cleanup);
         }
+        faults.after(PublicationCheckpoint.TRANSACTION_REMOVED);
     }
 }

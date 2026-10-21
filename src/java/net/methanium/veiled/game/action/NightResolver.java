@@ -64,7 +64,7 @@ public final class NightResolver {
 
     public void tick(long currentTick) {
         if (!started || complete) return;
-        if (session.prompts().hasPending() || session.resolution().blocked()) return;
+        if (!session.resolution().stable()) return;
         if (state == NightResolutionState.DEATH_EFFECTS) {
             session.resolution().pump();
             if (!session.resolution().stable()) return;

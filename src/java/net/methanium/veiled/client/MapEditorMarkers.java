@@ -17,11 +17,7 @@ public final class MapEditorMarkers {
     private MapEditorMarkers() {}
 
     static boolean visible(Minecraft minecraft, MapEditorRegionView region) {
-        if (region == null || minecraft.player == null) return false;
-        double distance = minecraft.options.renderDistance().get() * 16.0;
-        double dx = region.x() - minecraft.player.getX();
-        double dz = region.z() - minecraft.player.getZ();
-        return dx * dx + dz * dz <= distance * distance;
+        return region != null && minecraft.player != null;
     }
 
     public static List<Marker> markers(MapEditorView view) {

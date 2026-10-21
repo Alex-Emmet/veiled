@@ -7,7 +7,6 @@ import net.methanium.veiled.map.PositionRegion;
 import net.methanium.veiled.position.PlayerMovementPort;
 import net.methanium.veiled.position.PositionConstraint;
 import net.minecraft.world.phys.Vec3;
-import net.methanium.veiled.server.MinecraftPlayerAdapter;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class MinecraftMovementPort implements PlayerMovementPort {
@@ -72,9 +71,4 @@ public final class MinecraftMovementPort implements PlayerMovementPort {
         player.setDeltaMovement(Vec3.ZERO);
     }
 
-    @Override
-    public void pullToward(UUID id, PositionRegion region, double strength) {
-        ServerPlayer player = host.player(id);
-        if (player != null) MinecraftPlayerAdapter.pullToward(player, region, strength);
-    }
 }

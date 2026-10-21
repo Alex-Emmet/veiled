@@ -21,12 +21,37 @@ import net.methanium.veiled.position.PositionLockMode;
 
 class PositionControllerTest {
     @Test
+    void earlyArrivalClearsGuidanceDeadlineWithoutTeleporting() {
+        UUID id = UUID.randomUUID();
+        boolean[] arrived = {false};
+        int[] teleports = {0};
+        int[] publications = {0};
+        var movement = new PlayerMovementPort() {
+            public boolean online(UUID player) { return true; }
+            public boolean inside(UUID player, PositionConstraint constraint) { return arrived[0]; }
+            public void rememberValidPosition(UUID player) {}
+            public void clearValidPosition(UUID player) {}
+            public void restoreLastValidPosition(UUID player, PositionRegion fallback) { throw new AssertionError(); }
+            public void teleport(UUID player, PositionRegion region) { teleports[0]++; }
+        };
+        var positions = new PositionController(net.methanium.veiled.config.GameConfigs.standard(), movement, player -> publications[0]++);
+        var target = new PositionRegion(1, 0, 1, 0, 0, 1);
+        positions.assignAndTransition(id, PositionAssignments.free(PositionKind.HOUSE, target), 10, new PositionTiming(20));
+        positions.tick(11);
+        arrived[0] = true;
+        positions.tick(12);
+        assertNull(positions.transition(id));
+        positions.tick(30);
+        assertEquals(0, teleports[0]);
+        assertEquals(2, publications[0]);
+    }
+
+    @Test
     void replacingLockedHouseAssignmentCancelsCorrection() {
         GameSession session = TestSessionFactory.create(1);
         var player = session.players().getFirst();
         PositionRegion house = new PositionRegion(1, 2, 3, 0, 0, 1);
         PositionRegion daySpawn = new PositionRegion(4, 5, 6, 0, 0, 1);
-        int[] pulls = {0};
         int[] teleports = {0};
         PlayerMovementPort movement = new PlayerMovementPort() {
             public boolean online(UUID id) { return true; }
@@ -34,7 +59,6 @@ class PositionControllerTest {
             public void rememberValidPosition(UUID id) {}
             public void clearValidPosition(UUID id) {}
             public void restoreLastValidPosition(UUID id, PositionRegion fallback) { throw new AssertionError("Unexpected hard correction"); }
-            public void pullToward(UUID id, PositionRegion target, double strength) { pulls[0]++; }
             public void teleport(UUID id, PositionRegion target) { teleports[0]++; }
         };
         PositionController positions = new PositionController(session.config(), movement, ignored -> {});
@@ -45,23 +69,21 @@ class PositionControllerTest {
         positions.assign(player.id(), PositionAssignments.free(PositionKind.FREE, daySpawn));
 
         assertNull(positions.transition(player.id()));
-        positions.tick(correction.graceEndTick());
-        positions.tick(correction.pullEndTick() + 1);
-        positions.tick(correction.pullEndTick() + 2);
-        assertEquals(0, pulls[0]);
+        positions.tick(correction.deadlineTick());
+        positions.tick(correction.deadlineTick() + 1);
+        positions.tick(correction.deadlineTick() + 2);
         assertEquals(0, teleports[0]);
         assertEquals(PositionAssignments.free(PositionKind.FREE, daySpawn), positions.assignment(player.id()));
         assertNull(positions.transition(player.id()));
     }
 
     @Test
-    void transitionPullsThenTeleportsWithoutMinecraftPlayer() {
+    void transitionTeleportsAtArrivalDeadlineWithoutMinecraftPlayer() {
         GameSession session = TestSessionFactory.create(1);
         var player = session.players().getFirst();
         player.setConnected(true);
         PositionRegion region = new PositionRegion(1, 2, 3, 0, 0, 1);
         Set<UUID> inside = new HashSet<>();
-        int[] pulls = {0};
         int[] publications = {0};
         PlayerMovementPort movement = new PlayerMovementPort() {
             public boolean online(UUID id) { return true; }
@@ -69,19 +91,19 @@ class PositionControllerTest {
             public void rememberValidPosition(UUID id) {}
             public void clearValidPosition(UUID id) {}
             public void restoreLastValidPosition(UUID id, PositionRegion fallback) { throw new AssertionError("Unexpected hard correction"); }
-            public void pullToward(UUID id, PositionRegion target, double strength) { pulls[0]++; }
             public void teleport(UUID id, PositionRegion target) { inside.add(id); }
         };
         PositionController positions = new PositionController(session.config(), movement, ignored -> publications[0]++);
         positions.assignAndTransition(player.id(), PositionAssignments.free(PositionKind.HOUSE, region),
-            10, new PositionTiming(2, 3));
+            10, new PositionTiming(2));
 
         assertEquals(1, publications[0]);
         assertFalse(positions.allConnectedPlayersInside(session.players()));
         positions.tick(11);
-        assertEquals(0, pulls[0]);
+        assertFalse(inside.contains(player.id()));
         positions.tick(12);
-        assertEquals(1, pulls[0]);
+        assertTrue(inside.contains(player.id()));
+        assertNull(positions.transition(player.id()));
         positions.tick(15);
         assertTrue(positions.allConnectedPlayersInside(session.players()));
         assertEquals(PositionLockMode.NONE, positions.assignment(player.id()).lockMode());
@@ -95,10 +117,8 @@ class PositionControllerTest {
         var builder = net.methanium.veiled.config.GameConfigBuilder.from(session.config());
         builder.voterTurnStepTicks = 1;
         builder.positionCorrectionGraceTicks = 3;
-        builder.positionPullTicks = 2;
         var config = builder.build();
         PositionRegion region = new PositionRegion(1, 2, 3, 0, 0, 1);
-        int[] pulls = {0};
         boolean[] teleported = {false};
         PlayerMovementPort movement = new PlayerMovementPort() {
             public boolean online(UUID id) { return true; }
@@ -106,19 +126,16 @@ class PositionControllerTest {
             public void rememberValidPosition(UUID id) {}
             public void clearValidPosition(UUID id) {}
             public void restoreLastValidPosition(UUID id, PositionRegion fallback) { throw new AssertionError("Unexpected hard correction"); }
-            public void pullToward(UUID id, PositionRegion target, double strength) { pulls[0]++; }
             public void teleport(UUID id, PositionRegion target) { teleported[0] = true; }
         };
         PositionController positions = new PositionController(config, movement, ignored -> {});
         positions.assign(player.id(), PositionAssignments.corrective(PositionKind.HOUSE, region));
 
         positions.tick(100);
-        assertEquals(103, positions.transition(player.id()).graceEndTick());
+        assertEquals(103, positions.transition(player.id()).deadlineTick());
         positions.tick(102);
-        assertEquals(0, pulls[0]);
+        assertFalse(teleported[0]);
         positions.tick(103);
-        assertEquals(1, pulls[0]);
-        positions.tick(105);
         assertTrue(teleported[0]);
     }
 }

@@ -8,10 +8,12 @@ import net.minecraft.core.particles.ParticleTypes;
 
 public final class PositionMarkerParticles {
     private static int tick;
+    private static double visibilityDistance;
 
     private PositionMarkerParticles() {}
 
     public static void register() {
+        visibilityDistance = net.methanium.veiled.config.ConfigStore.loadNavigationSettings().visibilityDistance();
         ClientTickEvents.END_CLIENT_TICK.register(PositionMarkerParticles::onTick);
     }
 
@@ -20,12 +22,17 @@ public final class PositionMarkerParticles {
         var view = ClientGameState.view();
         if (view == null || view.requiredPosition() == null) return;
         var target = view.requiredPosition();
+        if (!GuidanceParticles.active(target.kind(), view.phase())) return;
         boolean movementArea = target.kind() == PositionKind.FREE;
         if (movementArea && view.phase() != MatchPhase.MEETING) return;
         if (!minecraft.level.dimension().identifier().toString().equals(target.levelId())) return;
-        CircleMarkerParticles.emit(minecraft.level, target.x(), target.y() + 0.1,
-            target.z(), target.radius(), movementArea
-                ? CircleMarkerParticles.playAreaPoints(target.radius())
-                : CircleMarkerParticles.POSITION_POINTS, ParticleTypes.END_ROD);
+        int points = movementArea ? CircleMarkerParticles.playAreaPoints(target.radius()) : CircleMarkerParticles.POSITION_POINTS;
+        for (int index = 0; index < points; index++) {
+            double angle = Math.PI * 2.0 * index / points;
+            double x = target.x() + Math.cos(angle) * target.radius();
+            double z = target.z() + Math.sin(angle) * target.radius();
+            if (!GuidanceParticles.visible(x, z, minecraft.player.getX(), minecraft.player.getZ(), visibilityDistance)) continue;
+            minecraft.level.addParticle(ParticleTypes.END_ROD, x, target.y() + 0.1, z, 0, 0, 0);
+        }
     }
 }

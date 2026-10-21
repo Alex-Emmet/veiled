@@ -33,6 +33,7 @@ public final class AcousticStartupGameTests {
                 if (failure != null) { helper.fail(failure.toString()); return; }
                 try {
                     int baseline = manager.worldHost.diagnostics().preparationLeases();
+                    int baselineJobs = manager.worldHost.diagnostics().acousticJobs();
                     var never = new java.util.concurrent.CompletableFuture<net.methanium.veiled.world.PreparedMatchRuntime>();
                     var worlds = (net.methanium.veiled.world.WorldHost) java.lang.reflect.Proxy.newProxyInstance(
                         net.methanium.veiled.world.WorldHost.class.getClassLoader(), new Class<?>[]{net.methanium.veiled.world.WorldHost.class},
@@ -57,7 +58,8 @@ public final class AcousticStartupGameTests {
                         "Timeout must clear pending and active matches");
                     helper.assertTrue(manager.server.getLevel(runtime.level().dimension()) == null, "Timeout must release its runtime");
                     helper.assertTrue(manager.worldHost.diagnostics().preparationLeases() == baseline, "Timeout must release preparation handles");
-                    helper.assertTrue(manager.worldHost.diagnostics().acousticJobs() == 0, "Timeout must leave no acoustic jobs");
+                    helper.assertTrue(manager.worldHost.diagnostics().acousticJobs() == baselineJobs,
+                        "Timeout must not retain acoustic jobs beyond those owned by concurrent tests");
                     helper.succeed();
                 } catch (Throwable error) { helper.fail(error.toString()); }
             }));

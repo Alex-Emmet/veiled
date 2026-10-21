@@ -10,7 +10,7 @@ class AcousticPathfinderTest {
             var grid = line(2, AcousticCellType.AIR);
             grid.set(grid.index(1, 0, 0), boundary);
             var topology = AcousticTestGrid.topology(grid);
-            var tracker = new PortalStateTracker(topology.portals(), ignored -> true);
+            var tracker = new PortalStateTracker(topology.portals(), ignored -> new PortalRuntimeState(true, FaceMask.NONE, AcousticMedium.AIR));
             tracker.tick();
             var pathfinder = new AcousticPathfinder(topology, tracker);
             var source = new AcousticLocation(BlockPos.ZERO, AcousticMedium.AIR);
@@ -28,7 +28,7 @@ class AcousticPathfinderTest {
     }
     static AcousticDistanceField search(AcousticGrid cells, boolean open, AcousticMedium medium) {
         var topology = AcousticTestGrid.topology(cells);
-        var tracker = new PortalStateTracker(topology.portals(), ignored -> open);
+        var tracker = new PortalStateTracker(topology.portals(), ignored -> new PortalRuntimeState(true, open ? FaceMask.NONE : FaceMask.ALL, AcousticMedium.AIR));
         tracker.tick();
         return new AcousticPathfinder(topology, tracker).search(new AcousticLocation(BlockPos.ZERO, medium), AcousticMode.DAY);
     }
@@ -74,7 +74,7 @@ class AcousticPathfinderTest {
 
     private static AcousticPathTrace trace(AcousticGrid cells, boolean open, BlockPos target) {
         var topology = AcousticTestGrid.topology(cells);
-        var tracker = new PortalStateTracker(topology.portals(), ignored -> open);
+        var tracker = new PortalStateTracker(topology.portals(), ignored -> new PortalRuntimeState(true, open ? FaceMask.NONE : FaceMask.ALL, AcousticMedium.AIR));
         tracker.tick();
         var pathfinder = new AcousticPathfinder(topology, tracker);
         var source = new AcousticLocation(BlockPos.ZERO, AcousticMedium.AIR);
@@ -110,7 +110,7 @@ class AcousticPathfinderTest {
     @Test void traceRejectsDifferentMediaInvalidSourcesAndOutOfRangeTargets() {
         var cells = line(31, AcousticCellType.AIR);
         var topology = AcousticTestGrid.topology(cells);
-        var pathfinder = new AcousticPathfinder(topology, new PortalStateTracker(topology.portals(), ignored -> false));
+        var pathfinder = new AcousticPathfinder(topology, new PortalStateTracker(topology.portals(), ignored -> PortalRuntimeState.invalid()));
         assertFalse(pathfinder.trace(new AcousticLocation(BlockPos.ZERO, AcousticMedium.AIR),
             new AcousticLocation(BlockPos.ZERO, AcousticMedium.WATER), AcousticMode.DAY).reachable());
         assertFalse(pathfinder.trace(new AcousticLocation(BlockPos.ZERO, AcousticMedium.WATER),

@@ -18,7 +18,7 @@ class NightRoomIndexTest {
             assertNotEquals(before, topology.nightRooms().roomAt(new BlockPos(2, 0, 0)));
             assertNull(topology.nightRooms().roomAt(new BlockPos(1, 0, 0)));
             boolean[] open = {false};
-            var tracker = new PortalStateTracker(topology.portals(), ignored -> open[0]);
+            var tracker = new PortalStateTracker(topology.portals(), ignored -> new PortalRuntimeState(true, open[0] ? FaceMask.NONE : FaceMask.ALL, AcousticMedium.AIR));
             tracker.tick();
             open[0] = true;
             tracker.tick();

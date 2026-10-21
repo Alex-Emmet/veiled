@@ -15,6 +15,14 @@ import net.methanium.veiled.network.BookReferenceProjector;
 
 class RoleBookRoleListTest {
     @Test
+    void publicEligibilityNeverClaimsHiddenSelection() {
+        var view = new net.methanium.veiled.network.view.BookReferenceView(1, null,
+            java.util.List.of("possible", "guaranteed"), java.util.List.of("guaranteed"), java.util.List.of(), java.util.List.of());
+        assertEquals(RoleBookEligibility.GUARANTEED, RoleBookEligibility.of(view, "guaranteed"));
+        assertEquals(RoleBookEligibility.POSSIBLE, RoleBookEligibility.of(view, "possible"));
+        assertEquals(RoleBookEligibility.REFERENCE_ONLY, RoleBookEligibility.of(view, "reference"));
+    }
+    @Test
     void everyInstalledRoleAppearsInExactlyOneChapterRegardlessOfAvailability() {
         AbilityRegistry.initialize();
         RoleRegistry.initialize();

@@ -75,6 +75,7 @@ final class MeetingVotingCoordinator {
         voteRoleSnapshots.put(voterId, locked.roleSnapshot());
         voteRegistrationSnapshots.put(voterId, locked.registrationSnapshot());
         currentVote.lock(locked);
+        session.presentation().playVoteSound(voterId, intent);
         session.audit("vote_lock", voterId + ":" + intent + ":alive=" + aliveAtLock + ":baseYes=" + baseYes);
         currentVote.advance();
         currentVote.beginSettlement();

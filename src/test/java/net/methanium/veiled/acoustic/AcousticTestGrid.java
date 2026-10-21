@@ -30,8 +30,8 @@ public final class AcousticTestGrid {
             var pos = new BlockPos(grid.xAt(index), grid.yAt(index), grid.zAt(index));
             if (grid.typeAt(index) == AcousticCellType.ROOM_BORDER) borders.add(pos);
             if (grid.typeAt(index) == AcousticCellType.PORTAL && portals.stream().noneMatch(portal -> portal.position().equals(pos)))
-                portals.add(new PortalDescriptor(pos, PortalKind.DOOR));
+                portals.add(new PortalDescriptor(pos, PortalKind.DOOR, net.minecraft.core.Direction.EAST, AcousticMedium.AIR));
         }
-        return new AcousticTopology(grid, rooms(grid), borders, portals);
+        return new AcousticTopology(grid, NightRoomIndexBuilder.buildAll(grid, new PublishedAcousticGeometry(grid, portals)), borders, portals);
     }
 }

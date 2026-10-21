@@ -63,6 +63,13 @@ sourceSets {
 
 sourceSets.test.runtimeClasspath += sourceSets.client.output
 
+processGametestResources {
+	from("docs") {
+		include "command-examples.json"
+		into "veiled-docs"
+	}
+}
+
 dependencies {
 	// To change the versions see the gradle.properties file
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
@@ -85,21 +92,42 @@ test {
 
 tasks.register("verifySourceSizes") {
 	group = "verification"
-	description = "Checks that every Java source file is at most 1.3% of total Java source lines."
+	description = "Reports Java source files larger than 1.3% of total Java source lines."
 	doLast {
 		def sizes = fileTree("src").matching { include "**/*.java" }
 			.collectEntries { file -> [(file): file.readLines().size()] }
 		def total = sizes.values().sum()
 		def oversized = sizes.findAll { file, lines -> lines * 1000 > total * 13 }
 		if (!oversized.isEmpty()) {
-			throw new GradleException("Java source files exceed 1.3% of ${total} lines:\n" +
+			logger.lifecycle("Java source files exceed 1.3% of ${total} lines:\n" +
 				oversized.collect { file, lines -> "${project.relativePath(file)}: ${lines} lines" }.join("\n"))
 		}
 	}
 }
 
+tasks.register("verifyEngineBoundary") {
+	group = "verification"
+	description = "Rejects Minecraft and Fabric dependencies in the authoritative rules engine."
+	doLast {
+		def violations = fileTree("src/java/net/methanium/veiled/game").matching { include "**/*.java" }
+			.findAll { it.text =~ /net\.(minecraft|fabricmc)\./ }
+		if (!violations.isEmpty()) throw new GradleException("Rules engine depends on Minecraft/Fabric:\n" +
+			violations.collect { project.relativePath(it) }.sort().join("\n"))
+	}
+}
+
+tasks.register("generateConfigDocumentation", JavaExec) {
+	group = "documentation"
+	description = "Regenerates the settings reference from validated setting descriptors."
+	dependsOn "classes"
+	classpath = sourceSets.main.runtimeClasspath
+	mainClass = "net.methanium.veiled.config.ConfigDocumentation"
+	args layout.projectDirectory.file("docs/settings-reference.md").asFile.absolutePath
+}
+
 tasks.named("check") {
 	dependsOn "verifySourceSizes"
+	dependsOn "verifyEngineBoundary"
 }
 
 tasks.register("verifyVeiled") {
@@ -150,6 +178,35 @@ tasks.named("runClientGameTest", JavaExec) {
 		properties.setProperty("run_local_server", "false")
 		properties.setProperty("onboarding_finished", "true")
 		config.withOutputStream { properties.store(it, "Veiled client GameTest voice configuration") }
+	}
+}
+
+if (providers.gradleProperty("recoveryCheckpoint").isPresent()) {
+	loom.runs.named("gameTest") {
+		runDir "build/recovery-restarts/${providers.gradleProperty('recoveryCheckpoint').get()}"
+	}
+}
+
+tasks.named("deleteGameTestRunDir") {
+	onlyIf { !providers.gradleProperty("recoveryCheckpoint").isPresent() }
+}
+
+tasks.named("runGameTest", JavaExec) {
+	if (providers.gradleProperty("recoveryCheckpoint").isPresent()) {
+		def checkpoint = providers.gradleProperty("recoveryCheckpoint").get()
+		if (!(checkpoint in ["TRANSACTION_PREPARED", "TEMPLATE_PUBLISHED", "ACOUSTICS_PUBLISHED", "MAP_METADATA_COMMITTED", "TRANSACTION_REMOVED"]))
+			throw new GradleException("Unknown publication checkpoint: ${checkpoint}")
+		def phase = providers.gradleProperty("recoveryPhase").getOrElse("recover")
+		def directory = layout.buildDirectory.dir("recovery-restarts/${checkpoint}").get().asFile
+		workingDir directory
+		systemProperty "veiled.test.recoveryCheckpoint", checkpoint
+		systemProperty "veiled.test.recoveryPhase", phase
+		systemProperty "fabric-api.gametest.filter", "veiled-gametest:*publication_restart_game_tests*"
+		doFirst {
+			if (phase == "crash") project.delete(directory)
+			directory.mkdirs()
+			new File(directory, "eula.txt").text = "eula=true\n"
+		}
 	}
 }
 

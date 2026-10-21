@@ -1,0 +1,15 @@
+package net.methanium.veiled.network.payload;
+
+import net.methanium.veiled.Veiled;
+import net.methanium.veiled.network.PlayerGameViewCodec;
+import net.methanium.veiled.network.view.PrivatePlayerView;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+
+public record PrivatePlayerViewPayload(PrivatePlayerView view) implements CustomPacketPayload {
+    public static final Type<PrivatePlayerViewPayload> TYPE = new Type<>(Veiled.id("private_player_view"));
+    public static final StreamCodec<RegistryFriendlyByteBuf, PrivatePlayerViewPayload> CODEC =
+        StreamCodec.composite(PlayerGameViewCodec.PRIVATE_CODEC, PrivatePlayerViewPayload::view, PrivatePlayerViewPayload::new);
+    @Override public Type<PrivatePlayerViewPayload> type() { return TYPE; }
+}

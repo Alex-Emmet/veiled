@@ -12,9 +12,9 @@ class AcousticTopologyCodecTest {
         for (int x = -2; x <= 5; x++) grid.set(grid.index(x, 0, 0), AcousticCellType.AIR);
         grid.set(grid.index(-1, 0, 0), AcousticCellType.WATER);
         grid.set(grid.index(0, 0, 0), AcousticCellType.ROOM_BORDER);
-        var portals = List.of(new PortalDescriptor(new BlockPos(1, 0, 0), PortalKind.DOOR),
-            new PortalDescriptor(new BlockPos(2, 0, 0), PortalKind.FENCE_GATE),
-            new PortalDescriptor(new BlockPos(3, 0, 0), PortalKind.TRAPDOOR));
+        var portals = List.of(new PortalDescriptor(new BlockPos(1, 0, 0), PortalKind.DOOR, net.minecraft.core.Direction.EAST, AcousticMedium.AIR),
+            new PortalDescriptor(new BlockPos(2, 0, 0), PortalKind.FENCE_GATE, net.minecraft.core.Direction.NORTH, AcousticMedium.AIR),
+            new PortalDescriptor(new BlockPos(3, 0, 0), PortalKind.TRAPDOOR, net.minecraft.core.Direction.DOWN, AcousticMedium.WATER));
         for (var portal : portals) grid.set(grid.index(portal.position()), AcousticCellType.PORTAL);
         return AcousticTestGrid.topology(grid, portals);
     }
@@ -39,21 +39,23 @@ class AcousticTopologyCodecTest {
     }
 
     @Test void corruptHeadersLengthsKindsAndTruncationAreRejected() throws Exception {
-        for (String problem : List.of("magic", "version", "cells", "rooms", "borders", "kind", "encoding")) {
+        for (String problem : List.of("magic", "version", "legacy", "cells", "rooms", "borders", "kind", "encoding", "direction", "vertical", "medium", "water", "membership")) {
             var bytes = new ByteArrayOutputStream();
             var data = new DataOutputStream(bytes);
             data.writeUTF(problem.equals("magic") ? "OTHER" : "VEILED_ACOUSTICS");
-            data.writeInt(problem.equals("version") ? 99 : 1);
+            data.writeInt(problem.equals("version") ? 99 : problem.equals("legacy") ? 1 : 2);
             for (int i = 0; i < 3; i++) data.writeInt(0);
             for (int i = 0; i < 3; i++) data.writeInt(1);
             data.writeInt(problem.equals("cells") ? -1 : 1);
             data.writeByte(problem.equals("encoding") ? 99 : 4);
             data.writeInt(problem.equals("rooms") ? 0 : 1);
-            data.writeInt(-1);
+            data.writeInt(problem.equals("membership") ? 0 : -1);
             data.writeInt(problem.equals("borders") ? -1 : 0);
             data.writeInt(1);
             data.writeLong(0);
             data.writeUTF(problem.equals("kind") ? "UNKNOWN" : "DOOR");
+            data.writeUTF(problem.equals("direction") ? "UNKNOWN" : problem.equals("vertical") ? "UP" : "NORTH");
+            data.writeUTF(problem.equals("medium") ? "UNKNOWN" : problem.equals("water") ? "WATER" : "AIR");
             assertThrows(IOException.class, () -> AcousticTopologyCodec.read(new ByteArrayInputStream(bytes.toByteArray())), problem);
         }
         assertThrows(IOException.class, () -> AcousticTopologyCodec.read(new ByteArrayInputStream(new byte[0])));

@@ -19,8 +19,6 @@ public final class GameConfigs {
         b.returnHomeTicks = seconds(30);
         b.nightMinimumTicks = seconds(10);
         b.positionCorrectionGraceTicks = 0;
-        b.positionPullTicks = seconds(2);
-        b.pullStrength = 0.15D;
         b.configuredExecutionSlots = 1;
         b.deadYesVoteLimit = 2;
         b.gameEndTicks = seconds(2);

@@ -40,9 +40,10 @@ public final class AcousticEditorTools {
                     if (rooms.roomAtIndex(index) != selectedRoom) continue;
                     for (Direction direction : Direction.values()) {
                         int neighbor = grid.neighbor(index, direction);
-                        if (rooms.roomAtIndex(neighbor) == selectedRoom) continue;
+                        if (rooms.roomAtIndex(neighbor) == selectedRoom
+                                && topology.publishedGeometry().canCross(index, neighbor, direction)) continue;
                         int color = neighbor < 0 && direction.getAxis() == Direction.Axis.Y ? 0xAA55FF
-                            : switch (grid.typeAt(neighbor)) {
+                            : grid.typeAt(index) == AcousticCellType.PORTAL ? 0x55FF55 : switch (grid.typeAt(neighbor)) {
                                 case ROOM_BORDER -> 0xFFAA00;
                                 case PORTAL -> 0x55FF55;
                                 default -> 0x55AAFF;

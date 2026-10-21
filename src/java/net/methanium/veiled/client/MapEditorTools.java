@@ -50,7 +50,7 @@ public final class MapEditorTools {
     private static void tick(Minecraft minecraft) {
         while (TELEPORT.consumeClick()) {
             EditorTarget target = ClientMapEditorState.selectedTarget();
-            if (target != null) send(new MapEditorAction.Goto(target));
+            if (target != null && minecraft.gui.screen() == null) send(new MapEditorAction.Goto(target));
         }
     }
 

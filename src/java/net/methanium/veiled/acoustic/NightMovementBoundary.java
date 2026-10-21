@@ -1,14 +1,14 @@
 package net.methanium.veiled.acoustic;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.world.phys.Vec3;
 
 final class NightMovementBoundary {
     private NightMovementBoundary() {}
 
     static boolean belongsToRoom(AcousticTopology topology, BlockPos pos, AcousticRoomId required) {
-        var type = topology.typeAt(pos);
-        return (type == AcousticCellType.AIR || type == AcousticCellType.WATER)
+        return topology.publishedGeometry().mediumAt(topology.grid().index(pos)) != null
             && required.equals(topology.nightRooms().roomAt(pos));
     }
 
@@ -43,6 +43,17 @@ final class NightMovementBoundary {
                     cell[1] + ((subset & 2) != 0 ? step[1] : 0),
                     cell[2] + ((subset & 4) != 0 ? step[2] : 0));
                 if (!belongsToRoom(topology, touched, required)) return false;
+                for (int axis = 0; axis < 3; axis++) {
+                    if ((subset & (1 << axis)) == 0) continue;
+                    Direction direction = switch (axis) {
+                        case 0 -> step[axis] > 0 ? Direction.EAST : Direction.WEST;
+                        case 1 -> step[axis] > 0 ? Direction.UP : Direction.DOWN;
+                        default -> step[axis] > 0 ? Direction.SOUTH : Direction.NORTH;
+                    };
+                    var predecessor = touched.relative(direction.getOpposite());
+                    if (!topology.publishedGeometry().canCross(topology.grid().index(predecessor),
+                            topology.grid().index(touched), direction)) return false;
+                }
             }
             for (int axis = 0; axis < 3; axis++) {
                 if ((axes & (1 << axis)) == 0) continue;

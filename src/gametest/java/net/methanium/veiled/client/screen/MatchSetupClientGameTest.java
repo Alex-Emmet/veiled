@@ -43,7 +43,7 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
                     position, List.of(), List.of(), List.of()));
                 client.gui.setScreen(new InventoryScreen(client.player));
             });
-            context.waitFor(client -> client.gui.screen() instanceof MapEditorScreen);
+            context.waitFor(client -> client.gui.screen() instanceof net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen);
             context.runOnClient(client -> {
                 ClientMapEditorState.clear(); ClientLobbySetupAccessState.update(false);
                 client.gui.setScreen(new InventoryScreen(client.player));
@@ -53,7 +53,7 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
                 ClientLobbySetupAccessState.update(true);
                 client.gui.setScreen(new InventoryScreen(client.player));
             });
-            context.waitFor(client -> client.gui.screen() instanceof MatchSetupScreen);
+            context.waitFor(client -> client.gui.screen() instanceof net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen);
             world.getServer().runOnServer(server -> server.getPlayerList().getPlayers().getFirst()
                 .setGameMode(net.minecraft.world.level.GameType.ADVENTURE));
             context.waitFor(client -> !client.player.isCreative() && !client.player.hasInfiniteMaterials());

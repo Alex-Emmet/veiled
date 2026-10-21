@@ -1,0 +1,214 @@
+package net.methanium.veiled.client.screen;
+
+import java.util.List;
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.methanium.veiled.client.*;
+import net.methanium.veiled.client.hud.ClientUiState;
+import net.methanium.veiled.map.EditorTarget;
+import net.methanium.veiled.network.payload.ActionResultPayload;
+import net.methanium.veiled.server.ServerRuntime;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.network.chat.Component;
+
+@SuppressWarnings("UnstableApiUsage")
+public final class EditorPanelClientGameTest implements FabricClientGameTest {
+    @Override public void runTest(ClientGameTestContext context) {
+        try (var world = context.worldBuilder().createServer(); var connection = world.connect()) {
+            context.waitFor(client -> client.player != null && ClientInventoryPolicyState.restricted());
+            world.runOnServer(server -> {
+                var player = server.getPlayerList().getPlayers().getFirst();
+                ServerRuntime.get(server).explicitlyLeave(player.getUUID(), player.getPlainTextName());
+            });
+            context.waitFor(client -> !ClientInventoryPolicyState.restricted());
+            context.runOnClient(client -> client.gui.setScreen(new InventoryScreen(client.player)));
+            context.waitTick();
+            context.runOnClient(client -> {
+                if (!(client.gui.screen() instanceof InventoryScreen)) throw new AssertionError("Nonparticipant lost vanilla inventory");
+                client.gui.setScreen(null);
+            });
+            world.runOnServer(server -> {
+                var player = server.getPlayerList().getPlayers().getFirst();
+                ServerRuntime.get(server).explicitlyJoin(player.getUUID(), player.getPlainTextName());
+                server.getPlayerList().op(new net.minecraft.server.players.NameAndId(player.getGameProfile()),
+                    java.util.Optional.of(net.minecraft.server.permissions.LevelBasedPermissionSet.MODERATOR), java.util.Optional.empty());
+            });
+            context.waitFor(client -> ClientLobbySetupAccessState.canOpen());
+            world.runOnServer(server -> ServerRuntime.get(server).createMapEditor(
+                server.getPlayerList().getPlayers().getFirst(), "ui_editor_" + java.util.UUID.randomUUID().toString().replace("-", ""), 3));
+            context.waitFor(client -> ClientMapEditorState.view() != null && client.player.isCreative() && !ClientInventoryPolicyState.restricted());
+            context.runOnClient(client -> client.gui.setScreen(new InventoryScreen(client.player)));
+            context.waitFor(client -> client.gui.screen() instanceof CreativeModeInventoryScreen);
+            context.runOnClient(client -> {
+                client.gui.setScreen(null);
+                ClientMapEditorState.select(EditorTarget.daySpawn());
+                net.minecraft.client.KeyMapping.click(com.mojang.blaze3d.platform.InputConstants.getKey(
+                    new net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_N, 0, 0)));
+                net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.invoker().onEndTick(client);
+            });
+            context.waitTick();
+            context.runOnClient(client -> {
+                if (!ClientMapEditorState.pointing()) throw new AssertionError("World nomination key did not enable editor pointing");
+                ClientMapEditorState.setPointing(false);
+                var pause = new net.minecraft.client.gui.screens.PauseScreen(true);
+                client.gui.setScreen(pause);
+                var editor = button(pause, "screen.veiled.map_editor.title");
+                for (var child : pause.children()) if (child instanceof AbstractWidget other && other != editor && other.visible
+                        && editor.getX() < other.getX() + other.getWidth() && editor.getX() + editor.getWidth() > other.getX()
+                        && editor.getY() < other.getY() + other.getHeight() && editor.getY() + editor.getHeight() > other.getY())
+                    throw new AssertionError("Pause editor button overlaps another control");
+                click(pause, "screen.veiled.map_editor.title");
+                if (client.gui.screen() != ClientMapEditorState.panel()) throw new AssertionError("Pause menu did not reopen the retained panel");
+            });
+            context.runOnClient(client -> {
+                var session = ClientMapEditorState.view().sessionId();
+                ClientMapEditorState.select(EditorTarget.daySpawn());
+                client.gui.setScreen(ClientMapEditorState.panel());
+                var panel = ClientMapEditorState.panel();
+                click(panel, "screen.veiled.map_editor.tab.rules");
+                var field = firstField(panel);
+                panel.setFocused(field);
+                field.setValue("Unfinished local HN draft");
+                field.setCursorPosition(5);
+                panel.onClose();
+                if (ClientMapEditorState.view() == null || !ClientMapEditorState.view().sessionId().equals(session))
+                    throw new AssertionError("Closing the panel released the editor session");
+                client.gui.setScreen(ClientMapEditorState.panel());
+                if (!firstField(panel).getValue().equals("Unfinished local HN draft") || firstField(panel).getCursorPosition() != 5)
+                    throw new AssertionError("Reopening lost local text or cursor: " + firstField(panel).getValue()
+                        + " at " + firstField(panel).getCursorPosition());
+                click(panel, "screen.veiled.map_editor.tab.locations");
+                click(panel, "screen.veiled.map_editor.tab.rules");
+                if (!firstField(panel).getValue().equals("Unfinished local HN draft")) throw new AssertionError("Tab change lost local text");
+                panel.setFocused(firstField(panel));
+                net.minecraft.client.KeyMapping.click(com.mojang.blaze3d.platform.InputConstants.getKey(
+                    new net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_N, 0, 0)));
+                net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.invoker().onEndTick(client);
+            });
+            context.waitTick();
+            context.runOnClient(client -> {
+                if (ClientMapEditorState.pointing()) throw new AssertionError("Typing N in the editor toggled pointing");
+            });
+            world.runOnServer(server -> ServerRuntime.get(server).mapAdmin().setMapRadius(
+                server.getPlayerList().getPlayers().getFirst(), 4));
+            context.waitFor(client -> ClientMapEditorState.view().playArea().radius() == 4);
+            context.runOnClient(client -> {
+                var panel = ClientMapEditorState.panel(); panel.tick();
+                if (hasButton(panel, "screen.veiled.map_editor.use_server")) throw new AssertionError("Unrelated edit caused a field conflict");
+            });
+            world.runOnServer(server -> ServerRuntime.get(server).mapAdmin().setDisplayName(
+                server.getPlayerList().getPlayers().getFirst(), "Authoritative remote name"));
+            context.waitFor(client -> ClientMapEditorState.view().displayName().equals("Authoritative remote name"));
+            context.runOnClient(client -> {
+                var panel = ClientMapEditorState.panel(); panel.tick();
+                if (!hasButton(panel, "screen.veiled.map_editor.use_server")) throw new AssertionError("Concurrent name edit has no conflict controls");
+                if (!firstField(panel).getValue().equals("Unfinished local HN draft")) throw new AssertionError("Remote edit overwrote local input");
+                revealAndClick(panel, "screen.veiled.map_editor.keep_local");
+                if (hasButton(panel, "screen.veiled.map_editor.use_server")) throw new AssertionError("Rebase did not resolve conflict");
+                panel.onClose(); client.gui.setScreen(panel);
+                if (!firstField(panel).getValue().equals("Unfinished local HN draft")) throw new AssertionError("Rebase discarded local value");
+                for (int[] size : List.of(new int[] {320, 240}, new int[] {426, 240}, new int[] {640, 360}, new int[] {854, 480})) {
+                    panel.resize(size[0], size[1]);
+                    for (var tab : MapEditorTab.values()) {
+                        click(panel, tab.translationKey());
+                        for (int step = 0; step < 18; step++) {
+                            assertBounds(panel);
+                            panel.mouseScrolled(size[0] / 2.0, MapEditorLayout.calculate(size[0], size[1]).content().top() + 4, 0, -1);
+                        }
+                    }
+                }
+                panel.resize(client.getWindow().getGuiScaledWidth(), client.getWindow().getGuiScaledHeight());
+                click(panel, "screen.veiled.map_editor.tab.rules");
+                if (!EditorTarget.daySpawn().equals(ClientMapEditorState.selectedTarget())) throw new AssertionError("Tabs lost the selected marker");
+            });
+            world.runOnServer(server -> ServerRuntime.get(server).mapAdmin().setDisplayName(
+                server.getPlayerList().getPlayers().getFirst(), "Another remote value"));
+            context.waitFor(client -> ClientMapEditorState.view().displayName().equals("Another remote value"));
+            context.runOnClient(client -> {
+                var panel = ClientMapEditorState.panel(); panel.tick();
+                revealAndClick(panel, "screen.veiled.map_editor.use_server");
+                click(panel, "screen.veiled.map_editor.tab.locations");
+                click(panel, "screen.veiled.map_editor.tab.rules");
+                if (!firstField(panel).getValue().equals("Another remote value")) throw new AssertionError("Accept server value did not replace local input");
+                firstField(panel).setValue("Final local name");
+                click(panel, "screen.veiled.map_editor.set_display_name");
+            });
+            context.waitFor(client -> ClientMapEditorState.view().displayName().equals("Final local name"));
+            context.runOnClient(client -> {
+                var panel = ClientMapEditorState.panel(); panel.tick();
+                click(panel, "screen.veiled.map_editor.tab.save");
+                click(panel, "screen.veiled.map_editor.save_draft");
+            });
+            context.waitFor(client -> !ClientMapEditorState.view().saving() && !ClientMapEditorState.view().dirty());
+            world.runOnServer(server -> ServerRuntime.get(server).mapAdmin().addSlot(server.getPlayerList().getPlayers().getFirst()));
+            context.waitFor(client -> ClientMapEditorState.view().slots().size() == 1);
+            context.runOnClient(client -> {
+                var panel = ClientMapEditorState.panel(); panel.tick();
+                ClientMapEditorState.select(new EditorTarget(net.methanium.veiled.map.EditorTargetKind.HOUSE, 0));
+                click(panel, "screen.veiled.map_editor.tab.ordering");
+                click(panel, "screen.veiled.map_editor.remove_slot");
+                if (!(client.gui.screen() instanceof net.minecraft.client.gui.screens.ConfirmScreen)) throw new AssertionError("Slot removal needs confirmation");
+            });
+            world.runOnServer(server -> ServerRuntime.get(server).mapAdmin().setMapRadius(server.getPlayerList().getPlayers().getFirst(), 5));
+            context.waitFor(client -> ClientMapEditorState.view().playArea().radius() == 5);
+            context.runOnClient(client -> {
+                click(client.gui.screen(), "gui.yes");
+                if (ClientUiState.lastError() == null || !ClientUiState.lastError().action().equals("map_editor_remove"))
+                    throw new AssertionError("Stale destructive confirmation was not rejected");
+                ClientUiState.dismissError();
+                if (ClientMapEditorState.view().slots().size() != 1) throw new AssertionError("Stale removal changed the map");
+            });
+            world.runOnServer(server -> ServerPlayNetworking.send(server.getPlayerList().getPlayers().getFirst(),
+                new ActionResultPayload("editor_test", false, "screen.veiled.map_editor.stale_confirmation", List.of())));
+            context.waitFor(client -> ClientUiState.lastError() != null && ClientUiState.lastError().action().equals("editor_test"));
+            context.waitTicks(50);
+            context.runOnClient(client -> {
+                if (ClientGameState.inGame() || ClientUiState.lastError() == null) throw new AssertionError("Error was lost outside a match");
+            });
+            context.takeScreenshot("editor-persistent-rejection");
+            context.runOnClient(client -> {
+                click(client.gui.screen(), "hud.veiled.notification.dismiss");
+                if (ClientUiState.lastError() != null) throw new AssertionError("Error dismissal failed");
+                client.gui.setScreen(null);
+            });
+            world.runOnServer(server -> ServerRuntime.get(server).cancelMapEditor(server.getPlayerList().getPlayers().getFirst()));
+            context.waitFor(client -> ClientMapEditorState.view() == null && ClientInventoryPolicyState.restricted());
+        }
+    }
+
+    private static EditBox firstField(Screen screen) {
+        return screen.children().stream().filter(EditBox.class::isInstance).map(EditBox.class::cast).findFirst().orElseThrow();
+    }
+    private static boolean hasButton(Screen screen, String key) {
+        return screen.children().stream().anyMatch(child -> child instanceof Button button
+            && button.getMessage().getString().equals(Component.translatable(key).getString()));
+    }
+    private static void revealAndClick(Screen screen, String key) {
+        for (int i = 0; i < 30; i++) {
+            var button = button(screen, key);
+            if (button.visible) { click(screen, key); return; }
+            screen.mouseScrolled(screen.width / 2.0, MapEditorLayout.calculate(screen.width, screen.height).content().top() + 2, 0, -1);
+        }
+        throw new AssertionError("Could not scroll to " + key);
+    }
+    private static Button button(Screen screen, String key) {
+        return screen.children().stream().filter(child -> child instanceof Button b
+            && b.getMessage().getString().equals(Component.translatable(key).getString())).map(Button.class::cast).findFirst().orElseThrow();
+    }
+    private static void click(Screen screen, String key) {
+        var button = button(screen, key);
+        if (!button.visible) throw new AssertionError("Button is clipped: " + key);
+        screen.mouseClicked(BookAndLetterClientGameTest.click(button.getX() + button.getWidth() / 2, button.getY() + button.getHeight() / 2), false);
+    }
+    private static void assertBounds(Screen screen) {
+        for (var child : screen.children()) if (child instanceof AbstractWidget widget && widget.visible
+                && (widget.getX() < 0 || widget.getY() < 0 || widget.getX() + widget.getWidth() > screen.width
+                    || widget.getY() + widget.getHeight() > screen.height)) throw new AssertionError("Editor widget outside viewport");
+    }
+}

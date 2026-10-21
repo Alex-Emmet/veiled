@@ -64,6 +64,11 @@ public final class MapRepository {
     }
 
     public Collection<MapDefinition> all() { return List.copyOf(maps.values()); }
+
+    public List<MapDefinition> persistedDefinitions(String id) {
+        try { return store.persistedDefinitions(id); }
+        catch (IOException failure) { throw new IllegalStateException("Cannot inspect committed map " + id, failure); }
+    }
     public MapDefinition getLegacy(String id) { return legacyMaps.get(id); }
     public MapDefinition requireLegacy(String id) {
         MapDefinition map = legacyMaps.get(id);

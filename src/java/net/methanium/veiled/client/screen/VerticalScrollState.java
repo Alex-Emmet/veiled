@@ -4,6 +4,7 @@ final class VerticalScrollState {
     private int offset;
 
     int offset() { return offset; }
+    void reset() { offset = 0; }
 
     void clamp(int contentHeight, int viewportHeight) {
         offset = Math.clamp(offset, 0, Math.max(0, contentHeight - viewportHeight));

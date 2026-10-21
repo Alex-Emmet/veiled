@@ -93,8 +93,8 @@ class MeetingMovementTimingTest {
 
         var transition = session.positionController().transition(nominee.id());
         assertEquals(PositionKind.EXECUTION_SLOT, session.positionFor(nominee.id()).kind());
-        assertEquals(tick + EXECUTION_TICKS, transition.graceEndTick());
-        assertNotEquals(tick + GENERIC_GRACE_TICKS, transition.graceEndTick());
+        assertEquals(tick + EXECUTION_TICKS, transition.deadlineTick());
+        assertNotEquals(tick + GENERIC_GRACE_TICKS, transition.deadlineTick());
         assertEquals(PositionKind.FREE, session.positionFor(nominator.id()).kind());
         assertEquals(session.map().meetingArea(), session.positionFor(nominator.id()).target());
 
@@ -164,7 +164,7 @@ class MeetingMovementTimingTest {
 
         var transition = session.positionController().transition(nominator.id());
         assertNotNull(transition);
-        assertEquals(tick + RETURN_TO_SEATS_TICKS, transition.graceEndTick());
+        assertEquals(tick + RETURN_TO_SEATS_TICKS, transition.deadlineTick());
 
         meetingTick(tick + RETURN_TO_SEATS_TICKS - 1);
         assertEquals(MeetingState.RETURNING_TO_SEATS, session.meeting().state());
@@ -175,6 +175,25 @@ class MeetingMovementTimingTest {
 
     private void meetingTick(long tick) {
         session.meeting().tick(tick);
+    }
+
+    @Test
+    void returnHomeAnnouncesNightOnlyAfterArrivalDeadlineAndLocksRooms() {
+        var host = (FakeMatchHost) session.host();
+        session.beginMeetingForTesting(100);
+        session.onMeetingFinished();
+        assertEquals(MatchPhase.RETURN_HOME, session.phase());
+        assertEquals("splash.veiled.return_home.title", host.publicSplashes.getLast().title());
+        long deadline = 100 + session.config().returnHomeTicks();
+        for (var player : session.players()) {
+            assertEquals(deadline, session.positionController().transition(player.id()).deadlineTick());
+        }
+        session.tick(deadline - 1);
+        assertEquals(MatchPhase.RETURN_HOME, session.phase());
+        session.tick(deadline);
+        assertEquals(MatchPhase.NIGHT_SELECTION, session.phase());
+        assertEquals("splash.veiled.night.title", host.publicSplashes.getLast().title());
+        assertEquals(net.methanium.veiled.position.PositionLockMode.HARD, session.positionFor(session.players().getFirst().id()).lockMode());
     }
 
     private void assign(int index, String roleId) {

@@ -52,7 +52,7 @@ public final class RosterSetupScreen extends SetupScreen {
                 var archetype = RoleArchetype.valueOf(summary.archetype());
                 int left = x + i * cell;
                 var tooltip = Tooltip.create(archetypeName(archetype).copy().append(" · ")
-                    .append(Component.translatable("screen.veiled.roster_setup.enabled_candidates", summary.enabledCandidates())));
+                    .append(net.methanium.veiled.client.ClientText.count(summary.enabledCandidates(), "screen.veiled.roster_setup.enabled_candidates")));
                 Button minus = addRenderableWidget(Button.builder(Component.literal("-"), ignored -> changeArchetypeCount(view, archetype, -1))
                     .bounds(left + cell - 40, 40, 18, 18).build());
                 minus.active = summary.configuredCount() > 0; minus.setTooltip(tooltip);

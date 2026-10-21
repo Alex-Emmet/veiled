@@ -28,12 +28,12 @@ public final class AcousticTopologyCompiler {
             grid.set(index, type);
             if (type == AcousticCellType.ROOM_BORDER) borders.add(new BlockPos(x, y, z));
             if (type == AcousticCellType.PORTAL)
-                portals.add(new PortalDescriptor(new BlockPos(x, y, z), AcousticClassifier.portalKind(state)));
+                portals.add(PortalDescriptor.capture(new BlockPos(x, y, z), state));
         }
         grid.seal();
         net.methanium.veiled.Veiled.LOGGER.info("Map {} acoustic classification completed in {} ms", map.id(), (System.nanoTime() - started) / 1_000_000.0);
         started = System.nanoTime();
-        var rooms = NightRoomIndexBuilder.buildAll(grid);
+        var rooms = NightRoomIndexBuilder.buildAll(grid, new PublishedAcousticGeometry(grid, portals));
         net.methanium.veiled.Veiled.LOGGER.info("Map {} room construction completed in {} ms", map.id(), (System.nanoTime() - started) / 1_000_000.0);
         return new AcousticTopology(grid, rooms, borders, portals);
     }

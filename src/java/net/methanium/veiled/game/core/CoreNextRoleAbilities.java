@@ -136,7 +136,8 @@ public final class CoreNextRoleAbilities {
 
     private static void registerHeretic() {
         AbilityBuilders.dayAction("heretic_name_role", (context, target) -> target instanceof AbilityTarget.RoleTarget role
-                && context.session().possibleRoleIds().contains(role.roleId()),
+                && context.session().possibleRoleIds().contains(role.roleId())
+                && context.session().content().role(role.roleId()).team() != net.methanium.veiled.game.role.Team.BAD,
             new TargetSpec(TargetInputKind.ROLE, 0, 0, false, false), AbilityAvailability.ALWAYS,
             1, UseResetPolicy.NEVER, ActionVisibility.PUBLIC, (context, intent, effects) -> {
                 effects.executionRegistrationWin(new net.methanium.veiled.game.action.ExecutionRegistrationWinCommitment(

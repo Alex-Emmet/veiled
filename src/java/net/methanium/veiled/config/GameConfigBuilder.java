@@ -4,8 +4,7 @@ public final class GameConfigBuilder {
     public long morningTicks, freeDayTicks, meetingPositioningTicks, meetingTicks, postNominationMinimumTicks;
     public long nominationReturnToSeatsTicks;
     public long voterTurnMinTicks, voterTurnMaxTicks, voterTurnStepTicks, returnHomeTicks, nightMinimumTicks;
-    public long positionCorrectionGraceTicks, positionPullTicks;
-    public double pullStrength;
+    public long positionCorrectionGraceTicks;
     public int configuredExecutionSlots, deadYesVoteLimit;
     public long gameEndTicks, nominationDelayTicks, executionPositioningTicks, executionIntervalTicks;
     public long triggeredPromptTimeoutTicks, eventSplashTicks, votingPopupTicks, actionRejectedPopupTicks;
@@ -25,8 +24,8 @@ public final class GameConfigBuilder {
         b.voterTurnMinTicks = source.voterTurnMinTicks(); b.voterTurnMaxTicks = source.voterTurnMaxTicks();
         b.voterTurnStepTicks = source.voterTurnStepTicks(); b.returnHomeTicks = source.returnHomeTicks();
         b.nightMinimumTicks = source.nightMinimumTicks();
-        b.positionCorrectionGraceTicks = source.positionCorrectionGraceTicks(); b.positionPullTicks = source.positionPullTicks();
-        b.pullStrength = source.pullStrength(); b.configuredExecutionSlots = source.configuredExecutionSlots();
+        b.positionCorrectionGraceTicks = source.positionCorrectionGraceTicks();
+        b.configuredExecutionSlots = source.configuredExecutionSlots();
         b.deadYesVoteLimit = source.deadYesVoteLimit(); b.gameEndTicks = source.gameEndTicks();
         b.nominationDelayTicks = source.nominationDelayTicks(); b.executionPositioningTicks = source.executionPositioningTicks();
         b.executionIntervalTicks = source.executionIntervalTicks(); b.triggeredPromptTimeoutTicks = source.triggeredPromptTimeoutTicks();
@@ -44,7 +43,7 @@ public final class GameConfigBuilder {
     public GameConfig build() {
         var result = new GameConfig(morningTicks, freeDayTicks, meetingPositioningTicks, meetingTicks,
             postNominationMinimumTicks, nominationReturnToSeatsTicks, voterTurnMinTicks, voterTurnMaxTicks, voterTurnStepTicks,
-            returnHomeTicks, nightMinimumTicks, positionCorrectionGraceTicks, positionPullTicks, pullStrength,
+            returnHomeTicks, nightMinimumTicks, positionCorrectionGraceTicks,
             configuredExecutionSlots, deadYesVoteLimit, gameEndTicks, nominationDelayTicks,
             executionPositioningTicks, executionIntervalTicks, triggeredPromptTimeoutTicks,
             eventSplashTicks, votingPopupTicks, actionRejectedPopupTicks,

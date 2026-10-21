@@ -31,6 +31,18 @@ public final class EffectResolver {
     }
 
     public EffectApplicationResult apply(List<AbilityResolution> results, DeathCause lethalCause) {
+        for (AbilityResolution result : results) {
+            if (result.successful()) continue;
+            for (PlayerNoticeEffect notice : result.effects().notices()) {
+                session.presentation().splash(notice.recipient(), "splash.veiled.ability_feedback.title", notice.translationKey());
+                session.audit("private_ability_feedback", notice.toString());
+            }
+            session.views().publish(result.intent().actorId());
+        }
+        return applySuccessful(results.stream().filter(AbilityResolution::successful).toList(), lethalCause);
+    }
+
+    private EffectApplicationResult applySuccessful(List<AbilityResolution> results, DeathCause lethalCause) {
         List<GameEvent> events = new ArrayList<>();
         Map<java.util.UUID, LethalAttempt.SourceRole> sourceRoles = results.stream()
             .flatMap(result -> result.effects().lethalAttempts().stream())
@@ -80,6 +92,17 @@ public final class EffectResolver {
         events.addAll(resolveLethalBatch(results, lethalCause, sourceRoles));
         deliverObservations(results);
         addAbilityResolvedEvents(events, results);
+        if (results.stream().anyMatch(result -> result.effects().hasSharedViewEffects())) {
+            session.views().publishAll();
+        } else {
+            Set<UUID> recipients = new LinkedHashSet<>();
+            for (var result : results) {
+                recipients.add(result.intent().actorId());
+                result.effects().knowledgeGrants().forEach(grant -> recipients.add(grant.recipient()));
+                result.effects().observations().forEach(request -> recipients.add(request.observer()));
+            }
+            session.views().publishAffected(recipients);
+        }
         return new EffectApplicationResult(events);
     }
 
@@ -235,7 +258,8 @@ public final class EffectResolver {
                     session.ledger().causalFact(session.factContext(), new net.methanium.veiled.game.history.RevivalRecord(
                         session.round(), session.currentTick(), revive.source(), result.ability().instanceId(),
                         result.ability().definition().id(), revive.target()));
-                    session.presentation().splash(revive.target(), "splash.veiled.ability_feedback.title", "feedback.veiled.revived");
+                    session.presentation().splash(revive.target(), "splash.veiled.ability_feedback.title", "feedback.veiled.revived", "",
+                        net.methanium.veiled.network.notice.UiNoticePriority.LIFE_EVENT, "life");
                 });
             }
         }

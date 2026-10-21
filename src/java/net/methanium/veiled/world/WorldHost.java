@@ -34,6 +34,7 @@ public interface WorldHost {
     }
     WorldLocation lobby();
     WorldState templateState(MapDefinition map);
+    default WorldState templateState(MapDefinition map, WorldPurpose purpose) { return templateState(map); }
     RuntimeMap createMatchWorld(MapDefinition map, MatchId matchId);
     RuntimeMap createEditorWorld(MapDefinition map, UUID editor);
     RuntimeMap createPreviewWorld(MapDefinition map, UUID viewer);

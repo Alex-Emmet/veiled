@@ -28,6 +28,8 @@ public final class MatchLifecycleController {
     private long returnHomeForceDeadline;
     private int round;
     private boolean finished;
+    private boolean initialNightPending;
+    private boolean eveningPending;
 
     public MatchLifecycleController(GameSession session, NightResolver nightResolver) {
         this.session = session;
@@ -57,7 +59,10 @@ public final class MatchLifecycleController {
     public void clearTransientState() { queuedMorningObservations.clear(); }
 
     public void beginInitialNight() {
-        session.presentation().splashAll("splash.veiled.night.title", "splash.veiled.night.subtitle");
+        if (!session.resolution().stable()) {
+            initialNightPending = true;
+            return;
+        }
         startNight(currentTick);
     }
 
@@ -75,7 +80,18 @@ public final class MatchLifecycleController {
         currentTick = tick;
         session.positionController().tick(tick);
         if (session.prompts().tick(tick)) session.views().publishAll();
-        if (session.prompts().hasPending()) return;
+        session.resolution().pumpForTick(tick);
+        if (!session.resolution().stable()) return;
+        if (initialNightPending) {
+            initialNightPending = false;
+            startNight(tick);
+            return;
+        }
+        if (eveningPending) {
+            eveningPending = false;
+            finishEvening();
+            return;
+        }
         switch (phase()) {
             case MORNING -> tickMorning(tick);
             case FREE_DAY -> tickFreeDay(tick);
@@ -88,6 +104,8 @@ public final class MatchLifecycleController {
     }
 
     private void startNight(long tick) {
+        session.presentation().splashAll("splash.veiled.night.title", "splash.veiled.night.subtitle", "",
+            net.methanium.veiled.network.notice.UiNoticePriority.PHASE, "phase");
         session.journal().beginNight();
         session.resetAbilityUses(UseResetPolicy.EACH_NIGHT);
         session.actions().beginNight();
@@ -127,6 +145,10 @@ public final class MatchLifecycleController {
     }
 
     public void skipPhase() {
+        if (session.resolution().status() == net.methanium.veiled.game.resolution.ResolutionStatus.DEFERRED
+                || session.resolution().status() == net.methanium.veiled.game.resolution.ResolutionStatus.FAILED) {
+            throw new IllegalStateException("Cannot skip unsettled rule resolution");
+        }
         switch (phase()) {
             case FREE_DAY -> {
                 if (session.prompts().hasPending()) {
@@ -142,6 +164,7 @@ public final class MatchLifecycleController {
                 }
                 session.audit("admin_skip_phase", "RETURN_HOME");
                 session.positionController().forceAllIntoPosition();
+                lockPlayersInHouses();
                 startNight(currentTick);
             }
             case NIGHT_SELECTION, NIGHT_RESOLUTION -> {
@@ -151,6 +174,7 @@ public final class MatchLifecycleController {
                 while (phase() == MatchPhase.NIGHT_RESOLUTION) {
                     resolveNight();
                     recoverPendingPrompts();
+                    if (!session.resolution().stable()) return;
                 }
                 if (phase() == MatchPhase.MORNING) startFreeDay(currentTick);
             }
@@ -162,7 +186,7 @@ public final class MatchLifecycleController {
     private void resolveNight() {
         if (!nightResolver.started()) nightResolver.begin(session.actions().lockAllAndSnapshot());
         nightResolver.tick(currentTick);
-        if (!nightResolver.complete() || session.prompts().hasPending()) return;
+        if (!nightResolver.complete() || !session.resolution().stable()) return;
         if (session.outcome() != null) {
             beginGameEnd();
             return;
@@ -195,7 +219,9 @@ public final class MatchLifecycleController {
         session.statuses().expire(StatusExpiry.START_OF_MORNING);
         session.statuses().advanceRound();
         session.resolveEvent(new GameEvent.MorningStarted(round));
-        session.presentation().splashAll("time.veiled.day", "splash.veiled.day.subtitle", Integer.toString(round));
+        session.presentation().splashAll("time.veiled.day", "splash.veiled.day.subtitle", Integer.toString(round),
+            net.methanium.veiled.network.notice.UiNoticePriority.PHASE, "phase");
+        session.announceDeaths();
         if (session.checkWinConditions()) beginGameEnd();
         session.views().publishAll();
     }
@@ -233,7 +259,8 @@ public final class MatchLifecycleController {
         session.meeting().begin(tick, carriedDayTicks);
         session.resolveEvent(new GameEvent.MeetingStarted(round));
         if (session.phase() != MatchPhase.MEETING) return;
-        session.presentation().splashAll("phase.veiled.meeting", "splash.veiled.meeting.subtitle");
+        session.presentation().splashAll("phase.veiled.meeting", "splash.veiled.meeting.subtitle", "",
+            net.methanium.veiled.network.notice.UiNoticePriority.PHASE, "phase");
         session.views().publishAll();
     }
 
@@ -242,6 +269,14 @@ public final class MatchLifecycleController {
         session.statuses().expireEndOfDay(round);
         session.committedEffects().expireEndOfDay(round);
         session.resolveEvent(new GameEvent.EveningStarted(round));
+        if (!session.resolution().stable()) {
+            eveningPending = true;
+            return;
+        }
+        finishEvening();
+    }
+
+    private void finishEvening() {
         if (session.checkWinConditions()) {
             beginGameEnd();
             return;
@@ -254,13 +289,14 @@ public final class MatchLifecycleController {
         session.host().beginEvening();
         phases.begin(MatchPhase.RETURN_HOME, tick, session.config().returnHomeTicks());
         returnHomeArrivalDeadline = TickMath.deadline(tick, session.config().returnHomeTicks());
-        returnHomeForceDeadline = TickMath.deadline(returnHomeArrivalDeadline, session.config().positionPullTicks());
-        PositionTiming timing = new PositionTiming(session.config().returnHomeTicks(), session.config().positionPullTicks());
+        returnHomeForceDeadline = returnHomeArrivalDeadline;
+        PositionTiming timing = new PositionTiming(session.config().returnHomeTicks());
         for (GamePlayer player : session.players()) {
             session.positionController().assignAndTransition(player.id(),
                 PositionAssignments.free(PositionKind.HOUSE, session.slot(player).house()), tick, timing);
         }
-        session.presentation().splashAll("splash.veiled.night.title", "splash.veiled.night.subtitle");
+        session.presentation().splashAll("splash.veiled.return_home.title", "splash.veiled.return_home.subtitle", "",
+            net.methanium.veiled.network.notice.UiNoticePriority.PHASE, "phase");
         session.views().publishAll();
     }
 
@@ -283,6 +319,7 @@ public final class MatchLifecycleController {
     }
 
     public void beginGameEnd() {
+        session.announceDeaths();
         session.presentation().revealAllLifeStates();
         phases.begin(MatchPhase.GAME_END, currentTick, session.config().gameEndTicks());
         session.positionController().clearLocks();

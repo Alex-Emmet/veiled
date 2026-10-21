@@ -26,7 +26,7 @@ public final class MapEditorGeometryRenderer {
         List<Line> lines = new ArrayList<>();
         var focus = MapEditorMarkers.focused(minecraft, view);
         for (var marker : MapEditorMarkers.markers(view)) {
-            if (!ClientMapEditorState.overlay(marker.overlay()) || !MapEditorMarkers.visible(minecraft, marker.region())) continue;
+            if (!ClientMapEditorState.overlay(marker.overlay())) continue;
             var region = marker.region();
             var kind = ClientMapEditorState.overlay("issues") ? MapEditorIssueStyles.kind(view, marker.target(), marker.kind()) : marker.kind();
             int color = 0xD0000000 | EditorMarkerStyle.textColor(kind);

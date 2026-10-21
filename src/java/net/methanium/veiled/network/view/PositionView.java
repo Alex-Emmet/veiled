@@ -9,5 +9,5 @@ public record PositionView(
     double y,
     double z,
     double radius,
-    long graceDeadline
+    long arrivalTicksRemaining
 ) {}

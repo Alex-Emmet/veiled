@@ -28,11 +28,11 @@ One authoritative Veiled match can run on a server. The top-level server state i
 
 ## Match lifecycle
 
-Players join the waiting room, administrators select the preset and map, and `/veiled check` validates setup before `/veiled start`. Veiled assigns unique roles and advances the match phases until a win condition ends it. `/veiled stop` aborts a match.
+Players join the waiting room, administrators select the preset and map, and `/veiled match check` validates setup before `/veiled match start`. Veiled assigns unique roles and advances the match phases until a win condition ends it. `/veiled match stop` aborts a match.
 
 ## Configuration
 
-Waiting-room match settings live in `config/veiled/waiting.json`. They control phase durations, voting, execution capacity, dead-player YES limits, position correction and splash duration. Role-specific values live with core role content, not in `waiting.json`. `/veiled config reload` reloads the file. The permanent lobby is configured in `config/veiled/world.properties`.
+Match settings resolve from the selected map's saved `gameDefaults` and the waiting-room `gameOverrides` in `config/veiled/waiting.json`. Waiting-room overrides take precedence through `GameConfigResolver`, including role-owned settings. Map editor rules change the map defaults. `/veiled config reload` reloads the waiting-room configuration. Physical world preparation and the permanent lobby are configured separately in `config/veiled/world.properties`. The [settings reference](docs/settings-reference.md) lists supported identifiers and standard defaults.
 
 ## Role configuration
 
@@ -48,6 +48,8 @@ Night actions resolve in ordered steps. Within one step, every action calculates
 
 For role authors, effect categories apply in this order: status removals, status applications, causal facts and suppressions and notices, nomination placement, committed effects, role transformations, revivals, role memory, match memory, knowledge, executions, lethal attempts, observations, then `AbilityResolved` events. This category order is separate from the ordering of resolution steps and intents.
 
+Failed resolutions discard every gameplay effect and may deliver private failure feedback. Deliberately empty successful resolutions retain use consumption and dysfunction concealment. Event cascades resume across ticks under deterministic work budgets. A total-limit failure freezes rule progression until the administrator stops the match. See the [rules-resolution contract](docs/rules-resolution.md).
+
 Lethal deaths and their automatic event reactions settle before later resolution steps. Automatic reactions, including cascades caused by those reactions, finish before prompted reactions are opened. The resolver checks for a win before the final information step. If a win is established, resolution stops and that step does not run.
 
 Registration is observed at the time each mechanic queries or records it. Some abilities query it immediately before an event, while others use historical snapshots such as nomination-time or locked-vote Registration. A recorded snapshot does not change afterward. Executions are sequential, with a win check after each one; a win cancels the remaining executions.
@@ -62,22 +64,22 @@ Vertical bounds use inclusive block Y coordinates. New maps start with a 10-bloc
 
 ## Map editing
 
-Create a fresh editing world with `/veiled map create blank <id> <radius>`. Veiled generates terrain using the configured `newMapStemId` in `config/veiled/world.properties`. Use `/veiled map create dimension <id> <dimension> <radius>` to copy a loaded server dimension, or `/veiled map create save <id> <world-directory> <radius>` to import the Overworld from a stopped save inside the server directory. The source world is not edited. Copy a saved Veiled map with `/veiled map copy <source-map> <new-map>`. Open an existing map with `/veiled map edit <id>`.
+Create a fresh editing world with `/veiled map create blank <id> <radius>`. Veiled generates terrain using the configured `newMapStemId` in `config/veiled/world.properties`. Use `/veiled map create dimension <id> <dimension> <radius>` to copy a loaded server dimension, or `/veiled map create save <id> <world-directory> <radius>` to import the Overworld from a stopped save inside the server directory. The source world is not edited. Copy a saved Veiled map with `/veiled map clone <source-map> <new-map>`. Open an existing map with `/veiled map edit <id>`.
 
-Set the display name with `/veiled map edit set name <name>`. Set the play area with `/veiled map edit area center` and `/veiled map edit area radius <radius>`. Set the day position with `/veiled map edit set day <radius>` and meeting boundary with `/veiled map edit set meeting <radius>`. Add one slot per supported player with `/veiled map edit slot add`, then place each house and seat using `/veiled map edit slot house <index> <radius>` and `/veiled map edit slot seat <index> <radius>`. Indices are zero-based. List order defines meeting and voting order, even when seats are arranged irregularly. `/veiled map edit slot swap <a> <b>` swaps two slots; `/veiled map edit slot insert <index>` inserts an empty slot without losing existing markers. Add execution markers with `/veiled map edit execution add <radius>`.
+Set the display name with `/veiled editor set name <name>`. Set the play area with `/veiled editor area center` and `/veiled editor area radius <radius>`. Set the day position with `/veiled editor set day <radius>` and meeting boundary with `/veiled editor set meeting <radius>`. Add one slot per supported player with `/veiled editor slot add`, then place each house and seat using `/veiled editor slot house set <index> <radius>` and `/veiled editor slot seat set <index> <radius>`. Indices are zero-based. List order defines meeting and voting order, even when seats are arranged irregularly. `/veiled editor slot swap <a> <b>` swaps two slots; `/veiled editor slot insert <index>` inserts an empty slot without losing existing markers. Add execution markers with `/veiled editor execution add <radius>`.
 
-While editing, the inventory key opens server-controlled marker tools. Select a marker with the previous/next buttons, change its radius, rotate it to your current facing, teleport to it, or undo/redo. Right-click places the selected marker at your feet without changing its radius. `G` teleports to the selected marker. Deselect the tool to resume normal block interactions. Commands remain available for precise edits:
+While editing, the inventory key opens the vanilla creative inventory. Assign "Open map editor" in Controls, or use the pause-menu editor button, to open the marker panel. Its tabs contain locations, play area, ordering, rules, validation and save controls. Closing the panel or pressing Escape keeps the editor session and unfinished fields. Select a marker with the previous/next buttons, change its radius, rotate it to your current facing, teleport to it, or undo/redo. Right-click places the selected marker at your feet without changing its radius. `G` teleports to the selected marker. Deselect the tool to resume normal block interactions. Commands remain available for precise edits:
 
 | Command | Purpose |
 | --- | --- |
-| `/veiled map edit goto day/meeting`, `/veiled map edit goto house/seat/execution <index>` | Teleport to an existing marker |
-| `/veiled map edit move day/meeting`, `/veiled map edit move house/seat/execution <index>` | Move a marker to your feet without changing its facing or radius |
-| `/veiled map edit resize day/meeting <radius>`, `/veiled map edit resize house/seat/execution <index> <radius>` | Change radius without changing position or facing |
-| `/veiled map edit rotate day/meeting <yaw> <pitch>`, `/veiled map edit rotate house/seat/execution <index> <yaw> <pitch>` | Change facing without moving a marker |
-| `/veiled map edit select day/meeting`, `/veiled map edit select house/seat/execution <index>`, `/veiled map edit select none` | Select or deselect the placement tool |
-| `/veiled map edit nearest` | Inspect the nearest marker and its validation findings |
-| `/veiled map edit overlay <overlay> <true/false>` | Toggle houses, seats, execution, day, meeting, play-area, issues, order or pairing |
-| `/veiled map edit status/validate/undo/redo/save/cancel` | Inspect, validate, undo, redo, save or discard the draft |
+| `/veiled editor goto day/meeting`, `/veiled editor goto house/seat/execution <index>` | Teleport to an existing marker |
+| `/veiled editor move day/meeting`, `/veiled editor move house/seat/execution <index>` | Move a marker to your feet without changing its facing or radius |
+| `/veiled editor resize day/meeting <radius>`, `/veiled editor resize house/seat/execution <index> <radius>` | Change radius without changing position or facing |
+| `/veiled editor rotate day/meeting <yaw> <pitch>`, `/veiled editor rotate house/seat/execution <index> <yaw> <pitch>` | Change facing without moving a marker |
+| `/veiled editor select day/meeting`, `/veiled editor select house/seat/execution <index>`, `/veiled editor select none` | Select or deselect the placement tool |
+| `/veiled editor nearest` | Inspect the nearest marker and its validation findings |
+| `/veiled editor overlay <overlay> <true/false>` | Toggle houses, seats, execution, day, meeting, play-area, issues, order or pairing |
+| `/veiled editor status/validate/undo/redo/save/cancel` | Inspect, validate, undo, redo, save or discard the draft |
 
 The editor draws stable world-space rings, centre indices such as `H0`, `S0` and `E0`, and facing arrows. Houses and seats share the same slot index. The meeting boundary is purple; warnings and errors use dashed orange and red rings. Focused or selected markers have thicker rings. Order and house-seat pairing lines are optional. The editor HUD shows revision, unsaved changes, counts, undo/redo availability and findings for the marker you look at or approach. Findings identify definition, geometry and loaded-world checks. World checks cover collision, headroom, supporting terrain, fluid hazards and build height, and refresh after block edits.
 
@@ -101,15 +103,15 @@ Private messages are server-restricted at vanilla dispatch. Ordinary players may
 
 ## Starting a match
 
-Select a preset and map, run `/veiled check`, then `/veiled start`. Players use the Veiled screen for information and actions.
+Select a preset and map, run `/veiled match check`, then `/veiled match start`. Players use the Veiled screen for information and actions.
 
 ### Participation
 
-Players default to `UNDECIDED`. An undecided player joins the next match if online when `/veiled start` is accepted.
+Players default to `UNDECIDED`. An undecided player joins the next match if online when `/veiled match start` is accepted.
 
 `/veiled join` opts in to the next match, including while offline. `/veiled leave` opts out even while online. `/veiled auto` returns to participation based on online state. Preferences and last-known names persist across server restarts.
 
-The match roster is frozen when `/veiled start` succeeds. Disconnecting while the map loads does not remove a player from that match.
+The match roster is frozen when `/veiled match start` succeeds. Disconnecting while the map loads does not remove a player from that match.
 
 ## Administrator commands
 
@@ -117,17 +119,17 @@ Administrative commands require moderator-level permissions. Participation comma
 
 | Command | Purpose |
 | --- | --- |
-| `/veiled status`, `/veiled participants`, `/veiled player <player>` | Inspect server, next-match participation and player state |
+| `/veiled match status`, `/veiled participants`, `/veiled player show <player>` | Inspect server, next-match participation and player state |
 | `/veiled participants include <name-or-uuid>`, `/veiled participants exclude <name-or-uuid>`, `/veiled participants auto <name-or-uuid>` | Set a player's next-match participation, including offline players |
-| `/veiled check`, `/veiled start`, `/veiled stop` | Validate, start or abort a match |
-| `/veiled night force` | Force unresolved night decisions to resolve |
-| `/veiled preset list/show/apply <id>` | Inspect preset data and configure the next match |
-| `/veiled role list/enable/disable <id>` | Inspect and configure available roles |
+| `/veiled match check`, `/veiled match start`, `/veiled match stop` | Validate, start or abort a match |
+| `/veiled match night force` | Force unresolved night decisions to resolve |
+| `/veiled roster preset list/show/apply <id>` | Inspect preset data and configure the next match |
+| `/veiled roster roles`, `/veiled roster roles enable/disable <id>` | Inspect and configure available roles |
 | `/veiled map list/show/select/reload/validate` | Inspect and administer maps |
-| `/veiled map create blank/dimension/save ...`, `/veiled map copy <source-map> <new-map>` | Generate, copy a dimension, import a stopped save, or copy a map |
+| `/veiled map create blank/dimension/save ...`, `/veiled map clone <source-map> <new-map>` | Generate, copy a dimension, import a stopped save, or copy a map |
 | `/veiled map preview <id>`, `/veiled map preview exit` | Open or release a disposable preview |
 | `/veiled map delete <id> confirm` | Delete map metadata and its template |
-| `/veiled config show/reload/save` | Inspect or manage match settings |
+| `/veiled settings show`, `/veiled config reload/save` | Inspect or manage match settings |
 | `/veiled audit tail [count]`, `/veiled audit save` | Inspect or save the match audit |
 
 Map draft commands are listed in the map editing section.
@@ -140,9 +142,13 @@ Players explicitly press Ready during night selection. Ready rejects missing req
 
 ## Meeting rules
 
-Set the required meeting centre and radius with `/veiled map edit set meeting <radius>` while standing at the centre. Existing maps remain editable, but need this setting before saving or starting a match.
+Set the required meeting centre and radius with `/veiled editor set meeting <radius>` while standing at the centre. Existing maps remain editable, but need this setting before saving or starting a match.
 
-During discussion, players, including ghosts, may move freely within the meeting area unless they are on the execution board. After voting, players placed on the execution board move to their execution blocks while everyone else may already move freely. Veiled pulls them towards their blocks after the movement period and moves them there when the pull period expires. They remain confined to their blocks and Veiled forces each player onto their block immediately before execution. By default, each player can make three accepted nominations per meeting, and each living player can receive three. The previous accepted nominee cannot be nominated immediately again. Each nominator can nominate a given player only once per meeting, including themselves. Rejected attempts consume no nominations. Ghosts retain nomination rights.
+During discussion, players, including ghosts, may move freely within the meeting area unless they are on the execution board. After voting, players placed on the execution board move to their execution blocks while everyone else may already move freely. A personal particle trail guides players along a server-calculated route. At the arrival deadline, Veiled teleports any remaining players to their blocks. They remain confined to their blocks and Veiled forces each player onto their block immediately before execution. By default, each player can make three accepted nominations per meeting, and each living player can receive three. The previous accepted nominee cannot be nominated immediately again. Each nominator can nominate a given player only once per meeting, including themselves. Rejected attempts consume no nominations. Ghosts retain nomination rights.
+
+House, meeting-seat, and execution-block movement periods use one arrival deadline. Navigation checks loaded terrain and block collision shapes, including stairs and doors. Routes may cross a closed wooden door when the player can open it from the route's approach side. Room owners may enter, and guests may leave from inside. Already-passable doors need no opening permission. Navigation uses the same phase and powered-door exceptions as manual interaction and never opens doors itself. If no route exists, the deadline teleport still applies. The action bar shows the time remaining, below voting and ability prompts in priority.
+
+`config/veiled/navigation.json` configures the horizontal search radius, vertical search range, maximum visited nodes, route recheck interval, failed-search retry interval, and particle visibility distance. Distances use blocks and intervals use server ticks. Defaults are 96, 24, 12000, 10, 40, and 12 respectively. Restart to apply changes. Clients use their local visibility distance for gameplay boundary particles and route particles. Enabled map-editor overlays have no distance limit.
 
 An accepted nomination gives players outside the execution board 20 seconds to return to their own meeting seat. Players on the board stay on their assigned execution blocks through later nominations, defence and voting. They can leave when another player replaces them on the board. Defence starts early if every connected player reaches their assigned seat or execution block. At the deadline, Veiled moves any remaining players into position. Defence then gets its full configured duration, 20 seconds by default, with no unused movement time added. Ordered voting gives each voter a random 2-to-4-second window in quarter-second increments. Free movement resumes after the vote for players outside the execution board.
 
@@ -161,6 +167,8 @@ Audit entries record authoritative match events and may contain hidden informati
 ## Testing
 
 Run the complete verification suite with `./gradlew verifyVeiled`.
+
+On a headless NixOS machine, use `, xvfb-run -a nix develop -c bash gradlew verifyVeiled`. Run real publication crash/restart checks with `nix develop -c bash scripts/verify-recovery-restarts.sh`. The restart checks deliberately terminate isolated test servers under `build/recovery-restarts/` at each persistence checkpoint, then verify both disk artifacts and restored live blocks.
 
 - `./gradlew test` runs JUnit tests.
 - `./gradlew build` runs the normal build and configured server-side verification.

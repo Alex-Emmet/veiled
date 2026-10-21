@@ -32,6 +32,76 @@ import net.methanium.veiled.server.PlayerPersistenceAnchor;
 public final class RuntimeWorldGameTests {
     private enum FailureStage { UNREGISTER, CLOSE }
 
+    @GameTest(maxTicks = 50000)
+    public void legacyTemplateRequiresAnEditorUpgradeBeforeMatchUse(GameTestHelper helper) throws Exception {
+        String id = "legacy-upgrade-" + UUID.randomUUID();
+        Path root = FabricLoader.getInstance().getGameDir().resolve("veiled-worlds/gametest/" + id);
+        Path source = Files.createDirectories(root.resolve("source/region")).getParent();
+        var templates = new WorldTemplateStore(root.resolve("templates"));
+        templates.publish(id, 1, source, "minecraft:overworld");
+        Files.delete(templates.require(id, 1).dimension().getParent().resolve("manifest.json"));
+        var server = helper.getLevel().getServer();
+        var backend = new MinecraftDynamicDimensionBackend(server, new MinecraftServerLevelLifecycle(server), templates,
+            root.resolve("runtime"));
+        var rejected = backend.cloneWorldAsync(new WorldSource.Template(id, 1), id + "-match");
+        server.managedBlock(rejected::isDone);
+        if (!rejected.isCompletedExceptionally() || backend.templateState(id, 1) != WorldState.FAILED
+                || backend.templateState(id, 1, true) != WorldState.AVAILABLE)
+            throw new AssertionError("Legacy revision was accepted for match use or rejected for editor migration");
+        backend.cloneWorld(new WorldSource.Template(id, 1, true), id + "-editor");
+        backend.deleteWorld(id + "-editor");
+        backend.shutdown();
+        helper.succeed();
+    }
+
+    @GameTest(maxTicks = 50000)
+    public void shutdownDuringPreparationSettlesTheCloneWithoutAttaching(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        String id = "shutdown-preparing-" + UUID.randomUUID();
+        Path root = FabricLoader.getInstance().getGameDir().resolve("veiled-worlds/gametest/" + id);
+        var io = new WorldIoExecutor();
+        var backend = new MinecraftDynamicDimensionBackend(server, new MinecraftServerLevelLifecycle(server),
+            new WorldTemplateStore(root.resolve("templates")), root.resolve("runtime"), io);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        io.run(release::await);
+        try {
+            var clone = backend.cloneWorldAsync(new WorldSource.Generated("minecraft:overworld"), id);
+            server.managedBlock(() -> backend.diagnostics().preparingRuntimes() == 1 || clone.isDone());
+            if (clone.isDone()) throw new AssertionError("Clone overtook the blocked I/O job");
+            release.countDown();
+            backend.shutdown();
+            if (!clone.isCompletedExceptionally()) throw new AssertionError("Shutdown left the clone unsettled");
+            if (backend.diagnostics().preparingRuntimes() != 0 || backend.diagnostics().activeRuntimes() != 0
+                    || backend.diagnostics().sourceSnapshots() != 0 || Files.exists(root.resolve("runtime").resolve(id)))
+                throw new AssertionError("Shutdown retained preparation resources");
+            helper.succeed();
+        } finally { release.countDown(); }
+    }
+
+    @GameTest(maxTicks = 50000)
+    public void failedStartupCleanupBlocksRuntimeAllocation(GameTestHelper helper) throws Exception {
+        var server = helper.getLevel().getServer();
+        String id = "failed-recovery-" + UUID.randomUUID();
+        Path root = FabricLoader.getInstance().getGameDir().resolve("veiled-worlds/gametest/" + id);
+        Path blocked = Files.createDirectories(root.resolve("runtime/stale/blocked"));
+        Files.writeString(blocked.resolve("data"), "stale runtime");
+        var permissions = Files.getPosixFilePermissions(blocked);
+        Files.setPosixFilePermissions(blocked, java.util.Set.of());
+        var backend = new MinecraftDynamicDimensionBackend(server, new MinecraftServerLevelLifecycle(server),
+            new WorldTemplateStore(root.resolve("templates")), root.resolve("runtime"));
+        try {
+            var clone = backend.cloneWorldAsync(new WorldSource.Generated("minecraft:overworld"), id);
+            server.managedBlock(clone::isDone);
+            if (!clone.isCompletedExceptionally() || !backend.diagnostics().recoveryState().equals("FAILED")
+                    || backend.diagnostics().activeRuntimes() != 0 || backend.diagnostics().preparingRuntimes() != 0)
+                throw new AssertionError("Failed recovery was reported as ready");
+            helper.succeed();
+        } finally {
+            Files.setPosixFilePermissions(blocked, permissions);
+            backend.shutdown();
+        }
+    }
+
     @GameTest
     public void clearingNextTickQueueDiscardsScheduledClosures(GameTestHelper helper) {
         var server = helper.getLevel().getServer();

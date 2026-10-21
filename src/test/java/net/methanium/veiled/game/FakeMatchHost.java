@@ -8,6 +8,8 @@ import net.methanium.veiled.position.PlayerMovementPort;
 final class FakeMatchHost implements MatchHost {
     record PublicSplash(String title, String subtitle) {}
     final java.util.List<PublicSplash> publicSplashes = new java.util.ArrayList<>();
+    final java.util.List<UUID> publications = new java.util.ArrayList<>();
+    int allPublications;
     private final java.util.Set<UUID> revealed = new java.util.HashSet<>();
     UUID defendingSpeaker;
     double defendingGain = 1.0D;
@@ -17,7 +19,6 @@ final class FakeMatchHost implements MatchHost {
         public void rememberValidPosition(UUID player) {}
         public void clearValidPosition(UUID player) {}
         public void restoreLastValidPosition(UUID player, PositionRegion fallback) {}
-        public void pullToward(UUID player, PositionRegion region, double strength) {}
         public void teleport(UUID player, PositionRegion region) {}
     };
 
@@ -62,12 +63,16 @@ final class FakeMatchHost implements MatchHost {
             public void splash(UUID playerId, String title, String subtitle) {}
             public void splashAll(String title, String subtitle) { publicSplashes.add(new PublicSplash(title, subtitle)); }
             public void splashAll(String title, String subtitle, String argument) {}
+            public void splashAll(String title, String subtitle, String argument,
+                    net.methanium.veiled.network.notice.UiNoticePriority priority, String group) {
+                publicSplashes.add(new PublicSplash(title, subtitle));
+            }
         };
     }
     public MatchViews views(GameSession session) {
         return new MatchViews() {
-            public void publish(UUID playerId) {}
-            public void publishAll() {}
+            public void publish(UUID playerId) { publications.add(playerId); }
+            public void publishAll() { allPublications++; }
             public void sessionEnded(UUID playerId) {}
         };
     }

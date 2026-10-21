@@ -1,7 +1,6 @@
 package net.methanium.veiled.client;
 
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
-import net.methanium.veiled.client.screen.MapEditorScreen;
 import net.methanium.veiled.client.screen.VeiledScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
@@ -27,12 +26,12 @@ public final class VeiledScreenHooks {
                     return;
                 }
 
+                if (screen instanceof CreativeModeInventoryScreen || ClientMapEditorState.view() != null) return;
+
                 Screen replacement;
-                if (ClientMapEditorState.view() != null) {
-                    replacement = new MapEditorScreen();
-                } else if (ClientLobbySetupAccessState.canOpen() && !ClientGameState.inGame()) {
+                if (ClientLobbySetupAccessState.canOpen() && !ClientGameState.inGame()) {
                     replacement = new net.methanium.veiled.client.screen.MatchSetupScreen();
-                } else if (!player.isCreative()) {
+                } else if (ClientInventoryPolicyState.restricted()) {
                     replacement = new VeiledScreen(player);
                 } else {
                     return;

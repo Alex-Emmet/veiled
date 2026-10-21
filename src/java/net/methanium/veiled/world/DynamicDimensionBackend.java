@@ -24,4 +24,5 @@ public interface DynamicDimensionBackend {
     void deleteTemplateRevision(String templateId, long revision);
     Set<Long> templateRevisions(String templateId);
     WorldState templateState(String id, long revision);
+    default WorldState templateState(String id, long revision, boolean allowLegacyEditor) { return templateState(id, revision); }
 }

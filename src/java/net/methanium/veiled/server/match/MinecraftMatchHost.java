@@ -33,6 +33,12 @@ public final class MinecraftMatchHost implements MatchHost {
     private final Map<UUID, String> participantNames;
     private final VoicePolicyService voice;
     private final MinecraftMovementPort movement = new MinecraftMovementPort(this);
+    private MatchNavigation navigation;
+
+    @Override
+    public void tickNavigation(GameSession session) {
+        // Temporarily disabled: navigation pathfinding stalls the server tick thread.
+    }
 
     public MinecraftMatchHost(MinecraftServer server, PreparedMatchRuntime runtime, WorldLocation lobby,
             Map<UUID, String> participantNames, VoicePolicyService voice) {
@@ -145,6 +151,7 @@ public final class MinecraftMatchHost implements MatchHost {
     }
 
     public void prepareReconnectedParticipant(UUID id) {
+        if (navigation != null) navigation.forget(id);
         ServerPlayer player = player(id);
         if (player == null) return;
         PlayerSafetyPolicy.enforce(player);
@@ -157,6 +164,7 @@ public final class MinecraftMatchHost implements MatchHost {
     }
 
     public void releaseParticipant(UUID id) {
+        if (navigation != null) navigation.forget(id);
         ServerPlayer player = player(id);
         if (player == null) return;
         PlayerSafetyPolicy.enforce(player);

@@ -129,6 +129,29 @@ public final class ResolutionAccumulator {
 
     public boolean hasUnsafeMechanicalEffects() { return hasWorldEffects(); }
 
+    /** Everything except private failure feedback and resolution provenance. */
+    public boolean hasGameplayEffects() {
+        return !lethalAttempts.isEmpty() || !protections.isEmpty() || !lethalRedirects.isEmpty()
+            || !observations.isEmpty() || !statusApplications.isEmpty() || !knowledgeGrants.isEmpty()
+            || !executions.isEmpty() || !transformations.isEmpty() || !scheduledLethals.isEmpty()
+            || !executionWins.isEmpty() || !executionRegistrationWins.isEmpty() || !executionPardons.isEmpty()
+            || !revivals.isEmpty() || !statusRemovals.isEmpty() || !roleMemoryEffects.isEmpty()
+            || !roleMemorySets.isEmpty() || !roleMemoryRemovals.isEmpty() || !matchMemoryEffects.isEmpty()
+            || !abilityMemoryEffects.isEmpty() || !nominationPlacementEffects.isEmpty()
+            || !suppressions.isEmpty() || !publicNotices.isEmpty() || !causalFacts.isEmpty() || !explicitTargets.isEmpty();
+    }
+
+    /** Memory may affect public rules or another player's available choices. Invalidate conservatively. */
+    public boolean hasSharedViewEffects() {
+        return !lethalAttempts.isEmpty() || !protections.isEmpty() || !lethalRedirects.isEmpty()
+            || !statusApplications.isEmpty() || !statusRemovals.isEmpty() || !executions.isEmpty()
+            || !transformations.isEmpty() || !revivals.isEmpty() || !suppressions.isEmpty()
+            || !nominationPlacementEffects.isEmpty() || !scheduledLethals.isEmpty() || !executionWins.isEmpty()
+            || !executionRegistrationWins.isEmpty() || !executionPardons.isEmpty() || !roleMemoryEffects.isEmpty()
+            || !roleMemorySets.isEmpty() || !roleMemoryRemovals.isEmpty() || !matchMemoryEffects.isEmpty()
+            || !abilityMemoryEffects.isEmpty() || !publicNotices.isEmpty();
+    }
+
     public boolean hasNonObservationEffects() { return hasWorldEffects(); }
 
     public void merge(ResolutionAccumulator other) {

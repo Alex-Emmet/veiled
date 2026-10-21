@@ -21,23 +21,27 @@ final class RoleBookRoleList {
             .toList();
     }
 
-    static Component label(RolePublicView role, boolean selected) {
+    static Component label(BookReferenceView view, RolePublicView role, boolean selected, int width) {
         Component name = VeiledRoleText.roleName(role);
-        return (selected ? Component.literal("› ").withStyle(ChatFormatting.DARK_GRAY)
-            .append(name.copy().withStyle(ChatFormatting.BOLD)) : name.copy()).withStyle(style -> style.withoutShadow());
+        var eligibility = RoleBookEligibility.of(view, role.id());
+        if (eligibility == RoleBookEligibility.REFERENCE_ONLY) name = name.copy().withStyle(ChatFormatting.DARK_GRAY);
+        var label = selected ? name.copy().withStyle(ChatFormatting.BOLD) : name.copy();
+        if (selected && width >= 80) label = Component.literal("› ").withStyle(ChatFormatting.DARK_GRAY).append(label);
+        label.withStyle(style -> style.withoutShadow());
+        return label.append(eligibility.suffix(width < 80));
     }
 
-    static int height(RolePublicView role, Font font, int width) {
-        // Reserve the selection prefix on every row so selecting a wrapped name cannot overflow the page.
-        return font.split(label(role, true), Math.max(1, width)).size() * font.lineHeight + RoleBookLayout.SCREEN_MARGIN / 4;
+    static int height(BookReferenceView view, RolePublicView role, Font font, int width) {
+        // Measure the selected style on every row so selecting a wrapped name cannot overflow the page.
+        return font.split(label(view, role, true, width), Math.max(1, width)).size() * font.lineHeight + RoleBookLayout.SCREEN_MARGIN / 4;
     }
 
-    static List<List<RolePublicView>> paginate(List<RolePublicView> roles, UiRect bounds, Font font) {
+    static List<List<RolePublicView>> paginate(BookReferenceView view, List<RolePublicView> roles, UiRect bounds, Font font) {
         List<List<RolePublicView>> pages = new ArrayList<>();
         List<RolePublicView> current = new ArrayList<>();
         int used = 0;
         for (RolePublicView role : roles) {
-            int height = height(role, font, bounds.width());
+            int height = height(view, role, font, bounds.width());
             if (!current.isEmpty() && used + height > bounds.height()) {
                 pages.add(List.copyOf(current));
                 current.clear();

@@ -50,7 +50,7 @@ public final class NightMovementGameTests {
             player.setPos(boundary.getX() + 0.5, boundary.getY(), boundary.getZ() + 0.5);
             controller.tick(2);
             helper.assertTrue(player.position().equals(remembered), "Boundary crossing must immediately restore the last valid position");
-            helper.assertTrue(controller.transition(player.getUUID()) == null, "Hard locks must not use grace or pulling");
+            helper.assertTrue(controller.transition(player.getUUID()) == null, "Hard locks must not wait for an arrival deadline");
             player.setPos(outside.getX() + 0.5, outside.getY(), outside.getZ() + 0.5);
             controller.tick(3);
             helper.assertTrue(player.position().equals(remembered), "Teleporting into another room must restore the last valid position");
@@ -81,7 +81,8 @@ public final class NightMovementGameTests {
             var builder = new NightRoomIndexBuilder(grid);
             while (!builder.complete()) builder.step(2);
             var topology = new AcousticTopology(grid, builder.finish(), List.of(), boundaryType == AcousticCellType.PORTAL
-                ? List.of(new PortalDescriptor(boundary, PortalKind.TRAPDOOR)) : List.of());
+                 ? List.of(new PortalDescriptor(boundary, PortalKind.DOOR, net.minecraft.core.Direction.EAST, AcousticMedium.AIR),
+                     new PortalDescriptor(boundary.above(), PortalKind.DOOR, net.minecraft.core.Direction.EAST, AcousticMedium.AIR)) : List.of());
             var room = topology.nightRooms().roomAt(source);
             helper.assertTrue(room.equals(topology.nightRooms().roomAt(outside)), "Alternate air route must join endpoints into one room");
             var house = new PositionRegion(source.getX() + 0.5, source.getY(), source.getZ() + 0.5, 0, 0, 1);
@@ -104,7 +105,7 @@ public final class NightMovementGameTests {
                 helper.assertTrue(player.position().equals(remembered), "Feet and upper body must both occupy valid room cells");
                 for (boolean open : List.of(true, false)) {
                     if (boundaryType == AcousticCellType.PORTAL) level.setBlockAndUpdate(boundary,
-                        Blocks.OAK_TRAPDOOR.defaultBlockState().setValue(BlockStateProperties.OPEN, open));
+                         Blocks.OAK_DOOR.defaultBlockState().setValue(BlockStateProperties.OPEN, open));
                     player.setPos(outside.getX() + 0.5, outside.getY(), outside.getZ() + 0.5);
                     controller.tick(1);
                     helper.assertTrue(player.position().equals(remembered), "Crossing " + boundaryType

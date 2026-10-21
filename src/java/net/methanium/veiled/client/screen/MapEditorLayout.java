@@ -1,0 +1,11 @@
+package net.methanium.veiled.client.screen;
+
+record MapEditorLayout(UiRect header, UiRect tabs, UiRect content, UiRect footer) {
+    static MapEditorLayout calculate(int width, int height) {
+        int tabsBottom = width < 480 ? 90 : 66;
+        return new MapEditorLayout(new UiRect(8, 8, width - 8, 42),
+            new UiRect(8, 42, width - 8, tabsBottom),
+            new UiRect(8, tabsBottom + 4, width - 8, height - 40),
+            new UiRect(8, height - 36, width - 8, height - 4));
+    }
+}

@@ -47,8 +47,7 @@ public final class PositionController {
         assignments.put(player, assignment);
         movement.clearValidPosition(player);
         transitions.put(player, new PositionTransition(
-            TickMath.deadline(tick, timing.graceTicks()),
-            TickMath.deadline(TickMath.deadline(tick, timing.graceTicks()), timing.pullTicks())
+            TickMath.deadline(tick, timing.arrivalTicks())
         ));
         assignmentChanged.accept(player);
     }
@@ -79,14 +78,12 @@ public final class PositionController {
 
     public void beginTransition(
         UUID player,
-        long graceEndTick,
-        long pullEndTick
+        long deadlineTick
     ) {
         transitions.put(
             player,
             new PositionTransition(
-                graceEndTick,
-                pullEndTick
+                deadlineTick
             )
         );
     }
@@ -98,7 +95,7 @@ public final class PositionController {
             if (!movement.online(playerId)) continue;
             if (movement.inside(playerId, assignment.constraint())) {
                 movement.rememberValidPosition(playerId);
-                transitions.remove(playerId);
+                if (transitions.remove(playerId) != null) assignmentChanged.accept(playerId);
                 continue;
             }
 
@@ -114,22 +111,19 @@ public final class PositionController {
                 if (assignment.lockMode() == PositionLockMode.CORRECTIVE) beginCorrection(playerId, currentTick);
                 continue;
             }
-            if (currentTick < transition.graceEndTick()) continue;
-            if (currentTick < transition.pullEndTick()) {
-                movement.pullToward(playerId, assignment.target(), config.pullStrength());
-                continue;
+            if (currentTick >= transition.deadlineTick()) {
+                movement.teleport(playerId, assignment.target());
+                transitions.remove(playerId);
+                assignmentChanged.accept(playerId);
             }
-            movement.teleport(playerId, assignment.target());
-            transitions.remove(playerId);
         }
     }
 
     private void beginCorrection(UUID playerId, long tick) {
-        long graceEnd = TickMath.deadline(tick, config.positionCorrectionGraceTicks());
         transitions.put(playerId, new PositionTransition(
-            graceEnd,
-            TickMath.deadline(graceEnd, config.positionPullTicks())
+            TickMath.deadline(tick, config.positionCorrectionGraceTicks())
         ));
+        assignmentChanged.accept(playerId);
     }
 
     public boolean allConnectedPlayersInside(Collection<GamePlayer> players) {

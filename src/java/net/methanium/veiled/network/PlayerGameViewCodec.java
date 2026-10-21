@@ -29,6 +29,10 @@ public final class PlayerGameViewCodec {
 
     public static final StreamCodec<RegistryFriendlyByteBuf, PlayerGameView> CODEC =
         StreamCodec.of(PlayerGameViewCodec::write, PlayerGameViewCodec::read);
+    public static final StreamCodec<RegistryFriendlyByteBuf, PublicMatchView> PUBLIC_CODEC =
+        StreamCodec.of(PlayerGameViewCodec::writePublic, PlayerGameViewCodec::readPublic);
+    public static final StreamCodec<RegistryFriendlyByteBuf, PrivatePlayerView> PRIVATE_CODEC =
+        StreamCodec.of(PlayerGameViewCodec::writePrivate, PlayerGameViewCodec::readPrivate);
 
     private static <T> void list(RegistryFriendlyByteBuf buffer, List<T> values,
             BiConsumer<RegistryFriendlyByteBuf, T> write) {
@@ -207,7 +211,7 @@ public final class PlayerGameViewCodec {
         buffer.writeDouble(value.y());
         buffer.writeDouble(value.z());
         buffer.writeDouble(value.radius());
-        buffer.writeLong(value.graceDeadline());
+        buffer.writeLong(value.arrivalTicksRemaining());
     }
 
     private static PositionView position(RegistryFriendlyByteBuf buffer) {
@@ -345,6 +349,64 @@ public final class PlayerGameViewCodec {
             optional(buffer, PlayerGameViewCodec::position),
             nomination(buffer), earlyEndVote(buffer), tableLayout(buffer), meeting(buffer), vote(buffer), clientTiming(buffer),
             optional(buffer, PlayerGameViewCodec::result), list(buffer, PlayerGameViewCodec::string),
+            list(buffer, PlayerGameViewCodec::string), buffer.readVarInt());
+    }
+
+    private static void writePublic(RegistryFriendlyByteBuf buffer, PublicMatchView view) {
+        uuid(buffer, view.matchId());
+        buffer.writeLong(view.revision());
+        buffer.writeLong(view.sampledTick());
+        buffer.writeEnum(view.phase());
+        buffer.writeVarInt(view.round());
+        buffer.writeLong(view.ticksRemaining());
+        list(buffer, view.players(), PlayerGameViewCodec::player);
+        list(buffer, view.publicActions(), PlayerGameViewCodec::publicAction);
+        roster(buffer, view.publicRoster());
+        publicParameters(buffer, view.publicParameters());
+        tableLayout(buffer, view.tableLayout());
+        meeting(buffer, view.meeting());
+        clientTiming(buffer, view.clientTiming());
+        optional(buffer, view.result(), PlayerGameViewCodec::result);
+    }
+
+    private static PublicMatchView readPublic(RegistryFriendlyByteBuf buffer) {
+        return new PublicMatchView(uuid(buffer), buffer.readLong(), buffer.readLong(), buffer.readEnum(MatchPhase.class),
+            buffer.readVarInt(), buffer.readLong(), list(buffer, PlayerGameViewCodec::player),
+            list(buffer, PlayerGameViewCodec::publicAction), roster(buffer), publicParameters(buffer), tableLayout(buffer),
+            meeting(buffer), clientTiming(buffer), optional(buffer, PlayerGameViewCodec::result));
+    }
+
+    private static void writePrivate(RegistryFriendlyByteBuf buffer, PrivatePlayerView view) {
+        uuid(buffer, view.matchId());
+        buffer.writeLong(view.revision());
+        buffer.writeLong(view.publicRevision());
+        buffer.writeLong(view.sampledTick());
+        uuid(buffer, view.viewerId());
+        RolePublicViewCodec.write(buffer, view.ownRole());
+        list(buffer, view.ownWinConditions(), PlayerGameViewCodec::string);
+        buffer.writeBoolean(view.alive());
+        buffer.writeBoolean(view.nightReady());
+        buffer.writeVarInt(view.deadYesVotesRemaining());
+        list(buffer, view.abilities(), PlayerGameViewCodec::ability);
+        list(buffer, view.prompts(), PlayerGameViewCodec::prompt);
+        list(buffer, view.knowledge(), PlayerGameViewCodec::knowledge);
+        list(buffer, view.badTeamMembers(), PlayerGameViewCodec::badTeamMember);
+        optional(buffer, view.requiredPosition(), PlayerGameViewCodec::position);
+        nomination(buffer, view.nomination());
+        earlyEndVote(buffer, view.earlyEndVote());
+        vote(buffer, view.vote());
+        list(buffer, view.privateHitmanTargetRoleIds(), PlayerGameViewCodec::string);
+        list(buffer, view.privateHitmanCompletedRoleIds(), PlayerGameViewCodec::string);
+        buffer.writeVarInt(view.privateHunterTrophies());
+    }
+
+    private static PrivatePlayerView readPrivate(RegistryFriendlyByteBuf buffer) {
+        return new PrivatePlayerView(uuid(buffer), buffer.readLong(), buffer.readLong(), buffer.readLong(), uuid(buffer),
+            RolePublicViewCodec.read(buffer), list(buffer, PlayerGameViewCodec::string),
+            buffer.readBoolean(), buffer.readBoolean(), buffer.readVarInt(), list(buffer, PlayerGameViewCodec::ability),
+            list(buffer, PlayerGameViewCodec::prompt), list(buffer, PlayerGameViewCodec::knowledge),
+            list(buffer, PlayerGameViewCodec::badTeamMember), optional(buffer, PlayerGameViewCodec::position),
+            nomination(buffer), earlyEndVote(buffer), vote(buffer), list(buffer, PlayerGameViewCodec::string),
             list(buffer, PlayerGameViewCodec::string), buffer.readVarInt());
     }
 }

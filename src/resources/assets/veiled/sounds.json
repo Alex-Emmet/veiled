@@ -1,0 +1,8 @@
+{
+  "door_knock": {
+    "sounds": ["veiled:door_knock"]
+  },
+  "vote_no": {
+    "sounds": ["veiled:vote_no"]
+  }
+}

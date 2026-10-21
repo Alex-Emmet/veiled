@@ -46,6 +46,7 @@ public final class PromptService {
     }
 
     public void answer(UUID player, UUID promptId, AbilityTarget target) {
+        requireHealthyResolution();
         PendingAbilityPrompt prompt = prompts.get(promptId);
         if (prompt == null) throw new GameRuleException("UNKNOWN_PROMPT");
         if (!prompt.player().equals(player)) throw new GameRuleException("PROMPT_NOT_OWNED");
@@ -60,6 +61,7 @@ public final class PromptService {
     }
 
     public void skip(UUID player, UUID promptId) {
+        requireHealthyResolution();
         PendingAbilityPrompt prompt = requireOwnedPrompt(player, promptId);
         if (answers.containsKey(promptId)) throw new GameRuleException("PROMPT_ALREADY_ANSWERED");
         var actor = session.player(player);
@@ -72,6 +74,7 @@ public final class PromptService {
     }
 
     public boolean tick(long tick) {
+        if (session.resolution().status() == net.methanium.veiled.game.resolution.ResolutionStatus.FAILED) return false;
         if (prompts.isEmpty()) return false;
         boolean changed = false;
         for (PendingAbilityPrompt prompt : prompts.values()) {
@@ -115,6 +118,7 @@ public final class PromptService {
     }
 
     public int forceResolveAccordingToPolicy() {
+        requireHealthyResolution();
         int resolved = 0;
         for (PendingAbilityPrompt prompt : prompts.values()) {
             if (answers.containsKey(prompt.promptId())) continue;
@@ -155,6 +159,12 @@ public final class PromptService {
     private void completeIfReady() {
         if (answers.keySet().containsAll(prompts.keySet())) {
             session.resolution().completePromptLayer(resolveCurrentBatch());
+        }
+    }
+
+    private void requireHealthyResolution() {
+        if (session.resolution().status() == net.methanium.veiled.game.resolution.ResolutionStatus.FAILED) {
+            throw new GameRuleException("RESOLUTION_FAILED");
         }
     }
 }

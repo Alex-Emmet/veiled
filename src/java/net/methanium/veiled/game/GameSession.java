@@ -91,7 +91,7 @@ public final class GameSession {
     private final RegistrationService registrationService;
     private final PromptService promptService;
     private final RuleResolutionCoordinator resolutionCoordinator;
-    private final MatchViews views;
+    private final ViewInvalidation views;
     private final MatchHost host;
     private final SessionShutdown shutdown;
     private final SessionParticipants participants;
@@ -138,7 +138,7 @@ public final class GameSession {
 
         this.auditLog = new MatchAuditLog();
         this.auditStore = auditStore;
-        this.views = host.views(this);
+        this.views = new ViewInvalidation(host.views(this));
         this.presentation = host.presentation(this);
         this.participation = new net.methanium.veiled.game.participation.ParticipationService(this);
         this.abilityExecutor = new AbilityExecutor(this);
@@ -333,7 +333,10 @@ public final class GameSession {
     }
 
     public void tick(long currentTick) {
-        lifecycle.tick(currentTick);
+        views.mutate(() -> {
+            lifecycle.tick(currentTick);
+            host.tickNavigation(this);
+        });
     }
 
     public MeetingController meeting() {
@@ -366,37 +369,45 @@ public final class GameSession {
     }
 
     public void nominate(UUID nominator, UUID nominee) {
+        requireStableResolution();
         requireParticipant(nominator);
         meeting.nominate(nominator, nominee);
     }
 
     public void callEarlyEnd(UUID caller) {
+        requireStableResolution();
         requireParticipant(caller);
         meeting.callEarlyEnd(caller);
     }
 
     public void selectAbility(UUID actor, UUID abilityInstance, AbilityTarget target) {
+        requireStableResolution();
         requireParticipant(actor);
-        if (collectiveNightActions.handles(abilityInstance)) {
-            collectiveNightActions.select(actor, abilityInstance, target);
-        } else {
-            actions.select(actor, abilityInstance, target);
-        }
-        views.publishAll();
+        views.mutate(() -> {
+            if (collectiveNightActions.handles(abilityInstance)) {
+                collectiveNightActions.select(actor, abilityInstance, target);
+                views.publish(actor);
+            } else if (actions.select(actor, abilityInstance, target) == net.methanium.veiled.game.action.ActionOutcome.PUBLIC) {
+                views.publishAll();
+            } else {
+                views.publish(actor);
+            }
+        });
     }
 
     public void clearNightDecision(UUID actor, UUID abilityInstance) {
+        requireStableResolution();
         requireParticipant(actor);
         if (collectiveNightActions.handles(abilityInstance)) {
             collectiveNightActions.clear(actor, abilityInstance);
         } else {
             actions.clearNightDecision(actor, abilityInstance);
         }
-        views.publishAll();
+        views.publish(actor);
     }
 
     public void skipPhase() {
-        lifecycle.skipPhase();
+        views.mutate(lifecycle::skipPhase);
     }
 
     public void forceCloseNightSelection() {
@@ -405,22 +416,27 @@ public final class GameSession {
     }
 
     public void passAbility(UUID actor, UUID abilityInstance) {
+        requireStableResolution();
         requireParticipant(actor);
         if (collectiveNightActions.handles(abilityInstance)) throw new GameRuleException("ABILITY_REQUIRES_CHOICE");
         actions.passNightAbility(actor, abilityInstance);
-        views.publishAll();
+        views.publish(actor);
     }
 
     public void answerPrompt(UUID playerId, UUID promptId, AbilityTarget target) {
         requireParticipant(playerId);
-        promptService.answer(playerId, promptId, target);
-        views.publishAll();
+        views.mutate(() -> {
+            promptService.answer(playerId, promptId, target);
+            views.publishAll();
+        });
     }
 
     public void skipPrompt(UUID playerId, UUID promptId) {
         requireParticipant(playerId);
-        promptService.skip(playerId, promptId);
-        views.publishAll();
+        views.mutate(() -> {
+            promptService.skip(playerId, promptId);
+            views.publishAll();
+        });
     }
 
     void openJournal() {
@@ -477,9 +493,14 @@ public final class GameSession {
     }
 
     public void applyAbilityResolutions(List<AbilityResolution> results, DeathCause cause) {
-        var applied = effectResolver.apply(results, cause);
-        resolutionCoordinator.enqueueBatch(applied.producedEvents());
-        resolutionCoordinator.pump();
+        if (resolutionCoordinator.status() == net.methanium.veiled.game.resolution.ResolutionStatus.FAILED) {
+            throw new GameRuleException("RESOLUTION_FAILED");
+        }
+        views.mutate(() -> {
+            var applied = effectResolver.apply(results, cause);
+            resolutionCoordinator.enqueueBatch(applied.producedEvents());
+            resolutionCoordinator.pump();
+        });
     }
 
     public void resetAbilityUses(UseResetPolicy policy) {
@@ -500,6 +521,7 @@ public final class GameSession {
     void saveNarrative() throws java.io.IOException { outcome.saveNarrative(); }
 
     public void onResolutionStable() {
+        outcome.announcePublicDeaths();
         if (phase() == MatchPhase.GAME_END) return;
         if (phase() == MatchPhase.NIGHT_SELECTION) {
             List<UUID> changed = actions.revalidateReadyPlayers();
@@ -530,10 +552,14 @@ public final class GameSession {
             resolutionCoordinator.enqueueBatch(net.methanium.veiled.game.event.GameEvents.forDeaths(records));
         }
         resolutionCoordinator.pump();
-        if (!records.isEmpty()) presentation.splashAll("splash.veiled.execution.title",
-            "splash.veiled.execution.subtitle", playerName(playerId));
         audit("execution", playerId.toString());
         return execution;
+    }
+
+    public void announceDeaths() { outcome.announceDeaths(); }
+
+    private void requireStableResolution() {
+        if (!resolutionCoordinator.stable()) throw new GameRuleException("RESOLUTION_UNSETTLED");
     }
 
     public ShutdownProgress attemptShutdown() { return shutdown.attemptShutdown(); }

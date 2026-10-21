@@ -6,12 +6,16 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 
 final class MapEditorFields {
-    private final Map<String, String> pending = new HashMap<>();
+    record FieldDraft(String localValue, String baselineValue, String serverValue) {
+        boolean conflicted() { return !serverValue.equals(baselineValue) && !localValue.equals(serverValue); }
+    }
+    private final Map<String, FieldDraft> pending = new HashMap<>();
     private final Map<String, EditBox> widgets = new HashMap<>();
     private String focused;
     private int cursor;
 
     void rememberFocus(GuiEventListener focus) {
+        if (focus == null) return;
         focused = null;
         widgets.forEach((key, box) -> {
             if (box == focus) {
@@ -24,13 +28,38 @@ final class MapEditorFields {
     void begin() { widgets.clear(); }
 
     void bind(String key, EditBox box, String savedValue) {
-        if (savedValue.equals(pending.get(key))) pending.remove(key);
-        box.setValue(pending.getOrDefault(key, savedValue));
+        reconcile(key, savedValue);
+        FieldDraft draft = pending.get(key);
+        box.setValue(draft == null ? savedValue : draft.localValue());
         box.setResponder(value -> {
             if (value.equals(savedValue)) pending.remove(key);
-            else pending.put(key, value);
+            else {
+                FieldDraft existing = pending.get(key);
+                pending.put(key, new FieldDraft(value, existing == null ? savedValue : existing.baselineValue(), savedValue));
+            }
         });
         widgets.put(key, box);
+    }
+
+    void reconcile(String key, String serverValue) {
+        FieldDraft draft = pending.get(key);
+        if (draft == null) return;
+        if (draft.localValue().equals(serverValue)) pending.remove(key);
+        else pending.put(key, new FieldDraft(draft.localValue(), draft.baselineValue(), serverValue));
+    }
+
+    Map<String, FieldDraft> conflicts() {
+        var conflicts = new java.util.TreeMap<String, FieldDraft>();
+        pending.forEach((key, draft) -> { if (draft.conflicted()) conflicts.put(key, draft); });
+        return conflicts;
+    }
+
+    boolean hasPending() { return !pending.isEmpty(); }
+    boolean conflicted(String key) { var draft = pending.get(key); return draft != null && draft.conflicted(); }
+    void acceptServer(String key) { pending.remove(key); }
+    void keepLocalAndRebase(String key) {
+        FieldDraft draft = pending.get(key);
+        if (draft != null) pending.put(key, new FieldDraft(draft.localValue(), draft.serverValue(), draft.serverValue()));
     }
 
     EditBox focusedBox() {

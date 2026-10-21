@@ -123,4 +123,27 @@ class MapSaveRecoveryTest {
         assertTrue(fixture.templates.exists("village", 1));
         assertTrue(fixture.transactions.loadAll().isEmpty());
     }
+
+    @Test void metadataRenameRemainsAuthoritativeWhenTheRepositoryCacheIsStale() throws Exception {
+        var fixture = new Fixture(root);
+        fixture.maps.save(MapStoreTest.map("village", 1));
+        fixture.prepare(2);
+        fixture.publish(2);
+        new MapStore(root.resolve("maps")).save(MapStoreTest.map("village", 2));
+        org.junit.jupiter.api.Assertions.assertEquals(1, fixture.maps.require("village").revision());
+        fixture.recover();
+        assertTrue(fixture.templates.exists("village", 2));
+        org.junit.jupiter.api.Assertions.assertEquals(2, fixture.maps.require("village").revision());
+    }
+
+    @Test void unreadableMetadataCannotMakeRecoveryDeleteAPotentiallyCommittedArtifact() throws Exception {
+        var fixture = new Fixture(root);
+        fixture.prepare(2);
+        fixture.publish(2);
+        Files.createDirectories(root.resolve("maps/village"));
+        Files.writeString(root.resolve("maps/village/map.json"), "{");
+        assertThrows(RuntimeException.class, fixture::recover);
+        assertTrue(fixture.templates.exists("village", 2));
+        assertFalse(fixture.transactions.loadAll().isEmpty());
+    }
 }

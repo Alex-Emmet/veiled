@@ -12,7 +12,7 @@ import net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.gui.screens.options.controls.KeyBindsScreen;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.input.KeyEvent;
 
 public final class VeiledMenuInput {
@@ -23,13 +23,13 @@ public final class VeiledMenuInput {
     public static void register() {
         ScreenEvents.BEFORE_INIT.register((client, screen, width, height) -> {
             ScreenKeyboardEvents.beforeKeyPress(screen).register((ignored, event) -> {
-                if (!shouldPassThrough(client, screen)
-                        || !HELD_KEYS.add(InputConstants.getKey(event))) {
+                if (!HELD_KEYS.add(InputConstants.getKey(event))) {
                     return;
                 }
 
-                setMovementKeyState(client, event, true);
-                VeiledKeyMappings.onScreenKeyPressed(client, event);
+                if (allowMovement(client, screen)) setMovementKeyState(client, event, true);
+                else releaseMovement(client);
+                if (allowGameplayHotkeys(client, screen)) VeiledKeyMappings.onScreenKeyPressed(client, event);
             });
             ScreenKeyboardEvents.beforeKeyRelease(screen).register((ignored, event) -> {
                 HELD_KEYS.remove(InputConstants.getKey(event));
@@ -40,13 +40,16 @@ public final class VeiledMenuInput {
             });
         });
         ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
-            if (shouldPassThrough(client, screen)) {
+            if (allowMovement(client, screen)) {
                 restoreHeld(client.options.keyUp);
                 restoreHeld(client.options.keyDown);
                 restoreHeld(client.options.keyLeft);
                 restoreHeld(client.options.keyRight);
                 restoreHeld(client.options.keyJump);
             }
+        });
+        ClientTickEvents.START_CLIENT_TICK.register(client -> {
+            if (client.gui.screen() != null && !allowMovement(client, client.gui.screen())) releaseMovement(client);
         });
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             // A key may be released in gameplay after its menu has closed.
@@ -57,10 +60,30 @@ public final class VeiledMenuInput {
         });
     }
 
-    private static boolean shouldPassThrough(Minecraft client, Screen screen) {
+    static boolean allowMovement(Minecraft client, Screen screen) {
         return client.player != null
-            && !(screen instanceof KeyBindsScreen)
-            && !screen.isInputCaptured();
+            && screen instanceof VeiledScreenInputPolicy policy && policy.allowMovement()
+            && !screen.isInputCaptured() && !textInputFocused(screen);
+    }
+
+    static boolean allowGameplayHotkeys(Minecraft client, Screen screen) {
+        return client.player != null && ClientGameState.inGame()
+            && screen instanceof VeiledScreenInputPolicy policy && policy.allowGameplayHotkeys()
+            && !screen.isInputCaptured() && !textInputFocused(screen);
+    }
+
+    private static boolean textInputFocused(Screen screen) {
+        net.minecraft.client.gui.components.events.GuiEventListener focused = screen.getFocused();
+        while (focused instanceof net.minecraft.client.gui.components.events.ContainerEventHandler container) {
+            focused = container.getFocused();
+        }
+        return focused instanceof EditBox;
+    }
+
+    private static void releaseMovement(Minecraft client) {
+        for (var key : new KeyMapping[] { client.options.keyUp, client.options.keyDown,
+                client.options.keyLeft, client.options.keyRight, client.options.keyJump,
+                client.options.keyShift, client.options.keySprint }) key.setDown(false);
     }
 
     private static void setMovementKeyState(Minecraft client, KeyEvent event, boolean down) {

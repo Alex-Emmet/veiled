@@ -6,6 +6,7 @@ import net.minecraft.core.Direction;
 public final class NightRoomIndexBuilder {
     private static final Direction[] DIRECTIONS = Direction.values();
     private final AcousticGrid grid;
+    private final PublishedAcousticGeometry geometry;
     private final int[] rooms;
     private final IntQueue queue = new IntQueue();
     private int nextSeed;
@@ -14,7 +15,12 @@ public final class NightRoomIndexBuilder {
     private long processed;
 
     public NightRoomIndexBuilder(AcousticGrid grid) {
+        this(grid, new PublishedAcousticGeometry(grid, java.util.List.of()));
+    }
+
+    public NightRoomIndexBuilder(AcousticGrid grid, PublishedAcousticGeometry geometry) {
         this.grid = grid;
+        this.geometry = geometry;
         rooms = new int[grid.cellCount()];
         Arrays.fill(rooms, NightRoomIndex.NO_ROOM);
     }
@@ -39,8 +45,7 @@ public final class NightRoomIndexBuilder {
     private void findNextSeed() {
         int seed = nextSeed++;
         if (rooms[seed] != NightRoomIndex.NO_ROOM) return;
-        AcousticCellType type = grid.typeAt(seed);
-        if (type != AcousticCellType.AIR && type != AcousticCellType.WATER) return;
+        if (geometry.mediumAt(seed) == null) return;
         activeRoom = nextRoom++;
         rooms[seed] = activeRoom;
         queue.add(seed);
@@ -48,10 +53,9 @@ public final class NightRoomIndexBuilder {
 
     private void expandOne() {
         int current = queue.remove();
-        AcousticCellType medium = grid.typeAt(current);
         for (Direction direction : DIRECTIONS) {
             int next = grid.neighbor(current, direction);
-            if (next < 0 || rooms[next] != NightRoomIndex.NO_ROOM || grid.typeAt(next) != medium) continue;
+            if (next < 0 || rooms[next] != NightRoomIndex.NO_ROOM || !geometry.canCross(current, next, direction)) continue;
             rooms[next] = activeRoom;
             queue.add(next);
         }
@@ -63,7 +67,11 @@ public final class NightRoomIndexBuilder {
     }
 
     public static NightRoomIndex buildAll(AcousticGrid grid) {
-        var builder = new NightRoomIndexBuilder(grid);
+        return buildAll(grid, new PublishedAcousticGeometry(grid, java.util.List.of()));
+    }
+
+    public static NightRoomIndex buildAll(AcousticGrid grid, PublishedAcousticGeometry geometry) {
+        var builder = new NightRoomIndexBuilder(grid, geometry);
         while (!builder.complete()) {
             if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException("Room build cancelled");
             if (builder.queue.isEmpty()) builder.findNextSeed();

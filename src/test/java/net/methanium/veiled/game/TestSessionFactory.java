@@ -95,7 +95,6 @@ final class TestSessionFactory {
         b.voterTurnStepTicks = 1;
         b.returnHomeTicks = 1;
         b.nightMinimumTicks = 1;
-        b.positionPullTicks = 1;
         b.gameEndTicks = 1;
         b.nominationDelayTicks = 1;
         b.executionPositioningTicks = 1;

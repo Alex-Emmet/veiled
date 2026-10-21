@@ -78,7 +78,9 @@ public final class GameManager {
             long nextRetryTicks, List<String> pendingSteps, String lastFailure) {}
 
     private static final int INVENTORY_SWEEP_INTERVAL = 20;
-    private final Map<UUID, Boolean> lobbySetupAccess = new java.util.HashMap<>();
+    private record ClientAccess(boolean setupAllowed, boolean inventoryRestricted) {}
+    private final Map<UUID, ClientAccess> lobbySetupAccess = new java.util.HashMap<>();
+    private final MapSaveRecovery recovery;
 
     public GameManager(MinecraftServer server) {
         this.server = server;
@@ -104,7 +106,8 @@ public final class GameManager {
         acousticArtifacts = new net.methanium.veiled.acoustic.AcousticArtifactStore(worldRoot.resolve("acoustics"));
         var transactionStore = new MapSaveTransactionStore(net.fabricmc.loader.api.FabricLoader.getInstance()
             .getConfigDir().resolve("veiled").resolve("map-transactions"));
-        new MapSaveRecovery(maps, templateStore, acousticArtifacts, transactionStore).recover();
+        recovery = new MapSaveRecovery(maps, templateStore, acousticArtifacts, transactionStore);
+        recovery.recover();
         var levelLifecycle = new net.methanium.veiled.world.MinecraftServerLevelLifecycle(server);
         worldHost = new MinecraftWorldHost(server,
             new MinecraftDynamicDimensionBackend(server, levelLifecycle,
@@ -128,7 +131,7 @@ public final class GameManager {
             this::isWaitingOperational);
         editorWorlds = new MapEditorWorldController(server, nextTick, mapAdmin, maps, worldHost,
             new MapRevisionCommitter(worldHost, acousticArtifacts, transactionStore, server,
-                mapId -> new MapSaveRecovery(maps, templateStore, acousticArtifacts, transactionStore).recover(mapId),
+                recovery::recover,
                 definition -> definition.equals(maps.getEditable(definition.id()))), editorRuntimes);
     }
 
@@ -169,6 +172,29 @@ public final class GameManager {
     public void startGame() { startup.startGame(); }
     public void startGame(UUID initiatedBy) { startup.startGame(initiatedBy); }
 
+    public boolean mayUseMatchPortal(ServerPlayer player, net.minecraft.server.level.ServerLevel level,
+            net.minecraft.core.BlockPos pos) {
+        return mayUseMatchPortal(player, level, pos, player.position());
+    }
+
+    public boolean mayUseMatchPortal(ServerPlayer player, net.minecraft.server.level.ServerLevel level,
+            net.minecraft.core.BlockPos pos, net.minecraft.world.phys.Vec3 openingPosition) {
+        var active = startup.activeMatch;
+        if (active == null || active.session().finished()
+                || active.session().phase() != net.methanium.veiled.game.MatchPhase.FREE_DAY
+                || active.runtime().world().level() != level || active.portalAccess() == null) return true;
+        if (active.runtime().acoustics().topology().portalAt(pos) == null) return true;
+        return active.portalAccess().mayOperate(player, pos, openingPosition);
+    }
+
+    public void knockOnMatchDoor(ServerPlayer player, net.minecraft.core.BlockPos pos) {
+        var active = startup.activeMatch;
+        if (active == null || active.session().finished() || active.portalAccess() == null
+                || active.runtime().world().level() != player.level()
+                || !player.isWithinBlockInteractionRange(pos, 0.0)) return;
+        active.portalAccess().knock(player, pos);
+    }
+
     public java.util.Optional<net.methanium.veiled.world.MatchPreparationProgress> matchPreparationProgress() {
         return startup.pendingMatchStart == null ? java.util.Optional.empty()
             : java.util.Optional.of(startup.pendingMatchStart.progress());
@@ -191,7 +217,15 @@ public final class GameManager {
         lines.add("acoustic jobs=" + worlds.acousticJobs() + ", cache=" + worlds.acousticCache());
         lines.add("backend active=" + backend.activeRuntimes() + ", preparing=" + backend.preparingRuntimes()
             + ", snapshots=" + backend.sourceSnapshots() + ", registered-runtime-levels="
-            + backend.registeredRuntimeLevels() + ", released-awaiting-gc=" + backend.releasedAwaitingCollection());
+             + backend.registeredRuntimeLevels() + ", released-awaiting-gc=" + backend.releasedAwaitingCollection());
+        lines.add("backend recovery=" + backend.recoveryState() + ", map-recovery=" + recovery.report());
+        if (session() != null) {
+            var resolution = session().resolution();
+            lines.add("resolution state=" + resolution.status() + ", batches=" + resolution.pendingBatches()
+                + ", events=" + resolution.cascadeEvents() + ", candidates=" + resolution.cascadeCandidates()
+                + ", failure=" + resolution.failure());
+            lines.add("views " + session().views().diagnostics());
+        }
         lines.add("editor pending=" + editors.pending() + ", active=" + editors.active() + ", deferred=" + editors.deferred());
         lines.addAll(editorWorlds.saveDiagnostics());
         lines.add("preview pending=" + preview.pending() + ", active=" + preview.active()
@@ -261,10 +295,11 @@ public final class GameManager {
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             UUID id = player.getUUID();
             online.add(id);
-            boolean allowed = canOpenLobbySetup(player);
-            Boolean previous = lobbySetupAccess.put(id, allowed);
-            if (previous == null || previous != allowed) net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(
-                player, new net.methanium.veiled.network.payload.LobbySetupAccessPayload(allowed));
+            ClientAccess current = new ClientAccess(canOpenLobbySetup(player), inventoryRestricted(player));
+            ClientAccess previous = lobbySetupAccess.put(id, current);
+            if (!current.equals(previous)) net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(
+                player, new net.methanium.veiled.network.payload.LobbySetupAccessPayload(
+                    current.setupAllowed(), current.inventoryRestricted()));
         }
         lobbySetupAccess.keySet().retainAll(online);
     }
@@ -555,7 +590,7 @@ public final class GameManager {
     public void resynchronize(UUID playerId) {
         ServerPlayer player = server.getPlayerList().getPlayer(playerId);
         if (player != null) voice.synchronize(player);
-        if (session() != null) session().views().publish(playerId);
+        if (session() != null) session().views().resynchronize(playerId);
     }
 
     public void finishSession(GameSession finished) { shutdown.finishSession(finished); }

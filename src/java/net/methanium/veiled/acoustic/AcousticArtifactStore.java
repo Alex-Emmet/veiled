@@ -16,7 +16,7 @@ public final class AcousticArtifactStore {
         try (var input = Files.newInputStream(path(templateId, revision))) {
             return AcousticTopologyCodec.read(input);
         } catch (IOException failure) {
-            throw new IllegalStateException("Could not load acoustics " + templateId + "@" + revision, failure);
+            throw new IllegalStateException("Could not load acoustics " + templateId + "@" + revision + ": " + failure.getMessage(), failure);
         }
     }
 
@@ -24,10 +24,9 @@ public final class AcousticArtifactStore {
         Path target = path(templateId, revision);
         Path staging = target.resolveSibling(target.getFileName() + ".tmp");
         try {
-            Files.createDirectories(target.getParent());
+            net.methanium.veiled.world.DurableFiles.createDirectories(target.getParent());
             try (var output = Files.newOutputStream(staging)) { AcousticTopologyCodec.write(output, topology); }
-            try { Files.move(staging, target, StandardCopyOption.ATOMIC_MOVE); }
-            catch (AtomicMoveNotSupportedException ignored) { Files.move(staging, target, StandardCopyOption.REPLACE_EXISTING); }
+            net.methanium.veiled.world.DurableFiles.replace(staging, target);
         } catch (IOException failure) {
             try { Files.deleteIfExists(staging); }
             catch (IOException cleanup) { failure.addSuppressed(cleanup); }

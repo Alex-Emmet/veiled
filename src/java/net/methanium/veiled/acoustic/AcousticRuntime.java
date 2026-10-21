@@ -28,8 +28,9 @@ public final class AcousticRuntime {
         this.level = level;
         this.topology = topology;
         portals = new PortalStateTracker(level, topology);
-        locator = new AcousticPlayerLocator(topology);
-        pathfinder = new AcousticPathfinder(topology, portals);
+        var traversal = new AcousticTraversal(topology, portals);
+        locator = new AcousticPlayerLocator(topology, traversal);
+        pathfinder = new AcousticPathfinder(traversal);
     }
 
     public void tick(Collection<ServerPlayer> players, AcousticMode nextMode) {
@@ -48,10 +49,11 @@ public final class AcousticRuntime {
         for (ServerPlayer player : players) {
             participants.add(player.getUUID());
             if (player.level() != level) continue;
-            AcousticLocation location = locator.locate(player);
+            AcousticLocation location = locator.locate(player, mode);
             if (location == null) continue;
             if (mode == AcousticMode.NIGHT) {
                 AcousticRoomId physical = topology.nightRooms().roomAt(player.blockPosition());
+                if (physical == null) physical = locator.physicalOverlapRoom(player, mode);
                 if (physical == null || !physical.equals(topology.nightRooms().roomAt(location.pos()))) continue;
             }
             locations.put(player.getUUID(), location);
@@ -80,7 +82,7 @@ public final class AcousticRuntime {
 
     public AcousticRoomId locateNightRoom(ServerPlayer player) {
         if (player.level() != level) return null;
-        // No voice-locator doorway fallback here: boundary cells are invalid at night.
+        // No voice-locator fallback: only published room membership counts here.
         BlockPos body = player.blockPosition();
         return topology.nightRooms().roomAt(body);
     }
@@ -103,6 +105,7 @@ public final class AcousticRuntime {
     public AcousticMode mode() { return mode; }
     public AcousticVoiceSnapshot voiceSnapshot() { return voiceSnapshot; }
     public long portalRevision() { return portals.revision(); }
+    public PortalRuntimeState portalState(BlockPos pos) { return portals.stateAt(pos); }
     public AcousticPathTrace trace(UUID speaker, UUID listener) {
         var source = locations.get(speaker);
         var target = locations.get(listener);

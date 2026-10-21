@@ -27,10 +27,8 @@ public final class VeiledHud {
 
     private static void render(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker) {
         PlayerGameView view = ClientGameState.view();
-        if (view == null) return;
-        renderTimer(graphics, view);
-        renderPopup(graphics);
-        renderSplash(graphics);
+        if (view != null) renderTimer(graphics, view);
+        if (Minecraft.getInstance().gui.screen() == null) VeiledNotificationRenderer.render(graphics);
     }
 
     private static void renderTimer(GuiGraphicsExtractor graphics, PlayerGameView view) {
@@ -67,40 +65,6 @@ public final class VeiledHud {
             0xA0000000
         );
         graphics.text(minecraft.font, text, x, y, 0xFFFFFFFF, true);
-    }
-
-    private static void renderPopup(GuiGraphicsExtractor graphics) {
-        Component popup = ClientUiState.popupText();
-        if (popup == null) return;
-        Minecraft minecraft = Minecraft.getInstance();
-        int textWidth = minecraft.font.width(popup);
-        int x = (graphics.guiWidth() - textWidth) / 2;
-        int y = graphics.guiHeight() / 2 - 35;
-        graphics.fill(
-            x - 8,
-            y - 6,
-            x + textWidth + 8,
-            y + minecraft.font.lineHeight + 6,
-            0xC0000000
-        );
-        graphics.text(minecraft.font, popup, x, y, 0xFFFFFFFF, true);
-    }
-
-    private static void renderSplash(GuiGraphicsExtractor graphics) {
-        Component title = ClientUiState.splashTitle();
-        if (title == null) return;
-        Minecraft minecraft = Minecraft.getInstance();
-        int titleWidth = minecraft.font.width(title);
-        int x = (graphics.guiWidth() - titleWidth) / 2;
-        int y = graphics.guiHeight() / 2 - 20;
-        graphics.text(minecraft.font, title, x, y, 0xFFFFFFFF, true);
-        Component subtitle = ClientUiState.splashSubtitle();
-        if (subtitle != null && !subtitle.getString().isBlank()) {
-            int width = minecraft.font.width(subtitle);
-            graphics.text(minecraft.font, subtitle,
-                (graphics.guiWidth() - width) / 2,
-                y + minecraft.font.lineHeight + 6, 0xFFDDDDDD, true);
-        }
     }
 
     private static Component timerLabel(PlayerGameView view) {

@@ -5,17 +5,29 @@ import java.util.UUID;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.MatchPresentation;
+import net.methanium.veiled.game.meeting.VoteIntent;
 import net.methanium.veiled.game.presentation.PublicLifeState;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.network.payload.SplashPayload;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.core.Holder;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.methanium.veiled.Veiled;
 import net.minecraft.world.scores.PlayerTeam;
 import net.minecraft.world.scores.Scoreboard;
 import net.methanium.veiled.voice.VoicePolicyService;
 
 public final class MinecraftPresentation implements MatchPresentation {
     private static final String MATCH_TEAM_NAME = "veiled_game";
+    // C2 is baked into this sample, 18 semitones below F#3, to avoid Minecraft's 0.5 pitch floor.
+    private static final Holder<SoundEvent> VOTE_NO = Holder.direct(
+        SoundEvent.createVariableRangeEvent(Veiled.id("vote_no")));
+    // The vanilla snare's reference pitch is F#3. C#4 is seven semitones higher.
+    private static final float VOTE_YES_PITCH = (float) Math.pow(2.0, 7.0 / 12.0);
 
     private final GameSession session;
     private final MinecraftServer server;
@@ -121,14 +133,37 @@ public final class MinecraftPresentation implements MatchPresentation {
         voice.clearDefendingSpeaker();
     }
 
+    @Override
+    public void playVoteSound(UUID playerId, VoteIntent intent) {
+        ServerPlayer voter = minecraft.player(playerId);
+        if (voter == null) return;
+        var origin = voter.position();
+        var sound = intent == VoteIntent.YES ? SoundEvents.NOTE_BLOCK_SNARE : VOTE_NO;
+        float pitch = intent == VoteIntent.YES ? VOTE_YES_PITCH : 1.0F;
+        long seed = voter.getRandom().nextLong();
+        for (ServerPlayer listener : voter.level().players()) {
+            // Extend attenuation to reach every listener without moving the sound's origin.
+            float volume = Math.max(1.0F, (float) (listener.position().distanceTo(origin) / 16.0 + 1.0));
+            listener.connection.send(new ClientboundSoundPacket(sound, SoundSource.BLOCKS,
+                origin.x, origin.y, origin.z, volume, pitch, seed));
+        }
+    }
+
     public void splash(UUID id, String title, String subtitle) {
         splash(id, title, subtitle, "");
     }
 
     public void splash(UUID id, String title, String subtitle, String argument) {
+        splash(id, title, subtitle, argument, net.methanium.veiled.network.notice.UiNoticePriority.INFORMATION, "information");
+    }
+
+    @Override
+    public void splash(UUID id, String title, String subtitle, String argument,
+            net.methanium.veiled.network.notice.UiNoticePriority priority, String group) {
         ServerPlayer player = minecraft.player(id);
         if (player != null) ServerPlayNetworking.send(player, new SplashPayload(title, subtitle, argument,
-            session.config().eventSplashTicks()));
+            session.config().eventSplashTicks(), priority, group,
+            group + ":" + session.currentTick() + ":" + title + ":" + subtitle + ":" + argument, session.matchId().value()));
     }
 
     public void splashAll(String title, String subtitle) {
@@ -137,5 +172,11 @@ public final class MinecraftPresentation implements MatchPresentation {
 
     public void splashAll(String title, String subtitle, String argument) {
         for (GamePlayer player : session.players()) splash(player.id(), title, subtitle, argument);
+    }
+
+    @Override
+    public void splashAll(String title, String subtitle, String argument,
+            net.methanium.veiled.network.notice.UiNoticePriority priority, String group) {
+        for (GamePlayer player : session.players()) splash(player.id(), title, subtitle, argument, priority, group);
     }
 }

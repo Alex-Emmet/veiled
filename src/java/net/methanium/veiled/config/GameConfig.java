@@ -15,8 +15,6 @@ public record GameConfig(
     long returnHomeTicks,
     long nightMinimumTicks,
     long positionCorrectionGraceTicks,
-    long positionPullTicks,
-    double pullStrength,
     int configuredExecutionSlots,
     int deadYesVoteLimit,
     long gameEndTicks,

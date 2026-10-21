@@ -28,7 +28,9 @@ final class MatchStartupCoordinator {
     ActiveMatch activeMatch;
     PendingMatchStart pendingMatchStart;
     boolean cancelPendingMatchStart;
-    record ActiveMatch(GameSession session, PreparedMatchRuntime runtime) {
+    record ActiveMatch(GameSession session, PreparedMatchRuntime runtime,
+            net.methanium.veiled.acoustic.access.MatchPortalAccessService portalAccess) {
+        ActiveMatch(GameSession session, PreparedMatchRuntime runtime) { this(session, runtime, null); }
         RuntimeMap runtimeMap() { return runtime.world(); }
     }
     static final class PendingMatchStart {
@@ -175,12 +177,15 @@ final class MatchStartupCoordinator {
             }
             manager.shutdown.finishRetryFailures = 0;
             manager.shutdown.finishRetryNotBeforeTick = 0;
-            activeMatch = new ActiveMatch(pending.session(), pending.prepared);
+            activeMatch = new ActiveMatch(pending.session(), pending.prepared, null);
             // Claim the roster before teleporting anyone; the first acoustic tick supplies audible pairs.
             net.methanium.veiled.voice.VeiledVoiceRouting.publish(new net.methanium.veiled.acoustic.AcousticVoiceSnapshot(
                 pending.session().players().stream().map(net.methanium.veiled.game.player.GamePlayer::id)
                     .collect(java.util.stream.Collectors.toUnmodifiableSet()), Map.of()));
             pending.session().start();
+            activeMatch = new ActiveMatch(pending.session(), pending.prepared,
+                new net.methanium.veiled.acoustic.access.MatchPortalAccessService(
+                    pending.session(), pending.prepared.acoustics().topology()));
             manager.configuration.publishBookReference();
             manager.worldHost.releasePreparation(pending.runtime());
         } catch (RuntimeException failure) {

@@ -20,7 +20,9 @@ public final class VeiledClient
         VeiledMenuInput.register();
         PauseMenuTweaks.init();
         VeiledHud.register();
+        net.methanium.veiled.client.hud.VeiledScreenNotifications.register();
         PositionMarkerParticles.register();
+        NavigationPathRenderer.register();
         MapEditorGeometryRenderer.register();
         MapEditorHud.register();
         MapEditorTools.register();
@@ -30,6 +32,7 @@ public final class VeiledClient
         PointingNomination.register();
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             ClientLobbySetupAccessState.clear();
+            ClientInventoryPolicyState.clear();
             ClientUiState.clear(client);
             ClientGameState.clear();
             net.methanium.veiled.client.screen.ClientLetterPresentationStore.get().clear();

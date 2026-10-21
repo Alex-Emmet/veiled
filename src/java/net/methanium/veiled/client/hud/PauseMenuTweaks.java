@@ -6,6 +6,8 @@ import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.network.chat.Component;
 import net.methanium.veiled.client.screen.VeiledScreen;
+import net.methanium.veiled.client.ClientInventoryPolicyState;
+import net.methanium.veiled.client.ClientMapEditorState;
 import net.minecraft.network.chat.contents.TranslatableContents;
 
 import java.util.Set;
@@ -25,20 +27,30 @@ public final class PauseMenuTweaks {
                 return;
             }
 
-            Screens.getWidgets(screen).removeIf(button -> {
+            var removed = Screens.getWidgets(screen).stream().filter(button -> {
                 if (!(button.getMessage().getContents()
                         instanceof TranslatableContents contents)) {
                     return false;
                 }
 
                 return REMOVED_BUTTONS.contains(contents.getKey());
-            });
+            }).toList();
+            if (removed.isEmpty()) return;
+            Screens.getWidgets(screen).removeAll(removed);
+            int left = removed.stream().mapToInt(button -> button.getX()).min().orElseThrow();
+            int right = removed.stream().mapToInt(button -> button.getX() + button.getWidth()).max().orElseThrow();
+            int top = removed.getFirst().getY();
 
-            if (client.player != null && !client.player.isCreative()) {
+            if (client.player != null && ClientMapEditorState.view() != null) {
+                Screens.getWidgets(screen).add(
+                    Button.builder(Component.translatable("screen.veiled.map_editor.title"),
+                        ignored -> client.gui.setScreen(ClientMapEditorState.panel()))
+                        .bounds(left, top, right - left, 20).build());
+            } else if (client.player != null && ClientInventoryPolicyState.restricted()) {
                 Screens.getWidgets(screen).add(
                     Button.builder(Component.translatable("screen.veiled.main"),
                         ignored -> client.gui.setScreen(new VeiledScreen(client.player)))
-                        .bounds(width / 2 - 102, height / 4 + 144, 204, 20)
+                        .bounds(left, top, right - left, 20)
                         .build()
                 );
             }

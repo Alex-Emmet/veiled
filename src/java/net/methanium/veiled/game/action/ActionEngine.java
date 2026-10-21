@@ -47,7 +47,7 @@ public final class ActionEngine {
         this.effects = effects;
     }
 
-    public void select(UUID playerId, UUID abilityInstanceId, AbilityTarget target) {
+    public ActionOutcome select(UUID playerId, UUID abilityInstanceId, AbilityTarget target) {
         GamePlayer player;
         AbilityInstance ability;
         try {
@@ -87,8 +87,8 @@ public final class ActionEngine {
                 completedImmediateNightSelections.put(ability.instanceId(), target);
                 session.audit("immediate_night_selection", playerId + ":" + ability.definition().id() + ":" + target);
             }
-            session.views().publishAll();
-            return;
+            return result.successful() && ability.definition().actionVisibility()
+                == net.methanium.veiled.game.ability.ActionVisibility.PUBLIC ? ActionOutcome.PUBLIC : ActionOutcome.ACTOR_ONLY;
         }
 
         nightIntents.put(abilityInstanceId, new AbilityIntent(playerId, abilityInstanceId, target));
@@ -97,6 +97,7 @@ public final class ActionEngine {
                 && selectionConsumption.add(abilityInstanceId)) {
             ability.consume();
         }
+        return ActionOutcome.ACTOR_ONLY;
     }
 
     private void finalizePlayer(GamePlayer player) {

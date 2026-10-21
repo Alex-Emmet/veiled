@@ -24,7 +24,8 @@ public final class RoleService {
             session.newAbilityInstance(player, session.content().ability(abilityId)));
         newRole.setupHook().onTransformInto(session, player, player.role());
         session.ledger().roleChanged(session.factContext(), new RoleChangeRecord(session.round(), playerId, previous, newRole.id()));
-        session.presentation().splash(playerId, "feedback.veiled.role_changed", "", newRole.nameTranslationKey());
+        session.presentation().splash(playerId, "feedback.veiled.role_changed", "", newRole.nameTranslationKey(),
+            net.methanium.veiled.network.notice.UiNoticePriority.LIFE_EVENT, "life");
         return new net.methanium.veiled.game.event.GameEvent.RoleChanged(playerId, previous, newRole.id());
     }
 }

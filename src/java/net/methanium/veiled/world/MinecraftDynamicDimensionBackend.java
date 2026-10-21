@@ -65,9 +65,12 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     private final ServerLevelLifecycle lifecycle;
     private final Map<String, RuntimeLevel> active = new java.util.HashMap<>();
     private final WorldIoExecutor io;
+    private final CompletableFuture<Void> recoveryReady;
+    private boolean stopping;
     private final DimensionSnapshotCopier dimensionCopier = new DimensionSnapshotCopier();
     private final java.util.Set<String> preparing = new java.util.HashSet<>();
     private final java.util.Map<String, java.util.concurrent.atomic.AtomicBoolean> cloneCancellations = new java.util.HashMap<>();
+    private final java.util.Map<String, java.util.concurrent.atomic.AtomicBoolean> waitingClones = new java.util.HashMap<>();
     private final Map<ServerLevel, SourceSnapshot> sourceSnapshots = new java.util.IdentityHashMap<>();
 
     private static final class SourceSnapshot {
@@ -96,14 +99,15 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         this.templates = templates;
         this.io = io;
         runtimeStorage = LevelStorageSource.createDefault(runtimeRoot);
-        io.run(() -> {
+        recoveryReady = io.run(() -> {
             Files.createDirectories(runtimeRoot);
             try (var worlds = Files.newDirectoryStream(runtimeRoot)) {
                 for (Path world : worlds) FileTreeOps.deleteTree(world);
             }
-        }).exceptionally(failure -> {
-            Veiled.LOGGER.warn("Could not remove stale Veiled runtime worlds", failure);
-            return null;
+            FileTreeOps.deleteTree(trashRoot);
+        });
+        recoveryReady.whenComplete((ignored, failure) -> {
+            if (failure != null) Veiled.LOGGER.error("Veiled runtime recovery failed; world allocation is blocked", failure);
         });
     }
 
@@ -117,6 +121,22 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     @Override
     public CompletableFuture<ServerLevel> cloneWorldAsync(WorldSource source, String targetId) {
         requireServerThread();
+        if (stopping) return CompletableFuture.failedFuture(new IllegalStateException("World backend is stopping"));
+        if (active.containsKey(targetId) || preparing.contains(targetId) || waitingClones.containsKey(targetId)) {
+            throw new IllegalStateException("Runtime dimension already exists: " + targetId);
+        }
+        var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        waitingClones.put(targetId, cancelled);
+        return recoveryReady.thenComposeAsync(ignored -> {
+            if (cancelled.get()) return CompletableFuture.<ServerLevel>failedFuture(
+                new java.util.concurrent.CancellationException("Runtime creation cancelled before recovery"));
+            return beginClone(source, targetId);
+        }, server).whenCompleteAsync((level, failure) -> waitingClones.remove(targetId), server);
+    }
+
+    private CompletableFuture<ServerLevel> beginClone(WorldSource source, String targetId) {
+        requireServerThread();
+        if (stopping) return CompletableFuture.failedFuture(new IllegalStateException("World backend is stopping"));
         if (active.containsKey(targetId) || !preparing.add(targetId)) {
             throw new IllegalStateException("Runtime dimension already exists: " + targetId);
         }
@@ -158,6 +178,15 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
                 ready = io.supply(() -> {
                     LevelStorageSource.LevelStorageAccess storage = null;
                     try {
+                        if (source instanceof WorldSource.Template managed) {
+                            if (managed.allowLegacyEditor() && !templates.hasManifest(managed.templateId(), managed.revision())) {
+                                Veiled.LOGGER.warn("Opening legacy template {}@{} for editing without an integrity manifest; save a new revision before playing",
+                                    managed.templateId(), managed.revision());
+                            } else {
+                                var validation = templates.validate(managed.templateId(), managed.revision(), true);
+                                if (!validation.valid()) throw new IOException(validation.reason());
+                            }
+                        }
                         Files.createDirectories(root);
                         storage = runtimeStorage.createAccess(targetId);
                         if (cancelled.get()) throw new java.util.concurrent.CancellationException("Runtime creation cancelled");
@@ -205,6 +234,8 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     public void cancelClone(String runtimeId) {
         requireServerThread();
         var cancelled = cloneCancellations.get(runtimeId);
+        if (cancelled != null) cancelled.set(true);
+        cancelled = waitingClones.get(runtimeId);
         if (cancelled != null) cancelled.set(true);
     }
 
@@ -328,8 +359,14 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     @Override
     public void shutdown() {
         requireServerThread();
+        stopping = true;
         cloneCancellations.values().forEach(flag -> flag.set(true));
-        io.close();
+        waitingClones.values().forEach(flag -> flag.set(true));
+        // Pump Minecraft's task queue so snapshot/attachment continuations can settle before closing I/O.
+        server.managedBlock(() -> waitingClones.isEmpty() && preparing.isEmpty() && sourceSnapshots.isEmpty());
+        var drained = io.drain();
+        server.managedBlock(drained::isDone);
+        drained.join();
     }
 
     private void reapReleasedLevels() {
@@ -354,7 +391,9 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
                 runtime.level().getChunkSource().hasActiveTickets());
         }).toList();
         return new DynamicWorldDiagnostics(active.size(), preparing.size(), sourceSnapshots.size(), registered,
-            TRACK_RELEASED_LEVELS ? releasedLevels.size() : 0, runtimes);
+            TRACK_RELEASED_LEVELS ? releasedLevels.size() : 0, runtimes,
+            stopping ? "STOPPING" : recoveryReady.isCompletedExceptionally() ? "FAILED"
+                : recoveryReady.isDone() ? "READY" : "RECOVERING");
     }
 
     @Override
@@ -409,7 +448,16 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
 
     @Override
     public WorldState templateState(String id, long revision) {
+        return templateState(id, revision, false);
+    }
+
+    @Override
+    public WorldState templateState(String id, long revision, boolean allowLegacyEditor) {
         try {
+            if (recoveryReady.isCompletedExceptionally() || stopping) return WorldState.FAILED;
+            if (!recoveryReady.isDone()) return WorldState.UNAVAILABLE;
+            if (templates.exists(id, revision) && (!allowLegacyEditor || templates.hasManifest(id, revision))
+                    && !templates.validate(id, revision).valid()) return WorldState.FAILED;
             TemplateSource template = templateSource(id, revision);
             if (template == null) return WorldState.UNAVAILABLE;
             return hasStem(template.stemSourceId()) ? WorldState.AVAILABLE : WorldState.UNAVAILABLE;

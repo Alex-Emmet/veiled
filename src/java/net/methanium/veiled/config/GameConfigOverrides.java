@@ -5,8 +5,8 @@ import net.methanium.veiled.config.role.RoleRuleOverrides;
 public record GameConfigOverrides(
     Long morningTicks, Long freeDayTicks, Long meetingPositioningTicks, Long meetingTicks,
     Long postNominationMinimumTicks, Long nominationReturnToSeatsTicks, Long voterTurnMinTicks, Long voterTurnMaxTicks, Long voterTurnStepTicks,
-    Long returnHomeTicks, Long nightMinimumTicks, Long positionCorrectionGraceTicks, Long positionPullTicks,
-    Double pullStrength, Integer configuredExecutionSlots, Integer deadYesVoteLimit,
+    Long returnHomeTicks, Long nightMinimumTicks, Long positionCorrectionGraceTicks,
+    Integer configuredExecutionSlots, Integer deadYesVoteLimit,
     Long gameEndTicks, Long nominationDelayTicks, Long executionPositioningTicks,
     Long executionIntervalTicks, Long triggeredPromptTimeoutTicks, Long eventSplashTicks,
     Long votingPopupTicks, Long actionRejectedPopupTicks,
@@ -32,7 +32,6 @@ public record GameConfigOverrides(
         builder.voterTurnMinTicks = config.voterTurnMinTicks(); builder.voterTurnMaxTicks = config.voterTurnMaxTicks();
         builder.voterTurnStepTicks = config.voterTurnStepTicks(); builder.returnHomeTicks = config.returnHomeTicks();
         builder.nightMinimumTicks = config.nightMinimumTicks(); builder.positionCorrectionGraceTicks = config.positionCorrectionGraceTicks();
-        builder.positionPullTicks = config.positionPullTicks(); builder.pullStrength = config.pullStrength();
         builder.configuredExecutionSlots = config.configuredExecutionSlots(); builder.deadYesVoteLimit = config.deadYesVoteLimit();
         builder.gameEndTicks = config.gameEndTicks(); builder.nominationDelayTicks = config.nominationDelayTicks();
         builder.executionPositioningTicks = config.executionPositioningTicks(); builder.executionIntervalTicks = config.executionIntervalTicks();

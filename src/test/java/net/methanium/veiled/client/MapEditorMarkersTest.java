@@ -19,4 +19,12 @@ class MapEditorMarkersTest {
         assertEquals(EditorMarkerKind.MEETING, markers.getFirst().kind());
         assertEquals(meeting, markers.getFirst().region());
     }
+
+    @Test
+    void editorMarkersIncludeDistantRegionsWithoutDistanceFiltering() {
+        var distant = new MapEditorRegionView(100_000, 64, -100_000, 15, 90, 0);
+        var view = new MapEditorView(UUID.randomUUID(), 1, "map", "veiled:editor", null, null,
+            List.of(), List.of(), List.of(), distant, true, true, false);
+        assertEquals(distant, MapEditorMarkers.markers(view).getFirst().region());
+    }
 }

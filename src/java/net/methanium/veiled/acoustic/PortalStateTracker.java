@@ -3,40 +3,35 @@ package net.methanium.veiled.acoustic;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.List;
-import java.util.function.Predicate;
+import java.util.function.Function;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 
 public final class PortalStateTracker {
     private final List<PortalDescriptor> portals;
-    private final Predicate<PortalDescriptor> readOpen;
-    private final Map<Long, Boolean> openStates = new HashMap<>();
+    private final Function<PortalDescriptor, PortalRuntimeState> readState;
+    private final Map<Long, PortalRuntimeState> states = new HashMap<>();
     private long revision;
 
     public PortalStateTracker(ServerLevel level, AcousticTopology topology) {
-        this(topology.portals(), portal -> {
-            var state = level.getBlockState(portal.position());
-            return AcousticClassifier.portalKind(state) == portal.kind()
-                && state.hasProperty(BlockStateProperties.OPEN) && state.getValue(BlockStateProperties.OPEN);
-        });
+        this(topology.portals(), portal -> PortalRuntimeState.read(portal, level.getBlockState(portal.position())));
     }
 
-    public PortalStateTracker(List<PortalDescriptor> portals, Predicate<PortalDescriptor> readOpen) {
+    public PortalStateTracker(List<PortalDescriptor> portals, Function<PortalDescriptor, PortalRuntimeState> readState) {
         this.portals = List.copyOf(portals);
-        this.readOpen = readOpen;
+        this.readState = readState;
     }
 
     public void tick() {
         boolean changed = false;
         for (var portal : portals) {
-            boolean open = readOpen.test(portal);
-            Boolean previous = openStates.put(portal.position().asLong(), open);
-            if (previous == null || previous != open) changed = true;
+            var current = readState.apply(portal);
+            var previous = states.put(portal.position().asLong(), current);
+            if (!current.equals(previous)) changed = true;
         }
         if (changed) revision++;
     }
 
-    public boolean isOpen(BlockPos pos) { return openStates.getOrDefault(pos.asLong(), false); }
+    public PortalRuntimeState stateAt(BlockPos pos) { return states.getOrDefault(pos.asLong(), PortalRuntimeState.invalid()); }
     public long revision() { return revision; }
 }

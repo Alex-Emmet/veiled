@@ -37,7 +37,8 @@ class PlayerGameViewCodecTest {
                         PublicRuleArgumentView.translation("visibility", "letter.veiled.roster.visibility.public"))),
                     new PublicRoleRuleView("hitman", "hitman_progress", List.of(
                         PublicRuleArgumentView.translation("mode", "letter.veiled.roster.setting.enabled")))),
-                    List.of("monk", "soldier")), null,
+                    List.of("monk", "soldier")), new PositionView(net.methanium.veiled.map.PositionKind.MEETING_SEAT,
+                        "veiled:match", 1, 64, 2, 0.5, 80),
                 new NominationView(true, 2, TargetSpec.publicPlayer(net.methanium.veiled.game.ability.TargetLifeRequirement.DEAD, true)
                     .withExclusions(List.of(new net.methanium.veiled.game.ability.TargetExclusion(nominee,
                         "tooltip.veiled.target.exorcist_previous"))), List.of(nominee)), earlyEnd,
