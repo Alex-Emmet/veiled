@@ -97,14 +97,16 @@ public final class AcousticRuntimeGameTests {
         var door = source.east();
         var target = door.east();
         level.setBlockAndUpdate(door.below(), Blocks.STONE.defaultBlockState());
-        level.setBlockAndUpdate(door, Blocks.OAK_DOOR.defaultBlockState().setValue(BlockStateProperties.OPEN, true));
+        level.setBlockAndUpdate(door, Blocks.OAK_DOOR.defaultBlockState().setValue(BlockStateProperties.OPEN, true)
+            .setValue(net.minecraft.world.level.block.DoorBlock.FACING, net.minecraft.core.Direction.EAST));
         var grid = new AcousticGrid(source.getX(), target.getX(), source.getY(), source.getY(), source.getZ(), source.getZ());
         grid.set(grid.index(source), AcousticCellType.AIR);
         grid.set(grid.index(door), AcousticCellType.PORTAL);
         grid.set(grid.index(target), AcousticCellType.AIR);
-        var builder = new NightRoomIndexBuilder(grid);
+        var descriptors = List.of(PortalDescriptor.capture(door, level.getBlockState(door)));
+        var builder = new NightRoomIndexBuilder(grid, new PublishedAcousticGeometry(grid, descriptors));
         while (!builder.complete()) builder.step(2);
-        var topology = new AcousticTopology(grid, builder.finish(), List.of(), List.of(PortalDescriptor.capture(door, level.getBlockState(door))));
+        var topology = new AcousticTopology(grid, builder.finish(), List.of(), descriptors);
         var runtime = new AcousticRuntime(level, topology);
         var speaker = helper.makeMockServerPlayerInLevel();
         var listener = helper.makeMockServerPlayerInLevel();
@@ -130,8 +132,8 @@ public final class AcousticRuntimeGameTests {
             helper.assertTrue(runtime.voiceSnapshot().canHear(speaker.getUUID(), listener.getUUID()), "Same registered room must retain night speech");
             speaker.setPos(door.getX() + 0.5, door.getY(), door.getZ() + 0.5);
             runtime.tick(List.of(speaker, listener), AcousticMode.NIGHT);
-            helper.assertFalse(runtime.voiceSnapshot().canHear(speaker.getUUID(), listener.getUUID()), "Boundary fallback must not authorize night speech");
-            helper.assertTrue(runtime.cost(speaker.getUUID(), listener.getUUID()) == AcousticConstants.IMPASSABLE, "Boundary fallback must also block diagnostics");
+            helper.assertTrue(runtime.voiceSnapshot().canHear(speaker.getUUID(), listener.getUUID()), "Doorway voxel must retain house speech");
+            helper.assertTrue(runtime.cost(speaker.getUUID(), listener.getUUID()) != AcousticConstants.IMPASSABLE, "Doorway diagnostics must agree with speech");
             speaker.setPos(source.getX() + 0.5, source.getY(), source.getZ() + 0.5);
             listener.setPos(target.getX() + 0.5, target.getY(), target.getZ() + 0.5);
             runtime.tick(List.of(speaker, listener), AcousticMode.DAY);

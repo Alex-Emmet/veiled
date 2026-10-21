@@ -9,7 +9,6 @@ import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.network.chat.Component;
 
 public final class PlayerRestrictionHooks {
@@ -50,23 +49,16 @@ public final class PlayerRestrictionHooks {
             if (player.isSpectator() || player.mayBuild()
                     || !(level.getBlockState(pos).getBlock() instanceof DoorBlock)) return InteractionResult.PASS;
             if (player instanceof ServerPlayer serverPlayer) {
-                ServerRuntime.get(serverPlayer.level().getServer()).knockOnMatchDoor(serverPlayer, pos);
+                return ServerRuntime.get(serverPlayer.level().getServer()).knockOnMatchDoor(serverPlayer, pos)
+                    ? InteractionResult.SUCCESS : InteractionResult.PASS;
             }
-            // SUCCESS forwards adventure-mode clicks to the server before vanilla rejects block breaking.
-            return InteractionResult.SUCCESS;
+            return InteractionResult.PASS;
         });
     }
 
     public static boolean requiresPortalAuthorization(BlockState state) {
-        return isManuallyOperablePortal(state)
-            && !(state.hasProperty(BlockStateProperties.POWERED) && state.getValue(BlockStateProperties.POWERED));
-    }
-
-    private static boolean isManuallyOperablePortal(BlockState state) {
-        if (state.getBlock() instanceof DoorBlock door) return door.type().canOpenByHand();
-        if (state.getBlock() instanceof TrapDoorBlock trapdoor)
-            return ((net.methanium.veiled.mixin.TrapDoorBlockAccess) trapdoor).veiled$type().canOpenByHand();
-        return state.getBlock() instanceof FenceGateBlock;
+        return state.getBlock() instanceof DoorBlock || state.getBlock() instanceof TrapDoorBlock
+            || state.getBlock() instanceof FenceGateBlock;
     }
 
 }

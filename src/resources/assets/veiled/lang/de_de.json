@@ -1,4 +1,6 @@
 {
+  "menu.veiled.join": "Veiled beitreten",
+  "menu.veiled.multiplayer_unavailable": "Mehrspieler ist für dieses Minecraft-Konto nicht verfügbar.",
   "message.veiled.portal.access_denied": "nicht dein Zimmer",
   "screen.veiled.setup.confirm": "Änderung bestätigen",
   "validation.veiled.roster.preset.unsupported": "Die aktive Vorgabe %s unterstützt keine %s Teilnehmer. Wähle eine andere Vorgabe oder passe die Rollen an.",

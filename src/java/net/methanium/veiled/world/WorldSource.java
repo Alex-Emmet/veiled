@@ -1,7 +1,8 @@
 package net.methanium.veiled.world;
 
 public sealed interface WorldSource {
-    record Template(String templateId, long revision, boolean allowLegacyEditor) implements WorldSource {
+    record Template(String templateId, long revision, boolean allowLegacyEditor, boolean matchVariant) implements WorldSource {
+        public Template(String templateId, long revision, boolean allowLegacyEditor) { this(templateId, revision, allowLegacyEditor, false); }
         public Template(String templateId, long revision) { this(templateId, revision, false); }
     }
     record ExistingLevel(String levelId) implements WorldSource {}

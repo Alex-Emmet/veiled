@@ -14,6 +14,21 @@ import net.methanium.veiled.position.RuntimePositionPlan;
 import net.methanium.veiled.acoustic.AcousticRuntime;
 
 class AcousticMatchStartupTest {
+    @Test void preparationTimeoutUsesMonotonicWallClockInsteadOfTicks() {
+        var clock = new java.util.concurrent.atomic.AtomicLong(100);
+        var pending = new MatchStartupCoordinator.PendingMatchStart(MatchId.create(), null, 0, clock::get);
+        pending.updateProgress(net.methanium.veiled.world.MatchPreparationProgress.stage(
+            net.methanium.veiled.world.MatchPreparationStage.LOADING_CHUNKS), Long.MAX_VALUE);
+        assertFalse(pending.timedOut(1000));
+        clock.addAndGet(1_000_000_000L);
+        assertTrue(pending.timedOut(1000));
+        pending.updateProgress(new net.methanium.veiled.world.MatchPreparationProgress(
+            net.methanium.veiled.world.MatchPreparationStage.LOADING_CHUNKS, 1, 10, ""), 1);
+        assertTrue(pending.timedOut(1000), "Progress within a stage must not reset its deadline");
+        pending.updateProgress(net.methanium.veiled.world.MatchPreparationProgress.stage(
+            net.methanium.veiled.world.MatchPreparationStage.LOADING_ACOUSTICS), 1);
+        assertFalse(pending.timedOut(1000));
+    }
     private static WorldHost worlds(RuntimeMap runtime, CompletableFuture<PreparedMatchRuntime> preparation) {
         return (WorldHost) Proxy.newProxyInstance(WorldHost.class.getClassLoader(), new Class<?>[]{WorldHost.class},
             (proxy, method, arguments) -> switch (method.getName()) {

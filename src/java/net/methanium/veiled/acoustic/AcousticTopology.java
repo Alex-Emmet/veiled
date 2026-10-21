@@ -14,6 +14,8 @@ public final class AcousticTopology {
     private final List<PortalDescriptor> portals;
     private final Map<Long, PortalDescriptor> portalsByPos;
     private final PublishedAcousticGeometry publishedGeometry;
+    private final net.methanium.veiled.navigation.NavigationGraph navigation;
+    private final boolean navigationRequired;
 
     public AcousticTopology(AcousticGrid grid, NightRoomIndex nightRooms,
             List<BlockPos> roomBorders, List<PortalDescriptor> portals) {
@@ -29,7 +31,21 @@ public final class AcousticTopology {
         }
         portalsByPos = Map.copyOf(lookup);
         publishedGeometry = new PublishedAcousticGeometry(grid, portals);
+        navigation = null;
+        navigationRequired = false;
     }
+
+    private AcousticTopology(AcousticTopology source, net.methanium.veiled.navigation.NavigationGraph navigation, boolean required) {
+        grid = source.grid; nightRooms = source.nightRooms; roomBorders = source.roomBorders;
+        portals = source.portals; portalsByPos = source.portalsByPos; publishedGeometry = source.publishedGeometry;
+        this.navigation = navigation; navigationRequired = required;
+    }
+    public AcousticTopology withNavigation(net.methanium.veiled.navigation.NavigationGraph graph) {
+        return new AcousticTopology(this, java.util.Objects.requireNonNull(graph), true);
+    }
+    AcousticTopology requiringNavigation() { return new AcousticTopology(this, navigation, true); }
+    public boolean requiresNavigation() { return navigationRequired; }
+    public net.methanium.veiled.navigation.NavigationGraph navigation() { return navigation; }
 
     public AcousticCellType typeAt(BlockPos pos) { return grid.typeAt(pos); }
     public AcousticGrid grid() { return grid; }

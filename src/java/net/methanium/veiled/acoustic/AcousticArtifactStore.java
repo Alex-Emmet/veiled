@@ -9,10 +9,17 @@ public final class AcousticArtifactStore {
     private final Path root;
 
     public AcousticArtifactStore(Path root) { this.root = root; }
+    public net.methanium.veiled.navigation.NavigationArtifactStore navigationArtifacts() {
+        return new net.methanium.veiled.navigation.NavigationArtifactStore(root.resolveSibling("navigation"));
+    }
 
     public boolean exists(String templateId, long revision) { return Files.isRegularFile(path(templateId, revision)); }
 
     public AcousticTopology load(String templateId, long revision) {
+        try {
+            if (Files.size(path(templateId, revision)) > 512L * 1024 * 1024)
+                throw new IOException("Acoustic artifact exceeds maximum encoded size");
+        } catch (IOException failure) { throw new IllegalStateException("Cannot read acoustic artifact", failure); }
         try (var input = Files.newInputStream(path(templateId, revision))) {
             return AcousticTopologyCodec.read(input);
         } catch (IOException failure) {

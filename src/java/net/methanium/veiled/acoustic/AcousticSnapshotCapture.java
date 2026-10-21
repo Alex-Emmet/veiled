@@ -8,39 +8,70 @@ import net.minecraft.server.level.ServerLevel;
 /** Copies whole palettes on the server thread rather than classifying live cells. */
 public final class AcousticSnapshotCapture {
     private final ServerLevel level;
-    private final int minX, minY, minZ, sizeX, sizeY, sizeZ;
+    private final java.util.List<AcousticSectionPlan.Key> plan;
     private final Map<Long, AcousticSectionSnapshot> sections = new HashMap<>();
     private int next;
+    private int copied;
+    private int reused;
+    private final GeometrySnapshotStore store;
+    private final GeometryRevision revision;
+    private final Map<Long, AcousticSectionSnapshot> previous;
+    private final java.util.Set<Long> dirty;
 
-    public AcousticSnapshotCapture(ServerLevel level, AcousticGrid grid) {
+    public AcousticSnapshotCapture(ServerLevel level, AcousticGrid grid, net.methanium.veiled.map.CircularPlayArea area) {
         this.level = level;
-        minX = grid.xAt(0) >> 4;
-        minY = grid.yAt(0) >> 4;
-        minZ = grid.zAt(0) >> 4;
-        int last = grid.cellCount() - 1;
-        sizeX = (grid.xAt(last) >> 4) - minX + 1;
-        sizeY = (grid.yAt(last) >> 4) - minY + 1;
-        sizeZ = (grid.zAt(last) >> 4) - minZ + 1;
+        plan = AcousticSectionPlan.create(grid, area);
+        store = net.methanium.veiled.map.EditorWorldMutationTracker.geometry(level);
+        revision = new GeometryRevision(area, new net.methanium.veiled.map.VerticalPlayBounds(grid.yAt(0), grid.yAt(grid.cellCount() - 1)),
+            store == null ? 0 : store.dirty.revision());
+        previous = store == null ? Map.of() : store.snapshots.reusable(revision, store.dirty);
+        dirty = store == null ? java.util.Set.of() : store.dirty.dirtySections();
     }
 
     public boolean step(AcousticCompilationBudget budget) {
         if (!level.getServer().isSameThread()) throw new IllegalStateException("Section capture requires server thread");
         long start = System.nanoTime();
+        long allowed = (budget.maxScanCells() + 4095L) / 4096L;
         int copied = 0;
-        while (next < sizeX * sizeY * sizeZ && copied < budget.maxScanCells()
+        try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
+                net.methanium.veiled.debug.performance.PerformanceStage.ACOUSTIC_SECTION_CAPTURE)) {
+        while (next < plan.size() && copied < allowed
                 && System.nanoTime() - start < budget.scanNanosPerTick()) {
-            int x = minX + next % sizeX;
-            int y = minY + next / sizeX % sizeY;
-            int z = minZ + next / (sizeX * sizeY);
-            var chunk = level.getChunk(x, z);
+            var key = plan.get(next);
+            int x = key.x(), y = key.y(), z = key.z();
+            long packed = SectionPos.asLong(x, y, z);
+            var cached = previous.get(packed);
+            if (cached != null && !dirty.contains(packed)) {
+                sections.put(packed, cached); next++; reused++; continue;
+            }
+            var chunk = level.getChunkSource().getChunkNow(x, z);
+            if (chunk == null) throw new IllegalStateException("Acoustic chunk was not prepared: " + x + ", " + z);
             var section = chunk.getSection(level.getSectionIndex(y << 4));
             sections.put(SectionPos.asLong(x, y, z), new AcousticSectionSnapshot(section.getStates()));
             next++;
-            copied += 4096;
+            copied++;
+            this.copied++;
         }
-        return next == sizeX * sizeY * sizeZ;
+        }
+        return next == plan.size();
     }
 
-    public Map<Long, AcousticSectionSnapshot> finish() { return Map.copyOf(sections); }
-    public double progress() { return (double) next / (sizeX * sizeY * sizeZ); }
+    public Map<Long, AcousticSectionSnapshot> finish() {
+        if (next != plan.size()) throw new IllegalStateException("Section capture is incomplete");
+        var result = Map.copyOf(sections);
+        net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
+            net.methanium.veiled.debug.performance.PerformanceCounter.ACOUSTIC_CAPTURED_SECTIONS, copied);
+        net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
+            net.methanium.veiled.debug.performance.PerformanceCounter.ACOUSTIC_REUSED_SECTIONS, reused);
+        if (store != null && store.dirty.revision() == revision.worldRevision()) {
+            store.snapshots.replace(revision, result);
+            store.dirty.markPublished();
+        }
+        return result;
+    }
+    public int copiedSections() { return copied; }
+    public int processedSections() { return next; }
+    public int reusedSections() { return reused; }
+    public int totalSections() { return plan.size(); }
+    public double progress() { return plan.isEmpty() ? 1 : (double) next / plan.size(); }
 }

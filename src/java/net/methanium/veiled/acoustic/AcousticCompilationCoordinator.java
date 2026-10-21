@@ -15,6 +15,7 @@ public final class AcousticCompilationCoordinator {
     private final java.util.concurrent.Executor worker;
     private final Map<AcousticCompilationKey, AcousticCompilationJob> jobs = new LinkedHashMap<>();
     private final Map<AcousticCompilationKey, AcousticTopology> cache = new HashMap<>();
+    private int rotation;
 
     public AcousticCompilationCoordinator(AcousticCompilationBudget budget) {
         this(budget, java.util.concurrent.ForkJoinPool.commonPool());
@@ -32,7 +33,7 @@ public final class AcousticCompilationCoordinator {
     public Optional<AcousticTopology> cached(AcousticCompilationKey key) { return Optional.ofNullable(cache.get(key)); }
 
     public CompletableFuture<AcousticTopology> submit(AcousticCompilationKey key, ServerLevel level, MapDefinition map) {
-        return submit(key, () -> new AcousticCompilationJob(level, map, worker));
+        return submit(key, () -> new AcousticCompilationJob(level, map, worker, key.purpose() == AcousticCompilationKey.Purpose.PUBLICATION));
     }
 
     CompletableFuture<AcousticTopology> submit(AcousticCompilationKey key, java.util.function.Supplier<AcousticCompilationJob> factory) {
@@ -65,9 +66,26 @@ public final class AcousticCompilationCoordinator {
     }
 
     public void tick(AcousticScanMode mode) {
-        var activeBudget = mode == AcousticScanMode.FAST_BLOCKING
-            ? new AcousticCompilationBudget(Integer.MAX_VALUE, Long.MAX_VALUE) : budget;
-        for (AcousticCompilationJob job : List.copyOf(jobs.values())) job.step(activeBudget);
+        var active = List.copyOf(jobs.values());
+        // Poll every worker even when another job consumed the capture allowance.
+        for (var job : active) job.poll();
+        if (active.isEmpty()) return;
+        int first = Math.floorMod(rotation++, active.size());
+        long remaining = ((budget.maxScanCells() + 4095L) / 4096L) * 4096L;
+        long started = System.nanoTime();
+        for (int i = 0; i < active.size(); i++) {
+            var job = active.get((first + i) % active.size());
+            if (job.phase() != AcousticCompilationJob.Phase.SCANNING) continue;
+            if (mode == AcousticScanMode.FAST_BLOCKING) {
+                job.step(new AcousticCompilationBudget(Integer.MAX_VALUE, Long.MAX_VALUE));
+                continue;
+            }
+            long nanos = budget.scanNanosPerTick() - (System.nanoTime() - started);
+            if (remaining <= 0 || nanos <= 0) break;
+            long before = job.capturedWork();
+            job.step(new AcousticCompilationBudget((int) Math.min(Integer.MAX_VALUE, remaining), nanos));
+            remaining -= job.capturedWork() - before;
+        }
     }
 
     public void invalidateRuntime(String runtimeId) {

@@ -7,7 +7,8 @@ import net.minecraft.core.Direction;
 
 public final class AcousticTopologyCodec {
     private static final String MAGIC = "VEILED_ACOUSTICS";
-    private static final int FORMAT_VERSION = 2;
+    private static final int FORMAT_VERSION = 4;
+    private static final int MAX_CELLS = 64 * 1024 * 1024;
 
     private AcousticTopologyCodec() {}
 
@@ -16,18 +17,17 @@ public final class AcousticTopologyCodec {
         var grid = topology.grid();
         data.writeUTF(MAGIC);
         data.writeInt(FORMAT_VERSION);
+        data.writeBoolean(topology.requiresNavigation());
         data.writeInt(grid.minX());
         data.writeInt(grid.minY());
         data.writeInt(grid.minZ());
         data.writeInt(grid.sizeX());
         data.writeInt(grid.sizeY());
         data.writeInt(grid.sizeZ());
-        byte[] cells = grid.copyEncodedCells();
-        data.writeInt(cells.length);
-        data.write(cells);
-        int[] rooms = topology.nightRooms().copyRooms();
-        data.writeInt(rooms.length);
-        for (int room : rooms) data.writeInt(room);
+        data.writeInt(grid.cellCount());
+        grid.writeEncodedCells(data);
+        data.writeInt(grid.cellCount());
+        topology.nightRooms().writeRooms(data);
         data.writeInt(topology.roomBorderPositions().size());
         for (var border : topology.roomBorderPositions()) data.writeLong(border.asLong());
         data.writeInt(topology.portals().size());
@@ -36,6 +36,7 @@ public final class AcousticTopologyCodec {
             data.writeUTF(portal.kind().name());
             data.writeUTF(portal.referenceFace().name());
             data.writeUTF(portal.medium().name());
+            data.writeUTF(portal.doorHalf() == null ? "" : portal.doorHalf().name());
         }
         data.flush();
     }
@@ -43,18 +44,21 @@ public final class AcousticTopologyCodec {
     public static AcousticTopology read(InputStream input) throws IOException {
         var data = new DataInputStream(new BufferedInputStream(input));
         if (!MAGIC.equals(data.readUTF())) throw new IOException("Incorrect acoustic artifact magic");
-        if (data.readInt() != FORMAT_VERSION)
+        int version = data.readInt();
+        if (version != FORMAT_VERSION)
             throw new IOException("Unsupported acoustic artifact version. Reopen and publish the map to rebuild its acoustics.");
+        boolean navigationRequired = data.readBoolean();
         try {
             int minX = data.readInt(), minY = data.readInt(), minZ = data.readInt();
             int sizeX = data.readInt(), sizeY = data.readInt(), sizeZ = data.readInt();
             if (sizeX <= 0 || sizeY <= 0 || sizeZ <= 0) throw new IOException("Invalid acoustic bounds");
             int count = Math.multiplyExact(Math.multiplyExact(sizeX, sizeY), sizeZ);
+            if (count > MAX_CELLS) throw new IOException("Acoustic artifact exceeds maximum decoded cell count");
             if (data.readInt() != count) throw new IOException("Acoustic cell count mismatch");
             // Read incrementally so a truncated file cannot allocate its claimed volume up front.
             byte[] cells = data.readNBytes(count);
             if (cells.length != count) throw new EOFException("Truncated acoustic cells");
-            var grid = AcousticGrid.fromEncoded(minX, minY, minZ, sizeX, sizeY, sizeZ, cells);
+            var grid = AcousticGrid.fromOwnedValidated(minX, minY, minZ, sizeX, sizeY, sizeZ, cells);
             if (data.readInt() != count) throw new IOException("Acoustic room count mismatch");
             int[] rooms = new int[count];
             for (int i = 0; i < count; i++) rooms[i] = data.readInt();
@@ -72,17 +76,19 @@ public final class AcousticTopologyCodec {
                 var kind = PortalKind.valueOf(data.readUTF());
                 var face = Direction.valueOf(data.readUTF());
                 var medium = AcousticMedium.valueOf(data.readUTF());
+                var half = data.readUTF();
                 if (grid.typeAt(pos) != AcousticCellType.PORTAL) throw new IOException("Invalid acoustic portal");
-                portals.add(new PortalDescriptor(pos, kind, face, medium));
+                portals.add(new PortalDescriptor(pos, kind, face, medium, half.isEmpty() ? null
+                    : net.minecraft.world.level.block.state.properties.DoubleBlockHalf.valueOf(half)));
             }
-            var topology = new AcousticTopology(grid, NightRoomIndex.fromRooms(grid, rooms), borders, portals);
+            var topology = new AcousticTopology(grid, NightRoomIndex.fromOwnedValidated(grid, rooms), borders, portals);
             for (int i = 0; i < count; i++) {
                 if (grid.typeAt(i) == AcousticCellType.PORTAL
                         && topology.portalAt(new BlockPos(grid.xAt(i), grid.yAt(i), grid.zAt(i))) == null)
                     throw new IOException("Missing acoustic portal geometry");
             }
             topology.publishedGeometry().validateRooms(topology.nightRooms());
-            return topology;
+            return navigationRequired ? topology.requiringNavigation() : topology;
         } catch (IllegalArgumentException | ArithmeticException failure) {
             throw new IOException("Invalid acoustic topology", failure);
         }

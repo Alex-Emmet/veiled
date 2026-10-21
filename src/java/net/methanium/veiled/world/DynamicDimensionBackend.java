@@ -16,6 +16,10 @@ public interface DynamicDimensionBackend {
     void saveWorld(String id);
     void deleteWorld(String id);
     default void rollbackClone(String runtimeId) { deleteWorld(runtimeId); }
+    default boolean hasMatchTemplate(String templateId, long revision) { return false; }
+    default java.util.concurrent.CompletableFuture<Void> publishMatchTemplateAsync(String templateId, long revision, String sourceRuntimeId) {
+        return java.util.concurrent.CompletableFuture.failedFuture(new UnsupportedOperationException("Match variants are unavailable"));
+    }
     void publishTemplateRevision(String templateId, long revision, String sourceRuntimeId);
     default java.util.concurrent.CompletableFuture<Void> publishTemplateRevisionAsync(String templateId, long revision, String sourceRuntimeId) {
         publishTemplateRevision(templateId, revision, sourceRuntimeId);

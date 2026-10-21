@@ -9,6 +9,69 @@ import net.minecraft.world.level.block.Blocks;
 import org.junit.jupiter.api.Test;
 
 class AcousticCompilationTest {
+    @Test void incrementalAndFullCapturesProduceEquivalentTopologyAfterRoomMerge() {
+        var definition = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "reuse", "Reuse", "reuse", new CircularPlayArea(0, 0, 40),
+            new VerticalPlayBounds(0, 1), null, List.of(), List.of(), net.methanium.veiled.config.GameConfigs.standard(), 1, null);
+        var grid = new AcousticGrid(-40, 40, 0, 1, -40, 40);
+        var palettes = new java.util.HashMap<Long, net.minecraft.world.level.chunk.PalettedContainer<net.minecraft.world.level.block.state.BlockState>>();
+        var previous = new java.util.HashMap<Long, AcousticSectionSnapshot>();
+        for (var key : AcousticSectionPlan.create(grid, definition.playArea())) {
+            var palette = new net.minecraft.world.level.chunk.PalettedContainer<>(Blocks.AIR.defaultBlockState(),
+                net.minecraft.world.level.chunk.Strategy.createForBlockStates(net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY));
+            if (key.x() == 0) for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++)
+                palette.set(0, y, z, net.methanium.veiled.block.VeiledBlocks.ROOM_BORDER.defaultBlockState());
+            long packed = net.minecraft.core.SectionPos.asLong(key.x(), key.y(), key.z());
+            palettes.put(packed, palette); previous.put(packed, new AcousticSectionSnapshot(palette));
+        }
+        var store = new GeometrySnapshotStore();
+        store.snapshots.replace(new GeometryRevision(definition.playArea(), definition.verticalBounds(), 0), previous);
+        store.dirty.markPublished();
+        palettes.get(net.minecraft.core.SectionPos.asLong(0, 0, 0)).set(0, 0, 0, Blocks.AIR.defaultBlockState());
+        store.dirty.blockChanged(BlockPos.ZERO);
+        var reusable = store.snapshots.reusable(new GeometryRevision(definition.playArea(), definition.verticalBounds(), 1), store.dirty);
+        var incremental = new java.util.HashMap<Long, AcousticSectionSnapshot>();
+        var full = new java.util.HashMap<Long, AcousticSectionSnapshot>();
+        var dirty = store.dirty.dirtySections();
+        int reused = 0;
+        for (var entry : palettes.entrySet()) {
+            var captured = new AcousticSectionSnapshot(entry.getValue()); full.put(entry.getKey(), captured);
+            if (!dirty.contains(entry.getKey())) { incremental.put(entry.getKey(), reusable.get(entry.getKey())); reused++; }
+            else incremental.put(entry.getKey(), captured);
+        }
+        assertTrue(reused > 0 && reused < palettes.size());
+        var complete = AcousticTopologyCompiler.compile(definition, grid, full, null);
+        var changed = AcousticTopologyCompiler.compile(definition, grid, incremental, null);
+        assertArrayEquals(complete.grid().copyEncodedCells(), changed.grid().copyEncodedCells());
+        assertArrayEquals(complete.nightRooms().copyRooms(), changed.nightRooms().copyRooms());
+        assertEquals(complete.portals(), changed.portals());
+        assertEquals(complete.roomBorderPositions(), changed.roomBorderPositions());
+        assertEquals(changed.nightRooms().roomAt(new BlockPos(-1, 0, 0)), changed.nightRooms().roomAt(new BlockPos(1, 0, 0)));
+        assertTrue(store.snapshots.reusable(new GeometryRevision(definition.playArea(), new VerticalPlayBounds(0, 3), 1), store.dirty).isEmpty());
+    }
+    @Test void sharedCaptureAllowanceRotatesAndWorkerPollingCannotBeStarved() {
+        var large = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "large", "Large", "large", new CircularPlayArea(0, 0, 50),
+            new VerticalPlayBounds(0, 0), null, List.of(), List.of(), net.methanium.veiled.config.GameConfigs.standard(), 1, null);
+        var first = new AcousticCompilationJob(large, pos -> Blocks.AIR.defaultBlockState(), -64, 319);
+        var second = new AcousticCompilationJob(large, pos -> Blocks.AIR.defaultBlockState(), -64, 319);
+        var compiler = new AcousticCompilationCoordinator(new AcousticCompilationBudget(4096, 1_000_000_000));
+        compiler.submit(AcousticCompilationKey.editor("one", 0, 0), () -> first);
+        compiler.submit(AcousticCompilationKey.editor("two", 0, 0), () -> second);
+        compiler.tick();
+        assertEquals(4096, first.progress().scannedCells());
+        assertEquals(0, second.progress().scannedCells());
+        compiler.tick();
+        assertEquals(4096, second.progress().scannedCells());
+        while (!first.future().isDone() || !second.future().isDone()) compiler.tick();
+        assertEquals(0, compiler.jobCount());
+    }
+
+    @Test void rejectedWorkerCompletesCompilationExceptionally() {
+        var job = new AcousticCompilationJob(map(), pos -> Blocks.AIR.defaultBlockState(), -64, 319,
+            task -> { throw new java.util.concurrent.RejectedExecutionException("full"); });
+        job.step(new AcousticCompilationBudget(1000, Long.MAX_VALUE));
+        assertTrue(job.future().isCompletedExceptionally());
+        assertEquals(AcousticCompilationJob.Phase.FAILED, job.phase());
+    }
     @org.junit.jupiter.api.BeforeAll static void loadTags() { AcousticClassifierTest.loadActualClassificationTags(); }
     private static MapDefinition map() {
         return new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "Test", "test", new CircularPlayArea(0, 0, 2),
@@ -56,6 +119,9 @@ class AcousticCompilationTest {
         var job = new AcousticCompilationJob(map(), pos -> {
             if (pos.equals(border)) return net.methanium.veiled.block.VeiledBlocks.ROOM_BORDER.defaultBlockState();
             if (pos.equals(door) || pos.equals(secondDoor)) return Blocks.OAK_DOOR.defaultBlockState();
+            if (pos.equals(door.above()) || pos.equals(secondDoor.above())) return Blocks.OAK_DOOR.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.DoorBlock.HALF,
+                    net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER);
             if (pos.equals(gate)) return Blocks.OAK_FENCE_GATE.defaultBlockState();
             return Blocks.AIR.defaultBlockState();
         }, -64, 319);
@@ -63,8 +129,8 @@ class AcousticCompilationTest {
         var topology = job.future().join();
         assertEquals(List.of(border), topology.roomBorderPositions());
         assertSame(topology.roomBorderPositions(), topology.roomBorderPositions());
-        assertEquals(3, topology.portals().size());
-        assertEquals(2, topology.portals().stream().filter(portal -> portal.kind() == PortalKind.DOOR).count());
+        assertEquals(5, topology.portals().size());
+        assertEquals(4, topology.portals().stream().filter(portal -> portal.kind() == PortalKind.DOOR).count());
         assertThrows(UnsupportedOperationException.class, () -> topology.roomBorderPositions().clear());
         assertThrows(UnsupportedOperationException.class, () -> topology.portals().clear());
     }

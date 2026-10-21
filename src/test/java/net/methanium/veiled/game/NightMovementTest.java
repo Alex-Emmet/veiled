@@ -46,8 +46,13 @@ class NightMovementTest {
                 controller.assign(id, PositionAssignments.hardRoom(PositionKind.HOUSE, house, room));
                 position[0] = door;
                 controller.tick(1);
+                if (boundary == AcousticCellType.PORTAL) {
+                    assertEquals(0, restores[0]);
+                    position[0] = listener;
+                    controller.tick(2);
+                }
                 assertEquals(1, restores[0]);
-                assertEquals(BlockPos.ZERO, position[0]);
+                assertEquals(boundary == AcousticCellType.PORTAL ? door : BlockPos.ZERO, position[0]);
                 assertNull(controller.transition(id));
                 int expected = boundary == AcousticCellType.PORTAL && !open ? AcousticConstants.IMPASSABLE : 7;
                 assertEquals(expected, pathfinder.search(new AcousticLocation(BlockPos.ZERO, AcousticMedium.AIR), net.methanium.veiled.acoustic.AcousticMode.DAY).costAt(listener));

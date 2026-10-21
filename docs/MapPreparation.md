@@ -1,18 +1,18 @@
 # Map preparation and compiled acoustics
 
-Full editor saves compile and validate acoustics before publishing a revision. Each playable revision has a template world, map definition, and binary acoustic artifact. Draft saves retain their template without requiring acoustic data.
+Full editor saves compile and validate acoustics and navigation before publishing a revision. New published revisions have editor and marker-free match templates, a map definition, and binary acoustic and navigation artifacts. Draft saves retain their editor template without requiring compiled geometry. Existing published revisions keep their acoustic gameplay semantics and gain client guidance when republished.
 
 Administrators editing the same map share one workspace, world runtime, document revision, and undo history. Each administrator has a separate attachment token. Stale actions refresh the sender's view and must be retried. Undo reverses the latest shared edit, whose author appears in its tooltip. The template lease belongs to the workspace and survives individual departures.
 
 `save-draft` checkpoints metadata and world contents and keeps the editor open. `save-draft-exit` checkpoints and detaches only the requester. Published `save` and `save-exit` require complete, valid acoustics. `exit` leaves a clean workspace; leaving with uncommitted changes requires confirmation. Only the final departure releases the runtime. Saved draft and published revisions survive leaving.
 
-One save may run per workspace. The server blocks document and block writes and pauses the editor world's simulation throughout capture, compilation, flushing, and copying. Section capture copies Minecraft palettes on the server thread. Classification and room construction use only detached inputs on the acoustic worker. World flushing happens once on the server thread, then template directory copying runs on `Veiled-World-IO`. The source snapshot lease disables saving until copying completes. Editing remains blocked through copying because live region files are not an independent filesystem snapshot. No hard links are used.
+One save may run per workspace. The server blocks document and block writes and pauses the editor world's simulation throughout capture, compilation, flushing, and copying. Sparse section capture copies prepared Minecraft palettes on the server thread using non-loading lookups. Classification, room construction, and navigation compilation consume detached inputs. Unchanged palettes may be reused, but connected components are rebuilt in full. World flushing runs on the server thread, then template directory copying runs on `Veiled-World-IO`. A disposable clone supplies the marker-free match variant. Source snapshot leases disable saving until copying completes. Editing remains blocked through copying because live region files are not an independent filesystem snapshot. No hard links are used.
 
-The transaction commits metadata only after template and acoustic artifacts are available. Failures use the same recovery rules as startup, scoped to the failed map, and preserve committed revisions. Startup removes abandoned template staging directories. A disconnect does not cancel workspace publication. Shutdown drains publication before unloading the runtime.
+The transaction commits metadata only after both templates and both compiled artifacts are available. Artifact encoding uses a separate owned I/O worker. Failures use the same recovery rules as startup, scoped to the failed map, and preserve committed revisions. Startup removes abandoned template staging directories. A disconnect does not cancel workspace publication. Shutdown drains publication before unloading the runtime.
 
-Match startup clones the template, waits for every required chunk, and loads the acoustic artifact. The server caches topology by template ID and revision between matches. `/veiled match check` rejects revisions without compiled acoustics. Open and fully save older maps to generate their artifacts.
+Match startup clones the match variant, loads every required chunk through a prioritized bounded queue, and loads immutable artifacts on an I/O worker. Old revisions use bounded border cleanup as a compatibility path. The server caches topology by template ID and revision between matches. Participant initialization is tick-budgeted. Connected clients acknowledge their expected dimension and destination chunk before activation starts the initial-night clock. `/veiled match check` rejects revisions without compiled acoustics. Open and fully save older maps to generate navigation and match variants.
 
-Artifacts live at `veiled-worlds/acoustics/<base64url-template-id>/revisions/<revision>.bin`. Save transactions cover template and acoustic publication before committing the map definition. Recovery removes orphan artifacts and rejects committed published transactions whose artifacts are missing.
+Artifacts live at `veiled-worlds/acoustics/<base64url-template-id>/revisions/<revision>.bin` and the corresponding `navigation/` path. Match variants live under `veiled-worlds/match-templates/`. Save transactions cover all required artifacts before committing the map definition. Recovery removes orphan artifacts and rejects committed transactions whose required artifacts are missing.
 
 ## Progress and cancellation
 
@@ -24,15 +24,15 @@ The following `config/veiled/world.properties` settings are positive values. The
 
 | Property | Default | Meaning |
 | --- | ---: | --- |
-| `preparationCreateWorldTicks` | 2400 | Runtime creation deadline |
-| `preparationChunkLoadTicks` | 2400 | Required-chunk deadline |
-| `preparationAcousticTicks` | 12000 | Acoustic stage deadline and editor save compilation deadline |
-| `preparationSessionTicks` | 1200 | Session preparation deadline |
-| `acousticScanCellsPerTick` | 10000 | Section capture cell allowance per job per tick, rounded up to a whole 4096-cell section |
-| `acousticScanNanosPerTick` | 10000000 | Section capture time allowance per job per tick |
+| `preparationCreateWorldMillis` | 120000 | Wall-clock runtime creation deadline |
+| `preparationChunkLoadMillis` | 120000 | Wall-clock required-chunk deadline |
+| `preparationAcousticMillis` | 600000 | Wall-clock acoustic stage and editor compilation deadline |
+| `preparationSessionMillis` | 60000 | Wall-clock session, participant, and client-readiness stage deadline |
+| `acousticScanCellsPerTick` | 10000 | Shared capture allowance per tick, rounded up to whole 4096-cell sections |
+| `acousticScanNanosPerTick` | 10000000 | Shared capture execution-time allowance per tick |
 | `acousticScanMode` | `BUDGETED` | `FAST_BLOCKING` captures without a tick budget for development benchmarks |
 
-Classification and room construction run on the acoustic worker. World reads, cache updates and completion callbacks run on the server thread. Cancellation prevents late worker results from entering the cache. `acousticRoomCellsPerTick` is obsolete. `FAST_BLOCKING` can stall the server and trigger the watchdog, so keep `BUDGETED` in production.
+Classification and room construction run on a bounded compilation worker. World reads, cache updates and completion callbacks run on the server thread. Worker completion polling does not consume the capture allowance, and the first capture rotates each tick. Progress counts actual sections. Cancellation prevents late worker results from entering the cache. Legacy timeout properties ending in `Ticks` convert to milliseconds at 50 ms per configured tick. `acousticRoomCellsPerTick` is obsolete. `FAST_BLOCKING` can stall the server and trigger the watchdog, so keep `BUDGETED` in production. See [Performance diagnostics](Performance.md) for queue capacities, startup budgets, reports, and profiling.
 
 Memory diagnostics include workspace save stage, document revision, world revision and compilation progress. Logs time section capture, classification, room construction, validation, flushing, copying and metadata commitment separately. Compare the same map at the same tick rate when benchmarking. Real microphone playback and multi-client responsiveness still require live integration checks.
 
@@ -53,7 +53,7 @@ Revisions created before manifests were introduced need a new editor save before
 
 The persistence boundary writes temporary files, forces their contents, renames them, and forces their parent directories. Template publication forces the staged tree before renaming. Unsupported synchronization raises an error. Atomic rename alone is not a claim of power-loss durability, and process interruption tests do not simulate a storage device losing power.
 
-The publication fault-injection checkpoints are `TRANSACTION_PREPARED`, `TEMPLATE_PUBLISHED`, `ACOUSTICS_PUBLISHED`, `MAP_METADATA_COMMITTED` and `TRANSACTION_REMOVED`. Metadata determines which revision committed. Before metadata commits, recovery reclaims the uncommitted artifacts and preserves the previous map. After metadata commits, recovery preserves the new revision and checks its artifacts. Missing committed data blocks recovery and retains the transaction for diagnosis.
+The publication fault-injection checkpoints are `TRANSACTION_PREPARED`, `TEMPLATE_PUBLISHED`, `ACOUSTICS_PUBLISHED`, `NAVIGATION_PUBLISHED`, `MAP_METADATA_COMMITTED` and `TRANSACTION_REMOVED`. Metadata determines which revision committed. Before metadata commits, recovery reclaims uncommitted templates and compiled artifacts and preserves the previous map. After metadata commits, recovery preserves the new revision and checks its required artifacts. Missing committed data blocks recovery and retains the transaction for diagnosis. `scripts/verify-recovery-restarts.sh` exercises the asynchronous transaction with real worker I/O across process termination.
 
 `RecoveryReport` distinguishes recovered maps, abandoned artifacts and blocked maps. Administrator memory diagnostics include this report, the backend recovery state and rule-resolution counters. A blocked record names the revision or artifact path. Server exceptions provide the detailed cause in the log.
 

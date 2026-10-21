@@ -12,6 +12,7 @@ import net.methanium.veiled.network.payload.PrivatePlayerViewPayload;
 import net.methanium.veiled.network.view.PublicMatchView;
 import net.methanium.veiled.network.payload.SessionEndedPayload;
 import net.minecraft.server.level.ServerPlayer;
+import net.methanium.veiled.debug.performance.*;
 
 public final class MatchViewPublisher implements MatchViews {
     private final GameSession session;
@@ -32,26 +33,40 @@ public final class MatchViewPublisher implements MatchViews {
         ServerPlayer player = minecraft.player(playerId);
         GamePlayer gamePlayer = session.findPlayer(playerId);
         if (player == null || gamePlayer == null || gamePlayer.role() == null) return;
-        if (shared == null) shared = views.buildPublic(session, ++revision);
+        if (shared == null) rebuildPublic();
         if (!java.util.Objects.equals(deliveredPublic.get(playerId), shared.revision())) {
-            ServerPlayNetworking.send(player, new PublicMatchViewPayload(shared));
+            try (var ignored = PerformanceTimer.start(PerformanceStage.NETWORK_PAYLOAD_SEND)) {
+                ServerPlayNetworking.send(player, new PublicMatchViewPayload(shared));
+            }
             deliveredPublic.put(playerId, shared.revision());
             publicSnapshots++;
         }
-        ServerPlayNetworking.send(player, new PrivatePlayerViewPayload(views.buildPrivate(session, playerId, ++revision, shared)));
+        net.methanium.veiled.network.view.PrivatePlayerView privateView;
+        try (var ignored = PerformanceTimer.start(PerformanceStage.VIEW_PRIVATE_BUILD)) {
+            privateView = views.buildPrivate(session, playerId, ++revision, shared);
+        }
+        try (var ignored = PerformanceTimer.start(PerformanceStage.NETWORK_PAYLOAD_SEND)) {
+            ServerPlayNetworking.send(player, new PrivatePlayerViewPayload(privateView));
+        }
         privateSnapshots++;
     }
 
     public void publishAll() {
-        shared = views.buildPublic(session, ++revision);
+        rebuildPublic();
         for (GamePlayer player : session.players()) publish(player.id());
     }
 
     public String diagnostics() { return "revision=" + revision + ", public=" + publicSnapshots + ", private=" + privateSnapshots; }
 
+    private void rebuildPublic() {
+        try (var ignored = PerformanceTimer.start(PerformanceStage.VIEW_PUBLIC_BUILD)) {
+            shared = views.buildPublic(session, ++revision);
+        }
+    }
+
     @Override
     public void resynchronize(UUID playerId) {
-        shared = views.buildPublic(session, ++revision);
+        rebuildPublic();
         deliveredPublic.remove(playerId);
         publish(playerId);
     }

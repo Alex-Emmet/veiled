@@ -8,13 +8,20 @@ import net.methanium.veiled.map.PositionRegion;
 import net.methanium.veiled.game.MatchId;
 
 public interface WorldHost {
+    default <T> CompletableFuture<T> submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage stage,
+            java.util.concurrent.Callable<T> operation) {
+        try { return CompletableFuture.completedFuture(operation.call()); }
+        catch (Exception failure) { return CompletableFuture.failedFuture(failure); }
+    }
     default void tick() {}
     default void shutdown() {}
     default PreparationTimeouts preparationTimeouts() { return VeiledWorldConfig.DEFAULT_TIMEOUTS; }
+    default PreparationLimits preparationLimits() { return PreparationLimits.DEFAULT; }
     default boolean hasCompiledAcoustics(MapDefinition map) { return false; }
     default void publishCompiledAcoustics(MapDefinition definition, net.methanium.veiled.acoustic.AcousticTopology topology) {}
     default void invalidatePublishedAcoustics(String templateId, long revision) {}
     default void invalidateEditorAcoustics(String runtimeId) {}
+    default void invalidateEditorGeometry() {}
     default java.util.Optional<MatchPreparationProgress> editorAcousticProgress(net.methanium.veiled.acoustic.AcousticCompilationKey key) {
         return java.util.Optional.empty();
     }
@@ -76,6 +83,8 @@ public interface WorldHost {
         publishEditorWorld(editorWorld, definition);
         return CompletableFuture.completedFuture(null);
     }
+    default CompletableFuture<Void> publishMatchTemplateAsync(MapDefinition definition,
+            net.methanium.veiled.acoustic.AcousticTopology topology) { return CompletableFuture.completedFuture(null); }
     void discardPublishedRevision(MapDefinition definition);
     void release(RuntimeMap runtimeMap);
     default void releasePreparation(RuntimeMap runtime) {}

@@ -45,6 +45,11 @@ public final class MapRevisionCommitter {
         return commitAsync(MapSaveTransaction.SaveKind.PUBLISHED, runtime, definition, java.util.Objects.requireNonNull(topology), mapCommit);
     }
 
+    public java.util.concurrent.CompletableFuture<Void> commitPublishedAsync(RuntimeMap runtime, MapDefinition definition,
+            PublishedMapArtifacts artifacts, Runnable mapCommit) {
+        return commitPublishedAsync(runtime, definition, artifacts.acoustics().withNavigation(artifacts.navigation()), mapCommit);
+    }
+
     public java.util.concurrent.CompletableFuture<Void> commitDraftAsync(RuntimeMap runtime, MapDefinition definition, Runnable mapCommit) {
         return commitAsync(MapSaveTransaction.SaveKind.DRAFT, runtime, definition, null, mapCommit);
     }
@@ -55,19 +60,37 @@ public final class MapRevisionCommitter {
         if (transactions.loadAll().stream().anyMatch(value -> value.mapId().equals(definition.id())))
             throw new IllegalStateException("Map has an unresolved save transaction: " + definition.id());
         var tx = new MapSaveTransaction(definition.id(), definition.worldTemplateId(), definition.revision(), definition, kind,
-            MapSaveTransaction.Stage.PREPARED);
+            MapSaveTransaction.Stage.PREPARED, topology != null && topology.navigation() != null);
         transactions.write(tx);
         faults.after(PublicationCheckpoint.TRANSACTION_PREPARED);
         java.util.concurrent.CompletableFuture<Void> published;
         try { published = worlds.publishEditorWorldAsync(runtime, definition); }
         catch (RuntimeException failure) { published = java.util.concurrent.CompletableFuture.failedFuture(failure); }
-        return published.thenRunAsync(() -> {
+        return published.thenComposeAsync(ignored -> {
             transactions.write(tx.withStage(MapSaveTransaction.Stage.TEMPLATE_PUBLISHED));
             faults.after(PublicationCheckpoint.TEMPLATE_PUBLISHED);
-            if (kind == MapSaveTransaction.SaveKind.PUBLISHED) {
+            if (kind != MapSaveTransaction.SaveKind.PUBLISHED) return java.util.concurrent.CompletableFuture.completedFuture(null);
+            var matchTemplate = topology.navigation() == null ? java.util.concurrent.CompletableFuture.<Void>completedFuture(null)
+                : worlds.publishMatchTemplateAsync(definition, topology);
+            return matchTemplate.thenComposeAsync(nothing -> worlds.submitArtifact(
+                net.methanium.veiled.debug.performance.PerformanceStage.ACOUSTIC_ARTIFACT_WRITE, () -> {
                 acoustics.save(definition.worldTemplateId(), definition.revision(), topology);
+                return null;
+            }), server);
+        }, server).thenComposeAsync(ignored -> {
+            if (kind == MapSaveTransaction.SaveKind.PUBLISHED) {
                 transactions.write(tx.withStage(MapSaveTransaction.Stage.ACOUSTICS_PUBLISHED));
                 faults.after(PublicationCheckpoint.ACOUSTICS_PUBLISHED);
+            }
+            if (topology == null || topology.navigation() == null) return java.util.concurrent.CompletableFuture.completedFuture(null);
+            return worlds.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.NAVIGATION_ARTIFACT_WRITE, () -> {
+                acoustics.navigationArtifacts().save(definition.worldTemplateId(), definition.revision(), topology.navigation());
+                return null;
+            });
+        }, server).thenRunAsync(() -> {
+            if (kind == MapSaveTransaction.SaveKind.PUBLISHED) {
+                if (topology.navigation() != null) transactions.write(tx.withStage(MapSaveTransaction.Stage.NAVIGATION_PUBLISHED));
+                faults.after(PublicationCheckpoint.NAVIGATION_PUBLISHED);
             }
             long start = System.nanoTime();
             mapCommit.run();
@@ -105,11 +128,13 @@ public final class MapRevisionCommitter {
 
     private void commit(MapSaveTransaction.SaveKind kind, RuntimeMap runtime, MapDefinition definition,
             net.methanium.veiled.acoustic.AcousticTopology topology, Runnable mapCommit) {
+        if (topology != null && topology.navigation() != null)
+            throw new IllegalArgumentException("Compiled navigation requires commitPublishedAsync so the match template can be built safely");
         if (transactions.loadAll().stream().anyMatch(value -> value.mapId().equals(definition.id()))) {
             throw new IllegalStateException("Map has an unresolved save transaction: " + definition.id());
         }
         MapSaveTransaction transaction = new MapSaveTransaction(definition.id(), definition.worldTemplateId(),
-            definition.revision(), definition, kind, MapSaveTransaction.Stage.PREPARED);
+            definition.revision(), definition, kind, MapSaveTransaction.Stage.PREPARED, topology != null && topology.navigation() != null);
         transactions.write(transaction);
         faults.after(PublicationCheckpoint.TRANSACTION_PREPARED);
 
@@ -121,6 +146,9 @@ public final class MapRevisionCommitter {
             acoustics.save(definition.worldTemplateId(), definition.revision(), topology);
             transactions.write(transaction.withStage(MapSaveTransaction.Stage.ACOUSTICS_PUBLISHED));
             faults.after(PublicationCheckpoint.ACOUSTICS_PUBLISHED);
+            if (topology.navigation() != null) acoustics.navigationArtifacts().save(definition.worldTemplateId(), definition.revision(), topology.navigation());
+            if (topology.navigation() != null) transactions.write(transaction.withStage(MapSaveTransaction.Stage.NAVIGATION_PUBLISHED));
+            faults.after(PublicationCheckpoint.NAVIGATION_PUBLISHED);
         }
         // Once the map write begins, only recovery may decide which artifact won the race.
         mapCommit.run();

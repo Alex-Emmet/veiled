@@ -1,0 +1,83 @@
+package net.methanium.veiled.client.navigation;
+
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.methanium.veiled.navigation.*;
+import net.methanium.veiled.network.payload.*;
+import net.methanium.veiled.world.WorldIoExecutor;
+import net.methanium.veiled.debug.performance.PerformanceStage;
+import net.minecraft.client.Minecraft;
+
+public final class NavigationGraphReceiver {
+    private static final WorldIoExecutor worker = new WorldIoExecutor("Veiled-Client-Artifact", 4);
+    private static final ClientNavigationCache cache = new ClientNavigationCache(
+        net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("cache/veiled/navigation"));
+    private static NavigationManifestPayload manifest;
+    private static NavigationFragmentAssembler transfer;
+    private static long generation;
+    private static int ticks, retryAt, retries;
+    private static boolean ready;
+    private NavigationGraphReceiver() {}
+    public static void register() {
+        ClientNavigationService.register();
+        ClientPlayNetworking.registerGlobalReceiver(NavigationManifestPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> receive(payload)));
+        ClientPlayNetworking.registerGlobalReceiver(NavigationGraphFragmentPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> fragment(payload)));
+        ClientPlayNetworking.registerGlobalReceiver(NavigationAccessPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> {
+                if (manifest != null && manifest.matchId().equals(payload.matchId()))
+                    ClientNavigationService.access(new NavigationAccessSnapshot(payload.revision(), payload.permitted(), payload.blockedPortals()));
+            }));
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> clear());
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> worker.terminate());
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            ticks++;
+            if (manifest != null && !ready && ticks >= retryAt && retries < 3) request();
+        });
+    }
+    private static void receive(NavigationManifestPayload next) {
+        clear(); manifest = next; retries = 0; retryAt = ticks + 400;
+        long requestGeneration = generation;
+        worker.supplyTimed(PerformanceStage.NAVIGATION_ARTIFACT_READ, () -> cache.load(next.hash()))
+            .whenComplete((graph, error) -> Minecraft.getInstance().execute(() -> {
+                if (requestGeneration != generation) return;
+                if (error == null && graph != null) install(next, graph);
+                else request();
+            }));
+    }
+    private static void request() {
+        transfer = new NavigationFragmentAssembler(manifest.length(), manifest.fragments());
+        retries++; retryAt = ticks + 400;
+        ClientPlayNetworking.send(new NavigationGraphRequestPayload(manifest.matchId(), manifest.hash()));
+    }
+    private static void fragment(NavigationGraphFragmentPayload payload) {
+        if (manifest == null || transfer == null || ready || !manifest.matchId().equals(payload.matchId()) || !manifest.hash().equals(payload.hash())) return;
+        try {
+            retryAt = ticks + 400;
+            if (!transfer.accept(payload.index(), payload.bytes())) return;
+            byte[] bytes = transfer.finish(); transfer = null;
+            var current = manifest; long requestGeneration = generation;
+            worker.supplyTimed(PerformanceStage.NAVIGATION_ARTIFACT_READ, () -> cache.store(current.hash(), bytes))
+                .whenComplete((graph, failure) -> Minecraft.getInstance().execute(() -> {
+                    if (requestGeneration != generation) return;
+                    if (failure == null) install(current, graph);
+                    else net.methanium.veiled.Veiled.LOGGER.warn("Navigation artifact rejected", failure);
+                }));
+        } catch (IllegalArgumentException failure) { transfer = null; }
+    }
+    private static void install(NavigationManifestPayload current, NavigationGraph graph) {
+        if (graph.revision() != current.revision()) { retryAt = ticks + 400; return; }
+        ready = true;
+        ClientNavigationService.install(current.matchId(), current.dimension(), graph);
+    }
+    public static void ended(java.util.UUID match) {
+        if (manifest != null && manifest.matchId().equals(match)) clear();
+    }
+    private static void clear() {
+        generation++; manifest = null; transfer = null; ready = false;
+        ClientNavigationService.clear();
+    }
+}

@@ -43,7 +43,12 @@ public final class EditorRuntimeRegistry {
 
     public long worldRevision(UUID editor) { return worldRevision(runtimes.get(editor)); }
     public long worldRevision(RuntimeMap runtime) { return runtime == null ? 0L : worldRevisions.getOrDefault(runtime.runtimeId(), 0L); }
-    public void markWorldChanged(RuntimeMap runtime) { worldRevisions.merge(runtime.runtimeId(), 1L, Long::sum); }
+    public void markWorldChanged(RuntimeMap runtime) {
+        var geometry = EditorWorldMutationTracker.geometry(runtime.level());
+        if (geometry != null) geometry.dirty.invalidateAll();
+        markTrackedWorldChanged(runtime);
+    }
+    void markTrackedWorldChanged(RuntimeMap runtime) { worldRevisions.merge(runtime.runtimeId(), 1L, Long::sum); }
     public void released(RuntimeMap runtime) {
         worldRevisions.remove(runtime.runtimeId());
         workspaceIds.remove(runtime.runtimeId());

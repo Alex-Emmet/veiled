@@ -48,12 +48,23 @@ public final class AcousticMapValidator {
         for (var portal : topology.portals()) {
             if (portal.kind() == null || topology.typeAt(portal.position()) != AcousticCellType.PORTAL)
                 issues.add(error("Invalid portal at " + portal.position()));
-            if (entrances.rooms(portal.position()).isEmpty() && map.playerSlots().stream().anyMatch(slot ->
-                    slot.house() != null && BlockPos.containing(slot.house().x(), slot.house().y(), slot.house().z())
-                        .distSqr(portal.position()) <= 16)) {
-                issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.acoustic.invalid", "acoustics",
-                    java.util.List.of("Portal near a house at " + portal.position().toShortString()
-                        + " has no associated night rooms and will be unrestricted.")));
+            var connected = entrances.rooms(portal.position());
+            if (connected.isEmpty()) issues.add(error("Portal at " + portal.position() + " has no associated night rooms."));
+            var inside = topology.nightRooms().roomAt(portal.position());
+            var outside = topology.nightRooms().roomAt(portal.position().relative(portal.referenceFace()));
+            if (connected.size() > 1 && connected.stream().anyMatch(houses::containsKey)) {
+                if (inside == null || inside.equals(outside) || !houses.containsKey(inside) || houses.containsKey(outside))
+                    issues.add(error("Entrance at " + portal.position()
+                        + " must have one house on its voxel side and a distinct unowned room across its boundary face."));
+            }
+            if (portal.kind() == PortalKind.DOOR) {
+                var half = portal.doorHalf();
+                var other = half == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER
+                    ? topology.portalAt(portal.position().below()) : topology.portalAt(portal.position().above());
+                if (half == null || other == null || other.kind() != PortalKind.DOOR || other.doorHalf() == half
+                        || other.referenceFace() != portal.referenceFace()
+                        || inside == null || !inside.equals(topology.nightRooms().roomAt(other.position())))
+                    issues.add(error("Invalid door assembly or inconsistent room assignment at " + portal.position()));
             }
         }
         for (int i = 0; i < topology.grid().cellCount(); i++) {

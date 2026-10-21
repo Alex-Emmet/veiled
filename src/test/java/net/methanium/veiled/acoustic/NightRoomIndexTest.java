@@ -16,7 +16,9 @@ class NightRoomIndexTest {
             var topology = AcousticTestGrid.topology(cells);
             var before = topology.nightRooms().roomAt(BlockPos.ZERO);
             assertNotEquals(before, topology.nightRooms().roomAt(new BlockPos(2, 0, 0)));
-            assertNull(topology.nightRooms().roomAt(new BlockPos(1, 0, 0)));
+            if (boundary == AcousticCellType.PORTAL)
+                assertEquals(before, topology.nightRooms().roomAt(new BlockPos(1, 0, 0)));
+            else assertNull(topology.nightRooms().roomAt(new BlockPos(1, 0, 0)));
             boolean[] open = {false};
             var tracker = new PortalStateTracker(topology.portals(), ignored -> new PortalRuntimeState(true, open[0] ? FaceMask.NONE : FaceMask.ALL, AcousticMedium.AIR));
             tracker.tick();

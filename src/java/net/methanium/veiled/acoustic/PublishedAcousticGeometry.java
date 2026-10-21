@@ -9,9 +9,15 @@ import net.minecraft.core.Direction;
 public final class PublishedAcousticGeometry {
     private final AcousticGrid grid;
     private final Map<Integer, PortalDescriptor> portalsByIndex;
+    private final boolean includeDoorways;
 
     public PublishedAcousticGeometry(AcousticGrid grid, List<PortalDescriptor> portals) {
+        this(grid, portals, true);
+    }
+
+    PublishedAcousticGeometry(AcousticGrid grid, List<PortalDescriptor> portals, boolean includeDoorways) {
         this.grid = grid;
+        this.includeDoorways = includeDoorways;
         var lookup = new HashMap<Integer, PortalDescriptor>();
         for (var portal : portals) {
             int index = grid.index(portal.position());
@@ -30,7 +36,7 @@ public final class PublishedAcousticGeometry {
             case WATER -> AcousticMedium.WATER;
             case PORTAL -> {
                 var portal = portalsByIndex.get(index);
-                yield portal != null && portal.kind() == PortalKind.TRAPDOOR ? portal.medium() : null;
+                yield portal != null && (includeDoorways || portal.kind() == PortalKind.TRAPDOOR) ? portal.medium() : null;
             }
             default -> null;
         };

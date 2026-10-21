@@ -14,6 +14,9 @@ final class SessionParticipants {
     private final MatchLifecycleController lifecycle;
     private final MatchSetupService setup;
     private final SessionShutdown shutdown;
+    private enum StartupState { NEW, PREPARED, ACTIVE }
+    private StartupState state = StartupState.NEW;
+    private final java.util.Set<UUID> initialized = new java.util.HashSet<>();
 
     SessionParticipants(GameSession session, MatchLifecycleController lifecycle, SessionShutdown shutdown) {
         this.session = session;
@@ -23,11 +26,32 @@ final class SessionParticipants {
     }
 
     void start() {
-        lifecycle.initializeTick(session.host().currentTick());
+        prepareRules();
+        for (GamePlayer player : session.players()) initializeParticipant(player.id());
+        activate();
+    }
+
+    void prepareRules() {
+        if (state != StartupState.NEW) throw new IllegalStateException("Session was already prepared");
         setup.initialize(session.roster());
         captureInitialPlayerState();
         session.openJournal();
-        initializeParticipants();
+        for (GamePlayer player : session.players()) session.positionController().assign(player.id(), PositionAssignments.hardRoom(
+            PositionKind.HOUSE, session.slot(player).house(), session.runtimePositions().houseRoom(player.seatIndex())));
+        state = StartupState.PREPARED;
+    }
+
+    void initializeParticipant(UUID id) {
+        if (state != StartupState.PREPARED) throw new IllegalStateException("Session is not prepared");
+        GamePlayer player = session.requireParticipant(id);
+        session.host().initializeParticipant(id, session.slot(player).house());
+        initialized.add(id);
+    }
+
+    void activate() {
+        if (state != StartupState.PREPARED) throw new IllegalStateException("Session is not prepared");
+        if (initialized.size() != session.players().size()) throw new IllegalStateException("Participants are not initialized");
+        lifecycle.initializeTick(session.host().currentTick());
         shutdown.presentationStarted = true;
         session.presentation().beginMatch();
         session.audit("match_seed", Long.toString(session.seed()));
@@ -39,7 +63,10 @@ final class SessionParticipants {
             session.presentation().splash(player.id(), player.role().apparentDefinition().nameTranslationKey(),
                 "splash.veiled.role.subtitle");
         }
+        state = StartupState.ACTIVE;
     }
+
+    boolean awaitingActivation() { return state == StartupState.PREPARED; }
 
     private void captureInitialPlayerState() {
         for (GamePlayer player : session.playersBySeat()) {
@@ -49,14 +76,6 @@ final class SessionParticipants {
                 player.id(), session.playerName(player.id()), player.seatIndex(),
                 new net.methanium.veiled.game.history.RoleSnapshot(actual.id(), actual.team(), actual.archetype()),
                 new net.methanium.veiled.game.history.RoleSnapshot(apparent.id(), apparent.team(), apparent.archetype())));
-        }
-    }
-
-    private void initializeParticipants() {
-        for (GamePlayer gamePlayer : session.players()) {
-            session.positionController().assign(gamePlayer.id(), PositionAssignments.hardRoom(
-                PositionKind.HOUSE, session.slot(gamePlayer).house(), session.runtimePositions().houseRoom(gamePlayer.seatIndex())));
-            session.host().initializeParticipant(gamePlayer.id(), session.slot(gamePlayer).house());
         }
     }
 

@@ -41,7 +41,7 @@ class AcousticMapValidatorTest {
         assertTrue(report.issues().stream().anyMatch(issue -> issue.diagnostic().contains("night room reaches the acoustic map boundary")));
     }
 
-    @Test void twoBlockDoorSeparatesRoomsButAnUpperAirBypassIsRejected() {
+    @Test void sharedOwnedDoorAndAnUpperAirBypassAreRejected() {
         for (boolean bypass : List.of(false, true)) {
             var cells = new AcousticGrid(-1, 3, -1, 2, -1, 1);
             for (int y = 0; y <= 1; y++) {
@@ -51,7 +51,9 @@ class AcousticMapValidatorTest {
             }
             if (bypass) cells.set(cells.index(1, 1, 0), AcousticCellType.AIR);
             var report = new AcousticMapValidator().validate(map(), AcousticTestGrid.topology(cells));
-            assertEquals(!bypass, report.valid());
+            assertFalse(report.valid());
+            if (!bypass) assertTrue(report.issues().stream().anyMatch(issue ->
+                issue.diagnostic().contains("one house on its voxel side")));
             if (bypass) assertTrue(report.issues().stream().anyMatch(issue ->
                 issue.diagnostic().contains("Player slots 0 and 1 share the same night room")));
         }

@@ -44,13 +44,19 @@ public final class PublicationRestartGameTests {
                     artifacts.save("recovery_probe", 1, topology);
                     maps.save(definition(1));
                     source.setBlockAndUpdate(marker, Blocks.DIAMOND_BLOCK.defaultBlockState());
+                    var artifactIo = new WorldIoExecutor("Veiled-Recovery-Probe-Artifact", 8);
                     var worlds = (WorldHost) Proxy.newProxyInstance(WorldHost.class.getClassLoader(), new Class<?>[]{WorldHost.class},
                         (proxy, method, arguments) -> {
-                            if (method.getName().equals("publishEditorWorld")) backend.publishTemplateRevision("recovery_probe", 2, "source");
+                            if (method.getName().equals("publishEditorWorldAsync")) return backend.publishTemplateRevisionAsync("recovery_probe", 2, "source");
+                            else if (method.getName().equals("publishMatchTemplateAsync")) return backend.publishMatchTemplateAsync("recovery_probe", 2, "source");
+                            else if (method.getName().equals("submitArtifact")) {
+                                @SuppressWarnings("unchecked") var operation = (java.util.concurrent.Callable<Object>) arguments[1];
+                                return artifactIo.supplyTimed((net.methanium.veiled.debug.performance.PerformanceStage) arguments[0], operation);
+                            }
                             else if (!method.getName().equals("publishCompiledAcoustics")) throw new AssertionError(method.getName());
                             return null;
                         });
-                    new MapRevisionCommitter(worlds, artifacts, transactions, Runnable::run, ignored -> {}, ignored -> false,
+                    new MapRevisionCommitter(worlds, artifacts, transactions, server, ignored -> {}, ignored -> false,
                         reached -> {
                             if (reached != checkpoint) return;
                             try {
@@ -59,8 +65,13 @@ public final class PublicationRestartGameTests {
                                 DurableFiles.forceDirectory(root);
                             } catch (java.io.IOException error) { throw new IllegalStateException(error); }
                             Runtime.getRuntime().halt(73);
-                        }).commitPublished(null, definition(2), topology, () -> maps.save(definition(2)));
-                    throw new AssertionError("Publication did not reach " + checkpoint);
+                        }).commitPublishedAsync(null, definition(2), topology.withNavigation(new net.methanium.veiled.navigation.NavigationGraph(2,
+                            net.methanium.veiled.navigation.NavigationGraph.STANDARD_PLAYER, List.of(), List.of(), List.of())),
+                            () -> {
+                                if (!server.isSameThread()) throw new AssertionError("Metadata commitment left the server thread");
+                                maps.save(definition(2));
+                            }).whenComplete((ignored, error) -> helper.fail(error == null
+                                ? "Publication did not reach " + checkpoint : error.toString()));
                 }));
             return;
         }
@@ -69,7 +80,9 @@ public final class PublicationRestartGameTests {
         long revision = checkpoint.ordinal() >= PublicationCheckpoint.MAP_METADATA_COMMITTED.ordinal() ? 2 : 1;
         if (maps.require("recovery_probe").revision() != revision || !templates.validate("recovery_probe", revision, true).valid()
                 || !transactions.loadAll().isEmpty() || templates.exists("recovery_probe", 2) != (revision == 2)
-                || artifacts.exists("recovery_probe", 2) != (revision == 2)) throw new AssertionError("Invalid recovered filesystem state");
+                || artifacts.exists("recovery_probe", 2) != (revision == 2)
+                || artifacts.navigationArtifacts().exists("recovery_probe", 2) != (revision == 2)
+                || templates.matchVariants().exists("recovery_probe", 2) != (revision == 2)) throw new AssertionError("Invalid recovered filesystem state");
         ServerLevel restored = backend.cloneWorld(new WorldSource.Template("recovery_probe", revision), "restored");
         if (Files.exists(root.resolve("probe/runtime/source"))) throw new AssertionError("Interrupted runtime was not reclaimed");
         restored.getChunkSource().addTicketAndLoadWithRadius(TicketType.PLAYER_LOADING, new ChunkPos(0, 0), 2)

@@ -24,6 +24,7 @@ public final class PortalRoomIndex {
             var rooms = new HashSet<>(connectedRooms(topology, portal));
             var upper = topology.portalAt(pos.above());
             boolean doubleHeight = portal.kind() == PortalKind.DOOR && upper != null
+                && portal.doorHalf() != net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER
                 && upper.kind() == PortalKind.DOOR && upper.referenceFace() == portal.referenceFace();
             if (doubleHeight) rooms.addAll(connectedRooms(topology, upper));
             var result = Set.copyOf(rooms);
@@ -40,7 +41,7 @@ public final class PortalRoomIndex {
         var pos = portal.position();
         var face = portal.referenceFace();
         add(rooms, topology.nightRooms().roomAt(pos.relative(face)));
-        add(rooms, topology.nightRooms().roomAt(portal.kind() == PortalKind.TRAPDOOR ? pos : pos.relative(face.getOpposite())));
+        add(rooms, topology.nightRooms().roomAt(pos));
         return rooms;
     }
 

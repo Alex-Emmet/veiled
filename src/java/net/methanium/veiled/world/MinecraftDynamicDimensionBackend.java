@@ -62,6 +62,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     private final Path trashRoot;
     private final LevelStorageSource runtimeStorage;
     private final WorldTemplateStore templates;
+    private final WorldTemplateStore matchTemplates;
     private final ServerLevelLifecycle lifecycle;
     private final Map<String, RuntimeLevel> active = new java.util.HashMap<>();
     private final WorldIoExecutor io;
@@ -97,6 +98,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         this.runtimeRoot = runtimeRoot;
         this.trashRoot = runtimeRoot.resolveSibling("trash");
         this.templates = templates;
+        matchTemplates = templates.matchVariants();
         this.io = io;
         runtimeStorage = LevelStorageSource.createDefault(runtimeRoot);
         recoveryReady = io.run(() -> {
@@ -145,7 +147,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         try {
             Veiled.LOGGER.info("Creating runtime {} from {}", targetId, describe(source));
             TemplateSource template = source instanceof WorldSource.Template managed
-                ? templateSource(managed.templateId(), managed.revision()) : null;
+                ? templateSource(managed.matchVariant() ? matchTemplates : templates, managed.templateId(), managed.revision()) : null;
             if (source instanceof WorldSource.Template managed && template == null)
                 throw new IllegalStateException("Missing map template revision: " + managed.templateId());
             String stemSourceId = stemSourceId(source);
@@ -175,16 +177,20 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
             if (snapshotSource != null) holdSourceSnapshot(snapshotSource);
             CompletableFuture<ServerLevel> ready;
             try {
-                ready = io.supply(() -> {
+                ready = io.supplyTimed(net.methanium.veiled.debug.performance.PerformanceStage.TEMPLATE_COPY, () -> {
                     LevelStorageSource.LevelStorageAccess storage = null;
                     try {
                         if (source instanceof WorldSource.Template managed) {
-                            if (managed.allowLegacyEditor() && !templates.hasManifest(managed.templateId(), managed.revision())) {
+                            var sourceTemplates = managed.matchVariant() ? matchTemplates : templates;
+                            if (managed.allowLegacyEditor() && !sourceTemplates.hasManifest(managed.templateId(), managed.revision())) {
                                 Veiled.LOGGER.warn("Opening legacy template {}@{} for editing without an integrity manifest; save a new revision before playing",
                                     managed.templateId(), managed.revision());
                             } else {
-                                var validation = templates.validate(managed.templateId(), managed.revision(), true);
-                                if (!validation.valid()) throw new IOException(validation.reason());
+                                try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
+                                        net.methanium.veiled.debug.performance.PerformanceStage.TEMPLATE_VERIFY)) {
+                                    var validation = sourceTemplates.validate(managed.templateId(), managed.revision(), true);
+                                    if (!validation.valid()) throw new IOException(validation.reason());
+                                }
                             }
                         }
                         Files.createDirectories(root);
@@ -244,7 +250,11 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         requireServerThread();
         ServerLevel attached = null;
         try {
-            ServerLevel level = lifecycle.attach(storage, targetKey, stem);
+            ServerLevel level;
+            try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
+                    net.methanium.veiled.debug.performance.PerformanceStage.DIMENSION_ATTACH)) {
+                level = lifecycle.attach(storage, targetKey, stem);
+            }
             attached = level;
             active.put(targetId, new RuntimeLevel(level, storage, targetKey, root, stemSourceId));
             storage.saveDataTag(server.getWorldData());
@@ -311,7 +321,8 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     public void deleteWorld(String id) {
         RuntimeLevel runtime = active.get(id);
         if (runtime == null) return;
-        try {
+        try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
+                net.methanium.veiled.debug.performance.PerformanceStage.RUNTIME_RELEASE)) {
             requireServerThread();
             releaseRuntime(id, runtime);
         } catch (Throwable failure) {
@@ -339,13 +350,17 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
             runtime.releaseState = RuntimeReleaseState.LEVEL_CLOSED;
         }
         if (runtime.releaseState == RuntimeReleaseState.LEVEL_CLOSED) {
-            runtime.storage().close();
+            try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
+                    net.methanium.veiled.debug.performance.PerformanceStage.STORAGE_CLOSE)) {
+                runtime.storage().close();
+            }
             runtime.releaseState = RuntimeReleaseState.STORAGE_CLOSED;
         }
         Path quarantined = FileTreeOps.quarantine(runtime.root(), trashRoot);
         runtime.releaseState = RuntimeReleaseState.QUARANTINED;
         if (!active.remove(id, runtime)) throw new IllegalStateException("Runtime registry changed while releasing " + id);
-        io.run(() -> FileTreeOps.deleteTree(quarantined)).exceptionally(failure -> {
+        io.runTimed(net.methanium.veiled.debug.performance.PerformanceStage.DEFERRED_CLEANUP,
+            () -> FileTreeOps.deleteTree(quarantined)).exceptionally(failure -> {
             Veiled.LOGGER.warn("Deferred cleanup failed for {}", quarantined, failure);
             return null;
         });
@@ -414,10 +429,19 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     @Override
     public void deleteTemplateRevision(String templateId, long revision) {
         templates.delete(templateId, revision);
+        matchTemplates.delete(templateId, revision);
+    }
+
+    @Override public boolean hasMatchTemplate(String id, long revision) { return matchTemplates.exists(id, revision); }
+    @Override public CompletableFuture<Void> publishMatchTemplateAsync(String id, long revision, String source) {
+        return publishTemplateRevisionAsync(id, revision, source, matchTemplates);
     }
 
     @Override
     public CompletableFuture<Void> publishTemplateRevisionAsync(String targetId, long revision, String sourceId) {
+        return publishTemplateRevisionAsync(targetId, revision, sourceId, templates);
+    }
+    private CompletableFuture<Void> publishTemplateRevisionAsync(String targetId, long revision, String sourceId, WorldTemplateStore destination) {
         requireServerThread();
         RuntimeLevel source = requireRuntime(sourceId);
         if (sourceSnapshots.containsKey(source.level())) throw new IllegalStateException("Runtime is already being copied: " + sourceId);
@@ -428,10 +452,12 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
             Path dimension = source.storage().getDimensionPath(source.key());
             String stemSourceId = source.stemSourceId();
             Veiled.LOGGER.info("Template {} world flushing completed in {} ms", targetId, (System.nanoTime() - flushStart) / 1_000_000.0);
-            return io.run(() -> {
+            net.methanium.veiled.debug.performance.PerformanceRegistry.shared.record(
+                net.methanium.veiled.debug.performance.PerformanceStage.TEMPLATE_FLUSH, System.nanoTime() - flushStart);
+            return io.runTimed(net.methanium.veiled.debug.performance.PerformanceStage.TEMPLATE_COPY, () -> {
                 long start = System.nanoTime();
                 long timeout = java.time.Duration.ofMinutes(10).toNanos();
-                templates.publish(targetId, revision, dimension, stemSourceId,
+                destination.publish(targetId, revision, dimension, stemSourceId,
                     () -> Thread.currentThread().isInterrupted() || System.nanoTime() - start > timeout);
                 Veiled.LOGGER.info("Template {} copying completed in {} ms", targetId, (System.nanoTime() - start) / 1_000_000.0);
             }).whenCompleteAsync((ignored, failure) -> releaseSourceSnapshot(source.level()), server);
@@ -474,8 +500,11 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     }
 
     private TemplateSource templateSource(String id, long revision) {
-        if (!templates.exists(id, revision)) return null;
-        var descriptor = templates.require(id, revision);
+        return templateSource(templates, id, revision);
+    }
+    private TemplateSource templateSource(WorldTemplateStore store, String id, long revision) {
+        if (!store.exists(id, revision)) return null;
+        var descriptor = store.require(id, revision);
         return new TemplateSource(descriptor.dimension(), descriptor.stemSourceId());
     }
 

@@ -24,6 +24,7 @@ public final class MapSaveRecovery {
     public RecoveryReport recover() {
         recover(null);
         templates.cleanupOrphanedStaging();
+        templates.matchVariants().cleanupOrphanedStaging();
         return report();
     }
 
@@ -49,7 +50,9 @@ public final class MapSaveRecovery {
             }
             if (!committed) {
                 templates.delete(transaction.templateId(), transaction.targetRevision());
+                templates.matchVariants().delete(transaction.templateId(), transaction.targetRevision());
                 acoustics.delete(transaction.templateId(), transaction.targetRevision());
+                acoustics.navigationArtifacts().delete(transaction.templateId(), transaction.targetRevision());
                 abandoned.add(transaction.templateId() + "@" + transaction.targetRevision());
             } else if (transaction.kind() == MapSaveTransaction.SaveKind.PUBLISHED
                     && !acoustics.exists(transaction.templateId(), transaction.targetRevision())) {
@@ -58,6 +61,11 @@ public final class MapSaveRecovery {
                     + " is missing compiled acoustics " + transaction.targetRevision());
             }
             if (committed) {
+                if (transaction.navigationRequired()) {
+                    acoustics.navigationArtifacts().load(transaction.templateId(), transaction.targetRevision());
+                    var match = templates.matchVariants().validate(transaction.templateId(), transaction.targetRevision(), true);
+                    if (!match.valid()) throw new IllegalStateException("Missing or invalid committed match template: " + match.reason());
+                }
                 var validation = templates.validate(transaction.templateId(), transaction.targetRevision());
                 if (!validation.valid()) {
                     blocked.put(transaction.mapId(), validation.reason());

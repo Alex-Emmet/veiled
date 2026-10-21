@@ -18,4 +18,11 @@ public record CircularPlayArea(double centerX, double centerZ, double radius) {
         return contains(region.x(), region.z())
             && Math.hypot(region.x() - centerX, region.z() - centerZ) + region.radius() <= radius;
     }
+
+    public boolean intersectsChunk(int chunkX, int chunkZ) {
+        double minX = chunkX * 16.0, minZ = chunkZ * 16.0;
+        double dx = Math.clamp(centerX, minX, minX + 16) - centerX;
+        double dz = Math.clamp(centerZ, minZ, minZ + 16) - centerZ;
+        return dx * dx + dz * dz <= radius * radius;
+    }
 }

@@ -15,8 +15,11 @@ public final class VeiledClient
     @Override
     public void onInitializeClient() {
         VeiledClientNetworking.register();
+        ClientMatchLoading.register();
+        net.methanium.veiled.client.navigation.NavigationGraphReceiver.register();
         VeiledKeyMappings.register();
         VeiledScreenHooks.register();
+        VeiledTitleMenu.register();
         VeiledMenuInput.register();
         PauseMenuTweaks.init();
         VeiledHud.register();
@@ -28,6 +31,7 @@ public final class VeiledClient
         MapEditorTools.register();
         MapEditorLabelRenderer.register();
         ClientTickEvents.END_CLIENT_TICK.register(ClientUiState::tick);
+        ClientTickEvents.END_CLIENT_TICK.register(SpyglassZoomState::tick);
         VeiledHandAnimations.register();
         PointingNomination.register();
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
@@ -35,6 +39,7 @@ public final class VeiledClient
             ClientInventoryPolicyState.clear();
             ClientUiState.clear(client);
             ClientGameState.clear();
+            SpyglassZoomState.reset();
             net.methanium.veiled.client.screen.ClientLetterPresentationStore.get().clear();
             ClientRosterSetupState.clear();
             ClientBookReferenceState.clear();

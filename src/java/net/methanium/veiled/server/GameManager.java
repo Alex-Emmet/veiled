@@ -158,6 +158,12 @@ public final class GameManager {
                 return;
             }
             if (!active.finished()) active.tick(tick);
+            if (startup.activeMatch.portalStates() != null) {
+                startup.activeMatch.portalStates().synchronize(active.phase());
+                startup.activeMatch.portalStates().reconcilePhysicalStates();
+            }
+            if (startup.activeMatch.portalAccess() != null)
+                startup.activeMatch.portalAccess().synchronize();
             if (!active.finished() && startup.activeMatch != null) MapBoundaryController.enforce(server, active, startup.activeMatch.runtimeMap());
             AcousticMode acousticMode = switch (active.phase()) {
                 case NIGHT_SELECTION, NIGHT_RESOLUTION -> AcousticMode.NIGHT;
@@ -170,6 +176,22 @@ public final class GameManager {
     }
 
     public void startGame() { startup.startGame(); }
+    public void matchClientReady(UUID player, UUID match, long token) { startup.clientReady(player, match, token); }
+    public void requestNavigationGraph(UUID player, UUID match, String hash) {
+        var active = session();
+        if (active != null && active.matchId().value().equals(match) && active.findPlayer(player) != null
+                && active.host() instanceof net.methanium.veiled.server.match.MinecraftMatchHost host)
+            host.requestNavigationGraph(player, match, hash);
+    }
+    public net.methanium.veiled.debug.performance.PerformanceRegistry performance() {
+        return net.methanium.veiled.debug.performance.PerformanceRegistry.shared;
+    }
+    public java.util.concurrent.CompletableFuture<java.nio.file.Path> exportPerformance(
+            net.methanium.veiled.debug.performance.PerformanceSnapshot snapshot) {
+        var directory = net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("debug/veiled/performance");
+        return worldHost.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.DEFERRED_CLEANUP,
+            () -> net.methanium.veiled.debug.performance.PerformanceReportWriter.write(directory, snapshot));
+    }
     public void startGame(UUID initiatedBy) { startup.startGame(initiatedBy); }
 
     public boolean mayUseMatchPortal(ServerPlayer player, net.minecraft.server.level.ServerLevel level,
@@ -181,18 +203,19 @@ public final class GameManager {
             net.minecraft.core.BlockPos pos, net.minecraft.world.phys.Vec3 openingPosition) {
         var active = startup.activeMatch;
         if (active == null || active.session().finished()
-                || active.session().phase() != net.methanium.veiled.game.MatchPhase.FREE_DAY
                 || active.runtime().world().level() != level || active.portalAccess() == null) return true;
+        if (active.portalStates() != null && active.portalStates().isNightLocked(pos)) return false;
+        if (active.session().phase() != net.methanium.veiled.game.MatchPhase.FREE_DAY) return true;
         if (active.runtime().acoustics().topology().portalAt(pos) == null) return true;
         return active.portalAccess().mayOperate(player, pos, openingPosition);
     }
 
-    public void knockOnMatchDoor(ServerPlayer player, net.minecraft.core.BlockPos pos) {
+    public boolean knockOnMatchDoor(ServerPlayer player, net.minecraft.core.BlockPos pos) {
         var active = startup.activeMatch;
         if (active == null || active.session().finished() || active.portalAccess() == null
                 || active.runtime().world().level() != player.level()
-                || !player.isWithinBlockInteractionRange(pos, 0.0)) return;
-        active.portalAccess().knock(player, pos);
+                || !player.isWithinBlockInteractionRange(pos, 0.0)) return false;
+        return active.portalAccess().knock(player, pos);
     }
 
     public java.util.Optional<net.methanium.veiled.world.MatchPreparationProgress> matchPreparationProgress() {

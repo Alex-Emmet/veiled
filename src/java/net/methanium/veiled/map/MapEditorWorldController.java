@@ -271,16 +271,16 @@ public final class MapEditorWorldController {
         for (var save : java.util.List.copyOf(pendingSaves.values())) {
             if (save.compilation != null && !save.compilation.isDone()) {
                 var workspace = maps.workspace(save.request.workspaceId());
-                var key = net.methanium.veiled.acoustic.AcousticCompilationKey.editor(save.runtime.runtimeId(),
+                var key = net.methanium.veiled.acoustic.AcousticCompilationKey.publication(save.runtime.runtimeId(),
                     save.request.documentRevision(), save.request.worldRevision());
                 worlds.editorAcousticProgress(key).ifPresent(progress -> workspace.saveStage(switch (progress.stage()) {
                     case LOADING_CHUNKS -> EditorSaveState.PREPARING;
                     case BUILDING_ROOMS -> EditorSaveState.COMPILING;
                     default -> EditorSaveState.CAPTURING;
                 }));
-                long timeoutTicks = workspace.saveState() == EditorSaveState.PREPARING
-                    ? worlds.preparationTimeouts().chunkLoadTicks() : worlds.preparationTimeouts().acousticTicks();
-                if (workspace.saveStageElapsedNanos() > timeoutTicks * 50_000_000L) {
+                long timeoutMillis = workspace.saveState() == EditorSaveState.PREPARING
+                    ? worlds.preparationTimeouts().chunkLoadMillis() : worlds.preparationTimeouts().acousticMillis();
+                if (workspace.saveStageElapsedNanos() > java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeoutMillis)) {
                     save.compilation.completeExceptionally(VeiledOperationException.translated("error.veiled.map.acoustic_compilation_timeout"));
                     worlds.cancelPreparation(save.runtime);
                 }
@@ -378,7 +378,7 @@ public final class MapEditorWorldController {
             workspace.saveStage(EditorSaveState.CAPTURING);
             save.compilation = kind == MapSaveTransaction.SaveKind.DRAFT ? CompletableFuture.completedFuture(null)
                 : worlds.compileEditorAcoustics(runtime, definition,
-                    net.methanium.veiled.acoustic.AcousticCompilationKey.editor(runtime.runtimeId(), status.draftRevision(), worldRevision));
+                    net.methanium.veiled.acoustic.AcousticCompilationKey.publication(runtime.runtimeId(), status.draftRevision(), worldRevision));
             save.result = save.compilation.thenComposeAsync(topology -> {
                 if (pendingSaves.get(id) != save) throw VeiledOperationException.translated("error.veiled.map.save_cancelled");
                 requireSaveStillCurrent(request);

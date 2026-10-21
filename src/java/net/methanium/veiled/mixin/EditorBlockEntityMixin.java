@@ -12,6 +12,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class EditorBlockEntityMixin {
     @Inject(method = "setChanged()V", at = @At("RETURN"))
     private void veiled$trackPersistentData(CallbackInfo ci) {
-        if (((BlockEntity) (Object) this).getLevel() instanceof ServerLevel level) EditorWorldMutationTracker.changed(level);
+        var entity = (BlockEntity) (Object) this;
+        if (entity.getLevel() instanceof ServerLevel level) EditorWorldMutationTracker.changed(level, entity.getBlockPos());
     }
 }

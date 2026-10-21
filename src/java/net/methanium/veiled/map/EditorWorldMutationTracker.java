@@ -6,7 +6,8 @@ import net.minecraft.server.level.ServerLevel;
 
 /** Server-thread registry for physical editor writes, including command-driven writes. */
 public final class EditorWorldMutationTracker {
-    private record Binding(RuntimeMap runtime, EditorRuntimeRegistry registry) {}
+    private record Binding(RuntimeMap runtime, EditorRuntimeRegistry registry,
+            net.methanium.veiled.acoustic.GeometrySnapshotStore geometry) {}
     private static final Map<ServerLevel, Binding> bindings = new IdentityHashMap<>();
     private static final Map<ServerLevel, Integer> protectedLevels = new IdentityHashMap<>();
 
@@ -15,7 +16,8 @@ public final class EditorWorldMutationTracker {
     static void bind(RuntimeMap runtime, EditorRuntimeRegistry registry) {
         if (runtime.level() != null && runtime.purpose() == net.methanium.veiled.world.WorldPurpose.EDIT
                 && net.methanium.veiled.world.RuntimeDimensionIds.isRuntime(runtime.level()))
-            bindings.put(runtime.level(), new Binding(runtime, registry));
+            bindings.computeIfAbsent(runtime.level(), ignored -> new Binding(runtime, registry,
+                new net.methanium.veiled.acoustic.GeometrySnapshotStore()));
     }
 
     static void release(RuntimeMap runtime) {
@@ -38,6 +40,20 @@ public final class EditorWorldMutationTracker {
 
     public static void changed(ServerLevel level) {
         var binding = bindings.get(level);
-        if (binding != null) binding.registry().markWorldChanged(binding.runtime());
+        if (binding != null) {
+            binding.geometry().dirty.invalidateAll();
+            binding.registry().markTrackedWorldChanged(binding.runtime());
+        }
+    }
+    public static void changed(ServerLevel level, net.minecraft.core.BlockPos position) {
+        var binding = bindings.get(level);
+        if (binding != null) {
+            binding.geometry().dirty.blockChanged(position);
+            binding.registry().markTrackedWorldChanged(binding.runtime());
+        }
+    }
+    public static net.methanium.veiled.acoustic.GeometrySnapshotStore geometry(ServerLevel level) {
+        var binding = bindings.get(level);
+        return binding == null ? null : binding.geometry();
     }
 }

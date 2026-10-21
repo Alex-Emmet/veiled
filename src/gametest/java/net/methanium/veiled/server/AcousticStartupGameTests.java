@@ -46,14 +46,16 @@ public final class AcousticStartupGameTests {
                             default -> throw new UnsupportedOperationException(method.getName());
                         });
                     long tick = manager.server.getTickCount();
-                    var pending = new MatchStartupCoordinator.PendingMatchStart(MatchId.create(), null, tick);
+                    var clock = new java.util.concurrent.atomic.AtomicLong();
+                    var pending = new MatchStartupCoordinator.PendingMatchStart(MatchId.create(), null, tick, clock::get);
                     pending.prepare(worlds, map, () -> false, Runnable::run, ignored -> {
                         throw new AssertionError("Unresolved preparation created a session");
                     }, () -> tick);
                     manager.startup.pendingMatchStart = pending;
                     helper.assertTrue(manager.worldHost.diagnostics().preparationLeases() == baseline + 1,
                         "Pending chunk work must be registered immediately");
-                    manager.startup.finishPendingMatchStart(tick + manager.worldHost.preparationTimeouts().chunkLoadTicks() + 1);
+                    clock.set(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(manager.worldHost.preparationTimeouts().chunkLoadMillis()) + 1);
+                    manager.startup.finishPendingMatchStart(tick);
                     helper.assertTrue(manager.startup.pendingMatchStart == null && manager.startup.activeMatch == null,
                         "Timeout must clear pending and active matches");
                     helper.assertTrue(manager.server.getLevel(runtime.level().dimension()) == null, "Timeout must release its runtime");

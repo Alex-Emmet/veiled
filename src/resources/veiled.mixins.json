@@ -21,7 +21,11 @@
     "PrepareSpawnTaskTraceMixin"
   ],
   "client": [
+    "client.VeiledClientDefaultsMixin",
+    "client.VeiledTitleBackgroundMixin",
     "client.SlotPositionMixin",
+    "client.SpyglassScrollMixin",
+    "client.SpyglassCameraMixin",
     "client.PointingNominationMixin",
     "client.PointingGlowColorMixin",
     "client.PlayerNameVisibilityMixin"

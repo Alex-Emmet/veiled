@@ -187,6 +187,7 @@ final class PlayerConnectionCoordinator {
         GameSession active = manager.session();
         if (active == null) {
             prepareLobbyPlayer(player);
+            manager.startup.participantConnected(playerId);
             logPlayerInitialized(player);
             return;
         }
@@ -243,6 +244,7 @@ final class PlayerConnectionCoordinator {
 
     void onDisconnectEvent(ServerPlayer player) {
         UUID playerId = player.getUUID();
+        manager.startup.participantDisconnected(playerId);
         pendingConnections.remove(playerId);
         GameSession active = manager.session();
         if (active != null) {

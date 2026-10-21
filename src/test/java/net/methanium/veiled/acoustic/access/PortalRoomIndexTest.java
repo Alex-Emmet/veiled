@@ -14,7 +14,7 @@ class PortalRoomIndexTest {
         var lower = BlockPos.ZERO;
         var upper = lower.above();
         for (var pos : List.of(lower, upper)) AcousticTestGrid.set(grid, pos, AcousticCellType.PORTAL);
-        // Only the lower west and upper east cells are entrance rooms. North is unrelated.
+        // The doorway joins west and north air. Its east face remains a boundary.
         for (var pos : List.of(lower.west(), upper.east(), lower.north())) AcousticTestGrid.set(grid, pos, AcousticCellType.AIR);
         var topology = AcousticTestGrid.topology(grid, List.of(
             new PortalDescriptor(lower, PortalKind.DOOR, Direction.EAST, AcousticMedium.AIR),
@@ -23,7 +23,8 @@ class PortalRoomIndexTest {
         var expected = Set.of(topology.nightRooms().roomAt(lower.west()), topology.nightRooms().roomAt(upper.east()));
         assertEquals(expected, index.rooms(lower));
         assertEquals(expected, index.rooms(upper));
-        assertFalse(index.rooms(lower).contains(topology.nightRooms().roomAt(lower.north())));
+        assertEquals(topology.nightRooms().roomAt(lower.west()), topology.nightRooms().roomAt(lower.north()));
+        assertEquals(topology.nightRooms().roomAt(lower), topology.nightRooms().roomAt(upper));
     }
 
     @Test void trapdoorAssociatesItsInternalRoomAndTheRoomAcrossItsPlate() {

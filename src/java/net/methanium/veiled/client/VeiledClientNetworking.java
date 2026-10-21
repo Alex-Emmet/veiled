@@ -21,6 +21,7 @@ public final class VeiledClientNetworking {
     private VeiledClientNetworking() {}
 
     public static void register() {
+        ClientDoorKnocking.register();
         ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.PublicMatchViewPayload.TYPE,
             (payload, context) -> context.client().execute(() -> {
                 if (ClientGameState.receive(payload.view()) && context.client().gui.screen() instanceof LiveVeiledScreen live) {
@@ -94,6 +95,8 @@ public final class VeiledClientNetworking {
         ClientPlayNetworking.registerGlobalReceiver(
             SessionEndedPayload.TYPE,
             (payload, context) -> context.client().execute(() -> {
+                ClientMatchLoading.clear(payload.matchId());
+                net.methanium.veiled.client.navigation.NavigationGraphReceiver.ended(payload.matchId());
                 if (ClientGameState.view() == null
                         || !ClientGameState.view().matchId().equals(payload.matchId())) return;
                 ClientUiState.endMatch(context.client());

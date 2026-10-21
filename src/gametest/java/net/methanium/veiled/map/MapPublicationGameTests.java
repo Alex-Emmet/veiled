@@ -42,6 +42,7 @@ public final class MapPublicationGameTests {
         var compiled = new CompletableFuture<AcousticTopology>();
         var worlds = (WorldHost) Proxy.newProxyInstance(WorldHost.class.getClassLoader(), new Class<?>[]{WorldHost.class},
             (proxy, method, arguments) -> switch (method.getName()) {
+                case "submitArtifact" -> java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, arguments);
                 case "compileEditorAcoustics" -> compiled;
                 case "publishEditorWorldAsync" -> {
                     var source = Files.createDirectories(root.resolve("source/region"));
@@ -50,9 +51,13 @@ public final class MapPublicationGameTests {
                     yield CompletableFuture.completedFuture(null);
                 }
                 case "publishCompiledAcoustics" -> null;
+                case "publishMatchTemplateAsync" -> {
+                    templates.matchVariants().publish(id, 1, root.resolve("source"), "minecraft:overworld");
+                    yield CompletableFuture.completedFuture(null);
+                }
                 default -> throw new UnsupportedOperationException(method.getName());
             });
-        var house = new PositionRegion(0, 100, 0, 0, 0, 1);
+        var house = new PositionRegion(.5, 100, .5, 0, 0, 1);
         var slots = scenario.equals("invalid") ? List.of(new PlayerSlot(house, house), new PlayerSlot(house, house))
             : List.of(new PlayerSlot(house, house));
         var definition = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id, new CircularPlayArea(0, 0, 3),
@@ -66,7 +71,7 @@ public final class MapPublicationGameTests {
             helper.getLevel().setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState());
         helper.getLevel().setBlockAndUpdate(anchor, Blocks.AIR.defaultBlockState());
         helper.getLevel().setBlockAndUpdate(anchor.above(), Blocks.AIR.defaultBlockState());
-        var compiler = new AcousticCompilationJob(helper.getLevel(), definition, Runnable::run);
+        var compiler = new AcousticCompilationJob(helper.getLevel(), definition, Runnable::run, true);
         while (!compiler.future().isDone()) compiler.step(new AcousticCompilationBudget(1000, 1_000_000_000));
         var controller = new MapEditorWorldController(helper.getLevel().getServer(), new ServerNextTickQueue(), admin,
             repository, worlds, new MapRevisionCommitter(worlds, artifacts, new MapSaveTransactionStore(root.resolve("transactions"))), runtimes);
@@ -94,6 +99,8 @@ public final class MapPublicationGameTests {
             helper.assertTrue((failure == null) == valid, "Only a valid unchanged topology may publish: " + failure);
             helper.assertTrue(templates.exists(id, 1) == valid, "Template publication must match save success");
             helper.assertTrue(artifacts.exists(id, 1) == valid, "Acoustic publication must match save success");
+            helper.assertTrue(artifacts.navigationArtifacts().exists(id, 1) == valid, "Navigation publication must match save success");
+            helper.assertTrue(templates.matchVariants().exists(id, 1) == valid, "Match template publication must match save success");
             helper.assertTrue((repository.get(id) != null) == valid, "Map definition must commit only after validation");
             helper.assertFalse(controller.hasPendingSave(player.getUUID()), "Completed saves must clear pending state");
             admin.cancel(player);

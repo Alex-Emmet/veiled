@@ -61,6 +61,7 @@ sourceSets {
 	}
 }
 
+sourceSets.test.compileClasspath += sourceSets.client.output
 sourceSets.test.runtimeClasspath += sourceSets.client.output
 
 processGametestResources {
@@ -194,7 +195,7 @@ tasks.named("deleteGameTestRunDir") {
 tasks.named("runGameTest", JavaExec) {
 	if (providers.gradleProperty("recoveryCheckpoint").isPresent()) {
 		def checkpoint = providers.gradleProperty("recoveryCheckpoint").get()
-		if (!(checkpoint in ["TRANSACTION_PREPARED", "TEMPLATE_PUBLISHED", "ACOUSTICS_PUBLISHED", "MAP_METADATA_COMMITTED", "TRANSACTION_REMOVED"]))
+        if (!(checkpoint in ["TRANSACTION_PREPARED", "TEMPLATE_PUBLISHED", "ACOUSTICS_PUBLISHED", "NAVIGATION_PUBLISHED", "MAP_METADATA_COMMITTED", "TRANSACTION_REMOVED"]))
 			throw new GradleException("Unknown publication checkpoint: ${checkpoint}")
 		def phase = providers.gradleProperty("recoveryPhase").getOrElse("recover")
 		def directory = layout.buildDirectory.dir("recovery-restarts/${checkpoint}").get().asFile

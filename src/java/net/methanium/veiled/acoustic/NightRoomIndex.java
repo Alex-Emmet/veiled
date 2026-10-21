@@ -22,10 +22,16 @@ public final class NightRoomIndex {
     }
 
     int[] copyRooms() { return roomByCell.clone(); }
+    void writeRooms(java.io.DataOutput output) throws java.io.IOException {
+        for (int room : roomByCell) output.writeInt(room);
+    }
 
     static NightRoomIndex fromRooms(AcousticGrid grid, int[] rooms) {
+        return fromOwnedValidated(grid, rooms.clone());
+    }
+    static NightRoomIndex fromOwnedValidated(AcousticGrid grid, int[] rooms) {
         if (rooms.length != grid.cellCount()) throw new IllegalArgumentException("Room array size mismatch");
-        for (int room : rooms) if (room < NO_ROOM) throw new IllegalArgumentException("Invalid night room ID");
-        return new NightRoomIndex(grid, rooms.clone());
+        for (int room : rooms) if (room < NO_ROOM || room >= rooms.length) throw new IllegalArgumentException("Invalid night room ID");
+        return new NightRoomIndex(grid, rooms);
     }
 }

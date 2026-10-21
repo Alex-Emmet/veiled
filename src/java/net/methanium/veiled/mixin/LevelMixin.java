@@ -16,10 +16,17 @@ public abstract class LevelMixin {
         at = @At("HEAD"), cancellable = true)
     private void veiled$protectSnapshot(BlockPos pos, BlockState state, int flags, int limit, CallbackInfoReturnable<Boolean> ci) {
         if ((Object) this instanceof ServerLevel level && EditorWorldMutationTracker.protectedForSave(level)) ci.setReturnValue(false);
+        else if ((Object) this instanceof ServerLevel level) {
+            if (!net.methanium.veiled.acoustic.access.MatchPortalStateController.permitsChange(level, pos, state)) {
+                ci.setReturnValue(false);
+                return;
+            }
+            net.methanium.veiled.acoustic.AcousticRuntime.blockChanging(level, pos);
+        }
     }
 
     @Inject(method = "setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;II)Z", at = @At("RETURN"))
     private void veiled$trackEditorWrite(BlockPos pos, BlockState state, int flags, int limit, CallbackInfoReturnable<Boolean> ci) {
-        if (ci.getReturnValueZ() && (Object) this instanceof ServerLevel level) EditorWorldMutationTracker.changed(level);
+        if (ci.getReturnValueZ() && (Object) this instanceof ServerLevel level) EditorWorldMutationTracker.changed(level, pos);
     }
 }

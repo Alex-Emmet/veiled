@@ -5,7 +5,7 @@ set -euo pipefail
 root=$(git rev-parse --show-toplevel)
 checkpoints=("$@")
 if (( ${#checkpoints[@]} == 0 )); then
-    checkpoints=(TRANSACTION_PREPARED TEMPLATE_PUBLISHED ACOUSTICS_PUBLISHED MAP_METADATA_COMMITTED TRANSACTION_REMOVED)
+    checkpoints=(TRANSACTION_PREPARED TEMPLATE_PUBLISHED ACOUSTICS_PUBLISHED NAVIGATION_PUBLISHED MAP_METADATA_COMMITTED TRANSACTION_REMOVED)
 fi
 for checkpoint in "${checkpoints[@]}"; do
     if bash "$root/gradlew" -p "$root" runGameTest --console=plain \

@@ -1,3 +1,8 @@
 package net.methanium.veiled.acoustic;
 
-public record AcousticCompilationProgress(AcousticCompilationJob.Phase phase, int scannedCells, int totalCells) {}
+public record AcousticCompilationProgress(AcousticCompilationJob.Phase phase, int scannedCells, int totalCells,
+        int copiedSections, int totalSections) {
+    public AcousticCompilationProgress(AcousticCompilationJob.Phase phase, int scannedCells, int totalCells) {
+        this(phase, scannedCells, totalCells, 0, 0);
+    }
+}

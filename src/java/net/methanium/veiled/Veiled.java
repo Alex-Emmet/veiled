@@ -28,6 +28,7 @@ public final class Veiled implements ModInitializer {
     @Override
     public void onInitialize() {
         net.methanium.veiled.block.VeiledBlocks.initialize();
+        VeiledSounds.initialize();
         net.methanium.veiled.world.WorldPreparationService.initialize();
         StatusRegistry.initialize();
         AbilityRegistry.initialize();

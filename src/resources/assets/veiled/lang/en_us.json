@@ -1,4 +1,6 @@
 {
+  "menu.veiled.join": "Join Veiled",
+  "menu.veiled.multiplayer_unavailable": "Multiplayer is unavailable for this Minecraft account.",
   "message.veiled.portal.access_denied": "not your room",
   "screen.veiled.setup.confirm": "Confirm change",
   "validation.veiled.roster.preset.unsupported": "The active preset %s does not support %s participants. Choose another preset or customize the roles.",

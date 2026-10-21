@@ -29,11 +29,7 @@ public final class NavigationService {
 
     public static Request request(PositionAssignment assignment, PositionTransition transition, MatchPhase phase) {
         if (assignment == null || transition == null || assignment.lockMode() == PositionLockMode.HARD) return null;
-        boolean active = switch (assignment.kind()) {
-            case HOUSE -> phase == MatchPhase.RETURN_HOME;
-            case MEETING_SEAT, EXECUTION_SLOT -> phase == MatchPhase.MEETING;
-            case FREE -> false;
-        };
+        boolean active = NavigationGuidancePolicy.active(assignment.kind(), phase);
         return active ? new Request(assignment.kind(), assignment.target(), phase, transition.deadlineTick()) : null;
     }
 

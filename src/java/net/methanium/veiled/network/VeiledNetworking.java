@@ -31,6 +31,20 @@ public final class VeiledNetworking {
     private VeiledNetworking() {}
 
     public static void registerPayloadTypes() {
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.KnockTargetsPayload.TYPE,
+            net.methanium.veiled.network.payload.KnockTargetsPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.NavigationManifestPayload.TYPE,
+            net.methanium.veiled.network.payload.NavigationManifestPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.NavigationGraphFragmentPayload.TYPE,
+            net.methanium.veiled.network.payload.NavigationGraphFragmentPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.NavigationAccessPayload.TYPE,
+            net.methanium.veiled.network.payload.NavigationAccessPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.NavigationGraphRequestPayload.TYPE,
+            net.methanium.veiled.network.payload.NavigationGraphRequestPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.MatchClientLoadingPayload.TYPE,
+            net.methanium.veiled.network.payload.MatchClientLoadingPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.MatchClientReadyPayload.TYPE,
+            net.methanium.veiled.network.payload.MatchClientReadyPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.PublicMatchViewPayload.TYPE,
             net.methanium.veiled.network.payload.PublicMatchViewPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.PrivatePlayerViewPayload.TYPE,
@@ -133,6 +147,12 @@ public final class VeiledNetworking {
     }
 
     public static void registerServerReceivers() {
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.NavigationGraphRequestPayload.TYPE,
+            (payload, context) -> ServerRuntime.get(context.server()).requestNavigationGraph(
+                context.player().getUUID(), payload.matchId(), payload.hash()));
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.MatchClientReadyPayload.TYPE,
+            (payload, context) -> ServerRuntime.get(context.server()).matchClientReady(
+                context.player().getUUID(), payload.matchId(), payload.token()));
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.SetLobbyParticipantStatePayload.TYPE,
             (payload, context) -> {
                 var player = context.player();

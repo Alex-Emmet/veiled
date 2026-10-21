@@ -20,6 +20,12 @@ public final class TrapdoorGeometry {
         return state.getValue(TrapDoorBlock.WATERLOGGED) ? AcousticMedium.WATER : AcousticMedium.AIR;
     }
 
+    public static BlockState boundaryState(BlockState state, Direction face) {
+        if (face.getAxis().isVertical()) return state.setValue(TrapDoorBlock.OPEN, false)
+            .setValue(TrapDoorBlock.HALF, face == Direction.UP ? Half.TOP : Half.BOTTOM);
+        return state.setValue(TrapDoorBlock.OPEN, true).setValue(TrapDoorBlock.FACING, face.getOpposite());
+    }
+
     public static FaceMask blockedFaces(BlockState state) {
         return FaceMask.blocking(blockedFace(state));
     }

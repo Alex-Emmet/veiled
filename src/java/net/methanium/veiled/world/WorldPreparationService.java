@@ -21,6 +21,12 @@ public final class WorldPreparationService {
     private static final int PREPARATION_TICKET_RADIUS = 0;
     private static TicketType preparationTicket;
     private final java.util.Map<ServerLevel, java.util.Map<Long, Integer>> ticketOwners = new java.util.IdentityHashMap<>();
+    private final int maxOutstanding;
+    public WorldPreparationService() { this(8); }
+    public WorldPreparationService(int maxOutstanding) {
+        if (maxOutstanding <= 0 || maxOutstanding > 1024) throw new IllegalArgumentException("Invalid outstanding chunk limit");
+        this.maxOutstanding = maxOutstanding;
+    }
 
     public static void initialize() {
         if (preparationTicket != null) return;
@@ -58,44 +64,41 @@ public final class WorldPreparationService {
 
     ChunkPreparationHandle loadChunks(ServerLevel level, Set<Long> requiredChunks,
             java.util.function.Function<ChunkPos, CompletableFuture<?>> request) {
-        Set<Long> added = new HashSet<>();
-        var completed = new java.util.concurrent.atomic.AtomicInteger();
-        java.util.List<CompletableFuture<?>> loads = new java.util.ArrayList<>();
-        try {
-            for (long packed : requiredChunks) {
-                ChunkPos pos = new ChunkPos(ChunkPos.getX(packed), ChunkPos.getZ(packed));
-                ticketOwners.computeIfAbsent(level, ignored -> new java.util.HashMap<>()).merge(packed, 1, Integer::sum);
-                added.add(packed);
-                var loading = request.apply(pos);
-                loads.add(loading
-                .thenAccept(result -> {
-                    if (result instanceof ChunkResult<?> chunk && !chunk.isSuccess()) {
-                        throw new IllegalStateException("Could not prepare map chunk " + pos + ": " + chunk.getError());
-                    }
-                    completed.incrementAndGet();
-                }));
-            }
-        } catch (RuntimeException failure) {
-            releaseAll(level, added);
-            throw failure;
-        }
-        PreparedChunkLease lease = new PreparedChunkLease(level, added, PREPARATION_TICKET_RADIUS, packed -> releaseTicket(level, packed));
-        var result = new CompletableFuture<PreparedChunkLease>();
-        for (var load : loads) load.whenComplete((ignored, failure) -> {
-            if (failure != null) result.completeExceptionally(failure);
-        });
-        CompletableFuture.allOf(loads.toArray(CompletableFuture[]::new))
-            // Server.execute may run inline inside chunk generation. Always queue readiness after that callback returns.
-            .thenRun(() -> level.getServer().schedule(new net.minecraft.server.TickTask(level.getServer().getTickCount(),
-                () -> result.complete(lease))));
-        result.whenCompleteAsync((ignored, failure) -> {
-            if (failure != null) lease.release();
-        }, level.getServer());
-        return new ChunkPreparationHandle(requiredChunks.size(), completed, lease, result);
+        return loadChunks(level, requiredChunks.stream().sorted().toList(), request);
     }
 
-    private void releaseAll(ServerLevel level, java.util.Collection<Long> chunks) {
-        for (long packed : chunks) releaseTicket(level, packed);
+    private ChunkPreparationHandle loadChunks(ServerLevel level, java.util.List<Long> requiredChunks,
+            java.util.function.Function<ChunkPos, CompletableFuture<?>> request) {
+        if (!level.getServer().isSameThread()) throw new IllegalStateException("Chunk preparation requires server thread");
+        Set<Long> added = new HashSet<>();
+        var completed = new java.util.concurrent.atomic.AtomicInteger();
+        var lease = new PreparedChunkLease(level, added, PREPARATION_TICKET_RADIUS, packed -> releaseTicket(level, packed));
+        var result = new CompletableFuture<PreparedChunkLease>();
+        long started = System.nanoTime();
+        var queue = new ChunkLoadQueue(requiredChunks, maxOutstanding,
+            task -> level.getServer().schedule(new net.minecraft.server.TickTask(level.getServer().getTickCount(), task)),
+            packed -> {
+                ticketOwners.computeIfAbsent(level, ignored -> new java.util.HashMap<>()).merge(packed, 1, Integer::sum);
+                added.add(packed);
+            }, packed -> {
+                ChunkPos pos = new ChunkPos(ChunkPos.getX(packed), ChunkPos.getZ(packed));
+                return request.apply(pos).thenAccept(chunkResult -> {
+                    if (chunkResult instanceof ChunkResult<?> chunk && !chunk.isSuccess()) {
+                        throw new IllegalStateException("Could not prepare map chunk " + pos + ": " + chunk.getError());
+                    }
+                });
+            }, completed::incrementAndGet);
+        queue.future().whenComplete((ignored, failure) -> {
+            net.methanium.veiled.debug.performance.PerformanceRegistry.shared.recordWall(
+                net.methanium.veiled.debug.performance.PerformanceStage.CHUNK_PREPARE, System.nanoTime() - started);
+            if (failure != null) result.completeExceptionally(failure);
+            else result.complete(lease);
+        });
+        result.whenCompleteAsync((ignored, failure) -> {
+            if (failure != null) { queue.cancel(); lease.release(); }
+        }, level.getServer());
+        queue.pump();
+        return new ChunkPreparationHandle(requiredChunks.size(), completed, lease, result);
     }
 
     int ticketOwnerCount(ServerLevel level) {
@@ -119,7 +122,24 @@ public final class WorldPreparationService {
     }
 
     public ChunkPreparationHandle prepareMatch(ServerLevel level, MapDefinition map) {
-        return loadChunks(level, matchChunks(map));
+        return loadChunks(level, planMatchChunks(map).ordered(), pos -> level.getChunkSource().addTicketAndLoadWithRadius(
+            preparationTicket, pos, PREPARATION_TICKET_RADIUS));
+    }
+
+    public MatchChunkPlan planMatchChunks(MapDefinition map) {
+        Set<Long> initial = new HashSet<>(), phase = new HashSet<>();
+        add(initial, map.daySpawn());
+        for (var slot : map.playerSlots()) {
+            if (slot == null) continue;
+            add(initial, slot.house());
+            add(phase, slot.meetingSeat());
+        }
+        add(phase, map.meetingArea());
+        for (var position : map.executionPositions()) add(phase, position);
+        phase.removeAll(initial);
+        Set<Long> background = new HashSet<>(matchChunks(map));
+        background.removeAll(initial); background.removeAll(phase);
+        return new MatchChunkPlan(initial, phase, background);
     }
 
     public ChunkPreparationHandle preparePreviewAsync(ServerLevel level, MapDefinition map) {
@@ -161,9 +181,6 @@ public final class WorldPreparationService {
     }
 
     static boolean chunkIntersects(CircularPlayArea area, int chunkX, int chunkZ) {
-        double minX = chunkX * 16.0, minZ = chunkZ * 16.0;
-        double dx = Mth.clamp(area.centerX(), minX, minX + 16) - area.centerX();
-        double dz = Mth.clamp(area.centerZ(), minZ, minZ + 16) - area.centerZ();
-        return dx * dx + dz * dz <= area.radius() * area.radius();
+        return area.intersectsChunk(chunkX, chunkZ);
     }
 }

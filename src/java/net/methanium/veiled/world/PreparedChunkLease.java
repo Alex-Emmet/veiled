@@ -13,7 +13,8 @@ public final class PreparedChunkLease {
 
     PreparedChunkLease(ServerLevel level, Set<Long> chunks, int radius, java.util.function.LongConsumer releaseTicket) {
         this.level = level;
-        this.chunks = Set.copyOf(chunks);
+        // The preparation queue appends issued tickets on the server thread until completion or release.
+        this.chunks = chunks;
         this.radius = radius;
         this.releaseTicket = releaseTicket;
     }

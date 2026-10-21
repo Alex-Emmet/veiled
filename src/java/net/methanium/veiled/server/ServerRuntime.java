@@ -16,9 +16,18 @@ public final class ServerRuntime {
     private ServerRuntime() {}
 
     public static void register() {
+        ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resources, success) -> {
+            var manager = MANAGERS.get(server);
+            if (manager != null) manager.worldHost.invalidateEditorGeometry();
+        });
         ServerTickEvents.START_SERVER_TICK.register(server -> {
             GameManager manager = MANAGERS.get(server);
-            if (manager != null) manager.runNextTickTasks();
+            if (manager != null) {
+                try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
+                        net.methanium.veiled.debug.performance.PerformanceStage.SERVER_QUEUED_TASKS)) {
+                    manager.runNextTickTasks();
+                }
+            }
         });
         ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
             GameManager manager = MANAGERS.get(newPlayer.level().getServer());
@@ -43,7 +52,10 @@ public final class ServerRuntime {
             var manager = MANAGERS.get(server);
 
             if (manager != null) {
-                manager.tick();
+                try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
+                        net.methanium.veiled.debug.performance.PerformanceStage.SERVER_VEILED_TICK)) {
+                    manager.tick();
+                }
             }
         });
 
@@ -70,6 +82,9 @@ public final class ServerRuntime {
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             net.methanium.veiled.voice.VeiledVoiceRouting.clear();
             GameManager removed = MANAGERS.remove(server);
+            if (removed != null && removed.startup.activeMatch != null
+                    && removed.startup.activeMatch.portalStates() != null)
+                removed.startup.activeMatch.portalStates().release();
             if (net.methanium.veiled.debug.MemoryDiagnostics.enabled()) {
                 net.methanium.veiled.Veiled.LOGGER.info(
                     "[MEM] server-stopped managerRemoved={} remainingManagers={}", removed != null, MANAGERS.size());

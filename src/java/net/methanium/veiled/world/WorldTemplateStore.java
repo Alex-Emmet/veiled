@@ -17,6 +17,7 @@ public final class WorldTemplateStore {
     public WorldTemplateStore(Path root) {
         this.root = root;
     }
+    public WorldTemplateStore matchVariants() { return new WorldTemplateStore(root.resolveSibling("match-templates")); }
 
     public boolean exists(String id, long revision) {
         Path path = revisionPath(id, revision);

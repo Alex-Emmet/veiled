@@ -54,12 +54,14 @@ public final class MatchPreparationMessagesClientGameTest implements FabricClien
                 default -> throw new UnsupportedOperationException(method.getName());
             });
         long tick = manager.server.getTickCount();
-        var pending = new MatchStartupCoordinator.PendingMatchStart(MatchId.create(), initiator, tick);
+        var clock = new java.util.concurrent.atomic.AtomicLong();
+        var pending = new MatchStartupCoordinator.PendingMatchStart(MatchId.create(), initiator, tick, clock::get);
         pending.prepare(worlds, null, () -> false, Runnable::run, ignored -> {
             throw new AssertionError("Failed preparation constructed a session");
         }, () -> tick);
         manager.startup.pendingMatchStart = pending;
-        manager.startup.finishPendingMatchStart(timeout ? tick + manager.worldHost.preparationTimeouts().chunkLoadTicks() + 1 : tick);
+        if (timeout) clock.set(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(manager.worldHost.preparationTimeouts().chunkLoadMillis()) + 1);
+        manager.startup.finishPendingMatchStart(tick);
         if (manager.startup.pendingMatchStart != null || manager.startup.activeMatch != null) {
             throw new AssertionError("Failed preparation retained a match");
         }

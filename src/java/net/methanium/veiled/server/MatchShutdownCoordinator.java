@@ -83,6 +83,8 @@ final class MatchShutdownCoordinator {
             throw failure;
         }
         DetachedMatchCleanup detached = finished.detachedShutdownCleanup();
+        if (active.portalStates() != null) active.portalStates().release();
+        if (active.portalAccess() != null) active.portalAccess().release();
         manager.worldHost.release(active.runtimeMap());
             manager.startup.activeMatch = null;
             manager.configuration.publishBookReference();

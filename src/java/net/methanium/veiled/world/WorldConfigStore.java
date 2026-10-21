@@ -36,10 +36,19 @@ public final class WorldConfigStore {
                 0, 0, 2);
             var defaults = VeiledWorldConfig.DEFAULT_TIMEOUTS;
             var timeouts = new PreparationTimeouts(
-                Long.parseLong(values.getProperty("preparationCreateWorldTicks", Long.toString(defaults.createWorldTicks()))),
-                Long.parseLong(values.getProperty("preparationChunkLoadTicks", Long.toString(defaults.chunkLoadTicks()))),
-                Long.parseLong(values.getProperty("preparationAcousticTicks", Long.toString(defaults.acousticTicks()))),
-                Long.parseLong(values.getProperty("preparationSessionTicks", Long.toString(defaults.sessionTicks()))));
+                timeout(values, "preparationCreateWorld", defaults.createWorldMillis()),
+                timeout(values, "preparationChunkLoad", defaults.chunkLoadMillis()),
+                timeout(values, "preparationAcoustic", defaults.acousticMillis()),
+                timeout(values, "preparationSession", defaults.sessionMillis()));
+            var limits = new PreparationLimits(Integer.parseInt(values.getProperty("preparationOutstandingChunks", "8")),
+                Integer.parseInt(values.getProperty("preparationParticipantsPerTick", "2")),
+                Long.parseLong(values.getProperty("preparationParticipantNanosPerTick", "2000000")),
+                Integer.parseInt(values.getProperty("preparationBorderBlocksPerTick", "128")),
+                Long.parseLong(values.getProperty("preparationBorderNanosPerTick", "2000000")),
+                Integer.parseInt(values.getProperty("geometryWorkers", "2")),
+                Integer.parseInt(values.getProperty("geometryQueueCapacity", "16")));
+            net.methanium.veiled.debug.performance.PerformanceRegistry.shared.detailed(
+                Boolean.parseBoolean(values.getProperty("performanceDetailedTracing", "false")));
             if (!Files.exists(path)) {
                 Files.createDirectories(path.getParent());
                 values.setProperty("lobbyLevelId", level);
@@ -50,17 +59,33 @@ public final class WorldConfigStore {
                 values.setProperty("lobbyX", Double.toString(spawn.x()));
                 values.setProperty("lobbyY", Double.toString(spawn.y()));
                 values.setProperty("lobbyZ", Double.toString(spawn.z()));
-                values.setProperty("preparationCreateWorldTicks", Long.toString(timeouts.createWorldTicks()));
-                values.setProperty("preparationChunkLoadTicks", Long.toString(timeouts.chunkLoadTicks()));
-                values.setProperty("preparationAcousticTicks", Long.toString(timeouts.acousticTicks()));
-                values.setProperty("preparationSessionTicks", Long.toString(timeouts.sessionTicks()));
+                values.setProperty("preparationCreateWorldMillis", Long.toString(timeouts.createWorldMillis()));
+                values.setProperty("preparationChunkLoadMillis", Long.toString(timeouts.chunkLoadMillis()));
+                values.setProperty("preparationAcousticMillis", Long.toString(timeouts.acousticMillis()));
+                values.setProperty("preparationSessionMillis", Long.toString(timeouts.sessionMillis()));
+                values.setProperty("preparationOutstandingChunks", Integer.toString(limits.outstandingChunks()));
+                values.setProperty("preparationParticipantsPerTick", Integer.toString(limits.participantsPerTick()));
+                values.setProperty("preparationParticipantNanosPerTick", Long.toString(limits.participantNanosPerTick()));
+                values.setProperty("preparationBorderBlocksPerTick", Integer.toString(limits.borderBlocksPerTick()));
+                values.setProperty("preparationBorderNanosPerTick", Long.toString(limits.borderNanosPerTick()));
+                values.setProperty("performanceDetailedTracing", "false");
+                values.setProperty("navigationGraphSharing", "true");
+                values.setProperty("geometryWorkers", Integer.toString(limits.geometryWorkers()));
+                values.setProperty("geometryQueueCapacity", Integer.toString(limits.geometryQueueCapacity()));
                 try (var writer = Files.newBufferedWriter(path)) {
                     values.store(writer, "Veiled permanent lobby");
                 }
             }
-            return new VeiledWorldConfig(level, spawn, newMapStem, budget, timeouts, scanMode);
+            return new VeiledWorldConfig(level, spawn, newMapStem, budget, timeouts, scanMode, limits,
+                Boolean.parseBoolean(values.getProperty("navigationGraphSharing", "true")));
         } catch (IOException | NumberFormatException exception) {
             throw new IllegalStateException("Could not load Veiled world configuration at " + path, exception);
         }
+    }
+
+    private static long timeout(Properties values, String key, long fallback) {
+        if (values.containsKey(key + "Millis")) return Long.parseLong(values.getProperty(key + "Millis"));
+        if (values.containsKey(key + "Ticks")) return Math.multiplyExact(50, Long.parseLong(values.getProperty(key + "Ticks")));
+        return fallback;
     }
 }

@@ -1,56 +1,71 @@
 package net.methanium.veiled.server.match;
 
-import java.util.UUID;
+import java.util.*;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.game.GameSession;
-import net.methanium.veiled.map.PositionKind;
-import net.methanium.veiled.navigation.NavigationService;
-import net.methanium.veiled.navigation.NavigationSettings;
-import net.methanium.veiled.navigation.WalkabilityEvaluator;
-import net.methanium.veiled.network.payload.NavigationRoutePayload;
-import net.methanium.veiled.network.view.PositionView;
-import net.minecraft.core.particles.DustParticleOptions;
-import net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket;
+import net.methanium.veiled.game.MatchPhase;
+import net.methanium.veiled.navigation.NavigationTransferData;
+import net.methanium.veiled.network.payload.*;
+import net.minecraft.server.level.ServerPlayer;
 
+/** Server-owned artifact delivery and guidance policy. No route searches run here. */
 public final class MatchNavigation {
+    private static final class Delivery {
+        final ServerPlayer player;
+        int next = -1;
+        long retryAfter;
+        MatchPhase phase;
+        Delivery(ServerPlayer player) { this.player = player; }
+    }
     private final MinecraftMatchHost host;
     private final GameSession session;
-    private final NavigationService navigation;
-
-    public MatchNavigation(MinecraftMatchHost host, GameSession session, NavigationSettings settings) {
-        this.host = host;
-        this.session = session;
-        navigation = new NavigationService(settings, (id, route) -> {
-            var player = host.player(id);
-            if (player == null) return;
-            var assignment = session.positionFor(id);
-            var region = assignment == null ? session.map().daySpawn() : assignment.target();
-            var target = new PositionView(assignment == null ? PositionKind.FREE : assignment.kind(),
-                host.runtimeWorldId(), region.x(), region.y(), region.z(), region.radius(), 0);
-            ServerPlayNetworking.send(player, new NavigationRoutePayload(session.matchId().value(), session.phase(), target, route));
-        });
+    private final NavigationTransferData data;
+    private final Map<UUID, Delivery> deliveries = new LinkedHashMap<>();
+    private int rotation;
+    private long revision;
+    public MatchNavigation(MinecraftMatchHost host, GameSession session, NavigationTransferData data) {
+        this.host = host; this.session = session; this.data = data;
     }
-
     public void tick() {
+        if (data == null) return; // Older published maps remain playable without guidance.
+        var online = new HashSet<UUID>();
         for (var participant : session.players()) {
-            UUID id = participant.id();
-            var player = host.player(id);
-            var request = NavigationService.request(session.positionFor(id), session.positionController().transition(id), session.phase());
-            if (player == null || !participant.connected() || player.level() != host.runtimeLevel() || request == null) {
-                navigation.cancel(id);
-                continue;
+            var player = host.player(participant.id());
+            if (player == null || player.level() != host.runtimeLevel()) continue;
+            online.add(participant.id());
+            var delivery = deliveries.get(participant.id());
+            if (delivery == null || delivery.player != player) {
+                delivery = new Delivery(player); deliveries.put(participant.id(), delivery);
+                ServerPlayNetworking.send(player, new NavigationManifestPayload(session.matchId().value(), host.runtimeWorldId(),
+                    session.map().revision(), data.hash(), data.length(), data.fragments()));
             }
-            var evaluator = new WalkabilityEvaluator(new MinecraftNavigationWorld(host.runtimeLevel(), player),
-                player.getBbWidth(), player.getBbHeight());
-            navigation.update(id, request, player.position(), evaluator, session.currentTick());
-            if (request.kind() == PositionKind.HOUSE && session.currentTick() < request.deadlineTick()
-                    && session.currentTick() % 5 == 0 && navigation.route(id).waypoints().isEmpty()
-                    && !request.destination().target().contains(player.getX(), player.getY(), player.getZ())) {
-                player.connection.send(new ClientboundLevelParticlesPacket(new DustParticleOptions(0xFF0000, 1.0F),
-                    true, false, player.getX(), player.getY() - 0.05, player.getZ(), 0, 0, 0, 0, 1));
+            if (delivery.phase != session.phase()) {
+                delivery.phase = session.phase();
+                // These are the only guidance phases. Server portal interaction policy permits doors in both.
+                // No per-role or other player's ownership data is sent to the client.
+                boolean allowed = session.phase() == MatchPhase.RETURN_HOME || session.phase() == MatchPhase.MEETING;
+                ServerPlayNetworking.send(player, new NavigationAccessPayload(session.matchId().value(), ++revision, allowed, Set.of()));
             }
         }
+        deliveries.keySet().retainAll(online);
+        var active = List.copyOf(deliveries.values());
+        if (active.isEmpty()) return;
+        int budget = 16;
+        int first = Math.floorMod(rotation++, active.size());
+        for (int round = 0; round < 4 && budget > 0; round++) for (int i = 0; i < active.size() && budget > 0; i++) {
+            var delivery = active.get((first + i) % active.size());
+            if (delivery.next < 0 || delivery.next == data.fragments()) continue;
+            ServerPlayNetworking.send(delivery.player, new NavigationGraphFragmentPayload(session.matchId().value(),
+                data.hash(), delivery.next, data.fragment(delivery.next)));
+            delivery.next++; budget--;
+        }
     }
-
-    public void forget(UUID id) { navigation.cancel(id); }
+    public void request(UUID player, UUID match, String hash) {
+        var delivery = deliveries.get(player);
+        if (data == null || delivery == null || !session.matchId().value().equals(match) || !data.hash().equals(hash)
+                || session.currentTick() < delivery.retryAfter || delivery.next >= 0 && delivery.next < data.fragments()) return;
+        delivery.next = 0;
+        delivery.retryAfter = session.currentTick() + 100;
+    }
+    public void forget(UUID player) { deliveries.remove(player); }
 }

@@ -333,6 +333,7 @@ public final class GameSession {
     }
 
     public void tick(long currentTick) {
+        if (participants.awaitingActivation()) return;
         views.mutate(() -> {
             lifecycle.tick(currentTick);
             host.tickNavigation(this);
@@ -445,6 +446,9 @@ public final class GameSession {
     }
 
     public void start() { participants.start(); }
+    public void prepareRules() { participants.prepareRules(); }
+    public void initializeParticipant(UUID id) { participants.initializeParticipant(id); }
+    public void activate() { participants.activate(); }
 
     void beginInitialNightForTesting(long tick) {
         lifecycle.initializeTick(tick);

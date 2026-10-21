@@ -21,6 +21,7 @@ import net.methanium.veiled.world.PreparedMatchRuntime;
 import net.methanium.veiled.world.WorldHost;
 import net.methanium.veiled.world.MatchPreparationProgress;
 import net.methanium.veiled.world.MatchPreparationStage;
+import net.methanium.veiled.debug.performance.*;
 
 
 final class MatchStartupCoordinator {
@@ -29,15 +30,20 @@ final class MatchStartupCoordinator {
     PendingMatchStart pendingMatchStart;
     boolean cancelPendingMatchStart;
     record ActiveMatch(GameSession session, PreparedMatchRuntime runtime,
-            net.methanium.veiled.acoustic.access.MatchPortalAccessService portalAccess) {
-        ActiveMatch(GameSession session, PreparedMatchRuntime runtime) { this(session, runtime, null); }
+            net.methanium.veiled.acoustic.access.MatchPortalAccessService portalAccess,
+            net.methanium.veiled.acoustic.access.MatchPortalStateController portalStates) {
+        ActiveMatch(GameSession session, PreparedMatchRuntime runtime) { this(session, runtime, null, null); }
         RuntimeMap runtimeMap() { return runtime.world(); }
     }
     static final class PendingMatchStart {
         private final MatchId matchId;
         private final UUID initiatedBy;
         private MatchPreparationProgress progress = MatchPreparationProgress.stage(MatchPreparationStage.CREATING_RUNTIME);
-        private long stageStartedTick;
+        private final java.util.function.LongSupplier clock;
+        private long stageStartedNanos;
+        private StartupTrace trace;
+        private ParticipantInitializationQueue initialization;
+        private ClientReadinessTracker readiness;
         private boolean stopped;
         private GameSession session;
         private RuntimeMap runtime;
@@ -46,17 +52,45 @@ final class MatchStartupCoordinator {
 
         PendingMatchStart(MatchId matchId) { this(matchId, null, 0); }
         PendingMatchStart(MatchId matchId, UUID initiatedBy, long tick) {
+            this(matchId, initiatedBy, tick, System::nanoTime);
+        }
+        PendingMatchStart(MatchId matchId, UUID initiatedBy, long tick, java.util.function.LongSupplier clock) {
             this.matchId = matchId;
             this.initiatedBy = initiatedBy;
-            stageStartedTick = tick;
+            this.clock = clock;
+            stageStartedNanos = clock.getAsLong();
+            trace = new StartupTrace(PerformanceRegistry.shared, matchId.value(), 0, 0);
         }
         void updateProgress(MatchPreparationProgress value, long tick) {
             if (stopped) return;
-            if (value.stage() != progress.stage()) stageStartedTick = tick;
+            if (value.stage() != progress.stage()) {
+                stageStartedNanos = clock.getAsLong();
+                if (trace != null) {
+                    trace.finish(traceStage(progress.stage()));
+                    trace.begin(traceStage(value.stage()));
+                }
+            }
             progress = value;
+            if (trace != null && value.stage() == MatchPreparationStage.LOADING_CHUNKS) {
+                trace.counter("requiredChunks", value.total());
+                trace.counter("completedChunks", value.completed());
+            }
         }
         MatchPreparationProgress progress() { return progress; }
-        long stageStartedTick() { return stageStartedTick; }
+        boolean timedOut(long millis) {
+            return clock.getAsLong() - stageStartedNanos >= java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(millis);
+        }
+        private static PerformanceStage traceStage(MatchPreparationStage stage) {
+            return switch (stage) {
+                case CREATING_RUNTIME -> PerformanceStage.RUNTIME_CREATE;
+                case LOADING_CHUNKS -> PerformanceStage.CHUNK_PREPARE;
+                case LOADING_ACOUSTICS -> PerformanceStage.ACOUSTIC_ARTIFACT_READ;
+                case REMOVING_ROOM_BORDERS -> PerformanceStage.ROOM_BORDER_REMOVAL;
+                case INITIALIZING_PARTICIPANTS -> PerformanceStage.PARTICIPANT_INITIALIZE;
+                case WAITING_FOR_CLIENTS -> PerformanceStage.CLIENT_READINESS;
+                default -> PerformanceStage.SESSION_CREATE;
+            };
+        }
         MatchId matchId() { return matchId; }
         GameSession session() { return session; }
         RuntimeMap runtime() { return runtime; }
@@ -86,7 +120,7 @@ final class MatchStartupCoordinator {
                 if (result == null || stopped || cancelled.getAsBoolean()) return;
                 prepared = result;
                 updateProgress(MatchPreparationProgress.stage(MatchPreparationStage.PREPARING_SESSION), currentTick.getAsLong());
-                session = createSession.apply(result);
+                try (var scope = PerformanceTimer.start(PerformanceStage.SESSION_CREATE)) { session = createSession.apply(result); }
             }, executor);
         }
     }
@@ -110,6 +144,7 @@ final class MatchStartupCoordinator {
         List<UUID> participants = List.copyOf(check.players());
         Set<UUID> connectedParticipants = Set.copyOf(check.connectedPlayers());
         Map<UUID, String> participantNames = Map.copyOf(check.playerNames());
+        long rosterStarted = System.nanoTime();
         RosterConfiguration rosterConfiguration = manager.configuration.waitingConfig.roster().configuration();
         long matchSeed = new java.util.SplittableRandom().nextLong();
         MapDefinition map = manager.maps.require(manager.configuration.waitingConfig.mapId());
@@ -131,8 +166,11 @@ final class MatchStartupCoordinator {
             throw new IllegalStateException(
                 "Preflight accepted a Hitman contract that the allocated roster cannot satisfy");
         }
+        manager.performance().record(PerformanceStage.ROSTER_PREPARE, System.nanoTime() - rosterStarted);
         MatchId matchId = MatchId.create();
         PendingMatchStart pending = new PendingMatchStart(matchId, initiatedBy, manager.server.getTickCount());
+        pending.trace = new StartupTrace(manager.performance(), matchId.value(), map.revision(), participants.size());
+        pending.trace.begin(PerformanceStage.RUNTIME_CREATE);
         cancelPendingMatchStart = false;
         try {
             pending.prepare(manager.worldHost, map, () -> cancelPendingMatchStart, manager.server, prepared -> {
@@ -145,6 +183,7 @@ final class MatchStartupCoordinator {
             }, () -> manager.server.getTickCount());
             pendingMatchStart = pending;
         } catch (RuntimeException failure) {
+            pending.trace.complete(false);
             pendingMatchStart = null;
             RuntimeException cleanupFailure = manager.shutdown.cleanupFailedStart(
                 matchId, pending.session(), pending.runtime(), manager.server.getTickCount());
@@ -156,39 +195,75 @@ final class MatchStartupCoordinator {
     void finishPendingMatchStart(long tick) {
         PendingMatchStart pending = pendingMatchStart;
         if (pending == null) return;
-        if (!pending.ready().isDone()) {
-            long limit = manager.worldHost.preparationTimeouts().forStage(pending.progress().stage());
-            if (cancelPendingMatchStart || tick - pending.stageStartedTick() > limit) {
-                abortPreparation(pending, tick, cancelPendingMatchStart);
-            }
+        long limit = manager.worldHost.preparationTimeouts().forStage(pending.progress().stage());
+        if (cancelPendingMatchStart || pending.timedOut(limit)) {
+            abortPreparation(pending, tick, cancelPendingMatchStart);
             return;
         }
-        pendingMatchStart = null;
-        boolean cancelled = cancelPendingMatchStart;
-        cancelPendingMatchStart = false;
+        if (!pending.ready().isDone()) return;
         try {
             pending.ready().join();
-            if (cancelled) {
-                RuntimeException failure = manager.shutdown.cleanupFailedStart(
-                    pending.matchId(), pending.session(), pending.runtime(), tick);
-                if (failure != null) net.methanium.veiled.Veiled.LOGGER.error(
-                    "Could not completely clean up cancelled match {}", pending.matchId(), failure);
+            if (pending.initialization == null) {
+                // Claim the roster before any teleport. Pending sessions publish no audible pairs.
+                net.methanium.veiled.voice.VeiledVoiceRouting.publish(new net.methanium.veiled.acoustic.AcousticVoiceSnapshot(
+                    pending.session().players().stream().map(net.methanium.veiled.game.player.GamePlayer::id)
+                        .collect(java.util.stream.Collectors.toUnmodifiableSet()), Map.of()));
+                pending.session().prepareRules();
+                pending.readiness = new ClientReadinessTracker(pending.matchId().value(),
+                    pending.session().players().stream().map(net.methanium.veiled.game.player.GamePlayer::id).toList());
+                pending.initialization = new ParticipantInitializationQueue(
+                    pending.session().playersBySeat().stream().map(net.methanium.veiled.game.player.GamePlayer::id).toList(),
+                    pending.session()::initializeParticipant);
+                pending.updateProgress(MatchPreparationProgress.stage(MatchPreparationStage.INITIALIZING_PARTICIPANTS), tick);
+            }
+            var limits = manager.worldHost.preparationLimits();
+            if (!pending.initialization.step(limits.participantsPerTick(), limits.participantNanosPerTick())) {
+                pending.updateProgress(new MatchPreparationProgress(MatchPreparationStage.INITIALIZING_PARTICIPANTS,
+                    pending.initialization.completed(), pending.session().players().size(), ""), tick);
                 return;
             }
+            pending.updateProgress(MatchPreparationProgress.stage(MatchPreparationStage.WAITING_FOR_CLIENTS), tick);
+            pending.session().positionController().tick(tick);
+            int required = 0, received = 0;
+            for (var participant : pending.session().players()) {
+                var player = manager.server.getPlayerList().getPlayer(participant.id());
+                participant.setConnected(player != null);
+                if (player == null) continue; // Offline roster members retain roles and may rejoin the active match.
+                required++;
+                if (pending.readiness.acknowledged(participant.id()) && player.level() == pending.runtime().level()) { received++; continue; }
+                if (pending.readiness.acknowledged(participant.id())) pending.readiness.forget(participant.id());
+                if (pending.readiness.token(participant.id()) == null) {
+                    long token = pending.readiness.request(participant.id());
+                    var house = pending.session().slot(participant).house();
+                    net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
+                        new net.methanium.veiled.network.payload.MatchClientLoadingPayload(pending.matchId().value(),
+                            pending.runtime().level().dimension().identifier().toString(),
+                            net.minecraft.util.Mth.floor(house.x()) >> 4, net.minecraft.util.Mth.floor(house.z()) >> 4, token));
+                }
+            }
+            pending.updateProgress(new MatchPreparationProgress(MatchPreparationStage.WAITING_FOR_CLIENTS, received, required, ""), tick);
+            if (received < required) return;
             manager.shutdown.finishRetryFailures = 0;
             manager.shutdown.finishRetryNotBeforeTick = 0;
-            activeMatch = new ActiveMatch(pending.session(), pending.prepared, null);
-            // Claim the roster before teleporting anyone; the first acoustic tick supplies audible pairs.
-            net.methanium.veiled.voice.VeiledVoiceRouting.publish(new net.methanium.veiled.acoustic.AcousticVoiceSnapshot(
-                pending.session().players().stream().map(net.methanium.veiled.game.player.GamePlayer::id)
-                    .collect(java.util.stream.Collectors.toUnmodifiableSet()), Map.of()));
-            pending.session().start();
-            activeMatch = new ActiveMatch(pending.session(), pending.prepared,
-                new net.methanium.veiled.acoustic.access.MatchPortalAccessService(
-                    pending.session(), pending.prepared.acoustics().topology()));
+            pending.trace.finish(PerformanceStage.CLIENT_READINESS);
+            pending.trace.begin(PerformanceStage.MATCH_ACTIVATE);
+            try (var ignored = PerformanceTimer.start(PerformanceStage.MATCH_ACTIVATE)) { pending.session().activate(); }
+            var access = new net.methanium.veiled.acoustic.access.MatchPortalAccessService(
+                pending.session(), pending.prepared.acoustics().topology(), pending.runtime().level());
+            var states = new net.methanium.veiled.acoustic.access.MatchPortalStateController(
+                pending.runtime().level(), pending.prepared.acoustics().topology(), access.ownership());
+            activeMatch = new ActiveMatch(pending.session(), pending.prepared, access, states);
+            states.synchronize(pending.session().phase());
+            access.synchronize();
             manager.configuration.publishBookReference();
             manager.worldHost.releasePreparation(pending.runtime());
+            pending.trace.complete();
+            pendingMatchStart = null;
         } catch (RuntimeException failure) {
+            pending.trace.complete(false);
+            pendingMatchStart = null;
+            if (activeMatch != null && activeMatch.portalStates() != null) activeMatch.portalStates().release();
+            if (activeMatch != null && activeMatch.portalAccess() != null) activeMatch.portalAccess().release();
             activeMatch = null;
             RuntimeException cleanup = manager.shutdown.cleanupFailedStart(
                 pending.matchId(), pending.session(), pending.runtime(), tick);
@@ -197,10 +272,33 @@ final class MatchStartupCoordinator {
         }
     }
 
+    void participantConnected(UUID player) {
+        var pending = pendingMatchStart;
+        if (pending == null || pending.initialization == null || pending.session().findPlayer(player) == null) return;
+        pending.readiness.forget(player);
+        pending.initialization.reinitialize(player);
+        pending.updateProgress(MatchPreparationProgress.stage(MatchPreparationStage.INITIALIZING_PARTICIPANTS), manager.server.getTickCount());
+    }
+
+    void participantDisconnected(UUID player) {
+        var pending = pendingMatchStart;
+        if (pending == null || pending.readiness == null) return;
+        pending.readiness.forget(player);
+    }
+
+    void clientReady(UUID playerId, UUID matchId, long token) {
+        var pending = pendingMatchStart;
+        if (pending == null || pending.readiness == null || pending.initialization == null) return;
+        var player = manager.server.getPlayerList().getPlayer(playerId);
+        pending.readiness.accept(playerId, matchId, token, pending.initialization.initialized(playerId), player != null,
+            player != null && player.level() == pending.runtime().level(), pending.progress().stage() == MatchPreparationStage.WAITING_FOR_CLIENTS);
+    }
+
     private void abortPreparation(PendingMatchStart pending, long tick, boolean cancelled) {
         pendingMatchStart = null;
         cancelPendingMatchStart = false;
         pending.stopped = true;
+        if (pending.trace != null) pending.trace.complete(false);
         manager.worldHost.cancelMatchWorldCreation(pending.matchId());
         if (pending.runtime() != null) manager.worldHost.cancelPreparation(pending.runtime());
         // Cancelling the dependent future leaves the creation continuation available for late cleanup.

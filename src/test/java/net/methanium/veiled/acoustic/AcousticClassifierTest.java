@@ -20,9 +20,9 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.material.Fluids;
 
-class AcousticClassifierTest {
+public class AcousticClassifierTest {
     private static Block unknown;
-    @BeforeAll static void loadActualClassificationTags() {
+    @BeforeAll public static void loadActualClassificationTags() {
         if (unknown != null) return;
         net.minecraft.SharedConstants.tryDetectVersion();
         net.minecraft.server.Bootstrap.bootStrap();

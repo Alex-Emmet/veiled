@@ -24,6 +24,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.clock.ClockTimeMarkers;
 import net.minecraft.world.clock.WorldClock;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.methanium.veiled.voice.VoicePolicyService;
 
 public final class MinecraftMatchHost implements MatchHost {
@@ -37,7 +39,12 @@ public final class MinecraftMatchHost implements MatchHost {
 
     @Override
     public void tickNavigation(GameSession session) {
-        // Temporarily disabled: navigation pathfinding stalls the server tick thread.
+        if (navigation == null) navigation = new MatchNavigation(this, session, runtime.navigation());
+        navigation.tick();
+    }
+
+    public void requestNavigationGraph(UUID player, UUID match, String hash) {
+        if (navigation != null) navigation.request(player, match, hash);
     }
 
     public MinecraftMatchHost(MinecraftServer server, PreparedMatchRuntime runtime, WorldLocation lobby,
@@ -145,9 +152,20 @@ public final class MinecraftMatchHost implements MatchHost {
         if (player == null) return;
         PlayerSafetyPolicy.enforce(player);
         player.setGameMode(GameType.ADVENTURE);
-        MinecraftPlayerAdapter.teleport(player, lobby.level(), lobby.position());
+        if (player.level() != lobby.level()) MinecraftPlayerAdapter.teleport(player, lobby.level(), lobby.position());
         InventoryPolicy.clear(player);
-        teleport(player, house);
+        grantSpyglass(player);
+        try (var scope = net.methanium.veiled.debug.performance.PerformanceTimer.start(
+                net.methanium.veiled.debug.performance.PerformanceStage.PARTICIPANT_TELEPORT)) {
+            teleport(player, house);
+        }
+    }
+
+    /** The inventory is reset when a match starts and when a participant reconnects. */
+    private static void grantSpyglass(ServerPlayer player) {
+        var inventory = player.getInventory();
+        inventory.setItem(0, new ItemStack(Items.SPYGLASS));
+        inventory.setChanged();
     }
 
     public void prepareReconnectedParticipant(UUID id) {
@@ -156,6 +174,7 @@ public final class MinecraftMatchHost implements MatchHost {
         if (player == null) return;
         PlayerSafetyPolicy.enforce(player);
         player.setGameMode(GameType.ADVENTURE);
+        grantSpyglass(player);
     }
 
     public void enforceRestrictedInventory(UUID id) {

@@ -31,9 +31,19 @@ public final class AcousticTopologyCompiler {
                 portals.add(PortalDescriptor.capture(new BlockPos(x, y, z), state));
         }
         grid.seal();
+        java.util.function.Function<BlockPos, BlockState> stateAt = pos -> {
+            int index = grid.index(pos);
+            if (index < 0) throw new IllegalArgumentException("Door assembly extends outside acoustic bounds at " + pos);
+            return cells == null ? sections.get(SectionPos.asLong(pos)).stateAt(pos.getX(), pos.getY(), pos.getZ()) : cells[index];
+        };
+        PortalBoundaryCompiler.resolve(map, grid, portals, stateAt);
+        net.methanium.veiled.debug.performance.PerformanceRegistry.shared.record(
+            net.methanium.veiled.debug.performance.PerformanceStage.ACOUSTIC_CLASSIFY, System.nanoTime() - started);
         net.methanium.veiled.Veiled.LOGGER.info("Map {} acoustic classification completed in {} ms", map.id(), (System.nanoTime() - started) / 1_000_000.0);
         started = System.nanoTime();
         var rooms = NightRoomIndexBuilder.buildAll(grid, new PublishedAcousticGeometry(grid, portals));
+        net.methanium.veiled.debug.performance.PerformanceRegistry.shared.record(
+            net.methanium.veiled.debug.performance.PerformanceStage.ACOUSTIC_BUILD_ROOMS, System.nanoTime() - started);
         net.methanium.veiled.Veiled.LOGGER.info("Map {} room construction completed in {} ms", map.id(), (System.nanoTime() - started) / 1_000_000.0);
         return new AcousticTopology(grid, rooms, borders, portals);
     }

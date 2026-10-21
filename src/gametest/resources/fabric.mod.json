@@ -9,6 +9,7 @@
             "net.methanium.veiled.command.DocumentedCommandsGameTests",
             "net.methanium.veiled.world.PublicationRestartGameTests",
             "net.methanium.veiled.server.PortalAccessGameTests",
+            "net.methanium.veiled.server.PortalStateGameTests",
             "net.methanium.veiled.navigation.NavigationGameTests",
             "net.methanium.veiled.map.WorkspacePreparationGameTests",
             "net.methanium.veiled.server.PrivateMessagePolicyGameTests",
