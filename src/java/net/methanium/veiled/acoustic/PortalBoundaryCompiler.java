@@ -1,15 +1,19 @@
 package net.methanium.veiled.acoustic;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import net.methanium.veiled.map.MapDefinition;
+import net.methanium.veiled.map.validation.IssueLocation;
+import net.methanium.veiled.map.validation.IssueSeverity;
 import net.methanium.veiled.map.validation.MapCompilationException;
 import net.methanium.veiled.map.validation.ValidationIssue;
-import net.methanium.veiled.map.validation.IssueSeverity;
-import net.methanium.veiled.map.validation.IssueLocation;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
@@ -18,9 +22,13 @@ import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 final class PortalBoundaryCompiler {
     private PortalBoundaryCompiler() {}
 
+    private record BoundaryCandidate(Direction exterior, AcousticRoomId interiorRoom,
+            AcousticRoomId exteriorRoom, int owningSlot) {}
+
     static void resolve(MapDefinition map, AcousticGrid grid, List<PortalDescriptor> portals,
             Function<BlockPos, BlockState> stateAt) {
         if (portals.stream().allMatch(portal -> portal.kind() == PortalKind.TRAPDOOR)) return;
+
         var separated = NightRoomIndexBuilder.buildAll(grid, new PublishedAcousticGeometry(grid, portals, false));
         Map<AcousticRoomId, Integer> houses = new HashMap<>();
         for (int i = 0; i < map.playerSlots().size(); i++) {
@@ -29,25 +37,74 @@ final class PortalBoundaryCompiler {
             var room = separated.roomAt(BlockPos.containing(house.x(), house.y(), house.z()));
             if (room != null) houses.putIfAbsent(room, i);
         }
+
+        Map<BlockPos, Direction> doorFaces = new HashMap<>();
+        Set<BlockPos> validatedDoors = new HashSet<>();
         for (int i = 0; i < portals.size(); i++) {
             var portal = portals.get(i);
-            if (portal.kind() == PortalKind.TRAPDOOR) continue;
-            var pos = portal.position();
-            if (portal.kind() == PortalKind.DOOR) validateDoor(pos, stateAt);
-            var face = portal.referenceFace();
-            // Resolve both door halves using the lower block.
-            var reference = portal.kind() == PortalKind.DOOR && portal.doorHalf() == DoubleBlockHalf.UPPER
-                ? pos.below() : pos;
-            var frontRoom = separated.roomAt(reference.relative(face));
-            var backRoom = separated.roomAt(reference.relative(face.getOpposite()));
-            Integer frontSlot = houses.get(frontRoom);
-            Integer backSlot = houses.get(backRoom);
-            // Prefer the owned room, breaking ties with the lower player-slot index.
-            if (frontSlot != null && (backSlot == null || frontSlot < backSlot)) {
-                face = face.getOpposite();
+            BlockPos pos = portal.position();
+            if (portal.kind() == PortalKind.TRAPDOOR) {
+                var frontRoom = separated.roomAt(pos.relative(portal.referenceFace()));
+                var backRoom = separated.roomAt(pos);
+                boolean boundary = frontRoom != null && backRoom != null && !frontRoom.equals(backRoom);
+                portals.set(i, new PortalDescriptor(pos, portal.kind(), portal.referenceFace(), portal.medium(),
+                    portal.doorHalf(), boundary ? PortalDescriptor.Classification.BOUNDARY
+                        : PortalDescriptor.Classification.DECORATIVE));
+                continue;
             }
-            portals.set(i, new PortalDescriptor(pos, portal.kind(), face, portal.medium(), portal.doorHalf()));
+            BlockPos reference = portal.kind() == PortalKind.DOOR
+                    && portal.doorHalf() == DoubleBlockHalf.UPPER ? pos.below() : pos;
+            if (portal.kind() == PortalKind.DOOR && validatedDoors.add(reference)) validateDoor(reference, stateAt);
+
+            Direction face;
+            boolean boundary;
+            if (portal.kind() == PortalKind.DOOR) {
+                face = doorFaces.get(reference);
+                if (face == null) {
+                    face = resolveFace(reference, portal.referenceFace(), separated, houses);
+                    doorFaces.put(reference, face);
+                }
+                boundary = isBoundary(reference, face, separated);
+            } else {
+                face = resolveFace(pos, portal.referenceFace(), separated, houses);
+                boundary = isBoundary(pos, face, separated);
+            }
+            portals.set(i, new PortalDescriptor(pos, portal.kind(), face, portal.medium(), portal.doorHalf(),
+                    boundary ? PortalDescriptor.Classification.BOUNDARY : PortalDescriptor.Classification.DECORATIVE));
         }
+    }
+
+    private static boolean isBoundary(BlockPos reference, Direction face, NightRoomIndex separated) {
+        var first = separated.roomAt(reference.relative(face.getOpposite()));
+        var second = separated.roomAt(reference.relative(face));
+        return first != null && second != null && !first.equals(second);
+    }
+
+    private static List<BoundaryCandidate> candidates(BlockPos reference, NightRoomIndex separated,
+            Map<AcousticRoomId, Integer> houses) {
+        var results = new ArrayList<BoundaryCandidate>();
+        for (Direction exterior : Direction.Plane.HORIZONTAL) {
+            var interior = separated.roomAt(reference.relative(exterior.getOpposite()));
+            var outside = separated.roomAt(reference.relative(exterior));
+            if (interior == null || outside == null || interior.equals(outside)) continue;
+            Integer interiorSlot = houses.get(interior);
+            Integer exteriorSlot = houses.get(outside);
+            if (interiorSlot == null || exteriorSlot != null && interiorSlot >= exteriorSlot) continue;
+            results.add(new BoundaryCandidate(exterior, interior, outside, interiorSlot));
+        }
+        return results;
+    }
+
+    private static Direction resolveFace(BlockPos reference, Direction fallback,
+            NightRoomIndex separated, Map<AcousticRoomId, Integer> houses) {
+        var possible = candidates(reference, separated, houses);
+        if (possible.size() == 1) return possible.getFirst().exterior();
+        if (possible.size() > 1) throw failure("ambiguous_entrance_axis", reference);
+        for (Direction direction : Direction.Plane.HORIZONTAL) {
+            var adjacent = separated.roomAt(reference.relative(direction));
+            if (houses.containsKey(adjacent)) throw failure("unresolved_entrance_axis", reference);
+        }
+        return fallback;
     }
 
     private static void validateDoor(BlockPos pos, Function<BlockPos, BlockState> stateAt) {

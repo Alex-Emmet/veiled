@@ -1,0 +1,80 @@
+package net.methanium.veiled.client.navigation;
+
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import java.util.*;
+import net.methanium.veiled.navigation.*;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
+
+/** Tracks normalized local block snapshots and only revalidates edges near changed cells. */
+final class ClientNavigationObstacleTracker {
+    record Update(NavigationObstacles obstacles, Map<NavigationEdge, Boolean> edgeChanges) {}
+    private final Long2ObjectOpenHashMap<BlockState> previous = new Long2ObjectOpenHashMap<>();
+    private final Map<NavigationEdge, Boolean> blocked = new IdentityHashMap<>();
+    Update update(ClientLevel level, BlockPos center, PreparedNavigationGraph prepared) {
+        NavigationGraph graph = prepared.graph();
+        var current = new Long2ObjectOpenHashMap<BlockState>();
+        var obstacles = new ArrayList<net.minecraft.world.phys.AABB>();
+        var changed = new HashSet<Long>();
+        for (BlockPos pos : BlockPos.betweenClosed(center.offset(-3, -2, -3), center.offset(3, 4, 3))) {
+            if (!level.hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) continue;
+            BlockState state = level.getBlockState(pos);
+            current.put(pos.asLong(), state);
+            if (!previous.containsKey(pos.asLong()) || !Objects.equals(previous.get(pos.asLong()), state)) changed.add(pos.asLong());
+            var kind = NavigationBlockPolicy.classify(level, pos, state);
+            if (kind == NavigationBlockPolicy.Kind.AIR || kind == NavigationBlockPolicy.Kind.CARPET) continue;
+            if (kind == NavigationBlockPolicy.Kind.HAZARD) { obstacles.add(new net.minecraft.world.phys.AABB(pos)); continue; }
+            if (kind == NavigationBlockPolicy.Kind.DOOR) state = state.setValue(net.minecraft.world.level.block.DoorBlock.OPEN, true);
+            for (var shape : state.getCollisionShape(level, pos, net.minecraft.world.phys.shapes.CollisionContext.empty()).toAabbs())
+                obstacles.add(shape.move(pos));
+        }
+        var candidates = Collections.newSetFromMap(new IdentityHashMap<NavigationEdge, Boolean>());
+        Vec3 centerPosition = Vec3.atCenterOf(center);
+        for (int node : prepared.spatialIndex().within(graph, centerPosition, 7)) {
+            for (var edge : graph.adjacency().get(node)) {
+                if (!insideObservedVolume(level, graph, edge, center)) continue;
+                if (!blocked.containsKey(edge) || changed.stream().anyMatch(key -> intersects(edge, graph,
+                        BlockPos.of(key)))) candidates.add(edge);
+            }
+        }
+        var overlay = new NavigationObstacles(obstacles);
+        var updates = new IdentityHashMap<NavigationEdge, Boolean>();
+        for (var edge : candidates) {
+            Vec3 from = graph.nodes().get(edge.from()).position();
+            boolean nextBlocked = !overlay.allows(from, edge.passage());
+            Boolean old = blocked.put(edge, nextBlocked);
+            if (old == null || old != nextBlocked) updates.put(edge, nextBlocked);
+        }
+        previous.clear(); previous.putAll(current);
+        return new Update(overlay, Collections.unmodifiableMap(updates));
+    }
+
+    private static boolean insideObservedVolume(ClientLevel level, NavigationGraph graph, NavigationEdge edge, BlockPos center) {
+        double minX = graph.nodes().get(edge.from()).position().x, maxX = minX;
+        double minY = graph.nodes().get(edge.from()).position().y, maxY = minY;
+        double minZ = graph.nodes().get(edge.from()).position().z, maxZ = minZ;
+        for (Vec3 point : edge.passage()) {
+            minX = Math.min(minX, point.x); maxX = Math.max(maxX, point.x);
+            minY = Math.min(minY, point.y); maxY = Math.max(maxY, point.y);
+            minZ = Math.min(minZ, point.z); maxZ = Math.max(maxZ, point.z);
+        }
+        if (!(minX - .3 >= center.getX() - 3 && maxX + .3 <= center.getX() + 4
+            && minZ - .3 >= center.getZ() - 3 && maxZ + .3 <= center.getZ() + 4
+            && minY >= center.getY() - 2 && maxY + 1.8 <= center.getY() + 5)) return false;
+        int minChunkX = ((int) Math.floor(minX - .3)) >> 4, maxChunkX = ((int) Math.floor(maxX + .3)) >> 4;
+        int minChunkZ = ((int) Math.floor(minZ - .3)) >> 4, maxChunkZ = ((int) Math.floor(maxZ + .3)) >> 4;
+        for (int x = minChunkX; x <= maxChunkX; x++) for (int z = minChunkZ; z <= maxChunkZ; z++)
+            if (!level.hasChunk(x, z)) return false;
+        return true;
+    }
+
+    private static boolean intersects(NavigationEdge edge, NavigationGraph graph, BlockPos pos) {
+        var bounds = new net.minecraft.world.phys.AABB(pos).inflate(.3, 1.8, .3);
+        var from = graph.nodes().get(edge.from()).position();
+        var passageBounds = new net.minecraft.world.phys.AABB(from, from);
+        for (Vec3 point : edge.passage()) passageBounds = passageBounds.minmax(new net.minecraft.world.phys.AABB(point, point));
+        return bounds.intersects(passageBounds);
+    }
+}

@@ -65,7 +65,9 @@ public final class PortalAccessGameTests {
                 net.methanium.veiled.game.AcousticSessionFixture.phase(session, net.methanium.veiled.game.MatchPhase.FREE_DAY);
                 var access = new MatchPortalAccessService(session, topology, level);
                 level.setBlock(pos, published, 2);
-                var states = new net.methanium.veiled.acoustic.access.MatchPortalStateController(level, topology, access.ownership());
+                var houseRooms = Set.of(topology.nightRooms().roomAt(inside));
+                new net.methanium.veiled.acoustic.access.MatchPortalGeometryPreparer().normalize(level, topology, houseRooms);
+                var states = new net.methanium.veiled.acoustic.access.MatchPortalStateController(level, topology, access.ownership(), houseRooms);
                 try {
                     states.synchronize(net.methanium.veiled.game.MatchPhase.FREE_DAY);
                     manager.startup.activeMatch = new MatchStartupCoordinator.ActiveMatch(session, prepared, access, states);
@@ -143,6 +145,8 @@ public final class PortalAccessGameTests {
             level.setBlockAndUpdate(door.below(), Blocks.STONE.defaultBlockState());
             level.setBlock(door, lower, 2);
             level.setBlock(door.above(), upper, 2);
+            var houseRooms = Set.copyOf(prepared.positions().houseRooms().values());
+            new net.methanium.veiled.acoustic.access.MatchPortalGeometryPreparer().normalize(level, topology, houseRooms);
             for (var player : List.of(alice, bob, guest)) player.setPos(right.getX() + 2.5, right.getY(), right.getZ() + 0.5);
             for (var pos : List.of(door, door.above())) {
                 var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.EAST, pos, false);
@@ -215,13 +219,14 @@ public final class PortalAccessGameTests {
             bob.setGameMode(net.minecraft.world.level.GameType.ADVENTURE);
             helper.assertTrue(access.knock(bob, door), "Participant inside the doorway can knock");
             helper.assertTrue(insideSounds.size() == 2, "Inside knocker receives one sound without duplicate room delivery");
-            helper.assertTrue(outsideSounds.size() == 1, "Exterior participant receives no other player's private knock");
+            helper.assertTrue(outsideSounds.size() == 2, "Exterior participant in a connected acoustic room receives the knock");
             helper.assertTrue(net.minecraft.core.registries.BuiltInRegistries.SOUND_EVENT.getKey(
                 net.methanium.veiled.VeiledSounds.DOOR_KNOCK.value()).equals(net.methanium.veiled.Veiled.id("door_knock")),
                 "Knock sound must use the sound-event registry");
             level.setBlock(door, lower.setValue(BlockStateProperties.OPEN, true), 2);
             level.setBlock(door.above(), upper.setValue(BlockStateProperties.OPEN, true), 2);
-            states = new net.methanium.veiled.acoustic.access.MatchPortalStateController(level, topology, access.ownership());
+            new net.methanium.veiled.acoustic.access.MatchPortalGeometryPreparer().normalize(level, topology, houseRooms);
+            states = new net.methanium.veiled.acoustic.access.MatchPortalStateController(level, topology, access.ownership(), houseRooms);
             manager.startup.activeMatch = new MatchStartupCoordinator.ActiveMatch(session, prepared, access, states);
             states.synchronize(net.methanium.veiled.game.MatchPhase.FREE_DAY);
             var beforeRedstone = level.getBlockState(door);

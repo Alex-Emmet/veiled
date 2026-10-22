@@ -18,7 +18,7 @@ public record CapturedMapGeometry(MapDefinition definition, Map<Long, AcousticSe
     @Override public BlockState getBlockState(BlockPos pos) {
         var state = rawState(pos);
         if (state.is(net.methanium.veiled.block.VeiledBlocks.ROOM_BORDER)) return Blocks.AIR.defaultBlockState();
-        return state.hasBlockEntity() ? Blocks.BEDROCK.defaultBlockState() : state;
+        return state;
     }
     BlockState rawState(BlockPos pos) {
         var section = sections.get(SectionPos.asLong(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4));

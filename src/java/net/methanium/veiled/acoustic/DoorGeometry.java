@@ -11,14 +11,22 @@ public final class DoorGeometry {
 
     /** Select facing by the closed collision plate, preserving half, hinge and material properties. */
     public static BlockState boundaryState(BlockState state, Direction exterior) {
-        if (!(state.getBlock() instanceof DoorBlock) || !exterior.getAxis().isHorizontal())
-            throw new IllegalArgumentException("Doors require a horizontal exterior face");
+        return state.setValue(DoorBlock.FACING, alignedFacing(state, exterior))
+            .setValue(DoorBlock.OPEN, false);
+    }
+
+    public static Direction alignedFacing(BlockState state, Direction exterior) {
+        if (!(state.getBlock() instanceof DoorBlock)) throw new IllegalArgumentException("Block is not a door");
+        if (!exterior.getAxis().isHorizontal()) throw new IllegalArgumentException("Door exterior must be horizontal");
         var closed = state.setValue(DoorBlock.OPEN, false);
         for (var facing : Direction.Plane.HORIZONTAL) {
-            var candidate = closed.setValue(DoorBlock.FACING, facing);
-            if (blockedFace(candidate) == exterior) return candidate;
+            if (blockedFace(closed.setValue(DoorBlock.FACING, facing)) == exterior) return facing;
         }
-        throw new IllegalArgumentException("Door collision cannot represent boundary " + exterior);
+        throw new IllegalArgumentException("No physical door facing represents " + exterior);
+    }
+
+    public static BlockState alignedState(BlockState state, Direction exterior) {
+        return state.setValue(DoorBlock.FACING, alignedFacing(state, exterior));
     }
 
     public static Direction blockedFace(BlockState state) {

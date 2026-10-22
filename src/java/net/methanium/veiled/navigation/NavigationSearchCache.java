@@ -8,6 +8,7 @@ public final class NavigationSearchCache {
     private NavigationSearchKey missingStart;
     private Vec3 missingPosition;
     public boolean unreachable() { return unreachable != null; }
+    public boolean unavailable() { return unreachable != null || missingStart != null; }
     public boolean blocks(NavigationSearchKey key, Vec3 position) {
         return key.equals(unreachable) || key.equals(missingStart) && missingPosition.distanceToSqr(position) < .25;
     }

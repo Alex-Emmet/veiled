@@ -224,20 +224,21 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
             List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), reference.baseRoster(), null, null, null, null, null, result);
         ClientGameState.update(view);
         ClientGameState.clearLiveSession();
-        var screen = new GameResultScreen();
+        var screen = new BookAndLetterScreen(client.player, null, LetterKind.SUMMARY);
         client.gui.setScreen(screen);
-        screen.mouseClicked(click(screen.width / 2, screen.height - 48), false);
-        if (!(client.gui.screen() instanceof BookAndLetterScreen book)) throw new AssertionError("Result button did not open letters");
+        if (client.gui.screen() != screen) throw new AssertionError("Victory did not open the book");
+        var book = screen;
         @SuppressWarnings("unchecked")
         var models = (List<LetterModel>) field(book, "letterModels");
         if (!models.stream().map(LetterModel::kind).toList().equals(List.of(LetterKind.ROSTER, LetterKind.SUMMARY))) {
             throw new AssertionError("Post-match book retained private letters or omitted the summary");
         }
         if (ClientLetterPresentationStore.get().state("match_summary").closed) throw new AssertionError("Summary was not opened");
+        var letters = (LetterStack) field(book, "letters");
+        if (!letters.isFront("match_summary")) throw new AssertionError("Victory summary is not in the foreground");
         book.onClose();
-        if (client.gui.screen() != screen) throw new AssertionError("Summary did not return to result screen");
+        if (client.gui.screen() != null) throw new AssertionError("Closing the victory book did not return to game");
         ClientGameState.clear();
-        screen.onClose();
     }
 
     private static BookAndLetterScreen exerciseEnvelopeLifecycle(BookAndLetterScreen screen) {

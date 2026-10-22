@@ -92,8 +92,8 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
         if (game != null) presentation.setMatch(game.matchId());
         else if (result == null) presentation.setMatch(null);
         letterModels = LetterModelFactory.build(view, game, result);
-        presentation.reconcile(letterModels);
-        String requestedId = null;
+        List<String> newlyAdded = presentation.reconcile(letterModels);
+        String requestedId = newlyAdded.isEmpty() ? null : newlyAdded.getLast();
         if (initialLetter != null) {
             var requested = letterModels.stream().filter(model -> model.kind() == initialLetter).findFirst();
             if (requested.isPresent()) {
@@ -106,9 +106,12 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
                 minecraft.gui.setScreen(new ClosedLetterSelectorScreen(this, closedModels(), this::openEnvelope)))
                 .bounds(0, 0, Math.min(width, 80), Math.min(height, 20)).build());
         refreshLetterLayout(requestedId);
-        if (requestedId != null) letters.bringToFront(requestedId);
-        letters.layout(bookLayout.letterArea(), font);
-        if (requestedId != null && maximumOpenLetters() == 0) openEnvelope(requestedId);
+        if (requestedId != null) {
+            if (maximumOpenLetters() > 0) {
+                letters.bringToFront(requestedId);
+                letters.layout(bookLayout.letterArea(), font);
+            } else openEnvelope(requestedId);
+        }
     }
 
     private List<LetterModel> openModels() {

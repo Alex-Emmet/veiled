@@ -33,8 +33,8 @@ public final class VeiledNetworking {
     public static void registerPayloadTypes() {
         PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.KnockDoorPayload.TYPE,
             net.methanium.veiled.network.payload.KnockDoorPayload.CODEC);
-        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.KnockTargetsPayload.TYPE,
-            net.methanium.veiled.network.payload.KnockTargetsPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.KnockAvailabilityPayload.TYPE,
+            net.methanium.veiled.network.payload.KnockAvailabilityPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.NavigationManifestPayload.TYPE,
             net.methanium.veiled.network.payload.NavigationManifestPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.NavigationGraphFragmentPayload.TYPE,

@@ -115,11 +115,14 @@ final class LetterStack {
             var visible = visibleTextBounds(placed);
             var collector = graphics.textRenderer(placed == exposed
                 ? GuiGraphicsExtractor.HoveredTextEffects.TOOLTIP_ONLY : GuiGraphicsExtractor.HoveredTextEffects.NONE);
+            boolean renderedText = false;
             for (var span : placed.letter().text().spans()) {
                 int y = visible.top() + (span.line() - scroll(placed)) * lineHeight;
                 if (y < visible.top() || y + lineHeight > visible.bottom()) continue;
                 collector.accept(visible.left() + span.x(), y, span.text());
+                renderedText = true;
             }
+            if (placed == placements.getLast() && renderedText) presentation.state(placed.model().id()).markRead();
             graphics.pose().popMatrix();
         }
     }

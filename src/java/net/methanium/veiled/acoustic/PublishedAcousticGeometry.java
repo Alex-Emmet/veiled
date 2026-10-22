@@ -45,6 +45,7 @@ public final class PublishedAcousticGeometry {
     public FaceMask blockedFacesAt(int index) {
         if (mediumAt(index) == null) return FaceMask.ALL;
         var portal = portalsByIndex.get(index);
+        if (portal != null && portal.decorative()) return FaceMask.NONE;
         return portal != null ? FaceMask.blocking(portal.referenceFace()) : FaceMask.NONE;
     }
 

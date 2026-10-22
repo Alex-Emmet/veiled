@@ -21,7 +21,15 @@ public final class ClientNavigationService {
         new ArrayBlockingQueue<>(1), task -> { var thread = new Thread(task, "Veiled-Client-Navigation"); thread.setDaemon(true); return thread; },
         new ThreadPoolExecutor.AbortPolicy());
     private static PreparedNavigationGraph graph;
+    private static NavigationPortalEdgeIndex portalEdges;
+    private static ClientNavigationObstacleTracker obstacleTracker;
     private static final NavigationSearchCache searchCache = new NavigationSearchCache();
+    private record PlannerState(long epoch, Destination destination, DStarLitePlanner planner,
+            NavigationAccessSnapshot access) {}
+    private static final java.util.concurrent.atomic.AtomicLong plannerEpoch = new java.util.concurrent.atomic.AtomicLong();
+    // Read and written only by the navigation worker.
+    private static PlannerState plannerState;
+    private static final NavigationRouteProgress progress = new NavigationRouteProgress();
     private static UUID match;
     private static String dimension;
     private static NavigationAccessSnapshot access = new NavigationAccessSnapshot(0, false, Set.of());
@@ -29,28 +37,37 @@ public final class ClientNavigationService {
         task -> Minecraft.getInstance().execute(task));
     private static Destination destination;
     private static NavigationRoute route = NavigationRoute.EMPTY;
+    private static NavigationRoutePlan routePlan;
     private static int nextWaypoint, tick, retryAt;
+    private static boolean accessDirty;
     private ClientNavigationService() {}
-    public static boolean noRouteAvailable() { return searchCache.unreachable(); }
+    public static boolean noRouteAvailable() { return searchCache.unavailable(); }
     static void register() {
         ClientTickEvents.END_CLIENT_TICK.register(ClientNavigationService::tick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> { clear(); worker.shutdownNow(); });
     }
     static void install(UUID matchId, String level, PreparedNavigationGraph next) {
-        invalidate(); graph = next; match = matchId; dimension = level;
+        invalidate(); graph = next; portalEdges = NavigationPortalEdgeIndex.build(next.graph());
+        obstacleTracker = new ClientNavigationObstacleTracker(); match = matchId; dimension = level;
     }
     static void access(NavigationAccessSnapshot next) {
         if (next.revision() <= access.revision()) return;
-        access = next; invalidate();
+        access = next;
+        accessDirty = true;
+        if (!next.permitted()) { route = NavigationRoute.EMPTY; routePlan = null; NavigationPathRenderer.clear(); }
+        else if (routePlan != null && routePlan.edges().stream().anyMatch(edge -> !next.allows(edge))) {
+            route = NavigationRoute.EMPTY; routePlan = null; NavigationPathRenderer.clear();
+        }
     }
     public static void clear() {
-        invalidate(); graph = null; match = null; dimension = null;
+        invalidate(); graph = null; portalEdges = null; obstacleTracker = null; match = null; dimension = null;
         access = new NavigationAccessSnapshot(0, false, Set.of());
     }
     private static void invalidate() {
         searches.cancel();
         searchCache.clear();
-        destination = null; route = NavigationRoute.EMPTY; nextWaypoint = 0; retryAt = 0;
+        destination = null; route = NavigationRoute.EMPTY; routePlan = null; nextWaypoint = 0; retryAt = 0;
+        plannerEpoch.incrementAndGet(); progress.reset();
         NavigationPathRenderer.clear();
     }
     private static void tick(Minecraft client) {
@@ -60,10 +77,11 @@ public final class ClientNavigationService {
         if (graph == null || client.player == null || client.level == null || view == null || target == null
                 || !view.matchId().equals(match) || !client.level.dimension().identifier().toString().equals(dimension)
                 || !target.levelId().equals(dimension) || target.arrivalTicksRemaining() <= 0
-                || !access.permitted() || !NavigationGuidancePolicy.active(target.kind(), view.phase())) {
+                || !NavigationGuidancePolicy.active(target.kind(), view.phase())) {
             if (destination != null || searches.searching()) invalidate();
             return;
         }
+        if (!access.permitted()) return;
         var position = client.player.position();
         var region = new PositionRegion(target.x(), target.y(), target.z(), 0, 0, target.radius());
         if (region.target().contains(position.x, position.y, position.z)) { if (destination != null) invalidate(); return; }
@@ -72,29 +90,57 @@ public final class ClientNavigationService {
         if (changed) { invalidate(); destination = next; }
         if (searches.searching() || tick < retryAt) return;
         var points = route.waypoints();
-        while (nextWaypoint + 1 < points.size() && position.distanceToSqr(points.get(nextWaypoint + 1)) < .64) nextWaypoint++;
+        progress.update(route, position);
+        nextWaypoint = progress.segmentIndex();
+        NavigationPathRenderer.progress(nextWaypoint);
         boolean deviated = false;
         NavigationObstacles obstacles = null;
-        if (!points.isEmpty() && tick % 10 == 0) {
-            double distance = Double.POSITIVE_INFINITY;
-            for (int i = nextWaypoint; i + 1 < Math.min(points.size(), nextWaypoint + 5); i++)
-                distance = Math.min(distance, segmentDistance(position, points.get(i), points.get(i + 1)));
-            deviated = distance > 2.25;
-            obstacles = captureObstacles(client);
-            if (!obstacles.allows(position, points.subList(Math.min(nextWaypoint + 1, points.size()), Math.min(points.size(), nextWaypoint + 4)))) {
+        Map<NavigationEdge, Boolean> obstacleChanges = Map.of();
+        if (tick % 10 == 0) {
+            if (!points.isEmpty()) {
+                double distance = Double.POSITIVE_INFINITY;
+                for (int i = nextWaypoint; i + 1 < Math.min(points.size(), nextWaypoint + 5); i++)
+                    distance = Math.min(distance, segmentDistance(position, points.get(i), points.get(i + 1)));
+                deviated = distance > 2.25;
+            }
+            var obstacleUpdate = obstacleTracker.update(client.level, client.player.blockPosition(), graph);
+            obstacles = obstacleUpdate.obstacles();
+            obstacleChanges = obstacleUpdate.edgeChanges();
+            if (routePlan != null && obstacleChanges.entrySet().stream()
+                    .anyMatch(change -> change.getValue() && routePlan.edges().contains(change.getKey()))) {
+                route = NavigationRoute.EMPTY;
+                routePlan = null;
+                deviated = true;
+                NavigationPathRenderer.clear();
+            }
+            if (!points.isEmpty() && !obstacles.allows(position, points.subList(Math.min(nextWaypoint + 1, points.size()), Math.min(points.size(), nextWaypoint + 4)))) {
                 deviated = true;
                 NavigationPathRenderer.clear();
             }
         }
-        if (!changed && !points.isEmpty() && !deviated) {
+        if (!changed && !points.isEmpty() && !deviated && !accessDirty && obstacleChanges.isEmpty()) {
             net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
                 net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_ROUTE_CACHE_HITS, 1);
             return;
         }
         var immutableGraph = graph; var immutableAccess = access;
-        var immutableObstacles = obstacles == null ? captureObstacles(client) : obstacles;
+        var immutablePortalEdges = portalEdges;
+        if (obstacles == null) {
+            var obstacleUpdate = obstacleTracker.update(client.level, client.player.blockPosition(), graph);
+            obstacles = obstacleUpdate.obstacles();
+            obstacleChanges = obstacleUpdate.edgeChanges();
+        }
+        var immutableObstacles = obstacles;
+        var immutableObstacleChanges = obstacleChanges;
         int start = graph.spatialIndex().nearest(graph.graph(), position, immutableObstacles);
         var key = new NavigationSearchKey(match, graph.graph().revision(), access.revision(), target.kind(), region, start, immutableObstacles);
+        if (start < 0) {
+            if (!searchCache.blocks(key, position)) searchCache.remember(key, position, new NavigationSearchResult.NoStartingNode());
+            route = NavigationRoute.EMPTY; routePlan = null;
+            NavigationPathRenderer.clear();
+            retryAt = tick + 20;
+            return;
+        }
         if (searchCache.blocks(key, position)) {
             net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
                 net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_UNREACHABLE_CACHE_HITS, 1);
@@ -104,20 +150,73 @@ public final class ClientNavigationService {
         searchCache.clear();
         var requestDestination = destination;
         var phase = view.phase(); var matchId = match;
-        searches.request(() -> new NavigationGraphPathfinder().search(immutableGraph, immutableAccess, position, region, immutableObstacles), completed -> {
-            if (!requestDestination.equals(destination) || immutableGraph != graph || immutableAccess != access) return;
-            searchCache.remember(key, position, completed);
-            nextWaypoint = 0; retryAt = tick + 40;
-            if (completed instanceof NavigationSearchResult.Found found) {
-                route = found.route();
-                NavigationPathRenderer.update(new NavigationRoutePayload(matchId, phase, target, route));
+        var requestStart = start;
+        long requestEpoch = plannerEpoch.get();
+        searches.request(() -> {
+            var state = plannerState;
+            if (state == null || state.epoch() != requestEpoch || !requestDestination.equals(state.destination())) {
+                var nextPlanner = new DStarLitePlanner(immutableGraph, region, requestStart, immutableAccess);
+                plannerState = new PlannerState(requestEpoch, requestDestination, nextPlanner, immutableAccess);
+                state = plannerState;
             } else {
-                route = NavigationRoute.EMPTY; NavigationPathRenderer.clear();
+                state.planner().moveStart(requestStart);
+                if (!state.access().equals(immutableAccess)) {
+                    var changedEdges = immutablePortalEdges.affected(state.access(), immutableAccess);
+                    state.planner().access(immutableAccess, changedEdges);
+                    net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
+                        net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_EDGE_COST_CHANGES, changedEdges.size());
+                    state = new PlannerState(state.epoch(), state.destination(), state.planner(), immutableAccess);
+                    plannerState = state;
+                }
+            }
+            for (var change : immutableObstacleChanges.entrySet())
+                state.planner().obstruction(change.getKey(), change.getValue());
+            if (!immutableObstacleChanges.isEmpty())
+                net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
+                    net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_EDGE_COST_CHANGES,
+                    immutableObstacleChanges.size());
+            return state.planner().repairAndExtract(net.methanium.veiled.config.ConfigStore.loadNavigationSettings().maxVisitedNodes());
+        }, completed -> {
+            if (!requestDestination.equals(destination) || immutableGraph != graph || immutableAccess != access) return;
+            if (completed instanceof NavigationSearchResult.Incomplete) { retryAt = tick + 1; return; }
+            accessDirty = false;
+            nextWaypoint = 0; retryAt = 0;
+            if (completed instanceof NavigationSearchResult.Found found) {
+                var player = Minecraft.getInstance().player;
+                if (player == null || player.position().distanceToSqr(position) > 64) return;
+                var currentPosition = player.position();
+                var plan = found.plan();
+                var candidateProgress = new NavigationRouteProgress();
+                candidateProgress.update(plan.rawRoute(), currentPosition);
+                if (candidateProgress.distanceSquared() > 2.25) {
+                    route = NavigationRoute.EMPTY;
+                    routePlan = null;
+                    NavigationPathRenderer.clear();
+                    return;
+                }
+                var level = Minecraft.getInstance().level;
+                if (level == null) return;
+                var validator = new ClientNavigationShortcutValidator(level,
+                    immutableGraph.graph(), immutableAccess);
+                route = new NavigationRouteSmoother().smooth(plan.rawRoute(), validator::canWalk);
+                plan = new NavigationRoutePlan(plan.nodeIds(), plan.edges(), plan.rawRoute(), route);
+                routePlan = plan;
+                net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
+                    net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_ROUTE_REBUILDS, 1);
+                progress.reset();
+                progress.update(route, currentPosition);
+                nextWaypoint = progress.segmentIndex();
+                NavigationPathRenderer.update(new NavigationRoutePayload(matchId, phase, target, route));
+                NavigationPathRenderer.progress(nextWaypoint);
+                searchCache.remember(key, position, new NavigationSearchResult.Found(plan));
+            } else {
+                searchCache.remember(key, position, completed);
+                route = NavigationRoute.EMPTY; routePlan = null; NavigationPathRenderer.clear();
             }
         }, failure -> {
             net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
                 net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_SEARCH_FAILURES, 1);
-            route = NavigationRoute.EMPTY; retryAt = tick + 40; NavigationPathRenderer.clear();
+            route = NavigationRoute.EMPTY; routePlan = null; retryAt = tick + 40; NavigationPathRenderer.clear();
             net.methanium.veiled.Veiled.LOGGER.warn("Navigation search failed", failure);
         });
     }
@@ -125,23 +224,5 @@ public final class ClientNavigationService {
         Vec3 delta = b.subtract(a);
         double fraction = delta.lengthSqr() == 0 ? 0 : Math.clamp(point.subtract(a).dot(delta) / delta.lengthSqr(), 0, 1);
         return point.distanceToSqr(a.add(delta.scale(fraction)));
-    }
-    private static NavigationObstacles captureObstacles(Minecraft client) {
-        var center = client.player.blockPosition();
-        var boxes = new ArrayList<net.minecraft.world.phys.AABB>();
-        var context = net.minecraft.world.phys.shapes.CollisionContext.of(client.player);
-        for (var pos : net.minecraft.core.BlockPos.betweenClosed(center.offset(-3, -2, -3), center.offset(3, 4, 3))) {
-            if (!client.level.hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) continue;
-            var state = client.level.getBlockState(pos);
-            if (state.isAir()) continue;
-            if (state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock door && door.type().canOpenByHand())
-                state = state.setValue(net.minecraft.world.level.block.DoorBlock.OPEN, true);
-            if (!state.getFluidState().isEmpty() || state.is(net.minecraft.world.level.block.Blocks.FIRE)
-                    || state.is(net.minecraft.world.level.block.Blocks.SOUL_FIRE) || state.is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK)
-                    || state.is(net.minecraft.world.level.block.Blocks.CACTUS) || state.is(net.minecraft.world.level.block.Blocks.POWDER_SNOW)) {
-                boxes.add(new net.minecraft.world.phys.AABB(pos).expandTowards(0, .05, 0));
-            } else for (var box : state.getCollisionShape(client.level, pos, context).toAabbs()) boxes.add(box.move(pos));
-        }
-        return new NavigationObstacles(boxes);
     }
 }

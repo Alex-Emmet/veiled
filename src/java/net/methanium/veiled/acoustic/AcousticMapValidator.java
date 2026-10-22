@@ -38,7 +38,11 @@ public final class AcousticMapValidator {
             Integer previous = houses.putIfAbsent(room, i);
             if (previous != null) issues.add(error("shared_house_room", "acoustics.houses", pos,
                 Integer.toString(previous), Integer.toString(i)));
-            if (leakingRooms.contains(room.value())) issues.add(error("house_room_leak", "acoustics.houses", pos, Integer.toString(i)));
+            if (leakingRooms.contains(room.value())) {
+                issues.add(error("house_room_leak", "acoustics.houses", pos, Integer.toString(i)));
+                net.methanium.veiled.Veiled.LOGGER.warn("Acoustic house leak for {}@{}: slot={}, anchor={}, room={}",
+                    map.id(), map.revision(), i, pos.toShortString(), room);
+            }
         }
         for (var border : topology.roomBorderPositions()) {
             if (!separatesRooms(topology, border)) issues.add(error("ineffective_room_border", "acoustics.borders", border));
@@ -51,10 +55,16 @@ public final class AcousticMapValidator {
             if (connected.isEmpty()) issues.add(error("orphan_portal", "acoustics.portals", portal.position()));
             var inside = topology.nightRooms().roomAt(portal.position());
             var outside = topology.nightRooms().roomAt(portal.position().relative(portal.referenceFace()));
-            if (connected.stream().anyMatch(houses::containsKey)) {
+            if (!portal.decorative() && connected.stream().anyMatch(houses::containsKey)) {
+                // Door halves share one logical entrance. One half can face solid blocks.
                 if (connected.size() != 2 || inside == null || outside == null || inside.equals(outside)
-                        || !houses.containsKey(inside))
+                        || !houses.containsKey(inside)) {
                     issues.add(error("invalid_entrance_boundary", "acoustics.portals", portal.position()));
+                    net.methanium.veiled.Veiled.LOGGER.warn(
+                        "Invalid acoustic entrance for {}@{}: position={}, kind={}, half={}, classification={}, face={}, cellRoom={}, faceRoom={}, connectedRooms={}, ownedSlots={}",
+                        map.id(), map.revision(), portal.position().toShortString(), portal.kind(), portal.doorHalf(),
+                        portal.classification(), portal.referenceFace(), inside, outside, connected, houses);
+                }
             }
             if (portal.kind() == PortalKind.DOOR) {
                 var half = portal.doorHalf();
@@ -62,7 +72,12 @@ public final class AcousticMapValidator {
                     ? topology.portalAt(portal.position().below()) : topology.portalAt(portal.position().above());
                 if (half == null || other == null || other.kind() != PortalKind.DOOR || other.doorHalf() == half
                         || other.referenceFace() != portal.referenceFace()
+                        || other.classification() != portal.classification()
                         || inside == null || !inside.equals(topology.nightRooms().roomAt(other.position())))
+                    issues.add(error("malformed_door", "acoustics.portals", portal.position(),
+                        Integer.toString(portal.position().getX()), Integer.toString(portal.position().getY()),
+                        Integer.toString(portal.position().getZ())));
+                if (connected.stream().anyMatch(houses::containsKey) && !validDoorPair(topology, portal))
                     issues.add(error("malformed_door", "acoustics.portals", portal.position(),
                         Integer.toString(portal.position().getX()), Integer.toString(portal.position().getY()),
                         Integer.toString(portal.position().getZ())));
@@ -74,11 +89,38 @@ public final class AcousticMapValidator {
                     && topology.portalAt(new BlockPos(grid.xAt(i), grid.yAt(i), grid.zAt(i))) == null)
                 issues.add(error("portal_geometry_missing", "acoustics.portals", new BlockPos(grid.xAt(i), grid.yAt(i), grid.zAt(i))));
         }
+        net.methanium.veiled.Veiled.LOGGER.info("Acoustic validation for {}@{}: houses={}, portals={}, issues={}",
+            map.id(), map.revision(), houses.size(), topology.portals().size(), issues.size());
+        for (var issue : issues)
+            net.methanium.veiled.Veiled.LOGGER.warn("Acoustic validation issue for {}@{}: {}",
+                map.id(), map.revision(), issue.diagnostic());
         return new ValidationReport(issues);
+    }
+
+    private static boolean validDoorPair(AcousticTopology topology, PortalDescriptor portal) {
+        if (portal.doorHalf() == null) return false;
+        BlockPos otherPos = portal.doorHalf() == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER
+            ? portal.position().below() : portal.position().above();
+        var other = topology.portalAt(otherPos);
+        if (other == null || other.kind() != PortalKind.DOOR || other.doorHalf() == portal.doorHalf()
+                || other.referenceFace() != portal.referenceFace()) return false;
+        var rooms = topology.nightRooms();
+        var inside = rooms.roomAt(portal.position());
+        var otherInside = rooms.roomAt(otherPos);
+        var outside = rooms.roomAt(portal.position().relative(portal.referenceFace()));
+        var otherOutside = rooms.roomAt(otherPos.relative(portal.referenceFace()));
+        return inside != null && inside.equals(otherInside) && outside != null
+            && outside.equals(otherOutside) && !inside.equals(outside);
     }
 
     private static Set<Integer> boundaryRooms(MapDefinition map, AcousticTopology topology) {
         Set<Integer> rooms = new HashSet<>();
+        Set<Integer> houseRooms = new HashSet<>();
+        for (var slot : map.playerSlots()) {
+            if (slot.house() == null) continue;
+            var room = topology.locateRoom(slot.house());
+            if (room != null) houseRooms.add(room.value());
+        }
         var grid = topology.grid();
         var directions = Direction.values();
         for (int index = 0; index < grid.cellCount(); index++) {
@@ -89,7 +131,12 @@ public final class AcousticMapValidator {
                 int neighbor = grid.neighbor(index, direction);
                 // Compilation clips X/Z using integer cell coordinates, so validation uses the same convention.
                 if (neighbor < 0 || !map.playArea().contains(grid.xAt(neighbor), grid.zAt(neighbor))) {
-                    rooms.add(room);
+                    if (rooms.add(room) && houseRooms.contains(room))
+                        net.methanium.veiled.Veiled.LOGGER.info(
+                            "Acoustic room reaches boundary for {}@{}: room={}, cell={}, direction={}, outsideGrid={}",
+                            map.id(), map.revision(), room,
+                            new BlockPos(grid.xAt(index), grid.yAt(index), grid.zAt(index)).toShortString(),
+                            direction, neighbor < 0);
                     break;
                 }
             }

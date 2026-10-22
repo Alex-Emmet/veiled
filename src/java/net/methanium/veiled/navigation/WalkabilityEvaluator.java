@@ -48,7 +48,13 @@ public final class WalkabilityEvaluator {
 
     private boolean swept(Vec3 a, Vec3 b, Vec3 from, Vec3 to) {
         AABB bounds = body(a).minmax(body(b));
-        return world.loaded(bounds) && world.collisions(bounds, from, to).stream().noneMatch(shape -> shape.intersects(bounds));
+        var candidates = world.collisions(bounds, from, to);
+        int steps = Math.max(1, (int) Math.ceil(a.distanceTo(b) / .25));
+        for (int i = 0; i <= steps; i++) {
+            AABB player = body(a.lerp(b, i / (double) steps));
+            if (!world.loaded(player) || candidates.stream().anyMatch(shape -> shape.intersects(player))) return false;
+        }
+        return true;
     }
 
     /** Intermediate waypoints keep the trail above steps and jump obstacles. */

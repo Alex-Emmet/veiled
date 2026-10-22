@@ -11,18 +11,17 @@ final class LetterPresentationState {
 
     LetterPresentationState(boolean initiallyClosed) {
         closed = initiallyClosed;
-        unread = initiallyClosed;
+        unread = true;
     }
 
     void observe(LetterModel model) {
-        if (lastContent != null && !lastContent.equals(model.paragraphs())) unread = closed;
+        if (lastContent != null && !lastContent.equals(model.paragraphs())) unread = true;
         lastContent = model.paragraphs();
     }
 
     void open() {
         closed = false;
         pinned = false;
-        unread = false;
     }
 
     void close() {

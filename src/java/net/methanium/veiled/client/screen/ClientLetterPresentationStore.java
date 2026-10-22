@@ -26,16 +26,26 @@ public final class ClientLetterPresentationStore {
         }
     }
 
-    void reconcile(List<LetterModel> models) {
+    List<String> reconcile(List<LetterModel> models) {
         var ids = models.stream().map(LetterModel::id).collect(Collectors.toSet());
         states.keySet().retainAll(ids);
-        openOrder.removeIf(id -> !ids.contains(id));
+        openOrder.removeIf(id -> !ids.contains(id) || states.get(id).closed);
         for (var model : models) {
-            states.computeIfAbsent(model.id(), ignored -> new LetterPresentationState(switch (model.kind()) {
-                case ROLE, ROSTER -> false;
-                default -> true;
-            })).observe(model);
+            var state = states.get(model.id());
+            if (state != null && !state.closed && !openOrder.contains(model.id())) openOrder.add(model.id());
         }
+        var newlyAdded = new ArrayList<String>();
+        for (var model : models) {
+            var state = states.get(model.id());
+            if (state == null) {
+                state = new LetterPresentationState(false);
+                states.put(model.id(), state);
+                newlyAdded.add(model.id());
+                openOrder.add(model.id());
+            }
+            state.observe(model);
+        }
+        return List.copyOf(newlyAdded);
     }
 
     List<String> openOrder() { return List.copyOf(openOrder); }

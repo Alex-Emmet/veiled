@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -26,13 +25,12 @@ final class NavigationCollisionSnapshot implements WorldCollisionAdapter {
             && area.contains(box.minX, box.maxZ) && area.contains(box.maxX, box.minZ);
     }
     private Cell cell(BlockPos pos) {
-        if (geometry.getBlockState(pos).isAir()) return EMPTY;
         return cells.computeIfAbsent(pos.asLong(), ignored -> {
             var state = geometry.getBlockState(pos);
-            boolean hazardous = geometry.rawState(pos).hasBlockEntity() || !state.getFluidState().isEmpty() || state.is(Blocks.FIRE) || state.is(Blocks.SOUL_FIRE)
-                || state.is(Blocks.CACTUS) || state.is(Blocks.MAGMA_BLOCK) || state.is(Blocks.CAMPFIRE)
-                || state.is(Blocks.SOUL_CAMPFIRE) || state.is(Blocks.SWEET_BERRY_BUSH) || state.is(Blocks.POWDER_SNOW);
-            boolean door = state.getBlock() instanceof DoorBlock block && block.type().canOpenByHand();
+            var kind = NavigationBlockPolicy.classify(geometry, pos, state);
+            boolean hazardous = kind == NavigationBlockPolicy.Kind.HAZARD;
+            boolean door = kind == NavigationBlockPolicy.Kind.DOOR;
+            if (kind == NavigationBlockPolicy.Kind.AIR || kind == NavigationBlockPolicy.Kind.CARPET) return EMPTY;
             if (door) state = state.setValue(DoorBlock.OPEN, true);
             var shapes = hazardous ? List.of(new AABB(pos)) : state.getCollisionShape(geometry, pos, CollisionContext.empty())
                 .toAabbs().stream().map(box -> box.move(pos)).toList();

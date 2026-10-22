@@ -42,4 +42,17 @@ public final class NavigationSpatialIndex {
         }
         return best;
     }
+
+    public int[] within(NavigationGraph graph, Vec3 center, double radius) {
+        int chunkX = Mth.floor(center.x) >> 4, chunkZ = Mth.floor(center.z) >> 4;
+        int chunkRadius = (int) Math.ceil(radius / 16) + 1;
+        var result = new IntArrayList();
+        double radiusSquared = radius * radius;
+        for (int dx = -chunkRadius; dx <= chunkRadius; dx++) for (int dz = -chunkRadius; dz <= chunkRadius; dz++) {
+            int[] ids = byChunk.get(ChunkPos.pack(chunkX + dx, chunkZ + dz));
+            if (ids == null) continue;
+            for (int id : ids) if (graph.nodes().get(id).position().distanceToSqr(center) <= radiusSquared) result.add(id);
+        }
+        return result.toIntArray();
+    }
 }

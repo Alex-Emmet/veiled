@@ -12,6 +12,7 @@ public final class NavigationPathRenderer {
     private static NavigationRoutePayload guidance;
     private static int tick;
     private static double visibilityDistance;
+    private static int routeSegment;
 
     private NavigationPathRenderer() {}
 
@@ -22,7 +23,10 @@ public final class NavigationPathRenderer {
 
     public static void update(NavigationRoutePayload payload) {
         guidance = payload.route().waypoints().isEmpty() ? null : payload;
+        routeSegment = 0;
     }
+
+    public static void progress(int segmentIndex) { routeSegment = Math.max(routeSegment, segmentIndex); }
 
     public static void clear() { guidance = null; }
 
@@ -52,7 +56,7 @@ public final class NavigationPathRenderer {
         double dz = minecraft.player.getZ() - target.z();
         if (dx * dx + dz * dz <= target.radius() * target.radius()
                 && Math.abs(minecraft.player.getY() - target.y()) <= net.methanium.veiled.map.PositionRegion.DEFAULT_VERTICAL_TOLERANCE) return;
-        for (var point : GuidanceParticles.localRoute(guidance.route(), minecraft.player.position(), visibilityDistance)) {
+        for (var point : GuidanceParticles.localRoute(guidance.route(), routeSegment, minecraft.player.position(), visibilityDistance)) {
             minecraft.level.addParticle(ParticleTypes.END_ROD, point.x, point.y + 0.12, point.z, 0, 0, 0);
         }
     }

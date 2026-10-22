@@ -14,6 +14,7 @@ class EnvelopeDockTest {
     private EnvelopeDockLayout.Layout setup(int count, int width) {
         var models = EnvelopeDockLayoutTest.models(count);
         presentation.reconcile(models);
+        models.forEach(model -> presentation.state(model.id()).close());
         dock.reconcile(models, width, 360, HumanoidArm.RIGHT);
         return EnvelopeDockLayout.calculate(models, width, 360, HumanoidArm.RIGHT, 0);
     }

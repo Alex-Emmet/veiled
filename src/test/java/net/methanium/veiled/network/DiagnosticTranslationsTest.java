@@ -36,7 +36,8 @@ class DiagnosticTranslationsTest {
 
     @Test void compilerIssuesHaveTheExpectedArgumentCounts() throws Exception {
         var arguments = Map.ofEntries(
-            Map.entry("acoustic.ambiguous_entrance", 3), Map.entry("acoustic.malformed_door", 3),
+            Map.entry("acoustic.unresolved_entrance_axis", 3), Map.entry("acoustic.ambiguous_entrance_axis", 3),
+            Map.entry("acoustic.malformed_door", 3),
             Map.entry("acoustic.door_outside_bounds", 3), Map.entry("acoustic.geometry_invalid", 0),
             Map.entry("acoustic.house_anchor_missing", 1), Map.entry("acoustic.house_room_invalid", 1),
             Map.entry("acoustic.shared_house_room", 2), Map.entry("acoustic.house_room_leak", 1),

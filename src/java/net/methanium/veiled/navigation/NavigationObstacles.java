@@ -11,13 +11,9 @@ public record NavigationObstacles(List<AABB> boxes) {
     public boolean allows(Vec3 from, List<Vec3> passage) {
         Vec3 previous = from;
         for (var point : passage) {
-            AABB swept = body(previous).minmax(body(point));
-            if (boxes.stream().anyMatch(box -> box.intersects(swept))) return false;
+            if (!NavigationSweep.clear(previous, point, boxes, .6, 1.8)) return false;
             previous = point;
         }
         return true;
-    }
-    private AABB body(Vec3 feet) {
-        return new AABB(feet.x - .3, feet.y + .00001, feet.z - .3, feet.x + .3, feet.y + 1.8 - .00001, feet.z + .3);
     }
 }

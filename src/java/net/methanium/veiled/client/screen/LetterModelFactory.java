@@ -48,7 +48,7 @@ final class LetterModelFactory {
                     List.of(LetterTextTemplate.translated("ability.veiled.hydra_consensus.description", Map.of()))));
             }
         }
-        if (matchResult != null) result.add(summaryLetter(matchResult));
+        if (matchResult != null) result.add(summaryLetter(reference, matchResult));
         return List.copyOf(result);
     }
 
@@ -122,14 +122,27 @@ final class LetterModelFactory {
         }
     }
 
-    private static LetterModel summaryLetter(GameResultView result) {
+    private static LetterModel summaryLetter(BookReferenceView reference, GameResultView result) {
         List<LetterParagraph> paragraphs = new ArrayList<>();
         paragraphs.add(LetterTextTemplate.translated("letter.veiled.summary.winner", Map.of(
-            "team", LetterSpan.text(net.methanium.veiled.client.ClientText.team(result.winningTeam())))));
+            "team", LetterSpan.text(net.minecraft.network.chat.Component.translatable("team.veiled."
+                + result.winningTeam().toLowerCase(java.util.Locale.ROOT)).withStyle(
+                    net.methanium.veiled.client.VeiledRoleText.teamColor(result.winningTeam()))))));
         paragraphs.add(new LetterParagraph(List.of(LetterText.translated(result.descriptionTranslationKey()))));
         for (var player : result.players()) {
-            paragraphs.add(LetterTextTemplate.translated("letter.veiled.summary.player", Map.of(
-                "player", LetterText.raw(player.name()), "role", LetterSpan.text(GameResultText.roleAndStatus(player)))));
+            var status = LetterSpan.text(net.minecraft.network.chat.Component.translatable(
+                player.alive() ? "status.veiled.alive" : "status.veiled.dead").withStyle(
+                    player.alive() ? net.minecraft.ChatFormatting.DARK_GREEN : net.minecraft.ChatFormatting.DARK_RED));
+            var startingRole = LetterText.role(reference, player.startingRoleId());
+            var finalRole = LetterText.role(reference, player.finalRoleId());
+            if (player.startingRoleId().equals(player.finalRoleId())) {
+                paragraphs.add(LetterTextTemplate.translated("letter.veiled.summary.player", Map.of(
+                    "player", LetterText.raw(player.name()), "role", finalRole, "status", status)));
+            } else {
+                paragraphs.add(LetterTextTemplate.translated("letter.veiled.summary.player_transformed", Map.of(
+                    "player", LetterText.raw(player.name()), "starting_role", startingRole,
+                    "final_role", finalRole, "status", status)));
+            }
         }
         return new LetterModel("match_summary", LetterKind.SUMMARY, paragraphs);
     }

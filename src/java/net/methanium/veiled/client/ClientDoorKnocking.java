@@ -5,7 +5,7 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.event.player.AttackBlockCallback;
 import net.fabricmc.fabric.api.event.client.player.ClientPreAttackCallback;
 import net.methanium.veiled.network.payload.KnockDoorPayload;
-import net.methanium.veiled.network.payload.KnockTargetsPayload;
+import net.methanium.veiled.network.payload.KnockAvailabilityPayload;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.core.BlockPos;
@@ -15,14 +15,14 @@ import net.minecraft.world.phys.BlockHitResult;
 
 /** Only published match entrances need Adventure-mode attack forwarding. */
 public final class ClientDoorKnocking {
-    private static KnockTargetsPayload targets;
+    private static KnockAvailabilityPayload availability;
 
     private ClientDoorKnocking() {}
 
     public static void register() {
-        ClientPlayNetworking.registerGlobalReceiver(KnockTargetsPayload.TYPE,
-            (payload, context) -> context.client().execute(() -> targets = payload));
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> targets = null);
+        ClientPlayNetworking.registerGlobalReceiver(KnockAvailabilityPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> availability = payload));
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> availability = null);
         // Adventure's vanilla restriction runs before startDestroyBlock's attack callback in 26.3.
         ClientPreAttackCallback.EVENT.register((client, player, clicks) -> {
             if (clicks <= 0 || !(client.hitResult instanceof BlockHitResult hit)
@@ -35,8 +35,8 @@ public final class ClientDoorKnocking {
     }
 
     private static boolean canKnock(Player player, Level level, BlockPos pos) {
-        return level.isClientSide() && !player.isSpectator() && !player.mayBuild() && targets != null
-            && level.dimension().identifier().equals(targets.dimension()) && targets.targets().contains(pos)
+        return level.isClientSide() && !player.isSpectator() && !player.mayBuild() && availability != null
+            && availability.enabled() && level.dimension().identifier().equals(availability.dimension())
             && player.isWithinBlockInteractionRange(pos, 0.0)
             && level.getBlockState(pos).getBlock() instanceof DoorBlock;
     }

@@ -9,7 +9,14 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 
 public record PortalDescriptor(BlockPos position, PortalKind kind, Direction referenceFace, AcousticMedium medium,
-        DoubleBlockHalf doorHalf) {
+        DoubleBlockHalf doorHalf, Classification classification) {
+    public enum Classification { BOUNDARY, DECORATIVE }
+
+    public PortalDescriptor(BlockPos position, PortalKind kind, Direction referenceFace, AcousticMedium medium,
+            DoubleBlockHalf doorHalf) {
+        this(position, kind, referenceFace, medium, doorHalf, Classification.BOUNDARY);
+    }
+
     public PortalDescriptor(BlockPos position, PortalKind kind, Direction referenceFace, AcousticMedium medium) {
         this(position, kind, referenceFace, medium, null);
     }
@@ -18,10 +25,13 @@ public record PortalDescriptor(BlockPos position, PortalKind kind, Direction ref
         Objects.requireNonNull(kind);
         Objects.requireNonNull(referenceFace);
         Objects.requireNonNull(medium);
+        Objects.requireNonNull(classification);
         if (doorHalf != null && kind != PortalKind.DOOR) throw new IllegalArgumentException("Only doors have halves");
         if (kind != PortalKind.TRAPDOOR && (!referenceFace.getAxis().isHorizontal() || medium != AcousticMedium.AIR))
             throw new IllegalArgumentException("Doors and gates require a horizontal face and air medium");
     }
+
+    public boolean decorative() { return classification == Classification.DECORATIVE; }
 
     public static PortalDescriptor capture(BlockPos pos, BlockState state) {
         PortalKind kind = AcousticClassifier.portalKind(state);

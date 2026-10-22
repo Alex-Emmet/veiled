@@ -18,6 +18,7 @@ import net.minecraft.world.level.Level;
 import net.methanium.veiled.acoustic.AcousticCompilationCoordinator;
 import net.methanium.veiled.acoustic.AcousticCompilationKey;
 import net.methanium.veiled.acoustic.AcousticTopology;
+import net.methanium.veiled.acoustic.access.MatchPortalGeometryPreparer;
 
 public final class MinecraftWorldHost implements WorldHost {
     private final WorldIoExecutor artifactIo = new WorldIoExecutor("Veiled-Artifact-IO", 64);
@@ -359,14 +360,20 @@ public final class MinecraftWorldHost implements WorldHost {
                 var requiredEntrances = new java.util.HashSet<Long>();
                 for (var portal : topology.portals()) if (portalRooms.rooms(portal.position()).stream().anyMatch(ownedRooms::contains))
                     requiredEntrances.add(net.minecraft.world.level.ChunkPos.pack(portal.position().getX() >> 4, portal.position().getZ() >> 4));
-                chunks.require(preparation.prepareRequiredChunks(runtime.level(), requiredEntrances));
+                var entrancesHandle = preparation.prepareRequiredChunks(runtime.level(), requiredEntrances);
+                chunks.require(entrancesHandle);
                 progress.accept(MatchPreparationProgress.stage(MatchPreparationStage.REMOVING_ROOM_BORDERS));
                 var cleanup = new RoomBorderCleanupJob(runtime.level(),
                     loaded.matchTemplate()
                         ? java.util.List.of() : topology.roomBorderPositions());
                 borderCleanups.put(runtime.runtimeId(), cleanup);
-                return cleanup.future().thenApplyAsync(ignored -> {
+                var entrancesReady = entrancesHandle.future().thenApply(ignored -> (Void) null);
+                return CompletableFuture.allOf(cleanup.future(), entrancesReady).thenApplyAsync(ignored -> {
                     requireMatchPreparation(runtime);
+                    progress.accept(MatchPreparationProgress.stage(MatchPreparationStage.NORMALIZING_PORTALS));
+                    new MatchPortalGeometryPreparer().normalize(runtime.level(), topology, Set.copyOf(ownedRooms));
+                    requireMatchPreparation(runtime);
+                    progress.accept(MatchPreparationProgress.stage(MatchPreparationStage.PREPARING_SESSION));
                     return new PreparedMatchRuntime(runtime,
                         new net.methanium.veiled.acoustic.AcousticRuntime(runtime.level(), topology, config.acousticSearchMode(), acousticRuntimeWorkers), positions,
                         config.navigationGraphSharing() ? loaded.navigation() : null,

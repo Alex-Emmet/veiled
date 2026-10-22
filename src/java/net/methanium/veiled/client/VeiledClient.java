@@ -39,6 +39,7 @@ public final class VeiledClient
             ClientInventoryPolicyState.clear();
             ClientUiState.clear(client);
             ClientGameState.clear();
+            ClientVictoryOpening.clear();
             SpyglassZoomState.reset();
             net.methanium.veiled.client.screen.ClientLetterPresentationStore.get().clear();
             ClientRosterSetupState.clear();

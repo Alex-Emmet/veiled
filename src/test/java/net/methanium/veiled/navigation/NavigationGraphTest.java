@@ -35,6 +35,64 @@ class NavigationGraphTest {
         assertThrows(net.methanium.veiled.map.validation.MapCompilationException.class, () -> NavigationGraphValidator.validateDestinations(graph,
             List.of(new PositionRegion(0, 1, 0, 0, 0, .1), target)));
     }
+    @Test void dStarLitePlansAndRepairsDirectedAccessChanges() {
+        var graph = simple();
+        var prepared = PreparedNavigationGraph.build(graph);
+        var target = new PositionRegion(1, 1, 0, 0, 0, .1);
+        var planner = new DStarLitePlanner(prepared, target, 0, new NavigationAccessSnapshot(1, true, Set.of()));
+        var initial = planner.repairAndExtract(100);
+        assertInstanceOf(NavigationSearchResult.Found.class, initial);
+        assertEquals(1, prepared.reverseIndex().predecessors().length);
+        var edge = graph.adjacency().get(0).getFirst();
+        planner.access(new NavigationAccessSnapshot(2, true, Set.of(0)), List.of(edge));
+        assertInstanceOf(NavigationSearchResult.Unreachable.class, planner.repairAndExtract(100));
+        planner.access(new NavigationAccessSnapshot(3, true, Set.of()), List.of(edge));
+        assertInstanceOf(NavigationSearchResult.Found.class, planner.repairAndExtract(100));
+    }
+    @Test void dStarLiteBudgetPreservesWorkAndRouteProgressMovesForward() {
+        var graph = simple();
+        var planner = new DStarLitePlanner(PreparedNavigationGraph.build(graph),
+            new PositionRegion(1, 1, 0, 0, 0, .1), 0, new NavigationAccessSnapshot(1, true, Set.of()));
+        assertInstanceOf(NavigationSearchResult.Incomplete.class, planner.repairAndExtract(1));
+        assertInstanceOf(NavigationSearchResult.Found.class, planner.repairAndExtract(100));
+
+        var progress = new NavigationRouteProgress();
+        var route = new NavigationRoute(List.of(Vec3.ZERO, new Vec3(2, 0, 0), new Vec3(4, 0, 0)));
+        progress.update(route, new Vec3(1.9, 0, 0));
+        int cursor = progress.segmentIndex();
+        progress.update(route, new Vec3(3.9, 0, 0));
+        assertTrue(progress.segmentIndex() >= cursor);
+        assertEquals(1, progress.segmentIndex());
+    }
+    @Test void routeSmootherUsesOnlyValidatedShortcuts() {
+        var route = new NavigationRoute(List.of(Vec3.ZERO, new Vec3(1, 0, 0), new Vec3(2, 0, 0), new Vec3(3, 0, 0)));
+        var smoother = new NavigationRouteSmoother();
+        assertEquals(List.of(Vec3.ZERO, new Vec3(3, 0, 0)),
+            smoother.smooth(route, (from, to) -> true).waypoints());
+        assertEquals(route, smoother.smooth(route, (from, to) -> false));
+    }
+    @Test void navigationPolicyKeepsCarpetsFlatAndDecorationsNonblocking() {
+        var palette = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY));
+        palette.set(5, 4, 5, Blocks.STONE.defaultBlockState());
+        var carpetState = net.minecraft.core.registries.BuiltInRegistries.BLOCK
+            .get(net.minecraft.resources.Identifier.fromNamespaceAndPath("minecraft", "white_carpet"))
+            .orElseThrow().value().defaultBlockState();
+        palette.set(5, 5, 5, carpetState);
+        palette.set(6, 5, 5, Blocks.OAK_SIGN.defaultBlockState());
+        var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "policy", "Policy", "policy", new CircularPlayArea(8, 8, 8),
+            new VerticalPlayBounds(0, 12), null, List.of(), List.of(), net.methanium.veiled.config.GameConfigs.standard(), 1, null);
+        var geometry = new CapturedMapGeometry(map, Map.of(SectionPos.asLong(0, 0, 0), new AcousticSectionSnapshot(palette)));
+        var carpet = new BlockPos(5, 5, 5);
+        var sign = new BlockPos(6, 5, 5);
+        var collision = new NavigationCollisionSnapshot(geometry);
+        assertEquals(NavigationBlockPolicy.Kind.CARPET,
+            NavigationBlockPolicy.classify(geometry, carpet, geometry.getBlockState(carpet)));
+        assertTrue(collision.supportShapes(carpet).isEmpty());
+        assertFalse(collision.supportShapes(carpet.below()).isEmpty());
+        assertEquals(NavigationBlockPolicy.Kind.AIR,
+            NavigationBlockPolicy.classify(geometry, sign, geometry.getBlockState(sign)));
+        assertTrue(geometry.getBlockState(sign).hasBlockEntity());
+    }
     @Test void artifactRoundTripChecksumAndBounds() throws Exception {
         var graph = simple();
         byte[] bytes = NavigationArtifactCodec.encode(graph);

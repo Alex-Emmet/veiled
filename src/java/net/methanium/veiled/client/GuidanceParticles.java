@@ -25,9 +25,13 @@ public final class GuidanceParticles {
     }
 
     public static List<Vec3> localRoute(NavigationRoute route, Vec3 player, double distance) {
+        return localRoute(route, 0, player, distance);
+    }
+
+    public static List<Vec3> localRoute(NavigationRoute route, int segmentIndex, Vec3 player, double distance) {
         List<Vec3> particles = new ArrayList<>();
         var points = route.waypoints();
-        for (int i = 1; i < points.size(); i++) {
+        for (int i = Math.max(1, segmentIndex); i < points.size(); i++) {
             Vec3 a = points.get(i - 1);
             Vec3 b = points.get(i);
             // Reject distant segments before sampling. All server segments are short.

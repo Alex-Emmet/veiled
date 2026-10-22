@@ -249,14 +249,21 @@ final class MatchStartupCoordinator {
             manager.shutdown.finishRetryNotBeforeTick = 0;
             pending.trace.finish(PerformanceStage.CLIENT_READINESS);
             pending.trace.begin(PerformanceStage.MATCH_ACTIVATE);
-            try (var ignored = PerformanceTimer.start(PerformanceStage.MATCH_ACTIVATE)) { pending.session().activate(); }
             var access = new net.methanium.veiled.acoustic.access.MatchPortalAccessService(
                 pending.session(), pending.prepared.acoustics().topology(), pending.runtime().level());
             var states = new net.methanium.veiled.acoustic.access.MatchPortalStateController(
-                pending.runtime().level(), pending.prepared.acoustics().topology(), access.ownership());
-            activeMatch = new ActiveMatch(pending.session(), pending.prepared, access, states);
-            states.synchronize(pending.session().phase());
-            access.synchronize();
+                pending.runtime().level(), pending.prepared.acoustics().topology(), access.ownership(),
+                Set.copyOf(pending.prepared.positions().houseRooms().values()));
+            try {
+                try (var ignored = PerformanceTimer.start(PerformanceStage.MATCH_ACTIVATE)) { pending.session().activate(); }
+                states.synchronize(pending.session().phase());
+                access.synchronize();
+                activeMatch = new ActiveMatch(pending.session(), pending.prepared, access, states);
+            } catch (RuntimeException failure) {
+                states.release();
+                access.release();
+                throw failure;
+            }
             manager.configuration.publishBookReference();
             manager.worldHost.activatePreparedRuntime(pending.runtime());
             pending.trace.complete();

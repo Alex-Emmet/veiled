@@ -43,7 +43,7 @@ class PortalBoundaryCompilerTest {
     }
 
     @Test void oppositePhysicalFacingsResolveTheSameExteriorBoundaryAndDoorwayRoom() throws Exception {
-        for (var facing : List.of(Direction.EAST, Direction.WEST)) {
+        for (var facing : Direction.Plane.HORIZONTAL) {
             var topology = AcousticTopologyCompiler.compile(map(false), bounds, Map.of(), cells(facing));
             assertTrue(new AcousticMapValidator().validate(map(false), topology).valid());
             var room = topology.nightRooms().roomAt(BlockPos.ZERO);
@@ -79,7 +79,7 @@ class PortalBoundaryCompilerTest {
     }
 
     @Test void sharedOwnedEntranceCompiles() {
-        for (var facing : List.of(Direction.EAST, Direction.WEST)) {
+        for (var facing : Direction.Plane.HORIZONTAL) {
             var map = map(true);
             var topology = AcousticTopologyCompiler.compile(map, bounds, Map.of(), cells(facing));
             assertTrue(new AcousticMapValidator().validate(map, topology).valid());
@@ -91,6 +91,41 @@ class PortalBoundaryCompilerTest {
                 assertEquals(left, topology.nightRooms().roomAt(pos));
                 assertFalse(topology.publishedGeometry().canCross(
                     bounds.index(pos), bounds.index(pos.east()), Direction.EAST));
+            }
+        }
+    }
+
+    @Test void openTrapdoorFramedDoorUsesRoomBoundaryForEveryFacing() {
+        var area = new AcousticGrid(-3, 3, -1, 2, -2, 2);
+        var house = new PositionRegion(-1.5, 0, 0.5, 0, 0, 1);
+        var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "trapdoor-frame", "Trapdoor Frame", "test",
+            new CircularPlayArea(0, 0, 6), house, List.of(new PlayerSlot(house, house)), List.of(house),
+            GameConfigs.standard(), 1);
+        for (Direction facing : Direction.Plane.HORIZONTAL) {
+            var cells = new BlockState[area.cellCount()];
+            java.util.Arrays.fill(cells, Blocks.STONE.defaultBlockState());
+            for (int y = 0; y <= 1; y++) {
+                for (int z = -1; z <= 1; z++) {
+                    for (int x : new int[]{-2, -1, 1, 2}) cells[area.index(x, y, z)] = Blocks.AIR.defaultBlockState();
+                }
+                for (int z : new int[]{-1, 1}) cells[area.index(0, y, z)] = TrapdoorGeometry.boundaryState(
+                    Blocks.OAK_TRAPDOOR.defaultBlockState(), Direction.EAST);
+            }
+            var lower = Blocks.OAK_DOOR.defaultBlockState().setValue(DoorBlock.FACING, facing)
+                .setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER);
+            cells[area.index(BlockPos.ZERO)] = lower;
+            cells[area.index(BlockPos.ZERO.above())] = lower.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER);
+
+            var topology = AcousticTopologyCompiler.compile(map, area, Map.of(), cells);
+            assertTrue(new AcousticMapValidator().validate(map, topology).valid(), facing.toString());
+            var inside = topology.nightRooms().roomAt(BlockPos.ZERO.west());
+            var outside = topology.nightRooms().roomAt(BlockPos.ZERO.east());
+            assertNotNull(inside);
+            assertNotNull(outside);
+            assertNotEquals(inside, outside);
+            for (var pos : List.of(BlockPos.ZERO, BlockPos.ZERO.above())) {
+                assertEquals(Direction.EAST, topology.portalAt(pos).referenceFace());
+                assertEquals(inside, topology.nightRooms().roomAt(pos));
             }
         }
     }

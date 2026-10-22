@@ -45,6 +45,22 @@ class AcousticTopologyCodecTest {
         assertThrows(IllegalStateException.class, () -> decoded.grid().set(0, AcousticCellType.AIR));
     }
 
+    @Test void previousBoundaryInferenceFormatIsRejected() throws Exception {
+        var output = new ByteArrayOutputStream();
+        AcousticTopologyCodec.write(output, topology());
+        var input = new DataInputStream(new ByteArrayInputStream(output.toByteArray()));
+        String magic = input.readUTF();
+        input.readInt();
+        byte[] remaining = input.readAllBytes();
+        var old = new ByteArrayOutputStream();
+        var data = new DataOutputStream(old);
+        data.writeUTF(magic);
+        data.writeInt(7);
+        data.write(remaining);
+        data.flush();
+        assertThrows(IOException.class, () -> AcousticTopologyCodec.read(new ByteArrayInputStream(old.toByteArray())));
+    }
+
     @Test void corruptHeadersLengthsKindsAndTruncationAreRejected() throws Exception {
         for (String problem : List.of("magic", "version", "legacy", "version2", "version3", "cells", "rooms", "borders", "kind", "encoding", "direction", "vertical", "medium", "water", "membership")) {
             var bytes = new ByteArrayOutputStream();

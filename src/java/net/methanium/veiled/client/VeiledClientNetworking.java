@@ -3,7 +3,6 @@ package net.methanium.veiled.client;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.hud.ClientUiState;
 import net.methanium.veiled.client.screen.LiveVeiledScreen;
-import net.methanium.veiled.client.screen.GameResultScreen;
 import net.methanium.veiled.network.payload.SessionEndedPayload;
 import net.methanium.veiled.network.payload.ActionResultPayload;
 import net.minecraft.network.chat.Component;
@@ -57,7 +56,9 @@ public final class VeiledClientNetworking {
             (payload, context) -> context.client().execute(() -> ClientVoiceGainState.replace(payload.gains())));
         ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.BookReferencePayload.TYPE,
             (payload, context) -> context.client().execute(() -> {
-                if (!ClientBookReferenceState.update(payload.view())) return;
+                boolean changed = ClientBookReferenceState.update(payload.view());
+                ClientVictoryOpening.tryOpen(context.client());
+                if (!changed) return;
                 if (context.client().gui.screen() instanceof net.methanium.veiled.client.screen.BookAndLetterScreen screen) {
                     screen.refreshFromView();
                 }
@@ -101,7 +102,7 @@ public final class VeiledClientNetworking {
                         || !ClientGameState.view().matchId().equals(payload.matchId())) return;
                 ClientUiState.endMatch(context.client());
                 ClientGameState.clearLiveSession();
-                if (ClientGameState.lastResult() != null) context.client().gui.setScreen(new GameResultScreen());
+                ClientVictoryOpening.request(payload.matchId(), context.client());
             })
         );
         ClientPlayNetworking.registerGlobalReceiver(

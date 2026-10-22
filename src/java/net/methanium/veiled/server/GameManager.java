@@ -210,7 +210,7 @@ public final class GameManager {
                 || active.runtime().world().level() != level || active.portalAccess() == null) return true;
         if (active.portalStates() != null && active.portalStates().isNightLocked(pos)) return false;
         if (active.session().phase() != net.methanium.veiled.game.MatchPhase.FREE_DAY) return true;
-        if (active.runtime().acoustics().topology().portalAt(pos) == null) return true;
+        if (!active.portalAccess().isProtectedBoundary(pos)) return true;
         return active.portalAccess().mayOperate(player, pos, openingPosition);
     }
 

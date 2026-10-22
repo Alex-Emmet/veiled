@@ -22,9 +22,10 @@ final class AcousticDiagnostics {
             "Cell: " + topology.typeAt(pos), "Nearest portal: " + nearest.map(portal ->
                 portal.kind() + " at " + portal.position().toShortString()).orElse("none")));
         nearest.ifPresent(portal -> {
+            lines.add("Portal classification: " + portal.classification());
             lines.add("Published reference face: " + portal.referenceFace());
             if (portal.kind() == net.methanium.veiled.acoustic.PortalKind.TRAPDOOR)
-                lines.add("Published blocked face: " + portal.referenceFace());
+                lines.add("Published blocked face: " + (portal.decorative() ? "none" : portal.referenceFace()));
             lines.add("Published medium: " + portal.medium());
             lines.add("Connected night rooms: " + new net.methanium.veiled.acoustic.access.PortalRoomIndex(topology).rooms(portal.position()));
         });
@@ -56,6 +57,7 @@ final class AcousticDiagnostics {
             runtime.topology().portals().stream().min(Comparator.comparingDouble(portal -> portal.position().distSqr(speaker.blockPosition())))
                 .ifPresent(portal -> {
                     lines.add("Nearest portal: " + portal.kind() + " at " + portal.position().toShortString());
+                    lines.add("Portal classification: " + portal.classification());
                     lines.add("Published reference face: " + portal.referenceFace());
                     lines.add("Published medium: " + portal.medium());
                     var state = runtime.portalState(portal.position());

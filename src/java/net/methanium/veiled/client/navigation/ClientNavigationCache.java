@@ -54,7 +54,8 @@ final class ClientNavigationCache {
     }
     private long estimate(PreparedNavigationGraph prepared) {
         var graph = prepared.graph();
-        return graph.nodes().size() * 256L + graph.adjacency().stream().mapToLong(List::size).sum() * 512L;
+        return graph.nodes().size() * 256L + graph.adjacency().stream().mapToLong(List::size).sum() * 512L
+            + Integer.BYTES * ((long) prepared.reverseIndex().offsets().length + prepared.reverseIndex().predecessors().length);
     }
     private Path path(String hash) {
         if (!hash.matches("[0-9a-f]{64}")) throw new IllegalArgumentException("Invalid graph hash");

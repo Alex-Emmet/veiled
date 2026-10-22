@@ -7,7 +7,7 @@ import net.minecraft.core.Direction;
 
 public final class AcousticTopologyCodec {
     private static final String MAGIC = "VEILED_ACOUSTICS";
-    private static final int FORMAT_VERSION = 5;
+    private static final int FORMAT_VERSION = 8;
     private static final int MAX_CELLS = 64 * 1024 * 1024;
 
     private AcousticTopologyCodec() {}
@@ -38,6 +38,7 @@ public final class AcousticTopologyCodec {
             data.writeUTF(portal.referenceFace().name());
             data.writeUTF(portal.medium().name());
             data.writeUTF(portal.doorHalf() == null ? "" : portal.doorHalf().name());
+            data.writeUTF(portal.classification().name());
         }
         data.flush();
     }
@@ -46,10 +47,10 @@ public final class AcousticTopologyCodec {
         var data = new DataInputStream(new BufferedInputStream(input));
         if (!MAGIC.equals(data.readUTF())) throw new IOException("Incorrect acoustic artifact magic");
         int version = data.readInt();
-        if (version != 4 && version != FORMAT_VERSION)
+        if (version != FORMAT_VERSION)
             throw new IOException("Unsupported acoustic artifact version. Reopen and publish the map to rebuild its acoustics.");
         boolean navigationRequired = data.readBoolean();
-        boolean matchTemplateRequired = version >= 5 ? data.readBoolean() : navigationRequired;
+        boolean matchTemplateRequired = data.readBoolean();
         try {
             int minX = data.readInt(), minY = data.readInt(), minZ = data.readInt();
             int sizeX = data.readInt(), sizeY = data.readInt(), sizeZ = data.readInt();
@@ -79,9 +80,10 @@ public final class AcousticTopologyCodec {
                 var face = Direction.valueOf(data.readUTF());
                 var medium = AcousticMedium.valueOf(data.readUTF());
                 var half = data.readUTF();
+                var classification = PortalDescriptor.Classification.valueOf(data.readUTF());
                 if (grid.typeAt(pos) != AcousticCellType.PORTAL) throw new IOException("Invalid acoustic portal");
                 portals.add(new PortalDescriptor(pos, kind, face, medium, half.isEmpty() ? null
-                    : net.minecraft.world.level.block.state.properties.DoubleBlockHalf.valueOf(half)));
+                    : net.minecraft.world.level.block.state.properties.DoubleBlockHalf.valueOf(half), classification));
             }
             var topology = new AcousticTopology(grid, NightRoomIndex.fromOwnedValidated(grid, rooms), borders, portals);
             for (int i = 0; i < count; i++) {

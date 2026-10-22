@@ -8,6 +8,20 @@ import org.junit.jupiter.api.Test;
 
 class ClientLetterPresentationStoreTest {
     @Test
+    void newLettersStartOpenAndAboveExistingLetters() {
+        var store = new ClientLetterPresentationStore();
+        store.setMatch(UUID.randomUUID());
+        var role = new LetterModel("role", LetterKind.ROLE, List.of());
+        var information = new LetterModel("information", LetterKind.ROLE_INFORMATION, List.of());
+        assertEquals(List.of("role"), store.reconcile(List.of(role)));
+        assertFalse(store.state("role").closed);
+        assertEquals(List.of("information"), store.reconcile(List.of(role, information)));
+        assertFalse(store.state("information").closed);
+        assertEquals(List.of("role", "information"), store.openOrder());
+        assertTrue(store.state("information").unread);
+    }
+
+    @Test
     void openOrderSurvivesReconstructionClosingAndReopeningAndResetsWithMatch() {
         var store = new ClientLetterPresentationStore();
         store.setMatch(UUID.randomUUID());
@@ -43,6 +57,7 @@ class ClientLetterPresentationStoreTest {
             var game = LetterTestViews.game(reference, List.of());
             var store = new ClientLetterPresentationStore();
             store.reconcile(LetterModelFactory.build(reference, game));
+            store.state("roster").markRead();
             store.state("roster").open();
             store.state("roster").close();
             store.reconcile(LetterModelFactory.build(LetterTestViews.reference(), game));
@@ -59,7 +74,7 @@ class ClientLetterPresentationStoreTest {
         var report = new LetterModel("report", LetterKind.ROLE_INFORMATION, List.of());
         store.reconcile(List.of(roster, report));
         assertFalse(store.state("roster").closed);
-        assertTrue(store.state("report").closed);
+        assertFalse(store.state("report").closed);
         assertTrue(store.state("report").unread);
         var state = store.state("roster");
         state.scrollLine = 12;
@@ -74,12 +89,12 @@ class ClientLetterPresentationStoreTest {
         state.open();
         assertFalse(state.closed);
         assertFalse(state.pinned);
-        assertFalse(state.unread);
+        assertTrue(state.unread);
         assertEquals(12, state.scrollLine);
     }
 
     @Test
-    void onlyContentChangesMarkClosedLettersUnreadIncludingActionsAndStyles() {
+    void contentChangesMarkLettersUnreadWithoutReopeningClosedLetters() {
         var store = new ClientLetterPresentationStore();
         var original = new LetterModel("report", LetterKind.ROLE_INFORMATION,
             List.of(new LetterParagraph(List.of(LetterSpan.text(Component.literal("Report"))))));
@@ -88,15 +103,18 @@ class ClientLetterPresentationStoreTest {
         state.open();
         state.close();
         store.reconcile(List.of(original));
+        state.markRead();
         assertFalse(state.unread);
         var changed = new LetterModel("report", LetterKind.ROLE_INFORMATION,
             List.of(new LetterParagraph(List.of(new LetterSpan(Component.literal("Report").withStyle(
                 net.minecraft.ChatFormatting.UNDERLINE), new LetterAction.OpenRole("chef"))))));
         store.reconcile(List.of(changed));
         assertTrue(state.unread);
+        assertTrue(state.closed);
         state.open();
+        state.markRead();
         store.reconcile(List.of(original));
-        assertFalse(state.unread);
+        assertTrue(state.unread);
     }
 
     @Test
