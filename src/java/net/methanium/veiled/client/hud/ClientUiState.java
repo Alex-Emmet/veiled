@@ -7,6 +7,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.methanium.veiled.map.PositionKind;
 import net.methanium.veiled.network.notice.UiNoticePriority;
+import net.methanium.veiled.game.MatchPhase;
+import net.methanium.veiled.client.PointingNomination;
 
 public final class ClientUiState {
 
@@ -19,9 +21,8 @@ public final class ClientUiState {
     private static long earlyEndSyncClientTick;
     private static long arrivalRemainingAtSync;
     private static long arrivalSyncClientTick;
-    private static final UiNoticeQueue<Component> POPUPS = new UiNoticeQueue<>();
-    private record SplashContent(Component title, Component subtitle) {}
-    private static final UiNoticeQueue<SplashContent> SPLASHES = new UiNoticeQueue<>();
+    private static final UiNoticeQueue<NoticeContent> NOTICES = new UiNoticeQueue<>();
+    private static final java.util.Set<String> receivedEvents = new java.util.HashSet<>();
     public record ErrorNotice(long id, String action, Component operation, Component summary, java.util.List<Component> details) {
         public ErrorNotice { details = java.util.List.copyOf(details); }
     }
@@ -49,24 +50,34 @@ public final class ClientUiState {
         earlyEndSyncClientTick = clientTick;
 
         if (isMyVoteTurn(current) && !isMyVoteTurn(previous)) {
-            if (current.clientTiming().votingPopupTicks() > 0) POPUPS.offer(new UiNotice<>("vote:" + current.selfId(), "vote",
-                Component.translatable("hud.veiled.you_are_voting"), UiNoticePriority.REQUIRED_CHOICE, current.clientTiming().votingPopupTicks()));
+            if (current.clientTiming().votingPopupTicks() > 0) NOTICES.offer(new UiNotice<>("vote:" + current.selfId(), "vote",
+                new NoticeContent.Popup(Component.translatable("hud.veiled.you_are_voting")), UiNoticePriority.REQUIRED_CHOICE, current.clientTiming().votingPopupTicks()));
         }
-        if (!isMyVoteTurn(current)) POPUPS.invalidateGroup("vote");
+        if (!isMyVoteTurn(current)) NOTICES.invalidateGroup("vote");
+
+        if (previous != null && previous.phase() != current.phase()) {
+            NOTICES.removeIf(notice -> notice.group().equals("phase")
+                && notice.content() instanceof NoticeContent.Splash splash && splash.originPhase() != current.phase());
+        }
+        if (current.phase() != MatchPhase.MEETING
+                || current.meeting().currentNominee() == null) {
+            NOTICES.invalidateGroup("nomination");
+        }
 
         ClientNightInput before = ClientNightInput.from(previous);
         ClientNightInput after = ClientNightInput.from(current);
-        if (!after.equals(before)) SPLASHES.invalidateGroup("decision");
+        if (!after.equals(before)) NOTICES.invalidateGroup("decision");
         if (current.phase() == net.methanium.veiled.game.MatchPhase.GAME_END) {
-            SPLASHES.invalidateGroup("phase");
-            SPLASHES.invalidateGroup("nomination");
+            NOTICES.invalidateGroup("phase");
+            NOTICES.invalidateGroup("nomination");
         }
         if (after.pending() && after.hasNewInputComparedTo(before)) {
-            SPLASHES.invalidateGroup("decision");
+            NOTICES.invalidateGroup("decision");
             showSplash("decision:" + after, "decision", Component.translatable(after.hasRequiredChoice()
                 ? "splash.veiled.night_decision.required" : "splash.veiled.night_decision.pending"),
                 Component.translatable("splash.veiled.open_inventory", inventoryKey()),
-                current.clientTiming().eventSplashTicks(), after.hasRequiredChoice() ? UiNoticePriority.REQUIRED_CHOICE : UiNoticePriority.INFORMATION);
+                current.clientTiming().eventSplashTicks(), after.hasRequiredChoice() ? UiNoticePriority.REQUIRED_CHOICE : UiNoticePriority.INFORMATION,
+                current.phase());
             // New input takes precedence over a stale completion acknowledgement.
             timedActionBar = null;
         }
@@ -74,25 +85,28 @@ public final class ClientUiState {
             timedActionBar = new TimedActionBar(Component.translatable("hud.veiled.night_decisions_complete"),
                 net.methanium.veiled.game.TickMath.deadline(clientTick, current.clientTiming().eventSplashTicks()));
         }
-        if (!after.pending()) SPLASHES.invalidateGroup("decision");
+        if (!after.pending()) NOTICES.invalidateGroup("decision");
     }
 
     /** Presentation packets can arrive before the first player view of a match. */
     public static void beginMatchNotices(java.util.UUID matchId) {
         if (!matchId.equals(noticeMatchId)) {
-            POPUPS.clear();
-            SPLASHES.clear();
+            NOTICES.clear();
+            receivedEvents.clear();
             timedActionBar = null;
             noticeMatchId = matchId;
         }
     }
 
     public static void tick(Minecraft minecraft) {
-        clientTick++;
-        POPUPS.tick();
-        SPLASHES.tick();
-        if (timedActionBar != null && clientTick >= timedActionBar.endTick()) timedActionBar = null;
+        tickNotices();
         updateActionBar(minecraft);
+    }
+
+    static void tickNotices() {
+        clientTick++;
+        NOTICES.tick();
+        if (timedActionBar != null && clientTick >= timedActionBar.endTick()) timedActionBar = null;
     }
 
     public static long remainingTicks() {
@@ -112,11 +126,18 @@ public final class ClientUiState {
     }
 
     public static Component popupText() {
-        return POPUPS.current();
+        return currentNotice() instanceof NoticeContent.Popup popup ? popup.text() : null;
+    }
+
+    public static NoticeContent currentNotice() { return NOTICES.current(); }
+
+    public static void showSplashEvent(String eventId, String group, Component title, Component subtitle,
+            long durationTicks, UiNoticePriority priority, MatchPhase originPhase) {
+        if (receivedEvents.add(eventId)) showSplash(eventId, group, title, subtitle, durationTicks, priority, originPhase);
     }
 
     public static void showPopup(Component text, long durationTicks) {
-        if (durationTicks > 0) POPUPS.offer(new UiNotice<>(text.getString(), "information", text,
+        if (durationTicks > 0) NOTICES.offer(new UiNotice<>(text.getString(), "information", new NoticeContent.Popup(text),
             UiNoticePriority.INFORMATION, durationTicks));
     }
 
@@ -125,13 +146,24 @@ public final class ClientUiState {
     }
     public static void showSplash(String key, String group, Component title, Component subtitle,
             long durationTicks, UiNoticePriority priority) {
-        if (group.equals("phase")) SPLASHES.invalidateGroup(group);
-        if (durationTicks > 0) SPLASHES.offer(new UiNotice<>(key, group,
-            new SplashContent(title, subtitle), priority, durationTicks));
+        var view = ClientGameState.view();
+        showSplash(key, group, title, subtitle, durationTicks, priority, view == null ? null : view.phase());
     }
 
-    public static Component splashTitle() { var current = SPLASHES.current(); return current == null ? null : current.title(); }
-    public static Component splashSubtitle() { var current = SPLASHES.current(); return current == null ? null : current.subtitle(); }
+    public static void showSplash(String key, String group, Component title, Component subtitle,
+            long durationTicks, UiNoticePriority priority, MatchPhase originPhase) {
+        if (group.equals("phase") || group.equals("nomination")) NOTICES.invalidateGroup(group);
+        if (durationTicks > 0) NOTICES.offer(new UiNotice<>(key, group,
+            new NoticeContent.Splash(title, subtitle, originPhase), priority, durationTicks));
+    }
+
+    public static Component splashTitle() { return currentNotice() instanceof NoticeContent.Splash splash ? splash.title() : null; }
+    public static Component splashSubtitle() { return currentNotice() instanceof NoticeContent.Splash splash ? splash.subtitle() : null; }
+
+    public static void showInteractionFeedback(Component message, long durationTicks) {
+        timedActionBar = durationTicks <= 0 ? null : new TimedActionBar(message,
+            net.methanium.veiled.game.TickMath.deadline(clientTick, durationTicks));
+    }
 
     public static long showError(String action, Component operation, Component summary, java.util.List<Component> details) {
         long id = ++nextErrorId;
@@ -178,19 +210,29 @@ public final class ClientUiState {
                 ? "hud.veiled.night_decision_required" : "hud.veiled.night_decision_pending", inventoryKey()));
             return;
         }
-        if (timedActionBar != null) {
-            showOwnedActionBar(minecraft, timedActionBar.text());
-            return;
-        }
-        if (view != null && view.requiredPosition() != null && view.requiredPosition().kind() != PositionKind.FREE) {
-            Component message = positionMessage(view.requiredPosition().kind());
+        var position = view == null ? null : view.requiredPosition();
+        if (needsPositionGuidance(position)) {
+            Component message = positionMessage(position.kind());
             if (net.methanium.veiled.client.navigation.ClientNavigationService.noRouteAvailable())
                 message = message.copy().append(". ").append(Component.translatable("hud.veiled.navigation.no_route"));
             showOwnedActionBar(minecraft, arrivalRemainingTicks() > 0
                 ? Component.translatable("hud.veiled.position.countdown", message, formatDuration(arrivalRemainingTicks())) : message);
             return;
         }
+        if (timedActionBar != null) {
+            showOwnedActionBar(minecraft, timedActionBar.text());
+            return;
+        }
+        Component prompt = PointingNomination.actionBarPrompt();
+        if (prompt != null) {
+            showOwnedActionBar(minecraft, prompt);
+            return;
+        }
         clearActionBar(minecraft);
+    }
+
+    public static boolean needsPositionGuidance(net.methanium.veiled.network.view.PositionView position) {
+        return position != null && position.kind() != PositionKind.FREE && !position.atRequiredPosition();
     }
 
     private static void showOwnedActionBar(Minecraft minecraft, Component component) {
@@ -247,8 +289,8 @@ public final class ClientUiState {
         earlyEndRemainingAtSync = 0;
         arrivalRemainingAtSync = 0;
         earlyEndSyncClientTick = clientTick;
-        POPUPS.clear();
-        SPLASHES.clear();
+        NOTICES.clear();
+        receivedEvents.clear();
         noticeMatchId = null;
         timedActionBar = null;
     }

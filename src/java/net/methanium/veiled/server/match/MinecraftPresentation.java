@@ -20,6 +20,8 @@ import net.methanium.veiled.Veiled;
 import net.minecraft.world.scores.PlayerTeam;
 import net.minecraft.world.scores.Scoreboard;
 import net.methanium.veiled.voice.VoicePolicyService;
+import net.methanium.veiled.network.notice.UiNoticePriority;
+import net.methanium.veiled.config.VeiledTicks;
 
 public final class MinecraftPresentation implements MatchPresentation {
     private static final String MATCH_TEAM_NAME = "veiled_game";
@@ -34,6 +36,7 @@ public final class MinecraftPresentation implements MatchPresentation {
     private final MinecraftMatchHost minecraft;
     private final VoicePolicyService voice;
     private final PublicLifeState publicLife = new PublicLifeState();
+    private long nextEventId;
 
     public MinecraftPresentation(GameSession session, MinecraftServer server, MinecraftMatchHost minecraft,
             VoicePolicyService voice) {
@@ -45,6 +48,7 @@ public final class MinecraftPresentation implements MatchPresentation {
 
     public void beginMatch() {
         publicLife.clear();
+        nextEventId = 0;
         clearStaleMatchTeam(server);
 
         PlayerTeam team = server.getScoreboard().addPlayerTeam(MATCH_TEAM_NAME);
@@ -160,10 +164,22 @@ public final class MinecraftPresentation implements MatchPresentation {
     @Override
     public void splash(UUID id, String title, String subtitle, String argument,
             net.methanium.veiled.network.notice.UiNoticePriority priority, String group) {
+        sendSplash(id, new SplashPayload(title, subtitle, argument, duration(priority), priority, group,
+            Long.toString(++nextEventId), session.matchId().value(), session.phase()));
+    }
+
+    private void sendSplash(UUID id, SplashPayload payload) {
         ServerPlayer player = minecraft.player(id);
-        if (player != null) ServerPlayNetworking.send(player, new SplashPayload(title, subtitle, argument,
-            session.config().eventSplashTicks(), priority, group,
-            group + ":" + session.currentTick() + ":" + title + ":" + subtitle + ":" + argument, session.matchId().value()));
+        if (player != null) ServerPlayNetworking.send(player, payload);
+    }
+
+    private long duration(UiNoticePriority priority) {
+        return switch (priority) {
+            case PUBLIC_DECLARATION -> VeiledTicks.seconds(8);
+            case LIFE_EVENT -> VeiledTicks.seconds(5);
+            case NOMINATION -> VeiledTicks.seconds(4);
+            default -> session.config().eventSplashTicks();
+        };
     }
 
     public void splashAll(String title, String subtitle) {
@@ -171,12 +187,18 @@ public final class MinecraftPresentation implements MatchPresentation {
     }
 
     public void splashAll(String title, String subtitle, String argument) {
-        for (GamePlayer player : session.players()) splash(player.id(), title, subtitle, argument);
+        splashAll(title, subtitle, argument, UiNoticePriority.INFORMATION, "information");
     }
 
     @Override
     public void splashAll(String title, String subtitle, String argument,
             net.methanium.veiled.network.notice.UiNoticePriority priority, String group) {
-        for (GamePlayer player : session.players()) splash(player.id(), title, subtitle, argument, priority, group);
+        var payload = new SplashPayload(title, subtitle, argument, duration(priority), priority, group,
+            Long.toString(++nextEventId), session.matchId().value(), session.phase());
+        for (GamePlayer player : session.players()) sendSplash(player.id(), payload);
+        var manager = net.methanium.veiled.server.ServerRuntime.find(server);
+        if (manager != null) for (var entry : manager.observers().entries()) {
+            if (entry.matchId().equals(session.matchId())) sendSplash(entry.playerId(), payload);
+        }
     }
 }

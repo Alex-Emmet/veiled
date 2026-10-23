@@ -10,17 +10,25 @@ record VeiledScreenLayout(UiRect bookAndLettersButton, UiRect actionRail, UiRect
     private static final int ROLE_PICKER_GAP = 8;
 
     static VeiledScreenLayout calculate(int width, int height, boolean rolePickerOpen) {
+        return calculate(width, height, rolePickerOpen, false);
+    }
+
+    static VeiledScreenLayout calculate(int width, int height, boolean rolePickerOpen, boolean actionActive) {
         UiRect bookAndLetters = bookButton(width);
         UiRect actionRail = new UiRect(MARGIN, HEADER_BOTTOM + 4, MARGIN + LEFT_UTILITY_WIDTH,
             HotbarLayout.chromeTop(height) - MARGIN);
         int pickerLeft = width - MARGIN - ROLE_PICKER_WIDTH;
-        int diagramTop = HEADER_BOTTOM;
+        int diagramTop = HEADER_BOTTOM + (actionActive ? (height < 300 ? 56 : 76) : 0);
         int diagramBottom = height - HEADER_BOTTOM;
         UiRect picker = new UiRect(pickerLeft, diagramTop, width - MARGIN, diagramBottom);
         int diagramRight = rolePickerOpen ? pickerLeft - ROLE_PICKER_GAP : width - MARGIN;
         diagramRight = Math.max(MARGIN + 1, diagramRight);
         return new VeiledScreenLayout(bookAndLetters, actionRail, picker,
-            new DiagramViewport(MARGIN, diagramTop, diagramRight, diagramBottom));
+            new DiagramViewport(actionRail.right() + ROLE_PICKER_GAP, diagramTop, diagramRight, diagramBottom));
+    }
+
+    UiRect instructionPanel(int width) {
+        return new UiRect(actionRail.right() + 6, HEADER_BOTTOM, width - MARGIN, diagram.top() - 4);
     }
 
     private static UiRect bookButton(int width) {

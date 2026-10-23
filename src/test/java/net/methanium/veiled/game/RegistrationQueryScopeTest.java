@@ -20,6 +20,23 @@ import net.methanium.veiled.game.role.Team;
 
 class RegistrationQueryScopeTest {
     @Test
+    void randomRecluseIdentityStaysAtomicWithinTheScope() {
+        var session = ExpandedRoleTestSupport.session("hunter", "recluse", "monk", "spy", "imp");
+        var subject = session.players().get(1);
+        var scope = session.registration().beginQuery(session.players().getFirst().id());
+        var possibilities = scope.possibilities(subject.id());
+        var identity = scope.resolve(subject.id());
+        assertTrue(possibilities.contains(identity));
+        assertEquals(List.of(identity), scope.possibilities(subject.id()));
+        assertEquals(identity, scope.resolve(subject.id()));
+        var role = session.content().role(identity.roleId());
+        assertEquals(role.team(), identity.team());
+        assertEquals(role.archetype(), identity.archetype());
+        assertEquals(1, scope.trace().size());
+        assertEquals(identity, scope.trace().getFirst().registeredIdentity());
+    }
+
+    @Test
     void recordsTheChosenResolutionAndReusesItWithinTheQuery() {
         RoleRegistry.initialize();
         GameSession session = TestSessionFactory.create(5);

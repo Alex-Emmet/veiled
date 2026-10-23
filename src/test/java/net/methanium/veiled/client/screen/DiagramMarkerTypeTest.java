@@ -8,6 +8,17 @@ import org.junit.jupiter.api.Test;
 import net.methanium.veiled.game.presentation.ActionPresentationRegistry;
 
 final class DiagramMarkerTypeTest {
+    @Test void markerDescriptionsAndActionStatesAreLocalizedInBothLanguages() throws Exception {
+        for (String locale : java.util.List.of("en_us", "de_de")) try (var ignored = new LetterTranslations(locale)) {
+            for (var type : DiagramMarkerType.values()) for (var source : DiagramMarkerSource.values()) {
+                String text = DiagramMarkerText.description(new DiagramMarker(type, source)).getString();
+                assertFalse(text.contains("tooltip.veiled."), text);
+            }
+            for (var state : ActionBarVisualState.values())
+                assertFalse(ActionStateText.label(state).getString().contains("gui.veiled."));
+        }
+    }
+
     @Test
     void nominationCandidatePreviewDoesNotFade() {
         assertFalse(DiagramMarkerType.fromPresentationId(

@@ -33,12 +33,27 @@ class SynergyIssueTextTest {
             }
         }
         codes.add("roster.synergy.minimum_players.unusable.guaranteed");
+        for (var certainty : SynergyCertainty.values())
+            codes.add(new RoleSynergyIssue("hunter", "hunter_snitch", RoleSynergyKind.INTERACTION_RISK,
+                certainty, List.of("hunter", "snitch")).code());
         for (String locale : List.of("en_us", "de_de")) {
             try (var translations = new LetterTranslations(locale)) {
                 for (String code : codes) {
                     assertTrue(Language.getInstance().has("validation.veiled." + code), locale + ": " + code);
                     assertTrue(Language.getInstance().has("validation.veiled." + code + ".title"), locale + ": " + code);
                 }
+            }
+        }
+    }
+
+    @Test void hunterSnitchLocalizesBothRoleArguments() throws Exception {
+        for (String locale : List.of("en_us", "de_de")) {
+            try (var translations = new LetterTranslations(locale)) {
+                String text = net.methanium.veiled.client.SynergyIssueText.message(
+                    "roster.synergy.hunter_snitch.interaction_risk.possible", List.of("hunter", "snitch")).getString();
+                assertTrue(text.startsWith(ClientText.role("hunter").getString()
+                    + (locale.equals("en_us") ? " and " : " und ") + ClientText.role("snitch").getString()));
+                assertFalse(text.contains("snitch"));
             }
         }
     }

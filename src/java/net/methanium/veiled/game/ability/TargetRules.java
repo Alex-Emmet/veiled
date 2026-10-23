@@ -1,6 +1,7 @@
 package net.methanium.veiled.game.ability;
 
 import java.util.HashSet;
+import net.methanium.veiled.game.role.Team;
 
 
 public final class TargetRules {
@@ -65,6 +66,16 @@ public final class TargetRules {
             && context.session().findPlayer(guess.player()) != null
             && knownRole(context.session(), guess.roleId())
             && (allowSelf || !context.actor().id().equals(guess.player()));
+    }
+
+    public static TargetRule hunterRoleGuess() {
+        return (context, target) -> {
+            if (!playerRoleGuess(false).valid(context, target)) return false;
+            var guess = (AbilityTarget.PlayerRoleGuessTarget) target;
+            var player = context.session().findPlayer(guess.player());
+            return player != null && context.alive(player.id())
+                && player.role().definition().team() != Team.BAD;
+        };
     }
 
     public static TargetRule guessList(int minimum, int maximum) {

@@ -21,6 +21,48 @@ import net.methanium.veiled.position.PositionLockMode;
 
 class PositionControllerTest {
     @Test
+    void seatedPlayerNeedsNoGuidanceAndComplianceChangesPublishWithoutTransition() {
+        UUID id = UUID.randomUUID();
+        boolean[] inside = {true};
+        int[] publications = {0};
+        var target = new PositionRegion(1, 0, 1, 0, 0, 1);
+        var movement = new PlayerMovementPort() {
+            public boolean online(UUID player) { return true; }
+            public boolean inside(UUID player, PositionConstraint constraint) { return inside[0]; }
+            public void rememberValidPosition(UUID player) {}
+            public void clearValidPosition(UUID player) {}
+            public void restoreLastValidPosition(UUID player, PositionRegion fallback) { throw new AssertionError(); }
+            public void teleport(UUID player, PositionRegion region) { inside[0] = true; }
+        };
+        var positions = new PositionController(net.methanium.veiled.config.GameConfigs.standard(), movement,
+            player -> publications[0]++);
+        positions.assign(id, PositionAssignments.free(PositionKind.MEETING_SEAT, target));
+        assertTrue(positions.atAssignment(id));
+        assertFalse(needsGuidance(positions, id));
+        positions.tick(1);
+        assertEquals(0, publications[0]);
+        inside[0] = false;
+        positions.tick(2);
+        assertTrue(needsGuidance(positions, id));
+        assertEquals(1, publications[0]);
+        inside[0] = true;
+        positions.tick(3);
+        assertFalse(needsGuidance(positions, id));
+        assertEquals(2, publications[0]);
+        positions.assign(id, PositionAssignments.free(PositionKind.HOUSE, target));
+        positions.tick(4);
+        assertEquals(2, publications[0]);
+    }
+
+    private static boolean needsGuidance(PositionController positions, UUID id) {
+        var assignment = positions.assignment(id);
+        var target = assignment.target();
+        return net.methanium.veiled.client.hud.ClientUiState.needsPositionGuidance(
+            new net.methanium.veiled.network.view.PositionView(assignment.kind(), "test", target.x(), target.y(),
+                target.z(), target.radius(), 0, positions.atAssignment(id)));
+    }
+
+    @Test
     void earlyArrivalClearsGuidanceDeadlineWithoutTeleporting() {
         UUID id = UUID.randomUUID();
         boolean[] arrived = {false};

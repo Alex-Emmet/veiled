@@ -6,6 +6,7 @@ import net.methanium.veiled.Veiled;
 import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.map.PositionKind;
 import net.methanium.veiled.navigation.NavigationRoute;
+import net.methanium.veiled.navigation.TraversalType;
 import net.methanium.veiled.network.view.PositionView;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -31,17 +32,20 @@ public record NavigationRoutePayload(UUID matchId, MatchPhase phase, PositionVie
         buffer.writeDouble(target.radius());
         buffer.writeVarInt(payload.route().waypoints().size());
         for (Vec3 point : payload.route().waypoints()) {
+            if (!Double.isFinite(point.x) || !Double.isFinite(point.y) || !Double.isFinite(point.z)) throw new IllegalArgumentException("Invalid navigation waypoint");
             buffer.writeDouble(point.x);
             buffer.writeDouble(point.y);
             buffer.writeDouble(point.z);
         }
+        buffer.writeVarInt(payload.route().segments().size());
+        for (var traversal : payload.route().segments()) buffer.writeByte(traversal.id());
     }
 
     private static NavigationRoutePayload read(RegistryFriendlyByteBuf buffer) {
         UUID match = buffer.readUUID();
         MatchPhase phase = buffer.readEnum(MatchPhase.class);
         var destination = new PositionView(buffer.readEnum(PositionKind.class), buffer.readUtf(), buffer.readDouble(),
-            buffer.readDouble(), buffer.readDouble(), buffer.readDouble(), 0);
+            buffer.readDouble(), buffer.readDouble(), buffer.readDouble(), 0, false);
         int size = buffer.readVarInt();
         if (size < 0 || size > NavigationRoute.MAX_WAYPOINTS) throw new IllegalArgumentException("Invalid navigation route size");
         var points = new ArrayList<Vec3>(size);
@@ -52,7 +56,11 @@ public record NavigationRoutePayload(UUID matchId, MatchPhase phase, PositionVie
             }
             points.add(point);
         }
-        return new NavigationRoutePayload(match, phase, destination, new NavigationRoute(points));
+        int segmentCount = buffer.readVarInt();
+        if (segmentCount != Math.max(0, size - 1)) throw new IllegalArgumentException("Invalid navigation segment count");
+        var segments = new ArrayList<TraversalType>(segmentCount);
+        for (int i = 0; i < segmentCount; i++) segments.add(TraversalType.fromId(buffer.readUnsignedByte()));
+        return new NavigationRoutePayload(match, phase, destination, new NavigationRoute(points, segments));
     }
 
     @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }

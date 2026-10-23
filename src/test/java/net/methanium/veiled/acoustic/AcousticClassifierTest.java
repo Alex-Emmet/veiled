@@ -35,7 +35,8 @@ public class AcousticClassifierTest {
         ((MappedRegistry<net.minecraft.world.level.material.Fluid>) BuiltInRegistries.FLUID).bindAllTagsToEmpty();
         ((MappedRegistry<Block>) BuiltInRegistries.BLOCK).bindTags(Map.of(
             AcousticClassifier.AIR, resolve("veiled:acoustic_air"), AcousticClassifier.SOLID, resolve("veiled:acoustic_solid"),
-            AcousticClassifier.WATER, resolve("veiled:acoustic_water")));
+            AcousticClassifier.WATER, resolve("veiled:acoustic_water"),
+            net.minecraft.tags.BlockTags.WOODEN_TRAPDOORS, resolve("minecraft:wooden_trapdoors")));
         ((MappedRegistry<net.minecraft.world.level.material.Fluid>) BuiltInRegistries.FLUID).bindTags(Map.of(
             FluidTags.WATER, List.of(BuiltInRegistries.FLUID.wrapAsHolder(Fluids.WATER), BuiltInRegistries.FLUID.wrapAsHolder(Fluids.FLOWING_WATER))));
         BuiltInRegistries.BLOCK.freeze();
@@ -79,9 +80,20 @@ public class AcousticClassifierTest {
     }
     @Test void everyPortalIsAPortalRegardlessOfState() {
         var classifier = new AcousticClassifier();
-        for (Block block : new Block[]{Blocks.OAK_DOOR, Blocks.OAK_FENCE_GATE, Blocks.OAK_TRAPDOOR}) {
+        for (Block block : new Block[]{Blocks.OAK_DOOR, Blocks.OAK_TRAPDOOR}) {
             for (boolean open : new boolean[]{false, true}) assertEquals(AcousticCellType.PORTAL,
                 classifier.classify(block.defaultBlockState().setValue(BlockStateProperties.OPEN, open)));
+        }
+    }
+    @Test void fenceGatesAreAirRegardlessOfState() {
+        var classifier = new AcousticClassifier();
+        for (var block : BuiltInRegistries.BLOCK) {
+            if (!(block instanceof net.minecraft.world.level.block.FenceGateBlock)) continue;
+            for (var state : block.getStateDefinition().getPossibleStates()) {
+                assertEquals(AcousticCellType.AIR, classifier.classify(state));
+                assertNull(AcousticClassifier.portalKind(state));
+                assertFalse(net.methanium.veiled.server.PlayerRestrictionHooks.requiresPortalAuthorization(state));
+            }
         }
     }
     @Test void waterloggingHonorsSolidPrecedence() {

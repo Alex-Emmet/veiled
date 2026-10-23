@@ -42,9 +42,16 @@ public final class AcousticTopologyCompiler {
         net.methanium.veiled.Veiled.LOGGER.info("Map {} acoustic classification completed in {} ms", map.id(), (System.nanoTime() - started) / 1_000_000.0);
         started = System.nanoTime();
         var rooms = NightRoomIndexBuilder.buildAll(grid, new PublishedAcousticGeometry(grid, portals));
+        // Restoring doorway cells can join rooms that were separate during axis discovery.
+        while (PortalBoundaryCompiler.removeRedundantBoundaries(portals, rooms)) {
+            if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+            rooms = NightRoomIndexBuilder.buildAll(grid, new PublishedAcousticGeometry(grid, portals));
+        }
         net.methanium.veiled.debug.performance.PerformanceRegistry.shared.record(
             net.methanium.veiled.debug.performance.PerformanceStage.ACOUSTIC_BUILD_ROOMS, System.nanoTime() - started);
         net.methanium.veiled.Veiled.LOGGER.info("Map {} room construction completed in {} ms", map.id(), (System.nanoTime() - started) / 1_000_000.0);
-        return new AcousticTopology(grid, rooms, borders, portals);
+        var topology = new AcousticTopology(grid, rooms, borders, portals);
+        DoorBoundaryValidator.validate(map, topology, stateAt);
+        return topology;
     }
 }

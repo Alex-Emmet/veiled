@@ -18,6 +18,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class PlayerNameVisibilityMixin {
     @Inject(method = "shouldShowName(Lnet/minecraft/world/entity/Avatar;D)Z", at = @At("RETURN"), cancellable = true)
     private void veiled$hideNamesUnlessLookedAt(Avatar avatar, double distance, CallbackInfoReturnable<Boolean> callback) {
+        if (avatar instanceof Player target && net.methanium.veiled.client.ClientAudienceState.inObservedMatch()
+                && net.methanium.veiled.client.ClientAudienceState.isOrdinaryObserver(target.getUUID())) {
+            var minecraft = Minecraft.getInstance();
+            double range = target.isDiscrete() ? 32 : Entity.DEFAULT_NAME_TAG_DISTANCE;
+            callback.setReturnValue(!minecraft.gui.hud.isHidden() && target != minecraft.getCameraEntity()
+                && distance < range * range);
+            return;
+        }
         var view = ClientGameState.view();
         if (!(avatar instanceof Player) || view == null || view.phase() == MatchPhase.GAME_END
                 || !callback.getReturnValue()) return;

@@ -43,9 +43,6 @@ final class GameSettingDraft {
         return List.copyOf(result);
     }
     private static boolean validInput(String id, String value) {
-        try {
-            Object parsed = net.methanium.veiled.config.GameSettingCatalog.require(id).parse(value);
-            return !(parsed instanceof Double number) || Double.isFinite(number);
-        } catch (RuntimeException ignored) { return false; }
+        return GameSettingWidgetFactory.validInput(net.methanium.veiled.config.GameSettingCatalog.require(id), value);
     }
 }

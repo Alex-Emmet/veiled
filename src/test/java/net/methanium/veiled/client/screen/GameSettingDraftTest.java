@@ -7,6 +7,15 @@ import net.methanium.veiled.network.payload.ApplyGameSettingOverridesPayload;
 import net.methanium.veiled.network.view.GameSettingEntryView;
 
 class GameSettingDraftTest {
+    @Test void sharedDurationValidationPreservesTickAndUnitSemantics() {
+        var definition = net.methanium.veiled.config.GameSettingCatalog.require("freeDayTicks");
+        for (String raw : List.of("30s", "2m", "1m30s", "600t", "600"))
+            assertTrue(GameSettingWidgetFactory.validInput(definition, raw), raw);
+        assertEquals(definition.parse("600t"), definition.parse("600"));
+        assertEquals(definition.parse("90s"), definition.parse("1m30s"));
+        assertFalse(GameSettingWidgetFactory.validInput(definition, "not a duration"));
+    }
+
     private final GameSettingEntryView entry = new GameSettingEntryView("freeDayTicks", "390s (7800 ticks)",
         "420s (8400 ticks)", "420s (8400 ticks)", "TICKS", "7m", "390s");
 

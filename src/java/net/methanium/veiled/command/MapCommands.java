@@ -11,12 +11,12 @@ final class MapCommands {
 
     static void register(com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> root) {
         root.then(Commands.literal("map").requires(VeiledPermissions::canAdminister)
-            .then(Commands.literal("reload").requires(CommandAccess::administrator)
+            .then(Commands.literal("reload").requires(CommandAccess::canReloadMaps)
                 .executes(context -> CommandRunner.run(context, "Reload maps", () -> {
                     CommandManagers.require(context.getSource()).reloadMaps();
                     CommandOutput.sendTranslated(context.getSource(), "command.veiled.maps.reloaded");
                 })))
-            .then(Commands.literal("select").requires(CommandAccess::administrator)
+            .then(Commands.literal("select").requires(CommandAccess::canConfigureWaiting)
                 .then(Commands.argument("id", StringArgumentType.word()).suggests(MapCommandSuggestions::suggestMapsToSelect)
                     .executes(context -> CommandRunner.run(context, "Select map", () -> {
                         String id = StringArgumentType.getString(context, "id");
@@ -41,7 +41,7 @@ final class MapCommands {
                     .executes(context -> CommandRunner.run(context, "Show map", () ->
                         MapCommandFormatting.showMapInfo(context.getSource(), CommandManagers.require(context.getSource())
                             .maps().get(StringArgumentType.getString(context, "id")))))))
-            .then(Commands.literal("clone").requires(CommandAccess::administratorPlayer)
+            .then(Commands.literal("clone").requires(CommandAccess::canOpenEditor)
                 .then(Commands.argument("source", StringArgumentType.word()).suggests(MapCommandSuggestions::suggestCloneSourceIds)
                     .then(Commands.argument("new", StringArgumentType.word())
                         .executes(context -> CommandRunner.run(context, "Clone map", () -> {
@@ -52,13 +52,13 @@ final class MapCommands {
                             CommandOutput.sendTranslated(source, "command.veiled.maps.clone_loading");
                         })))))
             .then(Commands.literal("preview").requires(CommandAccess::administratorPlayer)
-                .then(Commands.literal("exit").requires(CommandAccess::administratorPlayer)
+                .then(Commands.literal("exit").requires(CommandAccess::canExitPreview)
                     .executes(context -> CommandRunner.run(context, "Exit map preview", () -> {
                         var source = context.getSource();
                         CommandManagers.require(source).exitMapPreview(source.getPlayerOrException().getUUID());
                         CommandOutput.sendTranslated(source, "command.veiled.maps.preview_closed");
                     })))
-                .then(Commands.argument("id", StringArgumentType.word()).requires(CommandAccess::administratorPlayer).suggests(MapCommandSuggestions::suggestUsableMapIds)
+                .then(Commands.argument("id", StringArgumentType.word()).requires(CommandAccess::canOpenPreview).suggests(MapCommandSuggestions::suggestUsableMapIds)
                     .executes(context -> CommandRunner.run(context, "Go to map", () -> {
                         var source = context.getSource();
                         CommandManagers.require(source).gotoMap(source.getPlayerOrException().getUUID(),
@@ -71,7 +71,7 @@ final class MapCommands {
                         .executes(context -> MapCommandValidation.validateMap(context,
                             com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "players"))))))
             .then(MapCreateCommands.tree())
-            .then(Commands.literal("delete").requires(CommandAccess::administrator)
+            .then(Commands.literal("delete").requires(CommandAccess::canDeleteMap)
                 .then(Commands.argument("id", StringArgumentType.word()).suggests((context, builder) -> {
                     var manager = CommandManagers.require(context.getSource());
                     return CommandSuggestions.suggest(builder, manager.maps().editableMaps().stream()
@@ -82,8 +82,7 @@ final class MapCommands {
                         CommandManagers.require(context.getSource()).deleteMap(StringArgumentType.getString(context, "id"));
                         CommandOutput.sendTranslated(context.getSource(), "command.veiled.maps.deleted");
                     })))))
-            .then(MapEditorOpenCommand.tree())
-            .then(EditorCommands.tree()));
+            .then(MapEditorOpenCommand.tree()));
     }
 
     private static MapDefinition selectedMap(CommandSourceStack source) {

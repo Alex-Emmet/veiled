@@ -76,8 +76,27 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
                     key.format(key.configuredValue(defaults)), null, key.format(key.configuredValue(defaults)), key.type().name(),
                     key.inputValue(key.configuredValue(defaults)), key.inputValue(key.configuredValue(defaults)))).toList();
                 ClientGameSettingsState.update(new GameSettingsView(Long.MAX_VALUE, "map_0", settings, List.of()));
-                for (int[] size : List.of(new int[] {320, 240}, new int[] {426, 240}, new int[] {640, 360}, new int[] {854, 480}))
-                    checkLayoutAndNavigation(client, size[0], size[1]);
+                var previousLanguage = net.minecraft.locale.Language.getInstance();
+                try {
+                    for (String locale : List.of("en_us", "de_de")) {
+                        var translations = new java.util.HashMap<String, String>();
+                        try (var stream = getClass().getResourceAsStream("/assets/veiled/lang/" + locale + ".json")) {
+                            net.minecraft.locale.Language.loadFromJson(java.util.Objects.requireNonNull(stream), translations::put);
+                        } catch (java.io.IOException error) { throw new java.io.UncheckedIOException(error); }
+                        net.minecraft.locale.Language.inject(new net.minecraft.locale.Language() {
+                            @Override public String getOrDefault(String key, String fallback) {
+                                return translations.getOrDefault(key, previousLanguage.getOrDefault(key, fallback));
+                            }
+                            @Override public boolean has(String key) { return translations.containsKey(key) || previousLanguage.has(key); }
+                            @Override public boolean isDefaultRightToLeft() { return false; }
+                            @Override public net.minecraft.util.FormattedCharSequence getVisualOrder(net.minecraft.network.chat.FormattedText text) {
+                                return previousLanguage.getVisualOrder(text);
+                            }
+                        });
+                        for (int[] size : List.of(new int[] {320, 240}, new int[] {426, 240}, new int[] {640, 360}, new int[] {854, 480}))
+                            checkLayoutAndNavigation(client, size[0], size[1]);
+                    }
+                } finally { net.minecraft.locale.Language.inject(previousLanguage); }
                 client.gui.setScreen(null);
             });
         }
@@ -91,6 +110,16 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
         root.tick(); root.snapshotReceived(true);
         if (!button(root, Component.translatable("screen.veiled.match_setup.start").getString()).active)
             throw new AssertionError("Compatibility warnings disabled Start");
+        var readyView = ClientMatchSetupState.view();
+        var failure = new MatchSetupIssueView(net.methanium.veiled.map.validation.IssueSeverity.ERROR,
+            "error.veiled.map.action_handled_elsewhere", "runtime", SetupIssueDestination.RUNTIME, List.of());
+        ClientMatchSetupState.update(new MatchSetupView(readyView.revision(), readyView.roster(), readyView.selectedMapId(),
+            readyView.overrideCount(), readyView.timingOverrideCount(), readyView.ruleOverrideCount(), readyView.advancedOverrideCount(),
+            readyView.roleOverrideCount(), readyView.participants(), readyView.maps(), List.of(failure)));
+        root.refreshFromMatchSetup();
+        if (button(root, Component.translatable("screen.veiled.match_setup.start").getString()).active)
+            throw new AssertionError("A server runtime error did not disable Start");
+        ClientMatchSetupState.update(readyView); root.refreshFromMatchSetup();
         root.showMaps();
         for (int step = 0; step < 24; step++) {
             assertBounds(root);
@@ -129,12 +158,22 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
     private static void checkSettingsDraft(Minecraft client, Screen back, int width, int height) {
         var settings = new SetupGameSettingsScreen(back);
         client.gui.setScreen(settings); settings.resize(width, height);
-        EditBox value = settings.children().stream().filter(EditBox.class::isInstance).map(EditBox.class::cast).findFirst().orElseThrow();
+        EditBox value = settings.children().stream().filter(child -> child instanceof EditBox box && box.getY() > 76)
+            .map(EditBox.class::cast).findFirst().orElseThrow();
         settings.setFocused(value); value.setValue("6m30s"); value.setCursorPosition(2);
         settings.refreshFromGameSettings();
         if (!(settings.getFocused() instanceof EditBox refreshed) || !refreshed.getValue().equals("6m30s") || refreshed.getCursorPosition() != 2)
             throw new AssertionError("Live settings refresh lost pending text or cursor");
         var pending = settings.draft.changes();
+        EditBox search = settings.children().stream().filter(child -> child instanceof EditBox box && box.getY() == 56)
+            .map(EditBox.class::cast).findFirst().orElseThrow();
+        settings.setFocused(search); search.setValue("no_matching_setting");
+        ((EditBox) settings.getFocused()).setCursorPosition(3);
+        settings.refreshFromGameSettings();
+        if (!(settings.getFocused() instanceof EditBox refreshedSearch) || refreshedSearch.getCursorPosition() != 3
+                || !refreshedSearch.getValue().equals("no_matching_setting") || !pending.equals(settings.draft.changes()))
+            throw new AssertionError("Setting search lost focus, cursor, query, or hidden drafts");
+        refreshedSearch.setValue(""); settings.clearFocus();
         for (int i = 0; i < 6; i++) {
             Button category = settings.children().stream().filter(child -> child instanceof Button b && b.getY() == 30 && b.getWidth() > 24)
                 .map(Button.class::cast).findFirst().orElseThrow();

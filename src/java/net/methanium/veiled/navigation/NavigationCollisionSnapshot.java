@@ -5,14 +5,16 @@ import java.util.List;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.TrapDoorBlock;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 
 /** Worker-local shape memoization over detached palettes, with a fixed standing-player profile. */
 final class NavigationCollisionSnapshot implements WorldCollisionAdapter {
-    private record Cell(List<AABB> shapes, boolean hazardous, boolean door) {}
-    private static final Cell EMPTY = new Cell(List.of(), false, false);
+    private record Cell(List<AABB> shapes, boolean hazardous, boolean door, boolean trapdoor) {}
+    private static final Cell EMPTY = new Cell(List.of(), false, false, false);
     private final CapturedMapGeometry geometry;
     private final Map<Long, Cell> cells = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
     NavigationCollisionSnapshot(CapturedMapGeometry geometry) { this.geometry = geometry; }
@@ -30,11 +32,16 @@ final class NavigationCollisionSnapshot implements WorldCollisionAdapter {
             var kind = NavigationBlockPolicy.classify(geometry, pos, state);
             boolean hazardous = kind == NavigationBlockPolicy.Kind.HAZARD;
             boolean door = kind == NavigationBlockPolicy.Kind.DOOR;
-            if (kind == NavigationBlockPolicy.Kind.AIR || kind == NavigationBlockPolicy.Kind.CARPET) return EMPTY;
+            boolean trapdoor = kind == NavigationBlockPolicy.Kind.TRAPDOOR;
+            if (kind == NavigationBlockPolicy.Kind.AIR || kind == NavigationBlockPolicy.Kind.CARPET
+                    || kind == NavigationBlockPolicy.Kind.LADDER) return EMPTY;
             if (door) state = state.setValue(DoorBlock.OPEN, true);
+            if (trapdoor && state.is(BlockTags.WOODEN_TRAPDOORS)) {
+                if (!state.getValue(TrapDoorBlock.OPEN)) state = state.setValue(TrapDoorBlock.OPEN, true);
+            }
             var shapes = hazardous ? List.of(new AABB(pos)) : state.getCollisionShape(geometry, pos, CollisionContext.empty())
                 .toAabbs().stream().map(box -> box.move(pos)).toList();
-            return new Cell(shapes, hazardous, door);
+            return new Cell(shapes, hazardous, door, trapdoor);
         });
     }
     @Override public List<AABB> collisions(AABB box) {
@@ -46,12 +53,20 @@ final class NavigationCollisionSnapshot implements WorldCollisionAdapter {
         for (var pos : positions(box, 0)) if (cell(pos).hazardous()) return false;
         return true;
     }
+    @Override public boolean climbable(Vec3 feet) {
+        for (var pos : BlockPos.betweenClosed(BlockPos.containing(feet.x - .00001, feet.y - .00001, feet.z - .00001),
+                BlockPos.containing(feet))) {
+            if (NavigationBlockPolicy.climbable(geometry.getBlockState(pos), geometry.getBlockState(pos.below()))) return true;
+        }
+        return false;
+    }
     List<BlockPos> doors(Vec3 from, List<Vec3> passage) {
         var bounds = new AABB(from, from);
         for (var point : passage) bounds = bounds.minmax(new AABB(point, point));
         bounds = bounds.inflate(.3, 0, .3).expandTowards(0, 1.8, 0);
         var result = new ArrayList<BlockPos>();
-        for (var pos : positions(bounds, 0)) if (cell(pos).door()) result.add(pos.immutable());
+        for (var pos : positions(bounds, 0)) if (cell(pos).door() || cell(pos).trapdoor()
+                && geometry.getBlockState(pos).is(BlockTags.WOODEN_TRAPDOORS)) result.add(pos.immutable());
         return List.copyOf(result);
     }
     private Iterable<BlockPos> positions(AABB box, int padding) {

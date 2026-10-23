@@ -15,6 +15,14 @@ final class SessionOutcome {
     private boolean narrativeDetached;
     // Keep chained deaths together, and conceal night deaths until the public reveal.
     private final java.util.Set<UUID> pendingDeathAnnouncements = new java.util.HashSet<>();
+    // Private night death screens must also wait for required death choices to resolve.
+    private final java.util.Set<UUID> pendingPrivateDeathAnnouncements = new java.util.HashSet<>();
+    // Without a presentation acknowledgement, retain every public announcement in the summary.
+    private final List<net.methanium.veiled.game.presentation.PublicDeathAnnouncement> publicDeathAnnouncements = new java.util.ArrayList<>();
+
+    List<net.methanium.veiled.game.presentation.PublicDeathAnnouncement> publicDeathAnnouncements() {
+        return List.copyOf(publicDeathAnnouncements);
+    }
 
     SessionOutcome(GameSession session) {
         this.session = session;
@@ -81,8 +89,7 @@ final class SessionOutcome {
         boolean publicNow = !concealLifeChanges();
         for (DeathRecord death : deaths) {
             pendingDeathAnnouncements.add(death.victim());
-            if (!publicNow) session.presentation().splash(death.victim(), "splash.veiled.death.title", "splash.veiled.death.subtitle", "",
-                net.methanium.veiled.network.notice.UiNoticePriority.LIFE_EVENT, "life");
+            if (!publicNow) pendingPrivateDeathAnnouncements.add(death.victim());
             if (publicNow) session.presentation().revealLifeState(death.victim());
         }
         if (publicNow && !deaths.isEmpty()) session.views().publishAll();
@@ -92,10 +99,19 @@ final class SessionOutcome {
         var victims = session.playersBySeat().stream()
             .filter(player -> pendingDeathAnnouncements.contains(player.id()) && !player.alive()).toList();
         pendingDeathAnnouncements.clear();
+        for (var victim : victims) {
+            if (pendingPrivateDeathAnnouncements.contains(victim.id())) {
+                session.presentation().splash(victim.id(), "splash.veiled.death.title", "splash.veiled.death.subtitle", "",
+                    net.methanium.veiled.network.notice.UiNoticePriority.LIFE_EVENT, "life");
+            }
+        }
+        pendingPrivateDeathAnnouncements.clear();
         if (victims.isEmpty()) return;
-        session.presentation().splashAll(victims.size() == 1
-                ? "splash.veiled.public_death.single" : "splash.veiled.public_death.multiple", "",
-            victims.stream().map(player -> session.playerName(player.id())).collect(java.util.stream.Collectors.joining(", ")),
+        var announcement = new net.methanium.veiled.game.presentation.PublicDeathAnnouncement(victims.size() == 1
+                ? "splash.veiled.public_death.single" : "splash.veiled.public_death.multiple",
+            victims.stream().map(player -> session.playerName(player.id())).collect(java.util.stream.Collectors.joining(", ")));
+        publicDeathAnnouncements.add(announcement);
+        session.presentation().splashAll(announcement.titleTranslationKey(), "", announcement.argument(),
             net.methanium.veiled.network.notice.UiNoticePriority.LIFE_EVENT, "life");
     }
 

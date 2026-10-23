@@ -24,6 +24,9 @@ public final class NavigationSpatialIndex {
         return new NavigationSpatialIndex(result);
     }
     public int nearest(NavigationGraph graph, Vec3 origin, NavigationObstacles obstacles) {
+        return nearest(graph, origin, obstacles, false);
+    }
+    public int nearest(NavigationGraph graph, Vec3 origin, NavigationObstacles obstacles, boolean climbing) {
         int centerX = Mth.floor(origin.x) >> 4, centerZ = Mth.floor(origin.z) >> 4;
         int radius = (int) Math.ceil(Math.sqrt(MAX_DISTANCE_SQR) / 16);
         int best = -1;
@@ -32,6 +35,7 @@ public final class NavigationSpatialIndex {
             int[] ids = byChunk.get(ChunkPos.pack(centerX + dx, centerZ + dz));
             if (ids == null) continue;
             for (int id : ids) {
+                if ((graph.nodes().get(id).kind() == NavigationNodeKind.LADDER) != climbing) continue;
                 var position = graph.nodes().get(id).position();
                 if (Math.abs(position.y - origin.y) > .6) continue;
                 double distance = position.distanceToSqr(origin);

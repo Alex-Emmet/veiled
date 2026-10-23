@@ -8,6 +8,19 @@ import net.methanium.veiled.game.MatchPhase;
 import org.junit.jupiter.api.Test;
 
 final class PhasePresentationTest {
+    @Test void meetingSubphasesUseSharedPublicLabels() throws Exception {
+        for (String locale : List.of("en_us", "de_de")) try (var ignored = new LetterTranslations(locale)) {
+            for (var meeting : net.methanium.veiled.game.meeting.MeetingState.values()) {
+                String key = net.methanium.veiled.client.MatchPhaseText.key(MatchPhase.MEETING, meeting);
+                assertFalse(net.methanium.veiled.client.MatchPhaseText.text(MatchPhase.MEETING, meeting).getString().contains("hud.veiled.phase."), key);
+            }
+        }
+        assertEquals("execution_positioning", net.methanium.veiled.client.MatchPhaseText.key(MatchPhase.MEETING,
+            net.methanium.veiled.game.meeting.MeetingState.EXECUTION_POSITIONING));
+        assertEquals("meeting_finished", net.methanium.veiled.client.MatchPhaseText.key(MatchPhase.MEETING,
+            net.methanium.veiled.game.meeting.MeetingState.FINISHED));
+    }
+
     @Test
     void everyMatchPhaseHasPlayerFacingTextInBothLanguages() throws Exception {
         for (String locale : List.of("en_us", "de_de")) {

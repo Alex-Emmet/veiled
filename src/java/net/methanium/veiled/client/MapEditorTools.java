@@ -18,6 +18,10 @@ public final class MapEditorTools {
 
     private MapEditorTools() {}
 
+    public static net.minecraft.network.chat.Component teleportKeyLabel() {
+        return TELEPORT.getTranslatedKeyMessage();
+    }
+
     public static void register() {
         net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register((player, level, hand, hit) ->
             handleDefinitionClick(level, hand));

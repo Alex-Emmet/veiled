@@ -135,13 +135,15 @@ class SpecializedLetterModelFactoryTest {
         try (var ignored = new LetterTranslations("en_us")) {
             var reference = LetterTestViews.reference();
             var result = new GameResultView("GOOD", "test", "screen.veiled.result.title", List.of(
-                new FinalPlayerView(LetterTestViews.ALICE, "Alice", "chef", "imp", false)));
+                new FinalPlayerView(LetterTestViews.ALICE, "Alice", "chef", "imp", false)), List.of(
+                    new net.methanium.veiled.game.presentation.PublicDeathAnnouncement("splash.veiled.public_death.single", "Bob")));
             var letters = LetterModelFactory.build(reference, null, result);
             assertEquals(List.of(LetterKind.ROSTER, LetterKind.SUMMARY), letters.stream().map(LetterModel::kind).toList());
             String text = KnowledgeSentenceFormatterTest.text(letters.getLast().paragraphs());
             assertTrue(text.contains("Alice"));
             assertTrue(text.contains("Chef"));
             assertTrue(text.contains("Imp"));
+            assertTrue(text.contains("Bob died"));
             assertTrue(text.contains(net.minecraft.network.chat.Component.translatable("status.veiled.dead").getString()));
             var roleSpans = letters.getLast().paragraphs().stream().flatMap(paragraph -> paragraph.spans().stream())
                 .filter(span -> span.action() instanceof LetterAction.OpenRole).toList();
@@ -151,7 +153,7 @@ class SpecializedLetterModelFactoryTest {
             assertTrue(roleSpans.stream().allMatch(span -> span.text().getStyle().getHoverEvent() != null));
             assertNotEquals(roleSpans.get(0).text().getStyle().getColor(), roleSpans.get(1).text().getStyle().getColor());
             var unchanged = LetterModelFactory.build(reference, null, new GameResultView("GOOD", "test", "screen.veiled.result.title",
-                List.of(new FinalPlayerView(LetterTestViews.ALICE, "Alice", "chef", "chef", true)))).getLast();
+                List.of(new FinalPlayerView(LetterTestViews.ALICE, "Alice", "chef", "chef", true)), List.of())).getLast();
             assertEquals(List.of(new LetterAction.OpenRole("chef")), KnowledgeSentenceFormatterTest.actions(unchanged.paragraphs()));
             assertFalse(LetterModelFactory.build(reference, game("chef", List.of(), List.of())).stream()
                 .anyMatch(letter -> letter.kind() == LetterKind.SUMMARY));

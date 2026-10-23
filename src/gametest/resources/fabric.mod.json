@@ -6,6 +6,9 @@
 	"environment": "*",
 	"entrypoints": {
 		"fabric-gametest": [
+            "net.methanium.veiled.server.ObserverAdmissionGameTests",
+            "net.methanium.veiled.server.ObserverPortalCollisionGameTests",
+            "net.methanium.veiled.server.ObserverInteractionGameTests",
             "net.methanium.veiled.command.DocumentedCommandsGameTests",
             "net.methanium.veiled.world.PublicationRestartGameTests",
             "net.methanium.veiled.server.PortalAccessGameTests",
@@ -30,6 +33,9 @@
 			"net.methanium.veiled.network.BookReferenceViewCodecGameTests"
 		],
 		"fabric-client-gametest": [
+            "net.methanium.veiled.server.ObserverVisibilityClientGameTest",
+            "net.methanium.veiled.server.ObserverPortalClientGameTest",
+            "net.methanium.veiled.server.ObserverRuntimeShutdownClientGameTest",
             "net.methanium.veiled.server.PortalKnockingClientGameTest",
             "net.methanium.veiled.client.screen.EditorPanelClientGameTest",
             "net.methanium.veiled.client.InputForwardingClientGameTest",

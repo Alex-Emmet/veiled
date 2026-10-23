@@ -66,7 +66,7 @@ class VeiledVoicechatPluginTest {
     @Test void microphoneMuteWorksWithoutAnAcousticMatch() {
         UUID muted = UUID.randomUUID();
         VoiceModerationBridge.publish(new VoiceModerationSnapshot(Set.of(muted)));
-        assertEquals(AcousticVoiceSnapshot.empty(), VeiledVoiceRouting.snapshot());
+        assertEquals(MatchVoiceRoutingSnapshot.empty(), VeiledVoiceRouting.snapshot());
         for (UUID speaker : new UUID[]{muted, UUID.randomUUID(), null}) {
             boolean[] cancelled = {false};
             var event = proxy(MicrophonePacketEvent.class, (ignored, method, arguments) -> switch (method.getName()) {
@@ -170,7 +170,7 @@ class VeiledVoicechatPluginTest {
         assertEquals(new VoiceRoutingMetrics(true, 1, 1, 1, 2, 1, 1, 1, "null"), VeiledVoiceRouting.metrics());
         VeiledVoiceRouting.clear();
         assertEquals(new VoiceRoutingMetrics(true, 0, 0, 0, 0, 0, 0, 0, "none"), VeiledVoiceRouting.metrics());
-        assertEquals(AcousticVoiceSnapshot.empty(), VeiledVoiceRouting.snapshot());
+        assertEquals(MatchVoiceRoutingSnapshot.empty(), VeiledVoiceRouting.snapshot());
     }
     @Test void participantDistanceIsThirtyAndNonparticipantDistanceIsUntouched() {
         UUID speaker = UUID.randomUUID();
@@ -204,10 +204,60 @@ class VeiledVoicechatPluginTest {
         assertEquals(2, snapshot.participants().size());
         assertThrows(UnsupportedOperationException.class, () -> snapshot.audible().get(speaker).clear());
         VeiledVoiceRouting.publish(snapshot);
-        assertSame(snapshot, VeiledVoiceRouting.snapshot());
+        assertEquals(snapshot.participants(), VeiledVoiceRouting.snapshot().participants());
+        assertEquals(snapshot.audible(), VeiledVoiceRouting.snapshot().audible());
         VeiledVoiceRouting.clear();
-        assertEquals(AcousticVoiceSnapshot.empty(), VeiledVoiceRouting.snapshot());
+        assertEquals(MatchVoiceRoutingSnapshot.empty(), VeiledVoiceRouting.snapshot());
         assertTrue(VeiledVoiceRouting.metrics().pluginRegistered());
         assertEquals(new VoiceRoutingMetrics(true, 0, 0, 0, 0, 0, 0, 0, "none"), VeiledVoiceRouting.metrics());
+    }
+
+    @Test void observersReceiveSpatialVoiceButOnlyAdministratorsTransmit() {
+        UUID living = UUID.randomUUID(), ghost = UUID.randomUUID(), observer = UUID.randomUUID(), admin = UUID.randomUUID();
+        UUID lobby = UUID.randomUUID();
+        var listeners = Set.of(living, ghost, observer, admin);
+        VeiledVoiceRouting.publish(new MatchVoiceRoutingSnapshot(Set.of(living, ghost), Set.of(observer), Set.of(admin),
+            Map.of(living, listeners, ghost, listeners, admin, listeners, observer, listeners), Set.of()));
+        for (var type : java.util.List.of(EntitySoundPacketEvent.class, LocationalSoundPacketEvent.class, StaticSoundPacketEvent.class)) {
+            for (UUID speaker : Set.of(living, ghost, admin)) for (UUID listener : listeners)
+                assertFalse(cancelled(type, speaker, listener, SoundPacketEvent.SOURCE_PROXIMITY));
+            for (UUID listener : listeners) assertTrue(cancelled(type, observer, listener, SoundPacketEvent.SOURCE_PROXIMITY));
+            assertTrue(cancelled(type, admin, lobby, SoundPacketEvent.SOURCE_PROXIMITY));
+            assertTrue(cancelled(type, lobby, observer, SoundPacketEvent.SOURCE_PROXIMITY));
+            for (String source : Set.of(SoundPacketEvent.SOURCE_GROUP, SoundPacketEvent.SOURCE_SPECTATOR)) {
+                assertTrue(cancelled(type, admin, observer, source));
+                assertTrue(cancelled(type, observer, lobby, source));
+                assertTrue(cancelled(type, lobby, admin, source));
+            }
+        }
+        // Microphone authorization remains safe even without a freshly published moderation set.
+        for (UUID speaker : listeners) {
+            boolean[] cancelled = {false};
+            deliver(MicrophonePacketEvent.class, proxy(MicrophonePacketEvent.class, (ignored, method, args) -> switch (method.getName()) {
+                case "getSenderConnection" -> connection(speaker);
+                case "cancel" -> { cancelled[0] = true; yield true; }
+                default -> throw new AssertionError("Unexpected voice-thread access: " + method.getName());
+            }));
+            assertEquals(speaker.equals(observer), cancelled[0]);
+        }
+        VoiceModerationBridge.publish(new VoiceModerationSnapshot(Set.of(admin)));
+        assertTrue(VoiceModerationBridge.snapshot().muted(admin));
+    }
+
+    @Test void pendingFieldsAndModeChangesRevokeOldObserverRoutes() {
+        UUID speaker = UUID.randomUUID(), observer = UUID.randomUUID();
+        var audible = new HashMap<UUID, Set<UUID>>();
+        var listeners = new java.util.HashSet<>(Set.of(observer));
+        audible.put(speaker, listeners);
+        var snapshot = new MatchVoiceRoutingSnapshot(Set.of(speaker), Set.of(observer), Set.of(), audible, Set.of(speaker));
+        listeners.clear(); audible.clear();
+        assertEquals(Set.of(observer), snapshot.audible().get(speaker));
+        assertFalse(snapshot.canTransmit(speaker, observer));
+        VeiledVoiceRouting.publish(new MatchVoiceRoutingSnapshot(Set.of(speaker), Set.of(observer), Set.of(),
+            Map.of(speaker, Set.of(observer)), Set.of()));
+        assertTrue(VeiledVoiceRouting.snapshot().canTransmit(speaker, observer));
+        VeiledVoiceRouting.associateObservers(java.util.List.of());
+        assertFalse(VeiledVoiceRouting.snapshot().associatedWithMatch(observer));
+        assertFalse(VeiledVoiceRouting.snapshot().canTransmit(speaker, observer));
     }
 }

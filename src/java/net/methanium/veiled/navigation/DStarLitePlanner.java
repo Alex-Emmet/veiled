@@ -86,6 +86,7 @@ public final class DStarLitePlanner {
         var nodes = new ArrayList<Integer>();
         var edges = new ArrayList<NavigationEdge>();
         var route = new ArrayList<Vec3>();
+        var segments = new ArrayList<TraversalType>();
         BitSet seen = new BitSet(g.length);
         int current = start;
         nodes.add(current); route.add(prepared.graph().nodes().get(current).position()); seen.set(current);
@@ -101,12 +102,15 @@ public final class DStarLitePlanner {
             if (best == null || !Double.isFinite(bestValue) || seen.get(best.to()))
                 throw new IllegalStateException("D* Lite route reconstruction failed");
             edges.add(best); nodes.add(best.to()); seen.set(best.to());
-            route.addAll(best.passage());
+            for (var waypoint : best.passage()) {
+                route.add(waypoint);
+                segments.add(best.traversal());
+            }
             if (route.size() > NavigationRoute.MAX_WAYPOINTS)
                 throw new IllegalStateException("Navigation route exceeds waypoint limit");
             current = best.to();
         }
-        NavigationRoute raw = new NavigationRoute(route);
+        NavigationRoute raw = new NavigationRoute(route, segments);
         return new NavigationRoutePlan(nodes, edges, raw, raw);
     }
 

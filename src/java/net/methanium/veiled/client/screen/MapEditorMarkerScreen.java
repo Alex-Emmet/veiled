@@ -43,11 +43,12 @@ final class MapEditorMarkerScreen extends Screen {
         page = Math.min(page, pages - 1);
         for (int index = page * perPage; index < Math.min(matches.size(), (page + 1) * perPage); index++) {
             var choice = matches.get(index);
-            Component label = choice.region() == null
-                ? Component.translatable("screen.veiled.map_editor.marker_missing", choice.label()) : choice.label();
+            Component label = Component.literal(choice.target().equals(ClientMapEditorState.selectedTarget()) ? "> " : "")
+                .append(choice.label()).append(" · ").append(Component.translatable(choice.region() == null
+                    ? "screen.veiled.map_editor.missing" : "screen.veiled.map_editor.placed"));
             addRenderableWidget(Button.builder(label, button -> {
                 ClientMapEditorState.select(choice.target());
-                minecraft.gui.setScreen(editor);
+                clearWidgets(); init();
             }).bounds(x, 62 + (index % perPage) * 24, 300, 20).build());
         }
         Button previous = addRenderableWidget(Button.builder(Component.translatable("gui.veiled.previous"), button -> {

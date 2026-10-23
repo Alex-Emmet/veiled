@@ -43,7 +43,8 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
                     net.methanium.veiled.debug.performance.PerformanceCounter.ACOUSTIC_PENDING_MICROPHONE_PACKETS, 1);
             }
         }
-        if (sender != null && VoiceModerationBridge.snapshot().muted(sender.getPlayer().getUuid())) {
+        if (sender != null && (VeiledVoiceRouting.snapshot().ordinaryObservers().contains(sender.getPlayer().getUuid())
+                || VoiceModerationBridge.snapshot().muted(sender.getPlayer().getUuid()))) {
             event.cancel();
         }
     }
@@ -65,7 +66,7 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
 
     private void onVoiceDistance(VoiceDistanceEvent event) {
         var sender = event.getSenderConnection();
-        if (sender != null && VeiledVoiceRouting.snapshot().participants().contains(sender.getPlayer().getUuid()))
+        if (sender != null && VeiledVoiceRouting.snapshot().maySpeak(sender.getPlayer().getUuid()))
             event.setDistance(AcousticConstants.MAX_HEARING_COST);
     }
 
@@ -80,12 +81,12 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
         var speaker = sender.getPlayer().getUuid();
         var listener = receiver.getPlayer().getUuid();
         var snapshot = VeiledVoiceRouting.snapshot();
-        boolean speakerInMatch = snapshot.participants().contains(speaker);
-        boolean listenerInMatch = snapshot.participants().contains(listener);
+        boolean speakerInMatch = snapshot.associatedWithMatch(speaker);
+        boolean listenerInMatch = snapshot.associatedWithMatch(listener);
         String source = event.getSource();
         if (SoundPacketEvent.SOURCE_PROXIMITY.equals(source)) {
             if (!speakerInMatch && !listenerInMatch) return;
-            boolean allowed = speakerInMatch && listenerInMatch && snapshot.canHear(speaker, listener);
+            boolean allowed = snapshot.canTransmit(speaker, listener);
             VeiledVoiceRouting.recordProximity(packetKind, allowed);
             if (!allowed) event.cancel();
             return;

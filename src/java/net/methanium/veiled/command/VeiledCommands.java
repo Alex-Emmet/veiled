@@ -21,6 +21,7 @@ public final class VeiledCommands {
     static com.mojang.brigadier.builder.LiteralArgumentBuilder<net.minecraft.commands.CommandSourceStack> commandTree() {
         var root = Commands.literal("veiled");
         ParticipationCommands.register(root);
+        ObserverCommands.register(root);
         MatchCommands.register(root);
         PlayerAdminCommands.register(root);
         RosterCommands.register(root);

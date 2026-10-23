@@ -2,6 +2,8 @@ package net.methanium.veiled.client;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
+import net.methanium.veiled.client.discord.VeiledDiscordPresence;
 import net.methanium.veiled.client.hud.ClientUiState;
 import net.methanium.veiled.client.hud.PauseMenuTweaks;
 import net.methanium.veiled.client.hud.VeiledHud;
@@ -14,6 +16,9 @@ public final class VeiledClient
 
     @Override
     public void onInitializeClient() {
+        VeiledDiscordPresence.initialize();
+        ClientTickEvents.END_CLIENT_TICK.register(VeiledDiscordPresence::onClientTick);
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> VeiledDiscordPresence.close());
         VeiledClientNetworking.register();
         ClientMatchLoading.register();
         net.methanium.veiled.client.navigation.NavigationGraphReceiver.register();
@@ -35,10 +40,12 @@ public final class VeiledClient
         VeiledHandAnimations.register();
         PointingNomination.register();
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            VeiledDiscordPresence.onDisconnect();
             ClientLobbySetupAccessState.clear();
             ClientInventoryPolicyState.clear();
             ClientUiState.clear(client);
             ClientGameState.clear();
+            ClientAudienceState.clear();
             ClientVictoryOpening.clear();
             SpyglassZoomState.reset();
             net.methanium.veiled.client.screen.ClientLetterPresentationStore.get().clear();

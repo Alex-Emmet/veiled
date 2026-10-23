@@ -76,7 +76,7 @@ public final class ClientNavigationService {
         var target = view == null ? null : view.requiredPosition();
         if (graph == null || client.player == null || client.level == null || view == null || target == null
                 || !view.matchId().equals(match) || !client.level.dimension().identifier().toString().equals(dimension)
-                || !target.levelId().equals(dimension) || target.arrivalTicksRemaining() <= 0
+                 || !target.levelId().equals(dimension) || target.atRequiredPosition()
                 || !NavigationGuidancePolicy.active(target.kind(), view.phase())) {
             if (destination != null || searches.searching()) invalidate();
             return;
@@ -132,7 +132,10 @@ public final class ClientNavigationService {
         }
         var immutableObstacles = obstacles;
         var immutableObstacleChanges = obstacleChanges;
-        int start = graph.spatialIndex().nearest(graph.graph(), position, immutableObstacles);
+        var feet = client.player.blockPosition();
+        boolean climbing = client.player.onClimbable() || NavigationBlockPolicy.climbable(
+            client.level.getBlockState(feet), client.level.getBlockState(feet.below()));
+        int start = graph.spatialIndex().nearest(graph.graph(), position, immutableObstacles, climbing);
         var key = new NavigationSearchKey(match, graph.graph().revision(), access.revision(), target.kind(), region, start, immutableObstacles);
         if (start < 0) {
             if (!searchCache.blocks(key, position)) searchCache.remember(key, position, new NavigationSearchResult.NoStartingNode());

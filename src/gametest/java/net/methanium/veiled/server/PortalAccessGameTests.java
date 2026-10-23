@@ -27,7 +27,7 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
 public final class PortalAccessGameTests {
-    @GameTest public void gatesAndVerticalEntrancesUseOwnershipAndStrictInsideOccupancy(GameTestHelper helper) {
+    @GameTest public void horizontalAndVerticalTrapdoorsUseOwnershipAndStrictInsideOccupancy(GameTestHelper helper) {
         var level = helper.getLevel();
         var manager = ServerRuntime.get(level.getServer());
         var original = manager.startup.activeMatch;
@@ -47,9 +47,7 @@ public final class PortalAccessGameTests {
                     : new AcousticGrid(pos.getX(), pos.getX(), pos.getY() - 3, pos.getY() + 3, pos.getZ(), pos.getZ());
                 var cells = new BlockState[bounds.cellCount()];
                 java.util.Arrays.fill(cells, Blocks.AIR.defaultBlockState());
-                var published = face == Direction.EAST
-                    ? Blocks.OAK_FENCE_GATE.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, face)
-                    : TrapdoorGeometry.boundaryState(Blocks.OAK_TRAPDOOR.defaultBlockState(), face);
+                var published = TrapdoorGeometry.boundaryState(Blocks.OAK_TRAPDOOR.defaultBlockState(), face);
                 cells[bounds.index(pos)] = published;
                 if (face == Direction.EAST) cells[bounds.index(pos.above())] = net.methanium.veiled.block.VeiledBlocks.ROOM_BORDER.defaultBlockState();
                 var topology = AcousticTopologyCompiler.compile(map, bounds, Map.of(), cells);
@@ -66,7 +64,7 @@ public final class PortalAccessGameTests {
                 var access = new MatchPortalAccessService(session, topology, level);
                 level.setBlock(pos, published, 2);
                 var houseRooms = Set.of(topology.nightRooms().roomAt(inside));
-                new net.methanium.veiled.acoustic.access.MatchPortalGeometryPreparer().normalize(level, topology, houseRooms);
+                new net.methanium.veiled.acoustic.access.MatchPortalGeometryValidator().validate(level, topology, houseRooms);
                 var states = new net.methanium.veiled.acoustic.access.MatchPortalStateController(level, topology, access.ownership(), houseRooms);
                 try {
                     states.synchronize(net.methanium.veiled.game.MatchPhase.FREE_DAY);
@@ -80,12 +78,15 @@ public final class PortalAccessGameTests {
                     helper.assertTrue(guest.gameMode.useItemOn(guest, level, guest.getMainHandItem(), InteractionHand.MAIN_HAND, hit)
                         == InteractionResult.FAIL, "Guest outside cannot operate " + face + " entrance");
                     owner.gameMode.useItemOn(owner, level, owner.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
-                    helper.assertTrue(level.getBlockState(pos).getValue(BlockStateProperties.OPEN), "Owner outside can open " + face + " entrance");
+                    helper.assertTrue(level.getBlockState(pos).getValue(BlockStateProperties.OPEN)
+                        != published.getValue(BlockStateProperties.OPEN), "Owner outside can operate " + face + " entrance");
                     owner.gameMode.useItemOn(owner, level, owner.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
-                    helper.assertFalse(level.getBlockState(pos).getValue(BlockStateProperties.OPEN), "Owner can close the entrance");
+                    helper.assertTrue(level.getBlockState(pos).getValue(BlockStateProperties.OPEN)
+                        == published.getValue(BlockStateProperties.OPEN), "Owner can restore the entrance");
                     guest.setPos(house.x(), house.y(), house.z());
                     guest.gameMode.useItemOn(guest, level, guest.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
-                    helper.assertTrue(level.getBlockState(pos).getValue(BlockStateProperties.OPEN), "Guest inside can open " + face + " entrance");
+                    helper.assertTrue(level.getBlockState(pos).getValue(BlockStateProperties.OPEN)
+                        != published.getValue(BlockStateProperties.OPEN), "Guest inside can operate " + face + " entrance");
                     var opened = level.getBlockState(pos);
                     level.setBlockAndUpdate(pos.east(), Blocks.REDSTONE_BLOCK.defaultBlockState());
                     helper.assertTrue(level.getBlockState(pos).equals(opened), "Daytime redstone cannot alter " + face + " entrance");
@@ -146,7 +147,7 @@ public final class PortalAccessGameTests {
             level.setBlock(door, lower, 2);
             level.setBlock(door.above(), upper, 2);
             var houseRooms = Set.copyOf(prepared.positions().houseRooms().values());
-            new net.methanium.veiled.acoustic.access.MatchPortalGeometryPreparer().normalize(level, topology, houseRooms);
+            new net.methanium.veiled.acoustic.access.MatchPortalGeometryValidator().validate(level, topology, houseRooms);
             for (var player : List.of(alice, bob, guest)) player.setPos(right.getX() + 2.5, right.getY(), right.getZ() + 0.5);
             for (var pos : List.of(door, door.above())) {
                 var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.EAST, pos, false);
@@ -183,7 +184,7 @@ public final class PortalAccessGameTests {
             helper.assertTrue(level.getBlockState(door).getValue(BlockStateProperties.OPEN), "Owner must reach vanilla door operation");
             level.setBlock(door, lower, 2);
             level.setBlock(door.above(), upper, 2);
-            for (var block : List.of(Blocks.OAK_DOOR, Blocks.OAK_TRAPDOOR, Blocks.OAK_FENCE_GATE)) {
+            for (var block : List.of(Blocks.OAK_DOOR, Blocks.OAK_TRAPDOOR)) {
                 var state = block.defaultBlockState();
                 level.setBlock(door, state, 2);
                 helper.assertTrue(UseBlockCallback.EVENT.invoker().interact(guest, level, InteractionHand.MAIN_HAND, hit)
@@ -225,7 +226,7 @@ public final class PortalAccessGameTests {
                 "Knock sound must use the sound-event registry");
             level.setBlock(door, lower.setValue(BlockStateProperties.OPEN, true), 2);
             level.setBlock(door.above(), upper.setValue(BlockStateProperties.OPEN, true), 2);
-            new net.methanium.veiled.acoustic.access.MatchPortalGeometryPreparer().normalize(level, topology, houseRooms);
+            new net.methanium.veiled.acoustic.access.MatchPortalGeometryValidator().validate(level, topology, houseRooms);
             states = new net.methanium.veiled.acoustic.access.MatchPortalStateController(level, topology, access.ownership(), houseRooms);
             manager.startup.activeMatch = new MatchStartupCoordinator.ActiveMatch(session, prepared, access, states);
             states.synchronize(net.methanium.veiled.game.MatchPhase.FREE_DAY);

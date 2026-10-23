@@ -8,6 +8,7 @@ import net.methanium.veiled.navigation.NavigationGraph;
 import net.minecraft.core.BlockPos;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
@@ -44,12 +45,18 @@ final class ClientNavigationShortcutValidator {
             if (!level.hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) return false;
             var state = level.getBlockState(pos);
             var kind = NavigationBlockPolicy.classify(level, pos, state);
-            if (kind == NavigationBlockPolicy.Kind.AIR || kind == NavigationBlockPolicy.Kind.CARPET) continue;
+            if (kind == NavigationBlockPolicy.Kind.AIR || kind == NavigationBlockPolicy.Kind.CARPET
+                    || kind == NavigationBlockPolicy.Kind.LADDER) continue;
             if (kind == NavigationBlockPolicy.Kind.HAZARD) return false;
             if (kind == NavigationBlockPolicy.Kind.DOOR) {
                 Integer id = portalIds.get(pos.asLong());
                 if (id == null || access.blockedPortals().contains(id)) return false;
                 state = state.setValue(DoorBlock.OPEN, true);
+            }
+            if (kind == NavigationBlockPolicy.Kind.TRAPDOOR && state.is(net.minecraft.tags.BlockTags.WOODEN_TRAPDOORS)) {
+                Integer id = portalIds.get(pos.asLong());
+                if (id == null || access.blockedPortals().contains(id)) return false;
+                state = state.setValue(TrapDoorBlock.OPEN, true);
             }
             for (var local : state.getCollisionShape(level, pos, CollisionContext.empty()).toAabbs())
                 if (local.move(pos).intersects(body)) return false;
@@ -67,7 +74,10 @@ final class ClientNavigationShortcutValidator {
             var kind = NavigationBlockPolicy.classify(level, pos, state);
             if (kind == NavigationBlockPolicy.Kind.HAZARD) return false;
             if (kind == NavigationBlockPolicy.Kind.DOOR) state = state.setValue(DoorBlock.OPEN, true);
-            if (kind == NavigationBlockPolicy.Kind.AIR || kind == NavigationBlockPolicy.Kind.CARPET) continue;
+            if (kind == NavigationBlockPolicy.Kind.TRAPDOOR && state.is(net.minecraft.tags.BlockTags.WOODEN_TRAPDOORS))
+                state = state.setValue(TrapDoorBlock.OPEN, true);
+            if (kind == NavigationBlockPolicy.Kind.AIR || kind == NavigationBlockPolicy.Kind.CARPET
+                    || kind == NavigationBlockPolicy.Kind.LADDER) continue;
             for (var local : state.getCollisionShape(level, pos, CollisionContext.empty()).toAabbs()) {
                 var shape = local.move(pos);
                 if (Math.abs(shape.maxY - feet.y) < .035 && shape.intersects(footprint)) return true;

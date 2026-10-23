@@ -38,6 +38,7 @@ class VeiledCommandTreeTest {
         assertNull(path(root, "map", "copy"));
         assertNull(path(root, "cleanup", "retry"));
         assertNull(path(root, "map", "edit", "undo"));
+        assertNull(path(root, "map", "editor"));
     }
 
     @SafeVarargs

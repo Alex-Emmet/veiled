@@ -24,6 +24,9 @@ public class GameSettingListScreen extends SetupScreen implements GameSettingsVi
     private final Map<String, EditBox> fields = new HashMap<>();
     private String highlightedSettingId;
     private boolean positionedHighlight;
+    private String query = "";
+    private boolean overriddenOnly;
+    private EditBox search;
 
     public GameSettingListScreen(Screen back, Component title, Predicate<GameSettingDefinition> filter) {
         super(back, title); this.filter = filter;
@@ -39,7 +42,11 @@ public class GameSettingListScreen extends SetupScreen implements GameSettingsVi
     protected List<GameSettingEntryView> entries() {
         var view = ClientGameSettingsState.view();
         return view == null ? List.of() : view.settings().stream()
-            .filter(entry -> includes(GameSettingCatalog.require(entry.id()))).toList();
+            .filter(entry -> includes(GameSettingCatalog.require(entry.id())))
+            .filter(entry -> !overriddenOnly || entry.overridden() || draft.changing(entry.id()))
+            .filter(entry -> entry.id().toLowerCase(java.util.Locale.ROOT).contains(query.toLowerCase(java.util.Locale.ROOT))
+                || settingName(entry.id()).getString().toLowerCase(java.util.Locale.ROOT).contains(query.toLowerCase(java.util.Locale.ROOT)))
+            .toList();
     }
     protected void addCategoryControls() {}
     protected void addResetControls() {}
@@ -51,24 +58,46 @@ public class GameSettingListScreen extends SetupScreen implements GameSettingsVi
         refresh();
     }
     public void refresh() {
+        boolean searchFocused = search != null && getFocused() == search;
+        int searchCursor = search == null ? 0 : search.getCursorPosition();
         String focused = fields.entrySet().stream().filter(entry -> entry.getValue() == getFocused())
             .map(Map.Entry::getKey).findFirst().orElse(null);
         int cursor = focused == null ? 0 : fields.get(focused).getCursorPosition();
         clearWidgets(); init();
         EditBox field = fields.get(focused);
+        if (searchFocused) {
+            setFocused(search); search.setCursorPosition(Math.min(searchCursor, query.length()));
+            search.setHighlightPos(search.getCursorPosition());
+        }
         if (field != null) {
             setFocused(field); field.setCursorPosition(Math.min(cursor, field.getValue().length()));
             field.setHighlightPos(field.getCursorPosition());
         }
     }
-    private int rowTop() { return 58; }
-    private int rowHeight() { return 20 + font.lineHeight + 7; }
+    private int rowTop() { return 82; }
+    private int nameHeight() {
+        return Math.max(font.lineHeight, entries().stream().mapToInt(entry -> font.split(settingName(entry.id()),
+            SetupLayout.contentWidth(width)).size() * (font.lineHeight + 1)).max().orElse(font.lineHeight));
+    }
+    private int rowHeight() {
+        boolean durations = entries().stream().anyMatch(entry -> GameSettingCatalog.require(entry.id()).type() == GameSettingType.TICKS);
+        return nameHeight() + 20 + font.lineHeight + 9 + (durations ? font.lineHeight + 2 : 0);
+    }
     private int pageSize() { return Math.max(0, (height - 88 - rowTop()) / rowHeight()); }
 
     @Override protected void init() {
         fields.clear();
         int x = SetupLayout.left(width), w = SetupLayout.contentWidth(width);
         addCategoryControls();
+        search = new EditBox(font, x, 56, (w - 6) / 2, 20, Component.translatable("screen.veiled.settings.search"));
+        search.setHint(Component.translatable("screen.veiled.settings.search"));
+        search.setValue(query);
+        addRenderableWidget(search);
+        search.setResponder(value -> { query = value; page = 0; refresh(); });
+        addRenderableWidget(Button.builder(Component.translatable(overriddenOnly
+            ? "screen.veiled.settings.overridden_only" : "screen.veiled.settings.show_all"), ignored -> {
+                overriddenOnly = !overriddenOnly; page = 0; refresh();
+            }).bounds(x + (w + 6) / 2, 56, (w - 6) / 2, 20).build());
         var entries = entries();
         int perPage = pageSize();
         int pages = perPage == 0 ? 1 : Math.max(1, (entries.size() + perPage - 1) / perPage);
@@ -79,26 +108,16 @@ public class GameSettingListScreen extends SetupScreen implements GameSettingsVi
         page = Math.max(0, Math.min(page, pages - 1));
         for (int i = page * perPage; i < Math.min(entries.size(), (page + 1) * perPage); i++) {
             var entry = entries.get(i);
-            int y = rowTop() + (i - page * perPage) * rowHeight();
+            int y = rowTop() + (i - page * perPage) * rowHeight() + nameHeight() + 3;
             var definition = GameSettingCatalog.require(entry.id());
-            int resetWidth = 48, valueWidth = Math.min(100, w / 3), valueX = x + w - resetWidth - valueWidth - 4;
+            int resetWidth = 48;
             Button reset = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.settings.reset"),
                 ignored -> { draft.reset(entry.id()); refresh(); }).bounds(x + w - resetWidth, y, resetWidth, 20).build());
             reset.active = entry.overridden() || draft.changing(entry.id());
-            if (definition.type() == GameSettingType.BOOLEAN) {
-                boolean current = Boolean.parseBoolean(draft.value(entry));
-                Button toggle = addRenderableWidget(Button.builder(Component.translatable(current
-                    ? "screen.veiled.settings.enabled" : "screen.veiled.settings.disabled"), ignored -> {
-                    draft.edit(entry.id(), Boolean.toString(!current)); refresh();
-                }).bounds(valueX, y, valueWidth, 20).build());
-                GameSettingText.tooltip(definition).ifPresent(text -> toggle.setTooltip(Tooltip.create(text)));
-            } else {
-                EditBox value = new EditBox(font, valueX, y, valueWidth, 20, settingName(entry.id()));
-                value.setMaxLength(64); value.setValue(draft.value(entry));
-                GameSettingText.tooltip(definition).ifPresent(text -> value.setTooltip(Tooltip.create(text)));
-                addRenderableWidget(value); fields.put(entry.id(), value);
-                value.setResponder(text -> { draft.edit(entry.id(), text); reset.active = true; updateApply(); });
-            }
+            var editor = GameSettingWidgetFactory.create(definition, draft.value(entry), x, y, w - resetWidth - 6,
+                text -> { draft.edit(entry.id(), text); reset.active = true; updateApply(); });
+            addRenderableWidget(editor.widget());
+            if (editor.widget() instanceof EditBox value) fields.put(entry.id(), value);
         }
         if (page > 0) addRenderableWidget(Button.builder(Component.literal("<"), ignored -> { page--; refresh(); })
             .bounds(x, height - 82, 24, 20).build());
@@ -135,10 +154,13 @@ public class GameSettingListScreen extends SetupScreen implements GameSettingsVi
         for (int i = page * perPage; i < Math.min(entries.size(), (page + 1) * perPage); i++) {
             var entry = entries.get(i);
             int y = rowTop() + (i - page * perPage) * rowHeight();
-            int nameWidth = w - 48 - Math.min(100, w / 3) - 10;
+            int nameWidth = w;
             var name = settingName(entry.id());
-            graphics.text(font, font.plainSubstrByWidth(name.getString(), nameWidth), x, y + 5,
-                entry.id().equals(highlightedSettingId) ? 0xFFFFFF55 : 0xFFFFFFFF, false);
+            int lineY = y;
+            for (var line : font.split(name, nameWidth)) {
+                graphics.text(font, line, x, lineY, entry.id().equals(highlightedSettingId) ? 0xFFFFFF55 : 0xFFFFFFFF, false);
+                lineY += font.lineHeight + 1;
+            }
             var definition = GameSettingCatalog.require(entry.id());
             if (mouseX >= x && mouseX < x + nameWidth && mouseY >= y && mouseY < y + 20)
                 graphics.setTooltipForNextFrame(font, name.copy().append("\n").append(GameSettingText.tooltip(definition).orElse(Component.empty())), mouseX, mouseY);
@@ -147,8 +169,11 @@ public class GameSettingListScreen extends SetupScreen implements GameSettingsVi
             else if (entry.overridden() || draft.changing(entry.id())) detail = Component.translatable("screen.veiled.settings.custom_default", entry.mapDefault());
             else if (definition.isAutomaticValue(definition.parse(entry.inputValue())))
                 detail = Component.translatable("screen.veiled.game_settings.automatic_value", entry.effectiveValue());
-            if (detail != null) graphics.text(font, font.plainSubstrByWidth(detail.getString(), w), x, y + 22,
+            if (detail != null) graphics.text(font, font.plainSubstrByWidth(detail.getString(), w), x, y + nameHeight() + 25,
                 draft.invalid(entry.id()) ? 0xFFFF5555 : 0xFFAAAAAA, false);
+            if (definition.type() == GameSettingType.TICKS) graphics.text(font,
+                font.plainSubstrByWidth(Component.translatable("screen.veiled.game_settings.duration_units").getString(), w),
+                x, y + nameHeight() + 27 + font.lineHeight, 0xFFAAAAAA, false);
         }
         Component status = Component.translatable(!draft.empty() ? "screen.veiled.setup.unsaved_changes"
             : ClientGameSettingsState.view() == null ? "screen.veiled.setup.loading"

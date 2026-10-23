@@ -39,6 +39,7 @@ public final class RoleSynergyValidator {
         }
         addThresholds(issues, playerCount,
             role -> planner.findIncluding(configuration, playerCount, role).isPresent());
+        addHunterSnitchInteraction(issues, configuration, playerCount);
         return sorted(issues);
     }
 
@@ -54,7 +55,23 @@ public final class RoleSynergyValidator {
                 rule.kind(), SynergyCertainty.GUARANTEED));
         }
         addThresholds(issues, roster.selectedRoles().size(), roster::containsRole);
+        if (roster.containsRole("hunter") && roster.containsRole("snitch"))
+            issues.add(new RoleSynergyIssue("hunter", "hunter_snitch", RoleSynergyKind.INTERACTION_RISK,
+                SynergyCertainty.GUARANTEED, List.of("hunter", "snitch")));
         return sorted(issues);
+    }
+
+    private void addHunterSnitchInteraction(List<RoleSynergyIssue> issues,
+            RosterConfiguration configuration, int playerCount) {
+        var possible = configuration.possibleRoleIds();
+        if (!possible.contains("hunter") || !possible.contains("snitch")) return;
+        var hunter = queries.content().roles().get("hunter");
+        var snitch = queries.content().roles().get("snitch");
+        if (hunter == null || snitch == null) return;
+        if (planner.findWithForcedRoles(configuration, playerCount, List.of(hunter, snitch)).isEmpty()) return;
+        boolean snitchOptional = planner.findIncludingExcluding(configuration, playerCount, "hunter", "snitch").isPresent();
+        issues.add(new RoleSynergyIssue("hunter", "hunter_snitch", RoleSynergyKind.INTERACTION_RISK,
+            snitchOptional ? SynergyCertainty.POSSIBLE : SynergyCertainty.GUARANTEED, List.of("hunter", "snitch")));
     }
 
     private static void addThresholds(List<RoleSynergyIssue> issues, int playerCount,

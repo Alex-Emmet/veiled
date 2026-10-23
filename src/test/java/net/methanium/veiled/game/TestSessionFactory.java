@@ -49,6 +49,11 @@ final class TestSessionFactory {
 
     static GameSession createConfiguredRoles(GameConfig config, java.util.Set<String> additionalPossibleRoles,
             String... roleIds) {
+        return createConfiguredRoles(0L, config, additionalPossibleRoles, roleIds);
+    }
+
+    static GameSession createConfiguredRoles(long seed, GameConfig config, java.util.Set<String> additionalPossibleRoles,
+            String... roleIds) {
         net.methanium.veiled.game.ability.AbilityRegistry.initialize();
         net.methanium.veiled.game.role.RoleRegistry.initialize();
         ContentCatalog content = ContentCatalog.fromRegistries();
@@ -75,7 +80,8 @@ final class TestSessionFactory {
                     new PositionRegion(index, 0, 0, 0, 0, 1))).toList(),
             List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), GameConfigs.standard(), 0,
             new PositionRegion(0, 0, 0, 0, 0, roleIds.length + 2));
-        GameSession session = create(MatchId.create(), config, configuration, ids, map, roster);
+        GameSession session = create(MatchId.create(), config, configuration, ids, map, roster,
+            net.methanium.veiled.game.setup.MatchSetupPlan.empty(), seed);
         for (int index = 0; index < ids.size(); index++) {
             session.player(ids.get(index)).setRole(new net.methanium.veiled.game.role.RoleInstance(roles.get(index)));
         }
@@ -165,6 +171,12 @@ final class TestSessionFactory {
     static GameSession create(MatchId matchId, GameConfig config,
             net.methanium.veiled.game.role.RosterConfiguration configuration, List<UUID> ids,
             MapDefinition map, RoleRoster roster, net.methanium.veiled.game.setup.MatchSetupPlan setupPlan) {
+        return create(matchId, config, configuration, ids, map, roster, setupPlan, 0L);
+    }
+
+    private static GameSession create(MatchId matchId, GameConfig config,
+            net.methanium.veiled.game.role.RosterConfiguration configuration, List<UUID> ids,
+            MapDefinition map, RoleRoster roster, net.methanium.veiled.game.setup.MatchSetupPlan setupPlan, long seed) {
         var players = new java.util.LinkedHashMap<UUID, GamePlayer>();
         for (UUID id : ids) {
             GamePlayer player = new GamePlayer(id, config.deadYesVoteLimit());
@@ -172,7 +184,7 @@ final class TestSessionFactory {
             players.put(id, player);
         }
         return new GameSession(matchId, new FakeMatchHost(), config, configuration, map, players, roster,
-            0L, new HandStateService(), new net.methanium.veiled.debug.InMemoryMatchAuditStore(),
+            seed, new HandStateService(), new net.methanium.veiled.debug.InMemoryMatchAuditStore(),
             ContentCatalog.fromRegistries(), setupPlan);
     }
 }

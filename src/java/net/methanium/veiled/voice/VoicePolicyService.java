@@ -13,13 +13,19 @@ import net.minecraft.server.level.ServerPlayer;
 
 public final class VoicePolicyService {
     private final MinecraftServer server;
+    private final net.methanium.veiled.server.audience.MatchAudienceService audience;
     private final Set<UUID> muted = new HashSet<>();
     private final Map<UUID, Double> administrativeGains = new HashMap<>();
     private UUID defendingSpeaker;
     private double defendingGain = 1.0D;
 
     public VoicePolicyService(MinecraftServer server) {
+        this(server, new net.methanium.veiled.server.audience.MatchAudienceService());
+    }
+
+    public VoicePolicyService(MinecraftServer server, net.methanium.veiled.server.audience.MatchAudienceService audience) {
         this.server = server;
+        this.audience = audience;
         publishModeration();
     }
 
@@ -87,8 +93,12 @@ public final class VoicePolicyService {
         VoiceModerationBridge.clear();
     }
 
-    private void publishModeration() {
-        VoiceModerationBridge.publish(new VoiceModerationSnapshot(muted));
+    public boolean effectivelyMuted(UUID playerId) { return muted.contains(playerId) || audience.ordinaryObserver(playerId); }
+
+    public void publishModeration() {
+        Set<UUID> effective = new HashSet<>(muted);
+        audience.entries().stream().filter(entry -> !entry.administrative()).forEach(entry -> effective.add(entry.playerId()));
+        VoiceModerationBridge.publish(new VoiceModerationSnapshot(effective));
     }
 
     private void publishGains() {

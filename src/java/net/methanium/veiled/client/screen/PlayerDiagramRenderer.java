@@ -7,7 +7,6 @@ import java.util.UUID;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.PlayerFaceExtractor;
 import net.minecraft.network.chat.Component;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.resources.Identifier;
@@ -29,7 +28,7 @@ final class PlayerDiagramRenderer {
     private static final int MARKER_TEXTURE_SIZE = 24;
     private static final int CLOCKWISE_TEXTURE_SIZE = 48;
 
-    private final DiagramSkinCache skins = new DiagramSkinCache();
+    private final DiagramBaseRenderer base = new DiagramBaseRenderer();
     private PlayerDiagramFrame lastFrame;
 
     DiagramPoint center() {
@@ -80,24 +79,59 @@ final class PlayerDiagramRenderer {
             Identifier baseTexture = execution
                 ? EXECUTION_TEXTURE
                 : relationship != null ? relationship : SEAT_TEXTURE;
-            blitScaledTexture(graphics, baseTexture, x, y,
-                layout.nodeSize(), layout.nodeSize(), NODE_TEXTURE_SIZE, NODE_TEXTURE_SIZE);
+            base.seat(graphics, baseTexture, x, y, layout.nodeSize());
             if (occupant != null) {
                 List<DiagramMarker> markers = PlayerDiagramMarkerResolver.resolve(
                     view, occupant, interaction, hoveredPlayer);
                 DiagramMarker marker = PlayerDiagramMarkerResolver.primary(markers);
                 if (marker != null) {
                     renderMarker(graphics, layout, point, marker);
+                    if (markers.size() > 1) renderAdditionalMarkerCount(graphics, layout, point, markers.size() - 1);
                 }
-                int face = layout.faceSize();
-                PlayerFaceExtractor.extractRenderState(graphics, skins.skin(minecraft, occupant.player().id()),
-                    x + (layout.nodeSize() - face) / 2, y + (layout.nodeSize() - face) / 2, face,
-                    occupant.player().alive() ? 0xFFFFFFFF : 0x80FFFFFF);
+                base.face(graphics, minecraft, occupant, x, y, layout);
             }
         }
     }
 
     private UUID hoveredPlayer;
+
+    void extractPublic(GuiGraphicsExtractor graphics, Minecraft minecraft,
+            net.methanium.veiled.network.view.PublicMatchView view, DiagramViewport viewport, int mouseX, int mouseY) {
+        var layout = PlayerDiagramLayout.calculate(viewport.left(), viewport.top(), viewport.right(), viewport.bottom(),
+            view.tableLayout().seatCount(), view.tableLayout().executionSlotCount());
+        var model = PlayerDiagramModel.from(view);
+        lastFrame = new PlayerDiagramFrame(layout, model);
+        extractPublicNodes(graphics, minecraft, view, layout, layout.seats(), model.seats(), false);
+        extractPublicNodes(graphics, minecraft, view, layout, layout.executionSlots(), model.executionSlots(), true);
+        var hovered = playerAt(mouseX, mouseY);
+        if (hovered != null) {
+            var lines = new ArrayList<Component>();
+            lines.add(Component.literal(hovered.player().name()));
+            lines.add(Component.translatable(hovered.player().alive() ? "status.veiled.alive" : "status.veiled.dead"));
+            for (var marker : PlayerDiagramMarkerResolver.resolvePublic(view, hovered.player().id()))
+                lines.add(DiagramMarkerText.description(marker));
+            graphics.setComponentTooltipForNextFrame(minecraft.font, lines, mouseX, mouseY);
+        }
+    }
+
+    private void extractPublicNodes(GuiGraphicsExtractor graphics, Minecraft minecraft,
+            net.methanium.veiled.network.view.PublicMatchView view, DiagramLayout layout,
+            List<DiagramPoint> points, Map<Integer, DiagramPlayer> occupants, boolean execution) {
+        for (int index = 0; index < points.size(); index++) {
+            var point = points.get(index);
+            int x = left(point, layout.nodeSize());
+            int y = top(point, layout.nodeSize());
+            base.seat(graphics, execution ? EXECUTION_TEXTURE : SEAT_TEXTURE, x, y, layout.nodeSize());
+            var occupant = occupants.get(index);
+            if (occupant == null) continue;
+            var markers = PlayerDiagramMarkerResolver.resolvePublic(view, occupant.player().id());
+            if (!markers.isEmpty()) {
+                renderMarker(graphics, layout, point, markers.getFirst());
+                if (markers.size() > 1) renderAdditionalMarkerCount(graphics, layout, point, markers.size() - 1);
+            }
+            base.face(graphics, minecraft, occupant, x, y, layout);
+        }
+    }
 
     private static void renderMarker(GuiGraphicsExtractor graphics, DiagramLayout layout,
             DiagramPoint point, DiagramMarker marker) {
@@ -134,6 +168,10 @@ final class PlayerDiagramRenderer {
                 interaction.pendingSubmission() ? 0xFFFFFFFF : 0xFF55FFFF);
             return;
         }
+        if (!ClientTargetEligibility.evaluate(view, interaction, player.player()).selectable()) {
+            graphics.outline(x - 1, y - 1, size + 2, size + 2, 0xFF777777);
+            return;
+        }
         if (id.equals(hoveredPlayer) && !interaction.pendingSubmission()
                 && ClientTargetEligibility.evaluate(view, interaction, player.player()).selectable())
             graphics.outline(x - 2, y - 2, size + 4, size + 4, 0xFFFFFFFF);
@@ -163,6 +201,8 @@ final class PlayerDiagramRenderer {
         DiagramPlayer hovered = playerAt(mouseX, mouseY);
         if (hovered == null) return;
         List<Component> lines = new ArrayList<>(PlayerDiagramTooltip.lines(view, hovered));
+        for (var marker : PlayerDiagramMarkerResolver.resolve(view, hovered, interaction, hovered.player().id()))
+            lines.add(DiagramMarkerText.description(marker).copy().withStyle(net.minecraft.ChatFormatting.GRAY));
         if (interaction.active()) {
             var publicPlayer = view.players().stream().filter(player -> player.id().equals(hovered.player().id())).findFirst().orElse(null);
             if (publicPlayer != null) {
@@ -195,6 +235,15 @@ final class PlayerDiagramRenderer {
             }
         }
         graphics.setComponentTooltipForNextFrame(minecraft.font, lines, mouseX, mouseY);
+    }
+
+    private static void renderAdditionalMarkerCount(GuiGraphicsExtractor graphics, DiagramLayout layout, DiagramPoint point, int count) {
+        var font = Minecraft.getInstance().font;
+        String label = "+" + count;
+        int x = (int) Math.round(point.centerX() + layout.nodeSize() / 2.0);
+        int y = (int) Math.round(point.centerY() - layout.nodeSize() / 2.0);
+        graphics.fill(x, y, x + font.width(label) + 4, y + font.lineHeight + 3, 0xE0202020);
+        graphics.text(font, Component.literal(label), x + 2, y + 2, 0xFFFFFFFF, false);
     }
 
     DiagramPlayer playerAt(double mouseX, double mouseY) {

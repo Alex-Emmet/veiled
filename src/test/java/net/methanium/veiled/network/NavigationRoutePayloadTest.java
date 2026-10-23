@@ -19,7 +19,7 @@ class NavigationRoutePayloadTest {
         for (var route : List.of(NavigationRoute.EMPTY, new NavigationRoute(List.of(
                 new Vec3(1, 64, 3), new Vec3(1.5, 64.5, 3), new Vec3(2, 65, 3))))) {
             var original = new NavigationRoutePayload(UUID.randomUUID(), MatchPhase.RETURN_HOME,
-                new PositionView(PositionKind.HOUSE, "veiled:match", 2, 65, 3, 1, 0), route);
+                new PositionView(PositionKind.HOUSE, "veiled:match", 2, 65, 3, 1, 0, false), route);
             var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
             try {
                 NavigationRoutePayload.CODEC.encode(buffer, original);

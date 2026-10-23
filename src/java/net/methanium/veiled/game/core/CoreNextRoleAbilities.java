@@ -16,6 +16,7 @@ import net.methanium.veiled.game.ability.ResolutionStep;
 import net.methanium.veiled.game.ability.TargetExclusion;
 import net.methanium.veiled.game.ability.TargetInputKind;
 import net.methanium.veiled.game.ability.TargetSpec;
+import net.methanium.veiled.game.ability.TargetSpecContext;
 import net.methanium.veiled.game.ability.TargetRules;
 import net.methanium.veiled.game.ability.UseResetPolicy;
 import net.methanium.veiled.game.action.LethalAttempt;
@@ -23,6 +24,7 @@ import net.methanium.veiled.game.action.LethalPolicy;
 import net.methanium.veiled.game.action.RoleMemoryEffect;
 import net.methanium.veiled.game.action.StatusApplication;
 import net.methanium.veiled.game.death.AttackKind;
+import net.methanium.veiled.game.role.Team;
 
 public final class CoreNextRoleAbilities {
     private CoreNextRoleAbilities() {}
@@ -56,8 +58,9 @@ public final class CoreNextRoleAbilities {
     }
 
     private static void registerHunter() {
-        AbilityBuilders.requiredNightAction("hunter_guess", TargetRules.playerRoleGuess(false),
+        AbilityBuilders.requiredNightAction("hunter_guess", TargetRules.hunterRoleGuess(),
             new TargetSpec(TargetInputKind.PLAYER_ROLE_GUESS, 1, 1, true, false),
+            CoreNextRoleAbilities::hunterTargetSpec,
             AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT,
             ResolutionStep.PROTECTION_AND_LETHAL, (context, intent, effects) -> {
                 var guess = (AbilityTarget.PlayerRoleGuessTarget) intent.target();
@@ -363,6 +366,15 @@ public final class CoreNextRoleAbilities {
                     PlagueInfection.apply(effects, owner.id(), context.session().player(targetId));
                 return true;
             });
+    }
+
+    private static TargetSpec hunterTargetSpec(TargetSpecContext context) {
+        List<TargetExclusion> exclusions = context.session().players().stream()
+            .filter(player -> !player.id().equals(context.actor().id()))
+            .filter(player -> player.role().definition().team() == Team.BAD)
+            .map(player -> new TargetExclusion(player.id(), "tooltip.veiled.target.hunter_ally"))
+            .toList();
+        return new TargetSpec(TargetInputKind.PLAYER_ROLE_GUESS, 1, 1, true, false).withExclusions(exclusions);
     }
 
     private static TargetSpec devourerTargetSpec(net.methanium.veiled.game.ability.TargetSpecContext context) {

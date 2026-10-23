@@ -28,13 +28,37 @@ Guest authorization uses current feet and upper-body samples against published r
 
 Every portal associated with an owned room must have an owned room on its voxel side and a distinct room across its published face. That room may also be owned. Missing exteriors, including faces outside the acoustic grid, fail publication and controller construction. Portals joining only unowned rooms remain unrestricted.
 
-During match-world preparation, protected ordinary doors are aligned so their closed collision plates match the published acoustic exterior faces. This modifies only the disposable runtime world and preserves the existing open state, hinge and other block properties. At night, the portal controller closes and locks these doors without changing their orientation. Morning releases the locks without restoring the template facing. The runtime world is discarded when the match ends. The controller also closes protected gates and sets each trapdoor to its published plate geometry. Upward and downward plates are horizontal, while horizontal boundary faces require an upright open trapdoor. Locks persist through night resolution. All player use and external block-state writes, including redstone updates, must preserve the locked state.
+During acoustic compilation, protected ordinary doors are validated against their published exterior boundaries. The compiler determines each entrance's logical exterior independently of the physical door facing. A door is valid when its closed collision plate lies on the same axis as the published boundary. Either direction along that axis is accepted, preserving the orientation selected by the map builder. Physical orientation affects publication validity for protected entrances, but does not determine which side owns the doorway. Decorative doors and entrances connecting only unowned rooms have no collision-axis restriction.
+
+Doors with incompatible collision axes fail map publication. The editor reports the affected block position so the door can be corrected before the map is published.
+
+Match-world preparation verifies the published door assembly and collision axis without changing its facing, hinge, opening state, or other block properties. The disposable runtime world retains the template's physical door orientation.
+
+At night, the portal controller closes protected doors and clears their powered state while retaining their physical orientation. Morning removes the night locks without rotating or restoring the door's facing. The runtime world is discarded after the match.
+
+The controller continues to close protected fence gates and set protected trapdoors to their published plate geometry. Horizontal and vertical trapdoor boundaries retain their existing behavior. Locks remain active throughout night selection and resolution, and unauthorized world updates cannot bypass them.
 
 Adventure-mode participants can attack a published house door to knock during free day, meeting, return home or either night phase. The server validates the target, world, participant and reach before applying an eight-tick cooldown. The knocker receives one confirmation sound. Other recipients must occupy the associated owned room within 16 blocks. Doorway occupants qualify. Exterior listeners receive no private knock. Invalid attacks pass through and do not consume the cooldown. Clients receive the published target set only to forward valid Adventure-mode attacks through Fabric's pre-attack callback and the knock request packet. The pre-attack callback runs before vanilla Adventure-mode block-breaking restrictions. The server authorizes each request and sends the registered `veiled:door_knock` sound.
+
+## Republishing existing maps
+
+After deploying this change, recompile each existing map:
+
+1. Open the map with `/veiled map edit <id>`.
+2. Inspect doors belonging to protected house entrances.
+3. Run a full publish with `/veiled editor save` or `/veiled editor save-exit`.
+4. Correct any `door_collision_axis` errors in the Validation tab and publish again.
+5. Start a test match and verify the doors in the disposable runtime world.
+
+Publication rebuilds the acoustic topology and navigation artifacts alongside the new template revision. Correct doors in the editor template, since changes to disposable match worlds do not update it. This change does not alter the acoustic artifact format, so older published revisions may still load. Requiring every map to be republished before another match needs a publication-version or manifest policy.
+
+Validation checks collision-axis compatibility, not the geometry of the whole doorway. Adjacent gaps still require acoustic leak validation and movement checks. Runtime validation checks the assembly and axis rather than comparing exact facing against publication metadata. The cloning backend must copy template block states without transformation.
 
 ## Diagnostics
 
 Use the editor's "Inspect acoustic room" action, or `/veiled editor inspect-acoustic`, to report the current cell, night room, nearest portal, published face and medium, connected rooms and acoustic validation errors. Room visualization marks blocked trapdoor faces even when both sides belong to one room. Editor acoustic inspection uses the same cached incremental compiler as map saving. If neither the editor draft nor physical world revision changed, the compiled topology may be reused.
+
+An incompatible protected door can prevent acoustic inspection from producing a topology until the door is corrected, because inspection uses the same compiler as publication.
 
 Administrators can run `/veiled debug acoustic <player-a> <player-b>` during a match to inspect the acoustic mode, real compiled room IDs, cached weighted cost, hearability, portal revision, shortest-path cell count, and counts of room borders and portals on that path. The debug trace uses the same traversal costs and maximum range as normal pathfinding. A finite daytime cost can indicate a legitimate route around an apparent wall. A blocked cost with `audible: no` means the acoustic runtime denies that pair.
 

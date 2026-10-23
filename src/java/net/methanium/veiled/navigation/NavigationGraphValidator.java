@@ -23,6 +23,9 @@ public final class NavigationGraphValidator {
                         || edge.passage().size() > 4 || edge.portals().size() > 16
                         || edge.passage().stream().anyMatch(point -> !finite(point))
                         || !edge.passage().getLast().equals(nodes.get(edge.to()).position())
+                        || edge.cost() + 1e-9 < nodes.get(i).position().distanceTo(nodes.get(edge.to()).position())
+                        || edge.traversal() == TraversalType.WALK && (nodes.get(i).kind() != NavigationNodeKind.GROUND || nodes.get(edge.to()).kind() != NavigationNodeKind.GROUND)
+                        || edge.traversal() == TraversalType.CLIMB && (nodes.get(i).kind() != NavigationNodeKind.LADDER && nodes.get(edge.to()).kind() != NavigationNodeKind.LADDER)
                         || edge.portals().stream().anyMatch(id -> id < 0 || id >= portals.size()))
                     throw new IllegalArgumentException("Invalid navigation edge");
             }

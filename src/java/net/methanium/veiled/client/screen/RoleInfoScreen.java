@@ -69,10 +69,13 @@ public final class RoleInfoScreen extends VeiledSubScreen implements GameSetting
         super.extractRenderState(graphics, mouseX, mouseY, delta);
         int left = SetupLayout.left(width), contentWidth = SetupLayout.contentWidth(width);
         RoleSetupEntryView entry = ClientRosterSetupState.entry(role.id()).orElse(null);
-        if (entry != null) graphics.text(font, Component.translatable(entry.guaranteed()
-                ? "screen.veiled.roster_setup.guaranteed" : entry.impossible()
-                ? "screen.veiled.roster_setup.impossible" : "screen.veiled.roster_setup.possible"),
-            left, 38, entry.impossible() ? 0xFFFF5555 : entry.guaranteed() ? 0xFF55FF55 : 0xFFAAAAAA, false);
+        if (entry != null) {
+            var status = RosterSetupScreen.eligibilityText(entry);
+            graphics.text(font, font.substrByWidth(status, Math.max(1, contentWidth - 110)).getString(),
+                left, 38, entry.impossible() ? 0xFFFF5555 : entry.guaranteed() ? 0xFF55FF55 : 0xFFAAAAAA, false);
+            if (mouseX >= left && mouseX < left + contentWidth - 110 && mouseY >= 32 && mouseY < 52)
+                graphics.setTooltipForNextFrame(font, status, mouseX, mouseY);
+        }
         int top = roleSettings().isEmpty() ? 64 : 100;
         if (role.id().equals("general") && !roleSettings().isEmpty()) {
             var setting = roleSettings().getFirst();

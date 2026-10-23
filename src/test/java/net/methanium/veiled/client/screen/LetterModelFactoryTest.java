@@ -111,6 +111,36 @@ class LetterModelFactoryTest {
         }
     }
 
+    @Test
+    void hunterSnitchNoticeIsConditionalAndOnlyComesFromPublicRules() throws Exception {
+        for (String locale : List.of("en_us", "de_de")) {
+            try (var ignored = new LetterTranslations(locale)) {
+                var base = LetterTestViews.reference();
+                for (boolean guaranteed : List.of(false, true)) {
+                    var rule = new net.methanium.veiled.network.view.PublicRoleRuleView("hunter", "hunter_snitch",
+                        List.of(net.methanium.veiled.network.view.PublicRuleArgumentView.role("snitch", "snitch")));
+                    var reference = new net.methanium.veiled.network.view.BookReferenceView(base.revision(), base.baseRoster(),
+                        List.of("hunter", "snitch"), guaranteed ? List.of("hunter") : List.of(), List.of(rule), base.roles());
+                    String expected = locale.equals("en_us") ? "If the Hunter and Snitch are both in play"
+                        : "Sind der Jäger und der Spitzel beide im Spiel";
+                    var roster = LetterModelFactory.build(reference, null).getFirst();
+                    assertTrue(KnowledgeSentenceFormatterTest.text(roster.paragraphs()).contains(expected));
+                    var paragraph = roster.paragraphs().stream().filter(value ->
+                        KnowledgeSentenceFormatterTest.text(List.of(value)).contains(expected)).findFirst().orElseThrow();
+                    assertEquals(List.of(new LetterAction.OpenRole("hunter"), new LetterAction.OpenRole("snitch")),
+                        KnowledgeSentenceFormatterTest.actions(List.of(paragraph)));
+                    var without = new net.methanium.veiled.network.view.BookReferenceView(reference.revision(), reference.baseRoster(),
+                        reference.availableRoleIds(), reference.guaranteedRoleIds(), List.of(), reference.roles());
+                    for (var view : java.util.Arrays.asList(null, LetterTestViews.game(without, List.of()))) {
+                        var letters = LetterModelFactory.build(without, view);
+                        var noNotice = letters.stream().filter(letter -> letter.kind() == LetterKind.ROSTER).findFirst().orElseThrow();
+                        assertFalse(KnowledgeSentenceFormatterTest.text(noNotice.paragraphs()).contains(expected));
+                    }
+                }
+            }
+        }
+    }
+
     private static net.methanium.veiled.game.RoleRuleValues publicRuleValues() {
         var values = new java.util.LinkedHashMap<String, Object>();
         for (var setting : net.methanium.veiled.config.role.CoreRoleRuleSettings.all()) {

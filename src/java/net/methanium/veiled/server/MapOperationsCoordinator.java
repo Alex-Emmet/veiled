@@ -149,7 +149,7 @@ final class MapOperationsCoordinator {
 
     void reloadMaps() {
         manager.requireWaiting();
-        if (manager.mapAdmin.hasActiveSessions() || manager.editorWorlds.hasPendingPreparation()) {
+        if (!canReloadMaps()) {
             throw VeiledOperationException.translated("error.veiled.map.reload_blocked_while_editing");
         }
         manager.maps.reload();
@@ -157,6 +157,13 @@ final class MapOperationsCoordinator {
             manager.configuration.resolveGameConfig(manager.maps.require(manager.configuration.waitingConfig.mapId()), manager.configuration.waitingConfig.gameOverrides());
             manager.configuration.gameSettingsChanged();
         }
+    }
+
+    boolean canReloadMaps() {
+        return manager.isWaitingOperational() && !manager.mapAdmin.hasActiveSessions()
+            && !manager.editorWorlds.hasPendingPreparation() && !manager.editorWorlds.hasRegisteredRuntimes()
+            && manager.previews.mapPreviews.isEmpty() && manager.previews.pendingPreviews.isEmpty()
+            && manager.previews.deferredPreviewCleanup.isEmpty() && !manager.shutdown.hasPendingCleanup();
     }
 
     boolean canDeleteMapNow() {

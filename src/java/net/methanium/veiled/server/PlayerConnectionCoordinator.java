@@ -183,7 +183,9 @@ final class PlayerConnectionCoordinator {
             player.getGameProfile().name(), player.level().dimension().identifier());
         synchronizeHands(player);
         manager.voice.synchronize(player);
+        manager.tabs.send(player);
         manager.configuration.publishBookReference(player);
+        ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.LobbyPresencePayload(manager.waitingPlayerCount()));
         GameSession active = manager.session();
         if (active == null) {
             prepareLobbyPlayer(player);
@@ -194,6 +196,7 @@ final class PlayerConnectionCoordinator {
         GamePlayer gamePlayer = active.findPlayer(player.getUUID());
         if (gamePlayer == null) {
             prepareLobbyPlayer(player);
+            player.sendSystemMessage(net.minecraft.network.chat.Component.translatable("command.veiled.observe.available"));
             logPlayerInitialized(player);
             return;
         }

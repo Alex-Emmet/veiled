@@ -7,9 +7,10 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
-import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.network.chat.Component;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.methanium.veiled.network.payload.InteractionFeedbackPayload;
+import net.methanium.veiled.config.VeiledTicks;
 
 public final class PlayerRestrictionHooks {
     private PlayerRestrictionHooks() {}
@@ -23,32 +24,40 @@ public final class PlayerRestrictionHooks {
             if (!(level instanceof ServerLevel serverLevel)) return InteractionResult.PASS;
             if (net.methanium.veiled.map.EditorWorldMutationTracker.protectedForSave(serverLevel)) return InteractionResult.FAIL;
             if (!(player instanceof ServerPlayer serverPlayer)) return InteractionResult.PASS;
+            var manager = ServerRuntime.get(serverLevel.getServer());
+            if (!ObserverInteractionPolicy.mayInteract(serverPlayer, manager)) return InteractionResult.FAIL;
+            if (ObserverInteractionPolicy.administrator(serverPlayer, manager)) return InteractionResult.PASS;
             BlockPos pos = hit.getBlockPos();
             var state = level.getBlockState(pos);
             if (!requiresPortalAuthorization(state)) return InteractionResult.PASS;
-            var manager = ServerRuntime.get(serverLevel.getServer());
             if (manager.mayUseMatchPortal(serverPlayer, serverLevel, pos))
                 return manager.operateMatchPortal(serverPlayer, serverLevel, hit);
             boolean night = net.methanium.veiled.acoustic.access.MatchPortalStateController.isNightLocked(serverLevel, pos);
-            serverPlayer.sendOverlayMessage(Component.translatable(night
-                ? "message.veiled.portal.night_locked" : "message.veiled.portal.access_denied"));
+            ServerPlayNetworking.send(serverPlayer, new InteractionFeedbackPayload(night
+                ? "message.veiled.portal.night_locked" : "message.veiled.portal.access_denied", VeiledTicks.seconds(3)));
             return InteractionResult.FAIL;
         });
         net.fabricmc.fabric.api.event.player.UseItemCallback.EVENT.register((player, level, hand) ->
-            level instanceof net.minecraft.server.level.ServerLevel serverLevel
-                && net.methanium.veiled.map.EditorWorldMutationTracker.protectedForSave(serverLevel)
+            player instanceof ServerPlayer serverPlayer && interactionBlocked(serverPlayer)
                 ? net.minecraft.world.InteractionResult.FAIL : net.minecraft.world.InteractionResult.PASS);
         net.fabricmc.fabric.api.event.player.UseEntityCallback.EVENT.register((player, level, hand, entity, hit) ->
-            level instanceof net.minecraft.server.level.ServerLevel serverLevel
-                && net.methanium.veiled.map.EditorWorldMutationTracker.protectedForSave(serverLevel)
+            player instanceof ServerPlayer serverPlayer && interactionBlocked(serverPlayer)
                 ? net.minecraft.world.InteractionResult.FAIL : net.minecraft.world.InteractionResult.PASS);
         net.fabricmc.fabric.api.event.player.AttackEntityCallback.EVENT.register((player, level, hand, entity, hit) -> {
+            if (player instanceof ServerPlayer serverPlayer) {
+                if (interactionBlocked(serverPlayer)) return InteractionResult.FAIL;
+                var manager = ServerRuntime.get(serverPlayer.level().getServer());
+                if (manager.observers().adminObserver(player.getUUID()) && entity instanceof ServerPlayer target
+                        && manager.session() != null && manager.session().findPlayer(target.getUUID()) != null)
+                    return InteractionResult.FAIL;
+            }
             if (entity instanceof ServerPlayer target && !target.canHarmPlayer(player)) return InteractionResult.FAIL;
             return level instanceof ServerLevel serverLevel
                 && net.methanium.veiled.map.EditorWorldMutationTracker.protectedForSave(serverLevel)
                 ? InteractionResult.FAIL : InteractionResult.PASS;
         });
         net.fabricmc.fabric.api.event.player.AttackBlockCallback.EVENT.register((player, level, hand, pos, direction) -> {
+            if (player instanceof ServerPlayer serverPlayer && interactionBlocked(serverPlayer)) return InteractionResult.FAIL;
             if (player.isSpectator() || player.mayBuild()
                     || !(level.getBlockState(pos).getBlock() instanceof DoorBlock)) return InteractionResult.PASS;
             if (player instanceof ServerPlayer serverPlayer) {
@@ -59,9 +68,13 @@ public final class PlayerRestrictionHooks {
         });
     }
 
+    private static boolean interactionBlocked(ServerPlayer player) {
+        return net.methanium.veiled.map.EditorWorldMutationTracker.protectedForSave(player.level())
+            || !ObserverInteractionPolicy.mayInteract(player, ServerRuntime.get(player.level().getServer()));
+    }
+
     public static boolean requiresPortalAuthorization(BlockState state) {
-        return state.getBlock() instanceof DoorBlock || state.getBlock() instanceof TrapDoorBlock
-            || state.getBlock() instanceof FenceGateBlock;
+        return state.getBlock() instanceof DoorBlock || state.getBlock() instanceof TrapDoorBlock;
     }
 
 }

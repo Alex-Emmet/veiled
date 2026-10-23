@@ -27,7 +27,8 @@ class ClientAccessAndNoticePayloadTest {
         for (var priority : UiNoticePriority.values()) {
             var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
             try {
-                var payload = new SplashPayload("title", "subtitle", "argument", 40, priority, "phase", "phase:123", UUID.randomUUID());
+                var payload = new SplashPayload("title", "subtitle", "argument", 40, priority, "phase", "123", UUID.randomUUID(),
+                    net.methanium.veiled.game.MatchPhase.NIGHT_SELECTION);
                 SplashPayload.CODEC.encode(buffer, payload);
                 assertEquals(payload, SplashPayload.CODEC.decode(buffer));
                 assertEquals(0, buffer.readableBytes());

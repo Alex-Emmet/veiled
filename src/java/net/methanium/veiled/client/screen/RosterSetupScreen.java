@@ -43,21 +43,23 @@ public final class RosterSetupScreen extends SetupScreen {
     }
     @Override protected void init() {
         roleWidgets.clear();
-        int x = SetupLayout.left(width), w = SetupLayout.contentWidth(width);
+        int w = Math.min(640, width - 24), x = (width - w) / 2;
         var view = ClientRosterSetupState.view();
         if (view != null) {
-            int cell = w / view.archetypes().size();
+            int columns = width >= 640 ? 4 : 2;
+            int cell = w / columns;
             for (int i = 0; i < view.archetypes().size(); i++) {
                 var summary = view.archetypes().get(i);
                 var archetype = RoleArchetype.valueOf(summary.archetype());
-                int left = x + i * cell;
+                int left = x + i % columns * cell;
+                int top = 28 + i / columns * 36;
                 var tooltip = Tooltip.create(archetypeName(archetype).copy().append(" · ")
                     .append(net.methanium.veiled.client.ClientText.count(summary.enabledCandidates(), "screen.veiled.roster_setup.enabled_candidates")));
                 Button minus = addRenderableWidget(Button.builder(Component.literal("-"), ignored -> changeArchetypeCount(view, archetype, -1))
-                    .bounds(left + cell - 40, 40, 18, 18).build());
+                    .bounds(left + cell - 40, top, 18, 14).build());
                 minus.active = summary.configuredCount() > 0; minus.setTooltip(tooltip);
                 Button plus = addRenderableWidget(Button.builder(Component.literal("+"), ignored -> changeArchetypeCount(view, archetype, 1))
-                    .bounds(left + cell - 20, 40, 18, 18).build());
+                    .bounds(left + cell - 20, top, 18, 14).build());
                 plus.setTooltip(tooltip);
             }
         }
@@ -66,11 +68,11 @@ public final class RosterSetupScreen extends SetupScreen {
                 selectedArchetype = selectedArchetype == null ? RoleArchetype.values()[0]
                     : selectedArchetype.ordinal() + 1 == RoleArchetype.values().length ? null : RoleArchetype.values()[selectedArchetype.ordinal() + 1];
                 page = 0; refresh();
-            }).bounds(x, 64, (w - 6) / 2, 20).build());
+            }).bounds(x, headerBottom(), (w - 6) / 2, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.setup.role_pool_actions"), ignored ->
             minecraft.gui.setScreen(new RolePoolActionsScreen(this)))
-            .bounds(x + (w + 6) / 2, 64, (w - 6) / 2, 20).build());
-        searchBox = new EditBox(font, x, 88, w, 20, Component.translatable("screen.veiled.setup.search_roles"));
+            .bounds(x + (w + 6) / 2, headerBottom(), (w - 6) / 2, 20).build());
+        searchBox = new EditBox(font, x, headerBottom() + 24, w, 20, Component.translatable("screen.veiled.setup.search_roles"));
         searchBox.setHint(Component.translatable("screen.veiled.setup.search_roles"));
         searchBox.setMaxLength(80); searchBox.setValue(query);
         addRenderableWidget(searchBox);
@@ -80,7 +82,12 @@ public final class RosterSetupScreen extends SetupScreen {
         rebuildRoleList();
     }
     private int roleListTop() { return searchBox.getY() + searchBox.getHeight() + 6; }
-    private int visibleRoleRows() { return Math.max(0, (height - 80 - roleListTop()) / 22); }
+    private int headerBottom() {
+        var view = ClientRosterSetupState.view();
+        int columns = width >= 640 ? 4 : 2;
+        return 28 + (view == null ? 1 : (view.archetypes().size() + columns - 1) / columns) * 36 + 14;
+    }
+    private int visibleRoleRows() { return Math.max(0, (height - (height < 300 ? 54 : 80) - roleListTop()) / 22); }
     private List<RoleSetupEntryView> filtered() {
         var view = ClientRosterSetupState.view();
         if (view == null) return List.of();
@@ -91,7 +98,7 @@ public final class RosterSetupScreen extends SetupScreen {
     }
     private void rebuildRoleList() {
         roleWidgets.forEach(this::removeWidget); roleWidgets.clear();
-        int x = SetupLayout.left(width), w = SetupLayout.contentWidth(width), perPage = visibleRoleRows();
+        int w = Math.min(640, width - 24), x = (width - w) / 2, perPage = visibleRoleRows();
         var roles = filtered();
         int pages = perPage == 0 ? 1 : Math.max(1, (roles.size() + perPage - 1) / perPage);
         page = Math.max(0, Math.min(page, pages - 1));
@@ -104,8 +111,7 @@ public final class RosterSetupScreen extends SetupScreen {
                 ? "tooltip.veiled.roster.role.disable" : "tooltip.veiled.roster.role.enable")));
             roleWidgets.add(addRenderableWidget(checkbox));
             Component name = VeiledRoleText.roleName(entry.role());
-            if (entry.guaranteed() || entry.impossible()) name = name.copy().append(" · ").append(Component.translatable(
-                entry.guaranteed() ? "screen.veiled.roster_setup.guaranteed" : "screen.veiled.roster_setup.impossible"));
+            name = name.copy().append(" · ").append(eligibilityText(entry));
             var info = Button.builder(name, ignored -> minecraft.gui.setScreen(new RoleInfoScreen(this, entry.role())))
                 .bounds(x + 34, y, w - 34, 20).build();
             info.setTooltip(Tooltip.create(name)); roleWidgets.add(addRenderableWidget(info));
@@ -123,18 +129,28 @@ public final class RosterSetupScreen extends SetupScreen {
     private static Component archetypeName(RoleArchetype archetype) {
         return Component.translatable("archetype.veiled." + archetype.name().toLowerCase(Locale.ROOT));
     }
+    static Component eligibilityText(RoleSetupEntryView entry) {
+        return Component.translatable("screen.veiled.roster_setup." + (!entry.enabled() ? "disabled"
+            : entry.impossible() ? "impossible" : entry.guaranteed() ? "guaranteed" : "possible"));
+    }
     @Override public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
         super.extractRenderState(graphics, mouseX, mouseY, delta);
         var view = ClientRosterSetupState.view(); if (view == null) return;
-        int x = SetupLayout.left(width), w = SetupLayout.contentWidth(width), cell = w / view.archetypes().size();
+        int w = Math.min(640, width - 24), x = (width - w) / 2, columns = width >= 640 ? 4 : 2, cell = w / columns;
         for (int i = 0; i < view.archetypes().size(); i++) {
             var summary = view.archetypes().get(i);
             var name = archetypeName(RoleArchetype.valueOf(summary.archetype()));
-            graphics.text(font, font.plainSubstrByWidth(name.getString(), Math.max(1, cell - 4)), x + i * cell, 28, 0xFFFFFFFF, false);
-            graphics.text(font, Component.literal(Integer.toString(summary.configuredCount())), x + i * cell, 45, 0xFFFFFFFF, false);
-            if (mouseX >= x + i * cell && mouseX < x + (i + 1) * cell && mouseY >= 28 && mouseY < 40)
-                graphics.setTooltipForNextFrame(font, name, mouseX, mouseY);
+            int left = x + i % columns * cell, top = 28 + i / columns * 36;
+            graphics.text(font, name, left, top, 0xFFFFFFFF, false);
+            var slots = Component.translatable("screen.veiled.roster.slots", summary.configuredCount());
+            var candidates = Component.translatable("screen.veiled.roster.candidates", summary.enabledCandidates());
+            graphics.text(font, slots, left, top + 16, 0xFFFFFFFF, false);
+            graphics.text(font, candidates, left, top + 26, 0xFFAAAAAA, false);
+            if (mouseX >= left && mouseX < left + cell && mouseY >= top && mouseY < top + 36)
+                graphics.setTooltipForNextFrame(font, name.copy().append("\n").append(slots).append("\n").append(candidates), mouseX, mouseY);
         }
+        graphics.text(font, Component.translatable("screen.veiled.roster.slot_total", view.archetypes().stream()
+            .mapToInt(summary -> summary.configuredCount()).sum(), view.playerCount()), x, headerBottom() - 12, 0xFFCCCCCC, false);
         long errors = view.issues().stream().filter(issue -> issue.severity()
             == net.methanium.veiled.network.view.RoleSetupIssueSeverity.ERROR).count();
         long warnings = view.issues().stream().filter(issue -> issue.severity()
@@ -142,7 +158,7 @@ public final class RosterSetupScreen extends SetupScreen {
         Component status = errors > 0 ? Component.translatable("screen.veiled.setup.error_count", errors)
             : warnings > 0 ? Component.translatable("screen.veiled.setup.warning_count", warnings)
             : Component.translatable("screen.veiled.setup.configuration_ready");
-        graphics.text(font, status, x, height - 72,
+        if (height >= 300) graphics.text(font, status, x, height - 72,
             errors > 0 ? 0xFFFF5555 : warnings > 0 ? 0xFFFFFF55 : 0xFF55FF55, false);
     }
     private void changeArchetypeCount(RosterSetupView view, RoleArchetype target, int delta) {

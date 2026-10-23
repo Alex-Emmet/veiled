@@ -19,7 +19,7 @@ final class SettingsCommands {
 
     static void register(com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> root) {
         var settings = Commands.literal("settings").requires(CommandAccess::administrator);
-        settings.then(Commands.literal("edit").requires(CommandAccess::administratorPlayer)
+        settings.then(Commands.literal("edit").requires(CommandAccess::canConfigureWaitingPlayer)
             .executes(context -> CommandRunner.run(context, "Open game settings", () -> {
                 var source = context.getSource();
                 ServerPlayNetworking.send(source.getPlayerOrException(),
@@ -38,7 +38,7 @@ final class SettingsCommands {
                         ? "command.veiled.settings.map_default" : "command.veiled.settings.custom"));
             }
         })));
-        settings.then(Commands.literal("set")
+        settings.then(Commands.literal("set").requires(CommandAccess::canConfigureWaiting)
             .then(Commands.argument("setting", StringArgumentType.word()).suggests(SettingsCommands::settings)
                 .then(Commands.argument("value", StringArgumentType.word()).suggests(SettingsCommands::currentValue)
                     .executes(context -> CommandRunner.run(context, "Set game setting", () -> {
@@ -47,7 +47,7 @@ final class SettingsCommands {
                         manager(source).setGameOverride(key.id(), StringArgumentType.getString(context, "value"));
                         CommandOutput.sendTranslated(source, "command.veiled.settings.updated", key.id());
                     })))));
-        var clear = Commands.literal("clear");
+        var clear = Commands.literal("clear").requires(CommandAccess::canConfigureWaiting);
         clear.then(Commands.literal("all").executes(context -> CommandRunner.run(context, "Clear game settings", () -> {
             manager(context.getSource()).clearGameOverrides();
             CommandOutput.sendTranslated(context.getSource(), "command.veiled.settings.cleared_all");

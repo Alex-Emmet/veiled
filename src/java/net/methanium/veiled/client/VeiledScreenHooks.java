@@ -29,7 +29,9 @@ public final class VeiledScreenHooks {
                 if (screen instanceof CreativeModeInventoryScreen || ClientMapEditorState.view() != null) return;
 
                 Screen replacement;
-                if (ClientLobbySetupAccessState.canOpen() && !ClientGameState.inGame()) {
+                if (ClientAudienceState.observing()) {
+                    replacement = new net.methanium.veiled.client.screen.ObserverScreen();
+                } else if (ClientLobbySetupAccessState.canOpen() && !ClientGameState.inGame()) {
                     replacement = new net.methanium.veiled.client.screen.MatchSetupScreen();
                 } else if (ClientInventoryPolicyState.restricted()) {
                     replacement = new VeiledScreen(player);

@@ -133,11 +133,47 @@ class NavigationGraphTest {
         assertFalse(graph.nodes().stream().anyMatch(node -> node.position().equals(new Vec3(7.5, 5, 8.5))));
         var target = new PositionRegion(9, 5, 8, 0, 0, .2);
         var evaluator = new WalkabilityEvaluator(new NavigationCollisionSnapshot(geometry), .6, 1.8);
+        var belowSlab = new Vec3(8.5, 5, 7.5);
+        var onSlab = new Vec3(8.5, 5.5, 8.5);
+        assertTrue(evaluator.walk(belowSlab, onSlab).isPresent(), "Lower slabs are walking steps");
+        assertTrue(evaluator.walk(onSlab, belowSlab).isPresent(), "Lower slabs can be walked down");
+        var slabNode = graph.nodes().stream().filter(node -> node.position().equals(onSlab)).findFirst().orElseThrow();
+        var floorNode = graph.nodes().stream().filter(node -> node.position().equals(belowSlab)).findFirst().orElseThrow();
+        assertTrue(graph.adjacency().get(floorNode.id()).stream().anyMatch(edge -> edge.to() == slabNode.id()
+            && edge.traversal() == TraversalType.WALK));
+        assertTrue(graph.adjacency().get(slabNode.id()).stream().anyMatch(edge -> edge.to() == floorNode.id()
+            && edge.traversal() == TraversalType.WALK));
         var reference = new AStarPathfinder(NavigationSettings.defaults()).find(evaluator, new Vec3(6, 5, 8), target);
         var route = new NavigationGraphPathfinder().find(graph, new NavigationAccessSnapshot(1, true, Set.of()), new Vec3(6, 5, 8), target);
         assertEquals(reference.waypoints().isEmpty(), route.waypoints().isEmpty());
         assertFalse(route.waypoints().isEmpty());
         assertTrue(evaluator.valid(route, route.waypoints().getFirst()));
+    }
+
+    @Test void openTrapdoorPanelsUnderStairsRemainWallsBesideAnOpenableDoorway() {
+        var palette = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY));
+        for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++) palette.set(x, 4, z, Blocks.STONE.defaultBlockState());
+        for (int x = 7; x <= 9; x++) {
+            palette.set(x, 7, 8, Blocks.OAK_STAIRS.defaultBlockState());
+            for (int y = 5; y <= 6; y++) {
+                var state = x == 8 ? Blocks.OAK_DOOR.defaultBlockState()
+                    .setValue(net.minecraft.world.level.block.DoorBlock.HALF, y == 5
+                        ? net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER
+                        : net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER)
+                    : Blocks.OAK_TRAPDOOR.defaultBlockState().setValue(net.minecraft.world.level.block.TrapDoorBlock.OPEN, true)
+                        .setValue(net.minecraft.world.level.block.TrapDoorBlock.FACING, net.minecraft.core.Direction.NORTH);
+                palette.set(x, y, 8, state);
+            }
+        }
+        var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "trapdoor-frame", "Trapdoor frame", "trapdoor-frame", new CircularPlayArea(8, 8, 5),
+            new VerticalPlayBounds(0, 12), null, List.of(), List.of(), net.methanium.veiled.config.GameConfigs.standard(), 1, null);
+        var geometry = new CapturedMapGeometry(map, Map.of(SectionPos.asLong(0, 0, 0), new AcousticSectionSnapshot(palette)));
+        var evaluator = new WalkabilityEvaluator(new NavigationCollisionSnapshot(geometry), .6, 1.8);
+        assertTrue(evaluator.walk(new Vec3(8.5, 5, 7.5), new Vec3(8.5, 5, 9.5)).isPresent());
+        for (double x : new double[]{7.5, 9.5}) {
+            assertTrue(evaluator.walk(new Vec3(x, 5, 7.5), new Vec3(x, 5, 9.5)).isEmpty());
+            assertTrue(evaluator.jump(new Vec3(x, 5, 7.5), new Vec3(x, 5, 9.5)).isEmpty());
+        }
     }
 
     @Test void surfaceDiscoveryMatchesFullColumnsAcrossPartialBlocksFloorsAndAreaBoundary() {

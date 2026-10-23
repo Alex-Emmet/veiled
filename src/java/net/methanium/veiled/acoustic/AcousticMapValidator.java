@@ -58,7 +58,7 @@ public final class AcousticMapValidator {
             if (!portal.decorative() && connected.stream().anyMatch(houses::containsKey)) {
                 // Door halves share one logical entrance. One half can face solid blocks.
                 if (connected.size() != 2 || inside == null || outside == null || inside.equals(outside)
-                        || !houses.containsKey(inside)) {
+                        || portal.kind() != PortalKind.TRAPDOOR && !houses.containsKey(inside)) {
                     issues.add(error("invalid_entrance_boundary", "acoustics.portals", portal.position()));
                     net.methanium.veiled.Veiled.LOGGER.warn(
                         "Invalid acoustic entrance for {}@{}: position={}, kind={}, half={}, classification={}, face={}, cellRoom={}, faceRoom={}, connectedRooms={}, ownedSlots={}",
@@ -77,7 +77,7 @@ public final class AcousticMapValidator {
                     issues.add(error("malformed_door", "acoustics.portals", portal.position(),
                         Integer.toString(portal.position().getX()), Integer.toString(portal.position().getY()),
                         Integer.toString(portal.position().getZ())));
-                if (connected.stream().anyMatch(houses::containsKey) && !validDoorPair(topology, portal))
+                if (!portal.decorative() && connected.stream().anyMatch(houses::containsKey) && !validDoorPair(topology, portal))
                     issues.add(error("malformed_door", "acoustics.portals", portal.position(),
                         Integer.toString(portal.position().getX()), Integer.toString(portal.position().getY()),
                         Integer.toString(portal.position().getZ())));

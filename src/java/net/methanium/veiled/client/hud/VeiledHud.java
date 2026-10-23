@@ -28,6 +28,25 @@ public final class VeiledHud {
     private static void render(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker) {
         PlayerGameView view = ClientGameState.view();
         if (view != null) renderTimer(graphics, view);
+        if (view != null && view.phase() == MatchPhase.NIGHT_SELECTION) {
+            long remaining = net.methanium.veiled.client.ClientNightInput.from(view).total();
+            if (remaining > 0) {
+                var label = Component.translatable("hud.veiled.decisions_remaining", remaining);
+                var font = Minecraft.getInstance().font;
+                graphics.text(font, label, (graphics.guiWidth() - font.width(label)) / 2, 26, 0xFFFFFFAA, true);
+            }
+        }
+        var observer = net.methanium.veiled.client.ClientAudienceState.view();
+        if (observer != null) {
+            var label = Component.translatable(observer.mode() == net.methanium.veiled.server.audience.ObserverMode.ADMIN
+                ? "hud.veiled.observe.admin" : "hud.veiled.observe.title").append(" · ").append(Component.translatable(
+                    "hud.veiled.phase." + net.methanium.veiled.client.screen.ObserverScreen.phaseKey(observer.match())));
+            long remaining = net.methanium.veiled.client.ClientAudienceState.remainingTicks();
+            if (remaining >= 0) label.append("  " + formatTicks(remaining));
+            renderText(graphics, label);
+            graphics.text(Minecraft.getInstance().font, Component.translatable("hud.veiled.observe.open",
+                net.methanium.veiled.client.VeiledKeyMappings.OPEN_BOOK_AND_LETTER.getTranslatedKeyMessage()), 8, 26, 0xFFBFC3CA, true);
+        }
         if (Minecraft.getInstance().gui.screen() == null) VeiledNotificationRenderer.render(graphics);
     }
 
@@ -68,27 +87,7 @@ public final class VeiledHud {
     }
 
     private static Component timerLabel(PlayerGameView view) {
-        if (view.phase() != MatchPhase.MEETING) {
-            return switch (view.phase()) {
-                case STARTING -> Component.translatable("hud.veiled.phase.night");
-                case MORNING -> Component.translatable("hud.veiled.phase.morning");
-                case FREE_DAY -> Component.translatable("hud.veiled.phase.free_day");
-                case RETURN_HOME -> Component.translatable("hud.veiled.phase.return_home");
-                case NIGHT_SELECTION, NIGHT_RESOLUTION -> Component.translatable("hud.veiled.phase.night");
-                case GAME_END -> Component.translatable("hud.veiled.phase.game_end");
-                case MEETING -> Component.translatable("hud.veiled.phase.discussion");
-            };
-        }
-        return switch (view.meeting().state()) {
-            case POSITIONING -> Component.translatable("hud.veiled.phase.meeting_positioning");
-            case DISCUSSION -> Component.translatable("hud.veiled.phase.discussion");
-            case NOMINATION_PENDING -> Component.translatable("hud.veiled.phase.nomination");
-            case RETURNING_TO_SEATS -> Component.translatable("hud.veiled.phase.returning_to_seats");
-            case VOTING -> Component.translatable("hud.veiled.phase.voting");
-            case EXECUTION_POSITIONING -> Component.translatable("hud.veiled.phase.execution_positioning");
-            case EXECUTING -> Component.translatable("hud.veiled.phase.execution");
-            case FINISHED -> Component.translatable("hud.veiled.phase.discussion");
-        };
+        return net.methanium.veiled.client.MatchPhaseText.text(view.phase(), view.meeting().state());
     }
 
     private static String formatTicks(long ticks) {

@@ -11,6 +11,13 @@ public final class CommandRunner {
 
     public static int run(CommandContext<CommandSourceStack> context, String operation, Action action) {
         try {
+            // Parsed contexts may outlive the state and permissions used to build them.
+            for (var node : context.getNodes()) {
+                if (!node.getNode().canUse(context.getSource())) {
+                    context.getSource().sendFailure(Component.literal("Command is not currently available"));
+                    return 0;
+                }
+            }
             action.run();
             return Command.SINGLE_SUCCESS;
         } catch (Exception exception) {

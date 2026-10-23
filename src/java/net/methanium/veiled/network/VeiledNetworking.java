@@ -31,6 +31,12 @@ public final class VeiledNetworking {
     private VeiledNetworking() {}
 
     public static void registerPayloadTypes() {
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.LobbyPresencePayload.TYPE,
+            net.methanium.veiled.network.payload.LobbyPresencePayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.PlayerPresenceSnapshotPayload.TYPE,
+            net.methanium.veiled.network.payload.PlayerPresenceSnapshotPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.ObserverMatchViewPayload.TYPE,
+            net.methanium.veiled.network.payload.ObserverMatchViewPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.KnockDoorPayload.TYPE,
             net.methanium.veiled.network.payload.KnockDoorPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.KnockAvailabilityPayload.TYPE,
@@ -139,6 +145,8 @@ public final class VeiledNetworking {
                 HandStatePayload.CODEC
             );
         PayloadTypeRegistry.clientboundPlay().register(SplashPayload.TYPE, SplashPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.InteractionFeedbackPayload.TYPE,
+            net.methanium.veiled.network.payload.InteractionFeedbackPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(RosterSetupPayload.TYPE, RosterSetupPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.GameSettingsPayload.TYPE,
             net.methanium.veiled.network.payload.GameSettingsPayload.CODEC);

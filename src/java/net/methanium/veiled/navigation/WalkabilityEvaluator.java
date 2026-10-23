@@ -36,6 +36,46 @@ public final class WalkabilityEvaluator {
             Math.abs(shape.maxY - feet.y) < 0.02 && shape.intersects(support));
     }
 
+    public boolean climbing(Vec3 feet) {
+        return world.climbable(feet) && clear(body(feet));
+    }
+
+    public java.util.Optional<List<Vec3>> climb(Vec3 from, Vec3 to) {
+        if (Math.abs(to.y - from.y) > 1.01 || Math.hypot(to.x - from.x, to.z - from.z) > 1.5
+                || !climbing(from) && !climbing(to)) return java.util.Optional.empty();
+        // Rise within the ladder before stepping onto a ledge; enter it before descending.
+        Vec3 corner = new Vec3(from.x, to.y, from.z);
+        Vec3 otherCorner = new Vec3(to.x, from.y, to.z);
+        for (var candidate : List.of(List.of(to), List.of(corner, to), List.of(otherCorner, to))) {
+            Vec3 previous = from;
+            boolean valid = true;
+            for (var point : candidate) {
+                if (!climbSegment(previous, point)) { valid = false; break; }
+                previous = point;
+            }
+            if (!valid) continue;
+            var points = new ArrayList<Vec3>();
+            previous = from;
+            for (var point : candidate) {
+                if (!point.equals(previous)) points.add(point);
+                previous = point;
+            }
+            if (points.isEmpty()) points.add(to);
+            return java.util.Optional.of(List.copyOf(points));
+        }
+        return java.util.Optional.empty();
+    }
+
+    public boolean climbSegment(Vec3 from, Vec3 to) {
+        if (!swept(from, to, from, to)) return false;
+        int steps = Math.max(1, (int) Math.ceil(from.distanceTo(to) / .125));
+        for (int i = 0; i <= steps; i++) {
+            Vec3 point = from.lerp(to, i / (double) steps);
+            if (!world.climbable(point) && !standing(point)) return false;
+        }
+        return true;
+    }
+
     public List<Vec3> landings(double x, double z, double minY, double maxY) {
         AABB column = new AABB(x - halfWidth, minY - EPSILON, z - halfWidth,
             x + halfWidth, maxY + EPSILON, z + halfWidth);
@@ -57,26 +97,86 @@ public final class WalkabilityEvaluator {
         return true;
     }
 
-    /** Intermediate waypoints keep the trail above steps and jump obstacles. */
+    public java.util.Optional<List<Vec3>> walk(Vec3 from, Vec3 to) {
+        if (!standing(from) || !standing(to) || Math.abs(to.y - from.y) > 1.01) return java.util.Optional.empty();
+        int steps = Math.max(1, (int) Math.ceil(Math.hypot(to.x - from.x, to.z - from.z) / .125));
+        var points = new ArrayList<Vec3>();
+        points.add(from);
+        Vec3 previous = from;
+        for (int i = 1; i <= steps; i++) {
+            Vec3 sample = i == steps ? to : from.lerp(to, i / (double) steps);
+            double previousY = previous.y;
+            var floor = landings(sample.x, sample.z, previousY - .6, previousY + .6).stream()
+                .min(Comparator.comparingDouble(candidate -> Math.abs(candidate.y - previousY)));
+            if (floor.isEmpty()) return java.util.Optional.empty();
+            Vec3 point = floor.get();
+            double upperY = Math.max(previous.y, point.y);
+            Vec3 raised = new Vec3(previous.x, upperY, previous.z);
+            Vec3 across = new Vec3(point.x, upperY, point.z);
+            // Minecraft steps up before crossing a riser, and steps down after it.
+            // Sweeping a diagonal between floor heights cuts through lower slabs.
+            if (!previous.equals(raised) && !swept(previous, raised, from, to)
+                    || !swept(raised, across, from, to)
+                    || !across.equals(point) && !swept(across, point, from, to)) return java.util.Optional.empty();
+            appendWalkPoint(points, raised);
+            appendWalkPoint(points, across);
+            appendWalkPoint(points, point);
+            previous = point;
+        }
+        if (!previous.equals(to)) return java.util.Optional.empty();
+        points.removeFirst();
+        if (points.isEmpty()) points.add(to);
+        // Longer staircases connect through intermediate graph nodes.
+        if (points.size() > 4) return java.util.Optional.empty();
+        return java.util.Optional.of(List.copyOf(points));
+    }
+
+    private static void appendWalkPoint(List<Vec3> points, Vec3 point) {
+        if (points.getLast().equals(point)) return;
+        if (points.size() >= 2) {
+            Vec3 first = points.get(points.size() - 2);
+            Vec3 before = points.getLast().subtract(first);
+            Vec3 after = point.subtract(points.getLast());
+            if (before.cross(after).lengthSqr() < 1e-12 && before.dot(after) >= 0) points.removeLast();
+        }
+        points.add(point);
+    }
+
+    public java.util.Optional<List<Vec3>> jump(Vec3 from, Vec3 to) {
+        if (!standing(from) || !standing(to) || to.y - from.y > 1.25 || from.y - to.y > 3.0) return java.util.Optional.empty();
+        double horizontal = Math.hypot(to.x - from.x, to.z - from.z);
+        if (horizontal > 4.5) return java.util.Optional.empty();
+        int steps = 4;
+        double airtime = Math.max(.35, Math.min(1.1, horizontal / 4.3));
+        double gravity = 32.0;
+        double initialY = ((to.y - from.y) / airtime + gravity * airtime / 2);
+        if (initialY < 0 || initialY > 8.5) return java.util.Optional.empty();
+        var points = new ArrayList<Vec3>(steps);
+        Vec3 previous = from;
+        for (int i = 1; i <= steps; i++) {
+            double t = airtime * i / steps;
+            double y = from.y + initialY * t - gravity * t * t / 2;
+            Vec3 point = new Vec3(from.x + (to.x - from.x) * i / steps, y, from.z + (to.z - from.z) * i / steps);
+            if (i == steps) point = to;
+            if (!clear(body(point)) || !swept(previous, point, from, to)) return java.util.Optional.empty();
+            points.add(point);
+            previous = point;
+        }
+        return java.util.Optional.of(List.copyOf(points));
+    }
+
+    /** @deprecated Use the traversal-specific validators. Kept for older integrations. */
+    @Deprecated
     public List<Vec3> passage(Vec3 from, Vec3 to) {
+        var validated = walk(from, to).or(() -> jump(from, to));
+        if (validated.isPresent()) return validated.get();
         if (!standing(to) || to.y - from.y > 1.25 || from.y - to.y > 3) return List.of();
-        double upperY = Math.max(from.y, to.y);
-        Vec3 raised = new Vec3(from.x, upperY, from.z);
-        Vec3 across = new Vec3(to.x, upperY, to.z);
-        boolean supported = true;
-        for (int i = 1; i < 4; i++) {
-            Vec3 sample = from.lerp(to, i / 4.0);
-            if (landings(sample.x, sample.z, sample.y - 0.6, sample.y + 0.6).isEmpty()) supported = false;
-        }
-        if (!supported || !swept(from, raised, from, to) || !swept(raised, across, from, to) || !swept(across, to, from, to)) {
-            // A standing jump can rise 1.25 blocks. Check headroom and the whole crossing.
-            upperY = from.y + 1.25;
-            raised = new Vec3(from.x, upperY, from.z);
-            across = new Vec3(to.x, upperY, to.z);
-            if (!swept(from, raised, from, to) || !swept(raised, across, from, to) || !swept(across, to, from, to)) return List.of();
-        }
-        List<Vec3> points = new ArrayList<>();
-        if (!raised.equals(from)) points.add(raised);
+        double height = from.y + 1.25;
+        Vec3 raised = new Vec3(from.x, height, from.z);
+        Vec3 across = new Vec3(to.x, height, to.z);
+        if (!swept(from, raised, from, to) || !swept(raised, across, from, to) || !swept(across, to, from, to)) return List.of();
+        var points = new ArrayList<Vec3>();
+        points.add(raised);
         if (!across.equals(raised) && !across.equals(to)) points.add(across);
         points.add(to);
         return List.copyOf(points);
@@ -89,6 +189,15 @@ public final class WalkabilityEvaluator {
             if (position.distanceToSqr(points.get(i)) < position.distanceToSqr(points.get(nearest))) nearest = i;
         }
         for (int i = nearest; i < points.size() - 1; i++) {
+            var traversal = route.segments().get(i);
+            if (traversal == TraversalType.CLIMB) {
+                if (!climbSegment(points.get(i), points.get(i + 1))) return false;
+                continue;
+            }
+            if (traversal == TraversalType.JUMP) {
+                if (!clear(body(points.get(i + 1)))) return false;
+                continue;
+            }
             double previousY = points.get(Math.max(0, i - 1)).y;
             if (points.get(i).y <= previousY && points.get(i).y <= points.get(i + 1).y
                     && !standing(points.get(i))) return false;

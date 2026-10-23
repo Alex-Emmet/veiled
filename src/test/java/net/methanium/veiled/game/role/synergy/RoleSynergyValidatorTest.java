@@ -169,6 +169,37 @@ class RoleSynergyValidatorTest {
         assertTrue(validator.analyze(impossible, 1).stream().noneMatch(issue -> issue.roleId().equals("sage")));
     }
 
+    @Test void hunterSnitchWarningRequiresLegalCoexistenceAndHasConditionalCertainty() {
+        var pool = new HashSet<>(Set.of("hunter", "snitch", "monk", "soldier", "chef", "washerwoman",
+            "empath", "fortune_teller", "recluse"));
+        var config = new RosterConfiguration(new RosterCounts(2, 1, 0, 1), pool);
+        var pair = planner.findWithForcedRoles(config, 4, List.of(content.role("hunter"), content.role("snitch"))).orElseThrow();
+        var before = validator.analyze(config, 4);
+        var issue = before.stream().filter(value -> value.mechanicId().equals("hunter_snitch")).findFirst().orElseThrow();
+        assertEquals(RoleSynergyKind.INTERACTION_RISK, issue.kind());
+        assertEquals(SynergyCertainty.POSSIBLE, issue.certainty());
+        assertEquals(List.of("hunter", "snitch"), issue.arguments());
+        var selected = new RoleRoster(Map.of(), pair.selectedRoles(), pair.actualCounts());
+        assertTrue(validator.analyzeSelected(selected, config, rules(config)).stream().anyMatch(value ->
+            value.mechanicId().equals("hunter_snitch") && value.certainty() == SynergyCertainty.GUARANTEED));
+        assertEquals(before, validator.analyze(config, 4));
+
+        pool.remove("recluse");
+        var forced = new RosterConfiguration(config.publicCounts(), pool);
+        assertTrue(validator.analyze(forced, 4).stream().anyMatch(value -> value.mechanicId().equals("hunter_snitch")
+            && value.certainty() == SynergyCertainty.GUARANTEED));
+        for (String absent : List.of("hunter", "snitch")) {
+            var reduced = new HashSet<>(config.possibleRoleIds());
+            reduced.remove(absent);
+            assertFalse(validator.analyze(new RosterConfiguration(config.publicCounts(), reduced), 4).stream()
+                .anyMatch(value -> value.mechanicId().equals("hunter_snitch")));
+        }
+        var impossiblePair = new RosterConfiguration(new RosterCounts(3, 0, 0, 1), config.possibleRoleIds());
+        assertTrue(planner.findAny(impossiblePair, 4).isPresent());
+        assertFalse(validator.analyze(impossiblePair, 4).stream().anyMatch(value -> value.mechanicId().equals("hunter_snitch")));
+        assertTrue(validator.analyze(config, 5).isEmpty());
+    }
+
     private RoleRuleValues rules(RosterConfiguration config) {
         return MatchParameters.resolveRoleRules(GameConfigs.standard(), config);
     }

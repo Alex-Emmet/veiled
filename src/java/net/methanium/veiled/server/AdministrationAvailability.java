@@ -1,5 +1,7 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.map.MapEditorWorkspace;
+
 public record AdministrationAvailability(
         boolean waitingOperational,
         boolean matchActive,
@@ -8,26 +10,42 @@ public record AdministrationAvailability(
         boolean editorOpen,
         boolean editorLoading,
         boolean editorCleanupPending,
-        boolean canStart,
-        boolean pendingCleanup) {
+        boolean canStartMatch,
+        boolean pendingCleanup,
+        MapEditorWorkspace.State editorState,
+        boolean previewOpen,
+        boolean previewLoading) {
 
     public boolean canConfigureWaiting() {
         return waitingOperational;
     }
 
     public boolean canOpenEditor() {
-        return waitingOperational && !editorOpen && !editorLoading;
+        return waitingOperational && !editorOpen && !editorLoading && !previewOpen && !previewLoading;
     }
 
-    public boolean canUseEditor() {
-        return waitingOperational && editorOpen;
+    public boolean canModifyEditor() {
+        return waitingOperational && editorOpen && editorState == MapEditorWorkspace.State.READY;
+    }
+
+    public boolean canInspectEditor() {
+        return editorOpen;
     }
 
     public boolean canCancelEditor() {
-        return editorOpen || editorLoading;
+        return editorLoading || editorOpen && (editorState == MapEditorWorkspace.State.LOADING
+            || editorState == MapEditorWorkspace.State.READY);
     }
 
-    public boolean canStop() {
+    public boolean canStopMatch() {
         return matchActive || matchStarting;
+    }
+
+    public boolean canOpenPreview() {
+        return waitingOperational && !editorOpen && !editorLoading && !previewOpen && !previewLoading;
+    }
+
+    public boolean canExitPreview() {
+        return previewOpen || previewLoading;
     }
 }

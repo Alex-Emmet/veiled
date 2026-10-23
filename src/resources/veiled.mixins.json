@@ -2,6 +2,14 @@
   "required": true,
   "package": "net.methanium.veiled.mixin",
   "mixins": [
+    "ObserverTrackingMixin",
+    "ObserverTeleportMixin",
+    "ObserverMaintenanceMixin",
+    "ObserverEntityMixin",
+    "ObserverFarmBlockMixin",
+    "ObserverPlayerMixin",
+    "ObserverServerPlayerMixin",
+    "ObserverPortalCollisionMixin",
     "TrapDoorBlockAccess",
     "EditorCommandMixin",
     "EditorBlockEntityMixin",
@@ -21,6 +29,11 @@
     "PrepareSpawnTaskTraceMixin"
   ],
   "client": [
+    "client.ObserverAvatarRenderMixin",
+    "client.ObserverTeleportMixin",
+    "client.ObserverEntityPushMixin",
+    "client.ObserverPortalCollisionMixin",
+    "client.PlayerTabColorMixin",
     "client.VeiledClientDefaultsMixin",
     "client.VeiledDisconnectMixin",
     "client.VeiledTitleBackgroundMixin",

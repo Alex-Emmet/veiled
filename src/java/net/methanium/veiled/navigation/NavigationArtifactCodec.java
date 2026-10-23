@@ -17,15 +17,15 @@ public final class NavigationArtifactCodec {
     public static byte[] encode(NavigationGraph graph) throws IOException {
         var bytes = new ByteArrayOutputStream();
         try (var output = new DataOutputStream(limitedOutput(new GZIPOutputStream(limitedOutput(bytes, MAX_BYTES - 32)), MAX_DECODED_BYTES))) {
-            output.writeInt(0x564e4731); output.writeInt(1); output.writeLong(graph.revision()); output.writeUTF(graph.movementProfile());
+            output.writeInt(0x564e4731); output.writeInt(2); output.writeLong(graph.revision()); output.writeUTF(graph.movementProfile());
             output.writeInt(graph.portals().size());
             for (var portal : graph.portals()) output.writeLong(portal.asLong());
             output.writeInt(graph.nodes().size());
-            for (var node : graph.nodes()) writePoint(output, node.position());
+            for (var node : graph.nodes()) { output.writeByte(node.kind().id()); writePoint(output, node.position()); }
             for (var edges : graph.adjacency()) {
                 output.writeInt(edges.size());
                 for (var edge : edges) {
-                    output.writeInt(edge.to()); output.writeDouble(edge.cost());
+                    output.writeInt(edge.to()); output.writeByte(edge.traversal().id()); output.writeDouble(edge.cost());
                     output.writeByte(edge.passage().size());
                     for (var point : edge.passage()) writePoint(output, point);
                     output.writeByte(edge.portals().size());
@@ -53,28 +53,33 @@ public final class NavigationArtifactCodec {
                 return read;
             }
         })) {
-            if (input.readInt() != 0x564e4731 || input.readInt() != 1) throw new IOException("Unsupported navigation format");
+            if (input.readInt() != 0x564e4731 || input.readInt() != 2) throw new IOException("Unsupported navigation format");
             long revision = input.readLong(); String profile = input.readUTF();
             int portalCount = count(input.readInt(), 65536);
             var portals = new ArrayList<BlockPos>();
             for (int i = 0; i < portalCount; i++) portals.add(BlockPos.of(input.readLong()));
             int nodeCount = count(input.readInt(), NavigationGraphValidator.MAX_NODES);
             var nodes = new ArrayList<NavigationNode>();
-            for (int i = 0; i < nodeCount; i++) nodes.add(new NavigationNode(i, readPoint(input)));
+            for (int i = 0; i < nodeCount; i++) {
+                var kind = NavigationNodeKind.fromId(input.readUnsignedByte());
+                nodes.add(new NavigationNode(i, readPoint(input), kind));
+            }
             var adjacency = new ArrayList<List<NavigationEdge>>();
             int edgesLeft = NavigationGraphValidator.MAX_EDGES;
             for (int i = 0; i < nodeCount; i++) {
                 int edgeCount = count(input.readInt(), Math.min(256, edgesLeft)); edgesLeft -= edgeCount;
                 var edges = new ArrayList<NavigationEdge>();
                 for (int j = 0; j < edgeCount; j++) {
-                    int to = input.readInt(); double cost = input.readDouble();
+                    int to = input.readInt();
+                    var traversal = TraversalType.fromId(input.readUnsignedByte());
+                    double cost = input.readDouble();
                     int points = count(input.readUnsignedByte(), 4);
                     var passage = new ArrayList<Vec3>();
                     for (int p = 0; p < points; p++) passage.add(readPoint(input));
                     int required = count(input.readUnsignedByte(), 16);
                     var access = new ArrayList<Integer>();
                     for (int p = 0; p < required; p++) access.add(input.readInt());
-                    edges.add(new NavigationEdge(i, to, cost, passage, access));
+                    edges.add(new NavigationEdge(i, to, traversal, cost, passage, access));
                 }
                 adjacency.add(List.copyOf(edges));
             }

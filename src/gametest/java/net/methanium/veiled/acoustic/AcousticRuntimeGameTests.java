@@ -10,6 +10,59 @@ import net.methanium.veiled.voice.VeiledVoiceRouting;
 import net.minecraft.world.phys.Vec3;
 
 public final class AcousticRuntimeGameTests {
+    @GameTest public void observerListenersAndAdministrativeSourcesUseExistingRoomsAndAttenuation(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var source = helper.absolutePos(new BlockPos(1, 2, 1));
+        var door = source.east();
+        var target = source.east(2);
+        var open = Blocks.OAK_DOOR.defaultBlockState().setValue(BlockStateProperties.OPEN, true)
+            .setValue(net.minecraft.world.level.block.DoorBlock.FACING, net.minecraft.core.Direction.EAST);
+        level.setBlock(door, open, 2);
+        var grid = new AcousticGrid(source.getX(), target.getX(), source.getY(), source.getY(), source.getZ(), source.getZ());
+        grid.set(grid.index(source), AcousticCellType.AIR);
+        grid.set(grid.index(target), AcousticCellType.AIR);
+        grid.set(grid.index(door), AcousticCellType.PORTAL);
+        var descriptors = List.of(PortalDescriptor.capture(door, open));
+        var topology = new AcousticTopology(grid, NightRoomIndexBuilder.buildAll(grid, new PublishedAcousticGeometry(grid, descriptors)), List.of(), descriptors);
+        var runtime = new AcousticRuntime(level, topology);
+        var ghost = helper.makeMockServerPlayerInLevel();
+        var observer = helper.makeMockServerPlayerInLevel();
+        var admin = helper.makeMockServerPlayerInLevel();
+        ghost.setInvisible(true);
+        ghost.setPos(source.getX() + .5, source.getY(), source.getZ() + .5);
+        observer.setPos(target.getX() + .5, target.getY(), target.getZ() + .5);
+        admin.setPos(observer.position());
+        try {
+            runtime.tick(List.of(ghost), List.of(observer), List.of(admin), AcousticMode.DAY);
+            var routing = VeiledVoiceRouting.snapshot();
+            helper.assertTrue(routing.participants().equals(java.util.Set.of(ghost.getUUID())), "Observers must not be relabeled as participants");
+            helper.assertTrue(routing.canTransmit(ghost.getUUID(), observer.getUUID()), "Ghost voice reaches observer through open portal");
+            helper.assertTrue(routing.canTransmit(admin.getUUID(), ghost.getUUID()), "Admin speaks through the same spatial resolver");
+            helper.assertFalse(routing.audible().containsKey(observer.getUUID()), "Ordinary observers must not compute source fields");
+            level.setBlock(door, open.setValue(BlockStateProperties.OPEN, false), 2);
+            runtime.tick(List.of(ghost), List.of(observer), List.of(admin), AcousticMode.DAY);
+            helper.assertFalse(VeiledVoiceRouting.snapshot().canTransmit(ghost.getUUID(), observer.getUUID()), "Closed portal attenuation applies to observers");
+            observer.setPos(ghost.position());
+            runtime.tick(List.of(ghost), List.of(observer), List.of(admin), AcousticMode.NIGHT);
+            helper.assertTrue(VeiledVoiceRouting.snapshot().canTransmit(ghost.getUUID(), observer.getUUID()), "Observer in ghost's night room hears ghost");
+            helper.assertFalse(VeiledVoiceRouting.snapshot().canTransmit(admin.getUUID(), observer.getUUID()), "Admin cannot broadcast across night rooms");
+            helper.assertTrue(ghost.isInvisible(), "Acoustics cannot change ghost presentation");
+            AcousticRuntime.geometryChanging(level, door);
+            level.setBlock(door, Blocks.AIR.defaultBlockState(), 2);
+            helper.assertFalse(VeiledVoiceRouting.snapshot().canTransmit(ghost.getUUID(), observer.getUUID()), "Maintenance invalidates old permissions before world writes");
+            observer.setPos(target.getX() + .5, target.getY(), target.getZ() + .5);
+            runtime.tick(List.of(ghost), List.of(observer), List.of(admin), AcousticMode.DAY);
+            helper.assertTrue(VeiledVoiceRouting.snapshot().canTransmit(ghost.getUUID(), observer.getUUID()), "Day acoustics rebuild after administrative edits");
+            runtime.tick(List.of(ghost), List.of(observer), List.of(admin), AcousticMode.NIGHT);
+            helper.assertFalse(VeiledVoiceRouting.snapshot().canTransmit(ghost.getUUID(), observer.getUUID()), "Runtime editing cannot merge published night rooms");
+            helper.assertTrue(runtime.topology().nightRooms() == topology.nightRooms(), "Published topology must stay unchanged");
+        } finally {
+            runtime.release();
+            ghost.discard(); observer.discard(); admin.discard();
+        }
+        helper.succeed();
+    }
+
     @GameTest public void asynchronousFieldsUseCurrentPositionsAndRejectOldPortalCompletions(GameTestHelper helper) {
         var level = helper.getLevel();
         var source = helper.absolutePos(new BlockPos(1, 2, 1));

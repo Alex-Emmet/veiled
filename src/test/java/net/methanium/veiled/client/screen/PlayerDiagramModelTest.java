@@ -22,6 +22,19 @@ import net.methanium.veiled.network.view.PlayerPublicView;
 import net.methanium.veiled.network.view.TableLayoutView;
 
 final class PlayerDiagramModelTest {
+    @Test void publicProjectionContainsOnlyPublicPlayersAndBoardPlacement() {
+        UUID alice = UUID.randomUUID(), bob = UUID.randomUUID();
+        var participant = view(List.of(player(alice, 0), player(bob, 1)), List.of(bob), List.of());
+        var publicView = new net.methanium.veiled.network.view.PublicMatchView(participant.matchId(), 1, 0,
+            participant.phase(), participant.round(), participant.ticksRemaining(), participant.players(), participant.publicActions(),
+            participant.publicRoster(), participant.publicParameters(), participant.tableLayout(), participant.meeting(),
+            participant.clientTiming(), participant.result());
+        var model = PlayerDiagramModel.from(publicView);
+        assertEquals(bob, model.executionSlots().get(0).player().id());
+        assertFalse(model.seats().containsKey(1));
+        assertTrue(model.players().stream().allMatch(player -> player.ownActions().isEmpty()));
+    }
+
     @Test
     void boardOccupantMovesOffSeatAndReturnsAfterRemoval() {
         UUID alice = UUID.randomUUID();

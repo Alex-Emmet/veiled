@@ -471,6 +471,8 @@ public final class MapEditorWorldController {
     }
 
     public void cancel(ServerPlayer editor) {
+        var workspace = maps.workspaceFor(editor.getUUID());
+        if (workspace != null && workspace.state() == MapEditorWorkspace.State.SAVING) workspace.requireEditable();
         PendingEditor work = pending.values().stream().filter(value -> value.waiting.containsKey(editor.getUUID())).findFirst().orElse(null);
         if (work != null) {
             work.waiting.remove(editor.getUUID());

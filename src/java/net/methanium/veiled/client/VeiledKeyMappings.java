@@ -59,6 +59,10 @@ public final class VeiledKeyMappings {
         return OPEN_BOOK_AND_LETTER.matches(event);
     }
 
+    public static net.minecraft.network.chat.Component pointingKeyLabel() {
+        return NOMINATE.getTranslatedKeyMessage();
+    }
+
     public static final KeyMapping OPEN_MAP_EDITOR = KeyMappingHelper.registerKeyMapping(
         new KeyMapping("key.veiled.open_map_editor", InputConstants.Type.KEYBOARD,
             InputConstants.UNKNOWN.getValue(), CATEGORY));
@@ -76,12 +80,14 @@ public final class VeiledKeyMappings {
     }
 
     private static void toggleHand(Minecraft client) {
+        if (ClientAudienceState.observing()) return;
         if (client.player != null) {
             ClientPlayNetworking.send(new ToggleHandPayload());
         }
     }
 
     private static void nominate(Minecraft client) {
+        if (ClientAudienceState.observing()) return;
         if (client.player == null) return;
         if (ClientMapEditorState.view() != null) {
             ClientMapEditorState.togglePointing();
@@ -124,7 +130,8 @@ public final class VeiledKeyMappings {
                 while (OPEN_BOOK_AND_LETTER.consumeClick()) {
                     // Only open from gameplay so another GUI is never replaced.
                     if (client.player != null && client.gui.screen() == null) {
-                        client.gui.setScreen(new BookAndLetterScreen(client.player));
+                        client.gui.setScreen(ClientAudienceState.observing()
+                            ? new net.methanium.veiled.client.screen.ObserverScreen() : new BookAndLetterScreen(client.player));
                     }
                 }
                 while (NOMINATE.consumeClick()) {

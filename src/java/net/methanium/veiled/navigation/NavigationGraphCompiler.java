@@ -56,6 +56,29 @@ public final class NavigationGraphCompiler {
             }
             special.put(column, List.copyOf(landings));
         }
+        var ladderColumns = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<List<NavigationNode>>();
+        var ladderPoints = new HashSet<Vec3>();
+        for (long sectionKey : geometry.sections().keySet().stream().sorted().toList()) {
+            if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+            var section = net.minecraft.core.SectionPos.of(sectionKey);
+            geometry.sections().get(sectionKey).forEachState((x, y, z, state) -> {
+                if (!(state.getBlock() instanceof net.minecraft.world.level.block.LadderBlock)
+                        && !(state.getBlock() instanceof net.minecraft.world.level.block.TrapDoorBlock)) return;
+                var pos = new BlockPos(section.minBlockX() + x, section.minBlockY() + y, section.minBlockZ() + z);
+                if (!NavigationBlockPolicy.climbable(state, geometry.getBlockState(pos.below()))) return;
+                if (!map.playArea().contains(pos.getX() + .5, pos.getZ() + .5)) return;
+                // Sample the whole block, including its top and sides, so every rung can
+                // connect to platforms in any direction. Adjacent blocks share samples.
+                for (int dx = 0; dx <= 2; dx++) for (int dy = 0; dy <= 2; dy++) for (int dz = 0; dz <= 2; dz++) {
+                    var point = new Vec3(pos.getX() + dx / 2.0, pos.getY() + dy / 2.0, pos.getZ() + dz / 2.0);
+                    if (!ladderPoints.add(point) || !evaluator.climbing(point)) continue;
+                    if (nodes.size() >= NavigationGraphValidator.MAX_NODES) throw limitFailure("node_limit", NavigationGraphValidator.MAX_NODES);
+                    var node = new NavigationNode(nodes.size(), point, NavigationNodeKind.LADDER);
+                    nodes.add(node);
+                    ladderColumns.computeIfAbsent(NavigationSampling.columnKey(point.x, point.z), ignored -> new ArrayList<>()).add(node);
+                }
+            });
+        }
         var adjacency = new ArrayList<List<NavigationEdge>>();
         var portals = new LinkedHashMap<BlockPos, Integer>();
         int edgeCount = 0;
@@ -75,20 +98,34 @@ public final class NavigationGraphCompiler {
                     candidates.addAll(columns.getOrDefault(NavigationSampling.columnKey((Math.rint(point.x * 2) + dx) / 2,
                         (Math.rint(point.z * 2) + dz) / 2), List.of()));
             }
+            for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) {
+                long key = NavigationSampling.columnKey((Math.rint(point.x * 2) + dx) / 2,
+                    (Math.rint(point.z * 2) + dz) / 2);
+                candidates.addAll(ladderColumns.getOrDefault(key, List.of()));
+                if (from.kind() == NavigationNodeKind.LADDER) candidates.addAll(columns.getOrDefault(key, List.of()));
+            }
             for (var target : targets) if (target != null && Math.hypot(point.x - target.x(), point.z - target.z()) <= 1.5)
                 candidates.addAll(special.getOrDefault(new Column(target.x(), target.z()), List.of()));
             var edges = new ArrayList<NavigationEdge>();
             for (var to : candidates) {
                 if (to.id() == from.id()) continue;
+                boolean climb = from.kind() == NavigationNodeKind.LADDER || to.kind() == NavigationNodeKind.LADDER;
+                if (climb && (Math.abs(point.y - to.position().y) > 1.01
+                        || Math.hypot(point.x - to.position().x, point.z - to.position().z) > 1.5)) continue;
                 candidateEdges++;
-                var passage = evaluator.passage(point, to.position());
+                var walk = climb ? Optional.<List<Vec3>>empty() : evaluator.walk(point, to.position());
+                var traversal = climb ? TraversalType.CLIMB : walk.isPresent() ? TraversalType.WALK : TraversalType.JUMP;
+                var passage = climb ? evaluator.climb(point, to.position()) : walk.or(() -> evaluator.jump(point, to.position()));
                 if (passage.isEmpty()) continue;
                 double cost = 0;
                 Vec3 previous = point;
-                for (var next : passage) { cost += previous.distanceTo(next); previous = next; }
-                if (cost == 0) continue;
-                var required = world.doors(point, passage).stream().map(pos -> portals.computeIfAbsent(pos, ignored -> portals.size())).toList();
-                edges.add(new NavigationEdge(from.id(), to.id(), cost, passage, required));
+                for (var next : passage.get()) { cost += previous.distanceTo(next); previous = next; }
+                if (cost == 0 && !climb) continue;
+                var required = world.doors(point, passage.get()).stream().map(pos -> portals.computeIfAbsent(pos, ignored -> portals.size())).toList();
+                double penalty = traversal == TraversalType.CLIMB ? 1 : traversal == TraversalType.JUMP ? 1.5 : 0;
+                cost = Math.max(cost + penalty, point.distanceTo(to.position()));
+                edges.add(new NavigationEdge(from.id(), to.id(), traversal, cost, passage.get(), required));
+                if (edges.size() > 256) throw limitFailure("edge_limit", 256);
                 if (++edgeCount > NavigationGraphValidator.MAX_EDGES) throw limitFailure("edge_limit", NavigationGraphValidator.MAX_EDGES);
             }
             adjacency.add(List.copyOf(edges));

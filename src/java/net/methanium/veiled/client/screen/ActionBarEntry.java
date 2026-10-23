@@ -18,6 +18,12 @@ sealed interface ActionBarEntry permits AbilityActionBarEntry, PromptActionBarEn
     ActionBarVisualState visualState();
     String shortLabel();
     boolean interactive();
+
+    static String shortLabel(String id, Component name) {
+        String key = "gui.veiled.action_short." + id;
+        String label = net.minecraft.locale.Language.getInstance().has(key) ? Component.translatable(key).getString() : name.getString();
+        return label.substring(0, Math.min(2, label.length())).toUpperCase(Locale.ROOT);
+    }
 }
 
 enum ActionBarVisualState { AVAILABLE, UNRESOLVED, SELECTED, PASSED, BLOCKING_PROMPT }
@@ -35,9 +41,8 @@ record AbilityActionBarEntry(AbilityView ability) implements ActionBarEntry {
             case NOT_APPLICABLE -> ActionBarVisualState.AVAILABLE;
         };
     }
-    @Override public String shortLabel() { return shortLabel(ability.id()); }
+    @Override public String shortLabel() { return ActionBarEntry.shortLabel(ability.id(), name()); }
     @Override public boolean interactive() { return ability.availableNow(); }
-    private static String shortLabel(String id) { return id.substring(0, Math.min(2, id.length())).toUpperCase(Locale.ROOT); }
 }
 
 record PromptActionBarEntry(PendingPromptView prompt) implements ActionBarEntry {
@@ -55,7 +60,7 @@ record PromptActionBarEntry(PendingPromptView prompt) implements ActionBarEntry 
     }
     @Override public String shortLabel() {
         String id = prompt.abilityId();
-        return id == null ? "?" : id.substring(0, Math.min(2, id.length())).toUpperCase(Locale.ROOT);
+        return id == null ? "?" : ActionBarEntry.shortLabel(id, name());
     }
     @Override public boolean interactive() { return prompt.canAnswer(); }
 }

@@ -29,6 +29,7 @@ import net.minecraft.world.item.Items;
 import net.methanium.veiled.voice.VoicePolicyService;
 
 public final class MinecraftMatchHost implements MatchHost {
+    private MatchViewPublisher viewPublisher;
     private final MinecraftServer server;
     private final PreparedMatchRuntime runtime;
     private final WorldLocation lobby;
@@ -144,8 +145,11 @@ public final class MinecraftMatchHost implements MatchHost {
 
     @Override
     public MatchViews views(GameSession session) {
-        return new MatchViewPublisher(session, this);
+        if (viewPublisher == null) viewPublisher = new MatchViewPublisher(session, this);
+        return viewPublisher;
     }
+
+    public MatchViewPublisher viewPublisher() { return viewPublisher; }
 
     public void initializeParticipant(UUID id, PositionRegion house) {
         ServerPlayer player = player(id);

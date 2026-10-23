@@ -212,11 +212,12 @@ public final class PlayerGameViewCodec {
         buffer.writeDouble(value.z());
         buffer.writeDouble(value.radius());
         buffer.writeLong(value.arrivalTicksRemaining());
+        buffer.writeBoolean(value.atRequiredPosition());
     }
 
     private static PositionView position(RegistryFriendlyByteBuf buffer) {
         return new PositionView(buffer.readEnum(PositionKind.class), string(buffer), buffer.readDouble(),
-            buffer.readDouble(), buffer.readDouble(), buffer.readDouble(), buffer.readLong());
+            buffer.readDouble(), buffer.readDouble(), buffer.readDouble(), buffer.readLong(), buffer.readBoolean());
     }
 
     private static void tableLayout(RegistryFriendlyByteBuf buffer, TableLayoutView value) {
@@ -289,11 +290,16 @@ public final class PlayerGameViewCodec {
         string(buffer, value.ruleId());
         string(buffer, value.descriptionTranslationKey());
         list(buffer, value.players(), PlayerGameViewCodec::finalPlayer);
+        list(buffer, value.publicDeathAnnouncements(), (buf, announcement) -> {
+            string(buf, announcement.titleTranslationKey());
+            string(buf, announcement.argument());
+        });
     }
 
     private static GameResultView result(RegistryFriendlyByteBuf buffer) {
         return new GameResultView(string(buffer), string(buffer), string(buffer),
-            list(buffer, PlayerGameViewCodec::finalPlayer));
+            list(buffer, PlayerGameViewCodec::finalPlayer), list(buffer, buf ->
+                new net.methanium.veiled.game.presentation.PublicDeathAnnouncement(string(buf), string(buf))));
     }
 
     private static void clientTiming(RegistryFriendlyByteBuf buffer, ClientTimingView value) {

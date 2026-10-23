@@ -20,6 +20,9 @@ public final class AbilityTargetValidator {
                 valid(session, actor, ability, spec, new AbilityTarget.PlayerTarget(player.id())));
             case PLAYER_LIST -> hasLegalPlayerList(session, actor, ability, spec,
                 session.playersBySeat().stream().map(GamePlayer::id).toList(), 0, new java.util.ArrayList<>());
+            case PLAYER_ROLE_GUESS -> session.playersBySeat().stream().anyMatch(player ->
+                session.possibleRoleIds().stream().anyMatch(roleId -> valid(session, actor, ability, spec,
+                    new AbilityTarget.PlayerRoleGuessTarget(player.id(), roleId))));
             default -> true;
         };
     }

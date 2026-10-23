@@ -15,7 +15,7 @@ final class MaintenanceCommands {
         maintenance.then(Commands.literal("cleanup")
             .then(Commands.literal("status").executes(context -> CommandRunner.run(context,
                 "Show cleanup status", () -> showCleanupStatus(context.getSource()))))
-            .then(Commands.literal("retry").executes(context -> CommandRunner.run(context,
+            .then(Commands.literal("retry").requires(CommandAccess::canRetryCleanup).executes(context -> CommandRunner.run(context,
                 "Retry cleanup", () -> {
                     int attempted = manager(context.getSource()).retryCleanupNow();
                     CommandOutput.sendTranslated(context.getSource(), "command.veiled.maintenance.retried", attempted);

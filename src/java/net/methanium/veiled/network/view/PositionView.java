@@ -9,5 +9,6 @@ public record PositionView(
     double y,
     double z,
     double radius,
-    long arrivalTicksRemaining
+    long arrivalTicksRemaining,
+    boolean atRequiredPosition
 ) {}

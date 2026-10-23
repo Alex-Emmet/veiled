@@ -3,6 +3,12 @@ package net.methanium.veiled.client.hud;
 import static org.junit.jupiter.api.Assertions.*;
 import net.methanium.veiled.network.notice.UiNoticePriority;
 import org.junit.jupiter.api.Test;
+import java.util.List;
+import java.util.UUID;
+import net.methanium.veiled.game.MatchPhase;
+import net.methanium.veiled.game.meeting.MeetingState;
+import net.methanium.veiled.network.view.*;
+import net.minecraft.network.chat.Component;
 
 class UiNoticeQueueTest {
     private static UiNotice<String> notice(String key, String group, UiNoticePriority priority, long ticks) {
@@ -67,5 +73,98 @@ class UiNoticeQueueTest {
         queue.invalidateGroup("decision");
         assertEquals("phase", queue.current());
         assertThrows(IllegalArgumentException.class, () -> notice("bad", "hint", UiNoticePriority.INFORMATION, 0));
+    }
+
+    @Test void declarationIsProtectedAndRetainsTimeAfterRequiredChoiceInterrupts() {
+        var queue = new UiNoticeQueue<String>(0);
+        queue.offer(notice("information", "information", UiNoticePriority.INFORMATION, 20));
+        queue.offer(notice("heretic", "declaration", UiNoticePriority.PUBLIC_DECLARATION, 160));
+        for (int i = 0; i < 30; i++) queue.tick();
+        queue.offer(notice("choice", "decision", UiNoticePriority.REQUIRED_CHOICE, 2));
+        queue.tick(); queue.tick();
+        assertEquals("heretic", queue.current());
+        for (int i = 0; i < 129; i++) queue.tick();
+        assertEquals("heretic", queue.current());
+        queue.tick();
+        assertNull(queue.current());
+    }
+
+    @Test void popupAndSplashShareOneQueueAndDeathsDisplaySequentially() {
+        ClientUiState.beginMatchNotices(UUID.randomUUID());
+        ClientUiState.showPopup(Component.literal("information"), 1);
+        ClientUiState.showSplashEvent("1", "life", Component.literal("personal death"), Component.empty(),
+            2, UiNoticePriority.LIFE_EVENT, MatchPhase.MORNING);
+        ClientUiState.showSplashEvent("2", "life", Component.literal("public death"), Component.empty(),
+            2, UiNoticePriority.LIFE_EVENT, MatchPhase.MORNING);
+        assertNull(ClientUiState.popupText());
+        assertEquals("personal death", ClientUiState.splashTitle().getString());
+        ClientUiState.tickNotices(); ClientUiState.tickNotices();
+        assertEquals("public death", ClientUiState.splashTitle().getString());
+        ClientUiState.tickNotices(); ClientUiState.tickNotices();
+        assertEquals("information", ClientUiState.popupText().getString());
+        assertNull(ClientUiState.splashTitle());
+    }
+
+    @Test void duplicateEventCannotRestartActivePendingOrCompletedNotice() {
+        UUID match = UUID.randomUUID();
+        ClientUiState.beginMatchNotices(match);
+        ClientUiState.showSplashEvent("1", "declaration", Component.literal("heretic"), Component.empty(),
+            2, UiNoticePriority.PUBLIC_DECLARATION, MatchPhase.MEETING);
+        ClientUiState.tickNotices();
+        ClientUiState.showSplashEvent("2", "life", Component.literal("death"), Component.empty(),
+            2, UiNoticePriority.LIFE_EVENT, MatchPhase.MEETING);
+        ClientUiState.showSplashEvent("1", "declaration", Component.literal("heretic"), Component.empty(),
+            2, UiNoticePriority.PUBLIC_DECLARATION, MatchPhase.MEETING);
+        ClientUiState.tickNotices(); ClientUiState.tickNotices();
+        ClientUiState.showSplashEvent("1", "declaration", Component.literal("heretic"), Component.empty(),
+            2, UiNoticePriority.PUBLIC_DECLARATION, MatchPhase.MEETING);
+        ClientUiState.tickNotices();
+        assertNull(ClientUiState.currentNotice());
+        ClientUiState.showSplashEvent("1", "declaration", Component.literal("heretic"), Component.empty(),
+            2, UiNoticePriority.PUBLIC_DECLARATION, MatchPhase.MEETING);
+        assertNull(ClientUiState.currentNotice());
+        ClientUiState.beginMatchNotices(UUID.randomUUID());
+        ClientUiState.showSplashEvent("1", "declaration", Component.literal("new match"), Component.empty(),
+            2, UiNoticePriority.PUBLIC_DECLARATION, MatchPhase.MEETING);
+        assertEquals("new match", ClientUiState.splashTitle().getString());
+    }
+
+    @Test void phaseTransitionAndCanceledNominationDiscardOnlyObsoleteNotices() {
+        UUID match = UUID.randomUUID();
+        var previous = view(match, MatchPhase.MEETING, UUID.randomUUID());
+        ClientUiState.onViewChanged(null, previous);
+        ClientUiState.showSplashEvent("1", "phase", Component.literal("meeting"), Component.empty(),
+            10, UiNoticePriority.PHASE, MatchPhase.MEETING);
+        ClientUiState.showSplashEvent("2", "nomination", Component.literal("nominee"), Component.empty(),
+            10, UiNoticePriority.NOMINATION, MatchPhase.MEETING);
+        ClientUiState.showSplashEvent("3", "declaration", Component.literal("declaration"), Component.empty(),
+            1, UiNoticePriority.PUBLIC_DECLARATION, MatchPhase.MEETING);
+        ClientUiState.showSplashEvent("4", "life", Component.literal("death"), Component.empty(),
+            1, UiNoticePriority.LIFE_EVENT, MatchPhase.MEETING);
+        var canceled = view(match, MatchPhase.MEETING, null);
+        ClientUiState.onViewChanged(previous, canceled);
+        ClientUiState.onViewChanged(canceled, view(match, MatchPhase.RETURN_HOME, null));
+        assertEquals("death", ClientUiState.splashTitle().getString());
+        ClientUiState.tickNotices();
+        assertEquals("declaration", ClientUiState.splashTitle().getString());
+        ClientUiState.tickNotices();
+        assertNull(ClientUiState.currentNotice());
+    }
+
+    @Test void cancelingActiveNominationImmediatelyRevealsNextNotice() {
+        UUID match = UUID.randomUUID();
+        var previous = view(match, MatchPhase.MEETING, UUID.randomUUID());
+        ClientUiState.onViewChanged(null, previous);
+        ClientUiState.showPopup(Component.literal("information"), 2);
+        ClientUiState.showSplashEvent("1", "nomination", Component.literal("nominee"), Component.empty(),
+            10, UiNoticePriority.NOMINATION, MatchPhase.MEETING);
+        ClientUiState.onViewChanged(previous, view(match, MatchPhase.MEETING, null));
+        assertEquals("information", ClientUiState.popupText().getString());
+    }
+
+    private static PlayerGameView view(UUID match, MatchPhase phase, UUID nominee) {
+        return new PlayerGameView(match, match, phase, 1, 20, null, List.of(), true, false, 0,
+            List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), null, null, null, null,
+            new MeetingPublicView(MeetingState.DISCUSSION, nominee, List.of(), 20, 0), null, null);
     }
 }

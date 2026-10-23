@@ -29,6 +29,8 @@ public final class MatchPortalStateController {
     private final ServerLevel level;
     private final Map<BlockPos, PortalDescriptor> entrances = new HashMap<>();
     private final Map<BlockPos, BlockState> boundaryStates = new HashMap<>();
+    private final Map<BlockPos, BlockState> initialStates = new HashMap<>();
+    private final Set<BlockPos> maintained = new java.util.HashSet<>();
     private Map<BlockPos, BlockState> authorizedChanges = Map.of();
     private MatchPhase phase;
     private boolean locked;
@@ -48,7 +50,7 @@ public final class MatchPortalStateController {
             var inside = topology.nightRooms().roomAt(portal.position());
             var outside = topology.nightRooms().roomAt(portal.position().relative(portal.referenceFace()));
             if (connected.size() != 2 || inside == null || outside == null || inside.equals(outside)
-                    || !publishedHouseRooms.contains(inside)) {
+                    || portal.kind() != net.methanium.veiled.acoustic.PortalKind.TRAPDOOR && !publishedHouseRooms.contains(inside)) {
                 net.methanium.veiled.Veiled.LOGGER.warn(
                     "Cannot protect entrance: position={}, kind={}, half={}, face={}, connectedRooms={}, owners={}",
                     portal.position().toShortString(), portal.kind(), portal.doorHalf(), portal.referenceFace(),
@@ -59,6 +61,7 @@ public final class MatchPortalStateController {
             if (AcousticClassifier.portalKind(state) != portal.kind())
                 throw new IllegalStateException("Published entrance is missing at " + portal.position());
             entrances.put(portal.position(), portal);
+            initialStates.put(portal.position(), state);
         }
         if (ACTIVE.putIfAbsent(level, this) != null) throw new IllegalStateException("World already owns portal locks");
         net.methanium.veiled.Veiled.LOGGER.info("Registered {} protected portal cells in {} from {} published portals",
@@ -73,6 +76,13 @@ public final class MatchPortalStateController {
             var targets = new HashMap<BlockPos, BlockState>();
             for (var portal : entrances.values()) {
                 var state = level.getBlockState(portal.position());
+                if (maintained.contains(portal.position()) && (AcousticClassifier.portalKind(state) != portal.kind()
+                        || state.getBlock() instanceof DoorBlock && (!DoorGeometry.closesBoundaryAxis(state, portal.referenceFace())
+                            || state.getValue(DoorBlock.HALF) != portal.doorHalf()))) {
+                    // Maintenance is temporary. Restore the published physical boundary rather than changing night topology.
+                    state = initialStates.get(portal.position());
+                    net.methanium.veiled.Veiled.LOGGER.info("Restoring administratively edited entrance at {} for night", portal.position());
+                }
                 if (AcousticClassifier.portalKind(state) != portal.kind())
                     throw new IllegalStateException("Published entrance is missing at " + portal.position());
                 state = switch (portal.kind()) {
@@ -96,8 +106,8 @@ public final class MatchPortalStateController {
 
     private static BlockState closedDoorState(BlockState state, PortalDescriptor portal) {
         var closed = state.setValue(DoorBlock.OPEN, false);
-        if (DoorGeometry.blockedFace(closed) != portal.referenceFace())
-            throw new IllegalStateException("Runtime door does not match published boundary at " + portal.position());
+        if (!DoorGeometry.closesBoundaryAxis(closed, portal.referenceFace()))
+            throw new IllegalStateException("Runtime door collision axis does not match published boundary at " + portal.position());
         return closed;
     }
 
@@ -106,6 +116,11 @@ public final class MatchPortalStateController {
     public static boolean isNightLocked(ServerLevel level, BlockPos pos) {
         var controller = ACTIVE.get(level);
         return controller != null && controller.isNightLocked(pos);
+    }
+
+    public static void administrativeChange(ServerLevel level, BlockPos pos) {
+        var controller = ACTIVE.get(level);
+        if (controller != null && controller.entrances.containsKey(pos)) controller.maintained.add(pos.immutable());
     }
 
     /** Invoke vanilla operation with permission only for its exact expected writes, including the other door half. */
@@ -137,6 +152,7 @@ public final class MatchPortalStateController {
 
     /** Reject external writes before redstone or neighbor updates can briefly open a locked boundary. */
     public static boolean permitsChange(ServerLevel level, BlockPos pos, BlockState state) {
+        if (net.methanium.veiled.server.ObserverMaintenancePolicy.authorizedActor(level) != null) return true;
         var controller = ACTIVE.get(level);
         if (controller == null || !controller.entrances.containsKey(pos)) return true;
         var current = level.getBlockState(pos);
@@ -175,6 +191,8 @@ public final class MatchPortalStateController {
         ACTIVE.remove(level, this);
         entrances.clear();
         boundaryStates.clear();
+        initialStates.clear();
+        maintained.clear();
         authorizedChanges = Map.of();
     }
 }

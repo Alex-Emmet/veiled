@@ -33,9 +33,11 @@ final class LetterInteractionChecks {
         var store = ClientLetterPresentationStore.get();
         var initial = model(screen, LetterKind.INITIAL_INFORMATION);
         var claims = model(screen, LetterKind.SAFE_CLAIMS);
-        if (!store.state(initial.id()).closed || !store.state(initial.id()).unread) throw new AssertionError("Initial information must arrive sealed and unread");
+        invoke(screen, "closeLetter", new Class<?>[] { String.class }, new Object[] { initial.id() });
+        invoke(screen, "closeLetter", new Class<?>[] { String.class }, new Object[] { claims.id() });
+        if (!store.state(initial.id()).closed) throw new AssertionError("Closing initial information did not seal it");
         openFromDock(screen, initial.id());
-        if (store.state(initial.id()).closed || store.state(initial.id()).unread) throw new AssertionError("Opening initial information did not mark it read");
+        if (store.state(initial.id()).closed) throw new AssertionError("Opening initial information left it closed");
         if (!text(initial).contains("7")) throw new AssertionError("Initial reading missing");
         openFromDock(screen, claims.id());
         if (claims.kind().seal() != EnvelopeSeal.SAFE_CLAIMS || store.state(claims.id()).closed) throw new AssertionError("Safe claims did not open with its own seal");
@@ -67,6 +69,7 @@ final class LetterInteractionChecks {
         var models = java.util.stream.IntStream.range(0, 30)
             .mapToObj(index -> new LetterModel("dock_" + index, LetterKind.INITIAL_INFORMATION, List.of())).toList();
         ClientLetterPresentationStore.get().reconcile(models);
+        for (var model : models) ClientLetterPresentationStore.get().state(model.id()).close();
         setField(screen, "letterModels", models);
         invoke(screen, "refreshLetterLayout", new Class<?>[] { String.class }, new Object[] { null });
         var dock = (EnvelopeDock) field(screen, "envelopes");

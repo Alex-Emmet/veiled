@@ -7,7 +7,7 @@ import net.minecraft.network.chat.Component;
 enum RoleBookEligibility {
     GUARANTEED("guaranteed", "★", ChatFormatting.GOLD),
     POSSIBLE("possible", "◇", ChatFormatting.GRAY),
-    REFERENCE_ONLY("reference", "○", ChatFormatting.DARK_GRAY);
+    REFERENCE_ONLY("reference", "○", ChatFormatting.GRAY);
 
     private final String id;
     private final String marker;
@@ -21,7 +21,8 @@ enum RoleBookEligibility {
 
     Component suffix(boolean compact) {
         return (compact ? Component.literal(" " + marker)
-            : Component.translatable("role_book.veiled.eligibility." + id)).withStyle(color);
+            : Component.translatable("role_book.veiled.eligibility." + id)).withStyle(color)
+            .withStyle(style -> style.withStrikethrough(false));
     }
 
     Component tooltip() {

@@ -114,6 +114,8 @@ public final class MapEditorService {
     }
 
     public synchronized void cancel(ServerPlayer admin) {
+        var workspace = workspaceFor(admin.getUUID());
+        if (workspace != null && workspace.state() == MapEditorWorkspace.State.SAVING) workspace.requireEditable();
         MapEditorSession session = sessions.remove(admin.getUUID());
         if (session != null) {
             detach(session);

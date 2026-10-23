@@ -52,8 +52,12 @@ public final class UiNoticeQueue<T> {
     }
 
     public void invalidateGroup(String group) {
-        pending.removeIf(notice -> notice.group().equals(group));
-        if (active != null && active.group().equals(group)) advance();
+        removeIf(notice -> notice.group().equals(group));
+    }
+
+    public void removeIf(java.util.function.Predicate<UiNotice<T>> predicate) {
+        pending.removeIf(predicate);
+        if (active != null && predicate.test(active)) advance();
     }
 
     public T current() { return active == null ? null : active.content(); }
@@ -65,7 +69,7 @@ public final class UiNoticeQueue<T> {
             int candidate = -1;
             for (int i = 0; i < pending.size(); i++) {
                 var notice = pending.get(i);
-                if (notice.priority().rank() >= UiNoticePriority.LIFE_EVENT.rank()) continue;
+                if (notice.priority().rank() >= UiNoticePriority.PUBLIC_DECLARATION.rank()) continue;
                 if (candidate < 0 || notice.priority().rank() < pending.get(candidate).priority().rank()) candidate = i;
             }
             if (candidate < 0) return;

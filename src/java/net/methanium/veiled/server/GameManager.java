@@ -56,6 +56,10 @@ public final class GameManager {
     final MapPreviewCoordinator previews = new MapPreviewCoordinator(this);
     final MapOperationsCoordinator mapOperations = new MapOperationsCoordinator(this);
     final MinecraftServer server;
+    private final net.methanium.veiled.server.audience.MatchAudienceService observers = new net.methanium.veiled.server.audience.MatchAudienceService();
+    private final PlayerVisibilityService visibility = new PlayerVisibilityService(observers);
+    final ObserverCoordinator observerCoordinator = new ObserverCoordinator(this);
+    final PlayerTabPresentationService tabs = new PlayerTabPresentationService(this);
 
     final HandStateService hands = new HandStateService();
     final VoicePolicyService voice;
@@ -83,6 +87,12 @@ public final class GameManager {
     private static final int INVENTORY_SWEEP_INTERVAL = 20;
     private record ClientAccess(boolean setupAllowed, boolean inventoryRestricted) {}
     private final Map<UUID, ClientAccess> lobbySetupAccess = new java.util.HashMap<>();
+    private final CommandVisibilitySynchronizer commandVisibility = new CommandVisibilitySynchronizer();
+    private int startCheckTick = Integer.MIN_VALUE;
+    private boolean startReady;
+    private record StartCheckInputs(WaitingConfig config, WaitingRoster.Snapshot roster,
+            MapDefinition map, net.methanium.veiled.world.WorldState templateState) {}
+    private StartCheckInputs startCheckInputs;
     private final MapSaveRecovery recovery;
 
     public GameManager(MinecraftServer server) {
@@ -127,7 +137,7 @@ public final class GameManager {
             net.methanium.veiled.Veiled.LOGGER.warn(
                 "Repaired {} player data file(s) that referenced disposable Veiled runtime dimensions", repaired);
         }
-        voice = new VoicePolicyService(server);
+        voice = new VoicePolicyService(server, observers);
         sessions = new GameSessionFactory(server, hands, worldHost, MatchAuditStore.defaultStore(), voice, content);
         editorRuntimes = new EditorRuntimeRegistry();
         var editorPublisher = new net.methanium.veiled.network.MapEditorViewPublisher(server, editorRuntimes);
@@ -149,7 +159,8 @@ public final class GameManager {
             connections.processPendingHandCleanup();
             previews.releaseEmptyDeferredPreviews();
             editorWorlds.releaseEmptyDeferredCleanup();
-            connections.processPendingConnections(tick);
+             connections.processPendingConnections(tick);
+             observerCoordinator.tick();
             publishChangedLobbySetupAccess();
             if (tick % INVENTORY_SWEEP_INTERVAL == 0) connections.enforceInventories();
             shutdown.retryFailedStartCleanup(tick);
@@ -159,6 +170,7 @@ public final class GameManager {
                 if (tick % 200 == 0) verifyWaitingOwnership("waiting");
                 configuration.flushRoleSetupChanges();
                 if (isWaitingOperational() && tick % 20 == 0) configuration.publishMatchSetup();
+                commandVisibility.synchronize(server);
                 return;
             }
             if (!active.finished()) active.tick(tick);
@@ -173,13 +185,34 @@ public final class GameManager {
                 case NIGHT_SELECTION, NIGHT_RESOLUTION -> AcousticMode.NIGHT;
                 default -> AcousticMode.DAY;
             };
-            startup.activeMatch.runtime().acoustics().tick(active.players().stream()
-                .map(player -> server.getPlayerList().getPlayer(player.id()))
-                .filter(java.util.Objects::nonNull).toList(), acousticMode);
+            tickAcoustics(acousticMode);
         if (active.finished()) shutdown.tryFinishAutomatically(active, tick);
+        commandVisibility.synchronize(server);
     }
 
     public void startGame() { startup.startGame(); }
+
+    public net.methanium.veiled.server.audience.MatchAudienceService observers() { return observers; }
+    public PlayerVisibilityService visibility() { return visibility; }
+    public boolean observerEvacuationPending(UUID id) { return observerCoordinator.pendingEvacuation(id); }
+    public void observe(ServerPlayer player, net.methanium.veiled.server.audience.ObserverMode mode) { observerCoordinator.observe(player, mode); }
+    public void leaveObservation(ServerPlayer player) { observerCoordinator.leave(player); }
+    public boolean isActiveMatchLevel(net.minecraft.world.level.Level level) {
+        return startup.activeMatch != null && startup.activeMatch.runtimeMap().level() == level;
+    }
+
+    private void tickAcoustics(AcousticMode mode) {
+        startup.activeMatch.runtime().acoustics().tick(session().players().stream()
+            .map(player -> server.getPlayerList().getPlayer(player.id())).filter(java.util.Objects::nonNull).toList(),
+            observerCoordinator.players(net.methanium.veiled.server.audience.ObserverMode.NORMAL),
+            observerCoordinator.players(net.methanium.veiled.server.audience.ObserverMode.ADMIN), mode);
+    }
+
+    void refreshObserverVoice() {
+        if (startup.activeMatch == null) return;
+        net.methanium.veiled.voice.VeiledVoiceRouting.associateObservers(
+            observers.entries().stream().filter(e -> e.matchId().equals(session().matchId())).toList());
+    }
     public void matchClientReady(UUID player, UUID match, long token) { startup.clientReady(player, match, token); }
     public void requestNavigationGraph(UUID player, UUID match, String hash) {
         var active = session();
@@ -215,6 +248,7 @@ public final class GameManager {
     }
 
     public boolean knockOnMatchDoor(ServerPlayer player, net.minecraft.core.BlockPos pos) {
+        if (observers.observing(player.getUUID())) return false;
         var active = startup.activeMatch;
         if (active == null || active.session().finished() || active.portalAccess() == null
                 || active.runtime().world().level() != player.level()
@@ -355,6 +389,7 @@ public final class GameManager {
         boolean starting = startup.pendingMatchStart != null;
         boolean failedCleanup = shutdown.pendingFailedStartCleanup != null;
         boolean editorOpen = administrator != null && mapAdmin.hasActiveSession(administrator);
+        var workspace = administrator == null ? null : mapAdmin.workspaceFor(administrator);
         boolean editorLoading = administrator != null && editorWorlds.hasPendingPreparation(administrator);
         boolean operational = isWaitingOperational();
         boolean canStart = operational
@@ -364,7 +399,21 @@ public final class GameManager {
             && !editorWorlds.hasDeferredCleanup()
             && previews.pendingPreviews.isEmpty()
             && previews.mapPreviews.isEmpty()
-            && previews.deferredPreviewCleanup.isEmpty();
+            && previews.deferredPreviewCleanup.isEmpty()
+            && !shutdown.hasPendingCleanup();
+        if (canStart) {
+            var map = waitingConfig().mapId() == null ? null : maps.get(waitingConfig().mapId());
+            var inputs = new StartCheckInputs(waitingConfig(), connections.waitingRosterSnapshot(), map,
+                map == null ? null : worldHost.templateState(map));
+            // Configuration and roster edits invalidate immediately. Refresh external artifacts once a second.
+            if (!inputs.equals(startCheckInputs) || server.getTickCount() - startCheckTick >= 20) {
+                startReady = checkStart().ready();
+                startCheckInputs = inputs;
+                startCheckTick = server.getTickCount();
+            }
+        } else {
+            startCheckInputs = null;
+        }
 
         return new AdministrationAvailability(
             operational,
@@ -374,8 +423,11 @@ public final class GameManager {
             editorOpen,
             editorLoading,
             editorWorlds.hasDeferredCleanup(),
-            canStart,
-            shutdown.hasPendingCleanup()
+            canStart && startReady,
+            shutdown.hasPendingCleanup(),
+            workspace == null ? null : workspace.state(),
+            administrator != null && previews.mapPreviews.containsKey(administrator),
+            administrator != null && previews.pendingPreviews.containsKey(administrator)
         );
     }
 
@@ -401,6 +453,10 @@ public final class GameManager {
 
     public List<WaitingPlayerStatus> waitingPlayerStatuses() { return connections.waitingPlayerStatuses(); }
 
+    public int waitingPlayerCount() {
+        return (int) waitingPlayerStatuses().stream().filter(status -> status.online() && status.included()).count();
+    }
+
     public boolean canModifyEditorWorld(ServerPlayer player) {
         var runtime = editorRuntimes.get(player.getUUID());
         return runtime != null && runtime.purpose() == WorldPurpose.EDIT
@@ -408,11 +464,14 @@ public final class GameManager {
     }
 
     public boolean inventoryRestricted(ServerPlayer player) {
+        if (observers.ordinaryObserver(player.getUUID())) return true;
+        if (ObserverInteractionPolicy.administrator(player, this)) return false;
         return !canModifyEditorWorld(player) && connections.inventoryRestricted(player);
     }
 
     public boolean canModifyWorld(ServerPlayer player) {
         if (net.methanium.veiled.map.EditorWorldMutationTracker.protectedForSave(player.level())) return false;
+        if (isActiveMatchLevel(player.level())) return ObserverInteractionPolicy.administrator(player, this);
         return canModifyEditorWorld(player) || !connections.veiledParticipant(player);
     }
 
@@ -485,6 +544,8 @@ public final class GameManager {
 
     public MapRepository maps() { return maps; }
     public MapAdministrationService mapAdmin() { return mapAdmin; }
+
+    public boolean canReloadMaps() { return mapOperations.canReloadMaps(); }
 
     public boolean hasUsableMapWorld(MapDefinition map) { return mapOperations.hasUsableMapWorld(map); }
 
@@ -626,6 +687,10 @@ public final class GameManager {
     public void resynchronize(UUID playerId) {
         ServerPlayer player = server.getPlayerList().getPlayer(playerId);
         if (player != null) voice.synchronize(player);
+        if (player != null && observers.observing(playerId)) {
+            observerCoordinator.resynchronize(player);
+            return;
+        }
         if (session() != null) session().views().resynchronize(playerId);
     }
 
@@ -684,6 +749,7 @@ public final class GameManager {
 
     public void onDisconnectEvent(ServerPlayer player) {
         lobbySetupAccess.remove(player.getUUID());
+        observerCoordinator.disconnected(player);
         connections.onDisconnectEvent(player);
     }
 

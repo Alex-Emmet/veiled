@@ -8,7 +8,7 @@ final class MapEditorOpenCommand {
     private MapEditorOpenCommand() {}
 
     static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> tree() {
-        return Commands.literal("edit").requires(CommandAccess::administratorPlayer)
+        return Commands.literal("edit").requires(CommandAccess::canOpenEditor)
             .then(Commands.argument("map", StringArgumentType.word())
                 .suggests(MapCommandSuggestions::suggestEditableMapIds)
                 .executes(context -> CommandRunner.run(context, "Open map editor", () -> {

@@ -2,6 +2,7 @@ package net.methanium.veiled.client;
 
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.hud.ClientUiState;
+import net.methanium.veiled.client.discord.VeiledDiscordPresence;
 import net.methanium.veiled.client.screen.LiveVeiledScreen;
 import net.methanium.veiled.network.payload.SessionEndedPayload;
 import net.methanium.veiled.network.payload.ActionResultPayload;
@@ -20,17 +21,29 @@ public final class VeiledClientNetworking {
     private VeiledClientNetworking() {}
 
     public static void register() {
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.LobbyPresencePayload.TYPE,
+            (payload, context) -> context.client().execute(() -> VeiledDiscordPresence.onLobbyCount(payload.waitingPlayers())));
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.PlayerPresenceSnapshotPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> ClientAudienceState.receive(payload)));
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.ObserverMatchViewPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> ClientAudienceState.receive(payload.view())));
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.InteractionFeedbackPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> ClientUiState.showInteractionFeedback(
+                Component.translatable(payload.translationKey()), payload.durationTicks())));
         ClientDoorKnocking.register();
         ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.PublicMatchViewPayload.TYPE,
             (payload, context) -> context.client().execute(() -> {
-                if (ClientGameState.receive(payload.view()) && context.client().gui.screen() instanceof LiveVeiledScreen live) {
-                    live.refreshFromView();
+                if (ClientGameState.receive(payload.view())) {
+                    VeiledDiscordPresence.onGameView(ClientGameState.view());
+                    if (context.client().gui.screen() instanceof LiveVeiledScreen live) live.refreshFromView();
                 }
             }));
         ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.PrivatePlayerViewPayload.TYPE,
             (payload, context) -> context.client().execute(() -> {
-                if (ClientGameState.receive(payload.view(), context.player().getUUID())
-                        && context.client().gui.screen() instanceof LiveVeiledScreen live) live.refreshFromView();
+                if (ClientGameState.receive(payload.view(), context.player().getUUID())) {
+                    VeiledDiscordPresence.onGameView(ClientGameState.view());
+                    if (context.client().gui.screen() instanceof LiveVeiledScreen live) live.refreshFromView();
+                }
             }));
         ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.LobbySetupAccessPayload.TYPE,
             (payload, context) -> context.client().execute(() -> {
@@ -96,12 +109,14 @@ public final class VeiledClientNetworking {
         ClientPlayNetworking.registerGlobalReceiver(
             SessionEndedPayload.TYPE,
             (payload, context) -> context.client().execute(() -> {
+                if (ClientAudienceState.ended(payload.matchId())) ClientUiState.endMatch(context.client());
                 ClientMatchLoading.clear(payload.matchId());
                 net.methanium.veiled.client.navigation.NavigationGraphReceiver.ended(payload.matchId());
                 if (ClientGameState.view() == null
                         || !ClientGameState.view().matchId().equals(payload.matchId())) return;
                 ClientUiState.endMatch(context.client());
                 ClientGameState.clearLiveSession();
+                VeiledDiscordPresence.onSessionEnded(payload.matchId());
                 ClientVictoryOpening.request(payload.matchId(), context.client());
             })
         );
@@ -137,12 +152,12 @@ public final class VeiledClientNetworking {
         ClientPlayNetworking.registerGlobalReceiver(SplashPayload.TYPE, (payload, context) ->
             context.client().execute(() -> {
                 ClientUiState.beginMatchNotices(payload.matchId());
-                ClientUiState.showSplash(payload.key(), payload.group(),
+                ClientUiState.showSplashEvent(payload.key(), payload.group(),
                 payload.argument().isBlank() ? Component.translatable(payload.titleKey())
                     : Component.translatable(payload.titleKey(), payload.argument().startsWith("role.veiled.")
                         ? Component.translatable(payload.argument()) : Component.literal(payload.argument())),
                 payload.subtitleKey().isBlank() ? Component.empty() : Component.translatable(payload.subtitleKey()),
-                payload.durationTicks(), payload.priority());
+                payload.durationTicks(), payload.priority(), payload.originPhase());
             }));
     }
 

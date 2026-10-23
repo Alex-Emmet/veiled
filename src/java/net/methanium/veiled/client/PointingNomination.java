@@ -17,7 +17,6 @@ import net.methanium.veiled.network.payload.ToggleHandPayload;
 public final class PointingNomination {
     private static final double TARGET_RANGE = 32;
     private static UUID target;
-    private static boolean showingPrompt;
     private static boolean suppressAttackUntilRelease;
 
     private PointingNomination() {}
@@ -26,14 +25,12 @@ public final class PointingNomination {
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (!client.options.keyAttack.isDown()) suppressAttackUntilRelease = false;
             target = findTarget(client);
-            if (canNominate(target)) {
-                client.gui.hud.setOverlayMessage(Component.translatable("hud.veiled.nominate"), false);
-                showingPrompt = true;
-            } else if (showingPrompt) {
-                client.gui.hud.setOverlayMessage(Component.empty(), false);
-                showingPrompt = false;
-            }
         });
+    }
+
+    public static Component actionBarPrompt() {
+        return active(Minecraft.getInstance()) && canNominate(target)
+            ? Component.translatable("hud.veiled.nominate") : null;
     }
 
     public static boolean active(Minecraft client) {
@@ -114,7 +111,6 @@ public final class PointingNomination {
 
     public static void clear() {
         target = null;
-        showingPrompt = false;
         suppressAttackUntilRelease = false;
     }
 }

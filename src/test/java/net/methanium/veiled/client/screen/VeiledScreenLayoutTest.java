@@ -31,9 +31,21 @@ class VeiledScreenLayoutTest {
         UiRect rail = layout.actionRail();
         double x = (rail.left() + rail.right()) / 2.0;
         double y = (rail.top() + rail.bottom()) / 2.0;
-        assertTrue(layout.diagram().contains(x, y));
+        assertFalse(layout.diagram().contains(x, y));
         assertFalse(layout.isDiagramInteractionPoint(x, y));
-        assertTrue(layout.isDiagramInteractionPoint(rail.right(), y));
+        assertTrue(layout.isDiagramInteractionPoint(layout.diagram().left(), y));
+    }
+
+    @Test void instructionsReserveSpaceWithoutCoveringSeatsOrPickers() {
+        for (int[] size : new int[][] {{320, 240}, {426, 240}, {640, 360}, {854, 480}}) {
+            var layout = VeiledScreenLayout.calculate(size[0], size[1], true, true);
+            var instructions = layout.instructionPanel(size[0]);
+            assertTrue(instructions.bottom() <= layout.diagram().top());
+            assertTrue(instructions.bottom() <= layout.rolePicker().top());
+            assertTrue(layout.diagram().left() >= layout.actionRail().right());
+            assertTrue(layout.diagram().right() <= layout.rolePicker().left());
+            assertTrue(layout.rolePicker().height() >= 84);
+        }
     }
 
     @Test

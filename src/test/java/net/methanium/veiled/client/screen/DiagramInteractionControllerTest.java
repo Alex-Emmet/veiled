@@ -18,6 +18,26 @@ import net.methanium.veiled.network.view.AbilityView;
 import net.methanium.veiled.game.presentation.ActionPresentationRegistry;
 
 final class DiagramInteractionControllerTest {
+    @Test void instructionTextCoversEveryInputAndPendingSubmission() {
+        var expected = java.util.Map.of(
+            TargetInputKind.PLAYER, "gui.veiled.action.click_submit",
+            TargetInputKind.PLAYER_LIST, "gui.veiled.select_player",
+            TargetInputKind.PLAYER_DIRECTION, "gui.veiled.select_player",
+            TargetInputKind.PLAYER_ROLE_GUESS, "gui.veiled.select_player",
+            TargetInputKind.GUESS_LIST, "gui.veiled.select_player",
+            TargetInputKind.ROLE, "gui.veiled.select_role",
+            TargetInputKind.NONE, "gui.veiled.submitting",
+            TargetInputKind.TEXT, "gui.veiled.action.text_input");
+        for (var kind : TargetInputKind.values()) {
+            var interaction = new DiagramInteractionController(new RecordingActionSink());
+            interaction.activate(ability(new TargetSpec(kind, 0, 2, true, true)));
+            var model = ActionInstructionText.from(net.minecraft.network.chat.Component.literal("Action"), interaction);
+            assertEquals(expected.get(kind), ((net.minecraft.network.chat.contents.TranslatableContents) model.instruction().getContents()).getKey());
+            if (kind == TargetInputKind.PLAYER_LIST || kind == TargetInputKind.GUESS_LIST)
+                assertEquals("gui.veiled.selection_range", ((net.minecraft.network.chat.contents.TranslatableContents) model.progress().getContents()).getKey());
+        }
+    }
+
     @Test
     void interactionCarriesPresentationInsteadOfAbilityId() {
         DiagramInteractionController controller = new DiagramInteractionController(new RecordingActionSink());

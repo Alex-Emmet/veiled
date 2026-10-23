@@ -46,6 +46,14 @@ public final class PublishedAcousticGeometry {
         if (mediumAt(index) == null) return FaceMask.ALL;
         var portal = portalsByIndex.get(index);
         if (portal != null && portal.decorative()) return FaceMask.NONE;
+        if (portal != null && portal.kind() == PortalKind.DOOR) {
+            // Doorway cells belong to the interior. A protruding door can have outdoor
+            // air beside or above it, so only join the interior and the other half.
+            var otherHalf = portal.doorHalf() == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER
+                ? Direction.DOWN : Direction.UP;
+            int allowed = FaceMask.blocking(portal.referenceFace().getOpposite()).bits() | FaceMask.blocking(otherHalf).bits();
+            return new FaceMask(FaceMask.ALL.bits() & ~allowed);
+        }
         return portal != null ? FaceMask.blocking(portal.referenceFace()) : FaceMask.NONE;
     }
 

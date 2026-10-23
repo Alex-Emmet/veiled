@@ -18,7 +18,7 @@ import net.minecraft.world.level.Level;
 import net.methanium.veiled.acoustic.AcousticCompilationCoordinator;
 import net.methanium.veiled.acoustic.AcousticCompilationKey;
 import net.methanium.veiled.acoustic.AcousticTopology;
-import net.methanium.veiled.acoustic.access.MatchPortalGeometryPreparer;
+import net.methanium.veiled.acoustic.access.MatchPortalGeometryValidator;
 
 public final class MinecraftWorldHost implements WorldHost {
     private final WorldIoExecutor artifactIo = new WorldIoExecutor("Veiled-Artifact-IO", 64);
@@ -370,8 +370,8 @@ public final class MinecraftWorldHost implements WorldHost {
                 var entrancesReady = entrancesHandle.future().thenApply(ignored -> (Void) null);
                 return CompletableFuture.allOf(cleanup.future(), entrancesReady).thenApplyAsync(ignored -> {
                     requireMatchPreparation(runtime);
-                    progress.accept(MatchPreparationProgress.stage(MatchPreparationStage.NORMALIZING_PORTALS));
-                    new MatchPortalGeometryPreparer().normalize(runtime.level(), topology, Set.copyOf(ownedRooms));
+                    progress.accept(MatchPreparationProgress.stage(MatchPreparationStage.VALIDATING_PORTALS));
+                    new MatchPortalGeometryValidator().validate(runtime.level(), topology, Set.copyOf(ownedRooms));
                     requireMatchPreparation(runtime);
                     progress.accept(MatchPreparationProgress.stage(MatchPreparationStage.PREPARING_SESSION));
                     return new PreparedMatchRuntime(runtime,

@@ -14,16 +14,18 @@ class PortalRoomIndexTest {
         var lower = BlockPos.ZERO;
         var upper = lower.above();
         for (var pos : List.of(lower, upper)) AcousticTestGrid.set(grid, pos, AcousticCellType.PORTAL);
-        // The doorway joins west and north air. Its east face remains a boundary.
+        // The doorway joins its west interior and the other half, not outdoor air to its north.
         for (var pos : List.of(lower.west(), upper.east(), lower.north())) AcousticTestGrid.set(grid, pos, AcousticCellType.AIR);
         var topology = AcousticTestGrid.topology(grid, List.of(
-            new PortalDescriptor(lower, PortalKind.DOOR, Direction.EAST, AcousticMedium.AIR),
-            new PortalDescriptor(upper, PortalKind.DOOR, Direction.EAST, AcousticMedium.AIR)));
+            new PortalDescriptor(lower, PortalKind.DOOR, Direction.EAST, AcousticMedium.AIR,
+                net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER, PortalDescriptor.Classification.BOUNDARY),
+            new PortalDescriptor(upper, PortalKind.DOOR, Direction.EAST, AcousticMedium.AIR,
+                net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER, PortalDescriptor.Classification.BOUNDARY)));
         var index = new PortalRoomIndex(topology);
         var expected = Set.of(topology.nightRooms().roomAt(lower.west()), topology.nightRooms().roomAt(upper.east()));
         assertEquals(expected, index.rooms(lower));
         assertEquals(expected, index.rooms(upper));
-        assertEquals(topology.nightRooms().roomAt(lower.west()), topology.nightRooms().roomAt(lower.north()));
+        assertNotEquals(topology.nightRooms().roomAt(lower.west()), topology.nightRooms().roomAt(lower.north()));
         assertEquals(topology.nightRooms().roomAt(lower), topology.nightRooms().roomAt(upper));
     }
 

@@ -31,16 +31,18 @@ public final class NavigationGraphPathfinder {
                 if (current.cost() != costs[current.id()]) continue;
                 Vec3 point = graph.nodes().get(current.id()).position();
                 if (target.target().contains(point.x, point.y, point.z)) {
-                    var pieces = new ArrayList<List<Vec3>>();
+                    var pieces = new ArrayList<NavigationEdge>();
                     int cursor = current.id();
-                    while (links[cursor] != null) { var edge = links[cursor]; pieces.add(edge.passage()); cursor = edge.from(); }
+                    while (links[cursor] != null) { var edge = links[cursor]; pieces.add(edge); cursor = edge.from(); }
                     Collections.reverse(pieces);
                     var route = new ArrayList<Vec3>(); route.add(graph.nodes().get(start).position());
+                    var segments = new ArrayList<TraversalType>();
                     for (var piece : pieces) {
-                        route.addAll(piece);
+                        route.addAll(piece.passage());
+                        segments.addAll(Collections.nCopies(piece.passage().size(), piece.traversal()));
                         if (route.size() > NavigationRoute.MAX_WAYPOINTS) throw new IllegalStateException("Navigation route exceeds waypoint limit");
                     }
-                    return new NavigationSearchResult.Found(new NavigationRoute(route));
+                    return new NavigationSearchResult.Found(new NavigationRoute(route, segments));
                 }
                 for (var edge : graph.adjacency().get(current.id())) {
                     if (!access.allows(edge) || !obstacles.allows(point, edge.passage())) continue;

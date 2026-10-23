@@ -24,7 +24,7 @@ final class RoleBookRoleList {
     static Component label(BookReferenceView view, RolePublicView role, boolean selected, int width) {
         Component name = VeiledRoleText.roleName(role);
         var eligibility = RoleBookEligibility.of(view, role.id());
-        if (eligibility == RoleBookEligibility.REFERENCE_ONLY) name = name.copy().withStyle(ChatFormatting.DARK_GRAY);
+        if (eligibility == RoleBookEligibility.REFERENCE_ONLY) name = name.copy().withStyle(ChatFormatting.STRIKETHROUGH);
         var label = selected ? name.copy().withStyle(ChatFormatting.BOLD) : name.copy();
         if (selected && width >= 80) label = Component.literal("› ").withStyle(ChatFormatting.DARK_GRAY).append(label);
         label.withStyle(style -> style.withoutShadow());

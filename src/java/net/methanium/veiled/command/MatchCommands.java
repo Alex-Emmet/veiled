@@ -19,7 +19,7 @@ final class MatchCommands {
 
     static void register(com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> root) {
         var match = admin("match");
-        match.then(Commands.literal("setup").requires(CommandAccess::administratorPlayer)
+        match.then(Commands.literal("setup").requires(CommandAccess::canConfigureWaitingPlayer)
             .executes(context -> CommandRunner.run(context, "Open match setup", () -> {
                 var source = context.getSource();
                 var player = source.getPlayerOrException();
@@ -46,14 +46,14 @@ final class MatchCommands {
             }
             return 1;
         }));
-        match.then(admin("start")
+        match.then(admin("start").requires(CommandAccess::canStartMatch)
             .executes(context -> CommandRunner.run(context, "Start game", () -> {
                 var source = context.getSource();
                 manager(source).startGame(source.getEntity() instanceof net.minecraft.server.level.ServerPlayer player
                     ? player.getUUID() : null);
                 CommandOutput.sendTranslated(context.getSource(), "command.veiled.match.loading");
             })));
-        match.then(admin("stop")
+        match.then(admin("stop").requires(CommandAccess::canStopMatch)
             .executes(context -> CommandRunner.run(context, "Stop game", () -> {
                 boolean stopped = manager(context.getSource()).stopGame();
                 CommandOutput.sendTranslated(context.getSource(), stopped ? "command.veiled.match.stopped" : "error.veiled.no_active_game");
@@ -64,7 +64,7 @@ final class MatchCommands {
                 CommandOutput.sendTranslated(context.getSource(), "command.veiled.match.phase_skipped");
             }))));
         var night = admin("night");
-        night.then(Commands.literal("force")
+        night.then(Commands.literal("force").requires(CommandAccess::canForceNightProgress)
             .executes(context -> CommandRunner.run(context, "Force night progress", () -> {
                 manager(context.getSource()).forceNightProgress();
                 CommandOutput.sendTranslated(context.getSource(), "command.veiled.match.night_forced");

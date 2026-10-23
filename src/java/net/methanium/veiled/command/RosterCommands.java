@@ -24,7 +24,7 @@ final class RosterCommands {
 
     static void register(com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> root) {
         var roster = Commands.literal("roster").requires(CommandAccess::administrator);
-        roster.then(Commands.literal("edit").requires(CommandAccess::administratorPlayer)
+        roster.then(Commands.literal("edit").requires(CommandAccess::canConfigureWaitingPlayer)
             .executes(context -> CommandRunner.run(context, "Open roster editor", () -> {
                 var source = context.getSource();
                 var manager = manager(source);
@@ -47,7 +47,7 @@ final class RosterCommands {
             CommandOutput.sendTranslated(source, "command.veiled.roster.possible", configuration.possibleRoleIds().stream().sorted().toList());
             return 1;
         }));
-        roster.then(Commands.literal("counts")
+        roster.then(Commands.literal("counts").requires(CommandAccess::canConfigureWaiting)
             .then(Commands.argument("villagers", IntegerArgumentType.integer(0))
                 .then(Commands.argument("burdeners", IntegerArgumentType.integer(0))
                     .then(Commands.argument("accomplices", IntegerArgumentType.integer(0))
@@ -88,13 +88,13 @@ final class RosterCommands {
             .executes(context -> CommandRunner.run(context, "Apply roster preset", () ->
                 manager(context.getSource()).applyPreset(StringArgumentType.getString(context, "preset"),
                     IntegerArgumentType.getInteger(context, "players")))));
-        preset.then(Commands.literal("apply").then(apply));
+        preset.then(Commands.literal("apply").requires(CommandAccess::canConfigureWaiting).then(apply));
         roster.then(preset);
         root.then(roster);
     }
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> roleToggle(String name, boolean enabled) {
-        return Commands.literal(name).then(Commands.argument("role", StringArgumentType.word())
+        return Commands.literal(name).requires(CommandAccess::canConfigureWaiting).then(Commands.argument("role", StringArgumentType.word())
             .suggests((context, builder) -> suggestRoles(context, builder, !enabled))
             .executes(context -> CommandRunner.run(context, (enabled ? "Enable" : "Disable") + " roster role", () -> {
                 String id = StringArgumentType.getString(context, "role");

@@ -25,6 +25,9 @@ import net.methanium.veiled.game.role.RosterConfigurationValidator;
 import net.methanium.veiled.game.RoleRuleValues;
 import net.methanium.veiled.game.MatchParameters;
 import net.methanium.veiled.game.role.synergy.RoleSynergyIssue;
+import net.methanium.veiled.game.role.synergy.RoleSynergyKind;
+import net.methanium.veiled.network.view.PublicRoleRuleView;
+import net.methanium.veiled.network.view.PublicRuleArgumentView;
 import net.methanium.veiled.network.payload.RolePoolOperation;
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.validation.ValidationIssue;
@@ -61,6 +64,7 @@ final class WaitingConfigurationCoordinator {
         var participants = manager.waitingPlayerStatuses();
         if (!participants.equals(previousParticipants)) {
             previousParticipants = participants;
+            publishLobbyPresence();
             int count = (int) participants.stream().filter(GameManager.WaitingPlayerStatus::included).count();
             onParticipantCountChanged(previousParticipantCount, count);
             previousParticipantCount = count;
@@ -122,6 +126,10 @@ final class WaitingConfigurationCoordinator {
         }
         var key = new SynergyKey(new ValidationKey(configuration.publicCounts(), playerCount,
             configuration.possibleRoleIds().stream().sorted().toList()), rules);
+        return cachedSynergyIssues(configuration, playerCount, key);
+    }
+
+    private List<RoleSynergyIssue> cachedSynergyIssues(RosterConfiguration configuration, int playerCount, SynergyKey key) {
         return synergyCache.computeIfAbsent(key,
             ignored -> manager.roleSynergyValidator.analyze(configuration, playerCount, key.rules()));
     }
@@ -181,15 +189,31 @@ final class WaitingConfigurationCoordinator {
         var configuration = active == null ? waitingConfig.roster().configuration() : active.rosterConfiguration();
         var setupGuaranteed = active == null ? java.util.Set.<String>of()
             : java.util.Set.copyOf(active.setupPlan().publicHitmanContractRoleIds());
-        var publicRules = active == null
+        var baseRules = active == null
             ? lobbyPublicRoleRules(configuration)
             : net.methanium.veiled.game.core.CoreRolePublicRules.resolve(active.matchParameters().roleRules());
+        int playerCount = active == null ? manager.connections.waitingParticipants().size()
+            : configuration.publicCounts().total();
+        var issues = active == null ? roleSynergyIssues(configuration, playerCount)
+            : cachedSynergyIssues(configuration, playerCount, new SynergyKey(
+                new ValidationKey(configuration.publicCounts(), playerCount,
+                    configuration.possibleRoleIds().stream().sorted().toList()), active.matchParameters().roleRules()));
+        var publicRules = addPublicInteractions(baseRules, issues);
         var candidate = net.methanium.veiled.network.BookReferenceProjector.project(
             cachedBookReference == null ? 0 : cachedBookReference.revision() + 1,
             manager.content, configuration, setupGuaranteed, publicRules);
         if (cachedBookReference == null || !sameBookContents(cachedBookReference, candidate))
             cachedBookReference = candidate;
         return cachedBookReference;
+    }
+
+    static List<PublicRoleRuleView> addPublicInteractions(List<PublicRoleRuleView> base, List<RoleSynergyIssue> issues) {
+        if (issues.stream().noneMatch(issue -> issue.mechanicId().equals("hunter_snitch")
+                && issue.kind() == RoleSynergyKind.INTERACTION_RISK)) return base;
+        var result = new ArrayList<>(base);
+        result.add(new PublicRoleRuleView("hunter", "hunter_snitch",
+            List.of(PublicRuleArgumentView.role("snitch", "snitch"))));
+        return List.copyOf(result);
     }
 
     private boolean sameBookContents(net.methanium.veiled.network.view.BookReferenceView a,
@@ -227,6 +251,11 @@ final class WaitingConfigurationCoordinator {
 
     void publishBookReference(ServerPlayer player) {
         ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.BookReferencePayload(bookReferenceView()));
+    }
+
+    void publishLobbyPresence() {
+        var payload = new net.methanium.veiled.network.payload.LobbyPresencePayload(manager.waitingPlayerCount());
+        for (ServerPlayer player : manager.server.getPlayerList().getPlayers()) ServerPlayNetworking.send(player, payload);
     }
 
     WaitingConfig waitingConfig() { return waitingConfig; }

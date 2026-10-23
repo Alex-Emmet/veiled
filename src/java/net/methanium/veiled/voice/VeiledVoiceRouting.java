@@ -7,7 +7,7 @@ import net.methanium.veiled.acoustic.AcousticVoiceSnapshot;
 import net.methanium.veiled.voice.VeiledVoicechatPlugin.VoicePacketKind;
 
 public final class VeiledVoiceRouting {
-    private static final AtomicReference<AcousticVoiceSnapshot> SNAPSHOT = new AtomicReference<>(AcousticVoiceSnapshot.empty());
+    private static final AtomicReference<MatchVoiceRoutingSnapshot> SNAPSHOT = new AtomicReference<>(MatchVoiceRoutingSnapshot.empty());
     private static final AtomicBoolean PLUGIN_REGISTERED = new AtomicBoolean();
     private static final AtomicLong ENTITY_PROXIMITY = new AtomicLong();
     private static final AtomicLong LOCATIONAL_PROXIMITY = new AtomicLong();
@@ -18,8 +18,20 @@ public final class VeiledVoiceRouting {
     private static final AtomicLong UNHANDLED = new AtomicLong();
     private static final AtomicReference<String> LAST_UNHANDLED = new AtomicReference<>("none");
     private VeiledVoiceRouting() {}
-    public static void publish(AcousticVoiceSnapshot snapshot) { SNAPSHOT.set(snapshot); }
-    public static AcousticVoiceSnapshot snapshot() { return SNAPSHOT.get(); }
+    public static void publish(AcousticVoiceSnapshot snapshot) {
+        publish(new MatchVoiceRoutingSnapshot(snapshot.participants(), java.util.Set.of(), java.util.Set.of(),
+            snapshot.audible(), snapshot.pendingSources()));
+    }
+    public static void publish(MatchVoiceRoutingSnapshot snapshot) { SNAPSHOT.set(snapshot); }
+    public static MatchVoiceRoutingSnapshot snapshot() { return SNAPSHOT.get(); }
+
+    public static void associateObservers(java.util.Collection<net.methanium.veiled.server.audience.ObserverEntry> entries) {
+        var normal = new java.util.HashSet<java.util.UUID>();
+        var admin = new java.util.HashSet<java.util.UUID>();
+        entries.forEach(e -> (e.administrative() ? admin : normal).add(e.playerId()));
+        var previous = snapshot();
+        publish(new MatchVoiceRoutingSnapshot(previous.participants(), normal, admin, java.util.Map.of(), java.util.Set.of()));
+    }
     public static void markPluginRegistered() { PLUGIN_REGISTERED.set(true); }
 
     static void recordProximity(VoicePacketKind kind, boolean allowed) {
@@ -45,7 +57,7 @@ public final class VeiledVoiceRouting {
     }
 
     public static void clear() {
-        SNAPSHOT.set(AcousticVoiceSnapshot.empty());
+        SNAPSHOT.set(MatchVoiceRoutingSnapshot.empty());
         ENTITY_PROXIMITY.set(0);
         LOCATIONAL_PROXIMITY.set(0);
         STATIC_PROXIMITY.set(0);

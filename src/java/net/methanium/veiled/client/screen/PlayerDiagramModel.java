@@ -23,9 +23,6 @@ record DiagramPlayer(PlayerPublicView player, DiagramLocation location, List<Abi
 record PlayerDiagramModel(List<DiagramPlayer> players, Map<Integer, DiagramPlayer> seats,
         Map<Integer, DiagramPlayer> executionSlots) {
     static PlayerDiagramModel from(PlayerGameView view) {
-        Map<UUID, Integer> executionIndex = new HashMap<>();
-        List<UUID> board = view.meeting().boardOccupants();
-        for (int index = 0; index < board.size(); index++) executionIndex.put(board.get(index), index);
         Map<UUID, List<AbilityView>> actions = new HashMap<>();
         for (AbilityView ability : view.abilities()) {
             AbilityTargetData target = ability.selectedTarget();
@@ -33,10 +30,21 @@ record PlayerDiagramModel(List<DiagramPlayer> players, Map<Integer, DiagramPlaye
             for (UUID id : targetedPlayers(target)) actions.computeIfAbsent(id, ignored -> new ArrayList<>()).add(ability);
         }
         actions.replaceAll((ignored, values) -> List.copyOf(values));
+        return project(view.players(), view.meeting().boardOccupants(), actions);
+    }
+
+    static PlayerDiagramModel from(net.methanium.veiled.network.view.PublicMatchView view) {
+        return project(view.players(), view.meeting().boardOccupants(), Map.of());
+    }
+
+    private static PlayerDiagramModel project(List<PlayerPublicView> publicPlayers, List<UUID> board,
+            Map<UUID, List<AbilityView>> actions) {
+        Map<UUID, Integer> executionIndex = new HashMap<>();
+        for (int index = 0; index < board.size(); index++) executionIndex.put(board.get(index), index);
         List<DiagramPlayer> players = new ArrayList<>();
         Map<Integer, DiagramPlayer> seats = new HashMap<>();
         Map<Integer, DiagramPlayer> executions = new HashMap<>();
-        for (PlayerPublicView player : view.players()) {
+        for (PlayerPublicView player : publicPlayers) {
             Integer execution = executionIndex.get(player.id());
             DiagramLocation location = execution == null ? new DiagramLocation.Seat(player.seatIndex()) : new DiagramLocation.Execution(execution);
             DiagramPlayer diagramPlayer = new DiagramPlayer(player, location, actions.getOrDefault(player.id(), List.of()));

@@ -562,6 +562,10 @@ public final class GameSession {
 
     public void announceDeaths() { outcome.announceDeaths(); }
 
+    public List<net.methanium.veiled.game.presentation.PublicDeathAnnouncement> publicDeathAnnouncements() {
+        return outcome.publicDeathAnnouncements();
+    }
+
     private void requireStableResolution() {
         if (!resolutionCoordinator.stable()) throw new GameRuleException("RESOLUTION_UNSETTLED");
     }

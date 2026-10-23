@@ -28,6 +28,7 @@ public final class MatchSetupScreen extends Screen implements MatchSetupViewCons
     private record Label(Component text, int y, int color) {}
     private int contentHeight;
     private int y;
+    private enum SetupSection { PARTICIPANTS, MAP, ROLES, SETTINGS }
 
     public MatchSetupScreen() { super(Component.translatable("screen.veiled.match_setup")); }
     @Override public boolean isPauseScreen() { return false; }
@@ -66,6 +67,7 @@ public final class MatchSetupScreen extends Screen implements MatchSetupViewCons
             .bounds(x + (w - 6) * 2 / 3 + 6, footer, w - (w - 6) * 2 / 3 - 6, 20).build());
         if (view == null || awaitingSnapshot) return;
         y = 30 - scroll.offset();
+        sectionHeader(SetupSection.PARTICIPANTS);
         label(Component.translatable("screen.veiled.setup.players_summary", view.roster().playerCount(),
             view.participants().stream().filter(player -> player.online()).count()), 0xFFFFFFFF);
         action(Component.translatable("screen.veiled.setup.manage_participants"), () -> {
@@ -75,16 +77,22 @@ public final class MatchSetupScreen extends Screen implements MatchSetupViewCons
             var state = Component.translatable("screen.veiled.setup.participant." + player.state().name().toLowerCase(java.util.Locale.ROOT));
             var name = Component.literal(player.name()).append(" · ").append(state);
             if (!player.online()) name.append(" · ").append(Component.translatable("screen.veiled.setup.offline"));
-            action(name, () -> {
-                JoinState next = switch (player.state()) {
-                    case UNDECIDED -> JoinState.EXPLICIT_YES;
-                    case EXPLICIT_YES -> JoinState.EXPLICIT_NO;
-                    case EXPLICIT_NO -> JoinState.UNDECIDED;
-                };
-                ClientPlayNetworking.send(new SetLobbyParticipantStatePayload(player.playerId(), next));
-            });
+            label(name, 0xFFFFFFFF);
+            int choiceWidth = (w - 8) / 3;
+            for (var choice : JoinState.values()) {
+                var button = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.setup.participant."
+                        + choice.name().toLowerCase(java.util.Locale.ROOT)), ignored -> ClientPlayNetworking.send(
+                            new SetLobbyParticipantStatePayload(player.playerId(), choice)))
+                    .bounds(x + choice.ordinal() * (choiceWidth + 4), y, choiceWidth, 20).build());
+                button.active = player.state() != choice;
+                button.visible = y >= 30 && y + 20 <= bottom();
+                button.setTooltip(Tooltip.create(Component.translatable("screen.veiled.setup.participant."
+                    + choice.name().toLowerCase(java.util.Locale.ROOT) + ".help")));
+            }
+            y += 26;
         }
         y += 8;
+        sectionHeader(SetupSection.MAP);
         var map = view.selectedMap();
         label(map == null ? Component.translatable("command.veiled.none") : Component.literal(map.displayName())
             .append(" · ").append(Component.translatable("screen.veiled.setup.map_capacity", map.playerSlots())), 0xFFFFFFFF);
@@ -94,7 +102,9 @@ public final class MatchSetupScreen extends Screen implements MatchSetupViewCons
         if (selectingMap) {
             for (var option : view.maps()) {
                 Button choice = action(Component.literal(option.id().equals(pendingMapId) ? "> " : "")
-                    .append(option.displayName()).append(" · " + option.playerSlots()), () -> {
+                    .append(option.displayName()).append(" · ").append(Component.translatable("screen.veiled.setup.map_capacity", option.playerSlots()))
+                    .append(" · ").append(Component.translatable(option.compatible()
+                        ? "screen.veiled.map_selection.compatible" : "screen.veiled.map_selection.incompatible")), () -> {
                         pendingMapId = option.id(); refreshFromMatchSetup();
                     });
                 Component tooltip = Component.translatable(option.compatible()
@@ -106,6 +116,7 @@ public final class MatchSetupScreen extends Screen implements MatchSetupViewCons
             choose.active = pendingMapId != null;
         }
         y += 8;
+        sectionHeader(SetupSection.ROLES);
         String preset = view.roster().sourcePresetId();
         label(preset == null ? Component.translatable("screen.veiled.roster_setup.custom") : presetName(preset), 0xFFFFFFFF);
         action(Component.translatable("screen.veiled.setup.choose_preset"), () -> {
@@ -124,6 +135,7 @@ public final class MatchSetupScreen extends Screen implements MatchSetupViewCons
             counts.accomplices(), counts.instigators(), counts.possibleRoleCount()), 0xFFAAAAAA);
         action(Component.translatable("screen.veiled.setup.edit_roles"), () -> minecraft.gui.setScreen(new RosterSetupScreen(this)));
         y += 8;
+        sectionHeader(SetupSection.SETTINGS);
         label(Component.translatable(view.overrideCount() == 0 ? "screen.veiled.setup.using_defaults" : "screen.veiled.setup.custom_summary",
             view.overrideCount(), view.roleOverrideCount()), 0xFFAAAAAA);
         Button settings = action(Component.translatable("screen.veiled.setup.game_settings"),
@@ -162,7 +174,26 @@ public final class MatchSetupScreen extends Screen implements MatchSetupViewCons
         else { ClientPlayNetworking.send(new SelectMatchMapPayload(id, false)); refreshFromMatchSetup(); }
     }
     static Component presetName(String id) { return Component.translatable("preset.veiled." + id + ".name"); }
-    private void label(Component text, int color) { labels.add(new Label(text, y, color)); y += 12; }
+    private void label(Component text, int color) {
+        labels.add(new Label(text, y, color));
+        y += font.split(text, SetupLayout.contentWidth(width)).size() * (font.lineHeight + 2) + 2;
+    }
+    private void sectionHeader(SetupSection section) {
+        var destinations = switch (section) {
+            case PARTICIPANTS -> List.of(net.methanium.veiled.network.view.SetupIssueDestination.PARTICIPANTS);
+            case MAP -> List.of(net.methanium.veiled.network.view.SetupIssueDestination.MAP_SELECTION,
+                net.methanium.veiled.network.view.SetupIssueDestination.MAP_MAINTENANCE);
+            case ROLES -> List.of(net.methanium.veiled.network.view.SetupIssueDestination.ROLES,
+                net.methanium.veiled.network.view.SetupIssueDestination.PRESET_SELECTION);
+            case SETTINGS -> List.of(net.methanium.veiled.network.view.SetupIssueDestination.GAME_SETTING);
+        };
+        var issues = ClientMatchSetupState.view().issues().stream().filter(issue -> destinations.contains(issue.destination())).toList();
+        label(Component.translatable("screen.veiled.setup.section_title." + section.name().toLowerCase(java.util.Locale.ROOT))
+            .withStyle(net.minecraft.ChatFormatting.GOLD), 0xFFFFFFFF);
+        if (!issues.isEmpty()) label(Component.translatable("screen.veiled.setup.issue_summary",
+            issues.stream().filter(issue -> issue.severity() == IssueSeverity.ERROR).count(),
+            issues.stream().filter(issue -> issue.severity() == IssueSeverity.WARNING).count()), 0xFFAAAAAA);
+    }
     private Button action(Component text, Runnable action) {
         Button button = addRenderableWidget(Button.builder(text, ignored -> action.run())
             .bounds(SetupLayout.left(width), y, SetupLayout.contentWidth(width), 20).build());
@@ -192,7 +223,11 @@ public final class MatchSetupScreen extends Screen implements MatchSetupViewCons
         if (bottom() > 30) {
             graphics.enableScissor(x, 30, x + w, bottom());
             for (var label : labels) {
-                graphics.text(font, font.plainSubstrByWidth(label.text().getString(), w), x, label.y(), label.color(), false);
+                int lineY = label.y();
+                for (var line : font.split(label.text(), w)) {
+                    graphics.text(font, line, x, lineY, label.color(), false);
+                    lineY += font.lineHeight + 2;
+                }
                 if (mouseX >= x && mouseX < x + w && mouseY >= Math.max(30, label.y())
                         && mouseY < Math.min(bottom(), label.y() + 12) && font.width(label.text()) > w)
                     graphics.setTooltipForNextFrame(font, label.text(), mouseX, mouseY);
@@ -206,12 +241,8 @@ public final class MatchSetupScreen extends Screen implements MatchSetupViewCons
             : warnings ? "screen.veiled.setup.ready_with_warnings" : "screen.veiled.setup.configuration_ready";
         graphics.text(font, Component.translatable(statusKey), x, height - 88,
             !ready ? 0xFFFF5555 : warnings ? 0xFFFFFF55 : 0xFF55FF55, false);
-        var issue = firstIssue();
-        if (issue != null) {
-            var message = MatchSetupIssueText.message(issue);
-            graphics.text(font, font.plainSubstrByWidth(message.getString(), w), x, height - 76,
-                issue.severity() == IssueSeverity.ERROR ? 0xFFFF5555 : 0xFFFFFF55, false);
-            if (mouseY >= height - 88 && mouseY < height - 56) graphics.setTooltipForNextFrame(font, message, mouseX, mouseY);
-        }
+        graphics.text(font, Component.translatable("screen.veiled.setup.issue_summary",
+            view.issues().stream().filter(issue -> issue.severity() == IssueSeverity.ERROR).count(),
+            view.issues().stream().filter(issue -> issue.severity() == IssueSeverity.WARNING).count()), x, height - 76, 0xFFAAAAAA, false);
     }
 }

@@ -57,6 +57,12 @@ class NavigationTest {
         world.shapes.add(new AABB(2, 0, -1, 3, 0.5, 2));
         world.shapes.add(new AABB(3, 0, -1, 4, 1, 2));
         world.shapes.add(new AABB(4, 0, -1, 7, 1.5, 2));
+        for (var pair : List.of(List.of(new Vec3(1.5, 0, .5), new Vec3(2.5, .5, .5)),
+                List.of(new Vec3(2.5, .5, .5), new Vec3(3.5, 1, .5)),
+                List.of(new Vec3(3.5, 1, .5), new Vec3(4.5, 1.5, .5)))) {
+            assertTrue(world.evaluator().walk(pair.getFirst(), pair.getLast()).isPresent());
+            assertTrue(world.evaluator().walk(pair.getLast(), pair.getFirst()).isPresent());
+        }
         var goal = new PositionRegion(5.5, 1.5, 0.5, 0, 0, 0.2);
         var route = new AStarPathfinder(settings).find(world.evaluator(), start, goal);
         assertFalse(route.waypoints().isEmpty());

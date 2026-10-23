@@ -172,7 +172,7 @@ public final class PlayerViewService {
         return new GameResultView(outcome.winningTeam().name(), outcome.ruleId(), outcome.reasonTranslationKey(),
             session.playersBySeat().stream().map(player -> new FinalPlayerView(
                 player.id(), session.playerName(player.id()), player.role().startingDefinition().id(),
-                player.role().definition().id(), player.alive())).toList());
+                player.role().definition().id(), player.alive())).toList(), session.publicDeathAnnouncements());
     }
 
     private AbilityView ability(GameSession session, GamePlayer viewer, AbilityInstance ability) {
@@ -257,7 +257,8 @@ public final class PlayerViewService {
         var transition = session.positionController().transition(playerId);
         return new PositionView(
             assignment.kind(), session.host().runtimeWorldId(), region.x(), region.y(), region.z(),
-            region.radius(), transition == null ? 0 : Math.max(0, transition.deadlineTick() - session.currentTick())
+            region.radius(), transition == null ? 0 : Math.max(0, transition.deadlineTick() - session.currentTick()),
+            session.positionController().atAssignment(playerId)
         );
     }
 }

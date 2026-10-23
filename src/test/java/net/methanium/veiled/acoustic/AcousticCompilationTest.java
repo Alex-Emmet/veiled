@@ -129,7 +129,9 @@ class AcousticCompilationTest {
         var topology = job.future().join();
         assertEquals(List.of(border), topology.roomBorderPositions());
         assertSame(topology.roomBorderPositions(), topology.roomBorderPositions());
-        assertEquals(5, topology.portals().size());
+        assertEquals(4, topology.portals().size());
+        assertEquals(AcousticCellType.AIR, topology.typeAt(gate));
+        assertNull(topology.portalAt(gate));
         assertEquals(4, topology.portals().stream().filter(portal -> portal.kind() == PortalKind.DOOR).count());
         assertThrows(UnsupportedOperationException.class, () -> topology.roomBorderPositions().clear());
         assertThrows(UnsupportedOperationException.class, () -> topology.portals().clear());

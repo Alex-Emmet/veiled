@@ -36,6 +36,8 @@ public final class VeiledScreen
     private int actionPage;
     private boolean followActiveAction;
     private String rolePickerSearch = "";
+    private final VerticalScrollState instructionScroll = new VerticalScrollState();
+    private int instructionHeight;
     public VeiledScreen(Player player) {
         super(
             player,
@@ -64,6 +66,10 @@ public final class VeiledScreen
         }
 
         if (view == null) return;
+
+        addRenderableWidget(Button.builder(Component.literal("?"), ignored -> minecraft.gui.setScreen(new DiagramLegendScreen(this)))
+            .bounds(layout.actionRail().right() - 18, 28, 18, 18).build())
+            .setTooltip(Tooltip.create(Component.translatable("gui.veiled.diagram.help")));
 
         UiRect actionRail = layout.actionRail();
         List<ActionBarEntry> entries = actionBarEntries(view);
@@ -200,9 +206,7 @@ public final class VeiledScreen
         if (followActiveAction) {
             for (int i = 0; i < entries.size(); i++) {
                 var entry = entries.get(i);
-                if (entry instanceof AbilityActionBarEntry ability && ability.ability().instanceId().equals(interaction.activeAbilityId())
-                        || entry instanceof PromptActionBarEntry prompt && prompt.prompt().promptId().equals(interaction.activePromptId())
-                        || entry instanceof NominationActionBarEntry && interaction.snapshot().nomination()) {
+                if (isActiveEntry(entry)) {
                     actionPage = i / grid.pageSize();
                     break;
                 }
@@ -297,6 +301,7 @@ public final class VeiledScreen
     private void activate(ActionBarEntry entry) {
         if (!entry.interactive()) return;
         followActiveAction = true;
+        instructionScroll.reset();
         switch (entry) {
             case AbilityActionBarEntry ability -> { resetRolePickerState(); interaction.activate(ability.ability()); }
             case PromptActionBarEntry prompt -> { resetRolePickerState(); interaction.activate(prompt.prompt()); }
@@ -315,6 +320,7 @@ public final class VeiledScreen
         var text = entry.name().copy().withStyle(net.minecraft.ChatFormatting.GOLD, net.minecraft.ChatFormatting.BOLD);
         text.append(Component.literal("\n"));
         text.append(entry.description().copy().withStyle(net.minecraft.ChatFormatting.WHITE));
+        text.append("\n").append(ActionStateText.label(entry.visualState()).copy().withStyle(net.minecraft.ChatFormatting.GRAY));
         switch (entry) {
             case AbilityActionBarEntry abilityEntry -> {
                 AbilityView ability = abilityEntry.ability();
@@ -373,7 +379,9 @@ public final class VeiledScreen
 
     @Override public void actionRejected(String action) { interaction.actionRejected(action); rebuildWidgets(); }
 
-    private VeiledScreenLayout screenLayout() { return VeiledScreenLayout.calculate(width, height, interaction.rolePickerOpen() || interaction.directionPickerOpen()); }
+    private VeiledScreenLayout screenLayout() {
+        return VeiledScreenLayout.calculate(width, height, interaction.rolePickerOpen() || interaction.directionPickerOpen(), interaction.active());
+    }
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
@@ -486,34 +494,8 @@ public final class VeiledScreen
         double centerX = diagramCenter == null ? width / 2.0 : diagramCenter.centerX();
         double centerY = diagramCenter == null ? height / 2.0 : diagramCenter.centerY();
         if (interaction.active()) {
-            Component titleText = Component.translatable("gui.veiled.nominate");
-            if (view != null && interaction.activeAbilityId() != null) {
-                titleText = view.abilities().stream()
-                    .filter(ability -> ability.instanceId().equals(interaction.activeAbilityId()))
-                    .findFirst().<Component>map(ability -> Component.translatable(ability.name())).orElse(titleText);
-            } else if (view != null) {
-                titleText = view.prompts().stream()
-                    .filter(prompt -> prompt.canAnswer() && prompt.abilityName() != null)
-                    .filter(prompt -> prompt.promptId().equals(interaction.activePromptId()))
-                    .findFirst().<Component>map(prompt -> Component.translatable(prompt.abilityName())).orElse(titleText);
-            }
-            if (view != null && interaction.rolePickerOpen()) {
-                UUID selectedPlayer = interaction.rolePlayer();
-                if (selectedPlayer != null) titleText = view.players().stream()
-                    .filter(player -> player.id().equals(selectedPlayer))
-                    .findFirst().<Component>map(player -> Component.literal(player.name())).orElse(titleText);
-            }
-            Component subtitle;
-            if (interaction.pendingSubmission()) subtitle = Component.translatable("gui.veiled.submitting");
-            else if (interaction.directionPickerOpen()) subtitle = Component.translatable("gui.veiled.select_direction");
-            else if (interaction.rolePickerOpen()) subtitle = Component.translatable("gui.veiled.select_role");
-            else if (interaction.selectedCount() > 0) subtitle = Component.translatable("gui.veiled.selection_progress",
-                interaction.selectedCount(), interaction.targetSpec().maximumPlayers());
-            else subtitle = Component.translatable("gui.veiled.select_player");
-            graphics.text(font, titleText, (int) Math.round(centerX - font.width(titleText) / 2.0), (int) Math.round(centerY - 11),
-                0xFFFFFFFF, true);
-            graphics.text(font, subtitle, (int) Math.round(centerX - font.width(subtitle) / 2.0), (int) Math.round(centerY + 2),
-                0xFFFFFFFF, true);
+            renderInstructionPanel(graphics, ActionInstructionText.from(activeActionTitle(), interaction),
+                screenLayout().instructionPanel(width), mouseX, mouseY);
         } else if (view != null
                 && (view.phase() == MatchPhase.NIGHT_SELECTION || view.phase() == MatchPhase.NIGHT_RESOLUTION)) {
             long unresolved = ClientNightInput.from(view).total();
@@ -525,19 +507,73 @@ public final class VeiledScreen
         if (view != null) diagram.extractTooltip(graphics, minecraft, view, interaction.snapshot(), mouseX, mouseY);
     }
 
+    private Component activeActionTitle() {
+        var view = ClientGameState.view();
+        if (view != null) for (var entry : actionBarEntries(view)) if (isActiveEntry(entry)) return entry.name();
+        return Component.translatable("gui.veiled.nominate");
+    }
+
+    private void renderInstructionPanel(GuiGraphicsExtractor graphics, ActionInstructionModel model, UiRect bounds,
+            int mouseX, int mouseY) {
+        graphics.fill(bounds.left(), bounds.top(), bounds.right(), bounds.bottom(), 0xD0141820);
+        var content = new ArrayList<Component>();
+        content.add(model.title());
+        content.add(model.instruction());
+        if (!model.progress().getString().isEmpty()) content.add(model.progress());
+        var view = ClientGameState.view();
+        if (view != null) {
+            var snapshot = interaction.snapshot();
+            var names = view.players().stream().filter(player -> snapshot.selected(player.id()) || player.id().equals(snapshot.rolePlayer()))
+                .map(player -> {
+                    String role = interaction.guessedRole(player.id());
+                    Component name = Component.literal(player.name());
+                    if (role != null) return name.copy().append(": ").append(net.methanium.veiled.client.ClientBookReferenceState.role(role)
+                        .<Component>map(value -> Component.translatable(value.name())).orElse(Component.literal(role)));
+                    return name;
+                }).toList();
+            if (!names.isEmpty()) {
+                var selected = Component.empty();
+                for (var name : names) { if (!selected.getString().isEmpty()) selected.append(", "); selected.append(name); }
+                content.add(selected);
+            }
+        }
+        instructionHeight = content.stream().mapToInt(text -> font.split(text, Math.max(1, bounds.width() - 14)).size()
+            * (font.lineHeight + 2)).sum() + 10;
+        instructionScroll.clamp(instructionHeight, bounds.height());
+        int y = bounds.top() + 5 - instructionScroll.offset();
+        graphics.enableScissor(bounds.left(), bounds.top(), bounds.right(), bounds.bottom());
+        for (var text : content) for (var line : font.split(text, Math.max(1, bounds.width() - 14))) {
+            graphics.text(font, line, bounds.left() + 7, y, 0xFFFFFFFF, false);
+            y += font.lineHeight + 2;
+        }
+        graphics.disableScissor();
+        if (bounds.contains(mouseX, mouseY)) graphics.setComponentTooltipForNextFrame(font, content, mouseX, mouseY);
+    }
+
+    @Override public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
+        if (interaction.active()) {
+            var bounds = screenLayout().instructionPanel(width);
+            if (bounds.contains(x, y)) return instructionScroll.scroll(vertical, instructionHeight, bounds.height());
+        }
+        return super.mouseScrolled(x, y, horizontal, vertical);
+    }
+
     private void renderActionStates(GuiGraphicsExtractor graphics) {
         for (ActionBarSlot slot : actionBarSlots) {
-            Component marker = switch (slot.entry().visualState()) {
-                case AVAILABLE -> Component.empty();
-                case UNRESOLVED, BLOCKING_PROMPT -> Component.literal("!");
-                case SELECTED -> Component.literal("✓");
-                case PASSED -> Component.literal("-");
-            };
-            if (marker.getString().isEmpty()) continue;
             UiRect bounds = slot.bounds();
+            if (isActiveEntry(slot.entry())) graphics.outline(bounds.left() - 2, bounds.top() - 2,
+                bounds.width() + 4, bounds.height() + 4, 0xFF55FFFF);
+            Component marker = ActionStateText.compact(slot.entry().visualState());
+            if (marker.getString().isEmpty()) continue;
             graphics.text(font, marker, bounds.right() - font.width(marker) - 1,
                 bounds.top() - 2, 0xFFFFFFFF, true);
         }
+    }
+
+    private boolean isActiveEntry(ActionBarEntry entry) {
+        return entry instanceof AbilityActionBarEntry ability && ability.ability().instanceId().equals(interaction.activeAbilityId())
+            || entry instanceof PromptActionBarEntry prompt && prompt.prompt().promptId().equals(interaction.activePromptId())
+            || entry instanceof NominationActionBarEntry && interaction.snapshot().nomination();
     }
 
     private void renderSummary(

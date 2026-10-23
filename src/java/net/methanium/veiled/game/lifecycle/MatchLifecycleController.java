@@ -104,6 +104,7 @@ public final class MatchLifecycleController {
     }
 
     private void startNight(long tick) {
+        phases.beginOpenEnded(MatchPhase.NIGHT_SELECTION, tick);
         session.presentation().splashAll("splash.veiled.night.title", "splash.veiled.night.subtitle", "",
             net.methanium.veiled.network.notice.UiNoticePriority.PHASE, "phase");
         session.journal().beginNight();
@@ -111,7 +112,6 @@ public final class MatchLifecycleController {
         session.actions().beginNight();
         session.collectiveNightActions().beginNight();
         session.host().freezeAtMidnight();
-        phases.beginOpenEnded(MatchPhase.NIGHT_SELECTION, tick);
         session.grimoire().captureNightOpportunities();
         nightMinimumEndTick = TickMath.deadline(tick, session.config().nightMinimumTicks());
         session.views().publishAll();
@@ -295,8 +295,6 @@ public final class MatchLifecycleController {
             session.positionController().assignAndTransition(player.id(),
                 PositionAssignments.free(PositionKind.HOUSE, session.slot(player).house()), tick, timing);
         }
-        session.presentation().splashAll("splash.veiled.return_home.title", "splash.veiled.return_home.subtitle", "",
-            net.methanium.veiled.network.notice.UiNoticePriority.PHASE, "phase");
         session.views().publishAll();
     }
 

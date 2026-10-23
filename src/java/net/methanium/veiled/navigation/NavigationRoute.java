@@ -3,11 +3,23 @@ package net.methanium.veiled.navigation;
 import java.util.List;
 import net.minecraft.world.phys.Vec3;
 
-public record NavigationRoute(List<Vec3> waypoints) {
+public record NavigationRoute(List<Vec3> waypoints, List<TraversalType> segments) {
     public static final int MAX_WAYPOINTS = 4096;
-    public static final NavigationRoute EMPTY = new NavigationRoute(List.of());
+    public static final NavigationRoute EMPTY = new NavigationRoute(List.of(), List.of());
 
-    public NavigationRoute { waypoints = List.copyOf(waypoints); }
+    public NavigationRoute {
+        waypoints = List.copyOf(waypoints);
+        segments = List.copyOf(segments);
+        if (waypoints.size() > MAX_WAYPOINTS || waypoints.stream().anyMatch(point -> point == null
+                || !Double.isFinite(point.x) || !Double.isFinite(point.y) || !Double.isFinite(point.z)))
+            throw new IllegalArgumentException("Invalid navigation waypoints");
+        if (segments.size() != Math.max(0, waypoints.size() - 1)) throw new IllegalArgumentException("Invalid navigation segments");
+        if (segments.stream().anyMatch(java.util.Objects::isNull)) throw new IllegalArgumentException("Invalid navigation segments");
+    }
+
+    public NavigationRoute(List<Vec3> waypoints) {
+        this(waypoints, java.util.Collections.nCopies(Math.max(0, waypoints.size() - 1), TraversalType.WALK));
+    }
 
     public double distanceSquared(Vec3 point) {
         double nearest = Double.POSITIVE_INFINITY;

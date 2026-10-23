@@ -1,0 +1,77 @@
+package net.methanium.veiled.server;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import net.methanium.veiled.acoustic.*;
+import net.methanium.veiled.config.GameConfigs;
+import net.methanium.veiled.game.GameSession;
+import net.methanium.veiled.game.MatchId;
+import net.methanium.veiled.game.MatchPhase;
+import net.methanium.veiled.game.role.*;
+import net.methanium.veiled.map.*;
+import net.methanium.veiled.position.RuntimePositionPlan;
+import net.methanium.veiled.world.*;
+import net.minecraft.server.level.ServerLevel;
+
+/** A short-lived active match for exercising real server and client adapters. */
+final class ObserverTestMatch implements AutoCloseable {
+    final GameManager manager;
+    final GameSession session;
+    final RuntimeMap world;
+    private final MatchStartupCoordinator.ActiveMatch previous;
+    private final AcousticRuntime acoustics;
+
+    ObserverTestMatch(GameManager manager, ServerLevel level, PositionRegion spawn, List<UUID> participants) {
+        this(manager, level, spawn, participants, null);
+    }
+
+    ObserverTestMatch(GameManager manager, ServerLevel level, PositionRegion spawn, List<UUID> participants, RuntimeMap owned) {
+        this.manager = manager;
+        previous = manager.startup.activeMatch;
+        var slots = participants.stream().map(id -> new PlayerSlot(spawn,
+            new PositionRegion(spawn.x() + 20, spawn.y(), spawn.z(), 0, 0, 1))).toList();
+        var definition = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "observer-test", "Observer test", "test",
+            new CircularPlayArea(spawn.x(), spawn.z(), 32), spawn, slots, List.of(spawn), GameConfigs.standard(), 1, spawn);
+        world = new RuntimeMap(definition, owned == null ? "observer-test-" + UUID.randomUUID() : owned.runtimeId(), level,
+            owned == null ? WorldPurpose.MATCH : owned.purpose());
+        int x = (int) Math.floor(spawn.x()), y = (int) Math.floor(spawn.y()), z = (int) Math.floor(spawn.z());
+        var grid = new AcousticGrid(x - 8, x + 8, y, y + 3, z - 8, z + 8);
+        // Compile using the same detached pipeline as a published map.
+        var cells = new net.minecraft.world.level.block.state.BlockState[grid.cellCount()];
+        for (int i = 0; i < cells.length; i++) cells[i] = level.getBlockState(new net.minecraft.core.BlockPos(grid.xAt(i), grid.yAt(i), grid.zAt(i)));
+        var topology = AcousticTopologyCompiler.compile(definition, grid, Map.of(), cells);
+        acoustics = new AcousticRuntime(level, topology);
+        var prepared = new PreparedMatchRuntime(world, acoustics, new RuntimePositionPlan(Map.of()));
+        var counts = new RosterCounts(participants.size(), 0, 0, 0);
+        session = manager.sessions.create(MatchId.create(), GameConfigs.standard(),
+            new RosterConfiguration(counts, Set.of("soldier")), participants, Set.copyOf(participants), Map.of(), prepared,
+            new RoleRoster(Map.of(), List.of(), counts), net.methanium.veiled.game.setup.MatchSetupPlan.empty(), 1);
+        for (int i = 0; i < participants.size(); i++) {
+            session.player(participants.get(i)).setRole(new RoleInstance(manager.content.role("soldier")));
+            session.player(participants.get(i)).setSeatIndex(i);
+        }
+        net.methanium.veiled.game.AcousticSessionFixture.phase(session, MatchPhase.FREE_DAY);
+        manager.startup.activeMatch = new MatchStartupCoordinator.ActiveMatch(session, prepared);
+    }
+
+    static net.minecraft.server.level.ServerPlayer player(GameManager manager, String name) {
+        var cookie = net.minecraft.server.network.CommonListenerCookie.createInitial(new com.mojang.authlib.GameProfile(UUID.randomUUID(), name), false);
+        var player = new net.minecraft.server.level.ServerPlayer(manager.server, manager.server.overworld(), cookie.gameProfile(), cookie.clientInformation());
+        var connection = new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);
+        new io.netty.channel.embedded.EmbeddedChannel(connection);
+        manager.server.getPlayerList().placeNewPlayer(connection, player, cookie);
+        manager.connections.pendingConnections.remove(player.getUUID());
+        return player;
+    }
+
+    @Override public void close() {
+        try { manager.observerCoordinator.evacuateMatch(session.matchId()); }
+        finally {
+            acoustics.release();
+            manager.startup.activeMatch = previous;
+            manager.tabs.publish(true);
+        }
+    }
+}

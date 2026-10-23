@@ -15,6 +15,7 @@ import net.methanium.veiled.map.validation.ValidationIssue;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 
@@ -27,7 +28,7 @@ final class PortalBoundaryCompiler {
 
     static void resolve(MapDefinition map, AcousticGrid grid, List<PortalDescriptor> portals,
             Function<BlockPos, BlockState> stateAt) {
-        if (portals.stream().allMatch(portal -> portal.kind() == PortalKind.TRAPDOOR)) return;
+        if (portals.isEmpty()) return;
 
         var separated = NightRoomIndexBuilder.buildAll(grid, new PublishedAcousticGeometry(grid, portals, false));
         Map<AcousticRoomId, Integer> houses = new HashMap<>();
@@ -61,12 +62,12 @@ final class PortalBoundaryCompiler {
             if (portal.kind() == PortalKind.DOOR) {
                 face = doorFaces.get(reference);
                 if (face == null) {
-                    face = resolveFace(reference, portal.referenceFace(), separated, houses);
+                    face = resolveFace(reference, portal.referenceFace(), separated, houses, stateAt);
                     doorFaces.put(reference, face);
                 }
                 boundary = isBoundary(reference, face, separated);
             } else {
-                face = resolveFace(pos, portal.referenceFace(), separated, houses);
+                face = resolveFace(pos, portal.referenceFace(), separated, houses, stateAt);
                 boundary = isBoundary(pos, face, separated);
             }
             portals.set(i, new PortalDescriptor(pos, portal.kind(), face, portal.medium(), portal.doorHalf(),
@@ -78,6 +79,27 @@ final class PortalBoundaryCompiler {
         var first = separated.roomAt(reference.relative(face.getOpposite()));
         var second = separated.roomAt(reference.relative(face));
         return first != null && second != null && !first.equals(second);
+    }
+
+    static boolean removeRedundantBoundaries(List<PortalDescriptor> portals, NightRoomIndex rooms) {
+        boolean changed = false;
+        for (int i = 0; i < portals.size(); i++) {
+            var portal = portals.get(i);
+            if (portal.decorative()) continue;
+            var inside = rooms.roomAt(portal.position());
+            var outside = rooms.roomAt(portal.position().relative(portal.referenceFace()));
+            if (inside == null || !inside.equals(outside)) continue;
+            if (portal.kind() == PortalKind.DOOR) {
+                var otherPos = portal.doorHalf() == DoubleBlockHalf.UPPER ? portal.position().below() : portal.position().above();
+                var otherInside = rooms.roomAt(otherPos);
+                var otherOutside = rooms.roomAt(otherPos.relative(portal.referenceFace()));
+                if (otherInside == null || !otherInside.equals(otherOutside)) continue;
+            }
+            portals.set(i, new PortalDescriptor(portal.position(), portal.kind(), portal.referenceFace(),
+                portal.medium(), portal.doorHalf(), PortalDescriptor.Classification.DECORATIVE));
+            changed = true;
+        }
+        return changed;
     }
 
     private static List<BoundaryCandidate> candidates(BlockPos reference, NightRoomIndex separated,
@@ -96,15 +118,29 @@ final class PortalBoundaryCompiler {
     }
 
     private static Direction resolveFace(BlockPos reference, Direction fallback,
-            NightRoomIndex separated, Map<AcousticRoomId, Integer> houses) {
+            NightRoomIndex separated, Map<AcousticRoomId, Integer> houses, Function<BlockPos, BlockState> stateAt) {
         var possible = candidates(reference, separated, houses);
         if (possible.size() == 1) return possible.getFirst().exterior();
-        if (possible.size() > 1) throw failure("ambiguous_entrance_axis", reference);
-        for (Direction direction : Direction.Plane.HORIZONTAL) {
-            var adjacent = separated.roomAt(reference.relative(direction));
-            if (houses.containsKey(adjacent)) throw failure("unresolved_entrance_axis", reference);
+        if (possible.size() > 1) {
+            // Trapdoor jamb cells can belong to different rooms. Their physical panels
+            // still identify the wall's axis, independently of the door's facing.
+            var framed = possible.stream().filter(candidate -> trapdoorFrame(reference, candidate.exterior(), stateAt)).toList();
+            if (framed.size() == 1) return framed.getFirst().exterior();
+            throw failure("ambiguous_entrance_axis", reference);
         }
+        // A door beside a house is not necessarily an entrance. Decorative doors and
+        // doors with both sides in the same room have no exterior boundary to resolve.
         return fallback;
+    }
+
+    private static boolean trapdoorFrame(BlockPos reference, Direction exterior, Function<BlockPos, BlockState> stateAt) {
+        var side = exterior.getClockWise();
+        for (var jamb : List.of(side, side.getOpposite())) for (int y = 0; y <= 1; y++) {
+            var state = stateAt.apply(reference.relative(jamb).above(y));
+            if (!(state.getBlock() instanceof TrapDoorBlock) || !state.getValue(TrapDoorBlock.OPEN)
+                    || TrapdoorGeometry.blockedFace(state).getAxis() != exterior.getAxis()) return false;
+        }
+        return true;
     }
 
     private static void validateDoor(BlockPos pos, Function<BlockPos, BlockState> stateAt) {

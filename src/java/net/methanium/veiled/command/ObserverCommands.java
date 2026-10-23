@@ -1,0 +1,31 @@
+package net.methanium.veiled.command;
+
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import net.methanium.veiled.server.ServerRuntime;
+import net.methanium.veiled.server.audience.ObserverMode;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+
+final class ObserverCommands {
+    private ObserverCommands() {}
+
+    static void register(LiteralArgumentBuilder<CommandSourceStack> root) {
+        root.then(Commands.literal("observe").requires(CommandAccess::player)
+            .executes(context -> CommandRunner.run(context, "Observe match", () -> {
+                ServerRuntime.get(context.getSource().getServer()).observe(
+                    context.getSource().getPlayerOrException(), ObserverMode.NORMAL);
+                CommandOutput.sendTranslated(context.getSource(), "command.veiled.observe.joined");
+            }))
+            .then(Commands.literal("admin").requires(CommandAccess::administratorPlayer)
+                .executes(context -> CommandRunner.run(context, "Observe as administrator", () -> {
+                    ServerRuntime.get(context.getSource().getServer()).observe(
+                        context.getSource().getPlayerOrException(), ObserverMode.ADMIN);
+                    CommandOutput.sendTranslated(context.getSource(), "command.veiled.observe.admin");
+                })))
+            .then(Commands.literal("leave")
+                .executes(context -> CommandRunner.run(context, "Leave observation", () -> {
+                    ServerRuntime.get(context.getSource().getServer()).leaveObservation(context.getSource().getPlayerOrException());
+                    CommandOutput.sendTranslated(context.getSource(), "command.veiled.observe.left");
+                }))));
+    }
+}

@@ -28,17 +28,23 @@ final class MapEditorFields {
     void begin() { widgets.clear(); }
 
     void bind(String key, EditBox box, String savedValue) {
-        reconcile(key, savedValue);
-        FieldDraft draft = pending.get(key);
-        box.setValue(draft == null ? savedValue : draft.localValue());
-        box.setResponder(value -> {
-            if (value.equals(savedValue)) pending.remove(key);
-            else {
-                FieldDraft existing = pending.get(key);
-                pending.put(key, new FieldDraft(value, existing == null ? savedValue : existing.baselineValue(), savedValue));
-            }
-        });
+        box.setValue(value(key, savedValue));
+        box.setResponder(value -> edit(key, value, savedValue));
         widgets.put(key, box);
+    }
+
+    String value(String key, String savedValue) {
+        reconcile(key, savedValue);
+        var draft = pending.get(key);
+        return draft == null ? savedValue : draft.localValue();
+    }
+
+    void edit(String key, String value, String savedValue) {
+        if (value.equals(savedValue)) pending.remove(key);
+        else {
+            FieldDraft existing = pending.get(key);
+            pending.put(key, new FieldDraft(value, existing == null ? savedValue : existing.baselineValue(), savedValue));
+        }
     }
 
     void reconcile(String key, String serverValue) {
@@ -55,6 +61,10 @@ final class MapEditorFields {
     }
 
     boolean hasPending() { return !pending.isEmpty(); }
+    java.util.Set<String> pendingKeys() { return java.util.Set.copyOf(pending.keySet()); }
+    java.util.List<String> pendingFieldKeys() { return pending.keySet().stream().sorted().toList(); }
+    int pendingCount() { return pending.size(); }
+    boolean canPublish() { return pending.isEmpty(); }
     boolean conflicted(String key) { var draft = pending.get(key); return draft != null && draft.conflicted(); }
     void acceptServer(String key) { pending.remove(key); }
     void keepLocalAndRebase(String key) {
@@ -66,5 +76,10 @@ final class MapEditorFields {
         EditBox box = widgets.get(focused);
         if (box != null) box.setCursorPosition(Math.min(cursor, box.getValue().length()));
         return box;
+    }
+
+    void focus(String key) {
+        focused = key;
+        cursor = pending.containsKey(key) ? pending.get(key).localValue().length() : 0;
     }
 }

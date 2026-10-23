@@ -6,6 +6,11 @@ final class VerticalScrollState {
     int offset() { return offset; }
     void reset() { offset = 0; }
 
+    void scrollTo(int position, int contentHeight, int viewportHeight) {
+        offset = position;
+        clamp(contentHeight, viewportHeight);
+    }
+
     void clamp(int contentHeight, int viewportHeight) {
         offset = Math.clamp(offset, 0, Math.max(0, contentHeight - viewportHeight));
     }

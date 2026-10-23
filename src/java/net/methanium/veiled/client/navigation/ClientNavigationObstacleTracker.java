@@ -24,9 +24,13 @@ final class ClientNavigationObstacleTracker {
             current.put(pos.asLong(), state);
             if (!previous.containsKey(pos.asLong()) || !Objects.equals(previous.get(pos.asLong()), state)) changed.add(pos.asLong());
             var kind = NavigationBlockPolicy.classify(level, pos, state);
-            if (kind == NavigationBlockPolicy.Kind.AIR || kind == NavigationBlockPolicy.Kind.CARPET) continue;
+            if (kind == NavigationBlockPolicy.Kind.AIR || kind == NavigationBlockPolicy.Kind.CARPET
+                    || kind == NavigationBlockPolicy.Kind.LADDER) continue;
             if (kind == NavigationBlockPolicy.Kind.HAZARD) { obstacles.add(new net.minecraft.world.phys.AABB(pos)); continue; }
             if (kind == NavigationBlockPolicy.Kind.DOOR) state = state.setValue(net.minecraft.world.level.block.DoorBlock.OPEN, true);
+            if (kind == NavigationBlockPolicy.Kind.TRAPDOOR
+                    && state.is(net.minecraft.tags.BlockTags.WOODEN_TRAPDOORS))
+                state = state.setValue(net.minecraft.world.level.block.TrapDoorBlock.OPEN, true);
             for (var shape : state.getCollisionShape(level, pos, net.minecraft.world.phys.shapes.CollisionContext.empty()).toAabbs())
                 obstacles.add(shape.move(pos));
         }
@@ -40,10 +44,31 @@ final class ClientNavigationObstacleTracker {
             }
         }
         var overlay = new NavigationObstacles(obstacles);
+        var evaluator = new WalkabilityEvaluator(new WorldCollisionAdapter() {
+            @Override public boolean loaded(net.minecraft.world.phys.AABB bounds) { return true; }
+            @Override public List<net.minecraft.world.phys.AABB> collisions(net.minecraft.world.phys.AABB bounds) {
+                return overlay.boxes().stream().filter(shape -> shape.intersects(bounds)).toList();
+            }
+            @Override public boolean climbable(Vec3 feet) {
+                for (var pos : BlockPos.betweenClosed(BlockPos.containing(feet.x - .00001, feet.y - .00001, feet.z - .00001),
+                        BlockPos.containing(feet))) {
+                    var state = current.get(pos.asLong());
+                    if (state != null && NavigationBlockPolicy.climbable(state, current.get(pos.below().asLong()))) return true;
+                }
+                return false;
+            }
+        }, .6, 1.8);
         var updates = new IdentityHashMap<NavigationEdge, Boolean>();
         for (var edge : candidates) {
             Vec3 from = graph.nodes().get(edge.from()).position();
             boolean nextBlocked = !overlay.allows(from, edge.passage());
+            if (!nextBlocked && edge.traversal() == TraversalType.CLIMB) {
+                Vec3 previous = from;
+                for (var point : edge.passage()) {
+                    if (!evaluator.climbSegment(previous, point)) { nextBlocked = true; break; }
+                    previous = point;
+                }
+            }
             Boolean old = blocked.put(edge, nextBlocked);
             if (old == null || old != nextBlocked) updates.put(edge, nextBlocked);
         }

@@ -22,6 +22,7 @@ public final class AcousticClassifier {
 
     public AcousticCellType classify(BlockState state) {
         if (state.is(VeiledBlocks.ROOM_BORDER)) return AcousticCellType.ROOM_BORDER;
+        if (state.getBlock() instanceof FenceGateBlock) return AcousticCellType.AIR;
         if (portalKind(state) != null) return AcousticCellType.PORTAL;
         if (state.is(SOLID)) return AcousticCellType.SOLID;
         if (state.is(AIR)) return state.getFluidState().is(FluidTags.WATER) ? AcousticCellType.WATER : AcousticCellType.AIR;
@@ -32,7 +33,6 @@ public final class AcousticClassifier {
 
     public static PortalKind portalKind(BlockState state) {
         if (state.getBlock() instanceof DoorBlock) return PortalKind.DOOR;
-        if (state.getBlock() instanceof FenceGateBlock) return PortalKind.FENCE_GATE;
         if (state.getBlock() instanceof TrapDoorBlock) return PortalKind.TRAPDOOR;
         return null;
     }

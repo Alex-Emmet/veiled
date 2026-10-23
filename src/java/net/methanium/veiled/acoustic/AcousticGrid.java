@@ -82,6 +82,10 @@ public final class AcousticGrid {
     }
 
     void seal() { sealed = true; }
+    AcousticGrid mutableCopy() {
+        return new AcousticGrid(minX, minX + sizeX - 1, minY, minY + sizeY - 1,
+            minZ, minZ + sizeZ - 1, cells.clone());
+    }
     byte[] copyEncodedCells() { return cells.clone(); }
     void writeEncodedCells(java.io.DataOutput output) throws java.io.IOException { output.write(cells); }
 

@@ -83,11 +83,14 @@ final class MatchShutdownCoordinator {
             throw failure;
         }
         DetachedMatchCleanup detached = finished.detachedShutdownCleanup();
+        manager.observerCoordinator.evacuateMatch(finished.matchId());
         if (active.portalStates() != null) active.portalStates().release();
         if (active.portalAccess() != null) active.portalAccess().release();
         manager.worldHost.release(active.runtimeMap());
             manager.startup.activeMatch = null;
+            manager.tabs.publish(true);
             manager.configuration.publishBookReference();
+            manager.configuration.publishLobbyPresence();
         try {
             manager.connections.resetHands();
         } catch (RuntimeException exception) {
@@ -127,6 +130,7 @@ final class MatchShutdownCoordinator {
         }
         DetachedMatchCleanup detached = pending.session == null ? null : pending.session.detachedShutdownCleanup();
         try {
+            manager.observerCoordinator.evacuateMatch(pending.matchId);
             manager.worldHost.release(pending.runtimeMap);
         } catch (RuntimeException exception) {
             return new FailedStartCleanupAttempt(false, appendFailure(failure, exception));

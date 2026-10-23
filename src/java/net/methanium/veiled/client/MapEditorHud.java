@@ -45,7 +45,9 @@ public final class MapEditorHud {
                 : Component.translatable("hud.veiled.map_editor.editing", MapEditorTargetText.label(selected)));
             boolean pointing = ClientMapEditorState.pointing();
             lines.add(Component.translatable(pointing ? "hud.veiled.map_editor.pointing_enabled" : "hud.veiled.map_editor.pointing_disabled"));
-            lines.add(Component.translatable(pointing ? "hud.veiled.map_editor.disable_pointing_hint" : "hud.veiled.map_editor.enable_pointing_hint"));
+            lines.add(Component.translatable(pointing ? "hud.veiled.map_editor.disable_pointing_hint" : "hud.veiled.map_editor.enable_pointing_hint",
+                VeiledKeyMappings.pointingKeyLabel()));
+            lines.add(Component.translatable("hud.veiled.map_editor.teleport_hint", MapEditorTools.teleportKeyLabel()));
             lines.add(Component.translatable(pointing ? "hud.veiled.map_editor.define_target_hint" : "hud.veiled.map_editor.normal_interaction_hint"));
             int y = 8;
             for (Component line : lines) {

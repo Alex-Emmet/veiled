@@ -6,6 +6,10 @@ plugins {
 repositories {
 	mavenCentral()
 	maven {
+		url = uri("https://jitpack.io")
+		content { includeGroup "com.github.CrashSystemZ" }
+	}
+	maven {
 		name = "RedlanceMinecraft"
 		url = uri("https://repo.redlance.org/public")
 	}
@@ -83,6 +87,9 @@ dependencies {
 	runtimeOnly "maven.modrinth:simple-voice-chat:fabric-${project.voicechat_version}"
 	runtimeOnly "de.maxhenkel.voicechat:voicechat-api:${project.voicechat_api_version}:fabric-stub"
 	clientRuntimeOnly "maven.modrinth:sound-physics-remastered:${project.sound_physics_version}"
+	// Minecraft supplies jDRPC's Gson, SLF4J API, and Commons Lang runtime dependencies.
+	clientImplementation("com.github.CrashSystemZ:jDRPC:v1.0.0") { transitive = false }
+	include("com.github.CrashSystemZ:jDRPC:v1.0.0") { transitive = false }
 
 	testImplementation "net.fabricmc:fabric-loader-junit:${project.loader_version}"
 }

@@ -16,9 +16,10 @@ public final class AcousticRuntime {
     private static final Map<ServerLevel, java.lang.ref.WeakReference<AcousticRuntime>> runtimes = new java.util.WeakHashMap<>();
     private final ServerLevel level;
     private final AcousticTopology topology;
-    private final PortalStateTracker portals;
-    private final AcousticPlayerLocator locator;
-    private final AcousticPathfinder pathfinder;
+    private AcousticTopology runtimeTopology;
+    private PortalStateTracker portals;
+    private AcousticPlayerLocator locator;
+    private AcousticPathfinder pathfinder;
     private final IndexedAcousticPathfinder indexedPathfinder = new IndexedAcousticPathfinder();
     private IndexedAcousticTraversal indexedTraversal;
     private long traversalRevision = -1;
@@ -26,6 +27,7 @@ public final class AcousticRuntime {
     private final AcousticSearchMode searchMode;
     private final AcousticFieldScheduler scheduler;
     private boolean released;
+    private final Set<BlockPos> geometryChanges = new HashSet<>();
     private AcousticMode mode = AcousticMode.DAY;
     private final Map<AcousticFieldKey, IndexedAcousticDistanceField> fields = new java.util.LinkedHashMap<>(16, .75f, true);
     private static final long CACHE_BYTES = 32L * 1024 * 1024;
@@ -37,6 +39,13 @@ public final class AcousticRuntime {
         + ", pending=" + (scheduler == null ? 0 : scheduler.pendingCount()) + ", mode=" + searchMode; }
     private volatile AcousticVoiceSnapshot voiceSnapshot = AcousticVoiceSnapshot.empty();
     private long audioPendingSince;
+    private Set<UUID> ordinaryObservers = Set.of();
+    private Set<UUID> adminObservers = Set.of();
+
+    private void publishVoice() {
+        VeiledVoiceRouting.publish(new net.methanium.veiled.voice.MatchVoiceRoutingSnapshot(
+            voiceSnapshot.participants(), ordinaryObservers, adminObservers, voiceSnapshot.audible(), voiceSnapshot.pendingSources()));
+    }
 
     public AcousticRuntime(ServerLevel level, AcousticTopology topology) {
         this(level, topology, AcousticSearchMode.SYNCHRONOUS_INDEXED, Runnable::run);
@@ -44,6 +53,7 @@ public final class AcousticRuntime {
     public AcousticRuntime(ServerLevel level, AcousticTopology topology, AcousticSearchMode searchMode, java.util.concurrent.Executor worker) {
         this.level = level;
         this.topology = topology;
+        runtimeTopology = topology;
         this.searchMode = searchMode;
         portals = new PortalStateTracker(level, topology);
         var traversal = new AcousticTraversal(topology, portals);
@@ -69,6 +79,44 @@ public final class AcousticRuntime {
         if (runtime != null) runtime.release();
         else runtimes.remove(level);
     }
+
+    public static void geometryChanging(ServerLevel level, BlockPos pos) {
+        var reference = runtimes.get(level);
+        var runtime = reference == null ? null : reference.get();
+        if (runtime == null || runtime.released || runtime.topology.grid().index(pos) < 0) return;
+        runtime.geometryChanges.add(pos.immutable());
+        runtime.fields.clear();
+        runtime.fieldBytes = 0;
+        if (runtime.scheduler != null) runtime.scheduler.cancelPending();
+        runtime.voiceSnapshot = new AcousticVoiceSnapshot(runtime.voiceSnapshot.participants(), Map.of());
+        runtime.publishVoice();
+    }
+
+    private void rebuildRuntimeGeometry() {
+        if (geometryChanges.isEmpty()) return;
+        var grid = runtimeTopology.grid().mutableCopy();
+        var descriptors = new java.util.ArrayList<>(runtimeTopology.portals());
+        var classifier = new AcousticClassifier();
+        for (var pos : geometryChanges) {
+            var state = level.getBlockState(pos);
+            var type = classifier.classify(state);
+            grid.set(grid.index(pos), type);
+            descriptors.removeIf(portal -> portal.position().equals(pos));
+            if (type == AcousticCellType.PORTAL) descriptors.add(PortalDescriptor.capture(pos, state));
+        }
+        runtimeTopology = topology.withRuntimeGeometry(grid, descriptors);
+        portals = new PortalStateTracker(level, runtimeTopology);
+        refreshResolvers();
+        traversalRevision = -1;
+        geometryChanges.clear();
+    }
+
+    private void refreshResolvers() {
+        var effective = mode == AcousticMode.NIGHT ? topology : runtimeTopology;
+        var traversal = new AcousticTraversal(effective, portals);
+        locator = new AcousticPlayerLocator(effective, traversal);
+        pathfinder = new AcousticPathfinder(traversal);
+    }
     public void release() {
         if (!level.getServer().isSameThread()) throw new IllegalStateException("Acoustic release requires the server thread");
         if (released) return;
@@ -84,38 +132,51 @@ public final class AcousticRuntime {
     }
 
     public void tick(Collection<ServerPlayer> players, AcousticMode nextMode) {
+        tick(players, java.util.List.of(), java.util.List.of(), nextMode);
+    }
+
+    public void tick(Collection<ServerPlayer> players, Collection<ServerPlayer> observers,
+            Collection<ServerPlayer> administrators, AcousticMode nextMode) {
+        ordinaryObservers = observers.stream().map(ServerPlayer::getUUID).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        adminObservers = administrators.stream().map(ServerPlayer::getUUID).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        var receivers = new java.util.ArrayList<>(players);
+        receivers.addAll(observers);
+        receivers.addAll(administrators);
         try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
                 net.methanium.veiled.debug.performance.PerformanceStage.ACOUSTIC_RUNTIME_TICK)) {
-            update(players, nextMode);
+            update(players, receivers, nextMode);
         }
     }
 
-    private void update(Collection<ServerPlayer> players, AcousticMode nextMode) {
+    private void update(Collection<ServerPlayer> players, Collection<ServerPlayer> receivers, AcousticMode nextMode) {
         if (!level.getServer().isSameThread()) throw new IllegalStateException("Acoustic tick requires the server thread");
         if (released) return;
+        rebuildRuntimeGeometry();
         if (mode != nextMode) {
             mode = nextMode;
+            refreshResolvers();
+            traversalRevision = -1;
             fields.clear();
             if (scheduler != null) scheduler.cancelPending();
             fieldBytes = 0;
             Set<UUID> participants = new HashSet<>();
             players.forEach(player -> participants.add(player.getUUID()));
             voiceSnapshot = new AcousticVoiceSnapshot(participants, Map.of());
-            VeiledVoiceRouting.publish(voiceSnapshot);
+            publishVoice();
         }
         portals.tick();
         if (traversalRevision != portals.revision()) {
             if (scheduler != null) scheduler.cancelPending();
             fields.clear(); fieldBytes = 0;
             voiceSnapshot = new AcousticVoiceSnapshot(voiceSnapshot.participants(), Map.of());
-            VeiledVoiceRouting.publish(voiceSnapshot);
-            indexedTraversal = new IndexedAcousticTraversal(topology, portals);
+            publishVoice();
+            indexedTraversal = new IndexedAcousticTraversal(mode == AcousticMode.NIGHT ? topology : runtimeTopology, portals);
             traversalRevision = portals.revision();
         }
         locations.clear();
         Set<UUID> participants = new HashSet<>();
-        for (ServerPlayer player : players) {
-            participants.add(player.getUUID());
+        players.forEach(player -> participants.add(player.getUUID()));
+        for (ServerPlayer player : receivers) {
             if (player.level() != level) continue;
             AcousticLocation location = locator.locate(player, mode);
             if (location == null) continue;
@@ -128,7 +189,9 @@ public final class AcousticRuntime {
         }
         locator.retainPlayers(locations.keySet());
         Set<AcousticFieldKey> current = new HashSet<>();
-        locations.values().forEach(location -> current.add(fieldKey(location)));
+        locations.forEach((id, location) -> {
+            if (participants.contains(id) || adminObservers.contains(id)) current.add(fieldKey(location));
+        });
         // Keep active fields in this tick even when the retained LRU budget cannot hold all sources.
         Map<AcousticFieldKey, IndexedAcousticDistanceField> activeFields = new HashMap<>();
         for (var key : current) {
@@ -146,10 +209,10 @@ public final class AcousticRuntime {
                 net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
                     net.methanium.veiled.debug.performance.PerformanceCounter.ACOUSTIC_CACHE_MISSES, 1);
                 if (scheduler != null) {
-                    scheduler.request(new AcousticFieldRequest(key, topology.grid(), indexedTraversal));
+                    scheduler.request(new AcousticFieldRequest(key, runtimeTopology.grid(), indexedTraversal));
                     continue;
                 }
-                field = indexedPathfinder.search(topology.grid(), indexedTraversal, key.sourceIndex(), key.medium(), key.mode());
+                field = indexedPathfinder.search(runtimeTopology.grid(), indexedTraversal, key.sourceIndex(), key.medium(), key.mode());
                 retainField(key, field);
             }
             activeFields.put(key, field);
@@ -157,6 +220,7 @@ public final class AcousticRuntime {
         Map<UUID, Set<UUID>> audible = new HashMap<>();
         Set<UUID> pendingSources = new HashSet<>();
         locations.forEach((speaker, source) -> {
+            if (!participants.contains(speaker) && !adminObservers.contains(speaker)) return;
             var field = activeFields.get(fieldKey(source));
             Set<UUID> listeners = new HashSet<>();
             if (field == null) { pendingSources.add(speaker); audible.put(speaker, listeners); return; }
@@ -172,7 +236,7 @@ public final class AcousticRuntime {
         voiceSnapshot = new AcousticVoiceSnapshot(participants, audible, pendingSources);
         net.methanium.veiled.debug.performance.PerformanceRegistry.shared.gauge(
             net.methanium.veiled.debug.performance.PerformanceGauge.ACOUSTIC_FIELD_CACHE_BYTES, metricOwner, fieldBytes);
-        VeiledVoiceRouting.publish(voiceSnapshot);
+        publishVoice();
         boolean incomplete = activeFields.size() < current.size();
         if (incomplete) {
             if (audioPendingSince == 0) audioPendingSince = System.nanoTime();
@@ -215,7 +279,7 @@ public final class AcousticRuntime {
             net.methanium.veiled.debug.performance.PerformanceCounter.ACOUSTIC_INCOMPLETE_SNAPSHOTS, 1);
         // Invalidate before the world mutation, so the voice thread cannot authorize a stale route.
         voiceSnapshot = new AcousticVoiceSnapshot(voiceSnapshot.participants(), Map.of(), voiceSnapshot.participants());
-        VeiledVoiceRouting.publish(voiceSnapshot);
+        publishVoice();
     }
     public AcousticMode mode() { return mode; }
     public AcousticVoiceSnapshot voiceSnapshot() { return voiceSnapshot; }

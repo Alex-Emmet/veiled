@@ -10,4 +10,6 @@ public interface WorldCollisionAdapter {
     /** Directed passage queries may account for doors opened from the approach side. */
     default List<AABB> collisions(AABB bounds, Vec3 from, Vec3 to) { return collisions(bounds); }
     default boolean safeSupport(AABB bounds) { return true; }
+    /** Navigation treats the entire ladder block as a climbable volume. */
+    default boolean climbable(Vec3 feet) { return false; }
 }

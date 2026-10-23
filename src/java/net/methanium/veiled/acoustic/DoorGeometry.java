@@ -9,24 +9,12 @@ import net.minecraft.world.level.block.state.BlockState;
 public final class DoorGeometry {
     private DoorGeometry() {}
 
-    /** Select facing by the closed collision plate, preserving half, hinge and material properties. */
-    public static BlockState boundaryState(BlockState state, Direction exterior) {
-        return state.setValue(DoorBlock.FACING, alignedFacing(state, exterior))
-            .setValue(DoorBlock.OPEN, false);
-    }
-
-    public static Direction alignedFacing(BlockState state, Direction exterior) {
-        if (!(state.getBlock() instanceof DoorBlock)) throw new IllegalArgumentException("Block is not a door");
-        if (!exterior.getAxis().isHorizontal()) throw new IllegalArgumentException("Door exterior must be horizontal");
+    /** Checks the closed collision axis without changing the state or requiring a particular side. */
+    public static boolean closesBoundaryAxis(BlockState state, Direction referenceFace) {
+        if (!(state.getBlock() instanceof DoorBlock)) return false;
+        if (!referenceFace.getAxis().isHorizontal()) return false;
         var closed = state.setValue(DoorBlock.OPEN, false);
-        for (var facing : Direction.Plane.HORIZONTAL) {
-            if (blockedFace(closed.setValue(DoorBlock.FACING, facing)) == exterior) return facing;
-        }
-        throw new IllegalArgumentException("No physical door facing represents " + exterior);
-    }
-
-    public static BlockState alignedState(BlockState state, Direction exterior) {
-        return state.setValue(DoorBlock.FACING, alignedFacing(state, exterior));
+        return blockedFace(closed).getAxis() == referenceFace.getAxis();
     }
 
     public static Direction blockedFace(BlockState state) {

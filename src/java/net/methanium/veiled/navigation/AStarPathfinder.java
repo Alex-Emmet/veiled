@@ -13,7 +13,7 @@ import net.minecraft.world.phys.Vec3;
 
 public final class AStarPathfinder {
     private record Candidate(Vec3 point, double cost, double estimate) {}
-    private record Link(Vec3 previous, List<Vec3> passage) {}
+    private record Link(Vec3 previous, List<Vec3> passage, TraversalType traversal) {}
     private static final double STEP = 0.5;
     private final NavigationSettings settings;
 
@@ -52,12 +52,14 @@ public final class AStarPathfinder {
             for (Vec3 next : neighbors) {
                 if (closed.contains(next) || Math.abs(next.y - origin.y) > settings.verticalRange()) continue;
                 if (Math.abs(next.x - origin.x) > settings.searchRadius() || Math.abs(next.z - origin.z) > settings.searchRadius()) continue;
-                List<Vec3> passage = evaluator.passage(point, next);
+                var walk = evaluator.walk(point, next);
+                var traversal = walk.isPresent() ? TraversalType.WALK : TraversalType.JUMP;
+                List<Vec3> passage = walk.or(() -> evaluator.jump(point, next)).orElse(List.of());
                 if (passage.isEmpty()) continue;
                 double cost = current.cost() + point.distanceTo(next) + Math.max(0, next.y - point.y) * 0.5;
                 if (cost >= costs.getOrDefault(next, Double.POSITIVE_INFINITY)) continue;
                 costs.put(next, cost);
-                links.put(next, new Link(point, passage));
+                links.put(next, new Link(point, passage, traversal));
                 open.add(new Candidate(next, cost, cost + heuristic(next, destination)));
             }
         }
@@ -69,18 +71,22 @@ public final class AStarPathfinder {
     }
 
     private NavigationRoute route(Vec3 goal, Map<Vec3, Link> links) {
-        List<List<Vec3>> pieces = new ArrayList<>();
+        List<Link> pieces = new ArrayList<>();
         Vec3 point = goal;
         while (links.containsKey(point)) {
             Link link = links.get(point);
-            pieces.add(link.passage());
+            pieces.add(link);
             point = link.previous();
         }
         Collections.reverse(pieces);
         List<Vec3> points = new ArrayList<>();
+        List<TraversalType> segments = new ArrayList<>();
         points.add(point);
-        pieces.forEach(points::addAll);
+        for (var piece : pieces) {
+            points.addAll(piece.passage());
+            segments.addAll(java.util.Collections.nCopies(piece.passage().size(), piece.traversal()));
+        }
         if (points.size() > NavigationRoute.MAX_WAYPOINTS) return NavigationRoute.EMPTY;
-        return new NavigationRoute(points);
+        return new NavigationRoute(points, segments);
     }
 }

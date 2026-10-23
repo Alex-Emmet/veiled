@@ -35,7 +35,7 @@ public final class NavigationPathRenderer {
                 || view.phase() != payload.phase()) return false;
         PositionView a = payload.destination();
         PositionView b = view.requiredPosition();
-        return b.arrivalTicksRemaining() > 0 && a.kind() == b.kind() && a.levelId().equals(b.levelId())
+        return !b.atRequiredPosition() && a.kind() == b.kind() && a.levelId().equals(b.levelId())
             && a.x() == b.x() && a.y() == b.y() && a.z() == b.z() && a.radius() == b.radius();
     }
 

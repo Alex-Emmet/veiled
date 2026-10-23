@@ -350,7 +350,7 @@ final class MatchStartupCoordinator {
                 IssueSeverity.WARNING, "player.roster.offline_explicit", "players",
                     List.of(roster.names().getOrDefault(participant, participant.toString()))));
         }
-        if (manager.shutdown.pendingFailedStartCleanup != null) issues.add(error("game.cleanup.pending", "runtime"));
+        if (manager.shutdown.hasPendingCleanup()) issues.add(error("game.cleanup.pending", "runtime"));
         if (pendingMatchStart != null) issues.add(error("game.start.pending", "runtime"));
         if (!manager.previews.pendingPreviews.isEmpty()) issues.add(error("map.preview.pending", "runtime"));
         if (!manager.previews.mapPreviews.isEmpty()) issues.add(error("map.preview.active", "runtime"));

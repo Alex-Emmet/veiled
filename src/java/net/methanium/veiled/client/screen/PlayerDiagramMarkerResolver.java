@@ -15,6 +15,21 @@ import net.methanium.veiled.network.view.PublicActionKind;
 final class PlayerDiagramMarkerResolver {
     private PlayerDiagramMarkerResolver() {}
 
+    static List<DiagramMarker> resolvePublic(net.methanium.veiled.network.view.PublicMatchView view, UUID playerId) {
+        var markers = new ArrayList<DiagramMarker>();
+        if (playerId.equals(view.meeting().currentNominee()) && switch (view.meeting().state()) {
+                case NOMINATION_PENDING, RETURNING_TO_SEATS, VOTING -> true;
+                default -> false;
+            }) markers.add(new DiagramMarker(DiagramMarkerType.NOMINATED, DiagramMarkerSource.PUBLIC_NOMINATION));
+        for (var action : view.publicActions()) {
+            if (action.kind() != PublicActionKind.PLAYER_ACTION || action.round() != view.round()
+                    || ActionPresentationRegistry.byId(action.presentationId()).publicSentenceKey().isBlank()
+                    || !action.target().players().contains(playerId)) continue;
+            markers.add(new DiagramMarker(DiagramMarkerType.fromPresentationId(action.presentationId()), DiagramMarkerSource.PUBLIC_ACTION));
+        }
+        return normalize(markers);
+    }
+
     static List<DiagramMarker> resolve(PlayerGameView view, DiagramPlayer occupant,
             DiagramInteractionSnapshot interaction, UUID hoveredPlayer) {
         UUID playerId = occupant.player().id();

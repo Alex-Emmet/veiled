@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.UUID;
 
@@ -183,7 +184,7 @@ class MeetingMovementTimingTest {
         session.beginMeetingForTesting(100);
         session.onMeetingFinished();
         assertEquals(MatchPhase.RETURN_HOME, session.phase());
-        assertEquals("splash.veiled.return_home.title", host.publicSplashes.getLast().title());
+        assertTrue(host.publicSplashes.isEmpty());
         long deadline = 100 + session.config().returnHomeTicks();
         for (var player : session.players()) {
             assertEquals(deadline, session.positionController().transition(player.id()).deadlineTick());

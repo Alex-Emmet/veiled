@@ -56,6 +56,19 @@ public final class MatchViewPublisher implements MatchViews {
         for (GamePlayer player : session.players()) publish(player.id());
     }
 
+    public void publishObservers(java.util.Collection<ServerPlayer> observers) {
+        if (observers.isEmpty()) return;
+        if (shared == null || session.currentTick() - shared.sampledTick() >= 20
+                || observers.stream().anyMatch(player -> !deliveredPublic.containsKey(player.getUUID()))) rebuildPublic();
+        for (ServerPlayer observer : observers) {
+            if (java.util.Objects.equals(deliveredPublic.get(observer.getUUID()), shared.revision())) continue;
+            ServerPlayNetworking.send(observer, new net.methanium.veiled.network.payload.ObserverMatchViewPayload(shared));
+            deliveredPublic.put(observer.getUUID(), shared.revision());
+        }
+    }
+
+    public void forgetObserver(UUID id) { deliveredPublic.remove(id); }
+
     public String diagnostics() { return "revision=" + revision + ", public=" + publicSnapshots + ", private=" + privateSnapshots; }
 
     private void rebuildPublic() {

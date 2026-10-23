@@ -21,6 +21,7 @@ public final class PositionController {
 
     private final Map<UUID, PositionTransition>
         transitions = new HashMap<>();
+    private final Map<UUID, Boolean> compliance = new HashMap<>();
 
     public PositionController(GameConfig config, PlayerMovementPort movement, Consumer<UUID> assignmentChanged) {
         this.config = config;
@@ -33,6 +34,7 @@ public final class PositionController {
         PositionAssignment assignment
     ) {
         assignments.put(player, assignment);
+        compliance.put(player, atAssignment(player));
         transitions.remove(player);
         movement.clearValidPosition(player);
         if (movement.online(player) && movement.inside(player, assignment.constraint())) movement.rememberValidPosition(player);
@@ -45,6 +47,7 @@ public final class PositionController {
         PositionTiming timing
     ) {
         assignments.put(player, assignment);
+        compliance.put(player, atAssignment(player));
         movement.clearValidPosition(player);
         transitions.put(player, new PositionTransition(
             TickMath.deadline(tick, timing.arrivalTicks())
@@ -60,6 +63,12 @@ public final class PositionController {
 
     public PositionTransition transition(UUID player) {
         return transitions.get(player);
+    }
+
+    public boolean atAssignment(UUID playerId) {
+        PositionAssignment assignment = assignments.get(playerId);
+        return assignment != null && movement.online(playerId)
+            && movement.inside(playerId, assignment.constraint());
     }
 
     public void lockAllCurrentAssignments(PositionLockMode mode) {
@@ -92,30 +101,36 @@ public final class PositionController {
         for (var entry : assignments.entrySet()) {
             UUID playerId = entry.getKey();
             PositionAssignment assignment = entry.getValue();
-            if (!movement.online(playerId)) continue;
-            if (movement.inside(playerId, assignment.constraint())) {
-                movement.rememberValidPosition(playerId);
-                if (transitions.remove(playerId) != null) assignmentChanged.accept(playerId);
-                continue;
-            }
-
-            if (assignment.lockMode() == PositionLockMode.HARD) {
-                transitions.remove(playerId);
-                movement.restoreLastValidPosition(playerId, assignment.target());
-                continue;
-            }
-
-            PositionTransition transition = transitions.get(playerId);
-            // Explicit arrival transitions still run when return-home movement is otherwise free.
-            if (transition == null) {
-                if (assignment.lockMode() == PositionLockMode.CORRECTIVE) beginCorrection(playerId, currentTick);
-                continue;
-            }
-            if (currentTick >= transition.deadlineTick()) {
-                movement.teleport(playerId, assignment.target());
-                transitions.remove(playerId);
+            PositionTransition before = transitions.get(playerId);
+            tickAssignment(playerId, assignment, currentTick);
+            boolean inside = atAssignment(playerId);
+            Boolean previous = compliance.put(playerId, inside);
+            if (!java.util.Objects.equals(previous, inside)
+                    || !java.util.Objects.equals(before, transitions.get(playerId))) {
                 assignmentChanged.accept(playerId);
             }
+        }
+    }
+
+    private void tickAssignment(UUID playerId, PositionAssignment assignment, long currentTick) {
+        if (!movement.online(playerId)) return;
+        if (movement.inside(playerId, assignment.constraint())) {
+            movement.rememberValidPosition(playerId);
+            transitions.remove(playerId);
+            return;
+        }
+        if (assignment.lockMode() == PositionLockMode.HARD) {
+            transitions.remove(playerId);
+            movement.restoreLastValidPosition(playerId, assignment.target());
+            return;
+        }
+        PositionTransition transition = transitions.get(playerId);
+        // Explicit arrival transitions still run when return-home movement is otherwise free.
+        if (transition == null) {
+            if (assignment.lockMode() == PositionLockMode.CORRECTIVE) beginCorrection(playerId, currentTick);
+        } else if (currentTick >= transition.deadlineTick()) {
+            movement.teleport(playerId, assignment.target());
+            transitions.remove(playerId);
         }
     }
 
@@ -123,7 +138,6 @@ public final class PositionController {
         transitions.put(playerId, new PositionTransition(
             TickMath.deadline(tick, config.positionCorrectionGraceTicks())
         ));
-        assignmentChanged.accept(playerId);
     }
 
     public boolean allConnectedPlayersInside(Collection<GamePlayer> players) {
@@ -178,6 +192,7 @@ public final class PositionController {
         assignments.keySet().forEach(movement::clearValidPosition);
         assignments.clear();
         transitions.clear();
+        compliance.clear();
     }
 
 }

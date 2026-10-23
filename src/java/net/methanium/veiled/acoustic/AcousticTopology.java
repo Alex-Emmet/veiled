@@ -48,6 +48,26 @@ public final class AcousticTopology {
         portals = source.portals; portalsByPos = source.portalsByPos; publishedGeometry = source.publishedGeometry;
         navigation = source.navigation; navigationRequired = source.navigationRequired; matchTemplateRequired = true;
     }
+
+    /** Runtime edits affect day propagation only. Published night rooms and boundaries remain authoritative. */
+    AcousticTopology withRuntimeGeometry(AcousticGrid runtimeGrid, List<PortalDescriptor> runtimePortals) {
+        return new AcousticTopology(this, runtimeGrid, runtimePortals);
+    }
+
+    private AcousticTopology(AcousticTopology source, AcousticGrid runtimeGrid, List<PortalDescriptor> runtimePortals) {
+        grid = runtimeGrid;
+        grid.seal();
+        nightRooms = source.nightRooms;
+        roomBorders = source.roomBorders;
+        portals = List.copyOf(runtimePortals);
+        var lookup = new HashMap<Long, PortalDescriptor>();
+        portals.forEach(portal -> lookup.put(portal.position().asLong(), portal));
+        portalsByPos = Map.copyOf(lookup);
+        publishedGeometry = source.publishedGeometry;
+        navigation = source.navigation;
+        navigationRequired = source.navigationRequired;
+        matchTemplateRequired = source.matchTemplateRequired;
+    }
     public AcousticTopology requiringMatchTemplate() { return new AcousticTopology(this); }
     public boolean requiresMatchTemplate() { return matchTemplateRequired; }
     public AcousticTopology withNavigation(net.methanium.veiled.navigation.NavigationGraph graph) {

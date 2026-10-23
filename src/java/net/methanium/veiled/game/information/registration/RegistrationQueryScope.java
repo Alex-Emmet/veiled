@@ -19,6 +19,11 @@ public final class RegistrationQueryScope {
         this.observer = observer;
     }
 
+    /**
+     * Resolves one complete registration identity using the session's random source.
+     * The result is cached within this query scope, so repeated checks of the subject
+     * observe the same role, archetype and team. Independent scopes may resolve differently.
+     */
     public RegistrationIdentity resolve(UUID subject) {
         RegistrationIdentity cached = cache.get(subject);
         if (cached != null) return cached;

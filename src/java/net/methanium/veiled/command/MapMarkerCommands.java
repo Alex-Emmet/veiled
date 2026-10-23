@@ -15,7 +15,8 @@ final class MapMarkerCommands {
 
     static void addTo(LiteralArgumentBuilder<CommandSourceStack> root) {
         for (String operation : java.util.List.of("goto", "move", "resize", "rotate")) {
-            var branch = Commands.literal(operation).requires(CommandAccess::administratorPlayer);
+            var branch = Commands.literal(operation).requires(operation.equals("goto")
+                ? CommandAccess::canInspectEditor : CommandAccess::canModifyEditor);
             for (String kind : java.util.List.of("day", "meeting", "house", "seat", "execution")) {
                 var marker = Commands.literal(kind);
                 boolean indexed = !kind.equals("day") && !kind.equals("meeting");
@@ -33,7 +34,7 @@ final class MapMarkerCommands {
             }
             root.then(branch);
         }
-        root.then(Commands.literal("nearest").requires(CommandAccess::administratorPlayer).executes(context ->
+        root.then(Commands.literal("nearest").requires(CommandAccess::canInspectEditor).executes(context ->
             CommandRunner.run(context, "Find nearest marker", () -> {
                 var source = context.getSource();
                 var player = source.getPlayerOrException();

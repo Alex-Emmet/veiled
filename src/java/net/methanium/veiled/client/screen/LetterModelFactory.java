@@ -129,6 +129,10 @@ final class LetterModelFactory {
                 + result.winningTeam().toLowerCase(java.util.Locale.ROOT)).withStyle(
                     net.methanium.veiled.client.VeiledRoleText.teamColor(result.winningTeam()))))));
         paragraphs.add(new LetterParagraph(List.of(LetterText.translated(result.descriptionTranslationKey()))));
+        for (var announcement : result.publicDeathAnnouncements()) {
+            paragraphs.add(new LetterParagraph(List.of(LetterSpan.text(net.minecraft.network.chat.Component.translatable(
+                announcement.titleTranslationKey(), net.minecraft.network.chat.Component.literal(announcement.argument()))))));
+        }
         for (var player : result.players()) {
             var status = LetterSpan.text(net.minecraft.network.chat.Component.translatable(
                 player.alive() ? "status.veiled.alive" : "status.veiled.dead").withStyle(

@@ -47,6 +47,21 @@ public final class EditorPanelClientGameTest implements FabricClientGameTest {
             context.waitFor(client -> client.gui.screen() instanceof CreativeModeInventoryScreen);
             context.runOnClient(client -> {
                 client.gui.setScreen(null);
+                var mapping = java.util.Arrays.stream(client.options.keyMappings)
+                    .filter(key -> key.getName().equals("key.veiled.nominate")).findFirst().orElseThrow();
+                var original = mapping.saveString();
+                try {
+                    mapping.setKey(com.mojang.blaze3d.platform.InputConstants.getKey("key.keyboard.p"));
+                    var hint = Component.translatable("hud.veiled.map_editor.enable_pointing_hint", VeiledKeyMappings.pointingKeyLabel());
+                    if (!hint.getString().contains(mapping.getTranslatedKeyMessage().getString()) || hint.getString().startsWith("N ·"))
+                        throw new AssertionError("Editor hint ignored the remapped pointing key");
+                    mapping.setKey(com.mojang.blaze3d.platform.InputConstants.UNKNOWN);
+                    if (!VeiledKeyMappings.pointingKeyLabel().getString().equals(mapping.getTranslatedKeyMessage().getString()))
+                        throw new AssertionError("Unbound pointing hint fell back to the default key");
+                } finally {
+                    mapping.setKey(com.mojang.blaze3d.platform.InputConstants.getKey(original));
+                    net.minecraft.client.KeyMapping.resetMapping();
+                }
                 ClientMapEditorState.select(EditorTarget.daySpawn());
                 net.minecraft.client.KeyMapping.click(com.mojang.blaze3d.platform.InputConstants.getKey(
                     new net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_N, 0, 0)));
@@ -76,6 +91,13 @@ public final class EditorPanelClientGameTest implements FabricClientGameTest {
                 panel.setFocused(field);
                 field.setValue("Unfinished local HN draft");
                 field.setCursorPosition(5);
+                click(panel, "screen.veiled.map_editor.tab.save");
+                for (String key : List.of("save_draft", "save_draft_exit", "save", "save_exit"))
+                    if (button(panel, "screen.veiled.map_editor." + key).active)
+                        throw new AssertionError("Pending name must block " + key);
+                click(panel, "screen.veiled.map_editor.tab.rules");
+                panel.setFocused(firstField(panel));
+                firstField(panel).setCursorPosition(5);
                 panel.onClose();
                 if (ClientMapEditorState.view() == null || !ClientMapEditorState.view().sessionId().equals(session))
                     throw new AssertionError("Closing the panel released the editor session");
@@ -143,7 +165,9 @@ public final class EditorPanelClientGameTest implements FabricClientGameTest {
             context.runOnClient(client -> {
                 var panel = ClientMapEditorState.panel(); panel.tick();
                 click(panel, "screen.veiled.map_editor.tab.save");
-                click(panel, "screen.veiled.map_editor.save_draft");
+                if (!button(panel, "screen.veiled.map_editor.save_draft").active)
+                    throw new AssertionError("Acknowledged field still blocks saving");
+                revealAndClick(panel, "screen.veiled.map_editor.save_draft");
             });
             context.waitFor(client -> !ClientMapEditorState.view().saving() && !ClientMapEditorState.view().dirty());
             world.runOnServer(server -> ServerRuntime.get(server).mapAdmin().addSlot(server.getPlayerList().getPlayers().getFirst()));

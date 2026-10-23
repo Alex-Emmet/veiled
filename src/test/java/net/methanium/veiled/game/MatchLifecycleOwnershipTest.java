@@ -17,6 +17,31 @@ import net.methanium.veiled.server.HandStateService;
 
 class MatchLifecycleOwnershipTest {
     @Test
+    void matchCompletionRetainsPublicDeathsWithoutDisclosingConcealedEventsEarly() {
+        GameSession session = TestSessionFactory.createConfiguredRoles("imp", "chef", "soldier", "monk");
+        var victim = session.players().stream().filter(player -> player.role().definition().id().equals("imp"))
+            .findFirst().orElseThrow();
+        session.beginInitialNightForTesting(0);
+        assertTrue(session.executePlayerRecord(victim.id()).died());
+        assertTrue(session.publicDeathAnnouncements().isEmpty());
+
+        session.beginGameEnd();
+        var announcements = session.publicDeathAnnouncements();
+        assertEquals(1, announcements.size());
+        assertEquals("splash.veiled.public_death.single", announcements.getFirst().titleTranslationKey());
+        assertEquals(session.playerName(victim.id()), announcements.getFirst().argument());
+        session.announceDeaths();
+        assertEquals(announcements, session.publicDeathAnnouncements());
+        session.checkWinConditions();
+        var result = new net.methanium.veiled.network.PlayerViewService().buildPublic(session, 1).result();
+        org.junit.jupiter.api.Assertions.assertNotNull(result);
+        assertEquals(announcements, result.publicDeathAnnouncements());
+        session.tick(session.currentTick() + session.config().gameEndTicks());
+        assertTrue(session.finished());
+        assertEquals(announcements, result.publicDeathAnnouncements());
+    }
+
+    @Test
     void gameEndExpiresWithoutShuttingDownSession() {
         GameSession session = TestSessionFactory.create(1);
         session.beginGameEnd();
