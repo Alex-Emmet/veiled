@@ -93,7 +93,7 @@ final class AcousticDiagnostics {
             "proximity allowed: " + metrics.proximityAllowed(),
             "proximity cancelled: " + metrics.proximityCancelled(),
             "bypass cancelled: " + metrics.bypassCancelled(),
-            "unhandled match events: " + metrics.unhandledMatchEvents(),
-            "last unhandled source: " + metrics.lastUnhandledSource());
+            "unknown match source cancelled: " + metrics.unknownMatchSourceCancelled(),
+            "last unknown match source: " + metrics.lastUnknownMatchSource());
     }
 }

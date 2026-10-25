@@ -45,8 +45,10 @@ class PlayerGameViewCodecTest {
                 new TableLayoutView(8, 2), new MeetingPublicView(MeetingState.DISCUSSION, null, List.of(nominee), 852, 0),
                 new PrivateVoteView(false, 0), new ClientTimingView(60, 20),
                 new GameResultView("GOOD", "test", "test", List.of(), List.of(
-                    new net.methanium.veiled.game.presentation.PublicDeathAnnouncement("splash.veiled.public_death.single", "Alice"))),
-                List.of(), List.of(), -1);
+                    new net.methanium.veiled.game.presentation.PublicDeathAnnouncement("splash.veiled.public_death.single", "Alice")), List.of(
+                    new net.methanium.veiled.game.presentation.PublicDeclaration(1, 3, "heretic", "", "role.veiled.monk"))),
+                List.of(), List.of(), -1, List.of(
+                    new net.methanium.veiled.game.presentation.PublicDeclaration(1, 3, "heretic", "", "role.veiled.monk")));
             RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
             try {
                 PlayerGameViewCodec.CODEC.encode(buffer, original);

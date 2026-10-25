@@ -218,7 +218,7 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
         var client = net.minecraft.client.Minecraft.getInstance();
         var reference = ClientBookReferenceState.view();
         var result = new net.methanium.veiled.network.view.GameResultView("GOOD", "test", "screen.veiled.result.title",
-            List.of(new net.methanium.veiled.network.view.FinalPlayerView(client.player.getUUID(), "VeiledTest", "chef", "imp", false)), List.of());
+            List.of(new net.methanium.veiled.network.view.FinalPlayerView(client.player.getUUID(), "VeiledTest", "chef", "imp", false)), List.of(), List.of());
         var view = new net.methanium.veiled.network.view.PlayerGameView(java.util.UUID.randomUUID(), client.player.getUUID(),
             net.methanium.veiled.game.MatchPhase.GAME_END, 1, 0, reference.roles().getFirst(), List.of(), true, false, 0,
             List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), reference.baseRoster(), null, null, null, null, null, result);

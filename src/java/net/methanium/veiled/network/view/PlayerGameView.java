@@ -42,9 +42,11 @@ public record PlayerGameView(
     GameResultView result,
     List<String> privateHitmanTargetRoleIds,
     List<String> privateHitmanCompletedRoleIds,
-    int privateHunterTrophies
+    int privateHunterTrophies,
+    List<net.methanium.veiled.game.presentation.PublicDeclaration> publicDeclarations
 ) {
     public PlayerGameView {
+        publicDeclarations = List.copyOf(publicDeclarations);
         privateHitmanTargetRoleIds = List.copyOf(privateHitmanTargetRoleIds);
         privateHitmanCompletedRoleIds = List.copyOf(privateHitmanCompletedRoleIds);
     }
@@ -60,7 +62,7 @@ public record PlayerGameView(
         this(matchId, selfId, phase, round, ticksRemaining, ownRole, ownWinConditions, alive, nightReady,
             deadYesVotesRemaining, abilities, prompts, knowledge, badTeamMembers, players,
             publicActions, publicRoster, new PublicMatchParametersView(), requiredPosition, nomination,
-            earlyEndVote, tableLayout, meeting, vote, clientTiming, result, List.of(), List.of(), -1);
+            earlyEndVote, tableLayout, meeting, vote, clientTiming, result, List.of(), List.of(), -1, List.of());
     }
 
     public PlayerGameView(UUID matchId, UUID selfId, MatchPhase phase, int round, long ticksRemaining,
@@ -75,6 +77,6 @@ public record PlayerGameView(
             deadYesVotesRemaining, abilities, prompts, knowledge, badTeamMembers, players,
             publicActions, publicRoster, new PublicMatchParametersView(), requiredPosition, nomination, EarlyEndVoteView.inactive(), tableLayout, meeting, vote,
             new ClientTimingView(net.methanium.veiled.config.VeiledTicks.seconds(3),
-                net.methanium.veiled.config.VeiledTicks.seconds(1)), result, List.of(), List.of(), -1);
+                net.methanium.veiled.config.VeiledTicks.seconds(1)), result, List.of(), List.of(), -1, List.of());
     }
 }

@@ -61,7 +61,7 @@ public final class PlayerViewService {
             new MeetingPublicView(session.meeting().state(), session.meeting().currentNominee(), session.meeting().boardOccupants(),
                 session.meeting().discussionRemainingTicks(), session.meeting().nominationEndTick()),
             new net.methanium.veiled.network.view.ClientTimingView(session.config().eventSplashTicks(),
-                session.config().votingPopupTicks()), result(session));
+                session.config().votingPopupTicks()), result(session), session.publicDeclarations());
     }
 
     public net.methanium.veiled.network.view.PrivatePlayerView buildPrivate(GameSession session, UUID viewerId, long revision,
@@ -172,7 +172,7 @@ public final class PlayerViewService {
         return new GameResultView(outcome.winningTeam().name(), outcome.ruleId(), outcome.reasonTranslationKey(),
             session.playersBySeat().stream().map(player -> new FinalPlayerView(
                 player.id(), session.playerName(player.id()), player.role().startingDefinition().id(),
-                player.role().definition().id(), player.alive())).toList(), session.publicDeathAnnouncements());
+                player.role().definition().id(), player.alive())).toList(), session.publicDeathAnnouncements(), session.publicDeclarations());
     }
 
     private AbilityView ability(GameSession session, GamePlayer viewer, AbilityInstance ability) {

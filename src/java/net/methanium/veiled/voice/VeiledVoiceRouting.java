@@ -15,8 +15,8 @@ public final class VeiledVoiceRouting {
     private static final AtomicLong ALLOWED = new AtomicLong();
     private static final AtomicLong CANCELLED = new AtomicLong();
     private static final AtomicLong BYPASS_CANCELLED = new AtomicLong();
-    private static final AtomicLong UNHANDLED = new AtomicLong();
-    private static final AtomicReference<String> LAST_UNHANDLED = new AtomicReference<>("none");
+    private static final AtomicLong UNKNOWN_MATCH_SOURCE_CANCELLED = new AtomicLong();
+    private static final AtomicReference<String> LAST_UNKNOWN_MATCH_SOURCE = new AtomicReference<>("none");
     private VeiledVoiceRouting() {}
     public static void publish(AcousticVoiceSnapshot snapshot) {
         publish(new MatchVoiceRoutingSnapshot(snapshot.participants(), java.util.Set.of(), java.util.Set.of(),
@@ -47,13 +47,14 @@ public final class VeiledVoiceRouting {
     static void recordBypassCancellation() { BYPASS_CANCELLED.incrementAndGet(); }
 
     static void recordUnhandledMatchSource(String source) {
-        UNHANDLED.incrementAndGet();
-        LAST_UNHANDLED.set(source == null ? "null" : source);
+        UNKNOWN_MATCH_SOURCE_CANCELLED.incrementAndGet();
+        LAST_UNKNOWN_MATCH_SOURCE.set(source == null ? "null" : source);
     }
 
     public static VoiceRoutingMetrics metrics() {
         return new VoiceRoutingMetrics(PLUGIN_REGISTERED.get(), ENTITY_PROXIMITY.get(), LOCATIONAL_PROXIMITY.get(),
-            STATIC_PROXIMITY.get(), ALLOWED.get(), CANCELLED.get(), BYPASS_CANCELLED.get(), UNHANDLED.get(), LAST_UNHANDLED.get());
+            STATIC_PROXIMITY.get(), ALLOWED.get(), CANCELLED.get(), BYPASS_CANCELLED.get(),
+            UNKNOWN_MATCH_SOURCE_CANCELLED.get(), LAST_UNKNOWN_MATCH_SOURCE.get());
     }
 
     public static void clear() {
@@ -64,7 +65,7 @@ public final class VeiledVoiceRouting {
         ALLOWED.set(0);
         CANCELLED.set(0);
         BYPASS_CANCELLED.set(0);
-        UNHANDLED.set(0);
-        LAST_UNHANDLED.set("none");
+        UNKNOWN_MATCH_SOURCE_CANCELLED.set(0);
+        LAST_UNKNOWN_MATCH_SOURCE.set("none");
     }
 }

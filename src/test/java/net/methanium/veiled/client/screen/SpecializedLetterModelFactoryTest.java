@@ -136,7 +136,7 @@ class SpecializedLetterModelFactoryTest {
             var reference = LetterTestViews.reference();
             var result = new GameResultView("GOOD", "test", "screen.veiled.result.title", List.of(
                 new FinalPlayerView(LetterTestViews.ALICE, "Alice", "chef", "imp", false)), List.of(
-                    new net.methanium.veiled.game.presentation.PublicDeathAnnouncement("splash.veiled.public_death.single", "Bob")));
+                    new net.methanium.veiled.game.presentation.PublicDeathAnnouncement("splash.veiled.public_death.single", "Bob")), List.of());
             var letters = LetterModelFactory.build(reference, null, result);
             assertEquals(List.of(LetterKind.ROSTER, LetterKind.SUMMARY), letters.stream().map(LetterModel::kind).toList());
             String text = KnowledgeSentenceFormatterTest.text(letters.getLast().paragraphs());
@@ -153,7 +153,7 @@ class SpecializedLetterModelFactoryTest {
             assertTrue(roleSpans.stream().allMatch(span -> span.text().getStyle().getHoverEvent() != null));
             assertNotEquals(roleSpans.get(0).text().getStyle().getColor(), roleSpans.get(1).text().getStyle().getColor());
             var unchanged = LetterModelFactory.build(reference, null, new GameResultView("GOOD", "test", "screen.veiled.result.title",
-                List.of(new FinalPlayerView(LetterTestViews.ALICE, "Alice", "chef", "chef", true)), List.of())).getLast();
+                List.of(new FinalPlayerView(LetterTestViews.ALICE, "Alice", "chef", "chef", true)), List.of(), List.of())).getLast();
             assertEquals(List.of(new LetterAction.OpenRole("chef")), KnowledgeSentenceFormatterTest.actions(unchanged.paragraphs()));
             assertFalse(LetterModelFactory.build(reference, game("chef", List.of(), List.of())).stream()
                 .anyMatch(letter -> letter.kind() == LetterKind.SUMMARY));
@@ -172,7 +172,7 @@ class SpecializedLetterModelFactoryTest {
             base.ownRole(), List.of("screen.veiled.result.title"), base.alive(), base.nightReady(), base.deadYesVotesRemaining(),
             base.abilities(), base.prompts(), base.knowledge(), base.badTeamMembers(), base.players(), base.publicActions(),
             base.publicRoster(), new PublicMatchParametersView(List.of(), publicTargets), base.requiredPosition(), base.nomination(),
-            base.earlyEndVote(), base.tableLayout(), base.meeting(), base.vote(), base.clientTiming(), null, targets, completed, -1);
+            base.earlyEndVote(), base.tableLayout(), base.meeting(), base.vote(), base.clientTiming(), null, targets, completed, -1, base.publicDeclarations());
     }
 
     private static BookReferenceView hitmanReference(boolean publicContract, boolean confirmation) {

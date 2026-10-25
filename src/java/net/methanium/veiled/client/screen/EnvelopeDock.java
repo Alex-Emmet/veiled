@@ -31,6 +31,7 @@ final class EnvelopeDock {
     }
 
     void reconcile(List<LetterModel> closed, int width, int height, HumanoidArm arm) {
+        if (layout == null) firstVisible = presentation.firstEnvelope;
         scrollBlocked = false;
         closedModels = List.copyOf(closed);
         screenWidth = width;
@@ -56,6 +57,7 @@ final class EnvelopeDock {
                 layout = EnvelopeDockLayout.calculate(closed, width, height, arm, firstVisible);
             }
         }
+        presentation.firstEnvelope = firstVisible;
     }
 
     void updateMainArm(HumanoidArm arm) {

@@ -72,6 +72,7 @@ public final class EffectResolver {
                 session.audit("private_ability_feedback", notice.toString());
             }
             for (PublicNoticeEffect notice : result.effects().publicNotices()) {
+                session.recordPublicDeclaration(notice);
                 session.presentation().splashAll(notice.titleTranslationKey(), notice.subtitleTranslationKey(),
                     notice.argument(), net.methanium.veiled.network.notice.UiNoticePriority.PUBLIC_DECLARATION, "declaration");
                 session.audit("public_ability_feedback", result.ability().definition().id());

@@ -45,6 +45,23 @@ final class LetterStackLayout {
         if (letters.isEmpty()) return List.of();
         List<Placement> result = new ArrayList<>();
         int preview = limits(letters.size(), area, lineHeight).preview();
+        // Share spare height evenly, stopping each preview when its whole paper is exposed.
+        int extra = 0;
+        int maximum = area.height();
+        while (extra < maximum) {
+            int candidate = (extra + maximum + 1) / 2;
+            int bottom = area.top();
+            boolean fits = true;
+            for (var letter : letters) {
+                if (bottom + letter.height() > area.bottom()) {
+                    fits = false;
+                    break;
+                }
+                bottom += Math.min(letter.height(), previewHeight(letter, lineHeight, preview) + candidate);
+            }
+            if (fits) extra = candidate;
+            else maximum = candidate - 1;
+        }
         int xStep = RoleBookLayout.SCREEN_MARGIN / 2;
         int y = area.top();
         for (int index = 0; index < letters.size(); index++) {
@@ -52,7 +69,7 @@ final class LetterStackLayout {
             int x = area.left() + xStep * index;
             var paper = new UiRect(x, y, x + letter.width(), y + letter.height());
             result.add(new Placement(letter, paper));
-            y += previewHeight(letter, lineHeight, preview);
+            y += Math.min(letter.height(), previewHeight(letter, lineHeight, preview) + extra);
         }
         return List.copyOf(result);
     }

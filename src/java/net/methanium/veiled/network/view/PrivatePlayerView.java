@@ -37,6 +37,6 @@ public record PrivatePlayerView(UUID matchId, long revision, long publicRevision
             ownWinConditions, alive, nightReady, deadYesVotesRemaining, abilities, prompts, knowledge, badTeamMembers,
             players, shared.publicActions(), shared.publicRoster(), shared.publicParameters(), requiredPosition, nomination,
             earlyEndVote, shared.tableLayout(), meeting, vote, shared.clientTiming(), shared.result(),
-            privateHitmanTargetRoleIds, privateHitmanCompletedRoleIds, privateHunterTrophies);
+            privateHitmanTargetRoleIds, privateHitmanCompletedRoleIds, privateHunterTrophies, shared.publicDeclarations());
     }
 }

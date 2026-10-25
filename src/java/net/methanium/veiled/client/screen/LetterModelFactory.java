@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import net.methanium.veiled.game.presentation.PublicDeclaration;
+import net.minecraft.network.chat.Component;
 
 import net.methanium.veiled.network.view.KnowledgeView;
 import net.methanium.veiled.network.view.BookReferenceView;
@@ -22,6 +24,10 @@ final class LetterModelFactory {
         List<LetterModel> result = new ArrayList<>();
         if (game != null) result.add(roleLetter(reference, game));
         result.add(rosterLetter(reference, game));
+        if (game != null && !game.publicDeclarations().isEmpty()) {
+            result.add(new LetterModel(game.matchId() + ":public_announcements", LetterKind.PUBLIC_ANNOUNCEMENTS,
+                declarationParagraphs(game.publicDeclarations())));
+        }
         if (game != null) {
             var groups = LetterKnowledgeRouting.partition(game.knowledge());
             addKnowledgeLetter(result, reference, game, groups.get(LetterKnowledgeRouting.Group.INITIAL),
@@ -122,6 +128,21 @@ final class LetterModelFactory {
         }
     }
 
+    private static List<LetterParagraph> declarationParagraphs(List<PublicDeclaration> declarations) {
+        List<LetterParagraph> paragraphs = new ArrayList<>();
+        for (var declaration : declarations) {
+            Component argument = declaration.argument().startsWith("role.veiled.")
+                ? Component.translatable(declaration.argument()) : Component.literal(declaration.argument());
+            paragraphs.add(new LetterParagraph(List.of(LetterSpan.text(
+                Component.translatable(declaration.titleTranslationKey(), argument)))));
+            if (!declaration.subtitleTranslationKey().isBlank()) {
+                paragraphs.add(new LetterParagraph(List.of(LetterSpan.text(
+                    Component.translatable(declaration.subtitleTranslationKey())))));
+            }
+        }
+        return paragraphs;
+    }
+
     private static LetterModel summaryLetter(BookReferenceView reference, GameResultView result) {
         List<LetterParagraph> paragraphs = new ArrayList<>();
         paragraphs.add(LetterTextTemplate.translated("letter.veiled.summary.winner", Map.of(
@@ -133,6 +154,7 @@ final class LetterModelFactory {
             paragraphs.add(new LetterParagraph(List.of(LetterSpan.text(net.minecraft.network.chat.Component.translatable(
                 announcement.titleTranslationKey(), net.minecraft.network.chat.Component.literal(announcement.argument()))))));
         }
+        paragraphs.addAll(declarationParagraphs(result.publicDeclarations()));
         for (var player : result.players()) {
             var status = LetterSpan.text(net.minecraft.network.chat.Component.translatable(
                 player.alive() ? "status.veiled.alive" : "status.veiled.dead").withStyle(

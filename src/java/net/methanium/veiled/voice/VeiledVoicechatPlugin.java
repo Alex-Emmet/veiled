@@ -9,6 +9,7 @@ import de.maxhenkel.voicechat.api.events.LocationalSoundPacketEvent;
 import de.maxhenkel.voicechat.api.events.SoundPacketEvent;
 import de.maxhenkel.voicechat.api.events.StaticSoundPacketEvent;
 import de.maxhenkel.voicechat.api.events.VoiceDistanceEvent;
+import java.util.UUID;
 import net.methanium.veiled.acoustic.AcousticConstants;
 
 public final class VeiledVoicechatPlugin implements VoicechatPlugin {
@@ -75,14 +76,26 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
     private void onStaticSound(StaticSoundPacketEvent event) { filterSound(event, VoicePacketKind.STATIC); }
 
     private void filterSound(SoundPacketEvent<?> event, VoicePacketKind packetKind) {
+        var snapshot = VeiledVoiceRouting.snapshot();
         var sender = event.getSenderConnection();
         var receiver = event.getReceiverConnection();
-        if (sender == null || receiver == null) return;
-        var speaker = sender.getPlayer().getUuid();
-        var listener = receiver.getPlayer().getUuid();
-        var snapshot = VeiledVoiceRouting.snapshot();
-        boolean speakerInMatch = snapshot.associatedWithMatch(speaker);
-        boolean listenerInMatch = snapshot.associatedWithMatch(listener);
+        UUID speaker = sender == null ? null : sender.getPlayer().getUuid();
+        UUID listener = receiver == null ? null : receiver.getPlayer().getUuid();
+
+        // Ordinary observers never transmit, regardless of packet source.
+        if (speaker != null && snapshot.ordinaryObservers().contains(speaker)) {
+            event.cancel();
+            return;
+        }
+
+        boolean speakerInMatch = speaker != null && snapshot.associatedWithMatch(speaker);
+        boolean listenerInMatch = listener != null && snapshot.associatedWithMatch(listener);
+        // Missing attribution must not bypass match protection.
+        if (speaker == null || listener == null) {
+            if (speakerInMatch || listenerInMatch) event.cancel();
+            return;
+        }
+
         String source = event.getSource();
         if (SoundPacketEvent.SOURCE_PROXIMITY.equals(source)) {
             if (!speakerInMatch && !listenerInMatch) return;
@@ -98,8 +111,11 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
             }
             return;
         }
-        // Plugin-produced audio may be unrelated to speech. Leave it intact and expose its source.
-        if (speakerInMatch || listenerInMatch) VeiledVoiceRouting.recordUnhandledMatchSource(source);
+        // Unknown sources, including plugin audio, must not bypass match acoustics.
+        if (speakerInMatch || listenerInMatch) {
+            VeiledVoiceRouting.recordUnhandledMatchSource(source);
+            event.cancel();
+        }
     }
 
     enum VoicePacketKind { ENTITY, LOCATIONAL, STATIC }

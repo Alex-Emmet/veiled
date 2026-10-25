@@ -34,7 +34,20 @@ public final class VeiledCommands {
         MaintenanceCommands.register(root);
         AcousticDebugCommands.register(root);
         PerformanceCommands.register(root);
-        return root;
+        var visibleRoot = Commands.literal("veiled");
+        for (var child : root.getArguments()) visibleRoot.then(hideEmptyBranches(child));
+        return visibleRoot;
+    }
+
+    /** A branch is available only when it leads to an executable command. */
+    private static com.mojang.brigadier.tree.CommandNode<net.minecraft.commands.CommandSourceStack> hideEmptyBranches(
+            com.mojang.brigadier.tree.CommandNode<net.minecraft.commands.CommandSourceStack> node) {
+        var children = node.getChildren().stream().map(VeiledCommands::hideEmptyBranches).toList();
+        var builder = node.createBuilder();
+        if (node.getCommand() == null && node.getRedirect() == null)
+            builder.requires(source -> node.canUse(source) && children.stream().anyMatch(child -> child.canUse(source)));
+        for (var child : children) builder.then(child);
+        return builder.build();
     }
 
     private static int showHelp(com.mojang.brigadier.CommandDispatcher<net.minecraft.commands.CommandSourceStack> dispatcher,

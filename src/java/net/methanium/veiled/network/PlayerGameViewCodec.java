@@ -7,6 +7,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Function;
 
 import net.methanium.veiled.game.MatchPhase;
+import net.methanium.veiled.game.presentation.PublicDeclaration;
 import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.game.ability.ChoiceRequirement;
 import net.methanium.veiled.game.ability.PromptVisibility;
@@ -285,6 +286,18 @@ public final class PlayerGameViewCodec {
         return new FinalPlayerView(uuid(buffer), string(buffer), string(buffer), string(buffer), buffer.readBoolean());
     }
 
+    private static void publicDeclaration(RegistryFriendlyByteBuf buffer, PublicDeclaration value) {
+        buffer.writeVarLong(value.sequence());
+        buffer.writeVarInt(value.round());
+        string(buffer, value.titleTranslationKey());
+        string(buffer, value.subtitleTranslationKey());
+        string(buffer, value.argument());
+    }
+
+    private static PublicDeclaration publicDeclaration(RegistryFriendlyByteBuf buffer) {
+        return new PublicDeclaration(buffer.readVarLong(), buffer.readVarInt(), string(buffer), string(buffer), string(buffer));
+    }
+
     private static void result(RegistryFriendlyByteBuf buffer, GameResultView value) {
         string(buffer, value.winningTeam());
         string(buffer, value.ruleId());
@@ -294,12 +307,14 @@ public final class PlayerGameViewCodec {
             string(buf, announcement.titleTranslationKey());
             string(buf, announcement.argument());
         });
+        list(buffer, value.publicDeclarations(), PlayerGameViewCodec::publicDeclaration);
     }
 
     private static GameResultView result(RegistryFriendlyByteBuf buffer) {
         return new GameResultView(string(buffer), string(buffer), string(buffer),
             list(buffer, PlayerGameViewCodec::finalPlayer), list(buffer, buf ->
-                new net.methanium.veiled.game.presentation.PublicDeathAnnouncement(string(buf), string(buf))));
+                new net.methanium.veiled.game.presentation.PublicDeathAnnouncement(string(buf), string(buf))),
+            list(buffer, PlayerGameViewCodec::publicDeclaration));
     }
 
     private static void clientTiming(RegistryFriendlyByteBuf buffer, ClientTimingView value) {
@@ -341,6 +356,7 @@ public final class PlayerGameViewCodec {
         list(buffer, view.privateHitmanTargetRoleIds(), PlayerGameViewCodec::string);
         list(buffer, view.privateHitmanCompletedRoleIds(), PlayerGameViewCodec::string);
         buffer.writeVarInt(view.privateHunterTrophies());
+        list(buffer, view.publicDeclarations(), PlayerGameViewCodec::publicDeclaration);
     }
 
     private static PlayerGameView read(RegistryFriendlyByteBuf buffer) {
@@ -354,7 +370,7 @@ public final class PlayerGameViewCodec {
             optional(buffer, PlayerGameViewCodec::position),
             nomination(buffer), earlyEndVote(buffer), tableLayout(buffer), meeting(buffer), vote(buffer), clientTiming(buffer),
             optional(buffer, PlayerGameViewCodec::result), list(buffer, PlayerGameViewCodec::string),
-            list(buffer, PlayerGameViewCodec::string), buffer.readVarInt());
+            list(buffer, PlayerGameViewCodec::string), buffer.readVarInt(), list(buffer, PlayerGameViewCodec::publicDeclaration));
     }
 
     private static void writePublic(RegistryFriendlyByteBuf buffer, PublicMatchView view) {
@@ -372,13 +388,15 @@ public final class PlayerGameViewCodec {
         meeting(buffer, view.meeting());
         clientTiming(buffer, view.clientTiming());
         optional(buffer, view.result(), PlayerGameViewCodec::result);
+        list(buffer, view.publicDeclarations(), PlayerGameViewCodec::publicDeclaration);
     }
 
     private static PublicMatchView readPublic(RegistryFriendlyByteBuf buffer) {
         return new PublicMatchView(uuid(buffer), buffer.readLong(), buffer.readLong(), buffer.readEnum(MatchPhase.class),
             buffer.readVarInt(), buffer.readLong(), list(buffer, PlayerGameViewCodec::player),
             list(buffer, PlayerGameViewCodec::publicAction), roster(buffer), publicParameters(buffer), tableLayout(buffer),
-            meeting(buffer), clientTiming(buffer), optional(buffer, PlayerGameViewCodec::result));
+            meeting(buffer), clientTiming(buffer), optional(buffer, PlayerGameViewCodec::result),
+            list(buffer, PlayerGameViewCodec::publicDeclaration));
     }
 
     private static void writePrivate(RegistryFriendlyByteBuf buffer, PrivatePlayerView view) {

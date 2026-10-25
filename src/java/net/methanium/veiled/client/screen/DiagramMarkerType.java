@@ -15,7 +15,7 @@ enum DiagramMarkerType {
     NOMINATION_CANDIDATE("choose_marker.png", false, 80),
     NOMINATED("nominated_marker.png", false, 0),
     MOONCHILD_CHOICE("moonchild_marker.png", true, 70),
-    KLUTZ_CHOICE("choose_marker.png", true, 70);
+    KLUTZ_CHOICE("klutz.png", true, 70);
 
     private final Identifier texture;
     private final boolean fadePreview;

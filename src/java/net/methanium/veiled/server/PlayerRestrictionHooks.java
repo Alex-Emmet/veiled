@@ -33,7 +33,8 @@ public final class PlayerRestrictionHooks {
             if (manager.mayUseMatchPortal(serverPlayer, serverLevel, pos))
                 return manager.operateMatchPortal(serverPlayer, serverLevel, hit);
             boolean night = net.methanium.veiled.acoustic.access.MatchPortalStateController.isNightLocked(serverLevel, pos);
-            ServerPlayNetworking.send(serverPlayer, new InteractionFeedbackPayload(night
+            ServerPlayNetworking.send(serverPlayer, new InteractionFeedbackPayload(
+                manager.session() == null ? null : manager.session().matchId().value(), night
                 ? "message.veiled.portal.night_locked" : "message.veiled.portal.access_denied", VeiledTicks.seconds(3)));
             return InteractionResult.FAIL;
         });

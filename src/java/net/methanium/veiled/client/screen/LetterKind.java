@@ -5,6 +5,7 @@ public enum LetterKind {
     ROSTER(EnvelopeSeal.ROLES),
     INITIAL_INFORMATION(EnvelopeSeal.INITIAL_INFO),
     ROLE_INFORMATION(EnvelopeSeal.DAY_INFO),
+    PUBLIC_ANNOUNCEMENTS(EnvelopeSeal.DAY_INFO),
     TEAM_DOSSIER(EnvelopeSeal.TEAM),
     SAFE_CLAIMS(EnvelopeSeal.SAFE_CLAIMS),
     HITMAN_CONTRACT(EnvelopeSeal.HITMAN),

@@ -1,6 +1,16 @@
 package net.methanium.veiled.client.hud;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
 import net.methanium.veiled.client.ClientGameState;
+import net.methanium.veiled.client.ClientAudienceState;
+import net.methanium.veiled.network.payload.SplashPayload;
 import net.methanium.veiled.client.ClientNightInput;
 import net.methanium.veiled.network.view.PlayerGameView;
 import net.minecraft.client.Minecraft;
@@ -28,7 +38,10 @@ public final class ClientUiState {
     }
     private static long nextErrorId;
     private static final java.util.LinkedHashMap<Long, ErrorNotice> ERRORS = new java.util.LinkedHashMap<>();
-    private static java.util.UUID noticeMatchId;
+    private static UUID activeNoticeMatch;
+    private static final Set<UUID> endedMatches = new HashSet<>();
+    private static final Map<UUID, List<SplashPayload>> earlySplashes = new LinkedHashMap<>();
+    private static InteractionFeedback interactionFeedback;
     private static TimedActionBar timedActionBar;
     private static boolean ownsActionBar;
 
@@ -36,7 +49,8 @@ public final class ClientUiState {
 
     public static void onViewChanged(PlayerGameView previous, PlayerGameView current) {
         if (previous != null && !previous.matchId().equals(current.matchId())) previous = null;
-        beginMatchNotices(current.matchId());
+        if (endedMatches.contains(current.matchId())) return;
+        acceptMatch(current.matchId());
         phaseRemainingAtSync = current.ticksRemaining();
         phaseSyncClientTick = clientTick;
         arrivalRemainingAtSync = current.requiredPosition() == null ? 0 : current.requiredPosition().arrivalTicksRemaining();
@@ -88,14 +102,64 @@ public final class ClientUiState {
         if (!after.pending()) NOTICES.invalidateGroup("decision");
     }
 
-    /** Presentation packets can arrive before the first player view of a match. */
-    public static void beginMatchNotices(java.util.UUID matchId) {
-        if (!matchId.equals(noticeMatchId)) {
+    /** Only authoritative snapshots establish a match; presentation packets wait for them. */
+    public static void acceptMatch(UUID matchId) {
+        if (matchId == null || endedMatches.contains(matchId)) return;
+        if (!matchId.equals(activeNoticeMatch)) {
+            if (activeNoticeMatch != null) endedMatches.add(activeNoticeMatch);
             NOTICES.clear();
             receivedEvents.clear();
+            interactionFeedback = null;
             timedActionBar = null;
-            noticeMatchId = matchId;
+            activeNoticeMatch = matchId;
         }
+        List<SplashPayload> buffered = earlySplashes.remove(matchId);
+        earlySplashes.clear();
+        if (buffered != null) buffered.forEach(ClientUiState::displaySplash);
+    }
+
+    public static boolean matchEnded(UUID matchId) { return endedMatches.contains(matchId); }
+
+    public static void receiveSplash(SplashPayload payload) {
+        if (endedMatches.contains(payload.matchId())) return;
+        if (activeNoticeMatch == null) {
+            // Bound both the number of unknown matches and the notices retained for each.
+            if (!earlySplashes.containsKey(payload.matchId()) && earlySplashes.size() >= 4)
+                earlySplashes.remove(earlySplashes.keySet().iterator().next());
+            var buffered = earlySplashes.computeIfAbsent(payload.matchId(), id -> new ArrayList<>());
+            if (buffered.size() >= 32) buffered.removeFirst();
+            buffered.add(payload);
+            return;
+        }
+        if (activeNoticeMatch.equals(payload.matchId())) displaySplash(payload);
+    }
+
+    private static void displaySplash(SplashPayload payload) {
+        if ("phase".equals(payload.group())) {
+            var current = ClientGameState.view();
+            if (current != null && current.matchId().equals(payload.matchId())
+                    && current.phase() != payload.originPhase()) return;
+            var observer = ClientAudienceState.view();
+            if (observer != null && observer.match().matchId().equals(payload.matchId())
+                    && observer.match().phase() != payload.originPhase()) return;
+        }
+        showSplashEvent(payload.key(), payload.group(),
+            payload.argument().isBlank() ? Component.translatable(payload.titleKey())
+                : Component.translatable(payload.titleKey(), payload.argument().startsWith("role.veiled.")
+                    ? Component.translatable(payload.argument()) : Component.literal(payload.argument())),
+            payload.subtitleKey().isBlank() ? Component.empty() : Component.translatable(payload.subtitleKey()),
+            payload.durationTicks(), payload.priority(), payload.originPhase());
+    }
+
+    public static void matchEnded(UUID id, Minecraft minecraft) {
+        endedMatches.add(id);
+        earlySplashes.remove(id);
+        if (id.equals(activeNoticeMatch)) endMatch(minecraft);
+    }
+
+    public static void receiveInteractionFeedback(net.methanium.veiled.network.payload.InteractionFeedbackPayload payload) {
+        if (payload.matchId() != null && !payload.matchId().equals(activeNoticeMatch)) return;
+        showInteractionFeedback(Component.translatable(payload.translationKey()), payload.durationTicks());
     }
 
     public static void tick(Minecraft minecraft) {
@@ -161,8 +225,8 @@ public final class ClientUiState {
     public static Component splashSubtitle() { return currentNotice() instanceof NoticeContent.Splash splash ? splash.subtitle() : null; }
 
     public static void showInteractionFeedback(Component message, long durationTicks) {
-        timedActionBar = durationTicks <= 0 ? null : new TimedActionBar(message,
-            net.methanium.veiled.game.TickMath.deadline(clientTick, durationTicks));
+        if (durationTicks <= 0) return;
+        interactionFeedback = new InteractionFeedback(message, durationTicks);
     }
 
     public static long showError(String action, Component operation, Component summary, java.util.List<Component> details) {
@@ -202,6 +266,12 @@ public final class ClientUiState {
         if (view != null && view.earlyEndVote().active() && earlyEndRemainingTicks() > 0) {
             showOwnedActionBar(minecraft,
                 Component.translatable("hud.veiled.early_end_countdown", formatDuration(earlyEndRemainingTicks())));
+            return;
+        }
+        if (interactionFeedback != null) {
+            showOwnedActionBar(minecraft, interactionFeedback.text());
+            long remaining = interactionFeedback.remainingVisibleTicks() - 1;
+            interactionFeedback = remaining <= 0 ? null : new InteractionFeedback(interactionFeedback.text(), remaining);
             return;
         }
         ClientNightInput nightInput = ClientNightInput.from(view);
@@ -277,6 +347,8 @@ public final class ClientUiState {
 
     public static void clear(Minecraft minecraft) {
         endMatch(minecraft);
+        endedMatches.clear();
+        earlySplashes.clear();
         ERRORS.clear();
     }
 
@@ -291,9 +363,11 @@ public final class ClientUiState {
         earlyEndSyncClientTick = clientTick;
         NOTICES.clear();
         receivedEvents.clear();
-        noticeMatchId = null;
+        activeNoticeMatch = null;
+        interactionFeedback = null;
         timedActionBar = null;
     }
 
     private record TimedActionBar(Component text, long endTick) {}
+    private record InteractionFeedback(Component text, long remainingVisibleTicks) {}
 }

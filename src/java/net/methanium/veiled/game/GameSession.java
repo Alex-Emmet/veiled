@@ -562,6 +562,14 @@ public final class GameSession {
 
     public void announceDeaths() { outcome.announceDeaths(); }
 
+    public void recordPublicDeclaration(net.methanium.veiled.game.action.PublicNoticeEffect notice) {
+        outcome.recordPublicDeclaration(notice);
+    }
+
+    public List<net.methanium.veiled.game.presentation.PublicDeclaration> publicDeclarations() {
+        return outcome.publicDeclarations();
+    }
+
     public List<net.methanium.veiled.game.presentation.PublicDeathAnnouncement> publicDeathAnnouncements() {
         return outcome.publicDeathAnnouncements();
     }

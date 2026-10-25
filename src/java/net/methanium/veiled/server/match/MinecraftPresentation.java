@@ -175,6 +175,7 @@ public final class MinecraftPresentation implements MatchPresentation {
 
     private long duration(UiNoticePriority priority) {
         return switch (priority) {
+            case ROLE_ASSIGNMENT -> VeiledTicks.seconds(6);
             case PUBLIC_DECLARATION -> VeiledTicks.seconds(8);
             case LIFE_EVENT -> VeiledTicks.seconds(5);
             case NOMINATION -> VeiledTicks.seconds(4);

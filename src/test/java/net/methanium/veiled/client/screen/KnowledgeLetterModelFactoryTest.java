@@ -56,7 +56,7 @@ class KnowledgeLetterModelFactoryTest {
                         new BadTeamMemberView(LetterTestViews.BOB, RoleArchetype.ACCOMPLICE)),
                     base.players(), base.publicActions(), base.publicRoster(), base.publicParameters(), base.requiredPosition(),
                     base.nomination(), base.earlyEndVote(), base.tableLayout(), base.meeting(), base.vote(), base.clientTiming(),
-                    base.result(), base.privateHitmanTargetRoleIds(), base.privateHitmanCompletedRoleIds(), base.privateHunterTrophies());
+                    base.result(), base.privateHitmanTargetRoleIds(), base.privateHitmanCompletedRoleIds(), base.privateHunterTrophies(), base.publicDeclarations());
                 var letters = LetterModelFactory.build(reference, game);
                 assertEquals(LetterKind.TEAM_DOSSIER, letters.getLast().kind());
                 String text = KnowledgeSentenceFormatterTest.text(letters.getLast().paragraphs());

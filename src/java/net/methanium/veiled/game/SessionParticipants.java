@@ -61,7 +61,8 @@ final class SessionParticipants {
         lifecycle.beginInitialNight();
         for (GamePlayer player : session.players()) {
             session.presentation().splash(player.id(), player.role().apparentDefinition().nameTranslationKey(),
-                "splash.veiled.role.subtitle");
+                "splash.veiled.role.subtitle", "",
+                net.methanium.veiled.network.notice.UiNoticePriority.ROLE_ASSIGNMENT, "role_assignment");
         }
         state = StartupState.ACTIVE;
     }

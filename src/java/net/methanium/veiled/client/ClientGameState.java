@@ -10,6 +10,7 @@ public final class ClientGameState {
     private static final net.methanium.veiled.network.MatchSnapshots snapshots = new net.methanium.veiled.network.MatchSnapshots();
 
     public static boolean receive(net.methanium.veiled.network.view.PublicMatchView snapshot) {
+        if (ClientUiState.matchEnded(snapshot.matchId())) return false;
         var combined = snapshots.receive(snapshot);
         if (combined == null) return false;
         update(combined);
@@ -17,6 +18,7 @@ public final class ClientGameState {
     }
 
     public static boolean receive(net.methanium.veiled.network.view.PrivatePlayerView snapshot, java.util.UUID viewerId) {
+        if (ClientUiState.matchEnded(snapshot.matchId())) return false;
         var combined = snapshots.receive(snapshot, viewerId);
         if (combined == null) return false;
         update(combined);

@@ -35,14 +35,14 @@ class EnvelopeDockTest {
         assertNull(dock.clickableAt(x, y));
         finishAnimation(x, y);
         assertNull(dock.clickableAt(x, y));
-        assertEquals("letter_0", dock.clickableAt(x, y - 28));
-        dock.updateHover(x, y - 28);
-        finishAnimation(x, y - 28);
-        assertEquals("letter_0", dock.clickableAt(x, y - 28));
+        assertEquals("letter_0", dock.clickableAt(x, y - 56));
+        dock.updateHover(x, y - 56);
+        finishAnimation(x, y - 56);
+        assertEquals("letter_0", dock.clickableAt(x, y - 56));
         dock.updateHover(0, 0);
         finishAnimation(0, 0);
         assertEquals("letter_0", dock.clickableAt(x, y));
-        assertNull(dock.clickableAt(x, y - 28));
+        assertNull(dock.clickableAt(x, y - 56));
         assertNull(dock.clickableAt(x, 361));
     }
 
@@ -85,7 +85,7 @@ class EnvelopeDockTest {
         var upper = layout.placements().getLast();
         boolean checkedOverlap = false;
         boolean checkedExposed = false;
-        for (int y = lower.restingBounds().top() - 30; y < 360; y++) {
+        for (int y = lower.restingBounds().top() - 60; y < 360; y++) {
             for (int x = lower.restingBounds().left(); x < upper.restingBounds().right(); x++) {
                 var lowerPoint = EnvelopePose.animated(lower, 1).toLocal(lower.restingBounds(), x, y);
                 var upperPoint = EnvelopePose.animated(upper, 0).toLocal(upper.restingBounds(), x, y);
@@ -106,7 +106,7 @@ class EnvelopeDockTest {
 
     @Test
     void scrollingPreservesPinsAndConsumesOnlyDockOverflow() {
-        var layout = setup(30, 320);
+        var layout = setup(30, 420);
         var rest = layout.placements().getLast().restingBounds();
         int x = rest.left() + 40;
         int y = rest.top() + 10;
@@ -132,7 +132,7 @@ class EnvelopeDockTest {
         finishAnimation(0, 0);
         assertTrue(presentation.state("letter_0").pinned);
         assertTrue(presentation.state("letter_2").pinned);
-        dock.reconcile(EnvelopeDockLayoutTest.models(3), 320, 360, HumanoidArm.RIGHT);
+        dock.reconcile(EnvelopeDockLayoutTest.models(3), 420, 360, HumanoidArm.RIGHT);
         assertTrue(dock.needsCompactAccess());
         dock.reconcile(EnvelopeDockLayoutTest.models(3), 40, 360, HumanoidArm.RIGHT);
         assertTrue(dock.needsCompactAccess());

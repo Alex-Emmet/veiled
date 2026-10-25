@@ -2,6 +2,7 @@ package net.methanium.veiled.voice;
 
 import static org.junit.jupiter.api.Assertions.*;
 import java.lang.reflect.Proxy;
+import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
 import java.util.Set;
@@ -41,8 +42,8 @@ class VeiledVoicechatPluginTest {
     private static <T extends SoundPacketEvent<?>> boolean cancelled(Class<T> type, UUID speaker, UUID listener, String source) {
         boolean[] cancelled = {false};
         var event = proxy(type, (ignored, method, arguments) -> switch (method.getName()) {
-            case "getSenderConnection" -> connection(speaker);
-            case "getReceiverConnection" -> connection(listener);
+            case "getSenderConnection" -> speaker == null ? null : connection(speaker);
+            case "getReceiverConnection" -> listener == null ? null : connection(listener);
             case "getSource" -> source;
             case "cancel" -> { cancelled[0] = true; yield true; }
             case "isCancelled" -> cancelled[0];
@@ -152,12 +153,60 @@ class VeiledVoicechatPluginTest {
         }
         assertEquals(6, VeiledVoiceRouting.metrics().bypassCancelled());
     }
-    @Test void pluginAudioIsNotArbitrarilyCancelled() {
+    @Test void pluginAudioCannotBypassMatchAcoustics() {
         UUID speaker = UUID.randomUUID(), listener = UUID.randomUUID();
         VeiledVoiceRouting.publish(new AcousticVoiceSnapshot(Set.of(speaker, listener), Map.of()));
-        assertFalse(cancelled(EntitySoundPacketEvent.class, speaker, listener, SoundPacketEvent.SOURCE_PLUGIN));
-        assertEquals(1, VeiledVoiceRouting.metrics().unhandledMatchEvents());
-        assertEquals(SoundPacketEvent.SOURCE_PLUGIN, VeiledVoiceRouting.metrics().lastUnhandledSource());
+        assertTrue(cancelled(EntitySoundPacketEvent.class, speaker, listener, SoundPacketEvent.SOURCE_PLUGIN));
+        assertEquals(1, VeiledVoiceRouting.metrics().unknownMatchSourceCancelled());
+        assertEquals(SoundPacketEvent.SOURCE_PLUGIN, VeiledVoiceRouting.metrics().lastUnknownMatchSource());
+    }
+    @Test void ordinaryObserversCannotTransmitFromAnySource() {
+        UUID observer = UUID.randomUUID(), participant = UUID.randomUUID();
+        VeiledVoiceRouting.publish(new MatchVoiceRoutingSnapshot(Set.of(participant), Set.of(observer), Set.of(),
+            Map.of(observer, Set.of(participant)), Set.of()));
+        String[] sources = {SoundPacketEvent.SOURCE_PROXIMITY, SoundPacketEvent.SOURCE_GROUP,
+            SoundPacketEvent.SOURCE_SPECTATOR, SoundPacketEvent.SOURCE_PLUGIN, "third_party_voice", null};
+        for (var type : List.of(EntitySoundPacketEvent.class, LocationalSoundPacketEvent.class, StaticSoundPacketEvent.class)) {
+            for (String source : sources) {
+                for (UUID listener : new UUID[]{participant, UUID.randomUUID(), null}) {
+                    assertTrue(cancelled(type, observer, listener, source), "Observer audio escaped via " + source);
+                }
+            }
+        }
+    }
+    @Test void unknownMatchSourcesFailClosed() {
+        UUID participant = UUID.randomUUID(), observer = UUID.randomUUID(), admin = UUID.randomUUID();
+        UUID outsider = UUID.randomUUID();
+        VeiledVoiceRouting.publish(new MatchVoiceRoutingSnapshot(Set.of(participant), Set.of(observer), Set.of(admin),
+            Map.of(), Set.of()));
+        for (var type : List.of(EntitySoundPacketEvent.class, LocationalSoundPacketEvent.class, StaticSoundPacketEvent.class)) {
+            for (String source : new String[]{SoundPacketEvent.SOURCE_PLUGIN, "third_party_voice", null}) {
+                for (UUID associated : Set.of(participant, observer, admin)) {
+                    assertTrue(cancelled(type, associated, outsider, source));
+                    assertTrue(cancelled(type, outsider, associated, source));
+                }
+                assertFalse(cancelled(type, outsider, UUID.randomUUID(), source));
+            }
+        }
+    }
+    @Test void missingAttributionCannotBypassMatchProtection() {
+        UUID participant = UUID.randomUUID(), observer = UUID.randomUUID(), admin = UUID.randomUUID();
+        UUID outsider = UUID.randomUUID();
+        VeiledVoiceRouting.publish(new MatchVoiceRoutingSnapshot(Set.of(participant), Set.of(observer), Set.of(admin),
+            Map.of(), Set.of()));
+        String[] sources = {SoundPacketEvent.SOURCE_PROXIMITY, SoundPacketEvent.SOURCE_GROUP,
+            SoundPacketEvent.SOURCE_SPECTATOR, SoundPacketEvent.SOURCE_PLUGIN, "third_party_voice", null};
+        for (var type : List.of(EntitySoundPacketEvent.class, LocationalSoundPacketEvent.class, StaticSoundPacketEvent.class)) {
+            for (String source : sources) {
+                for (UUID associated : Set.of(participant, observer, admin)) {
+                    assertTrue(cancelled(type, associated, null, source));
+                    assertTrue(cancelled(type, null, associated, source));
+                }
+                assertFalse(cancelled(type, outsider, null, source));
+                assertFalse(cancelled(type, null, outsider, source));
+                assertFalse(cancelled(type, null, null, source));
+            }
+        }
     }
     @Test void metricsResetAcrossMatchesButPluginRemainsRegistered() {
         UUID speaker = UUID.randomUUID(), listener = UUID.randomUUID();
@@ -166,7 +215,7 @@ class VeiledVoicechatPluginTest {
         assertTrue(cancelled(LocationalSoundPacketEvent.class, listener, speaker, SoundPacketEvent.SOURCE_PROXIMITY));
         assertFalse(cancelled(StaticSoundPacketEvent.class, speaker, listener, SoundPacketEvent.SOURCE_PROXIMITY));
         assertTrue(cancelled(StaticSoundPacketEvent.class, speaker, listener, SoundPacketEvent.SOURCE_GROUP));
-        assertFalse(cancelled(EntitySoundPacketEvent.class, speaker, listener, null));
+        assertTrue(cancelled(EntitySoundPacketEvent.class, speaker, listener, null));
         assertEquals(new VoiceRoutingMetrics(true, 1, 1, 1, 2, 1, 1, 1, "null"), VeiledVoiceRouting.metrics());
         VeiledVoiceRouting.clear();
         assertEquals(new VoiceRoutingMetrics(true, 0, 0, 0, 0, 0, 0, 0, "none"), VeiledVoiceRouting.metrics());

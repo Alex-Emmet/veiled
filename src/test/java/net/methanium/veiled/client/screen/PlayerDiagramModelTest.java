@@ -28,7 +28,7 @@ final class PlayerDiagramModelTest {
         var publicView = new net.methanium.veiled.network.view.PublicMatchView(participant.matchId(), 1, 0,
             participant.phase(), participant.round(), participant.ticksRemaining(), participant.players(), participant.publicActions(),
             participant.publicRoster(), participant.publicParameters(), participant.tableLayout(), participant.meeting(),
-            participant.clientTiming(), participant.result());
+            participant.clientTiming(), participant.result(), participant.publicDeclarations());
         var model = PlayerDiagramModel.from(publicView);
         assertEquals(bob, model.executionSlots().get(0).player().id());
         assertFalse(model.seats().containsKey(1));

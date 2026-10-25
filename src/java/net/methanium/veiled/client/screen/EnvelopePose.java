@@ -9,8 +9,10 @@ final class EnvelopePose {
 
     static LetterPose animated(EnvelopeDockLayout.Placement placed, float progress) {
         String id = placed.model().id();
-        float turn = (float) Math.toRadians(Math.floorMod(id.hashCode() >>> 3, 2) == 0 ? 0.8f : -0.8f);
+        float direction = Math.floorMod(id.hashCode() >>> 3, 2) == 0 ? 1.0f : -1.0f;
+        float wiggle = (float) Math.sin(progress * Math.PI * 3) * (1 - progress) * 6.0f;
+        float turn = (float) Math.toRadians(direction * (3.2f * progress + wiggle));
         float lift = Math.min(EnvelopeDockLayout.RAISE, Math.max(0, placed.restingBounds().top() - 2));
-        return new LetterPose(-lift * progress, restingRotation(id) + turn * progress);
+        return new LetterPose(-lift * progress, restingRotation(id) + turn);
     }
 }

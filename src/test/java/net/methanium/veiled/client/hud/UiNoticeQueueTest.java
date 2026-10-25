@@ -15,6 +15,55 @@ class UiNoticeQueueTest {
         return new UiNotice<>(key, group, key, priority, ticks);
     }
 
+    @Test void roleAssignmentPreemptsPhaseAndSurvivesRequiredChoiceAndCapacity() {
+        var queue = new UiNoticeQueue<String>(0);
+        queue.offer(notice("night", "phase", UiNoticePriority.PHASE, 20));
+        queue.offer(notice("role", "role_assignment", UiNoticePriority.ROLE_ASSIGNMENT, 120));
+        assertEquals("role", queue.current());
+        queue.tick();
+        queue.offer(notice("choice", "decision", UiNoticePriority.REQUIRED_CHOICE, 200));
+        for (int i = 0; i < 200; i++) queue.tick();
+        assertEquals("role", queue.current());
+        for (int i = 0; i < 118; i++) queue.tick();
+        assertEquals("role", queue.current());
+        queue.tick();
+        assertNull(queue.current());
+    }
+
+    @Test void pendingOrdinaryNoticesExpireWithoutDuplicateRefresh() {
+        var queue = new UiNoticeQueue<String>();
+        queue.offer(notice("choice", "decision", UiNoticePriority.REQUIRED_CHOICE, 200));
+        queue.offer(notice("hint", "information", UiNoticePriority.INFORMATION, 20));
+        queue.offer(notice("phase", "phase", UiNoticePriority.PHASE, 20));
+        queue.offer(notice("nomination", "nomination", UiNoticePriority.NOMINATION, 20));
+        for (int i = 0; i < 79; i++) queue.tick();
+        assertEquals(3, queue.pendingCount());
+        queue.tick();
+        assertEquals(1, queue.pendingCount());
+        queue.offer(notice("hint", "information", UiNoticePriority.INFORMATION, 40));
+        for (int i = 0; i < 39; i++) queue.tick();
+        assertEquals(1, queue.pendingCount());
+        queue.tick();
+        assertEquals(0, queue.pendingCount());
+        assertEquals("choice", queue.current());
+    }
+
+    @Test void activeInformationKeepsItsDurationAndProtectedPendingEventsDoNotAgeOut() {
+        var queue = new UiNoticeQueue<String>();
+        queue.offer(notice("hint", "information", UiNoticePriority.INFORMATION, 200));
+        for (int i = 0; i < 150; i++) queue.tick();
+        assertEquals("hint", queue.current());
+        queue.offer(notice("error", "error", UiNoticePriority.ERROR, 200));
+        for (var priority : List.of(UiNoticePriority.ROLE_ASSIGNMENT, UiNoticePriority.PUBLIC_DECLARATION,
+                UiNoticePriority.LIFE_EVENT, UiNoticePriority.REQUIRED_CHOICE)) {
+            queue.offer(notice(priority.name(), "protected", priority, 20));
+        }
+        for (int i = 0; i < 150; i++) queue.tick();
+        assertEquals(4, queue.pendingCount());
+        queue.invalidateGroup("error");
+        assertEquals(UiNoticePriority.REQUIRED_CHOICE.name(), queue.current());
+    }
+
     @Test void lifeEventPreemptsAndResumesPhaseWithRemainingTime() {
         var queue = new UiNoticeQueue<String>();
         queue.offer(notice("night", "phase", UiNoticePriority.PHASE, 40));
@@ -90,7 +139,7 @@ class UiNoticeQueueTest {
     }
 
     @Test void popupAndSplashShareOneQueueAndDeathsDisplaySequentially() {
-        ClientUiState.beginMatchNotices(UUID.randomUUID());
+        ClientUiState.acceptMatch(UUID.randomUUID());
         ClientUiState.showPopup(Component.literal("information"), 1);
         ClientUiState.showSplashEvent("1", "life", Component.literal("personal death"), Component.empty(),
             2, UiNoticePriority.LIFE_EVENT, MatchPhase.MORNING);
@@ -105,9 +154,38 @@ class UiNoticeQueueTest {
         assertNull(ClientUiState.splashTitle());
     }
 
+    @Test void obsoleteSplashAndEndPacketsCannotReplaceCurrentMatchNotices() {
+        UUID previous = UUID.randomUUID(), current = UUID.randomUUID();
+        ClientUiState.acceptMatch(previous);
+        ClientUiState.acceptMatch(current);
+        ClientUiState.receiveSplash(splash(current, "current"));
+        ClientUiState.receiveSplash(splash(previous, "obsolete"));
+        ClientUiState.receiveSplash(splash(UUID.randomUUID(), "unknown"));
+        ClientUiState.acceptMatch(previous);
+        ClientUiState.matchEnded(previous, null);
+        assertEquals("current", ClientUiState.splashTitle().getString());
+    }
+
+    @Test void earlySplashesWaitForAuthoritativeMatchAndDiscardUnrelatedBuffers() {
+        ClientUiState.endMatch(null);
+        UUID accepted = UUID.randomUUID(), unrelated = UUID.randomUUID();
+        ClientUiState.receiveSplash(splash(unrelated, "unrelated"));
+        ClientUiState.receiveSplash(splash(accepted, "accepted"));
+        assertNull(ClientUiState.currentNotice());
+        ClientUiState.acceptMatch(accepted);
+        assertEquals("accepted", ClientUiState.splashTitle().getString());
+        ClientUiState.acceptMatch(unrelated);
+        assertNull(ClientUiState.currentNotice());
+    }
+
+    private static net.methanium.veiled.network.payload.SplashPayload splash(UUID match, String title) {
+        return new net.methanium.veiled.network.payload.SplashPayload(title, "", "", 20,
+            UiNoticePriority.PUBLIC_DECLARATION, "declaration", title, match, MatchPhase.MEETING);
+    }
+
     @Test void duplicateEventCannotRestartActivePendingOrCompletedNotice() {
         UUID match = UUID.randomUUID();
-        ClientUiState.beginMatchNotices(match);
+        ClientUiState.acceptMatch(match);
         ClientUiState.showSplashEvent("1", "declaration", Component.literal("heretic"), Component.empty(),
             2, UiNoticePriority.PUBLIC_DECLARATION, MatchPhase.MEETING);
         ClientUiState.tickNotices();
@@ -123,7 +201,7 @@ class UiNoticeQueueTest {
         ClientUiState.showSplashEvent("1", "declaration", Component.literal("heretic"), Component.empty(),
             2, UiNoticePriority.PUBLIC_DECLARATION, MatchPhase.MEETING);
         assertNull(ClientUiState.currentNotice());
-        ClientUiState.beginMatchNotices(UUID.randomUUID());
+        ClientUiState.acceptMatch(UUID.randomUUID());
         ClientUiState.showSplashEvent("1", "declaration", Component.literal("new match"), Component.empty(),
             2, UiNoticePriority.PUBLIC_DECLARATION, MatchPhase.MEETING);
         assertEquals("new match", ClientUiState.splashTitle().getString());

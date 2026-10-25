@@ -61,6 +61,13 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
         super(player, Component.translatable("screen.veiled.book_and_letter"));
         this.back = back;
         this.initialLetter = initialLetter;
+        var position = presentation.bookPosition;
+        if (position != null) {
+            chapter = position.chapter();
+            selectedRoleId = position.roleId();
+            roleListPage = position.roleListPage();
+            detailPage = position.detailPage();
+        }
     }
 
     @Override
@@ -408,4 +415,10 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
 
     @Override
     public void onClose() { minecraft.gui.setScreen(back); }
+
+    @Override
+    public void removed() {
+        presentation.bookPosition = new ClientLetterPresentationStore.BookPosition(chapter, selectedRoleId, roleListPage, detailPage);
+        super.removed();
+    }
 }

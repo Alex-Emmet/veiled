@@ -30,6 +30,7 @@ public final class ClientAudienceState {
         dimension = payload.dimension();
         players = payload.players();
         localMode = payload.localObserverMode();
+        if (localMode != null) net.methanium.veiled.client.hud.ClientUiState.acceptMatch(match);
         if (localMode == null && Minecraft.getInstance().gui.screen() instanceof net.methanium.veiled.client.screen.ObserverScreen)
             Minecraft.getInstance().gui.setScreen(null);
     }
@@ -37,6 +38,7 @@ public final class ClientAudienceState {
     public static void receive(PublicMatchView next) {
         if (localMode == null || !next.matchId().equals(match) || view != null && view.revision() > next.revision()) return;
         view = next;
+        net.methanium.veiled.client.hud.ClientUiState.acceptMatch(next.matchId());
         sampledAt = System.nanoTime();
     }
 

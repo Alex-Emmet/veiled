@@ -93,6 +93,11 @@ public final class ClientNavigationService {
         progress.update(route, position);
         nextWaypoint = progress.segmentIndex();
         NavigationPathRenderer.progress(nextWaypoint);
+        var feet = client.player.blockPosition();
+        boolean climbing = client.player.onClimbable() || NavigationBlockPolicy.climbable(
+            client.level.getBlockState(feet), client.level.getBlockState(feet.below()));
+        // Airborne feet may have no nearby floor node. Keep guidance until landing.
+        if (!client.player.onGround() && !climbing) return;
         boolean deviated = false;
         NavigationObstacles obstacles = null;
         Map<NavigationEdge, Boolean> obstacleChanges = Map.of();
@@ -132,9 +137,6 @@ public final class ClientNavigationService {
         }
         var immutableObstacles = obstacles;
         var immutableObstacleChanges = obstacleChanges;
-        var feet = client.player.blockPosition();
-        boolean climbing = client.player.onClimbable() || NavigationBlockPolicy.climbable(
-            client.level.getBlockState(feet), client.level.getBlockState(feet.below()));
         int start = graph.spatialIndex().nearest(graph.graph(), position, immutableObstacles, climbing);
         var key = new NavigationSearchKey(match, graph.graph().revision(), access.revision(), target.kind(), region, start, immutableObstacles);
         if (start < 0) {

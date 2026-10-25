@@ -8,11 +8,17 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+import net.methanium.veiled.game.role.RoleArchetype;
+
 public final class ClientLetterPresentationStore {
+    record BookPosition(RoleArchetype chapter, String roleId, int roleListPage, int detailPage) {}
+
     private static final ClientLetterPresentationStore INSTANCE = new ClientLetterPresentationStore();
     private UUID matchId;
     private final Map<String, LetterPresentationState> states = new HashMap<>();
     private final List<String> openOrder = new ArrayList<>();
+    BookPosition bookPosition;
+    int firstEnvelope;
 
     ClientLetterPresentationStore() {}
 
@@ -23,6 +29,7 @@ public final class ClientLetterPresentationStore {
             matchId = incomingMatch;
             states.clear();
             openOrder.clear();
+            firstEnvelope = 0;
         }
     }
 
@@ -73,5 +80,7 @@ public final class ClientLetterPresentationStore {
         matchId = null;
         states.clear();
         openOrder.clear();
+        bookPosition = null;
+        firstEnvelope = 0;
     }
 }

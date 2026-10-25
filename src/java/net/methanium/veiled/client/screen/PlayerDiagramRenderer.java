@@ -16,6 +16,8 @@ import net.methanium.veiled.game.role.RoleArchetype;
 final class PlayerDiagramRenderer {
     private static final Identifier SEAT_TEXTURE = Identifier.fromNamespaceAndPath(
         "veiled", "textures/gui/sprites/ui/seats/seat.png");
+    private static final Identifier EMPTY_SEAT_TEXTURE = Identifier.fromNamespaceAndPath(
+        "veiled", "textures/gui/sprites/ui/seats/empty.png");
     private static final Identifier EXECUTION_TEXTURE = Identifier.fromNamespaceAndPath(
         "veiled", "textures/gui/sprites/ui/seats/execution.png");
     private static final Identifier CLOCKWISE_TEXTURE = Identifier.fromNamespaceAndPath(
@@ -78,7 +80,7 @@ final class PlayerDiagramRenderer {
             }
             Identifier baseTexture = execution
                 ? EXECUTION_TEXTURE
-                : relationship != null ? relationship : SEAT_TEXTURE;
+                : occupant == null ? EMPTY_SEAT_TEXTURE : relationship != null ? relationship : SEAT_TEXTURE;
             base.seat(graphics, baseTexture, x, y, layout.nodeSize());
             if (occupant != null) {
                 List<DiagramMarker> markers = PlayerDiagramMarkerResolver.resolve(
@@ -121,8 +123,9 @@ final class PlayerDiagramRenderer {
             var point = points.get(index);
             int x = left(point, layout.nodeSize());
             int y = top(point, layout.nodeSize());
-            base.seat(graphics, execution ? EXECUTION_TEXTURE : SEAT_TEXTURE, x, y, layout.nodeSize());
             var occupant = occupants.get(index);
+            base.seat(graphics, execution ? EXECUTION_TEXTURE : occupant == null ? EMPTY_SEAT_TEXTURE : SEAT_TEXTURE,
+                x, y, layout.nodeSize());
             if (occupant == null) continue;
             var markers = PlayerDiagramMarkerResolver.resolvePublic(view, occupant.player().id());
             if (!markers.isEmpty()) {

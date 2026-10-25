@@ -53,6 +53,6 @@ final class LetterTestViews {
             List.of(new PlayerPublicView(ALICE, "Alice", true, HandState.DOWN, 0),
                 new PlayerPublicView(BOB, "Bob", true, HandState.DOWN, 1)),
             List.of(), reference.baseRoster(), publicParameters, null, null, null, null, null, null, null, null,
-            List.of(), List.of(), -1);
+            List.of(), List.of(), -1, List.of());
     }
 }

@@ -111,7 +111,7 @@ public final class InputForwardingClientGameTest implements FabricClientGameTest
                 if (ClientUiState.lastError() == null || !ClientUiState.lastError().action().equals("test"))
                     throw new AssertionError("An unrelated rejection replaced an unacknowledged error");
                 var next = view(client.player.getUUID());
-                ClientUiState.beginMatchNotices(next.matchId());
+                ClientUiState.acceptMatch(next.matchId());
                 ClientUiState.showSplash(Component.literal("early presentation"), Component.empty(), 100);
                 ClientGameState.update(next);
                 if (ClientUiState.splashTitle() == null) throw new AssertionError("Initial player view dropped an early presentation packet");

@@ -15,9 +15,9 @@ class EnvelopeDockLayoutTest {
     @Test
     void prefersRightAndReservesOffhandForEitherMainArm() {
         for (var arm : HumanoidArm.values()) {
-            var layout = EnvelopeDockLayout.calculate(models(3), 640, 360, arm, 0);
+            var layout = EnvelopeDockLayout.calculate(models(3), 800, 360, arm, 0);
             assertFalse(layout.aboveHotbar());
-            int hotbarRight = HotbarLayout.x(640) + HotbarLayout.WIDTH;
+            int hotbarRight = HotbarLayout.x(800) + HotbarLayout.WIDTH;
             int offhandWidth = HotbarLayout.offhandOnLeft(arm) ? 0 : HotbarLayout.OFFHAND_FRAME_WIDTH;
             assertEquals(hotbarRight + offhandWidth + EnvelopeDockLayout.HOTBAR_GAP,
                 layout.placements().getFirst().restingBounds().left());
@@ -28,27 +28,27 @@ class EnvelopeDockLayoutTest {
 
     @Test
     void usesLeftWhenOffhandMakesRightTooSmall() {
-        var layout = EnvelopeDockLayout.calculate(models(1), 350, 240, HumanoidArm.LEFT, 0);
+        var layout = EnvelopeDockLayout.calculate(models(1), 450, 240, HumanoidArm.LEFT, 0);
         assertFalse(layout.aboveHotbar());
-        assertTrue(layout.placements().getFirst().restingBounds().right() < HotbarLayout.x(350));
+        assertTrue(layout.placements().getFirst().restingBounds().right() < HotbarLayout.x(450));
     }
 
     @Test
     void overflowingDockKeepsPreferredSideInStableOrder() {
         var models = models(30);
-        var layout = EnvelopeDockLayout.calculate(models, 320, 180, HumanoidArm.RIGHT, 0);
+        var layout = EnvelopeDockLayout.calculate(models, 420, 180, HumanoidArm.RIGHT, 0);
         assertFalse(layout.aboveHotbar());
         assertEquals(180, layout.clip().bottom());
         assertTrue(layout.placements().size() < models.size());
         assertTrue(layout.horizontalStep() >= EnvelopeDockLayout.MIN_STEP);
-        var end = EnvelopeDockLayout.calculate(models, 320, 180, HumanoidArm.RIGHT, 100);
+        var end = EnvelopeDockLayout.calculate(models, 420, 180, HumanoidArm.RIGHT, 100);
         assertEquals(models.getLast(), end.placements().getLast().model());
         assertEquals(models.subList(end.firstVisible(), models.size()), end.placements().stream().map(EnvelopeDockLayout.Placement::model).toList());
         for (var placed : end.placements()) {
             var bounds = placed.restingBounds();
             assertTrue(bounds.left() >= EnvelopeDockLayout.SCREEN_MARGIN);
-            assertTrue(bounds.right() <= 320 - EnvelopeDockLayout.SCREEN_MARGIN);
-            assertEquals(20, end.clip().bottom() - bounds.top());
+            assertTrue(bounds.right() <= 420 - EnvelopeDockLayout.SCREEN_MARGIN);
+            assertEquals(40, end.clip().bottom() - bounds.top());
             assertTrue(bounds.top() + EnvelopeRenderer.SEAL_Y + EnvelopeRenderer.SEAL_SIZE <= end.clip().bottom());
         }
     }
@@ -61,8 +61,8 @@ class EnvelopeDockLayoutTest {
         assertEquals(HotbarLayout.chromeTop(180), fallback.clip().bottom());
         assertTrue(EnvelopeDockLayout.calculate(models(1), 40, 100, HumanoidArm.RIGHT, 0).compact());
         assertFalse(EnvelopeDockLayout.calculate(List.of(), 40, 100, HumanoidArm.RIGHT, 0).compact());
-        var one = EnvelopeDockLayout.calculate(models(1), 320, 180, HumanoidArm.RIGHT, 0);
-        var many = EnvelopeDockLayout.calculate(models(30), 320, 180, HumanoidArm.RIGHT, 0);
+        var one = EnvelopeDockLayout.calculate(models(1), 420, 180, HumanoidArm.RIGHT, 0);
+        var many = EnvelopeDockLayout.calculate(models(30), 420, 180, HumanoidArm.RIGHT, 0);
         assertEquals(one.placements().getFirst().restingBounds(), many.placements().getFirst().restingBounds());
     }
 
@@ -72,9 +72,9 @@ class EnvelopeDockLayoutTest {
         var first = EnvelopeDockLayout.calculate(models, 640, 360, HumanoidArm.RIGHT, 0).placements().getFirst();
         var rebuilt = EnvelopeDockLayout.calculate(models, 640, 360, HumanoidArm.RIGHT, 0).placements().getFirst();
         assertEquals(EnvelopePose.animated(first, 1), EnvelopePose.animated(rebuilt, 1));
-        assertEquals(-28, EnvelopePose.animated(first, 1).offsetY());
+        assertEquals(-56, EnvelopePose.animated(first, 1).offsetY());
         assertNotEquals(EnvelopePose.animated(first, 0).rotation(), EnvelopePose.animated(first, 1).rotation());
-        var shortPlacement = new EnvelopeDockLayout.Placement(models.getFirst(), new UiRect(0, 10, 48, 42));
+        var shortPlacement = new EnvelopeDockLayout.Placement(models.getFirst(), new UiRect(0, 10, 96, 74));
         assertEquals(-8, EnvelopePose.animated(shortPlacement, 1).offsetY());
         assertTrue(EnvelopeDockLayout.calculate(models, 40, 100, HumanoidArm.RIGHT, 0).placements().isEmpty());
         assertTrue(EnvelopeDockLayout.calculate(List.of(), 320, 180, HumanoidArm.RIGHT, 0).placements().isEmpty());
