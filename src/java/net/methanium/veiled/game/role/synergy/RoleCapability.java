@@ -1,0 +1,12 @@
+package net.methanium.veiled.game.role.synergy;
+
+public enum RoleCapability {
+    CAN_DIFFER_SHOWN_COUNTED_VOTE,
+    APPLIES_POISONED,
+    APPLIES_DEVOURED,
+    CAUSES_ABILITY_ATTACK_DEATH,
+    INSTIGATOR_NIGHT_KILL,
+    REQUIRES_LATER_NIGHT,
+    SELECTS_NIGHT_TARGETS,
+    MODIFIES_REGISTRATION
+}

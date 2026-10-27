@@ -34,7 +34,17 @@ public final class RoleSynergyRules {
     }
 
     public static List<RoleSynergyRule> forContext(RoleSynergyContext context) {
-        var rules = new ArrayList<>(basic());
+        var kills = matching(context, role -> RoleCapabilities.has(role, context.content(), RoleCapability.INSTIGATOR_NIGHT_KILL));
+        var rules = new ArrayList<>(basic().stream().map(rule -> new RoleSynergyRule(rule.affectedRoleId(),
+            rule.mechanicId(), rule.kind(), kills)).toList());
+        rules.add(new RoleSynergyRule("sentinel", "no_ability_attack", RoleSynergyKind.UNUSABLE,
+            matching(context, role -> RoleCapabilities.has(role, context.content(), RoleCapability.CAUSES_ABILITY_ATTACK_DEATH))));
+        rules.add(new RoleSynergyRule("auditor", "no_counted_vote_modifier", RoleSynergyKind.PARTIALLY_IMPAIRED,
+            matching(context, role -> RoleCapabilities.has(role, context.content(),
+                RoleCapability.CAN_DIFFER_SHOWN_COUNTED_VOTE))));
+        rules.add(new RoleSynergyRule("apothecary", "no_poison_or_devour", RoleSynergyKind.PARTIALLY_IMPAIRED,
+            matching(context, role -> RoleCapabilities.has(role, context.content(), RoleCapability.APPLIES_POISONED)
+                || RoleCapabilities.has(role, context.content(), RoleCapability.APPLIES_DEVOURED))));
         if (context.roleRules() != null) rules.add(new RoleSynergyRule("exorcist",
             "no_suppressible_instigator_action", RoleSynergyKind.UNUSABLE,
             matching(context, role -> RoleCapabilities.hasSuppressibleNightAction(

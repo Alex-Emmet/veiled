@@ -45,8 +45,9 @@ class UnreliableInformationContractTest {
                     session.ledger().execution(ExecutionRecord.successful(session.round(), 100,
                         session.players().get(2).id(), null, 17L, 10L));
                     AbilityTarget target = switch (id) {
-                        case "fortune_teller_info", "seamstress_info", "chambermaid_info" -> pair(session, 1, 2);
-                        case "dreamer_info", "lookout_info", "nightwatchman_info", "ravenkeeper_info" -> target(session, 1);
+                        case "fortune_teller_info", "seamstress_info", "chambermaid_info", "cartographer_info" -> pair(session, 1, 2);
+                        case "dreamer_info", "lookout_info", "nightwatchman_info", "ravenkeeper_info",
+                            "auditor_info", "apothecary_info", "infiltrator_info", "sentinel_info" -> target(session, 1);
                         case "juggler_guesses" -> new AbilityTarget.GuessListTarget(List.of(
                             new PlayerRoleGuess(session.players().get(1).id(), "monk")));
                         default -> new AbilityTarget.NoTarget();
@@ -61,7 +62,7 @@ class UnreliableInformationContractTest {
                     }
                     var result = new AbilityExecutor(session).execute(new AbilityIntent(actor.id(), ability.instanceId(), target), event);
                     assertTrue(result.successful(), id);
-                    assertEquals(id.equals("juggler_guesses") ? 0 : 1, result.effects().observations().size(), id);
+                    assertEquals(id.equals("juggler_guesses") || id.equals("sentinel_info") ? 0 : 1, result.effects().observations().size(), id);
                     for (var request : result.effects().observations()) {
                         assertValidInformationDomain(session, request);
                         var recipient = session.player(request.observer());

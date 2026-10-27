@@ -36,6 +36,8 @@ final class NarrativeSourceLabeler {
         if (owners.size() == 1) return informationLabel("", owners.getFirst(), abilityId);
         if (!owners.isEmpty() && owners.stream().allMatch(role -> role.archetype() == owners.getFirst().archetype()))
             return format.archetype(owners.getFirst().archetype()) + " " + informationKind(abilityId);
+        var presentation = net.methanium.veiled.game.information.InformationPresentations.all().get(abilityId);
+        if (presentation != null) return EnglishCatalog.text(presentation.sourceLabelTranslationKey()) + " " + informationKind(abilityId);
         return "recorded role information";
     }
 

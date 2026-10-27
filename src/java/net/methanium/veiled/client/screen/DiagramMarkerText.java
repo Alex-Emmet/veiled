@@ -19,6 +19,10 @@ final class DiagramMarkerText {
             case NOMINATED -> "nominated";
             case MOONCHILD_CHOICE -> "moonchild";
             case KLUTZ_CHOICE -> "klutz";
+            case CARTOGRAPHER_FIRST -> "cartographer_first";
+            case CARTOGRAPHER_SECOND -> "cartographer_second";
+            case CARTOGRAPHER_TARGET -> "cartographer_target";
+            case HARBINGER_MARK -> "harbinger";
         };
         return Component.translatable("tooltip.veiled.marker.source." + switch (marker.source()) {
             case PUBLIC_NOMINATION -> "public";

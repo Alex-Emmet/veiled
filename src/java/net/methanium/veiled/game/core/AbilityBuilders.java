@@ -151,10 +151,16 @@ public final class AbilityBuilders {
     public static void nightAction(String id, TargetRule targetRule, TargetSpec targetSpec,
             AbilityAvailabilityRule availability, int uses, UseResetPolicy reset, ActionPolicy policy,
             DysfunctionPolicy dysfunctionPolicy, AbilityEffect effect) {
+        nightAction(id, targetRule, targetSpec, availability, uses, reset, policy, dysfunctionPolicy, ActionVisibility.PRIVATE, effect);
+    }
+
+    public static void nightAction(String id, TargetRule targetRule, TargetSpec targetSpec,
+            AbilityAvailabilityRule availability, int uses, UseResetPolicy reset, ActionPolicy policy,
+            DysfunctionPolicy dysfunctionPolicy, ActionVisibility visibility, AbilityEffect effect) {
         register(id, AbilityTrigger.ACTIVE_NIGHT, ActionWindow.NIGHT, policy.resolutionTiming(),
             policy.resolutionStep(), policy.deliveryTiming(), policy.consumptionTiming(), reset,
             policy.ownerLifePolicy(), policy.pendingDeathPolicy(), targetRule, availability, targetSpec,
-            null, TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, ActionVisibility.PRIVATE,
+            null, TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, visibility,
             uses, effect, null, dysfunctionPolicy, ChoiceRequirement.OPTIONAL,
             PromptTimeoutPolicies.SKIP, policy.targetValidationPolicy());
     }

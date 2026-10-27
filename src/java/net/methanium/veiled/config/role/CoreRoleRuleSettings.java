@@ -48,11 +48,15 @@ public final class CoreRoleRuleSettings {
             return value > context.playerCount() ? List.of(issue("demagogue_threshold_exceeds_players", "demagogueExecutionThreshold", value, context.playerCount())) : List.of();
         });
     public static final RoleRuleSetting<Boolean> PROVOCATEUR_COPIES_NIGHT_INFORMATION = bool("provocateurCopiesNightInformation", "provocateur", true);
+    public static final RoleRuleSetting<Integer> POTENTIAL_ACTUAL_ACTION_DENOMINATOR = positive("potentialActualActionDenominator", "potential_man_villager", 3);
+    public static final RoleRuleSetting<Integer> POTENTIAL_ACCURACY_DENOMINATOR = positive("potentialAccuracyDenominator", "potential_man_villager", 3);
+    public static final RoleRuleSetting<Integer> POTENTIAL_MUTATION_DENOMINATOR = positive("potentialMutationDenominator", "potential_man_burdener", 3);
 
     private static final List<RoleRuleSetting<?>> ALL = List.of(GENERAL_DAY_NUMBER, HITMAN_TARGET_LIST_LENGTH,
         HITMAN_PUBLIC_TARGET_LIST, HITMAN_SHOW_PROGRESS, HUNTER_TROPHY_THRESHOLD, DEVOURER_WIN_THRESHOLD,
         PLAGUE_INFECTION_INTERVAL, PLAGUE_SPREAD_BOTH_DIRECTIONS, MARTYR_START_DAY,
-        DEMAGOGUE_EXECUTION_THRESHOLD, PROVOCATEUR_COPIES_NIGHT_INFORMATION);
+        DEMAGOGUE_EXECUTION_THRESHOLD, PROVOCATEUR_COPIES_NIGHT_INFORMATION,
+        POTENTIAL_ACTUAL_ACTION_DENOMINATOR, POTENTIAL_ACCURACY_DENOMINATOR, POTENTIAL_MUTATION_DENOMINATOR);
     public static List<RoleRuleSetting<?>> all() { return ALL; }
     public static RoleRuleConfig defaults() {
         var values = new java.util.LinkedHashMap<String, String>();
@@ -78,6 +82,12 @@ public final class CoreRoleRuleSettings {
             (value, context) -> List.of(), RoleRuleDisclosure.PUBLIC_ROSTER_RULE);
     }
     private static RoleRuleFeasibility<Integer> none() { return (value, context) -> List.of(); }
+    private static RoleRuleSetting<Integer> positive(String id, String owner, int standard) {
+        return new RoleRuleSetting<>(id, owner, GameSettingType.INTEGER, Integer.class, standard,
+            Integer::parseInt, Object::toString,
+            value -> value < 1 ? List.of(issue("potential_probability_positive", id, value)) : List.of(),
+            value -> false, (value, roster) -> value, none(), RoleRuleDisclosure.PUBLIC_ROSTER_RULE);
+    }
     private static ConfigValidationIssue issue(String code, String setting, Object... args) {
         return new ConfigValidationIssue(code, setting, java.util.Arrays.stream(args).map(Object::toString).toArray(String[]::new));
     }

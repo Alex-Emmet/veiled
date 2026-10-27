@@ -4,5 +4,6 @@ public enum ActionWindow {
     NONE,
     FREE_DAY,
     OPEN_DAY,
-    NIGHT
+    NIGHT,
+    ANY_TIME
 }

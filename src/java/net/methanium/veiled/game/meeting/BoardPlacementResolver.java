@@ -18,10 +18,11 @@ public final class BoardPlacementResolver {
         for (var owner : session.playersBySeat()) {
             if (owner.role() == null) continue;
             var context = new BoardQualificationContext(session, owner, vote.nomination(), vote, progress);
-            for (var binding : owner.role().definition().boardQualificationRules()) {
+            for (var binding : owner.role().functionalDefinition().boardQualificationRules()) {
                 if (binding.active(session, owner)) binding.modifier().block(context).ifPresent(blocks::add);
             }
         }
-        return new BoardPlacementResolution(progress.qualified(), bypass, placementScore, blocks, effects);
+        int required = progress.requiredCount() + vote.nomination().additionalRequiredYes();
+        return new BoardPlacementResolution(progress.yesCount() >= required, bypass, placementScore, blocks, effects, required);
     }
 }

@@ -18,6 +18,23 @@ import net.methanium.veiled.network.view.AbilityView;
 import net.methanium.veiled.game.presentation.ActionPresentationRegistry;
 
 final class DiagramInteractionControllerTest {
+    @Test void cartographerReselectionPreservesClockwiseEndpointOrderThroughSubmission() {
+        var sink = new RecordingActionSink();
+        var controller = new DiagramInteractionController(sink);
+        controller.activate(new AbilityView(UUID.randomUUID(), "cartographer_info", "name", "description", "cartographer", 1,
+            TargetSpec.exactlyPlayers(2, true, false), null, ChoiceRequirement.OPTIONAL, NightDecisionState.UNRESOLVED,
+            false, true, true));
+        var first = UUID.randomUUID();
+        var second = UUID.randomUUID();
+        controller.clickPlayer(first);
+        controller.clickPlayer(second);
+        controller.clickPlayer(first);
+        controller.clickPlayer(first);
+        assertEquals(java.util.List.of(second, first), controller.snapshot().orderedPlayers());
+        controller.submitDraft();
+        assertEquals(new AbilityTarget.PlayerListTarget(java.util.List.of(second, first)), sink.target);
+        assertEquals(java.util.List.of(second, first), controller.snapshot().orderedPlayers());
+    }
     @Test void instructionTextCoversEveryInputAndPendingSubmission() {
         var expected = java.util.Map.of(
             TargetInputKind.PLAYER, "gui.veiled.action.click_submit",

@@ -53,7 +53,7 @@ final class SessionOutcome {
                 .map(player -> {
                     var role = player.role().definition();
                     return new net.methanium.veiled.game.history.PlayerFinalState(player.id(), player.alive(),
-                        new net.methanium.veiled.game.history.RoleSnapshot(role.id(), role.team(), role.archetype()));
+                        new net.methanium.veiled.game.history.RoleSnapshot(role.id(), player.effectiveTeam(), role.archetype()));
                 }).toList();
             session.ledger().outcome(session.factContext(), new net.methanium.veiled.game.history.MatchOutcomeRecord(
                 outcome, evaluatedAfter, finalPlayers));

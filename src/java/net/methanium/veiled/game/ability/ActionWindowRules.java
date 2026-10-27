@@ -15,10 +15,12 @@ public final class ActionWindowRules {
                 || session.phase() == MatchPhase.MEETING
                     && session.meeting().state() == MeetingState.DISCUSSION;
             case NIGHT -> session.phase() == MatchPhase.NIGHT_SELECTION;
+            case ANY_TIME -> session.phase() != MatchPhase.STARTING && session.phase() != MatchPhase.GAME_END
+                && session.phase() != MatchPhase.NIGHT_RESOLUTION;
         };
     }
 
     public static boolean isDaytime(ActionWindow window) {
-        return window == ActionWindow.FREE_DAY || window == ActionWindow.OPEN_DAY;
+        return window == ActionWindow.FREE_DAY || window == ActionWindow.OPEN_DAY || window == ActionWindow.ANY_TIME;
     }
 }

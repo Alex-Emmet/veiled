@@ -77,6 +77,7 @@ public final class CollectiveNightActionService {
     }
 
     public void select(UUID participant, UUID instanceId, AbilityTarget target) {
+        session.nightDeferrals().ordinarySelection();
         CollectiveDecision decision = editable(participant, instanceId);
         if (!TargetSpecValidator.valid(session, session.player(participant), HYDRA_TARGETS, target))
             throw new GameRuleException("INVALID_TARGET");
@@ -154,7 +155,10 @@ public final class CollectiveNightActionService {
             }
             session.ledger().abilityDecision(session.factContext(), new AbilityDecisionRecord(decision.participant(),
                 decision.instanceId(), "hydra_consensus", decision.forcedSkip()
-                    ? AbilityDecisionRecord.DecisionKind.PASSED : AbilityDecisionRecord.DecisionKind.SELECTED, decision.target()));
+                     ? AbilityDecisionRecord.DecisionKind.PASSED : AbilityDecisionRecord.DecisionKind.SELECTED, decision.target()));
+            if (!decision.forcedSkip()) net.methanium.veiled.game.core.CoreProposedSelectionRules.locked(session,
+                decision.participant(), decision.instanceId(), "hydra_consensus",
+                net.methanium.veiled.game.ability.AbilityTrigger.ACTIVE_NIGHT, decision.target());
         }
         lockedHydra = new LockedHydraDecision(session.round(), decisions.values().iterator().next().source(),
             decisions.values().stream().map(CollectiveDecision::participant).toList(), selections);

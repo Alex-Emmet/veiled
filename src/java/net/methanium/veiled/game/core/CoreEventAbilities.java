@@ -174,7 +174,7 @@ final class CoreEventAbilities {
             net.methanium.veiled.game.ability.TargetValidationPolicy.SELECTION_ONLY,
             DysfunctionPolicy.NO_EFFECT, (context, intent, effects) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
-                if (context.player(target).role().definition().team() != Team.GOOD) return true;
+                if (context.player(target).effectiveTeam() != Team.GOOD) return true;
                 if (context.event() instanceof GameEvent.PlayerDied death
                         && death.phase() == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION) {
                     effects.lethal(new LethalAttempt(intent.actorId(), target, "moonchild_choice", AttackKind.SPECIAL, LethalPolicy.NORMAL));

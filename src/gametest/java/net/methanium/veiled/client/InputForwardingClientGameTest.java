@@ -55,6 +55,7 @@ public final class InputForwardingClientGameTest implements FabricClientGameTest
             context.waitTicks(5);
             context.runOnClient(client -> {
                 if (ClientUiState.lastError() != null) throw new AssertionError("Typing H/N dispatched a server action");
+                ClientGameState.update(view(client.player.getUUID()));
                 var book = new BookAndLetterScreen(client.player);
                 client.gui.setScreen(book);
                 if (!VeiledMenuInput.allowMovement(client, book) || VeiledMenuInput.allowGameplayHotkeys(client, book))
@@ -67,8 +68,25 @@ public final class InputForwardingClientGameTest implements FabricClientGameTest
                 for (int[] size : new int[][] { {320, 240}, {426, 240}, {640, 360}, {854, 480} }) {
                     screen.resize(size[0], size[1]);
                     assertBounds(screen);
+                    var selector = screen.children().stream().filter(child -> child instanceof Button button
+                        && button.getMessage().getString().equals(Component.translatable("gui.veiled.actions").getString()))
+                        .map(AbstractWidget.class::cast).findFirst();
+                    if (size[0] < 490) {
+                        click(screen, selector.orElseThrow(() -> new AssertionError("Compact layout has no action selector")));
+                        var modal = client.gui.screen();
+                        if (modal == screen) throw new AssertionError("Compact action selector did not open");
+                        assertBounds(modal);
+                        var choice = modal.children().stream().filter(AbstractWidget.class::isInstance)
+                            .map(AbstractWidget.class::cast).filter(widget -> widget.active && widget.getY() >= 36
+                                && widget.getY() < modal.height - 48)
+                            .findFirst().orElseThrow();
+                        click(modal, choice);
+                        if (client.gui.screen() != screen) throw new AssertionError("Choosing an action did not return to the diagram");
+                        assertBounds(screen);
+                        continue;
+                    }
                     var action = screen.children().stream().filter(child -> child.getClass().getSimpleName().equals("ActionButton"))
-                        .map(AbstractWidget.class::cast).findFirst().orElseThrow();
+                        .map(AbstractWidget.class::cast).filter(widget -> widget.active).findFirst().orElseThrow();
                     click(screen, action);
                     if (screen.children().stream().noneMatch(child -> child instanceof Button button
                             && button.getMessage().getString().equals(Component.translatable("gui.veiled.cancel").getString())))

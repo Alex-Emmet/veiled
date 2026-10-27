@@ -44,3 +44,6 @@ Map game defaults and waiting-room overrides support these identifiers. Waiting-
 | `martyrStartDay` | `0` | role martyr | `setting.veiled.martyr_start_day` |
 | `demagogueExecutionThreshold` | `0` | role demagogue | `setting.veiled.demagogue_execution_threshold` |
 | `provocateurCopiesNightInformation` | `true` | role provocateur | `setting.veiled.provocateur_copies_night_information` |
+| `potentialActualActionDenominator` | `3` | role potential_man_villager | `setting.veiled.potential_actual_action_denominator` |
+| `potentialAccuracyDenominator` | `3` | role potential_man_villager | `setting.veiled.potential_accuracy_denominator` |
+| `potentialMutationDenominator` | `3` | role potential_man_burdener | `setting.veiled.potential_mutation_denominator` |

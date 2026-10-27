@@ -16,7 +16,7 @@ public record RosterConfiguration(
                 || publicCounts.accomplices() < 0 || publicCounts.instigators() < 0) {
             throw new IllegalArgumentException("Public archetype counts cannot be negative");
         }
-        LinkedHashSet<String> normalized = possibleRoleIds.stream().peek(id -> {
+        LinkedHashSet<String> normalized = RoleFamilies.expand(possibleRoleIds).stream().peek(id -> {
             if (id == null || id.isBlank()) throw new IllegalArgumentException("Role IDs cannot be blank");
         }).sorted().collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
         possibleRoleIds = Collections.unmodifiableSet(normalized);

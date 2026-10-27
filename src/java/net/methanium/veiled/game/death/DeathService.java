@@ -57,9 +57,10 @@ public final class DeathService {
         Map<UUID, RoleSnapshot> snapshots = new LinkedHashMap<>();
         for (GamePlayer victim : victims) {
             var definition = victim.role().definition();
-            snapshots.put(victim.id(), new RoleSnapshot(definition.id(), definition.team(), definition.archetype()));
+            snapshots.put(victim.id(), new RoleSnapshot(definition.id(), victim.effectiveTeam(), definition.archetype()));
         }
         for (GamePlayer victim : victims) victim.markDead();
+        for (GamePlayer victim : victims) session.schedule().retireDeath(victim.id());
         for (GamePlayer victim : victims) session.statuses().expireSourceDeath(victim.id());
 
         int livingAfter = livingBefore - victims.size();
@@ -74,6 +75,7 @@ public final class DeathService {
             records.add(record);
         }
         List<DeathRecord> finalized = List.copyOf(records);
+        net.methanium.veiled.game.core.CorePotentialManRules.finalized(session, finalized, merged);
         session.onDeathsFinalized(finalized);
         return finalized;
     }
@@ -88,7 +90,7 @@ public final class DeathService {
         DeathRequest current = session.committedEffects().interceptExecution(initial);
         if (current == null) return null;
         var interceptors = session.playersBySeat().stream().filter(player -> player.role() != null)
-            .flatMap(player -> player.role().definition().deathInterceptors().stream()
+            .flatMap(player -> player.role().functionalDefinition().deathInterceptors().stream()
                 .map(binding -> new SimpleImmutableEntry<>(player, binding)))
             .sorted(Comparator
                 .comparingInt((java.util.AbstractMap.SimpleImmutableEntry<GamePlayer, RoleModifierBinding<DeathInterceptor>> entry) ->
@@ -109,6 +111,11 @@ public final class DeathService {
                 case DeathInterception.Unchanged unchanged -> unchanged.request();
                 case DeathInterception.Redirected redirected -> redirected.request();
                 case DeathInterception.Cancelled ignored -> null;
+                case DeathInterception.PreventedFirst prevented -> prevented.remainder();
+                case DeathInterception.Deferred deferred -> {
+                    session.schedule().add(deferred.commitment());
+                    yield deferred.remainder();
+                }
             };
             if (current == null) return null;
             if (!current.victim().equals(initial.victim())) return current;

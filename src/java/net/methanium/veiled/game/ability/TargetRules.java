@@ -74,7 +74,7 @@ public final class TargetRules {
             var guess = (AbilityTarget.PlayerRoleGuessTarget) target;
             var player = context.session().findPlayer(guess.player());
             return player != null && context.alive(player.id())
-                && player.role().definition().team() != Team.BAD;
+                && player.effectiveTeam() != Team.BAD;
         };
     }
 

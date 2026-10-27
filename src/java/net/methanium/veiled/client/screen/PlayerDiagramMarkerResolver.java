@@ -55,7 +55,10 @@ final class PlayerDiagramMarkerResolver {
     private static void addActiveInteractionMarker(List<DiagramMarker> markers,
             DiagramInteractionSnapshot interaction, UUID playerId) {
         if (interaction.active() && interaction.selected(playerId)) {
-            markers.add(new DiagramMarker(DiagramMarkerType.fromPresentationId(interaction.presentationId()),
+            var type = "cartographer".equals(interaction.presentationId())
+                ? interaction.orderedPlayers().indexOf(playerId) == 0 ? DiagramMarkerType.CARTOGRAPHER_FIRST : DiagramMarkerType.CARTOGRAPHER_SECOND
+                : DiagramMarkerType.fromPresentationId(interaction.presentationId());
+            markers.add(new DiagramMarker(type,
                 DiagramMarkerSource.ACTIVE_SELECTION));
         }
     }
@@ -86,7 +89,10 @@ final class PlayerDiagramMarkerResolver {
         for (AbilityView action : actions) {
             var target = action.selectedTarget();
             if (target != null && target.players().contains(playerId)) {
-                markers.add(new DiagramMarker(DiagramMarkerType.fromPresentationId(action.presentationId()),
+                var type = "cartographer".equals(action.presentationId())
+                    ? target.players().indexOf(playerId) == 0 ? DiagramMarkerType.CARTOGRAPHER_FIRST : DiagramMarkerType.CARTOGRAPHER_SECOND
+                    : DiagramMarkerType.fromPresentationId(action.presentationId());
+                markers.add(new DiagramMarker(type,
                     DiagramMarkerSource.HISTORIC_ACTION));
             }
         }

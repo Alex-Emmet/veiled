@@ -59,12 +59,15 @@ public final class InformationDomains {
 
     public static InformationDomain dreamerPair() {
         return (session, request) -> {
-            List<String> good = publicRoleIds(session, role -> role.team() == Team.GOOD);
-            List<String> bad = publicRoleIds(session, role -> role.team() == Team.BAD);
+            List<String> good = publicRoleIds(session, role -> role.team() == Team.GOOD
+                || net.methanium.veiled.game.role.RoleFamilies.GOON.contains(role.id()));
+            List<String> bad = publicRoleIds(session, role -> role.team() == Team.BAD
+                || net.methanium.veiled.game.role.RoleFamilies.GOON.contains(role.id()));
             if (good.isEmpty() || bad.isEmpty()) throw new IllegalStateException("Dreamer requires Good and Bad roles");
             List<InformationValue> values = new ArrayList<>();
             for (String goodRole : good) for (String badRole : bad) {
-                values.add(InformationValue.roles(List.of(goodRole, badRole)));
+                var value = InformationValue.roles(List.of(goodRole, badRole));
+                if (value.roleIds().size() == 2) values.add(value);
             }
             return List.copyOf(values);
         };

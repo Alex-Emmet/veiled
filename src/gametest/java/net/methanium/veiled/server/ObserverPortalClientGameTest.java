@@ -22,7 +22,7 @@ public final class ObserverPortalClientGameTest implements FabricClientGameTest 
         var match = new ObserverTestMatch[1];
         var door = new BlockPos(1, -60, 0);
         var spawn = new PositionRegion(.5, -60, .5, 0, 0, 1);
-        try (var world = context.worldBuilder().createServer(); var connection = world.connect()) {
+        try (var world = context.worldBuilder().createServer(net.methanium.veiled.TestServerProperties.ephemeralPort()); var connection = world.connect()) {
             context.waitFor(client -> client.player != null && client.gui.screen() == null);
             context.waitTicks(5);
             var id = context.computeOnClient(client -> client.player.getUUID());

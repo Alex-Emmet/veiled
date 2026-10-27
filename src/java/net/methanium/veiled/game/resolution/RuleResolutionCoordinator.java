@@ -14,6 +14,15 @@ public final class RuleResolutionCoordinator {
     private final GameSession session;
     private final ResolutionLimits limits;
     private final Deque<List<GameEvent>> eventBatches = new ArrayDeque<>();
+    private record PendingEffects(List<AbilityResolution> results, DeathCause cause) {}
+    private final Deque<PendingEffects> pendingEffects = new ArrayDeque<>();
+
+    public void enqueueResolutions(List<AbilityResolution> results, DeathCause cause) {
+        if (results.isEmpty() || status == ResolutionStatus.FAILED) return;
+        pendingEffects.addLast(new PendingEffects(List.copyOf(results), cause));
+        unsettled();
+    }
+    public void cancelPendingResolutions() { pendingEffects.clear(); }
     private final List<GameEvent> promptCandidates = new java.util.ArrayList<>();
     private AutomaticDispatchCursor cursor;
     private boolean pumping;
@@ -67,7 +76,7 @@ public final class RuleResolutionCoordinator {
 
     public boolean stable() {
         return status != ResolutionStatus.FAILED && !pumping && cursor == null && eventBatches.isEmpty()
-            && promptCandidates.isEmpty() && !session.prompts().hasPending() && !session.execution().hasPending();
+            && promptCandidates.isEmpty() && pendingEffects.isEmpty() && !session.prompts().hasPending() && !session.execution().hasPending();
     }
 
     public void pump() { pumpForTick(session.currentTick()); }
@@ -134,6 +143,11 @@ public final class RuleResolutionCoordinator {
                 if (session.execution().hasPending()) {
                     unsettled();
                     enqueueBatch(session.execution().drainResolved());
+                    continue;
+                }
+                if (!pendingEffects.isEmpty()) {
+                    var pending = pendingEffects.removeFirst();
+                    enqueueBatch(session.effects().apply(pending.results(), pending.cause()).producedEvents());
                     continue;
                 }
                 status = ResolutionStatus.STABLE;

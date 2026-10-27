@@ -31,8 +31,10 @@ public record InformationValue(
     }
 
     public InformationValue {
+        if (type == InformationValueType.ROLE) roleId = net.methanium.veiled.game.role.RoleFamilies.publicRoleId(roleId);
         players = players == null ? List.of() : List.copyOf(players);
-        roleIds = roleIds == null ? List.of() : List.copyOf(roleIds);
+        roleIds = roleIds == null ? List.of() : roleIds.stream()
+            .map(net.methanium.veiled.game.role.RoleFamilies::publicRoleId).distinct().toList();
         playerRoles = playerRoles == null ? List.of() : List.copyOf(playerRoles);
         grimoire = grimoire == null ? List.of() : List.copyOf(grimoire);
     }

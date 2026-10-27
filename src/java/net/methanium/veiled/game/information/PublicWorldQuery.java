@@ -25,10 +25,20 @@ public final class PublicWorldQuery {
         this.observer = observer;
         var viewer = session.player(observer);
         String apparentRole = viewer.role().apparentDefinition().id();
-        role(observer, candidate -> candidate.id().equals(apparentRole));
-        if (viewer.role().definition().team() == net.methanium.veiled.game.role.Team.BAD) {
+        var apparent = viewer.role().apparentDefinition();
+        boolean villagerAppearance = apparent.team() == net.methanium.veiled.game.role.Team.GOOD
+            && apparent.archetype() == net.methanium.veiled.game.role.RoleArchetype.VILLAGER;
+        role(observer, candidate -> candidate.id().equals(apparentRole) || villagerAppearance
+            && candidate.id().equals("mummer"));
+        if (viewer.effectiveTeam() == net.methanium.veiled.game.role.Team.BAD) {
             for (var player : session.playersBySeat()) {
-                if (player.role().definition().team() != net.methanium.veiled.game.role.Team.BAD) continue;
+                if (player.effectiveTeam() != net.methanium.veiled.game.role.Team.BAD) continue;
+                if (net.methanium.veiled.game.role.RoleFamilies.GOON.contains(player.role().definition().id())) {
+                    role(player.id(), candidate -> net.methanium.veiled.game.role.RoleFamilies.GOON.contains(candidate.id())
+                        || candidate.team() == net.methanium.veiled.game.role.Team.BAD
+                            && candidate.archetype() == net.methanium.veiled.game.role.RoleArchetype.ACCOMPLICE);
+                    continue;
+                }
                 var archetype = player.role().definition().archetype();
                 role(player.id(), candidate -> candidate.team() == net.methanium.veiled.game.role.Team.BAD
                     && candidate.archetype() == archetype);
@@ -111,7 +121,24 @@ public final class PublicWorldQuery {
 
     private boolean possibleWithWitnesses(net.methanium.veiled.game.role.RosterConfiguration configuration,
             List<java.util.Set<String>> constraints, int index) {
-        if (index == witnesses.size()) return session.information().publicWorldPossible(configuration, constraints);
+        if (index == witnesses.size()) {
+            String apparent = session.player(observer).role().apparentDefinition().id();
+            int observerIndex = session.playersBySeat().indexOf(session.player(observer));
+            for (String identity : constraints.get(observerIndex)) {
+                var narrowed = new java.util.ArrayList<>(constraints);
+                narrowed.set(observerIndex, java.util.Set.of(identity));
+                String current = currentRole(observer, session.content().role(identity)).id();
+                if (!current.equals(apparent) && current.equals("mummer")) {
+                    for (int subject = 0; subject < narrowed.size(); subject++) {
+                        var allowed = new java.util.HashSet<>(narrowed.get(subject));
+                        allowed.remove(apparent);
+                        narrowed.set(subject, java.util.Set.copyOf(allowed));
+                    }
+                }
+                if (session.information().publicWorldPossible(configuration, narrowed)) return true;
+            }
+            return false;
+        }
         var witness = witnesses.get(index);
         var players = session.playersBySeat();
         for (UUID player : witness.players()) {
@@ -135,6 +162,23 @@ public final class PublicWorldQuery {
             values = values.stream().flatMap(identity -> binding.modifier().publicPossibilities(pool, identity).stream())
                 .distinct().toList();
         }
-        return values;
+        var expanded = new java.util.LinkedHashSet<>(values);
+        if (net.methanium.veiled.game.role.RoleFamilies.GOON.contains(role.id())) {
+            for (var team : net.methanium.veiled.game.role.Team.values())
+                expanded.add(new RegistrationIdentity("goon", team, net.methanium.veiled.game.role.RoleArchetype.VILLAGER));
+            expanded.removeIf(identity -> identity.roleId().equals("goon_burdener"));
+        }
+        if (role.id().equals("mummer")) {
+            expanded.clear();
+            pool.stream().filter(candidate -> candidate.team() == net.methanium.veiled.game.role.Team.GOOD
+                && candidate.archetype() == net.methanium.veiled.game.role.RoleArchetype.VILLAGER)
+                .forEach(candidate -> expanded.add(new RegistrationIdentity(candidate.id(), candidate.team(), candidate.archetype())));
+        }
+        if (session.phase() == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION && session.possibleRoleIds().contains("forger"))
+            pool.stream().filter(candidate -> candidate.team() == net.methanium.veiled.game.role.Team.GOOD)
+                .forEach(candidate -> expanded.add(new RegistrationIdentity(candidate.id(), candidate.team(), candidate.archetype())));
+        if (role.id().equals("mimic") && !session.ledger().deaths().isEmpty())
+            pool.forEach(candidate -> expanded.add(new RegistrationIdentity(candidate.id(), candidate.team(), candidate.archetype())));
+        return List.copyOf(expanded);
     }
 }

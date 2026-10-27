@@ -9,6 +9,8 @@ public final class CoreMemoryKeys {
     private CoreMemoryKeys() {}
 
     public static final MemoryKey<UUID> HYDRA_ACTIVE_HOLDER = new MemoryKey<>("hydra_active_holder", UUID.class);
+    public static final MemoryKey<net.methanium.veiled.game.action.CollectiveNightActionService.LockedHydraDecision> HYDRA_LOCKED_DECISION =
+        new MemoryKey<>("hydra_locked_decision", net.methanium.veiled.game.action.CollectiveNightActionService.LockedHydraDecision.class);
 
     public static final MemoryKey<UUID> FORTUNE_RED_HERRING = new MemoryKey<>("fortune_red_herring", UUID.class);
     public static final MemoryKey<UUID> GRANDMOTHER_LINKED_PLAYER = new MemoryKey<>("grandmother_linked_player", UUID.class);

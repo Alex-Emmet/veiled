@@ -34,7 +34,12 @@ public final class AbilityExecutor {
         return executeInternal(intent, null, true);
     }
 
+    public AbilityResolution executeLocked(LockedNightAction action) {
+        return executeInternal(action.intent(), action.event(), true, action.ability(), action.selectedRound(), action.selectionSpec());
+    }
+
     public boolean canTrigger(GamePlayer actor, AbilityInstance ability, GameEvent event) {
+        if (net.methanium.veiled.game.core.CoreProposedCommitments.replacedNightAttack(session, actor, ability)) return false;
         AbilityDefinition definition = ability.definition();
         if (!ownerMayResolve(actor, definition, event, false) || !ability.hasUses()) return false;
         if (!definition.availabilityRule().available(new AbilityAvailabilityContext(session, actor, ability, event))) return false;
@@ -44,8 +49,13 @@ public final class AbilityExecutor {
     }
 
     private AbilityResolution executeInternal(AbilityIntent intent, GameEvent event, boolean pending) {
+        return executeInternal(intent, event, pending, null, null, null);
+    }
+
+    private AbilityResolution executeInternal(AbilityIntent intent, GameEvent event, boolean pending,
+            AbilityInstance lockedAbility, Integer selectedRound, TargetSpec selectionSpec) {
         GamePlayer actor = session.player(intent.actorId());
-        AbilityInstance ability = session.findAbility(actor, intent.abilityInstanceId());
+        AbilityInstance ability = lockedAbility == null ? session.findAbility(actor, intent.abilityInstanceId()) : lockedAbility;
         AbilityDefinition definition = ability.definition();
 
         boolean paidAtSelection = definition.consumptionTiming() == ConsumptionTiming.ON_SELECTION
@@ -54,7 +64,7 @@ public final class AbilityExecutor {
             return failed(ability, intent);
         }
 
-        if (!definition.availabilityRule().available(new AbilityAvailabilityContext(session, actor, ability, event))) {
+        if (selectedRound == null && !definition.availabilityRule().available(new AbilityAvailabilityContext(session, actor, ability, event))) {
             return failed(ability, intent);
         }
 
@@ -68,22 +78,35 @@ public final class AbilityExecutor {
         }
 
         if (definition.targetValidationPolicy() == TargetValidationPolicy.SELECTION_AND_RESOLUTION
-                && !validTarget(actor, ability, intent.target())) {
+                && !(selectionSpec == null ? validTarget(actor, ability, intent.target())
+                    : TargetSpecValidator.valid(session, actor, selectionSpec, intent.target()))) {
             consumeAttemptIfNeeded(ability);
             return failed(ability, intent);
         }
 
         consumeAttemptIfNeeded(ability);
+        AbilityInstance originalAbility = ability;
+        AbilityIntent originalIntent = intent;
+        var mutation = ActionMutationCatalogue.mutate(session, actor, ability, intent.target(), event,
+            selectedRound == null ? session.round() : selectedRound);
+        if (mutation.ability() != ability) {
+            ability = mutation.ability();
+            definition = ability.definition();
+            intent = new AbilityIntent(intent.actorId(), ability.instanceId(), mutation.target());
+            event = mutation.event();
+        }
         boolean devoured = session.statuses().hasFlag(actor, StatusFlag.DUD_ABILITIES);
         boolean dud = ability.executionMode() == AbilityExecutionMode.DUD || devoured;
         boolean poisoned = session.statuses().hasFlag(actor, StatusFlag.POISONED);
         boolean unreliableInformation = definition.dysfunctionPolicy() == DysfunctionPolicy.UNRELIABLE_INFORMATION
             && (dud || poisoned);
         if (dud && definition.dysfunctionPolicy() == DysfunctionPolicy.NO_EFFECT) {
-            if (definition.consumptionTiming() == ConsumptionTiming.ON_SUCCESS) ability.consume();
+            if (originalAbility.definition().consumptionTiming() == ConsumptionTiming.ON_SUCCESS) originalAbility.consume();
             return new AbilityResolution(ability, intent, new ResolutionAccumulator(), true);
         }
         ResolutionAccumulator output = new ResolutionAccumulator();
+        if (ability != originalAbility) output.causalFact(new ActionMutationCatalogue.MutationFact(actor.id(),
+            originalAbility.definition().id(), originalIntent.target(), definition.id(), intent.target()));
         if (unreliableInformation) {
             java.util.Set<net.methanium.veiled.game.information.InformationUnreliabilityCause> causes = new java.util.LinkedHashSet<>();
             if (dud) causes.add(net.methanium.veiled.game.information.InformationUnreliabilityCause.DUD_ABILITY);
@@ -91,9 +114,11 @@ public final class AbilityExecutor {
             if (devoured) causes.add(net.methanium.veiled.game.information.InformationUnreliabilityCause.DEVOURED);
             output.forceUnreliableInformation(causes);
         }
-        ResolutionContext context = new ResolutionContext(session, ability, event, intent.actorId(), unreliableInformation);
+        ResolutionContext context = new ResolutionContext(session, ability, event, intent.actorId(), unreliableInformation,
+            selectedRound == null ? session.round() : selectedRound);
         boolean success = definition.effect().resolve(context, intent, output);
-        output.registrationTrace(context.registration().trace());
+        output.registrationTrace(java.util.stream.Stream.concat(output.registrationTrace().stream(),
+            context.registration().trace().stream()).distinct().toList());
         if (!success && output.hasGameplayEffects()) {
             session.audit("discarded_failed_ability_effects", definition.id() + ":" + ability.instanceId());
         }
@@ -117,8 +142,8 @@ public final class AbilityExecutor {
             }
         }
 
-        if (success && definition.consumptionTiming() == ConsumptionTiming.ON_SUCCESS) {
-            ability.consume();
+        if (success && originalAbility.definition().consumptionTiming() == ConsumptionTiming.ON_SUCCESS) {
+            originalAbility.consume();
         }
 
         session.audit("ability_resolution", intent.abilityInstanceId() + ":" + success);

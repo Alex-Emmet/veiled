@@ -20,7 +20,8 @@ class BookReferenceProjectorTest {
         var counts = new RosterCounts(5, 0, 1, 1);
         var full = BookReferenceProjector.project(2, content, new RosterConfiguration(counts, content.roles().keySet()));
         var limited = BookReferenceProjector.project(3, content, new RosterConfiguration(counts, Set.of("chef", "baron", "imp")));
-        assertEquals(content.allRoles().size(), full.roles().size());
+        assertEquals(content.allRoles().stream().map(role -> net.methanium.veiled.game.role.RoleFamilies.publicRoleId(role.id()))
+            .distinct().count(), full.roles().size());
         assertEquals(full.roles(), limited.roles());
         assertEquals(java.util.List.of("baron", "chef", "imp"), limited.availableRoleIds());
         assertEquals(new RosterConfigurationView(5, 0, 1, 1), limited.baseRoster());

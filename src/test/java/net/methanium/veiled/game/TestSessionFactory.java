@@ -146,8 +146,10 @@ public final class TestSessionFactory {
     private static Set<String> withoutNextRoles(Set<String> roleIds) {
         // Development test roles have no production translations; the journal cannot introduce them.
         return roleIds.stream().filter(id -> !id.startsWith("test_")
+                && !net.methanium.veiled.game.core.CoreProposedRoles.ROLE_IDS.contains(id)
                 && !Set.of("hitman", "hunter", "devourer", "scythe", "plaguebearer",
-                    "martyr", "demagogue", "provocateur", "prosecutor", "turncoat", "heretic").contains(id))
+                    "martyr", "demagogue", "provocateur", "prosecutor", "turncoat", "heretic",
+                    "auditor", "apothecary", "infiltrator", "headsman").contains(id))
             .collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 

@@ -15,6 +15,17 @@ final class JournalKnowledgePresentations {
             JournalFormatter.join(value.roleIds().stream().map(id -> "the " + format.role(id)).toList())
                 + (value.roleIds().size() == 1 ? " was" : " were") + " not selected for this game";
         presentations = Map.ofEntries(
+            Map.entry("auditor_info", (subject, value) -> switch (net.methanium.veiled.game.history.VoteAuditResult
+                    .valueOf(value.textValue().toUpperCase(java.util.Locale.ROOT))) {
+                case NO_VOTES -> "No Votes";
+                case MATCHED -> "all Counted Votes matched Shown Votes";
+                case DIFFERED -> "at least one Counted Vote differed from its Shown Vote";
+            }),
+            Map.entry("apothecary_info", (subject, value) -> Boolean.TRUE.equals(value.booleanValue())
+                ? "the selected player was Poisoned or Devoured" : "the selected player was neither Poisoned nor Devoured"),
+            Map.entry("infiltrator_info", (subject, value) -> value.players().isEmpty()
+                ? "no player targets were selected with Active Night Abilities"
+                : "Active Night Abilities selected " + format.players(value.players())),
             Map.entry("instigator_safe_claims", safeClaims),
             Map.entry("snitch_safe_claims", (subject, value) -> value.type() == net.methanium.veiled.game.information.InformationValueType.PLAYER
                 ? "information identifying " + format.player(value.player()) + " as the Snitch" : safeClaims.apply(subject, value)),

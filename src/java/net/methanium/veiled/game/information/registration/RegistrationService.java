@@ -11,23 +11,38 @@ import net.methanium.veiled.game.role.RoleModifierBinding;
 
 public final class RegistrationService {
     private final GameSession session;
+    private final RegistrationEffectService effects;
 
-    public RegistrationService(GameSession session) { this.session = session; }
+    public RegistrationService(GameSession session) {
+        this.session = session;
+        effects = new RegistrationEffectService(session);
+    }
 
     public RegistrationQueryScope beginQuery(UUID observer) {
-        return new RegistrationQueryScope(this, observer);
+        return beginQuery(observer, RegistrationPurpose.INFORMATION);
     }
+
+    public RegistrationQueryScope beginQuery(UUID observer, RegistrationPurpose purpose) {
+        return new RegistrationQueryScope(this, observer, purpose);
+    }
+
+    public RegistrationEffectService effects() { return effects; }
 
     public RegistrationIdentity resolve(UUID observer, UUID subjectId) {
         return beginQuery(observer).resolve(subjectId);
     }
 
-    List<RegistrationIdentity> possibilitiesFresh(UUID observer, UUID subjectId) {
+    List<RegistrationIdentity> possibilitiesFresh(UUID observer, UUID subjectId, RegistrationPurpose purpose) {
         GamePlayer subject = session.player(subjectId);
         RoleDefinition role = subject.role().definition();
-        List<RegistrationIdentity> identities = List.of(new RegistrationIdentity(role.id(), role.team(), role.archetype()));
+        var registeredRole = role.id().equals("mummer") ? subject.role().apparentDefinition() : role;
+        List<RegistrationIdentity> identities = List.of(new RegistrationIdentity(registeredRole.id(),
+            registeredRole == role ? subject.effectiveTeam() : registeredRole.team(), registeredRole.archetype()));
+        if (net.methanium.veiled.game.role.RoleFamilies.GOON.contains(role.id()))
+            identities = List.of(new RegistrationIdentity("goon", subject.effectiveTeam(),
+                net.methanium.veiled.game.role.RoleArchetype.VILLAGER));
         RegistrationContext context = new RegistrationContext(session, observer, subject);
-        for (RoleModifierBinding<RegistrationModifier> binding : role.registrationModifiers()) {
+        for (RoleModifierBinding<RegistrationModifier> binding : subject.role().functionalDefinition().registrationModifiers()) {
             if (!binding.active(session, subject)) continue;
             var next = new LinkedHashSet<RegistrationIdentity>();
             for (RegistrationIdentity current : identities) {
@@ -35,12 +50,12 @@ public final class RegistrationService {
             }
             identities = List.copyOf(next);
         }
-        return identities;
+        return effects.override(subjectId, purpose).map(effect -> List.of(effect.identity())).orElse(identities);
     }
 
     RegistrationIdentity actualIdentity(UUID subjectId) {
         RoleDefinition role = session.player(subjectId).role().definition();
-        return new RegistrationIdentity(role.id(), role.team(), role.archetype());
+        return new RegistrationIdentity(role.id(), session.player(subjectId).effectiveTeam(), role.archetype());
     }
 
     GameSession session() { return session; }

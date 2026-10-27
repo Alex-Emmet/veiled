@@ -34,5 +34,6 @@ public final class MatchSetupService {
         for (GamePlayer player : session.players()) {
             player.role().definition().setupHook().initialSetup(session, player, player.role());
         }
+        net.methanium.veiled.game.core.CoreProposedCommitments.refreshPermissions(session);
     }
 }

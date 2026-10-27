@@ -92,7 +92,9 @@ public final class PlayerViewService {
             session.matchId().value(),
             revision, shared.revision(), session.currentTick(),
             viewer.id(),
-            roleViews.computeIfAbsent(role, RoleViewProjector::project), role.winRules().stream().map(value -> value.descriptionTranslationKey()).toList(),
+            net.methanium.veiled.game.role.RoleFamilies.GOON.contains(viewer.role().definition().id())
+                ? RoleViewProjector.project(role, viewer.effectiveTeam()) : roleViews.computeIfAbsent(role, RoleViewProjector::project),
+            role.winRules().stream().map(value -> value.descriptionTranslationKey()).toList(),
             viewer.alive(), session.actions().nightReady(viewer.id()),
             viewer.voting().deadYesVotesRemaining(),
             java.util.stream.Stream.concat(
@@ -169,16 +171,17 @@ public final class PlayerViewService {
     }
 
     private List<BadTeamMemberView> badTeamMembers(GameSession session, GamePlayer viewer) {
-        if (viewer.role().definition().team() != Team.BAD) {
+        if (viewer.effectiveTeam() != Team.BAD) {
             return List.of();
         }
 
         return session.playersBySeat().stream()
             .filter(player -> player.role() != null)
-            .filter(player -> player.role().definition().team() == Team.BAD)
+            .filter(player -> player.effectiveTeam() == Team.BAD)
             .map(player -> new BadTeamMemberView(
                 player.id(),
-                player.role().definition().archetype()
+                net.methanium.veiled.game.role.RoleFamilies.GOON.contains(player.role().definition().id())
+                    ? net.methanium.veiled.game.role.RoleArchetype.ACCOMPLICE : player.role().definition().archetype()
             ))
             .toList();
     }
@@ -205,6 +208,8 @@ public final class PlayerViewService {
             && session.actions().nightSelectionLocked(viewer.id());
         boolean editingExisting = selected != null && !completedImmediateNightDecision && !selectionLocked;
         boolean available = manual && !completedImmediateNightDecision && (ability.hasUses() || editingExisting)
+            && !net.methanium.veiled.game.core.CoreProposedCommitments.replacedNightAttack(session, viewer, ability)
+            && (session.phase() != MatchPhase.NIGHT_SELECTION || session.nightDeferrals().permitsSelection(ability))
             && lifeAllowed(viewer, ability.definition().ownerLifePolicy())
             && ActionWindowRules.allows(session, ability.definition().actionWindow())
             && !selectionLocked

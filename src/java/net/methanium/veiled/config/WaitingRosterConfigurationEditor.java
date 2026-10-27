@@ -23,7 +23,11 @@ public final class WaitingRosterConfigurationEditor {
     public WaitingRosterConfig setRoleEnabled(WaitingRosterConfig current, String roleId, boolean enabled) {
         content.role(roleId);
         Set<String> roles = new LinkedHashSet<>(current.configuration().possibleRoleIds());
-        if (enabled) roles.add(roleId); else roles.remove(roleId);
+        var family = net.methanium.veiled.game.role.RoleFamilies.GOON.contains(roleId)
+            ? net.methanium.veiled.game.role.RoleFamilies.GOON
+            : net.methanium.veiled.game.role.RoleFamilies.POTENTIAL_MAN.contains(roleId)
+                ? net.methanium.veiled.game.role.RoleFamilies.POTENTIAL_MAN : Set.of(roleId);
+        if (enabled) roles.addAll(family); else roles.removeAll(family);
         return current.customized(current.configuration().withPossibleRoleIds(roles));
     }
 

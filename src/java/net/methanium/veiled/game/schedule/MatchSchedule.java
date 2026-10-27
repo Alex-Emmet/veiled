@@ -1,0 +1,104 @@
+package net.methanium.veiled.game.schedule;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+import net.methanium.veiled.game.GameSession;
+import net.methanium.veiled.game.MatchPhase;
+import net.methanium.veiled.game.death.DeathRequest;
+import net.methanium.veiled.game.event.GameEvents;
+import net.methanium.veiled.game.information.Observation;
+
+public final class MatchSchedule {
+    private final GameSession session;
+    private final List<MatchCommitment> commitments = new ArrayList<>();
+    private final java.util.Map<String, Integer> occurrences = new java.util.HashMap<>();
+    private PhaseOccurrence current;
+    private long sequence;
+
+    public MatchSchedule(GameSession session) { this.session = session; }
+    private UUID nextId() {
+        return UUID.nameUUIDFromBytes((session.matchId() + ":commitment:" + sequence++)
+            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    public void observe(Observation observation) {
+        boolean delayed = session.ledger().timeline().stream().map(fact -> fact.value())
+            .anyMatch(fact -> fact instanceof ObservationDelay delay && delay.recipient().equals(observation.observer())
+                && delay.sourceRound() == session.round());
+        commitments.add(new ScheduledObservation(nextId(), PhaseOccurrence.morning(session.round() + (delayed ? 2 : 1)), observation));
+    }
+
+    public void deliverMorning(int round) {
+        var due = commitments.stream().filter(ScheduledObservation.class::isInstance).map(ScheduledObservation.class::cast)
+            .filter(item -> item.due().round() <= round).toList();
+        commitments.removeAll(due);
+        due.forEach(item -> session.information().deliverStored(item.observation()));
+    }
+
+    public PhaseOccurrence occurrence() {
+        String segment = session.phase() == MatchPhase.MEETING ? session.meeting().state().name() : session.phase().name();
+        if (current == null || current.round() != session.round() || current.phase() != session.phase()
+                || !current.segment().equals(segment)) {
+            var previous = current;
+            String key = session.round() + ":" + session.phase() + ":" + segment;
+            int ordinal = occurrences.merge(key, 1, Integer::sum) - 1;
+            current = new PhaseOccurrence(session.round(), session.phase(), segment, ordinal);
+            if (previous != null && session.outcome() == null && previous.round() == session.round()
+                    && previous.phase() == session.phase()) settleDeaths(previous);
+        }
+        return current;
+    }
+
+    public ScheduledDeath postpone(DeathRequest request) {
+        PhaseOccurrence origin = request.cause() == net.methanium.veiled.game.DeathCause.EXECUTION
+            ? PhaseOccurrence.execution(session.round())
+            : session.phase() == MatchPhase.NIGHT_RESOLUTION || session.phase() == MatchPhase.NIGHT_SELECTION
+                ? PhaseOccurrence.lethal(session.round()) : occurrence();
+        return new ScheduledDeath(nextId(), origin.nextDay(), origin, request);
+    }
+
+    public void add(ScheduledDeath death) {
+        commitments.add(death);
+        session.ledger().causalFact(session.factContext(), death);
+    }
+
+    public void retireDeath(UUID player) {
+        commitments.removeIf(item -> item instanceof ScheduledDeath death && death.request().victim().equals(player));
+    }
+
+    public void settleDeaths(PhaseOccurrence occurrence) {
+        var due = commitments.stream().filter(ScheduledDeath.class::isInstance).map(ScheduledDeath.class::cast)
+            .filter(item -> item.due().equals(occurrence)).toList();
+        finalizeDeaths(due);
+    }
+
+    /** A skipped subphase cannot postpone an already committed death indefinitely. */
+    public boolean endPhase() {
+        var due = commitments.stream().filter(ScheduledDeath.class::isInstance).map(ScheduledDeath.class::cast)
+            .filter(item -> item.due().round() == session.round() && item.due().phase() == session.phase()).toList();
+        finalizeDeaths(due);
+        return !due.isEmpty();
+    }
+
+    private void finalizeDeaths(List<ScheduledDeath> due) {
+        commitments.removeAll(due);
+        if (!due.isEmpty()) {
+            var deaths = session.deaths().finalizeResolved(due.stream().map(ScheduledDeath::request).toList());
+            var events = new ArrayList<net.methanium.veiled.game.event.GameEvent>(GameEvents.forDeaths(deaths));
+            for (var death : deaths) {
+                if (death.cause() != net.methanium.veiled.game.DeathCause.EXECUTION) continue;
+                var execution = net.methanium.veiled.game.history.ExecutionRecord.successful(session.round(), session.currentTick(),
+                    death.victim(), death.victimRole(), death.batchId(), null);
+                session.ledger().execution(session.factContext(), execution);
+                events.add(new net.methanium.veiled.game.event.GameEvent.PlayerExecuted(execution));
+            }
+            session.resolution().enqueueBatch(events);
+            session.resolution().pump();
+        }
+    }
+
+    public List<MatchCommitment> pending() { return List.copyOf(commitments); }
+    public void clear() { commitments.clear(); occurrences.clear(); current = null; }
+}

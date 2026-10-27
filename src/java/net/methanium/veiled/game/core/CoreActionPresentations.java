@@ -37,6 +37,14 @@ final class CoreActionPresentations {
         register(KILL, "hitman_kill", "hunter_guess", "scythe_anchor");
         register(GUESS, "turncoat_choose", "heretic_name_role");
         register(INVESTIGATE, "devourer_devour", "plaguebearer_infect");
+        register(INVESTIGATE, "auditor_info", "apothecary_info", "infiltrator_info");
+        register(KILL, "headsman_kill");
+        register(INVESTIGATE, "sentinel_info", "forger_choose", "censor_choose");
+        register(KILL, "mimic_kill", "reaper_kill", "harbinger_kill", "hostage_kill", "potential_man_attempt");
+        register(CURSE, "ballot_thief_choose");
+        ActionPresentationRegistry.register("cartographer_info", "cartographer");
+        ActionPresentationRegistry.register("harbinger_mark", "harbinger_mark");
+        ActionPresentationRegistry.register("ice_witch_defer", "ice_witch");
     }
 
     private static void register(String presentation, String... abilityIds) {

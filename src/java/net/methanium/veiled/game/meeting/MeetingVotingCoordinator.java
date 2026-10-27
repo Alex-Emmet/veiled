@@ -86,11 +86,13 @@ final class MeetingVotingCoordinator {
     List<VoteModifierSnapshot> snapshotVoteModifiers(GamePlayer voter) {
         if (voter.role() == null) return List.of();
         VoteLockContext context = new VoteLockContext(session, voter);
-        return voter.role().definition().voteModifiers().stream()
+        var snapshots = new ArrayList<VoteModifierSnapshot>(voter.role().functionalDefinition().voteModifiers().stream()
             .filter(binding -> binding.active(session, voter))
             .map(RoleModifierBinding::modifier)
             .map(modifier -> VoteModifierSnapshot.named(voter.role().definition().id(), modifier.snapshot(context)))
-            .toList();
+            .toList());
+        snapshots.addAll(session.voteEffects().forVoter(voter.id()));
+        return List.copyOf(snapshots);
     }
 
     void onResolutionStable() {
@@ -127,6 +129,12 @@ final class MeetingVotingCoordinator {
         GamePlayer nominee = session.player(currentVote.nominee());
         for (LockedVote vote : currentVote.lockedVotes().values()) {
             UUID voter = vote.voter();
+            for (var rule : new VoteResolver().consumedBy(session, currentVote, vote)) {
+                session.ledger().causalFact(session.factContext(), new FirstYesConsumption(session.round(),
+                    currentVote.nomination().nominationId(), rule));
+                session.ledger().causalFact(session.factContext(), new net.methanium.veiled.game.history.VoteModificationRecord(
+                    session.round(), currentVote.nomination().nominationId(), voter, rule.id(), EffectiveVoteState.YES, EffectiveVoteState.NO));
+            }
             var modifierContext = new VoteEvaluationContext(session, nominee.id(), currentVote.lockedVotes());
             EffectiveVoteState state = vote.baseYes() ? EffectiveVoteState.YES : EffectiveVoteState.NO;
             for (var modifier : vote.modifierSnapshots()) {
@@ -148,7 +156,7 @@ final class MeetingVotingCoordinator {
         if (!nominee.alive()) update = new BoardUpdate.Rejected(BoardUpdate.RejectionReason.NOMINEE_NOT_LIVING, null);
         else if (!placement.blocks().isEmpty()) update = new BoardUpdate.Rejected(BoardUpdate.RejectionReason.QUALIFICATION_BLOCKED, null);
         else if (!placement.ordinaryThresholdMet() && !placement.thresholdBypassed())
-            update = new BoardUpdate.Rejected(BoardUpdate.RejectionReason.PASSING_THRESHOLD_NOT_MET, resolution.requiredCount());
+            update = new BoardUpdate.Rejected(BoardUpdate.RejectionReason.PASSING_THRESHOLD_NOT_MET, placement.requiredForQualification());
         else update = meeting.executionBoard.consider(new BoardEntry(nominee.id(), placement.placementScore(),
             currentVote.nomination().nominationId()));
         BoardEntry admitted = switch (update) {
@@ -161,14 +169,14 @@ final class MeetingVotingCoordinator {
         List<UUID> countedYes = resolution.effectiveVotes().entrySet().stream()
             .filter(entry -> entry.getValue() == EffectiveVoteState.YES).map(Map.Entry::getKey).toList();
         Integer scoreRequiredForBoard = switch (update) {
-            case BoardUpdate.Added ignored -> resolution.requiredCount();
-            case BoardUpdate.Replaced replaced -> Math.max(resolution.requiredCount(), replaced.removed().placementScore() + 1);
+            case BoardUpdate.Added ignored -> placement.requiredForQualification();
+            case BoardUpdate.Replaced replaced -> Math.max(placement.requiredForQualification(), replaced.removed().placementScore() + 1);
             case BoardUpdate.Rejected rejected -> rejected.requiredPlacementScore();
         };
         var rejectionReason = update instanceof BoardUpdate.Rejected rejected
             ? net.methanium.veiled.game.history.VoteBoardRejectionReason.valueOf(rejected.reason().name()) : null;
         VoteOutcomeRecord outcome = session.ledger().voteOutcome(session.round(), currentVote.nomination().nominationId(), session.currentTick(),
-            nominee.id(), shownYes, countedYes, resolution.yesCount(), resolution.requiredCount(),
+            nominee.id(), shownYes, countedYes, resolution.yesCount(), placement.requiredForQualification(),
             scoreRequiredForBoard, !(update instanceof BoardUpdate.Rejected), placement.placementScore(),
             placement.thresholdBypassed(), placement.blocks().stream().map(block -> new net.methanium.veiled.game.history.QualificationBlockRecord(
                 block.sourceActor(), block.sourceRoleId(), block.ruleId(), block.sourceAbilityInstanceId(),

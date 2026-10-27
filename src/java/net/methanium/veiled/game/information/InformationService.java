@@ -30,6 +30,11 @@ public final class InformationService {
 
     public void resolve(ObservationRequest request, DeliveryTiming delivery, String sourceAbilityId,
             InformationProvenance provenance) {
+        resolve(request, delivery, sourceAbilityId, provenance, session.round());
+    }
+
+    public void resolve(ObservationRequest request, DeliveryTiming delivery, String sourceAbilityId,
+            InformationProvenance provenance, int sourceRound) {
         if (sourceAbilityId == null || sourceAbilityId.isBlank()) throw new IllegalArgumentException("Observation requires a source ability");
         if (request.forceUnreliable() && provenance.unreliabilityCauses().isEmpty()) {
             provenance = new InformationProvenance(provenance.registrations(),
@@ -46,7 +51,7 @@ public final class InformationService {
 
         Observation observation = new Observation(
             request.type(), request.observer(), request.subject(), truth, delivered,
-            request.recipientPolicy(), session.round(), session.phase(), sourceAbilityId, request.forceUnreliable(), provenance, plausible);
+            request.recipientPolicy(), sourceRound, session.phase(), sourceAbilityId, request.forceUnreliable(), provenance, plausible);
         session.audit("observation", "observer=" + request.observer()
             + ",mechanical=" + truth
             + ",delivered=" + observation.deliveredValue()

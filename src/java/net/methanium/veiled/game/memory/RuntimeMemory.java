@@ -7,6 +7,8 @@ import java.util.Optional;
 public final class RuntimeMemory {
     private final Map<MemoryKey<?>, Object> values = new HashMap<>();
 
+    public void copyFrom(RuntimeMemory source) { values.putAll(source.values); }
+
     public <T> void set(MemoryKey<T> key, T value) {
         if (value != null && !key.type().isInstance(value)) {
             throw new IllegalArgumentException("Wrong value type for " + key.id());

@@ -17,6 +17,10 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
     private static void assertTranslatedRolePagination(net.minecraft.client.Minecraft client,
             net.methanium.veiled.network.view.BookReferenceView reference) {
         var original = net.minecraft.locale.Language.getInstance();
+        for (var marker : List.of(DiagramMarkerType.CARTOGRAPHER_FIRST, DiagramMarkerType.CARTOGRAPHER_SECOND,
+                DiagramMarkerType.CARTOGRAPHER_TARGET)) {
+            if (client.getResourceManager().getResource(marker.texture()).isEmpty()) throw new AssertionError("Missing " + marker.texture());
+        }
         try {
             for (String locale : List.of("en_us", "de_de")) {
                 net.minecraft.locale.Language.inject(net.minecraft.client.resources.language.ClientLanguage.loadFrom(
@@ -39,7 +43,7 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
     }
     @Override
     public void runTest(ClientGameTestContext context) {
-        try (var world = context.worldBuilder().createServer(); var connection = world.connect()) {
+        try (var world = context.worldBuilder().createServer(net.methanium.veiled.TestServerProperties.ephemeralPort()); var connection = world.connect()) {
             context.waitFor(client -> ClientBookReferenceState.view() != null && client.player != null);
             boolean witchAvailable = context.computeOnClient(client -> ClientBookReferenceState.view().availableRoleIds().contains("witch"));
             world.runOnServer(server -> ServerRuntime.get(server).setRoleEnabled("witch", true));

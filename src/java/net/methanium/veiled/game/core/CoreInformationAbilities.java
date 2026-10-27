@@ -34,11 +34,11 @@ final class CoreInformationAbilities {
     static void startInformation() {
         AbilityBuilders.startInfo("instigator_safe_claims", (context, intent, effects) -> {
             if (!InstigatorLeadership.isStartingLeader(context.session(), intent.actorId())) return true;
-            var claims = context.session().roleKnowledge().randomSafeClaimRoles(
-                CoreRoleParameters.INSTIGATOR_SAFE_CLAIM_COUNT, context.session().random());
+            var claims = context.session().absentGoodRoles().reserveSafeClaims(
+                CoreRoleParameters.INSTIGATOR_SAFE_CLAIM_COUNT, context.player(intent.actorId()).role().definition());
             effects.knowledge(new KnowledgeGrant(intent.actorId(), new KnowledgeEntry(
                 ObservationType.ROLE_ABSENT, InformationSubject.none(),
-                InformationValue.roles(claims.stream().map(role -> role.id()).toList()), "instigator_safe_claims", 0,
+                InformationValue.roles(claims), "instigator_safe_claims", 0,
                 net.methanium.veiled.game.MatchPhase.STARTING)));
             return true;
         });
@@ -80,7 +80,7 @@ final class CoreInformationAbilities {
         AbilityBuilders.startInfo("fortune_teller_setup", (context, intent, effects) -> {
             var good = context.session().players().stream()
                 .filter(player -> !player.id().equals(intent.actorId()))
-                .filter(player -> player.role().definition().team() == Team.GOOD)
+                .filter(player -> player.effectiveTeam() == Team.GOOD)
                 .toList();
             if (!good.isEmpty()) effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(),
                 CoreMemoryKeys.FORTUNE_RED_HERRING, context.session().random().choose(good).id()));
@@ -146,7 +146,7 @@ final class CoreInformationAbilities {
             return true;
         });
         AbilityBuilders.nightlyInfo("undertaker_info", AbilityAvailability.NOT_FIRST_NIGHT, DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
-            var execution = context.session().ledger().lastSuccessfulExecutionInRound(context.session().round());
+            var execution = context.session().ledger().lastSuccessfulExecutionInRound(context.selectedRound());
             if (execution.isPresent()) {
                 UUID target = execution.get().player();
                 observe(effects, intent.actorId(), target, ObservationType.PLAYER_ROLE,
@@ -166,10 +166,10 @@ final class CoreInformationAbilities {
             return true;
         });
         AbilityBuilders.nightlyInfo("town_crier_info", AbilityAvailability.NOT_FIRST_NIGHT, DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
-            boolean value = context.session().ledger().nominationsToday(context.session().round()).stream()
+            boolean value = context.session().ledger().nominationsToday(context.selectedRound()).stream()
                 .anyMatch(record -> record.nominatorRegistration() != null
                     && record.nominatorRegistration().archetype() == RoleArchetype.ACCOMPLICE);
-            var subjects = context.session().ledger().nominationsToday(context.session().round()).stream()
+            var subjects = context.session().ledger().nominationsToday(context.selectedRound()).stream()
                 .map(record -> new net.methanium.veiled.game.information.PublicBooleanDomains.HistoricalSubject(
                     record.nominator(), net.methanium.veiled.game.information.PublicBooleanDomains.aliveAt(
                         context.session(), record.nominator(), record.round(), record.tick()))).distinct().toList();
@@ -181,11 +181,11 @@ final class CoreInformationAbilities {
             return true;
         });
         AbilityBuilders.nightlyInfo("flowergirl_info", AbilityAvailability.NOT_FIRST_NIGHT, DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
-            boolean value = context.session().ledger().votesToday(context.session().round()).stream()
+            boolean value = context.session().ledger().votesToday(context.selectedRound()).stream()
                 .anyMatch(record -> record.lockedIntent() == VoteIntent.YES
                     && record.voterRegistration() != null
                     && record.voterRegistration().archetype() == RoleArchetype.INSTIGATOR);
-            var subjects = context.session().ledger().votesToday(context.session().round()).stream()
+            var subjects = context.session().ledger().votesToday(context.selectedRound()).stream()
                 .filter(record -> record.lockedIntent() == VoteIntent.YES)
                 .map(record -> new net.methanium.veiled.game.information.PublicBooleanDomains.HistoricalSubject(
                     record.voter(), record.aliveAtLock())).distinct().toList();

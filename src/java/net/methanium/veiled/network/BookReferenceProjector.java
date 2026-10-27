@@ -51,7 +51,8 @@ public final class BookReferenceProjector {
                 List.copyOf(guaranteed),
                 publicRoleRules.stream().sorted(Comparator.comparing(PublicRoleRuleView::ownerRoleId)
                     .thenComparing(PublicRoleRuleView::ruleId)).toList(),
-                content.allRoles().stream().sorted(Comparator.comparing(RoleDefinition::archetype)
+                content.allRoles().stream().filter(role -> !role.id().equals("goon_burdener"))
+                    .sorted(Comparator.comparing(RoleDefinition::archetype)
                     .thenComparing(RoleDefinition::id)).map(RoleViewProjector::project).toList());
         }
     }

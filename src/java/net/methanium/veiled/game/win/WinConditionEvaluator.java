@@ -27,7 +27,9 @@ public final class WinConditionEvaluator {
         Set<String> suppressed = collectSuppressions().stream()
             .filter(rule -> !ignoredSuppressionIds.contains(rule.id()))
             .flatMap(rule -> rule.suppressedRuleIds().stream()).collect(Collectors.toSet());
-        return resolveClaims(collectClaims(suppressed));
+        var claims = collectClaims(suppressed);
+        return resolveClaims(claims.stream()
+            .filter(claim -> !net.methanium.veiled.game.core.CoreProposedRoleRules.twinsVeto(claim, session)).toList());
     }
 
     private Optional<GameOutcome> resolveClaims(List<WinClaim> claims) {
@@ -43,7 +45,7 @@ public final class WinConditionEvaluator {
     private List<WinSuppressionRule> collectSuppressions() {
         List<WinSuppressionRule> active = new ArrayList<>();
         for (GamePlayer player : session.players()) {
-            RoleDefinition role = player.role().definition();
+            RoleDefinition role = player.role().functionalDefinition();
             WinRuleContext context = new WinRuleContext(session, player, role);
             for (WinSuppressionRule rule : role.winSuppressions()) {
                 if (!roleEffectActive(player, rule.dudPolicy())) continue;
@@ -62,7 +64,7 @@ public final class WinConditionEvaluator {
             }
         }
         for (GamePlayer player : session.players()) {
-            RoleDefinition role = player.role().definition();
+            RoleDefinition role = player.role().functionalDefinition();
             WinRuleContext context = new WinRuleContext(session, player, role);
             for (RoleWinRule rule : role.winRules()) {
                 if (!roleEffectActive(player, rule.dudPolicy())) continue;

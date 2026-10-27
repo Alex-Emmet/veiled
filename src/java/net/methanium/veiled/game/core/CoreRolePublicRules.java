@@ -22,7 +22,9 @@ public final class CoreRolePublicRules {
         java.util.Map.entry("plague_spread", List.of(CoreRoleRuleSettings.PLAGUE_SPREAD_BOTH_DIRECTIONS.id())),
         java.util.Map.entry("martyr_day", List.of(CoreRoleRuleSettings.MARTYR_START_DAY.id())),
         java.util.Map.entry("demagogue_threshold", List.of(CoreRoleRuleSettings.DEMAGOGUE_EXECUTION_THRESHOLD.id())),
-        java.util.Map.entry("provocateur_copy", List.of(CoreRoleRuleSettings.PROVOCATEUR_COPIES_NIGHT_INFORMATION.id()))
+        java.util.Map.entry("provocateur_copy", List.of(CoreRoleRuleSettings.PROVOCATEUR_COPIES_NIGHT_INFORMATION.id())),
+        java.util.Map.entry("potential_information", List.of(CoreRoleRuleSettings.POTENTIAL_ACTUAL_ACTION_DENOMINATOR.id(), CoreRoleRuleSettings.POTENTIAL_ACCURACY_DENOMINATOR.id())),
+        java.util.Map.entry("potential_mutations", List.of(CoreRoleRuleSettings.POTENTIAL_MUTATION_DENOMINATOR.id()))
     );
 
     public static List<String> settingIds(String ruleId) {
@@ -36,6 +38,11 @@ public final class CoreRolePublicRules {
 
     public static List<PublicRoleRuleView> resolve(RoleRuleValues values) {
         var result = new java.util.ArrayList<PublicRoleRuleView>();
+        result.add(rule("potential_man_villager", "potential_information",
+            PublicRuleArgumentView.number("action", values.get(CoreRoleRuleSettings.POTENTIAL_ACTUAL_ACTION_DENOMINATOR)),
+            PublicRuleArgumentView.number("accuracy", values.get(CoreRoleRuleSettings.POTENTIAL_ACCURACY_DENOMINATOR))));
+        result.add(rule("potential_man_burdener", "potential_mutations",
+            PublicRuleArgumentView.number("chance", values.get(CoreRoleRuleSettings.POTENTIAL_MUTATION_DENOMINATOR))));
         result.add(rule("general", "general_deadline", PublicRuleArgumentView.number("day",
             values.get(net.methanium.veiled.config.role.CoreRoleRuleSettings.GENERAL_DAY_NUMBER))));
         result.add(rule("hitman", "hitman_contract",

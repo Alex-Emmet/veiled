@@ -36,6 +36,7 @@ class RoleBookRoleListTest {
                 assertTrue(seen.add(role.id()), "Role appeared twice: " + role.id());
             }
         }
-        assertEquals(content.roles().keySet(), seen);
+        assertEquals(content.roles().keySet().stream().map(net.methanium.veiled.game.role.RoleFamilies::publicRoleId)
+            .collect(java.util.stream.Collectors.toSet()), seen);
     }
 }

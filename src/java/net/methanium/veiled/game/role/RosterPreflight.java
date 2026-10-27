@@ -12,6 +12,7 @@ public final class RosterPreflight {
 
     public static List<String> validate(RosterConfiguration configuration, RoleRoster roster, ContentCatalog content) {
         List<String> errors = new ArrayList<>();
+        if (!RoleFamilies.completeValid(roster.selectedRoles())) errors.add("Role family or Twin pairing constraint is not satisfied.");
         Set<String> rolePool = configuration.possibleRoleIds();
         Set<String> selectedIds = new HashSet<>();
         RosterCounts expected = configuration.publicCounts();
@@ -31,7 +32,7 @@ public final class RosterPreflight {
             errors.add("Selected roles do not match the roster counts.");
         }
         for (RoleArchetype archetype : RoleArchetype.values()) {
-            long selected = roster.selectedRoles().stream().filter(role -> role.archetype() == archetype).count();
+            long selected = roster.selectedRoles().stream().filter(role -> role.rosterArchetype() == archetype).count();
             if (roster.actualCounts().get(archetype) < 0 || selected != roster.actualCounts().get(archetype)) {
                 errors.add("Selected roles do not match " + archetype + " count.");
             }
@@ -40,7 +41,7 @@ public final class RosterPreflight {
             .filter(role -> role.team() == Team.GOOD && role.archetype() == RoleArchetype.VILLAGER)
             .filter(role -> !roster.containsRole(role.id())).count();
         long drunkClaims = roster.selectedRoles().stream()
-            .filter(role -> role.id().equals("drunk"))
+            .filter(role -> role.id().equals("drunk") || role.id().equals("mummer"))
             .count();
         long instigatorClaims = roster.selectedRoles().stream()
             .anyMatch(role -> role.archetype() == RoleArchetype.INSTIGATOR)
@@ -51,6 +52,8 @@ public final class RosterPreflight {
             errors.add("Not enough absent Villager roles for Drunk identity and Instigator safe claims: "
                 + absentVillagers + " available, " + requiredAbsentVillagers + " required.");
         }
+        if (!AbsentGoodRoleReservations.feasible(configuration, roster, content))
+            errors.add("Absent Villager identities cannot be reserved disjointly for apparent roles and safe claims.");
         for (RoleDefinition role : roster.selectedRoles()) {
             var context = new RoleSetupConstraintContext(role, configuration, roster, content);
             for (RoleSetupConstraint constraint : role.setupConstraints()) {

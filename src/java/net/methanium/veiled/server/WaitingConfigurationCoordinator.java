@@ -174,12 +174,17 @@ final class WaitingConfigurationCoordinator {
                 archetype.name(), configuration.publicCounts().get(archetype), candidates));
         }
         List<net.methanium.veiled.network.view.RoleSetupEntryView> roles = manager.content.allRoles().stream()
+            .filter(role -> !role.id().equals("goon_burdener"))
             .sorted(java.util.Comparator.comparing(net.methanium.veiled.game.role.RoleDefinition::archetype)
                 .thenComparing(net.methanium.veiled.game.role.RoleDefinition::id))
-            .map(role -> new net.methanium.veiled.network.view.RoleSetupEntryView(
-                net.methanium.veiled.network.RoleViewProjector.project(role),
-                selectedRoles.contains(role.id()), validation.impossibleRoles().contains(role.id()),
-                validation.guaranteedRoles().contains(role.id())))
+            .map(role -> {
+                var variants = role.id().equals("goon") ? net.methanium.veiled.game.role.RoleFamilies.GOON : java.util.Set.of(role.id());
+                return new net.methanium.veiled.network.view.RoleSetupEntryView(
+                    net.methanium.veiled.network.RoleViewProjector.project(role),
+                    variants.stream().anyMatch(selectedRoles::contains),
+                    variants.stream().allMatch(validation.impossibleRoles()::contains),
+                    variants.stream().anyMatch(validation.guaranteedRoles()::contains));
+            })
             .toList();
         List<net.methanium.veiled.network.view.RosterPresetOptionView> presets = manager.content.presets().values().stream()
             .sorted(java.util.Comparator.comparing(RosterPreset::id))

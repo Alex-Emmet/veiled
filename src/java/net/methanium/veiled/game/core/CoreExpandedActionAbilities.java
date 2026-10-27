@@ -81,7 +81,7 @@ final class CoreExpandedActionAbilities {
                 && death.player().equals(owner.id()) && death.phase() == MatchPhase.NIGHT_RESOLUTION,
             OwnerLifePolicy.ON_DEATH_ONLY, 1, UseResetPolicy.NEVER, (context, intent, out) -> {
                 var candidates = context.session().playersBySeat().stream().filter(GamePlayer::alive)
-                    .filter(player -> !player.id().equals(intent.actorId()) && player.role().definition().team() == Team.GOOD).toList();
+                    .filter(player -> !player.id().equals(intent.actorId()) && player.effectiveTeam() == Team.GOOD).toList();
                 if (!candidates.isEmpty()) out.transform(new RoleTransformEffect(intent.actorId(),
                     context.session().random().choose(candidates).id(), "farmer"));
                 return true;

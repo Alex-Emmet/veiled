@@ -10,6 +10,17 @@ import net.minecraft.network.chat.Component;
 public final class KnowledgePresentations {
     private static final Map<String, KnowledgePresentation> PRESENTATIONS = new HashMap<>();
     static {
+        register("auditor_info", (game, entry) -> Component.translatable("knowledge.veiled.auditor."
+            + net.methanium.veiled.game.history.VoteAuditResult.valueOf(entry.value().textValue()
+                .toUpperCase(java.util.Locale.ROOT)).name().toLowerCase(java.util.Locale.ROOT),
+            entry.round() + 1, KnowledgeTextFormatter.player(game, entry.subject().players().getFirst())));
+        register("apothecary_info", (game, entry) -> Component.translatable("knowledge.veiled.apothecary."
+            + (entry.value().booleanValue() ? "yes" : "no"), entry.round() + 1,
+            KnowledgeTextFormatter.player(game, entry.subject().players().getFirst())));
+        register("infiltrator_info", (game, entry) -> Component.translatable("knowledge.veiled.infiltrator"
+            + (entry.value().players().isEmpty() ? ".none" : ""), entry.round() + 1,
+            KnowledgeTextFormatter.player(game, entry.subject().players().getFirst()),
+            KnowledgeSentenceFormatter.playerListSpan(game, entry.value().players()).text()));
         register("steward_info", (game, entry) -> Component.translatable("knowledge.veiled.steward", KnowledgeTextFormatter.player(game, entry.value().player())));
         register("nightwatchman_info", (game, entry) -> Component.translatable("knowledge.veiled.nightwatchman", KnowledgeTextFormatter.player(game, entry.value().player())));
         register("knight_info", (game, entry) -> players(game, "knowledge.veiled.knight", entry.value().players()));

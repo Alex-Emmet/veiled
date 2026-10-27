@@ -81,6 +81,12 @@ public final class GameSession {
     private final MatchAuditStore auditStore;
     private MatchJournal journal;
     private final MatchLedger ledger = new MatchLedger();
+    private final net.methanium.veiled.game.action.NightDeferralService nightDeferrals = new net.methanium.veiled.game.action.NightDeferralService(this);
+    private final net.methanium.veiled.game.role.AbsentGoodRoleReservations absentGoodRoles =
+        new net.methanium.veiled.game.role.AbsentGoodRoleReservations(this);
+    private final net.methanium.veiled.game.schedule.MatchSchedule schedule = new net.methanium.veiled.game.schedule.MatchSchedule(this);
+    private final net.methanium.veiled.game.meeting.MeetingVoteEffects voteEffects =
+        new net.methanium.veiled.game.meeting.MeetingVoteEffects(this);
     private final net.methanium.veiled.game.memory.RuntimeMemory memory = new net.methanium.veiled.game.memory.RuntimeMemory();
     private final DeathService deathService;
     private final LifeService lifeService;
@@ -290,6 +296,10 @@ public final class GameSession {
     public InformationService information() { return information; }
 
     public MatchLedger ledger() { return ledger; }
+    public net.methanium.veiled.game.action.NightDeferralService nightDeferrals() { return nightDeferrals; }
+    public net.methanium.veiled.game.role.AbsentGoodRoleReservations absentGoodRoles() { return absentGoodRoles; }
+    public net.methanium.veiled.game.schedule.MatchSchedule schedule() { return schedule; }
+    public net.methanium.veiled.game.meeting.MeetingVoteEffects voteEffects() { return voteEffects; }
     public net.methanium.veiled.game.memory.RuntimeMemory memory() { return memory; }
     public MatchJournal journal() { return journal; }
 
@@ -367,7 +377,9 @@ public final class GameSession {
         lifecycle.beginGameEnd();
     }
 
-    public void onDeathsFinalized(List<DeathRecord> deaths) { outcome.onDeathsFinalized(deaths); }
+    public void onDeathsFinalized(List<DeathRecord> deaths) {
+        outcome.onDeathsFinalized(deaths);
+    }
 
     public void onPlayerRevived(UUID playerId) { outcome.onPlayerRevived(playerId); }
 
@@ -509,6 +521,11 @@ public final class GameSession {
             throw new GameRuleException("RESOLUTION_FAILED");
         }
         views.mutate(() -> {
+            if (!resolutionCoordinator.stable()) {
+                resolutionCoordinator.enqueueResolutions(results, cause);
+                resolutionCoordinator.pump();
+                return;
+            }
             var applied = effectResolver.apply(results, cause);
             resolutionCoordinator.enqueueBatch(applied.producedEvents());
             resolutionCoordinator.pump();

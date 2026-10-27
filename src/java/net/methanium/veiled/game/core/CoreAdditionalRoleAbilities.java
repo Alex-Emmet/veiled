@@ -37,7 +37,7 @@ final class CoreAdditionalRoleAbilities {
                 var previous = context.session().seats().previousAlive(owner);
                 var next = context.session().seats().nextAlive(owner);
                 if (previous == null || next == null || previous.id().equals(next.id())) return true;
-                if (previous.role().definition().team() != Team.GOOD || next.role().definition().team() != Team.GOOD) return true;
+                if (previous.effectiveTeam() != Team.GOOD || next.effectiveTeam() != Team.GOOD) return true;
                 out.protect(new ProtectionEffect(owner.id(), previous.id(), "hostess_protection", LethalAttackScope.EVIL_NIGHT_KILL));
                 out.protect(new ProtectionEffect(owner.id(), next.id(), "hostess_protection", LethalAttackScope.EVIL_NIGHT_KILL));
                 return true;

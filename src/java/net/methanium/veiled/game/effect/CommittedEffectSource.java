@@ -12,6 +12,7 @@ public record CommittedEffectSource(UUID actor, int roleGeneration, UUID ability
     public static CommittedEffectSource from(GameSession session, AbilityResolution result) {
         var role = session.player(result.intent().actorId()).role().definition();
         return new CommittedEffectSource(result.intent().actorId(), result.ability().roleGeneration(),
-            result.ability().instanceId(), role.id(), result.ability().definition().id(), role.team(), role.archetype());
+            result.ability().instanceId(), role.id(), result.ability().definition().id(),
+            session.player(result.intent().actorId()).effectiveTeam(), role.archetype());
     }
 }

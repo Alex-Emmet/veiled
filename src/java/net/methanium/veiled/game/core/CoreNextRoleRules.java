@@ -74,7 +74,7 @@ public final class CoreNextRoleRules {
             if (!context.owner().alive()) return false;
             var livingNonEvil = context.session().players().stream()
                 .filter(net.methanium.veiled.game.player.GamePlayer::alive)
-                .filter(player -> player.role().definition().team() != Team.BAD).toList();
+                .filter(player -> player.effectiveTeam() != Team.BAD).toList();
             return !livingNonEvil.isEmpty() && livingNonEvil.stream().allMatch(player ->
                 context.session().statuses().find(player, CoreStatuses.PLAGUE_INFECTED,
                     context.owner().id()).isPresent());
@@ -132,7 +132,7 @@ public final class CoreNextRoleRules {
     private static RoleSetupHook prosecutorSetup() {
         return (session, player, role) -> {
             List<UUID> eligible = session.players().stream().filter(net.methanium.veiled.game.player.GamePlayer::alive)
-                .filter(candidate -> candidate.role().definition().team() != Team.BAD)
+                .filter(candidate -> candidate.effectiveTeam() != Team.BAD)
                 .map(net.methanium.veiled.game.player.GamePlayer::id).toList();
             if (eligible.isEmpty()) throw new IllegalStateException("Prosecutor has no eligible target");
             session.memory().set(CoreMemoryKeys.PROSECUTOR_TARGET,

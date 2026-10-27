@@ -49,7 +49,8 @@ final class CoreActionAbilities {
                     .filter(decision -> decision.round() == context.session().round()
                         && decision.hydra().equals(context.actor().id())).isPresent(),
             (context, intent, effects) -> {
-                var decision = context.session().collectiveNightActions().lockedHydra().orElseThrow();
+                var decision = context.ability().memory().get(CoreMemoryKeys.HYDRA_LOCKED_DECISION)
+                    .or(() -> context.session().collectiveNightActions().lockedHydra()).orElseThrow();
                 for (UUID target : decision.hydraSelection().stream().sorted().toList()) {
                     effects.explicitTarget(target);
                     if (decision.unanimous()) {
@@ -230,19 +231,19 @@ final class CoreActionAbilities {
             });
         TargetRule poTargets = (context, target) -> {
             if (!(target instanceof AbilityTarget.PlayerListTarget list)) return false;
-            boolean charged = isPoChargedForRound(context.session(), context.ability());
+            boolean charged = isPoChargedForRound(context.ability(), context.session().round());
             if (!charged && list.players().isEmpty()) return true;
             int count = charged ? 3 : 1;
             return list.players().size() == count && TargetRules.exactlyLivingPlayers(count, true).valid(context, target);
         };
         AbilityBuilders.requiredNightAction("po_kill", poTargets,
             TargetSpec.playerList(0, 1, true, true),
-            context -> isPoChargedForRound(context.session(), context.ability())
+            context -> isPoChargedForRound(context.ability(), context.session().round())
                 ? TargetSpec.exactlyPlayers(3, true, true) : TargetSpec.playerList(0, 1, true, true),
             AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.PROTECTION_AND_LETHAL,
             (context, intent, effects) -> {
                 var ability = context.ability();
-                boolean charged = isPoChargedForRound(context.session(), context.ability());
+                boolean charged = isPoChargedForRound(context.ability(), context.selectedRound());
                 var targets = ((AbilityTarget.PlayerListTarget) intent.target()).players();
                 if (!charged && targets.isEmpty()) {
                     effects.abilityMemory(new net.methanium.veiled.game.action.AbilityMemoryEffect.Set<>(intent.actorId(),
@@ -297,10 +298,9 @@ final class CoreActionAbilities {
             });
     }
 
-    static boolean isPoChargedForRound(net.methanium.veiled.game.GameSession session,
-            net.methanium.veiled.game.ability.AbilityInstance ability) {
+    static boolean isPoChargedForRound(net.methanium.veiled.game.ability.AbilityInstance ability, int round) {
         Integer chargeRound = ability.memory().get(CoreMemoryKeys.PO_CHARGE_ROUND).orElse(null);
-        return chargeRound != null && session.round() == chargeRound + 1;
+        return chargeRound != null && round == chargeRound + 1;
     }
 
 }

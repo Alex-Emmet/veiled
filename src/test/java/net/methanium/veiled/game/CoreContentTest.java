@@ -59,7 +59,13 @@ class CoreContentTest {
             Map.entry("fortune_teller_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
             Map.entry("lookout_info", net.methanium.veiled.game.information.InformationSafetyMode.STATIC_CONFIGURATION),
             Map.entry("provocateur_registration_report", net.methanium.veiled.game.information.InformationSafetyMode.STATIC_CONFIGURATION),
-            Map.entry("provocateur_copy_report", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY));
+            Map.entry("provocateur_copy_report", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
+            Map.entry("auditor_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
+            Map.entry("apothecary_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
+            Map.entry("infiltrator_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
+            Map.entry("sentinel_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
+            Map.entry("cartographer_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
+            Map.entry("potential_man_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY));
     @Test
     void slayerUsesOpenDayWhileJugglerRemainsFreeDay() {
         AbilityRegistry.initialize();

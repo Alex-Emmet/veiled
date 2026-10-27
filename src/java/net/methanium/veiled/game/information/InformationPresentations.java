@@ -20,6 +20,16 @@ public final class InformationPresentations {
     }
 
     private static final Map<String, InformationPresentation> PRESENTATIONS = Map.ofEntries(
+        Map.entry("sentinel_info", role(InformationValueType.PLAYERS, PLAYER_LIST, "sentinel", NEXT_MORNING, true, null, "sentinel")),
+        Map.entry("cartographer_info", role(InformationValueType.INTEGER, INTEGER, "cartographer", NEXT_MORNING, false, null, "cartographer")),
+        Map.entry("potential_man_info", role(InformationValueType.RECEIVED_INFORMATION, RECEIVED_INFORMATION, "potential_action", NEXT_MORNING, false, null, "potential_man_villager")),
+        Map.entry("goon_slot", role(InformationValueType.ARCHETYPE, ARCHETYPE, "goon_slot", IMMEDIATE, false, null, "goon")),
+        Map.entry("goon_allegiance", role(InformationValueType.TEAM, TEAM, "goon_team", IMMEDIATE, false, null, "goon")),
+        Map.entry("twin_pair", role(InformationValueType.PLAYER, PLAYER, "twin_pair", IMMEDIATE, false, null, "good_twin")),
+        Map.entry("hostage_identity", role(InformationValueType.PLAYER, PLAYER, "hostage_identity", IMMEDIATE, false, null, "hostage")),
+        Map.entry("auditor_info", role(InformationValueType.TEXT, VOTE_AUDIT, "auditor", NEXT_MORNING, true, null, "auditor")),
+        Map.entry("apothecary_info", role(InformationValueType.BOOLEAN, BOOLEAN, "apothecary", NEXT_MORNING, true, null, "apothecary")),
+        Map.entry("infiltrator_info", role(InformationValueType.PLAYERS, PLAYER_LIST, "infiltrator", NEXT_MORNING, true, null, "infiltrator")),
         Map.entry("instigator_safe_claims", translated(InformationValueType.ROLES, ROLE_LIST, "safe_claim", IMMEDIATE, false, null, "term.veiled.instigator.name")),
         Map.entry("snitch_safe_claims", role(InformationValueType.ROLES, ROLE_LIST, "snitch_safe_claim", IMMEDIATE, true, null, "snitch")),
         Map.entry("snitch_identity", role(InformationValueType.PLAYER, PLAYER, "snitch_identity", IMMEDIATE, false, null, "snitch")),

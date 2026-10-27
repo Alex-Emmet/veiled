@@ -7,5 +7,10 @@ public record AbilityResolution(
     AbilityInstance ability,
     AbilityIntent intent,
     ResolutionAccumulator effects,
-    boolean successful
-) {}
+    boolean successful,
+    Integer selectedRound
+) {
+    public AbilityResolution(AbilityInstance ability, AbilityIntent intent, ResolutionAccumulator effects, boolean successful) {
+        this(ability, intent, effects, successful, null);
+    }
+}

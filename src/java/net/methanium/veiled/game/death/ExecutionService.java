@@ -20,7 +20,7 @@ public final class ExecutionService {
         var registrationMatches = session.committedEffects().prepareExecutionRegistrationMatches(target.id());
         var role = target.role().definition();
         var roleBeforeExecution = new net.methanium.veiled.game.history.RoleSnapshot(
-            role.id(), role.team(), role.archetype());
+            role.id(), target.effectiveTeam(), role.archetype());
         List<DeathRecord> deaths = session.deaths().resolve(List.of(
             new DeathRequest(effect.victim(), DeathCause.EXECUTION, List.of(), true)));
         ExecutionRecord execution = deaths.isEmpty()

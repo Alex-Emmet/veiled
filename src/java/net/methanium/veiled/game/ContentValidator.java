@@ -40,6 +40,7 @@ public final class ContentValidator {
             }
         }
         ContentCatalog content = ContentCatalog.fromRegistries();
+        net.methanium.veiled.game.role.synergy.RoleCapabilities.validate(content);
         RosterPlanner planner = new RosterPlanner(content);
         RosterConfigurationValidator validator = new RosterConfigurationValidator(content, planner);
         for (var preset : content.presets().values()) {

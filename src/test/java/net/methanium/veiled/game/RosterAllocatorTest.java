@@ -45,7 +45,7 @@ class RosterAllocatorTest {
 
         var publicCounts = preset.publicCounts();
         var pool = preset.possibleRoleIds().stream().filter(id -> !id.equals("godfather")
-            && !id.equals("test_roster_modifier") && !id.equals("fang_gu")).collect(java.util.stream.Collectors.toSet());
+            && !id.equals("test_roster_modifier") && !id.equals("fang_gu") && !id.equals("mummer")).collect(java.util.stream.Collectors.toSet());
         var roster = new RosterAllocator().allocate(
             players(count),
             preset.withPossibleRoleIds(pool),
@@ -60,14 +60,14 @@ class RosterAllocatorTest {
     @Test
     void godfatherAddsOneBurdener() {
         var preset = new net.methanium.veiled.game.role.RosterConfiguration(new RosterCounts(3, 2, 2, 1),
-            RoleRegistry.all().stream().filter(role -> !role.id().equals("baron") && !role.id().equals("fang_gu"))
+            RoleRegistry.all().stream().filter(role -> !role.id().equals("baron") && !role.id().equals("fang_gu") && !role.id().equals("mummer"))
                 .map(role -> role.id()).collect(java.util.stream.Collectors.toSet()));
         int count = 8;
 
         var publicCounts = preset.publicCounts();
         var roster = new RosterAllocator().allocate(
             players(count),
-            preset.withPossibleRoleIds(preset.possibleRoleIds().stream().filter(id -> !id.equals("test_roster_modifier"))
+            preset.withPossibleRoleIds(preset.possibleRoleIds().stream().filter(id -> !id.equals("test_roster_modifier") && !id.equals("mummer"))
                 .collect(java.util.stream.Collectors.toSet())),
             List.of(RoleRegistry.get("godfather")),
             new Random(2)
@@ -85,7 +85,7 @@ class RosterAllocatorTest {
         var publicCounts = preset.publicCounts();
         var roster = new RosterAllocator().allocate(
             players(count),
-            preset.withPossibleRoleIds(preset.possibleRoleIds().stream().filter(id -> !id.equals("test_roster_modifier"))
+            preset.withPossibleRoleIds(preset.possibleRoleIds().stream().filter(id -> !id.equals("test_roster_modifier") && !id.equals("mummer"))
                 .collect(java.util.stream.Collectors.toSet())),
             List.of(RoleRegistry.get("baron"), RoleRegistry.get("godfather")),
             new Random(3)

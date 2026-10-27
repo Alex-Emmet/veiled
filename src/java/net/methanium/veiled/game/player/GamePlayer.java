@@ -16,6 +16,7 @@ public final class GamePlayer {
     private boolean connected = true;
 
     private RoleInstance role;
+    private net.methanium.veiled.game.role.Team teamOverride;
 
     private final List<AbilityInstance> abilities =
         new ArrayList<>();
@@ -67,6 +68,8 @@ public final class GamePlayer {
     public RoleInstance role() {
         return role;
     }
+    public net.methanium.veiled.game.role.Team effectiveTeam() { return teamOverride == null ? role.definition().team() : teamOverride; }
+    public void setTeamOverride(net.methanium.veiled.game.role.Team team) { teamOverride = team; }
 
     public void setRole(RoleInstance role) {
         this.role = role;

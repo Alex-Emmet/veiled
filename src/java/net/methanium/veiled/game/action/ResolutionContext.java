@@ -14,6 +14,7 @@ public final class ResolutionContext {
     private final GameEvent event;
     private final RegistrationQueryScope registration;
     private final boolean unreliableInformation;
+    private final int selectedRound;
 
     public ResolutionContext(
         GameSession session
@@ -35,11 +36,20 @@ public final class ResolutionContext {
 
     public ResolutionContext(GameSession session, AbilityInstance ability, GameEvent event, UUID observer,
             boolean unreliableInformation) {
+        this(session, ability, event, observer, unreliableInformation, session.round());
+    }
+
+    public ResolutionContext(GameSession session, AbilityInstance ability, GameEvent event, UUID observer,
+            boolean unreliableInformation, int selectedRound) {
         this.session = session;
         this.ability = ability;
         this.event = event;
-        this.registration = session.registration().beginQuery(observer);
+        this.registration = session.registration().beginQuery(observer,
+            ability == null || ability.definition().dysfunctionPolicy() == net.methanium.veiled.game.ability.DysfunctionPolicy.UNRELIABLE_INFORMATION
+                ? net.methanium.veiled.game.information.registration.RegistrationPurpose.INFORMATION
+                : net.methanium.veiled.game.information.registration.RegistrationPurpose.ABILITY_RULE);
         this.unreliableInformation = unreliableInformation;
+        this.selectedRound = selectedRound;
     }
 
     public GameSession session() {
@@ -56,6 +66,7 @@ public final class ResolutionContext {
 
     public RegistrationQueryScope registration() { return registration; }
     public boolean unreliableInformation() { return unreliableInformation; }
+    public int selectedRound() { return selectedRound; }
 
     public GamePlayer player(UUID id) {
         return session.player(id);

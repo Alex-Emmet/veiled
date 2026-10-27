@@ -20,7 +20,7 @@ import net.minecraft.network.chat.Component;
 @SuppressWarnings("UnstableApiUsage")
 public final class EditorPanelClientGameTest implements FabricClientGameTest {
     @Override public void runTest(ClientGameTestContext context) {
-        try (var world = context.worldBuilder().createServer(); var connection = world.connect()) {
+        try (var world = context.worldBuilder().createServer(net.methanium.veiled.TestServerProperties.ephemeralPort()); var connection = world.connect()) {
             context.waitFor(client -> client.player != null && ClientInventoryPolicyState.restricted());
             world.runOnServer(server -> {
                 var player = server.getPlayerList().getPlayers().getFirst();

@@ -15,6 +15,18 @@ import net.methanium.veiled.game.role.RosterCounts;
 import net.methanium.veiled.game.role.RosterPlanner;
 
 class WaitingRosterConfigurationEditorTest {
+    @Test void roleFamiliesCanBeEnabledAndDisabledThroughOneVisibleEntry() {
+        var empty = editor.disableAll(editor.applyPreset("auto_standard", 10));
+        for (var family : java.util.List.of(net.methanium.veiled.game.role.RoleFamilies.GOON,
+                net.methanium.veiled.game.role.RoleFamilies.POTENTIAL_MAN)) {
+            var id = family.stream().sorted().findFirst().orElseThrow();
+            var enabled = editor.setRoleEnabled(empty, id, true);
+            assertTrue(enabled.configuration().possibleRoleIds().containsAll(family));
+            var disabled = editor.setRoleEnabled(enabled, id, false);
+            assertTrue(java.util.Collections.disjoint(disabled.configuration().possibleRoleIds(), family));
+        }
+    }
+
     private WaitingRosterConfigurationEditor editor;
     private RosterConfigurationValidator validator;
 

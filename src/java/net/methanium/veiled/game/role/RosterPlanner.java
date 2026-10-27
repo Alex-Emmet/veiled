@@ -63,7 +63,7 @@ public final class RosterPlanner {
             var indexed = new ArrayList<int[]>();
             for (var archetype : ARCHETYPES) {
                 indexed.add(java.util.stream.IntStream.range(0, roles.size())
-                    .filter(index -> roles.get(index).archetype() == archetype && !roles.get(index).rosterModifier().changesRoster())
+                    .filter(index -> roles.get(index).rosterArchetype() == archetype && !roles.get(index).rosterModifier().changesRoster())
                     .toArray());
             }
             problem = new CompiledRosterProblem(roles, Map.copyOf(indexes), List.copyOf(indexed),
@@ -96,7 +96,18 @@ public final class RosterPlanner {
 
     public RosterPlan plan(RosterConfiguration configuration, int playerCount,
             List<RoleDefinition> forcedRoles, Random random) {
-        RosterPlan plan = search(configuration, playerCount, forcedRoles, null, Set.of(), random);
+        RosterPlan plan;
+        if (configuration.possibleRoleIds().containsAll(RoleFamilies.GOON)) {
+            boolean burdener = random.nextBoolean();
+            String selectedGoon = burdener ? "goon_burdener" : "goon";
+            String excludedGoon = burdener ? "goon" : "goon_burdener";
+            var normalizedForced = forcedRoles.stream().map(role -> RoleFamilies.GOON.contains(role.id()) ? content.role(selectedGoon) : role).toList();
+            plan = search(configuration, playerCount, normalizedForced, null, Set.of(excludedGoon), random);
+            if (plan == null) {
+                normalizedForced = forcedRoles.stream().map(role -> RoleFamilies.GOON.contains(role.id()) ? content.role(excludedGoon) : role).toList();
+                plan = search(configuration, playerCount, normalizedForced, null, Set.of(selectedGoon), random);
+            }
+        } else plan = search(configuration, playerCount, forcedRoles, null, Set.of(), random);
         if (plan == null) throw new IllegalStateException("No valid roster can be produced by the selected role pool.");
         return plan;
     }
@@ -292,7 +303,7 @@ public final class RosterPlanner {
         int[] selectedCounts = new int[ARCHETYPES.length];
         for (var archetype : ARCHETYPES) minimum[archetype.ordinal()] = maximum[archetype.ordinal()] = base.get(archetype);
         for (var role : selected) {
-            selectedCounts[role.archetype().ordinal()]++;
+            selectedCounts[role.rosterArchetype().ordinal()]++;
             if (!role.rosterModifier().changesRoster()) continue;
             var delta = role.rosterModifier().countDelta();
             if (delta.isEmpty()) return true;
@@ -317,7 +328,7 @@ public final class RosterPlanner {
         for (var archetype : ARCHETYPES) {
             int index = archetype.ordinal();
             int capacity = problem.rolesByArchetype().get(index).length;
-            for (var modifier : problem.modifiers()) if (modifier.archetype() == archetype) capacity++;
+            for (var modifier : problem.modifiers()) if (modifier.rosterArchetype() == archetype) capacity++;
             if (maximum[index] < selectedCounts[index] || minimum[index] > capacity) return false;
         }
         return true;
@@ -363,14 +374,14 @@ public final class RosterPlanner {
         int[] selectedCounts = new int[ARCHETYPES.length];
         for (var role : selected) {
             selectedIndexes[problem.indexes().get(role.id())] = true;
-            selectedCounts[role.archetype().ordinal()]++;
+            selectedCounts[role.rosterArchetype().ordinal()]++;
         }
         if (requiredRoleId != null && !selectedIndexes[problem.indexes().get(requiredRoleId)]) {
             if (excludedRoleIds.contains(requiredRoleId)) return null;
             var required = content.role(requiredRoleId);
             selected.add(required);
             selectedIndexes[problem.indexes().get(requiredRoleId)] = true;
-            selectedCounts[required.archetype().ordinal()]++;
+            selectedCounts[required.rosterArchetype().ordinal()]++;
         }
         int[][] candidatesByArchetype = new int[ARCHETYPES.length][];
         for (RoleArchetype archetype : ARCHETYPES) {
@@ -406,6 +417,18 @@ public final class RosterPlanner {
             int[][] candidatesByArchetype, int archetypeIndex, int candidateIndex,
             List<java.util.function.Predicate<RoleDefinition>> playerConstraints) {
         searchNodes++;
+        if (!RoleFamilies.partialValid(selected)) return null;
+        for (String required : RoleFamilies.requiredCompanions(selected)) {
+            Integer requiredIndex = problem.indexes().get(required);
+            if (requiredIndex == null) return null;
+            int group = problem.roles().get(requiredIndex).rosterArchetype().ordinal();
+            if (group < archetypeIndex || actual.get(ARCHETYPES[group]) <= selectedCounts[group]) return null;
+            int start = group == archetypeIndex ? candidateIndex : 0;
+            boolean available = false;
+            for (int next = start; next < candidatesByArchetype[group].length; next++)
+                available |= candidatesByArchetype[group][next] == requiredIndex;
+            if (!available) return null;
+        }
         for (int index = archetypeIndex; index < ARCHETYPES.length; index++) {
             int missing = actual.get(ARCHETYPES[index]) - selectedCounts[index];
             int remaining = candidatesByArchetype[index].length - (index == archetypeIndex ? candidateIndex : 0);
@@ -421,7 +444,7 @@ public final class RosterPlanner {
         }
         int minimumGoodVillagers = selectedGoodVillagers
             + Math.max(0, actual.villagers() - selectedCounts[villagerIndex] - otherVillagers);
-        int requiredAbsent = (drunkSelected ? 1 : 0) + (actual.instigators() > 0
+        int requiredAbsent = (drunkSelected ? 1 : 0) + (selected.stream().anyMatch(role -> role.id().equals("mummer")) ? 1 : 0) + (actual.instigators() > 0
             ? net.methanium.veiled.game.core.CoreRoleParameters.INSTIGATOR_SAFE_CLAIM_COUNT : 0);
         if (problem.goodVillagers() - minimumGoodVillagers < requiredAbsent) return null;
 

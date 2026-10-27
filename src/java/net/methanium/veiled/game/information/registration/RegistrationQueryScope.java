@@ -11,12 +11,14 @@ import java.util.function.Predicate;
 public final class RegistrationQueryScope {
     private final RegistrationService service;
     private final UUID observer;
+    private final RegistrationPurpose purpose;
     private final Map<UUID, RegistrationIdentity> cache = new HashMap<>();
     private final Map<UUID, RegistrationResolution> trace = new LinkedHashMap<>();
 
-    RegistrationQueryScope(RegistrationService service, UUID observer) {
+    RegistrationQueryScope(RegistrationService service, UUID observer, RegistrationPurpose purpose) {
         this.service = service;
         this.observer = observer;
+        this.purpose = purpose;
     }
 
     /**
@@ -34,7 +36,7 @@ public final class RegistrationQueryScope {
 
     public List<RegistrationIdentity> possibilities(UUID subject) {
         RegistrationIdentity cached = cache.get(subject);
-        return cached == null ? service.possibilitiesFresh(observer, subject) : List.of(cached);
+        return cached == null ? service.possibilitiesFresh(observer, subject, purpose) : List.of(cached);
     }
 
     public Optional<RegistrationIdentity> resolveMatching(
@@ -51,7 +53,8 @@ public final class RegistrationQueryScope {
     private void remember(UUID subject, RegistrationIdentity chosen) {
         RegistrationIdentity actual = service.actualIdentity(subject);
         cache.put(subject, chosen);
-        trace.put(subject, new RegistrationResolution(subject, actual, chosen, actual.roleId()));
+        var override = service.effects().override(subject, purpose).orElse(null);
+        trace.put(subject, new RegistrationResolution(subject, actual, chosen, actual.roleId(), override, purpose));
     }
 
     public List<RegistrationResolution> trace() { return List.copyOf(trace.values()); }

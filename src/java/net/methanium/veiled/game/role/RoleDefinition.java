@@ -65,6 +65,7 @@ public record RoleDefinition(
             setupHook, winRules, winSuppressions, lethalReplacements, List.of(constraints));
     }
     public String nameTranslationKey() { return text.name(); }
+    public RoleArchetype rosterArchetype() { return id.equals("mummer") ? RoleArchetype.VILLAGER : archetype; }
     public String timingTranslationKey() { return text.timing(); }
     public String abilityTranslationKey() { return text.ability(); }
     public String afterDeathTranslationKey() { return text.afterDeath(); }

@@ -3,7 +3,7 @@ package net.methanium.veiled.game.meeting;
 import java.util.List;
 
 public record BoardPlacementResolution(boolean ordinaryThresholdMet, boolean thresholdBypassed, int placementScore,
-        List<BoardQualificationBlock> blocks, List<BoardPlacementEffect> effects) {
+        List<BoardQualificationBlock> blocks, List<BoardPlacementEffect> effects, int requiredForQualification) {
     public BoardPlacementResolution {
         blocks = List.copyOf(blocks);
         effects = List.copyOf(effects);

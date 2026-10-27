@@ -234,7 +234,7 @@ public final class CoreNextRoleAbilities {
             1, UseResetPolicy.NEVER,
             ResolutionStep.CONTROL, (context, intent, effects) -> {
                 UUID chosen = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
-                boolean qualified = context.session().player(chosen).role().definition().team() == Team.GOOD;
+                boolean qualified = context.session().player(chosen).effectiveTeam() == Team.GOOD;
                 effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), CoreMemoryKeys.TURNCOAT_TARGET_QUALIFIED,
                     qualified));
                 effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), CoreMemoryKeys.TURNCOAT_TARGET,
@@ -378,7 +378,7 @@ public final class CoreNextRoleAbilities {
     private static TargetSpec hunterTargetSpec(TargetSpecContext context) {
         List<TargetExclusion> exclusions = context.session().players().stream()
             .filter(player -> !player.id().equals(context.actor().id()))
-            .filter(player -> player.role().definition().team() == Team.BAD)
+            .filter(player -> player.effectiveTeam() == Team.BAD)
             .map(player -> new TargetExclusion(player.id(), "tooltip.veiled.target.hunter_ally"))
             .toList();
         return new TargetSpec(TargetInputKind.PLAYER_ROLE_GUESS, 1, 1, true, false).withExclusions(exclusions);

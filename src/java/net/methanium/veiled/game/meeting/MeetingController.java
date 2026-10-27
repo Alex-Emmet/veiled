@@ -421,6 +421,9 @@ public final class MeetingController {
         earlyEnd.cancelEarlyEndVote("nomination");
         if (session.journal() != null) session.journal().nomination(nominator, nominee);
         currentNomination = new NominationSession(nextNominationId++, nominator, nominee);
+        if (session.player(nominator).role().definition().id().equals("overeager")
+                && !session.statuses().hasFlag(session.player(nominator), net.methanium.veiled.game.status.StatusFlag.DUD_ABILITIES))
+            currentNomination.requireAdditionalYes(1);
         beginReturnToSeats(session.currentTick());
         session.presentation().setNomineeGlow(nominee, true);
         session.presentation().splashAll("splash.veiled.nomination.title",
@@ -486,6 +489,8 @@ public final class MeetingController {
     private void completeMeeting() {
         endingMeeting = false;
         if (session.phase() == MatchPhase.GAME_END) return;
+        session.schedule().settleDeaths(net.methanium.veiled.game.schedule.PhaseOccurrence.execution(session.round()));
+        if (!session.resolution().stable()) { endingMeeting = true; return; }
         if (session.checkWinConditions()) {
             session.beginGameEnd();
             return;

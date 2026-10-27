@@ -49,7 +49,7 @@ public final class EffectResolver {
             .map(LethalAttempt::source).distinct()
             .collect(Collectors.toMap(source -> source, source -> {
                 var role = session.player(source).role().definition();
-                return new LethalAttempt.SourceRole(role.id(), role.team(), role.archetype());
+                return new LethalAttempt.SourceRole(role.id(), session.player(source).effectiveTeam(), role.archetype());
             }));
         removeStatuses(results);
         applyStatuses(results);
@@ -378,7 +378,7 @@ public final class EffectResolver {
                 .anyMatch(protection -> protection.target().equals(victim)
                     && protection.blocks(batchCause, attempt));
             if (protectedTarget) continue;
-            boolean roleImmune = target.role().definition().lethalImmunities().stream()
+            boolean roleImmune = target.role().functionalDefinition().lethalImmunities().stream()
                 .filter(binding -> binding.active(session, target))
                 .anyMatch(binding -> binding.modifier().blocks(new LethalImmunityContext(session, target), attempt));
             if (!attempt.policy().ignoresImmunity() && roleImmune) continue;
@@ -405,6 +405,7 @@ public final class EffectResolver {
         List<LethalAttempt> attempts = List.copyOf(originalAttempts);
         Set<UUID> visited = new LinkedHashSet<>();
         boolean checkDefenses = !defensesAlreadyChecked;
+        net.methanium.veiled.game.death.SuccessionCause succession = null;
         while (true) {
             if (!session.player(victim).alive()) return null;
             if (!visited.add(victim)) {
@@ -416,12 +417,12 @@ public final class EffectResolver {
             checkDefenses = true;
             if (surviving.isEmpty()) return null;
             boolean replaceable = surviving.stream().allMatch(attempt -> attempt.policy().replaceable());
-            DeathRequest request = deathRequest(victim, surviving, batchCause, replaceable);
+            DeathRequest request = deathRequest(victim, surviving, batchCause, replaceable).withSuccessionCause(succession);
             if (!replaceable) return request;
             DeathRequest intercepted = session.deaths().interceptOnce(request);
             if (intercepted == null) return null;
             if (intercepted.victim().equals(victim)) {
-                return deathRequest(victim, surviving, intercepted.cause(), true);
+                return intercepted;
             }
             UUID redirectedVictim = intercepted.victim();
             if (visited.contains(redirectedVictim)) {
@@ -430,6 +431,7 @@ public final class EffectResolver {
             }
             session.audit("death_redirect", victim + " -> " + redirectedVictim);
             victim = redirectedVictim;
+            succession = intercepted.successionCause();
             attempts = intercepted.attempts().isEmpty() ? surviving : intercepted.attempts();
             batchCause = intercepted.cause();
         }
@@ -450,7 +452,7 @@ public final class EffectResolver {
                 ObservationRequest effective = result.effects().unreliableInformationForced()
                     ? request.forcedUnreliable() : request;
                 session.information().resolve(effective, result.ability().definition().deliveryTiming(),
-                    result.ability().definition().id(), provenance);
+                    result.ability().definition().id(), provenance, result.selectedRound() == null ? session.round() : result.selectedRound());
             }
         }
     }

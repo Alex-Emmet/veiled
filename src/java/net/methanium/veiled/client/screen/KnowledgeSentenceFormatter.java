@@ -82,6 +82,23 @@ final class KnowledgeSentenceFormatter {
         }
         String key = compact ? "history." + presentation.sentenceKey() + ".row" : presentation.sentenceKey();
         switch (presentation.kind()) {
+            case ACTION_NAME -> {
+                String label = value.textValue().equals("none") ? "knowledge.veiled.no_action"
+                    : net.methanium.veiled.game.ability.AbilityRegistry.all().stream()
+                        .filter(ability -> ability.id().equals(value.textValue())).map(ability -> ability.nameTranslationKey())
+                        .findFirst().orElse("ability.veiled.hydra_consensus.name");
+                args.put("action", LetterSpan.text(Component.translatable(label)));
+            }
+            case ARCHETYPE -> args.put("archetype", LetterText.archetype(value.roleId()));
+            case TEAM -> args.put("team", LetterSpan.text(Component.translatable("team.veiled." + value.roleId().toLowerCase(Locale.ROOT))));
+            case VOTE_AUDIT -> {
+                var result = net.methanium.veiled.game.history.VoteAuditResult.valueOf(value.textValue().toUpperCase(Locale.ROOT));
+                key += "." + result.name().toLowerCase(Locale.ROOT);
+            }
+            case PLAYER_LIST -> {
+                if (value.players().isEmpty()) return List.of(sentence(key + ".none", args));
+                args.put("targets", playerListSpan(game, value.players()));
+            }
             case PLAYER -> args.put("player", LetterText.player(game, value.player()));
             case PLAYER_TRIPLE -> {
                 if (value.players().size() != 3) throw new IllegalArgumentException("Reading requires three players");
@@ -148,10 +165,11 @@ final class KnowledgeSentenceFormatter {
             case RECEIVED_INFORMATION -> {
                 var received = value.receivedInformation();
                 args.put("player", LetterText.player(game, received.recipient()));
-                var originalPresentation = net.methanium.veiled.game.information.InformationPresentations
-                    .require(received.sourceId());
-                args.put("source", LetterSpan.text(Component.translatable(
-                    originalPresentation.sourceLabelTranslationKey())));
+                var originalPresentation = net.methanium.veiled.game.information.InformationPresentations.all().get(received.sourceId());
+                String sourceLabel = originalPresentation == null
+                    ? received.sourceId().equals("none") ? "knowledge.veiled.no_action" : "ability.veiled." + received.sourceId() + ".name"
+                    : originalPresentation.sourceLabelTranslationKey();
+                args.put("source", LetterSpan.text(Component.translatable(sourceLabel)));
                 var originalSubjects = received.originalSubject().players();
                 if (!originalSubjects.isEmpty()) {
                     args.put("subject", playerListSpan(game, originalSubjects));
@@ -159,8 +177,13 @@ final class KnowledgeSentenceFormatter {
                 } else {
                     key = "provocateur_received_information";
                 }
+                if (entry.source().equals("potential_man_info"))
+                    key = received.originalSubject().players().isEmpty() ? "potential_action" : "potential_action.subject";
                 var spans = new ArrayList<>(sentence(key, args).spans());
-                spans.addAll(receivedValueSpans(reference, game, received.deliveredValue()));
+                if (received.deliveredValue().type() == net.methanium.veiled.game.information.InformationValueType.TEXT
+                        && received.deliveredValue().textValue().equals(received.sourceId()))
+                    spans.add(LetterSpan.text(Component.translatable("knowledge.veiled.no_information")));
+                else spans.addAll(receivedValueSpans(reference, game, received.deliveredValue()));
                 return List.of(new LetterParagraph(spans));
             }
         }
@@ -211,7 +234,7 @@ final class KnowledgeSentenceFormatter {
         return List.copyOf(result);
     }
 
-    private static LetterSpan playerListSpan(PlayerGameView game, List<java.util.UUID> players) {
+    static LetterSpan playerListSpan(PlayerGameView game, List<java.util.UUID> players) {
         var component = Component.empty();
         var rows = players.stream().map(player -> List.of(LetterText.player(game, player))).toList();
         for (LetterSpan span : joinSpans(rows)) component.append(span.text());

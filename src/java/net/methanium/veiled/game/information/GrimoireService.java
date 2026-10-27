@@ -204,7 +204,7 @@ public final class GrimoireService {
             var role = roles.getOrDefault(player.id(), player.role().definition());
             List<GrimoireMark> marks = projected.stream().filter(mark -> mark.target().equals(player.id()))
                 .map(ProjectedMark::mark).toList();
-            return new GrimoireEntry(player.id(), role.id(), role.team().name(),
+            return new GrimoireEntry(player.id(), role.id(), (roles.containsKey(player.id()) ? role.team() : player.effectiveTeam()).name(),
                 role.archetype().name(), player.alive(), marks);
         }).toList();
         return InformationValue.grimoire(entries);

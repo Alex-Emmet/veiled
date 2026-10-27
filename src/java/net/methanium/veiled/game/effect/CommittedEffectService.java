@@ -33,7 +33,8 @@ public final class CommittedEffectService {
     public List<ScheduledLethalEffect> takeDueLethals(int round,
             net.methanium.veiled.game.ability.ResolutionStep step) {
         List<ScheduledLethalEffect> due = scheduledLethals.stream()
-            .filter(effect -> effect.resolveRound() == round && effect.resolveStep() == step).toList();
+            .filter(effect -> (effect.resolveRound() == round || session.nightDeferrals().wasDeferred(effect.resolveRound())
+                && effect.resolveRound() + 1 == round) && effect.resolveStep() == step).toList();
         scheduledLethals.removeAll(due);
         return due;
     }
@@ -42,7 +43,8 @@ public final class CommittedEffectService {
         if (request.cause() != DeathCause.EXECUTION) return request;
         for (ExecutionPardonEffect pardon : List.copyOf(pardons)) {
             if (!pardon.target().equals(request.victim()) || session.round() > pardon.expiresAfterRound()) continue;
-            var query = session.registration().beginQuery(pardon.source().actor());
+            var query = session.registration().beginQuery(pardon.source().actor(),
+                net.methanium.veiled.game.information.registration.RegistrationPurpose.ABILITY_RULE);
             var identity = query.resolve(request.victim());
             for (var trace : query.trace()) {
                 session.ledger().causalFact(session.factContext(), new RegistrationCheckRecord(
@@ -62,7 +64,8 @@ public final class CommittedEffectService {
             if (effect.expiry() == CommittedEffectExpiry.OWNER_DEATH
                     && (!session.player(effect.source().actor()).alive()
                         || session.ledger().diedAfter(effect.source().actor(), effect.ownerLifeSinceTick()))) continue;
-            var query = session.registration().beginQuery(effect.source().actor());
+            var query = session.registration().beginQuery(effect.source().actor(),
+                net.methanium.veiled.game.information.registration.RegistrationPurpose.WIN_EVALUATION);
             var registered = query.resolve(victim);
             for (var trace : query.trace()) session.ledger().causalFact(session.factContext(),
                 new RegistrationCheckRecord(effect.source().actor(), effect.source().abilityInstanceId(),

@@ -168,6 +168,7 @@ public final class CoreRoles {
             scores(2, 3, 3), RoleSetupHooks.NONE, List.of(), List.of())
             .withSetupConstraints(CoreAdditionalRoleRules.lookoutRolePool()));
         CoreNextRoleRules.initialize();
+        CoreProposedRoles.initialize();
     }
 
     private static RoleScores scores(int complexity, int stability, int mimicry) {
@@ -225,16 +226,7 @@ public final class CoreRoles {
 
     private static RoleSetupHook drunkSetup() {
         return (session, player, role) -> {
-            var context = new net.methanium.veiled.game.role.RoleSetupConstraintContext(role.definition(),
-                session.rosterConfiguration(), session.roster(), session.content());
-            List<RoleDefinition> possible = session.possibleRoleIds().stream()
-                .map(session.content()::role)
-                .filter(candidate -> candidate.archetype() == RoleArchetype.VILLAGER)
-                .filter(candidate -> !session.roster().containsRole(candidate.id()))
-                .filter(candidate -> net.methanium.veiled.game.role.RoleSetupConstraints.canAppearAs(context, candidate))
-                .toList();
-            if (possible.isEmpty()) return;
-            RoleDefinition apparent = session.random(net.methanium.veiled.game.RandomDomain.SETUP_INFORMATION).choose(possible);
+            RoleDefinition apparent = session.absentGoodRoles().reserve("drunk:" + player.id(), role.definition());
             role.setApparentDefinition(apparent);
             player.nextRoleGeneration();
             for (AbilityInstance ability : player.abilities()) session.actions().invalidateAbility(ability.instanceId());
@@ -299,7 +291,7 @@ public final class CoreRoles {
             case "adder" -> "timing.veiled.each_night_following_night";
             case "general" -> "timing.veiled.deadline";
             case "lookout" -> "timing.veiled.once_per_game_night";
-            case "hitman", "hunter", "devourer" -> "timing.veiled.each_night_except_first";
+            case "hitman", "hunter", "devourer", "headsman", "reaper", "mimic" -> "timing.veiled.each_night_except_first";
             case "scythe" -> "timing.veiled.first_available_night_then_automatic";
             case "plaguebearer" -> "timing.veiled.configured_nights_from_holder_start";
             case "martyr", "demagogue" -> "timing.veiled.passive";
@@ -307,6 +299,7 @@ public final class CoreRoles {
             case "prosecutor" -> "timing.veiled.start_passive";
             case "turncoat" -> "timing.veiled.after_other_evil_execution";
             case "heretic" -> "timing.veiled.once_per_game_free_day";
+            case "harbinger" -> "timing.veiled.each_night";
             default -> throw new IllegalArgumentException("Missing timing text for core role " + id);
         };
 

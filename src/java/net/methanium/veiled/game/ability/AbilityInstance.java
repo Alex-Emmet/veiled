@@ -15,6 +15,14 @@ public final class AbilityInstance {
     private final RuntimeMemory memory = new RuntimeMemory();
     private AbilityExecutionMode executionMode = AbilityExecutionMode.NORMAL;
 
+    public AbilityInstance lockedCopy() {
+        var copy = new AbilityInstance(instanceId, definition, roleGeneration);
+        copy.usesRemaining = usesRemaining;
+        copy.executionMode = executionMode;
+        copy.memory.copyFrom(memory);
+        return copy;
+    }
+
     public AbilityInstance(
         AbilityDefinition definition
     ) {

@@ -12,7 +12,7 @@ final class TinkererRules {
         return Math.toIntExact(session.players().stream()
             .filter(GamePlayer::alive)
             .filter(player -> player.role() != null)
-            .filter(player -> player.role().definition().team() == Team.GOOD)
+            .filter(player -> player.effectiveTeam() == Team.GOOD)
             .count());
     }
 

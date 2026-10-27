@@ -46,7 +46,7 @@ public final class PublicInformationDomains {
             }).toList();
     }
 
-    static boolean aliveBeforeNight(net.methanium.veiled.game.GameSession session, UUID player) {
+    public static boolean aliveBeforeNight(net.methanium.veiled.game.GameSession session, UUID player) {
         boolean alive = session.player(player).alive();
         for (var fact : session.ledger().timeline().reversed()) {
             if (fact.context().round() != session.round()

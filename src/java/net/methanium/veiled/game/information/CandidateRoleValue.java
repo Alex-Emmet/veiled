@@ -5,6 +5,7 @@ import java.util.UUID;
 
 public record CandidateRoleValue(List<UUID> players, String roleId, boolean noMatchingRegistration) {
     public CandidateRoleValue {
+        roleId = net.methanium.veiled.game.role.RoleFamilies.publicRoleId(roleId);
         players = List.copyOf(players);
         if (noMatchingRegistration ? !players.isEmpty() || roleId != null : players.size() != 2 || roleId == null) {
             throw new IllegalArgumentException("Invalid candidate role claim");

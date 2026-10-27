@@ -17,7 +17,7 @@ public final class ObserverRuntimeShutdownClientGameTest implements FabricClient
         var match = new ObserverTestMatch[1];
         var owned = new RuntimeMap[1];
         UUID[] id = new UUID[1];
-        try (var world = context.worldBuilder().createServer()) {
+        try (var world = context.worldBuilder().createServer(net.methanium.veiled.TestServerProperties.ephemeralPort())) {
             try {
                 try (var connection = world.connect()) {
                     context.waitFor(client -> client.player != null && client.gui.screen() == null);

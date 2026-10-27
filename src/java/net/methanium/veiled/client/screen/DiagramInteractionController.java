@@ -78,7 +78,7 @@ final class DiagramInteractionController {
             pendingData.guesses().stream().map(PlayerRoleGuess::player).forEach(players::add);
         }
         return new DiagramInteractionSnapshot(true, source instanceof InteractionSource.Nomination,
-            pendingSubmission(), targetSpec, Set.copyOf(players), rolePlayer, presentationId);
+            pendingSubmission(), targetSpec, Set.copyOf(players), rolePlayer, presentationId, List.copyOf(players));
     }
 
     void useAbility(AbilityView ability) {

@@ -15,7 +15,11 @@ enum DiagramMarkerType {
     NOMINATION_CANDIDATE("choose_marker.png", false, 80),
     NOMINATED("nominated_marker.png", false, 0),
     MOONCHILD_CHOICE("moonchild_marker.png", true, 70),
-    KLUTZ_CHOICE("klutz.png", true, 70);
+    KLUTZ_CHOICE("klutz.png", true, 70),
+    CARTOGRAPHER_FIRST("cartographer_1.png", true, 40),
+    CARTOGRAPHER_SECOND("cartographer_2.png", true, 41),
+    CARTOGRAPHER_TARGET("cartographer_target.png", true, 42),
+    HARBINGER_MARK("choose_marker.png", true, 25);
 
     private final Identifier texture;
     private final boolean fadePreview;
@@ -45,6 +49,8 @@ enum DiagramMarkerType {
             case ActionPresentationRegistry.NOMINATION_CANDIDATE -> NOMINATION_CANDIDATE;
             case ActionPresentationRegistry.MOONCHILD_CHOICE -> MOONCHILD_CHOICE;
             case ActionPresentationRegistry.KLUTZ_CHOICE -> KLUTZ_CHOICE;
+            case "cartographer" -> CARTOGRAPHER_TARGET;
+            case "harbinger_mark" -> HARBINGER_MARK;
             default -> GENERIC;
         };
     }

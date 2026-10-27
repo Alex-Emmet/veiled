@@ -44,7 +44,7 @@ public final class PortalKnockingClientGameTest implements FabricClientGameTest 
         net.minecraft.client.sounds.SoundEventListener soundListener = (sound, event, distance) -> {
             if (sound.getIdentifier().equals(net.methanium.veiled.Veiled.id("door_knock"))) heard.incrementAndGet();
         };
-        try (var world = context.worldBuilder().createServer(); var connection = world.connect()) {
+        try (var world = context.worldBuilder().createServer(net.methanium.veiled.TestServerProperties.ephemeralPort()); var connection = world.connect()) {
             context.waitFor(client -> client.player != null && client.gui.screen() == null);
             context.waitTicks(5);
             context.runOnClient(client -> {
