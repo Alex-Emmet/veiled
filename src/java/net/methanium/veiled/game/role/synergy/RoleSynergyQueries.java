@@ -1,11 +1,8 @@
 package net.methanium.veiled.game.role.synergy;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
-import java.util.function.Predicate;
 import net.methanium.veiled.game.ContentCatalog;
-import net.methanium.veiled.game.role.RoleDefinition;
 import net.methanium.veiled.game.role.RosterConfiguration;
 import net.methanium.veiled.game.role.RosterPlanner;
 
@@ -36,9 +33,9 @@ public final class RoleSynergyQueries {
     public boolean canAppearWithoutAll(RosterConfiguration configuration, int playerCount,
             String affectedRole, Set<String> producerRoles) {
         if (playerCount < 1) return false;
-        List<Predicate<RoleDefinition>> constraints = new ArrayList<>();
-        constraints.add(role -> role.id().equals(affectedRole));
-        for (int i = 1; i < playerCount; i++) constraints.add(role -> !producerRoles.contains(role.id()));
-        return planner.findMatching(configuration, constraints).isPresent();
+        // The affected player's slot was exempt from producer exclusion in the assignment query.
+        var excluded = new java.util.HashSet<>(producerRoles);
+        excluded.remove(affectedRole);
+        return planner.findConstrained(configuration, playerCount, Set.of(affectedRole), excluded).isPresent();
     }
 }

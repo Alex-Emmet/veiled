@@ -87,12 +87,12 @@ public final class CoreRoles {
         villager("nightwatchman", scores(1, 3, 1), "nightwatchman_info");
         villager("exorcist", scores(2, 3, 3), "exorcist_choose");
         villager("professor", scores(2, 2, 1), "professor_revive");
-        villager("farmer", scores(1, 2, 3), "farmer_succession");
         RoleRegistry.register(new RoleDefinition("advocate", text("advocate"),
             Team.GOOD, RoleArchetype.VILLAGER, List.of("advocate_choose"), RosterModifiers.NONE, List.of(),
              List.of(RoleModifierBinding.persistsAfterDeath("advocate_protection", advocateProtection())), List.of(), List.of(), List.of(),
             scores(2, 2, 2), RoleSetupHooks.NONE, List.of(), List.of()));
 
+        burdener("farmer", scores(1, 2, 3), "farmer_succession");
         burdener("butler", scores(1, 4, 4), List.of("butler_pick_master", "butler_clear_master"), RosterModifiers.NONE,
              List.of(RoleModifierBinding.aliveOnly("butler_vote", butlerVote())), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
         RoleRegistry.register(new RoleDefinition("drunk", text("drunk"), Team.GOOD, RoleArchetype.BURDENER,
@@ -237,6 +237,7 @@ public final class CoreRoles {
             RoleDefinition apparent = session.random(net.methanium.veiled.game.RandomDomain.SETUP_INFORMATION).choose(possible);
             role.setApparentDefinition(apparent);
             player.nextRoleGeneration();
+            for (AbilityInstance ability : player.abilities()) session.actions().invalidateAbility(ability.instanceId());
             player.abilities().clear();
             for (String abilityId : apparent.abilityIds()) {
                 AbilityInstance ability = session.newAbilityInstance(player, session.content().ability(abilityId));
@@ -279,7 +280,7 @@ public final class CoreRoles {
             case "grandmother" -> "timing.veiled.start_passive";
             case "juggler" -> "timing.veiled.first_day_following_night";
             case "sage" -> "timing.veiled.when_instigator_kills_you";
-            case "advocate", "butler", "witch", "agitator" -> "timing.veiled.each_night_following_day";
+            case "advocate", "butler", "witch", "harridan", "agitator" -> "timing.veiled.each_night_following_day";
             case "drunk" -> "timing.veiled.always";
             case "moonchild" -> "timing.veiled.when_die";
             case "tinkerer" -> "timing.veiled.triggered_death_checks";
@@ -288,7 +289,6 @@ public final class CoreRoles {
             case "baron" -> "timing.veiled.roster_setup";
             case "godfather" -> "timing.veiled.start_conditional_night";
             case "assassin" -> "timing.veiled.once_per_game_night";
-            case "harridan" -> "timing.veiled.every_second_night_following_day";
             case "imp", "shabaloth", "po", "greater_imp", "hydra" -> "timing.veiled.start_each_night_except_first";
             case "hostess" -> "timing.veiled.passive";
             case "taster", "innkeeper", "bodyguard" -> "timing.veiled.each_night";

@@ -27,6 +27,7 @@ public final class GameSettingCatalog {
     private record Definition(GameSettingKey key) implements GameSettingDefinition {
         @Override public String id() { return key.id(); }
         @Override public GameSettingType type() { return GameSettingType.valueOf(key.type().name()); }
+        @Override public List<String> allowedValues() { return key.allowedValues(); }
         @Override public GameSettingSection section() { return key.section(); }
         @Override public Optional<String> ownerRoleId() { return key.ownerRoleId(); }
         @Override public Object configuredValue(GameConfig config) { return key.value(config); }

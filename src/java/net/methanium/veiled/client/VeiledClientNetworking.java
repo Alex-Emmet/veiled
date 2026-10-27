@@ -21,6 +21,15 @@ public final class VeiledClientNetworking {
     private VeiledClientNetworking() {}
 
     public static void register() {
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.LocatorPresentationPayload.TYPE,
+            (payload, context) -> context.client().execute(() ->
+                net.methanium.veiled.client.locator.ClientLocatorBarState.receive(payload)));
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.MatchClockPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> {
+                ClientAudienceState.receive(payload.view());
+                if (ClientGameState.receive(payload.view())
+                        && context.client().gui.screen() instanceof LiveVeiledScreen live) live.refreshFromView();
+            }));
         ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.LobbyPresencePayload.TYPE,
             (payload, context) -> context.client().execute(() -> VeiledDiscordPresence.onLobbyCount(payload.waitingPlayers())));
         ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.PlayerPresenceSnapshotPayload.TYPE,
@@ -110,6 +119,7 @@ public final class VeiledClientNetworking {
             (payload, context) -> context.client().execute(() -> {
                 ClientUiState.matchEnded(payload.matchId(), context.client());
                 ClientAudienceState.ended(payload.matchId());
+                net.methanium.veiled.client.locator.ClientLocatorBarState.ended(payload.matchId());
                 ClientMatchLoading.clear(payload.matchId());
                 net.methanium.veiled.client.navigation.NavigationGraphReceiver.ended(payload.matchId());
                 if (ClientGameState.view() == null

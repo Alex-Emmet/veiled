@@ -14,6 +14,29 @@ import net.methanium.veiled.game.player.GamePlayer;
 
 class TurncoatTest {
     @Test
+    void allTeamsReceiveTheSameSubmissionResponseButOnlyGoodQualifies() {
+        for (String role : java.util.List.of("monk", "spy", "heretic")) {
+            var session = ExpandedRoleTestSupport.session("turncoat", role, "soldier", "spy", "imp");
+            session.beginLaterNightForTesting(0L);
+            var turncoat = session.players().getFirst();
+            var chosen = session.players().get(1);
+            turncoat.role().memory().set(CoreMemoryKeys.TURNCOAT_TRIGGER_ROUND, session.round());
+            var ability = ExpandedRoleTestSupport.ability(turncoat, "turncoat_choose");
+            assertEquals(net.methanium.veiled.game.action.ActionOutcome.ACTOR_ONLY,
+                session.actions().select(turncoat.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(chosen.id())));
+            var choice = RoleAbilityTestSupport.resolve(session, turncoat, "turncoat_choose",
+                new AbilityTarget.PlayerTarget(chosen.id()), null);
+            assertTrue(choice.successful());
+            applyMemoryEffects(turncoat, choice);
+            boolean good = chosen.role().definition().team() == net.methanium.veiled.game.role.Team.GOOD;
+            assertEquals(good, turncoat.role().memory().get(CoreMemoryKeys.TURNCOAT_TARGET_QUALIFIED).orElseThrow());
+            session.roles().transform(chosen.id(), session.content().role(good ? "spy" : "monk"));
+            session.resolveEvent(event(session, chosen, executionTick(2)));
+            assertEquals(good, turncoat.role().memory().get(CoreMemoryKeys.TURNCOAT_EXECUTION_QUALIFIED).orElse(false));
+        }
+    }
+
+    @Test
     void evilExecutionArmsTheTurncoat() {
         var session = ExpandedRoleTestSupport.session("turncoat", "monk", "soldier", "spy", "imp");
         var turncoat = session.players().getFirst();

@@ -26,8 +26,8 @@ public final class RosterSetupViewCodec {
         for (RosterPresetOptionView preset : view.presets()) {
             buffer.writeUtf(preset.id());
             buffer.writeBoolean(preset.supportsCurrentPlayerCount());
-            buffer.writeVarInt(preset.minimumPlayers());
-            buffer.writeVarInt(preset.maximumPlayers());
+            buffer.writeVarInt(preset.supportedPlayerCounts().size());
+            for (int count : preset.supportedPlayerCounts()) buffer.writeVarInt(count);
         }
         buffer.writeVarInt(view.archetypes().size());
         for (RoleSetupArchetypeView summary : view.archetypes()) {
@@ -56,8 +56,14 @@ public final class RosterSetupViewCodec {
         int playerCount = buffer.readVarInt();
         int presetCount = readSize(buffer, "preset");
         List<RosterPresetOptionView> presets = new ArrayList<>(presetCount);
-        for (int index = 0; index < presetCount; index++) presets.add(new RosterPresetOptionView(
-            buffer.readUtf(), buffer.readBoolean(), buffer.readVarInt(), buffer.readVarInt()));
+        for (int index = 0; index < presetCount; index++) {
+            String id = buffer.readUtf();
+            boolean supportsCurrentPlayerCount = buffer.readBoolean();
+            int countSize = readSize(buffer, "supported player count");
+            List<Integer> supportedPlayerCounts = new ArrayList<>(countSize);
+            for (int count = 0; count < countSize; count++) supportedPlayerCounts.add(buffer.readVarInt());
+            presets.add(new RosterPresetOptionView(id, supportsCurrentPlayerCount, supportedPlayerCounts));
+        }
         int archetypeCount = readSize(buffer, "archetype");
         List<RoleSetupArchetypeView> archetypes = new ArrayList<>(archetypeCount);
         for (int index = 0; index < archetypeCount; index++) {

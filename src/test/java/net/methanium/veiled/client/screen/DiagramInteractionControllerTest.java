@@ -95,6 +95,9 @@ final class DiagramInteractionControllerTest {
         assertFalse(controller.rolePickerOpen());
         assertEquals(1, controller.selectedCount());
         controller.clickPlayer(player);
+        assertFalse(controller.rolePickerOpen());
+        assertEquals(0, controller.selectedCount());
+        controller.clickPlayer(player);
         assertTrue(controller.rolePickerOpen());
         controller.chooseRole("imp");
         assertEquals(1, controller.selectedCount());
@@ -178,7 +181,189 @@ final class DiagramInteractionControllerTest {
     }
 
     private static final UUID abilityId = UUID.randomUUID();
+    @Test
+    void controllerClearWithdrawsAuthoritativeSelectionBeforeLock() {
+        var session = net.methanium.veiled.game.TestSessionFactory.createNightSelection(2);
+        var actor = session.players().getFirst();
+        var target = session.players().get(1);
+        var ability = session.newAbilityInstance(actor, net.methanium.veiled.game.ability.AbilityRegistry.get("assassin_kill"));
+        actor.abilities().add(ability);
+        var controller = new DiagramInteractionController(new ClientActionSink() {
+            @Override public void selectAbility(UUID id, AbilityTarget selected) { session.actions().select(actor.id(), id, selected); }
+            @Override public void clearDecision(UUID id) { session.actions().clearNightDecision(actor.id(), id); }
+            @Override public void passAbility(UUID id) { session.actions().passNightAbility(actor.id(), id); }
+            @Override public void nominate(UUID player) {}
+            @Override public void callEarlyEnd() {}
+            @Override public void answerPrompt(UUID prompt, AbilityTarget selected) {}
+            @Override public void skipPrompt(UUID prompt) {}
+        });
+        var views = new net.methanium.veiled.network.PlayerViewService();
+        controller.activate(views.build(session, actor.id()).abilities().getFirst());
+        controller.clickPlayer(target.id());
+        controller.reconcile(views.build(session, actor.id()));
+        assertFalse(controller.active());
+        controller.activate(views.build(session, actor.id()).abilities().getFirst());
+        controller.cancel();
+        assertEquals(new AbilityTarget.PlayerTarget(target.id()), session.actions().selectedTarget(actor.id(), ability.instanceId()));
+        controller.activate(views.build(session, actor.id()).abilities().getFirst());
+        controller.clear();
+        controller.reconcile(views.build(session, actor.id()));
+        assertFalse(controller.snapshot().selected(target.id()));
+        session.actions().forceResolveNightDecisions();
+        assertFalse(session.actions().lockAllAndSnapshot().containsKey(ability.instanceId()));
+    }
+
+    @Test
+    void rejectedReplacementRestoresConfirmedSelectionInsteadOfDraft() {
+        var controller = new DiagramInteractionController(new RecordingActionSink());
+        controller.activate(abilityWithSelectedTarget(alice));
+        UUID replacement = UUID.randomUUID();
+        controller.clickPlayer(replacement);
+        assertFalse(controller.snapshot().selected(alice));
+        assertTrue(controller.snapshot().selected(replacement));
+        controller.actionRejected("select_ability");
+        assertTrue(controller.snapshot().selected(alice));
+        assertFalse(controller.snapshot().selected(replacement));
+    }
+
+    @Test
+    void rejectedClearRestoresConfirmedListAfterLocalRemoval() {
+        var sink = new RecordingActionSink();
+        var controller = new DiagramInteractionController(sink);
+        var selected = net.methanium.veiled.network.view.AbilityTargetData.from(
+            new AbilityTarget.PlayerListTarget(java.util.List.of(alice)));
+        controller.activate(new AbilityView(abilityId, "test", "name", "description", "test", 1,
+            TargetSpec.exactlyPlayers(1, true, false), selected, ChoiceRequirement.OPTIONAL,
+            NightDecisionState.SELECTED, false, true, true));
+        controller.clickPlayer(alice);
+        assertFalse(controller.snapshot().selected(alice));
+        assertNull(sink.clearedDecision);
+        controller.clear();
+        controller.actionRejected("clear_ability_decision");
+        assertTrue(controller.snapshot().selected(alice));
+    }
+
     private static final UUID alice = UUID.randomUUID();
+
+    @Test void primaryConfirmKeepsDraftAndNeverAutomaticallySubmits() {
+        var sink = new RecordingActionSink();
+        var controller = new DiagramInteractionController(sink);
+        var ability = ability(TargetSpec.exactlyPlayers(3, true, false));
+        var entry = new AbilityActionBarEntry(ability);
+        assertEquals(ActionButtonOperation.USE, ActionButtonGroup.from(entry, controller, false).buttons().getFirst().operation());
+        controller.useAbility(ability);
+        UUID b = UUID.randomUUID();
+        UUID c = UUID.randomUUID();
+        controller.clickPlayer(alice);
+        controller.clickPlayer(b);
+        controller.clickPlayer(c);
+        assertNull(sink.target);
+        var full = ActionButtonGroup.from(entry, controller, true).buttons().getFirst();
+        assertEquals("veiled:ui/action_progress/3_3", full.progress().sprite().toString());
+        assertTrue(full.enabled());
+        controller.clickPlayer(c);
+        var partial = ActionButtonGroup.from(entry, controller, true).buttons().getFirst();
+        assertEquals("veiled:ui/action_progress/2_3", partial.progress().sprite().toString());
+        assertFalse(partial.enabled());
+        controller.useAbility(ability);
+        assertEquals(2, controller.selectedCount());
+        assertNull(sink.target);
+        controller.clickPlayer(c);
+        controller.useAbility(ability);
+        assertEquals(new AbilityTarget.PlayerListTarget(java.util.List.of(alice, b, c)), sink.target);
+        assertEquals(3, controller.selectedCount());
+        var pending = ActionButtonGroup.from(entry, controller, true).buttons().getFirst();
+        assertEquals(ActionButtonOperation.CONFIRM, pending.operation());
+        assertFalse(pending.enabled());
+    }
+
+    @Test void poChargeUsesSameInstanceAndCannotBeSubmittedThroughConfirm() {
+        var sink = new RecordingActionSink();
+        var controller = new DiagramInteractionController(sink);
+        var po = new AbilityView(abilityId, "po_kill", "name", "description", "kill", 1,
+            new TargetSpec(TargetInputKind.PLAYER_LIST, 0, 1, true, false), null,
+            ChoiceRequirement.REQUIRED, NightDecisionState.UNRESOLVED, false, true, true);
+        controller.useAbility(po);
+        controller.useAbility(po);
+        assertFalse(controller.canSubmit());
+        assertNull(sink.target);
+        var group = ActionButtonGroup.from(new AbilityActionBarEntry(po), controller, true);
+        assertEquals(ActionButtonOperation.CHARGE, group.buttons().get(1).operation());
+        controller.charge();
+        assertEquals(abilityId, sink.ability);
+        assertEquals(new AbilityTarget.PlayerListTarget(java.util.List.of()), sink.target);
+        assertNull(sink.passedAbility);
+        var charged = new AbilityView(abilityId, "po_kill", "name", "description", "kill", 1,
+            TargetSpec.exactlyPlayers(3, true, false), null, ChoiceRequirement.REQUIRED,
+            NightDecisionState.UNRESOLVED, false, true, true);
+        controller.activate(charged);
+        assertEquals(1, ActionButtonGroup.from(new AbilityActionBarEntry(charged), controller, true).buttons().size());
+        controller.charge();
+        assertFalse(controller.pendingSubmission());
+    }
+
+    @Test void rejectedListConfirmationRestoresAuthoritativeDecision() {
+        var sink = new RecordingActionSink();
+        var controller = new DiagramInteractionController(sink);
+        var selected = net.methanium.veiled.network.view.AbilityTargetData.from(
+            new AbilityTarget.PlayerListTarget(java.util.List.of(alice)));
+        var ability = new AbilityView(abilityId, "test", "name", "description", "test", 1,
+            TargetSpec.exactlyPlayers(1, true, false), selected, ChoiceRequirement.OPTIONAL,
+            NightDecisionState.SELECTED, false, true, true);
+        controller.useAbility(ability);
+        controller.clickPlayer(alice);
+        assertNull(sink.target);
+        assertEquals(selected, ability.selectedTarget());
+        UUID replacement = UUID.randomUUID();
+        controller.clickPlayer(replacement);
+        controller.useAbility(ability);
+        controller.actionRejected("select_ability");
+        assertTrue(controller.snapshot().selected(alice));
+        assertFalse(controller.snapshot().selected(replacement));
+        assertFalse(controller.pendingSubmission());
+        assertTrue(controller.canSubmit());
+    }
+
+    @Test void recordedProgressPassAndLockRemainAuthoritative() {
+        var controller = new DiagramInteractionController(new RecordingActionSink());
+        var passed = passedAbility();
+        var group = ActionButtonGroup.from(new AbilityActionBarEntry(passed), controller, false);
+        assertNull(group.buttons().getFirst().progress());
+        assertEquals(ActionButtonOperation.PASS, group.buttons().get(1).operation());
+        var locked = new AbilityView(abilityId, passed.id(), passed.name(), passed.description(), passed.presentationId(), 1,
+            passed.targetSpec(), null, ChoiceRequirement.OPTIONAL, NightDecisionState.PASSED, true, true, true);
+        assertTrue(ActionButtonGroup.from(new AbilityActionBarEntry(locked), controller, false).buttons().stream()
+            .noneMatch(ActionButtonSpec::enabled));
+        var selected = abilityWithSelectedTarget(alice);
+        var primary = ActionButtonGroup.from(new AbilityActionBarEntry(selected), controller, false).buttons().getFirst();
+        assertEquals("veiled:ui/action_progress/1_1", primary.progress().sprite().toString());
+        assertNull(new TargetProgress(4, 5).sprite());
+    }
+
+    @Test void skipDiscardsDraftWithoutSelectingOrClearingAndRejectionRestoresConfirmedTargets() {
+        var sink = new RecordingActionSink();
+        var controller = new DiagramInteractionController(sink);
+        var selected = net.methanium.veiled.network.view.AbilityTargetData.from(
+            new AbilityTarget.PlayerListTarget(java.util.List.of(alice)));
+        var ability = new AbilityView(abilityId, "test", "name", "description", "test", 1,
+            TargetSpec.exactlyPlayers(1, true, false), selected, ChoiceRequirement.OPTIONAL,
+            NightDecisionState.SELECTED, false, true, true);
+        controller.activate(ability);
+        controller.clickPlayer(alice);
+        controller.clickPlayer(UUID.randomUUID());
+        controller.pass();
+        assertEquals(abilityId, sink.passedAbility);
+        assertEquals(0, controller.selectedCount());
+        assertNull(sink.target);
+        assertNull(sink.clearedDecision);
+        controller.actionRejected("pass_ability");
+        assertTrue(controller.snapshot().selected(alice));
+        controller.activate(new AbilityView(abilityId, "test", "name", "description", "test", 1,
+            TargetSpec.none(), null, ChoiceRequirement.OPTIONAL, NightDecisionState.UNRESOLVED,
+            false, true, true), false);
+        controller.pass();
+        assertNull(sink.target);
+    }
 
     private static AbilityView abilityWithSelectedTarget(UUID target) {
         return new AbilityView(abilityId, "test", "name", "description", "test", 1,
@@ -226,9 +411,10 @@ final class DiagramInteractionControllerTest {
         private UUID ability;
         private AbilityTarget target;
         private UUID clearedDecision;
+        private UUID passedAbility;
         @Override public void selectAbility(UUID id, AbilityTarget selected) { ability = id; target = selected; }
         @Override public void clearDecision(UUID id) { clearedDecision = id; }
-        @Override public void passAbility(UUID id) {}
+        @Override public void passAbility(UUID id) { passedAbility = id; }
         @Override public void nominate(UUID player) {}
         @Override public void callEarlyEnd() {}
         @Override public void answerPrompt(UUID prompt, AbilityTarget target) {}

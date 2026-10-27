@@ -12,6 +12,13 @@ import net.minecraft.world.phys.Vec3;
 
 public final class MapEditorGeometryRenderer {
     private record Line(Vec3 a, Vec3 b, int color, float width) {}
+    private record GeometryKey(net.methanium.veiled.network.view.MapEditorView view, int overlays,
+            net.methanium.veiled.map.EditorTarget focus, net.methanium.veiled.map.EditorTarget selection,
+            net.methanium.veiled.map.validation.IssueLocation issue, double playAreaY) {}
+    private static final List<String> OVERLAYS = List.of("day", "meeting", "houses", "seats", "execution",
+        "issues", "play-area", "pairing", "order");
+    private static GeometryKey cachedKey;
+    private static List<Line> cachedGeometry = List.of();
 
     private MapEditorGeometryRenderer() {}
 
@@ -22,7 +29,34 @@ public final class MapEditorGeometryRenderer {
         var view = ClientMapEditorState.view();
         var camera = context.levelState().cameraRenderState;
         if (minecraft.level == null || minecraft.player == null || view == null || camera == null
-                || camera.pos == null || !minecraft.level.dimension().identifier().toString().equals(view.levelId())) return;
+                || camera.pos == null || !minecraft.level.dimension().identifier().toString().equals(view.levelId())) {
+            cachedKey = null;
+            cachedGeometry = List.of();
+            return;
+        }
+        var focus = MapEditorMarkers.focused(minecraft, view);
+        int overlays = 0;
+        for (int index = 0; index < OVERLAYS.size(); index++) {
+            if (ClientMapEditorState.overlay(OVERLAYS.get(index))) overlays |= 1 << index;
+        }
+        var key = new GeometryKey(view, overlays, focus == null ? null : focus.target(),
+            ClientMapEditorState.selectedTarget(), ClientMapEditorState.issueLocation(),
+            ClientMapEditorState.overlay("play-area") && view.playArea() != null ? minecraft.player.getY() : 0);
+        if (!key.equals(cachedKey)) {
+            cachedGeometry = buildGeometry(minecraft, view, focus);
+            cachedKey = key;
+        }
+        var pose = context.poseStack();
+        pose.pushPose();
+        pose.translate(-camera.pos.x(), -camera.pos.y(), -camera.pos.z());
+        var geometry = cachedGeometry;
+        context.submitNodeCollector().submitCustomGeometry(pose, RenderTypes.linesTranslucent(),
+            (transform, vertices) -> geometry.forEach(line -> draw(transform, vertices, line)));
+        pose.popPose();
+    }
+
+    private static List<Line> buildGeometry(Minecraft minecraft, net.methanium.veiled.network.view.MapEditorView view,
+            MapEditorMarkers.Marker focus) {
         List<Line> lines = new ArrayList<>();
         var issue = ClientMapEditorState.issueLocation();
         if (issue != null) {
@@ -30,7 +64,6 @@ public final class MapEditorGeometryRenderer {
             var bottom = new Vec3(issue.x() + .5, issue.y(), issue.z() + .5);
             lines.add(new Line(bottom, bottom.add(0, 4, 0), 0xFFFF5555, 4));
         }
-        var focus = MapEditorMarkers.focused(minecraft, view);
         for (var marker : MapEditorMarkers.markers(view)) {
             if (!ClientMapEditorState.overlay(marker.overlay())) continue;
             var region = marker.region();
@@ -61,13 +94,7 @@ public final class MapEditorGeometryRenderer {
                 arrow(lines, center(slot.seat()), center(next.seat()), 0xB055FFFF, 1);
             }
         }
-        var pose = context.poseStack();
-        pose.pushPose();
-        pose.translate(-camera.pos.x(), -camera.pos.y(), -camera.pos.z());
-        var geometry = List.copyOf(lines);
-        context.submitNodeCollector().submitCustomGeometry(pose, RenderTypes.linesTranslucent(),
-            (transform, vertices) -> geometry.forEach(line -> draw(transform, vertices, line)));
-        pose.popPose();
+        return List.copyOf(lines);
     }
 
     private static Vec3 center(net.methanium.veiled.network.view.MapEditorRegionView region) {

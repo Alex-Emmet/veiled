@@ -7,6 +7,7 @@ import net.minecraft.client.gui.components.PlainTextButton;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.methanium.veiled.game.information.GrimoireEntry;
 import net.methanium.veiled.client.ClientGameState;
 import net.methanium.veiled.client.ClientBookReferenceState;
@@ -79,6 +80,33 @@ public final class GrimoireScreen extends VeiledSubScreen {
         if (!scroll.scroll(vertical, contentHeight(), viewportHeight())) return super.mouseScrolled(x, y, horizontal, vertical);
         refreshFromView();
         return true;
+    }
+
+    @Override
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (event.button() == 0 && event.y() >= 34 && event.y() < height - 44) {
+            int left = (width - contentWidth()) / 2;
+            int y = 34 - scroll.offset();
+            for (var entry : entries) {
+                var roleView = ClientBookReferenceState.role(entry.roleId()).orElse(null);
+                Component role = roleView == null ? ClientText.role(entry.roleId()) : VeiledRoleText.roleName(roleView);
+                int lifeLeft = left + font.width(role) + 12;
+                Component life = RoleBookTermStyle.style(entry.alive() ? GameTerm.LIVING : GameTerm.DEAD,
+                    Component.translatable(entry.alive() ? "status.veiled.alive" : "status.veiled.dead"));
+                String term = RoleBookText.termAt(font, life, Math.max(1, contentWidth() - font.width(role) - 12),
+                    event.x() - lifeLeft, event.y() - y - font.lineHeight - 2);
+                if (term == null) term = RoleBookText.termAt(font, statuses(entry), contentWidth(),
+                    event.x() - left, event.y() - y - font.lineHeight * 2 - 4);
+                if (term != null && minecraft.player != null) {
+                    var book = new BookAndLetterScreen(minecraft.player, this);
+                    minecraft.gui.setScreen(book);
+                    book.openTerm(term);
+                    return true;
+                }
+                y += rowHeight(entry);
+            }
+        }
+        return super.mouseClicked(event, doubleClick);
     }
 
     @Override

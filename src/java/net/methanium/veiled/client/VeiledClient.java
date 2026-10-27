@@ -52,6 +52,7 @@ public final class VeiledClient
             ClientRosterSetupState.clear();
             ClientBookReferenceState.clear();
             ClientGameSettingsState.clear();
+            net.methanium.veiled.client.locator.ClientLocatorBarState.clear();
             ClientMatchSetupState.clear();
             ClientMapEditorState.clear();
             ClientHandState.clear();

@@ -64,7 +64,12 @@ public final class CoreNextRoleAbilities {
             AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT,
             ResolutionStep.PROTECTION_AND_LETHAL, (context, intent, effects) -> {
                 var guess = (AbilityTarget.PlayerRoleGuessTarget) intent.target();
-                if (!context.registration().resolve(guess.player()).roleId().equals(guess.roleId())) return true;
+                boolean correct = context.registration().resolve(guess.player()).roleId().equals(guess.roleId());
+                if (context.session().statuses().hasFlag(context.player(intent.actorId()),
+                        net.methanium.veiled.game.status.StatusFlag.POISONED)) {
+                    correct = context.session().random().chance(0.5);
+                }
+                if (!correct) return true;
                 int count = context.session().memory().getOrDefault(CoreMemoryKeys.HUNTER_TROPHIES, 0);
                 effects.matchMemory(new net.methanium.veiled.game.action.MatchMemoryEffect<>(
                     CoreMemoryKeys.HUNTER_TROPHIES, count + 1));
@@ -222,17 +227,18 @@ public final class CoreNextRoleAbilities {
     }
 
     private static void registerTurncoat() {
-        AbilityBuilders.requiredNightAction("turncoat_choose", (context, target) -> TargetRules.LIVING_PLAYER.valid(context, target)
-                && target instanceof AbilityTarget.PlayerTarget selected
-                && context.session().player(selected.playerId()).role().definition().team()
-                    == net.methanium.veiled.game.role.Team.GOOD,
-            TargetSpec.player(true, false),
+        AbilityBuilders.requiredNightAction("turncoat_choose", TargetRules.OTHER_LIVING_PLAYER,
+            TargetSpec.publicPlayer(true, false),
             context -> context.actor().role().memory().get(CoreMemoryKeys.TURNCOAT_TRIGGER_ROUND)
                 .filter(triggerRound -> context.session().round() == triggerRound).isPresent(),
             1, UseResetPolicy.NEVER,
             ResolutionStep.CONTROL, (context, intent, effects) -> {
+                UUID chosen = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
+                boolean qualified = context.session().player(chosen).role().definition().team() == Team.GOOD;
+                effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), CoreMemoryKeys.TURNCOAT_TARGET_QUALIFIED,
+                    qualified));
                 effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), CoreMemoryKeys.TURNCOAT_TARGET,
-                    ((AbilityTarget.PlayerTarget) intent.target()).playerId()));
+                    chosen));
                 effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), CoreMemoryKeys.TURNCOAT_SELECTED_TICK,
                     context.session().currentTick()));
                 return true;
@@ -255,6 +261,7 @@ public final class CoreNextRoleAbilities {
                 UUID target = owner.role().memory().get(CoreMemoryKeys.TURNCOAT_TARGET).orElse(null);
                 Long selectedAt = owner.role().memory().get(CoreMemoryKeys.TURNCOAT_SELECTED_TICK).orElse(null);
                 return target != null && selectedAt != null && target.equals(executed.player())
+                    && owner.role().memory().get(CoreMemoryKeys.TURNCOAT_TARGET_QUALIFIED).orElse(false)
                     && executed.execution().tick() > selectedAt
                     && !session.ledger().diedAfter(owner.id(), selectedAt);
             }, net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_ONLY, 1,

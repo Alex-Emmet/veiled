@@ -17,22 +17,22 @@ public final class RosterModifiers {
         }
     };
 
-    public static final RosterModifier EXTRA_VILLAGER = counts -> new RosterCounts(
-        counts.villagers() + 1,
-        counts.burdeners() - 1,
-        counts.accomplices(),
-        counts.instigators());
+    public static final RosterModifier EXTRA_VILLAGER = additive(1, -1, 0, 0);
 
-    public static final RosterModifier BARON = counts -> new RosterCounts(
-        counts.villagers() - 2,
-        counts.burdeners() + 2,
-        counts.accomplices(),
-        counts.instigators());
+    public static final RosterModifier BARON = additive(-2, 2, 0, 0);
 
-    public static final RosterModifier EXTRA_BURDENER = counts -> new RosterCounts(
-        counts.villagers() - GODFATHER_BURDENER_DELTA,
-        counts.burdeners() + GODFATHER_BURDENER_DELTA,
-        counts.accomplices(),
-        counts.instigators());
+    public static final RosterModifier EXTRA_BURDENER = additive(-GODFATHER_BURDENER_DELTA, GODFATHER_BURDENER_DELTA, 0, 0);
     public static final RosterModifier GODFATHER = EXTRA_BURDENER;
+
+    private static RosterModifier additive(int villagers, int burdeners, int accomplices, int instigators) {
+        var delta = new RosterCounts(villagers, burdeners, accomplices, instigators);
+        var knownDelta = java.util.Optional.of(delta);
+        return new RosterModifier() {
+            @Override public RosterCounts modify(RosterCounts counts) {
+                return new RosterCounts(counts.villagers() + villagers, counts.burdeners() + burdeners,
+                    counts.accomplices() + accomplices, counts.instigators() + instigators);
+            }
+            @Override public java.util.Optional<RosterCounts> countDelta() { return knownDelta; }
+        };
+    }
 }

@@ -4,6 +4,7 @@ import net.methanium.veiled.text.GameTerm;
 import net.methanium.veiled.text.VeiledMarkup;
 
 import net.minecraft.ChatFormatting;
+import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
@@ -13,6 +14,23 @@ final class RoleBookText {
 
     static Component translated(String key) {
         return parse(Component.translatable(key).getString());
+    }
+
+    static String termAt(Font font, Component text, int width, double x, double y) {
+        if (x < 0 || x >= width || y < 0) return null;
+        var lines = font.split(text, Math.max(1, width));
+        int line = (int) y / font.lineHeight;
+        if (line >= lines.size()) return null;
+        int[] cursor = {0};
+        String[] link = {null};
+        lines.get(line).accept((index, style, codePoint) -> {
+            cursor[0] += font.width(net.minecraft.util.FormattedCharSequence.codepoint(codePoint, style));
+            if (x >= cursor[0]) return true;
+            link[0] = style.getInsertion();
+            return false;
+        });
+        String target = link[0];
+        return target != null && target.startsWith("term:") ? target.substring(5) : null;
     }
 
     static Component parse(String input) {
@@ -25,6 +43,7 @@ final class RoleBookText {
                 case CHANCE -> {
                     var chance = RoleBookChances.require(token.id());
                     result.append(Component.literal(token.visible()).withStyle(style -> style.withColor(ChatFormatting.GOLD)
+                        .withInsertion("term:may")
                         .withHoverEvent(new HoverEvent.ShowText(Component.translatable("tooltip.veiled.chance",
                             chance.numerator(), chance.denominator())))));
                 }
@@ -40,6 +59,7 @@ final class RoleBookText {
                         .append(Component.literal(" · ")).append(net.methanium.veiled.client.VeiledRoleText.team(role))
                         .append("\n").append(Component.translatable("tooltip.veiled.role.open"));
                     result.append(Component.literal(token.visible()).withStyle(style -> style.withUnderlined(true)
+                        .withInsertion(token.id())
                         .withHoverEvent(new HoverEvent.ShowText(hover))));
                 }
             }

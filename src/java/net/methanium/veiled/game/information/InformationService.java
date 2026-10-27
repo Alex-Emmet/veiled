@@ -7,17 +7,19 @@ import net.methanium.veiled.game.player.GamePlayer;
 
 public final class InformationService {
     private final GameSession session;
+    private final net.methanium.veiled.game.role.RosterPlanner planner;
     private record PublicWorldKey(net.methanium.veiled.game.role.RosterConfiguration configuration,
             java.util.List<java.util.Set<String>> candidates) {}
     private final java.util.Map<PublicWorldKey, Boolean> publicWorlds = new java.util.HashMap<>();
     public InformationService(GameSession session) {
         this.session = session;
+        this.planner = new net.methanium.veiled.game.role.RosterPlanner(session.content());
     }
 
     boolean publicWorldPossible(net.methanium.veiled.game.role.RosterConfiguration configuration,
             java.util.List<java.util.Set<String>> candidates) {
         var key = new PublicWorldKey(configuration, candidates);
-        return publicWorlds.computeIfAbsent(key, ignored -> new net.methanium.veiled.game.role.RosterPlanner(session.content())
+        return publicWorlds.computeIfAbsent(key, ignored -> planner
             .findMatching(configuration, candidates.stream().<java.util.function.Predicate<net.methanium.veiled.game.role.RoleDefinition>>
                 map(roles -> role -> roles.contains(role.id())).toList()).isPresent());
     }

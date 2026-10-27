@@ -13,6 +13,7 @@ class GameConfigOverridesEditorTest {
                 case TICKS, INTEGER -> "0";
                 case DECIMAL -> "0.0";
                 case BOOLEAN -> "false";
+                case CHOICE -> "OFF";
             };
             GameConfigOverrides updated = GameConfigOverridesEditor.set(GameConfigOverrides.none(), key, zero);
             Object expected = switch (key.type()) {
@@ -20,6 +21,7 @@ class GameConfigOverridesEditorTest {
                 case INTEGER -> 0;
                 case DECIMAL -> 0.0;
                 case BOOLEAN -> false;
+                case CHOICE -> LocatorBarMode.OFF;
             };
             assertEquals(expected, key.overrideValue(updated), key.id());
             for (GameSettingKey other : GameSettingKey.values()) {

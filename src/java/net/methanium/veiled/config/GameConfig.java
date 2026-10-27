@@ -29,9 +29,11 @@ public record GameConfig(
     int maxEarlyEndCallsByPlayer,
     long earlyEndVoteTicks,
     double defenderVoiceGain,
+    LocatorBarMode locatorBarMode,
     RoleRuleConfig roleRules
 ) {
     public GameConfig {
+        if (locatorBarMode == null) locatorBarMode = LocatorBarMode.DOTS;
         if (roleRules == null) roleRules = defaultRoleRules();
     }
 

@@ -66,6 +66,9 @@ final class LetterInteractionChecks {
     }
 
     private static void checkPinnedScrolling(BookAndLetterScreen screen) {
+        screen.width = 640;
+        screen.height = 360;
+        invoke(screen, "initVeiledWidgets", new Class<?>[0], new Object[0]);
         var models = java.util.stream.IntStream.range(0, 30)
             .mapToObj(index -> new LetterModel("dock_" + index, LetterKind.INITIAL_INFORMATION, List.of())).toList();
         ClientLetterPresentationStore.get().reconcile(models);

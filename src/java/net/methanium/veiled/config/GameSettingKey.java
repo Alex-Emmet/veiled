@@ -28,9 +28,12 @@ public enum GameSettingKey {
     MAX_NOMINATIONS_OF_PLAYER("maxNominationsOfPlayer", SettingType.INTEGER, GameConfig::maxNominationsOfPlayer, GameConfigOverrides::maxNominationsOfPlayer) { public void set(GameConfigBuilder b, String raw) { b.maxNominationsOfPlayer = Integer.parseInt(raw); } },
     MAX_EARLY_END_CALLS_BY_PLAYER("maxEarlyEndCallsByPlayer", SettingType.INTEGER, GameConfig::maxEarlyEndCallsByPlayer, GameConfigOverrides::maxEarlyEndCallsByPlayer) { public void set(GameConfigBuilder b, String raw) { b.maxEarlyEndCallsByPlayer = Integer.parseInt(raw); } },
     EARLY_END_VOTE_TICKS("earlyEndVoteTicks", SettingType.TICKS, GameConfig::earlyEndVoteTicks, GameConfigOverrides::earlyEndVoteTicks) { public void set(GameConfigBuilder b, String raw) { b.earlyEndVoteTicks = ticks(raw); } },
-    DEFENDER_VOICE_GAIN("defenderVoiceGain", SettingType.DECIMAL, GameConfig::defenderVoiceGain, GameConfigOverrides::defenderVoiceGain) { public void set(GameConfigBuilder b, String raw) { b.defenderVoiceGain = Double.parseDouble(raw); } };
+    DEFENDER_VOICE_GAIN("defenderVoiceGain", SettingType.DECIMAL, GameConfig::defenderVoiceGain, GameConfigOverrides::defenderVoiceGain) { public void set(GameConfigBuilder b, String raw) { b.defenderVoiceGain = Double.parseDouble(raw); } },
+    LOCATOR_BAR_MODE("locatorBarMode", SettingType.CHOICE, GameConfig::locatorBarMode, GameConfigOverrides::locatorBarMode) {
+        public void set(GameConfigBuilder b, String raw) { b.locatorBarMode = (LocatorBarMode) parse(raw); }
+    };
 
-    public enum SettingType { TICKS, INTEGER, DECIMAL, BOOLEAN }
+    public enum SettingType { TICKS, INTEGER, DECIMAL, BOOLEAN, CHOICE }
     private final String id;
     private final SettingType type;
     private final java.util.function.Function<GameConfig, Object> getter;
@@ -48,6 +51,10 @@ public enum GameSettingKey {
     }
     public String id() { return id; }
     public SettingType type() { return type; }
+    public java.util.List<String> allowedValues() {
+        return this == LOCATOR_BAR_MODE
+            ? Arrays.stream(LocatorBarMode.values()).map(Enum::name).toList() : java.util.List.of();
+    }
     public GameSettingSection section() {
         return switch (this) {
             case MORNING_TICKS, FREE_DAY_TICKS, MEETING_POSITIONING_TICKS, MEETING_TICKS,
@@ -57,7 +64,7 @@ public enum GameSettingKey {
             case CONFIGURED_EXECUTION_SLOTS, DEAD_YES_VOTE_LIMIT, MAX_NOMINATIONS_BY_PLAYER,
                  MAX_NOMINATIONS_OF_PLAYER, MAX_EARLY_END_CALLS_BY_PLAYER -> GameSettingSection.MATCH_RULES;
             case POSITION_CORRECTION_GRACE_TICKS -> GameSettingSection.MOVEMENT;
-            case GAME_END_TICKS, EVENT_SPLASH_TICKS, VOTING_POPUP_TICKS -> GameSettingSection.PRESENTATION;
+            case GAME_END_TICKS, EVENT_SPLASH_TICKS, VOTING_POPUP_TICKS, LOCATOR_BAR_MODE -> GameSettingSection.PRESENTATION;
             case TRIGGERED_PROMPT_TIMEOUT_TICKS -> GameSettingSection.PROMPTS;
             case DEFENDER_VOICE_GAIN -> GameSettingSection.VOICE;
         };
@@ -78,6 +85,7 @@ public enum GameSettingKey {
                 case INTEGER -> Integer.parseInt(raw);
                 case DECIMAL -> Double.parseDouble(raw);
                 case BOOLEAN -> bool(raw);
+                case CHOICE -> LocatorBarMode.valueOf(raw.toUpperCase(java.util.Locale.ROOT));
             };
         } catch (IllegalArgumentException invalid) {
             throw new ConfigValidationException(java.util.List.of(new ConfigValidationIssue("invalid_input", id, id, raw)));
@@ -121,6 +129,7 @@ public enum GameSettingKey {
             case MAX_EARLY_END_CALLS_BY_PLAYER -> b.maxEarlyEndCallsByPlayer = (Integer) v;
             case EARLY_END_VOTE_TICKS -> b.earlyEndVoteTicks = (Long) v;
             case DEFENDER_VOICE_GAIN -> b.defenderVoiceGain = (Double) v;
+            case LOCATOR_BAR_MODE -> b.locatorBarMode = (LocatorBarMode) v;
         }
     }
     public String format(Object value) {

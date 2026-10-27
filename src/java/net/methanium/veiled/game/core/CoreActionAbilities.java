@@ -206,7 +206,7 @@ final class CoreActionAbilities {
                 return true;
             });
         AbilityBuilders.requiredNightAction("vote_curse", TargetRules.LIVING_PLAYER, TargetSpec.player(true, false),
-            AbilityAvailability.EVERY_SECOND_NIGHT, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.CONTROL,
+            AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.CONTROL,
             (context, intent, effects) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
                 effects.status(new StatusApplication(intent.actorId(), target, CoreStatuses.VOTE_CURSE, 1));

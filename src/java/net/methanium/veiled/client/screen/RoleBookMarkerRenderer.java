@@ -2,7 +2,6 @@ package net.methanium.veiled.client.screen;
 
 import java.util.Locale;
 
-import net.methanium.veiled.game.role.RoleArchetype;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.resources.Identifier;
@@ -16,8 +15,8 @@ final class RoleBookMarkerRenderer {
     static final int TOP_RENDER_OVERHANG = OUTSIDE_BOOK + HOVER_OUTSET;
     static final int SELECTED_OVERLAP = HEIGHT - OUTSIDE_BOOK;
 
-    void extract(GuiGraphicsExtractor graphics, UiRect book, RoleArchetype selected, int mouseX, int mouseY) {
-        RoleArchetype[] chapters = RoleArchetype.values();
+    void extract(GuiGraphicsExtractor graphics, UiRect book, RoleBookSection selected, int mouseX, int mouseY) {
+        RoleBookSection[] chapters = RoleBookSection.values();
         for (int index = 0; index < chapters.length; index++) {
             var chapter = chapters[index];
             var bounds = bounds(book, index, chapter == selected);
@@ -34,14 +33,14 @@ final class RoleBookMarkerRenderer {
     }
 
     UiRect bounds(UiRect book, int index, boolean selected) {
-        int slotWidth = book.width() / RoleArchetype.values().length;
-        int x = book.left() + slotWidth * index + slotWidth / 2 - WIDTH / 2;
+        int pageWidth = book.width() / 2;
+        int x = book.left() + index / 3 * pageWidth + pageWidth * (2 * (index % 3) + 1) / 6 - WIDTH / 2;
         int y = book.top() - OUTSIDE_BOOK;
         return new UiRect(x, y, x + WIDTH, y + (selected ? HEIGHT : IDLE_VISIBLE_HEIGHT));
     }
 
-    RoleArchetype at(UiRect book, RoleArchetype selected, double mouseX, double mouseY) {
-        var chapters = RoleArchetype.values();
+    RoleBookSection at(UiRect book, RoleBookSection selected, double mouseX, double mouseY) {
+        var chapters = RoleBookSection.values();
         for (int index = 0; index < chapters.length; index++) {
             if (bounds(book, index, chapters[index] == selected).contains(mouseX, mouseY)) return chapters[index];
         }

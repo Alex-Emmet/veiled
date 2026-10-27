@@ -15,6 +15,12 @@ final class LetterTextLayout {
     record Layout(List<PositionedSpan> spans, int lines) {}
     private LetterTextLayout() {}
 
+    private static LetterAction action(LetterSpan span) {
+        if (span.action() != null) return span.action();
+        String target = span.text().getStyle().getInsertion();
+        return target != null && target.startsWith("term:") ? new LetterAction.OpenTerm(target.substring(5)) : null;
+    }
+
     static int unwrappedWidth(List<LetterParagraph> paragraphs, Font font) {
         int widest = 0;
         for (var paragraph : paragraphs) {
@@ -35,7 +41,7 @@ final class LetterTextLayout {
                     (style.getColor() == null ? style.withColor(ChatFormatting.DARK_GRAY) : style).withoutShadow());
                 int width = font.width(text);
                 var normal = text.getVisualOrderText();
-                positioned.add(new PositionedSpan(normal, x, line, width, span.action()));
+                positioned.add(new PositionedSpan(normal, x, line, width, action(span)));
                 x += width;
             }
             line += paragraph.lineSpacing();
@@ -73,7 +79,7 @@ final class LetterTextLayout {
                         if (index > 0) { x = 0; line++; }
                         var text = wrapped.get(index);
                         int textWidth = font.width(text);
-                        positioned.add(new PositionedSpan(text, x, line, textWidth, span.action()));
+                        positioned.add(new PositionedSpan(text, x, line, textWidth, action(span)));
                         x += textWidth;
                     }
                 }

@@ -14,7 +14,7 @@ public final class CommandRunner {
             // Parsed contexts may outlive the state and permissions used to build them.
             for (var node : context.getNodes()) {
                 if (!node.getNode().canUse(context.getSource())) {
-                    context.getSource().sendFailure(Component.literal("Command is not currently available"));
+                    context.getSource().sendFailure(Component.translatable("command.veiled.unavailable"));
                     return 0;
                 }
             }

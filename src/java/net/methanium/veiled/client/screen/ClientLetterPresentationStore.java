@@ -8,10 +8,8 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
-import net.methanium.veiled.game.role.RoleArchetype;
-
 public final class ClientLetterPresentationStore {
-    record BookPosition(RoleArchetype chapter, String roleId, int roleListPage, int detailPage) {}
+    record BookPosition(RoleBookSection chapter, String roleId, int roleListPage, int detailPage) {}
 
     private static final ClientLetterPresentationStore INSTANCE = new ClientLetterPresentationStore();
     private UUID matchId;

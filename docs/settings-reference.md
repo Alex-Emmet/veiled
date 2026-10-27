@@ -32,6 +32,7 @@ Map game defaults and waiting-room overrides support these identifiers. Waiting-
 | `maxEarlyEndCallsByPlayer` | `1` | match | `setting.veiled.max_early_end_calls_by_player` |
 | `earlyEndVoteTicks` | `5s` | match | `setting.veiled.early_end_vote_ticks` |
 | `defenderVoiceGain` | `1.0` | match | `setting.veiled.defender_voice_gain` |
+| `locatorBarMode` | `DOTS` | match | `setting.veiled.locator_bar_mode` |
 | `generalDayNumber` | `0` | role general | `setting.veiled.general_day_number` |
 | `hitmanTargetListLength` | `0` | role hitman | `setting.veiled.hitman_target_list_length` |
 | `hitmanPublicTargetList` | `false` | role hitman | `setting.veiled.hitman_public_target_list` |

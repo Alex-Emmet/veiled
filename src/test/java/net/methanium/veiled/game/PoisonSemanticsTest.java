@@ -66,7 +66,7 @@ class PoisonSemanticsTest {
     }
 
     @Test
-    void poisonSuppressesMechanicalEffectsButConsumesSuccessfulUse() {
+    void poisonPreservesMechanicalEffectsAndConsumesSuccessfulUse() {
         GameSession session = TestSessionFactory.create(2);
         var actor = session.players().getFirst();
         var target = session.players().get(1);
@@ -89,7 +89,7 @@ class PoisonSemanticsTest {
             new AbilityIntent(actor.id(), ability.instanceId(), new AbilityTarget.NoTarget()), null);
 
         assertTrue(result.successful());
-        assertEquals(0, result.effects().protections().size());
+        assertEquals(1, result.effects().protections().size());
         assertEquals(0, ability.usesRemaining());
     }
 

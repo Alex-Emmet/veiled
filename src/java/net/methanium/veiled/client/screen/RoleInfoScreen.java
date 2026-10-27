@@ -9,6 +9,7 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.ChatFormatting;
 import net.methanium.veiled.client.VeiledRoleText;
 
@@ -16,6 +17,8 @@ public final class RoleInfoScreen extends VeiledSubScreen implements GameSetting
     private final RolePublicView role;
     private final VerticalScrollState scroll = new VerticalScrollState();
     private int contentHeight;
+    private int abilityTop;
+    private int afterDeathTop;
     public RoleInfoScreen(Screen back, RolePublicView role) {
         super(back, net.methanium.veiled.client.VeiledRoleText.roleName(role));
         this.role = role;
@@ -95,17 +98,37 @@ public final class RoleInfoScreen extends VeiledSubScreen implements GameSetting
         y += font.lineHeight + 8;
         graphics.text(font, Component.translatable("screen.veiled.role.ability").withStyle(ChatFormatting.BOLD), left, y, 0xFFFFFFFF, true);
         y += font.lineHeight + 3;
+        abilityTop = y;
         y = RoleBookTextRenderer.drawWrapped(graphics, font,
              RoleBookText.translated(role.ability()).copy().withStyle(ChatFormatting.WHITE), left, y, contentWidth);
         y += 7;
         graphics.text(font, Component.translatable("screen.veiled.role.after_death").withStyle(ChatFormatting.GRAY, ChatFormatting.BOLD), left, y, 0xFFFFFFFF, true);
         y += font.lineHeight + 3;
+        afterDeathTop = y;
         y = RoleBookTextRenderer.drawWrapped(graphics, font,
              RoleBookText.translated(role.afterDeath()).copy().withStyle(ChatFormatting.GRAY), left, y, contentWidth);
         y += 9;
         drawScores(graphics, left, y);
         contentHeight = y + 3 * (font.lineHeight + 4) - top + scroll.offset();
         graphics.disableScissor();
+    }
+
+    @Override
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        int top = roleSettings().isEmpty() ? 64 : 100;
+        if (event.button() == 0 && event.y() >= top && event.y() < height - 44) {
+            String term = RoleBookText.termAt(font, RoleBookText.translated(role.ability()), SetupLayout.contentWidth(width),
+                event.x() - SetupLayout.left(width), event.y() - abilityTop);
+            if (term == null) term = RoleBookText.termAt(font, RoleBookText.translated(role.afterDeath()), SetupLayout.contentWidth(width),
+                event.x() - SetupLayout.left(width), event.y() - afterDeathTop);
+            if (term != null && minecraft.player != null) {
+                var book = new BookAndLetterScreen(minecraft.player, this);
+                minecraft.gui.setScreen(book);
+                book.openTerm(term);
+                return true;
+            }
+        }
+        return super.mouseClicked(event, doubleClick);
     }
 
     @Override

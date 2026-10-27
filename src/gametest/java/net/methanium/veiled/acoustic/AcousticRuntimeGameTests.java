@@ -232,6 +232,12 @@ public final class AcousticRuntimeGameTests {
             helper.assertTrue(runtime.trace(speaker.getUUID(), listener.getUUID()).cost() == runtime.cost(speaker.getUUID(), listener.getUUID()),
                 "Trace must match the cached distance field");
             var initial = runtime.voiceSnapshot();
+            var initialRouting = VeiledVoiceRouting.snapshot();
+            var initialDiagnostics = runtime.cacheDiagnostics();
+            runtime.tick(List.of(speaker, listener), AcousticMode.DAY);
+            helper.assertTrue(initial == runtime.voiceSnapshot(), "Stationary audiences reuse the immutable voice snapshot");
+            helper.assertTrue(initialRouting == VeiledVoiceRouting.snapshot(), "Stationary audiences do not republish routing");
+            helper.assertTrue(initialDiagnostics.equals(runtime.cacheDiagnostics()), "Reused routing does not look up source fields");
             var rooms = topology.nightRooms();
             long revision = runtime.portalRevision();
             runtime.tick(List.of(speaker, listener), AcousticMode.NIGHT);

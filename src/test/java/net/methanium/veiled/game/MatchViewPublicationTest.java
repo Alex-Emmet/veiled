@@ -81,4 +81,36 @@ class MatchViewPublicationTest {
         snapshots.end(shared.matchId());
         assertNull(snapshots.receive(service.buildPublic(session, 20)));
     }
+
+    @Test
+    void clockSamplesReusePublicContentAndWaitForCurrentPrivateTiming() {
+        var session = TestSessionFactory.createConfiguredRoles("monk", "imp", "saint");
+        var viewer = session.players().getFirst().id();
+        session.beginFreeDayForTesting(100);
+        var service = new PlayerViewService();
+        var shared = service.buildPublic(session, 10);
+        var snapshots = new MatchSnapshots();
+        snapshots.receive(shared);
+        snapshots.receive(service.buildPrivate(session, viewer, 11, shared), viewer);
+        session.beginFreeDayForTesting(120);
+        var fresh = service.buildPublic(session, 10);
+        assertTrue(shared.sameContent(fresh));
+        assertSame(shared.publicActions(), fresh.publicActions());
+        var clock = new MatchClockView(fresh);
+        var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
+        try {
+            var payload = new net.methanium.veiled.network.payload.MatchClockPayload(clock);
+            net.methanium.veiled.network.payload.MatchClockPayload.CODEC.encode(buffer, payload);
+            assertEquals(payload, net.methanium.veiled.network.payload.MatchClockPayload.CODEC.decode(buffer));
+            assertEquals(0, buffer.readableBytes());
+        } finally { buffer.release(); }
+        assertNull(snapshots.receive(clock));
+        var own = service.buildPrivate(session, viewer, 12, fresh);
+        assertEquals(own.combine(fresh), snapshots.receive(own, viewer));
+        assertNull(snapshots.receive(new MatchClockView(shared)));
+        assertNull(snapshots.receive(new MatchClockView(java.util.UUID.randomUUID(), 10, 140, 100, 100)));
+        assertNull(snapshots.receive(new MatchClockView(shared.matchId(), 9, 140, 100, 100)));
+        snapshots.end(shared.matchId());
+        assertNull(snapshots.receive(clock));
+    }
 }

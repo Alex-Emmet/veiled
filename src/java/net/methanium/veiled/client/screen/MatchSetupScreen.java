@@ -127,7 +127,8 @@ public final class MatchSetupScreen extends Screen implements MatchSetupViewCons
             Button choice = action(presetName(option.id()), () -> ClientPlayNetworking.send(new ApplyRosterPresetPayload(option.id())));
             choice.active = option.supportsCurrentPlayerCount();
             choice.setTooltip(Tooltip.create(Component.translatable("preset.veiled." + option.id() + ".description")
-                .append("\n").append(Component.translatable("screen.veiled.setup.preset_range", option.minimumPlayers(), option.maximumPlayers()))));
+                .append("\n").append(Component.translatable("screen.veiled.setup.preset_counts",
+                    option.supportedPlayerCounts().stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(", "))))));
         }
         y += 8;
         var counts = view.roster();
@@ -136,6 +137,23 @@ public final class MatchSetupScreen extends Screen implements MatchSetupViewCons
         action(Component.translatable("screen.veiled.setup.edit_roles"), () -> minecraft.gui.setScreen(new RosterSetupScreen(this)));
         y += 8;
         sectionHeader(SetupSection.SETTINGS);
+        label(Component.translatable("setting.veiled.locator_bar_mode").append(": ")
+            .append(locatorLabel(view.locatorBarMode())), 0xFFFFFFFF);
+        label(Component.translatable("screen.veiled.locator_bar.map_default", locatorLabel(view.defaultLocatorBarMode())), 0xFFAAAAAA);
+        int locatorChoiceWidth = (w - 8) / 3;
+        for (var mode : net.methanium.veiled.config.LocatorBarMode.values()) {
+            var choice = addRenderableWidget(Button.builder(locatorLabel(mode), ignored -> ClientPlayNetworking.send(
+                new ApplyGameSettingOverridesPayload(List.of(new ApplyGameSettingOverridesPayload.Change("locatorBarMode", false, mode.name())))))
+                .bounds(x + mode.ordinal() * (locatorChoiceWidth + 4), y, locatorChoiceWidth, 20).build());
+            choice.active = map != null && view.locatorBarMode() != mode;
+            choice.visible = y >= 30 && y + 20 <= bottom();
+            choice.setTooltip(Tooltip.create(Component.translatable("setting.veiled.locator_bar_mode.tooltip")));
+        }
+        y += 26;
+        if (view.locatorBarOverridden()) action(Component.translatable("screen.veiled.locator_bar.reset"),
+            () -> ClientPlayNetworking.send(new ApplyGameSettingOverridesPayload(List.of(
+                new ApplyGameSettingOverridesPayload.Change("locatorBarMode", true, "")))));
+        label(Component.translatable("screen.veiled.locator_bar.visibility"), 0xFFAAAAAA);
         label(Component.translatable(view.overrideCount() == 0 ? "screen.veiled.setup.using_defaults" : "screen.veiled.setup.custom_summary",
             view.overrideCount(), view.roleOverrideCount()), 0xFFAAAAAA);
         Button settings = action(Component.translatable("screen.veiled.setup.game_settings"),
@@ -174,6 +192,9 @@ public final class MatchSetupScreen extends Screen implements MatchSetupViewCons
         else { ClientPlayNetworking.send(new SelectMatchMapPayload(id, false)); refreshFromMatchSetup(); }
     }
     static Component presetName(String id) { return Component.translatable("preset.veiled." + id + ".name"); }
+    private static Component locatorLabel(net.methanium.veiled.config.LocatorBarMode mode) {
+        return Component.translatable("screen.veiled.locator_bar." + mode.name().toLowerCase(java.util.Locale.ROOT));
+    }
     private void label(Component text, int color) {
         labels.add(new Label(text, y, color));
         y += font.split(text, SetupLayout.contentWidth(width)).size() * (font.lineHeight + 2) + 2;

@@ -31,21 +31,39 @@ class VeiledScreenLayoutTest {
         UiRect rail = layout.actionRail();
         double x = (rail.left() + rail.right()) / 2.0;
         double y = (rail.top() + rail.bottom()) / 2.0;
-        assertFalse(layout.diagram().contains(x, y));
         assertFalse(layout.isDiagramInteractionPoint(x, y));
-        assertTrue(layout.isDiagramInteractionPoint(layout.diagram().left(), y));
+        assertTrue(layout.isDiagramInteractionPoint(160, 120));
     }
 
-    @Test void instructionsReserveSpaceWithoutCoveringSeatsOrPickers() {
-        for (int[] size : new int[][] {{320, 240}, {426, 240}, {640, 360}, {854, 480}}) {
-            var layout = VeiledScreenLayout.calculate(size[0], size[1], true, true);
-            var instructions = layout.instructionPanel(size[0]);
-            assertTrue(instructions.bottom() <= layout.diagram().top());
-            assertTrue(instructions.bottom() <= layout.rolePicker().top());
-            assertTrue(layout.diagram().left() >= layout.actionRail().right());
-            assertTrue(layout.diagram().right() <= layout.rolePicker().left());
-            assertTrue(layout.rolePicker().height() >= 84);
+    @Test void viewportRemainsCenteredAndUnchangedDuringEveryInteraction() {
+        for (int[] size : new int[][] {{320, 240}, {426, 240}, {641, 361}, {854, 480}, {1280, 720}}) {
+            var idle = VeiledScreenLayout.calculate(size[0], size[1], false, false);
+            for (boolean picker : new boolean[] {false, true}) {
+                for (boolean action : new boolean[] {false, true}) {
+                    var layout = VeiledScreenLayout.calculate(size[0], size[1], picker, action);
+                    assertEquals(idle.diagram(), layout.diagram());
+                    var viewport = layout.diagram();
+                    assertEquals(size[0] / 2.0, (viewport.left() + viewport.right()) / 2.0);
+                    assertEquals(size[1] / 2.0, (viewport.top() + viewport.bottom()) / 2.0);
+                    assertTrue(viewport.right() > viewport.left());
+                    assertTrue(viewport.bottom() > viewport.top());
+                    var circle = PlayerDiagramLayout.calculate(viewport.left(), viewport.top(), viewport.right(), viewport.bottom(), 15, 3);
+                    assertEquals(size[0] / 2.0, circle.centerX());
+                    assertEquals(size[1] / 2.0, circle.centerY());
+                    if (!layout.compact()) {
+                        assertTrue(viewport.left() > layout.actionRail().right());
+                        assertTrue(viewport.right() < layout.rolePicker().left());
+                    }
+                }
+            }
         }
+    }
+
+    @Test void narrowLayoutsCollapseTheRailBeforeComputingTheViewport() {
+        var layout = VeiledScreenLayout.calculate(320, 240, false);
+        assertTrue(layout.compact());
+        assertEquals(20, layout.actionRail().height());
+        assertTrue(layout.diagram().right() - layout.diagram().left() >= 160);
     }
 
     @Test

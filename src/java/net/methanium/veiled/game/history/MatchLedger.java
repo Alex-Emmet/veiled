@@ -139,6 +139,7 @@ public final class MatchLedger {
     public List<MeetingRecord> meetings() { return List.copyOf(meetings); }
     public List<RoleChangeRecord> roleChanges() { return List.copyOf(roleChanges); }
     public List<PublicActionRecord> publicActions() { return List.copyOf(publicActions); }
+    public int publicActionRevision() { return publicActions.size(); }
     public List<NightProtectionRecord> protections() { return List.copyOf(protections); }
     public List<NightLethalAttemptRecord> lethalAttempts() { return List.copyOf(lethalAttempts); }
     public List<NightStatusApplicationRecord> statusApplications() { return List.copyOf(statusApplications); }

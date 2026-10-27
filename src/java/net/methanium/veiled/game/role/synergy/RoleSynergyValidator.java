@@ -23,24 +23,27 @@ public final class RoleSynergyValidator {
     }
 
     public List<RoleSynergyIssue> analyze(RosterConfiguration configuration, int playerCount, RoleRuleValues rules) {
-        if (planner.findAny(configuration, playerCount).isEmpty()) return List.of();
-        var context = new RoleSynergyContext(queries.content(), configuration, rules);
-        List<RoleSynergyIssue> issues = new ArrayList<>();
-        for (var rule : RoleSynergyRules.forContext(context)) {
-            String affected = rule.affectedRoleId();
-            if (planner.findIncluding(configuration, playerCount, affected).isEmpty()) continue;
-            if (!queries.canAppearWithoutAll(configuration, playerCount, affected, rule.producerRoleIds())) continue;
-            boolean compatible = queries.canAppearWithAny(configuration, playerCount, affected, rule.producerRoleIds());
-            // Only universally predictable public information warrants an information warning.
-            if (rule.kind() == RoleSynergyKind.PREDICTABLE_INFORMATION && compatible) continue;
-            if (rule.mechanicId().equals("no_other_good") && compatible) continue;
-            issues.add(new RoleSynergyIssue(affected, rule.mechanicId(), rule.kind(),
-                compatible ? SynergyCertainty.POSSIBLE : SynergyCertainty.GUARANTEED));
+        try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
+                net.methanium.veiled.debug.performance.PerformanceStage.ROSTER_SYNERGY)) {
+            if (planner.findAny(configuration, playerCount).isEmpty()) return List.of();
+            var context = new RoleSynergyContext(queries.content(), configuration, rules);
+            List<RoleSynergyIssue> issues = new ArrayList<>();
+            for (var rule : RoleSynergyRules.forContext(context)) {
+                String affected = rule.affectedRoleId();
+                if (planner.findIncluding(configuration, playerCount, affected).isEmpty()) continue;
+                if (!queries.canAppearWithoutAll(configuration, playerCount, affected, rule.producerRoleIds())) continue;
+                boolean compatible = queries.canAppearWithAny(configuration, playerCount, affected, rule.producerRoleIds());
+                // Only universally predictable public information warrants an information warning.
+                if (rule.kind() == RoleSynergyKind.PREDICTABLE_INFORMATION && compatible) continue;
+                if (rule.mechanicId().equals("no_other_good") && compatible) continue;
+                issues.add(new RoleSynergyIssue(affected, rule.mechanicId(), rule.kind(),
+                    compatible ? SynergyCertainty.POSSIBLE : SynergyCertainty.GUARANTEED));
+            }
+            addThresholds(issues, playerCount,
+                role -> planner.findIncluding(configuration, playerCount, role).isPresent());
+            addHunterSnitchInteraction(issues, configuration, playerCount);
+            return sorted(issues);
         }
-        addThresholds(issues, playerCount,
-            role -> planner.findIncluding(configuration, playerCount, role).isPresent());
-        addHunterSnitchInteraction(issues, configuration, playerCount);
-        return sorted(issues);
     }
 
     /** Private starting-roster diagnostics. The configuration remains the public registration pool. */

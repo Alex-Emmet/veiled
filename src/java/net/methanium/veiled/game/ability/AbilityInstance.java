@@ -65,6 +65,11 @@ public final class AbilityInstance {
         }
     }
 
+    public void refundOneUse() {
+        int maximum = definition.maximumUses();
+        if (maximum > 0 && usesRemaining < maximum) usesRemaining++;
+    }
+
     public void resetUses() {
         usesRemaining =
             definition.maximumUses();

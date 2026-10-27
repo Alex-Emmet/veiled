@@ -42,10 +42,15 @@ import net.minecraft.server.level.ServerPlayer;
 final class WaitingConfigurationCoordinator {
     private final GameManager manager;
     WaitingConfig waitingConfig;
-    private final Map<ValidationKey, RosterConfigurationValidator.Result> validationCache = new HashMap<>();
-    private final Map<SynergyKey, List<RoleSynergyIssue>> synergyCache = new HashMap<>();
+    private final Map<SynergyKey, List<RoleSynergyIssue>> synergyCache = new java.util.LinkedHashMap<>(16, .75f, true);
     private long roleSetupRevision;
     private net.methanium.veiled.network.view.BookReferenceView cachedBookReference;
+    private record BookInputs(RosterConfiguration configuration, Set<String> setupGuaranteed, List<PublicRoleRuleView> rules) {}
+    private BookInputs cachedBookInputs;
+    private record RoleSetupInputs(WaitingRosterConfig roster, int playerCount, RoleRuleValues rules, List<RoleSynergyIssue> synergy) {}
+    private RoleSetupInputs cachedRoleSetupInputs;
+    private net.methanium.veiled.network.view.RosterSetupView cachedRoleSetup;
+    private net.methanium.veiled.network.view.RosterSetupView publishedRoleSetup;
     private long gameSettingsRevision;
     private long matchSetupRevision;
     private MatchSetupView cachedMatchSetup;
@@ -53,8 +58,11 @@ final class WaitingConfigurationCoordinator {
     private List<GameManager.WaitingPlayerStatus> previousParticipants = List.of();
     private int previousParticipantCount = -1;
     private boolean roleSetupDirty;
-    private record ValidationKey(RosterCounts counts, int playerCount, List<String> roleIds) {}
-    private record SynergyKey(ValidationKey roster, RoleRuleValues rules) {}
+    private record SynergyKey(RosterConfiguration configuration, int playerCount, RoleRuleValues rules) {}
+    private record CompatibilityKey(MapDefinition map, int playerCount, GameConfig config,
+            net.methanium.veiled.world.WorldState state) {}
+    private record CachedCompatibility(CompatibilityKey key, net.methanium.veiled.map.MapCompatibilityReport report) {}
+    private final Map<String, CachedCompatibility> compatibilityCache = new HashMap<>();
 
     WaitingConfigurationCoordinator(GameManager manager) { this.manager = manager; }
 
@@ -96,6 +104,7 @@ final class WaitingConfigurationCoordinator {
     }
 
     void commitRoster(WaitingRosterConfig roster) {
+        if (roster.equals(waitingConfig.roster())) return;
         WaitingConfig candidate = waitingConfig.withRoster(roster);
         ConfigStore.saveWaitingConfig(candidate);
         waitingConfig = candidate;
@@ -103,10 +112,7 @@ final class WaitingConfigurationCoordinator {
     }
 
     RosterConfigurationValidator.Result validateRosterConfiguration(RosterConfiguration configuration, int playerCount) {
-        ValidationKey key = new ValidationKey(configuration.publicCounts(), playerCount,
-            configuration.possibleRoleIds().stream().sorted().toList());
-        return validationCache.computeIfAbsent(key,
-            ignored -> manager.rosterConfigurationValidator.validate(configuration, playerCount));
+        return manager.rosterConfigurationValidator.validate(configuration, playerCount);
     }
 
     int minimumHitmanEligibleSlots(RosterConfiguration configuration, int playerCount) {
@@ -115,6 +121,11 @@ final class WaitingConfigurationCoordinator {
 
     List<RoleSynergyIssue> roleSynergyIssues(RosterConfiguration configuration, int playerCount) {
         if (!validateRosterConfiguration(configuration, playerCount).valid()) return List.of();
+        var key = new SynergyKey(configuration, playerCount, lobbyRoleRules(configuration));
+        return cachedSynergyIssues(configuration, playerCount, key);
+    }
+
+    private RoleRuleValues lobbyRoleRules(RosterConfiguration configuration) {
         RoleRuleValues rules = null;
         if (waitingConfig.mapId() != null) {
             var map = manager.maps.get(waitingConfig.mapId());
@@ -124,14 +135,16 @@ final class WaitingConfigurationCoordinator {
                     rules = MatchParameters.resolveRoleRules(effective, configuration);
             }
         }
-        var key = new SynergyKey(new ValidationKey(configuration.publicCounts(), playerCount,
-            configuration.possibleRoleIds().stream().sorted().toList()), rules);
-        return cachedSynergyIssues(configuration, playerCount, key);
+        return rules;
     }
 
     private List<RoleSynergyIssue> cachedSynergyIssues(RosterConfiguration configuration, int playerCount, SynergyKey key) {
-        return synergyCache.computeIfAbsent(key,
-            ignored -> manager.roleSynergyValidator.analyze(configuration, playerCount, key.rules()));
+        var previous = synergyCache.get(key);
+        if (previous != null) return previous;
+        var result = manager.roleSynergyValidator.analyze(configuration, playerCount, key.rules());
+        if (synergyCache.size() == 32) synergyCache.remove(synergyCache.keySet().iterator().next());
+        synergyCache.put(key, result);
+        return result;
     }
 
     net.methanium.veiled.network.view.RosterSetupView rosterSetupView() {
@@ -139,12 +152,15 @@ final class WaitingConfigurationCoordinator {
         RosterConfiguration configuration = waitingConfig.roster().configuration();
         java.util.Set<String> selectedRoles = configuration.possibleRoleIds();
         int playerCount = manager.connections.waitingParticipants().size();
+        var synergy = roleSynergyIssues(configuration, playerCount);
+        var inputs = new RoleSetupInputs(waitingConfig.roster(), playerCount, lobbyRoleRules(configuration), synergy);
+        if (inputs.equals(cachedRoleSetupInputs)) return cachedRoleSetup;
         var validation = validateRosterConfiguration(configuration, playerCount);
         List<net.methanium.veiled.network.view.RoleSetupIssueView> issues = validation.issues().stream()
             .map(issue -> new net.methanium.veiled.network.view.RoleSetupIssueView(
                 net.methanium.veiled.network.view.RoleSetupIssueSeverity.ERROR, issue.code(), issue.arguments()))
             .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
-        roleSynergyIssues(configuration, playerCount).forEach(warning -> issues.add(
+        synergy.forEach(warning -> issues.add(
             new net.methanium.veiled.network.view.RoleSetupIssueView(
                 net.methanium.veiled.network.view.RoleSetupIssueSeverity.WARNING, warning.code(), warning.arguments())));
         issues.sort(java.util.Comparator.comparing((net.methanium.veiled.network.view.RoleSetupIssueView issue) ->
@@ -168,15 +184,20 @@ final class WaitingConfigurationCoordinator {
         List<net.methanium.veiled.network.view.RosterPresetOptionView> presets = manager.content.presets().values().stream()
             .sorted(java.util.Comparator.comparing(RosterPreset::id))
             .map(preset -> new net.methanium.veiled.network.view.RosterPresetOptionView(
-                preset.id(), preset.supports(playerCount), preset.minimumPlayers(), preset.maximumPlayers())).toList();
-        return new net.methanium.veiled.network.view.RosterSetupView(roleSetupRevision,
+                preset.id(), preset.supports(playerCount), preset.countsByPlayerCount().keySet().stream().sorted().toList())).toList();
+        cachedRoleSetupInputs = inputs;
+        cachedRoleSetup = new net.methanium.veiled.network.view.RosterSetupView(++roleSetupRevision,
             waitingConfig.roster().sourcePresetId(), playerCount, presets, summaries, roles, issues);
+        return cachedRoleSetup;
     }
 
     java.util.Set<String> configuredRoleIds() { return waitingConfig.roster().configuration().possibleRoleIds(); }
 
     void publishRoleSetup() {
-        var payload = new net.methanium.veiled.network.payload.RosterSetupPayload(rosterSetupView(), false);
+        var view = rosterSetupView();
+        if (view == publishedRoleSetup) return;
+        publishedRoleSetup = view;
+        var payload = new net.methanium.veiled.network.payload.RosterSetupPayload(view, false);
         for (ServerPlayer player : manager.server.getPlayerList().getPlayers()) {
             if (VeiledPermissions.canAdminister(player.createCommandSourceStack())) {
                 ServerPlayNetworking.send(player, payload);
@@ -196,14 +217,14 @@ final class WaitingConfigurationCoordinator {
             : configuration.publicCounts().total();
         var issues = active == null ? roleSynergyIssues(configuration, playerCount)
             : cachedSynergyIssues(configuration, playerCount, new SynergyKey(
-                new ValidationKey(configuration.publicCounts(), playerCount,
-                    configuration.possibleRoleIds().stream().sorted().toList()), active.matchParameters().roleRules()));
+                configuration, playerCount, active.matchParameters().roleRules()));
         var publicRules = addPublicInteractions(baseRules, issues);
-        var candidate = net.methanium.veiled.network.BookReferenceProjector.project(
+        var inputs = new BookInputs(configuration, setupGuaranteed, publicRules);
+        if (inputs.equals(cachedBookInputs)) return cachedBookReference;
+        cachedBookReference = net.methanium.veiled.network.BookReferenceProjector.project(
             cachedBookReference == null ? 0 : cachedBookReference.revision() + 1,
-            manager.content, configuration, setupGuaranteed, publicRules);
-        if (cachedBookReference == null || !sameBookContents(cachedBookReference, candidate))
-            cachedBookReference = candidate;
+            manager.content, configuration, setupGuaranteed, publicRules, manager.rosterAnalysis);
+        cachedBookInputs = inputs;
         return cachedBookReference;
     }
 
@@ -214,13 +235,6 @@ final class WaitingConfigurationCoordinator {
         result.add(new PublicRoleRuleView("hunter", "hunter_snitch",
             List.of(PublicRuleArgumentView.role("snitch", "snitch"))));
         return List.copyOf(result);
-    }
-
-    private boolean sameBookContents(net.methanium.veiled.network.view.BookReferenceView a,
-            net.methanium.veiled.network.view.BookReferenceView b) {
-        return a.baseRoster().equals(b.baseRoster()) && a.availableRoleIds().equals(b.availableRoleIds())
-            && a.guaranteedRoleIds().equals(b.guaranteedRoleIds())
-            && a.publicRoleRules().equals(b.publicRoleRules()) && a.roles().equals(b.roles());
     }
 
     private List<net.methanium.veiled.network.view.PublicRoleRuleView> lobbyPublicRoleRules(
@@ -271,6 +285,7 @@ final class WaitingConfigurationCoordinator {
         GameConfigOverrides next = clearOverrides ? GameConfigOverrides.none() : waitingConfig.gameOverrides();
         resolveGameConfig(map, next);
         WaitingConfig candidate = new WaitingConfig(id, waitingConfig.roster(), next);
+        if (candidate.equals(waitingConfig)) return;
         ConfigStore.saveWaitingConfig(candidate);
         waitingConfig = candidate;
         gameSettingsChanged();
@@ -338,7 +353,17 @@ final class WaitingConfigurationCoordinator {
     net.methanium.veiled.map.MapCompatibilityReport analyzeMap(
             MapDefinition map, int playerCount, net.methanium.veiled.world.WorldState state) {
         GameConfig config = resolveGameConfig(map, waitingConfig.gameOverrides());
-        return manager.maps.analyzeCompatibility(map, playerCount, config, state);
+        return cachedCompatibility(map, playerCount, config, state);
+    }
+
+    private net.methanium.veiled.map.MapCompatibilityReport cachedCompatibility(MapDefinition map, int playerCount,
+            GameConfig config, net.methanium.veiled.world.WorldState state) {
+        var key = new CompatibilityKey(map, playerCount, config, state);
+        var previous = compatibilityCache.get(map.id());
+        if (previous != null && previous.key().equals(key)) return previous.report();
+        var report = manager.maps.analyzeCompatibility(map, playerCount, config, state);
+        compatibilityCache.put(map.id(), new CachedCompatibility(key, report));
+        return report;
     }
 
     GameConfig effectiveGameConfig() {
@@ -377,9 +402,6 @@ final class WaitingConfigurationCoordinator {
     }
 
     void gameSettingsChanged() {
-        roleSetupRevision++;
-        validationCache.clear();
-        synergyCache.clear();
         publishRoleSetup();
         gameSettingsRevision++;
         if (waitingConfig.mapId() != null) {
@@ -400,7 +422,7 @@ final class WaitingConfigurationCoordinator {
         List<ValidationIssue> issues = new ArrayList<>();
         // Invalid effective values must be reported, rather than aborting projection of every map option.
         GameConfig effective = GameConfigResolver.resolve(map.gameDefaults(), waitingConfig.gameOverrides());
-        issues.addAll(manager.maps.analyzeCompatibility(map, playerCount, effective, mapWorldState(map)).validation().issues());
+        issues.addAll(cachedCompatibility(map, playerCount, effective, mapWorldState(map)).validation().issues());
         if (!manager.worldHost.hasCompiledAcoustics(map)) issues.add(new ValidationIssue(
             IssueSeverity.ERROR, "map.acoustic.missing", "map", List.of(map.id(), Long.toString(map.revision()))));
         return List.copyOf(issues);
@@ -440,6 +462,7 @@ final class WaitingConfigurationCoordinator {
     }
 
     private MatchSetupView buildMatchSetupView(long revision) {
+        compatibilityCache.keySet().removeIf(id -> manager.maps.get(id) == null);
         int playerCount = manager.connections.waitingParticipants().size();
         var roster = waitingConfig.roster().configuration();
         var counts = roster.publicCounts();
@@ -468,8 +491,13 @@ final class WaitingConfigurationCoordinator {
         var participants = manager.waitingPlayerStatuses().stream().map(player ->
             new net.methanium.veiled.network.view.LobbyParticipantView(player.playerId(), player.name(),
                 player.state(), player.online(), player.included())).toList();
+        var selectedMap = waitingConfig.mapId() == null ? null : manager.maps.get(waitingConfig.mapId());
+        var defaultLocator = selectedMap == null ? net.methanium.veiled.config.LocatorBarMode.DOTS
+            : selectedMap.gameDefaults().locatorBarMode();
+        var locatorOverride = waitingConfig.gameOverrides().locatorBarMode();
         return new MatchSetupView(revision, summary, waitingConfig.mapId(), total, timing, rules, advanced, role, participants,
-            maps, manager.startup.checkStart().issues().stream().map(WaitingConfigurationCoordinator::projectIssue).toList());
+            maps, manager.startup.checkStart().issues().stream().map(WaitingConfigurationCoordinator::projectIssue).toList(),
+            locatorOverride == null ? defaultLocator : locatorOverride, defaultLocator, locatorOverride != null);
     }
 
     void publishMatchSetup() {
@@ -544,6 +572,7 @@ final class WaitingConfigurationCoordinator {
         requireSelectedMapDefaultsStable();
         resolveGameConfig(manager.maps.require(waitingConfig.mapId()), next);
         WaitingConfig candidate = waitingConfig.withGameOverrides(next);
+        if (candidate.equals(waitingConfig)) return;
         ConfigStore.saveWaitingConfig(candidate);
         waitingConfig = candidate;
         gameSettingsChanged();
@@ -555,6 +584,7 @@ final class WaitingConfigurationCoordinator {
         GameConfigOverrides next = GameConfigOverrides.none();
         resolveGameConfig(manager.maps.require(waitingConfig.mapId()), next);
         WaitingConfig candidate = waitingConfig.withGameOverrides(next);
+        if (candidate.equals(waitingConfig)) return;
         ConfigStore.saveWaitingConfig(candidate);
         waitingConfig = candidate;
         gameSettingsChanged();

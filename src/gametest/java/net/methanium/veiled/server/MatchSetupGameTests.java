@@ -48,6 +48,11 @@ public final class MatchSetupGameTests {
             var warnings = manager.configuration.roleSynergyIssues(configuration, 4);
             helper.assertTrue(hasExorcistWarning(warnings), "Initial-only infection cannot be suppressed after the first night");
             helper.assertTrue(warnings == manager.configuration.roleSynergyIssues(configuration, 4), "Repeated analysis must reuse cached findings");
+            var beforeTimingEdit = manager.rosterSetupView();
+            var beforeTimingSearch = manager.rosterPlanner.diagnostics();
+            manager.setGameOverride(GameSettingKey.FREE_DAY_TICKS, "7m");
+            helper.assertTrue(beforeTimingEdit == manager.rosterSetupView(), "Timer edits must reuse the roster setup view");
+            helper.assertTrue(beforeTimingSearch.equals(manager.rosterPlanner.diagnostics()), "Timer edits must not query roster feasibility");
             long revision = manager.rosterSetupView().revision();
             manager.setGameOverride(interval, "2");
             helper.assertFalse(hasExorcistWarning(manager.configuration.roleSynergyIssues(configuration, 4)),

@@ -223,8 +223,11 @@ final class LetterModelFactory {
                 });
             }
             boolean roleGuaranteed = reference.guaranteedRoleIds().contains(owner);
+            boolean singular = rule.arguments().stream().anyMatch(argument -> argument.name().equals("count")
+                && argument.kind() == net.methanium.veiled.network.view.PublicRuleArgumentKind.NUMBER
+                && argument.value().equals("1"));
             paragraphs.add(LetterTextTemplate.translated("letter.veiled.roster.rule." + rule.ruleId() + "."
-                + (roleGuaranteed ? "guaranteed" : "possible"), arguments));
+                + (roleGuaranteed ? "guaranteed" : "possible") + (singular ? ".one" : ""), arguments));
         }
         return new LetterModel("roster", LetterKind.ROSTER, paragraphs);
     }

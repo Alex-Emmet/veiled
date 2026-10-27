@@ -1,3 +1,9 @@
 package net.methanium.veiled.network.view;
 
-public record RosterPresetOptionView(String id, boolean supportsCurrentPlayerCount, int minimumPlayers, int maximumPlayers) {}
+import java.util.List;
+
+public record RosterPresetOptionView(String id, boolean supportsCurrentPlayerCount, List<Integer> supportedPlayerCounts) {
+    public RosterPresetOptionView {
+        supportedPlayerCounts = List.copyOf(supportedPlayerCounts);
+    }
+}

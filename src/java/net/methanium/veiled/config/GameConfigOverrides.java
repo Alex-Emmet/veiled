@@ -13,6 +13,7 @@ public record GameConfigOverrides(
     Integer maxNominationsByPlayer, Integer maxNominationsOfPlayer, Integer maxEarlyEndCallsByPlayer,
     Long earlyEndVoteTicks,
     Double defenderVoiceGain,
+    LocatorBarMode locatorBarMode,
     RoleRuleOverrides roleRules
 ) {
     public GameConfigOverrides {
@@ -40,6 +41,7 @@ public record GameConfigOverrides(
         builder.maxNominationsByPlayer = config.maxNominationsByPlayer(); builder.maxNominationsOfPlayer = config.maxNominationsOfPlayer();
         builder.maxEarlyEndCallsByPlayer = config.maxEarlyEndCallsByPlayer(); builder.earlyEndVoteTicks = config.earlyEndVoteTicks();
         builder.defenderVoiceGain = config.defenderVoiceGain();
+        builder.locatorBarMode = config.locatorBarMode();
         for (var key : net.methanium.veiled.config.GameSettingCatalog.all()) {
             if (key.section() == GameSettingSection.ROLE) builder.setRoleRule(key.id(), key.configuredValue(config));
         }

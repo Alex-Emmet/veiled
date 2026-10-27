@@ -11,11 +11,11 @@ import net.minecraft.network.chat.Component;
 final class VeiledActionSelectorScreen extends Screen implements LiveVeiledScreen {
     record Control(Component label, Component tooltip, boolean enabled, Runnable action) {}
     private final VeiledScreen parent;
-    private final Supplier<List<Control>> controls;
+    private final Supplier<List<List<Control>>> controls;
     private int page;
     private int pageCount;
 
-    VeiledActionSelectorScreen(VeiledScreen parent, Supplier<List<Control>> controls) {
+    VeiledActionSelectorScreen(VeiledScreen parent, Supplier<List<List<Control>>> controls) {
         super(Component.translatable("gui.veiled.actions"));
         this.parent = parent;
         this.controls = controls;
@@ -23,20 +23,25 @@ final class VeiledActionSelectorScreen extends Screen implements LiveVeiledScree
 
     @Override protected void init() {
         var entries = controls.get();
-        int capacity = Math.max(1, (height - 90) / 24);
-        int pages = Math.max(1, (entries.size() + capacity - 1) / capacity);
+        var paginated = VeiledActionLayout.paginate(entries, Math.max(40, height - 90),
+            group -> group.size() * VeiledActionLayout.ACTION_HEIGHT);
+        int pages = Math.max(1, paginated.size());
         pageCount = pages;
         page = Math.clamp(page, 0, pages - 1);
         int buttonWidth = Math.min(300, width - 16);
         int x = (width - buttonWidth) / 2;
-        for (int i = page * capacity; i < Math.min(entries.size(), (page + 1) * capacity); i++) {
-            var entry = entries.get(i);
-            var button = addRenderableWidget(Button.builder(entry.label(), ignored -> {
-                minecraft.gui.setScreen(parent);
-                entry.action().run();
-            }).bounds(x, 36 + (i % capacity) * 24, buttonWidth, 20).build());
-            button.active = entry.enabled();
-            button.setTooltip(Tooltip.create(entry.tooltip()));
+        int y = 36;
+        if (!paginated.isEmpty()) for (var group : paginated.get(page)) {
+            for (var entry : group) {
+                var button = addRenderableWidget(Button.builder(entry.label(), ignored -> {
+                    minecraft.gui.setScreen(parent);
+                    entry.action().run();
+                }).bounds(x, y, buttonWidth, 20).build());
+                button.active = entry.enabled();
+                button.setTooltip(Tooltip.create(entry.tooltip()));
+                y += VeiledActionLayout.ACTION_HEIGHT;
+            }
+            y += VeiledActionLayout.ACTION_GAP;
         }
         if (page > 0) addRenderableWidget(Button.builder(Component.translatable("gui.veiled.previous"), ignored -> {
             page--; rebuildWidgets();

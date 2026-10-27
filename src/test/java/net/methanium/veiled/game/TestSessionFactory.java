@@ -16,7 +16,7 @@ import net.methanium.veiled.debug.MatchAuditStore;
 import net.methanium.veiled.server.HandStateService;
 import net.methanium.veiled.game.player.GamePlayer;
 
-final class TestSessionFactory {
+public final class TestSessionFactory {
     private TestSessionFactory() {}
 
     static void applyStatus(GameSession session, net.methanium.veiled.game.action.StatusApplication application) {
@@ -37,6 +37,15 @@ final class TestSessionFactory {
 
     static GameSession createForNightTest(int count) {
         return create(count, 5);
+    }
+
+    public static GameSession createNightSelection(int count) {
+        var session = createForNightTest(count);
+        net.methanium.veiled.game.role.RoleRegistry.initialize();
+        for (var player : session.players()) player.setRole(new net.methanium.veiled.game.role.RoleInstance(
+            net.methanium.veiled.game.role.RoleRegistry.get("soldier")));
+        session.beginInitialNightForTesting(0L);
+        return session;
     }
 
     static GameSession createConfiguredRoles(String... roleIds) {

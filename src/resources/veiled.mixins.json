@@ -29,6 +29,7 @@
     "PrepareSpawnTaskTraceMixin"
   ],
   "client": [
+    "client.LocatorBarMixin",
     "client.ObserverAvatarRenderMixin",
     "client.ObserverTeleportMixin",
     "client.ObserverEntityPushMixin",

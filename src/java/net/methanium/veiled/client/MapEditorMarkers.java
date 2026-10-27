@@ -10,6 +10,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 
 public final class MapEditorMarkers {
+    private static MapEditorView cachedView;
+    private static List<Marker> cachedMarkers = List.of();
     public record Marker(Component label, EditorTarget target, String overlay, EditorMarkerKind kind, MapEditorRegionView region) {
         public String path() { return target.validationPath(); }
     }
@@ -21,6 +23,7 @@ public final class MapEditorMarkers {
     }
 
     public static List<Marker> markers(MapEditorView view) {
+        if (view == cachedView) return cachedMarkers;
         List<Marker> markers = new ArrayList<>();
         add(markers, EditorTarget.daySpawn(), "day", EditorMarkerKind.DAY, view.daySpawn());
         add(markers, EditorTarget.meetingArea(), "meeting", EditorMarkerKind.MEETING, view.meetingArea());
@@ -31,7 +34,9 @@ public final class MapEditorMarkers {
         for (int i = 0; i < view.executionPositions().size(); i++) {
             add(markers, new EditorTarget(EditorTargetKind.EXECUTION, i), "execution", EditorMarkerKind.EXECUTION, view.executionPositions().get(i));
         }
-        return List.copyOf(markers);
+        cachedMarkers = List.copyOf(markers);
+        cachedView = view;
+        return cachedMarkers;
     }
 
     private static void add(List<Marker> markers, EditorTarget target, String overlay,

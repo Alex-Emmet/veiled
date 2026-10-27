@@ -3,6 +3,7 @@ package net.methanium.veiled.client.screen;
 import java.util.List;
 import java.util.Map;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.UUID;
 
 import net.minecraft.client.Minecraft;
@@ -12,10 +13,15 @@ import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.resources.Identifier;
 import net.methanium.veiled.network.view.PlayerGameView;
 import net.methanium.veiled.game.role.RoleArchetype;
+import net.methanium.veiled.client.ClientBookReferenceState;
+import net.methanium.veiled.game.information.InformationValueType;
+import net.methanium.veiled.game.information.PlayerRoleValue;
 
 final class PlayerDiagramRenderer {
     private static final Identifier SEAT_TEXTURE = Identifier.fromNamespaceAndPath(
         "veiled", "textures/gui/sprites/ui/seats/seat.png");
+    private static final Identifier BURDENER_TEXTURE = Identifier.fromNamespaceAndPath(
+        "veiled", "textures/gui/sprites/ui/seats/burdener.png");
     private static final Identifier EMPTY_SEAT_TEXTURE = Identifier.fromNamespaceAndPath(
         "veiled", "textures/gui/sprites/ui/seats/empty.png");
     private static final Identifier EXECUTION_TEXTURE = Identifier.fromNamespaceAndPath(
@@ -28,10 +34,57 @@ final class PlayerDiagramRenderer {
         "veiled", "textures/gui/sprites/ui/seats/throne.png");
     private static final int NODE_TEXTURE_SIZE = 16;
     private static final int MARKER_TEXTURE_SIZE = 24;
-    private static final int CLOCKWISE_TEXTURE_SIZE = 48;
+    private static final int CLOCKWISE_TEXTURE_WIDTH = 48;
+    private static final int CLOCKWISE_TEXTURE_HEIGHT = 16;
 
     private final DiagramBaseRenderer base = new DiagramBaseRenderer();
     private PlayerDiagramFrame lastFrame;
+    private DiagramViewport cachedViewport;
+    private DiagramLayout cachedLayout;
+    private Object cachedModelView;
+    private PlayerDiagramModel cachedModel;
+    private PlayerGameView cachedKnowledgeView;
+    private net.methanium.veiled.network.view.BookReferenceView cachedBook;
+    private Map<UUID, RoleArchetype> cachedArchetypes = Map.of();
+    private Object markerView;
+    private DiagramInteractionSnapshot markerInteraction;
+    private UUID markerHover;
+    private final Map<UUID, List<DiagramMarker>> markerCache = new HashMap<>();
+
+    private List<DiagramMarker> markers(PlayerGameView view, DiagramPlayer occupant,
+            DiagramInteractionSnapshot interaction, UUID hovered) {
+        if (markerView != view || !java.util.Objects.equals(markerInteraction, interaction)
+                || !java.util.Objects.equals(markerHover, hovered)) {
+            markerCache.clear();
+            markerView = view;
+            markerInteraction = interaction;
+            markerHover = hovered;
+        }
+        var markers = markerCache.get(occupant.player().id());
+        if (markers == null) {
+            markers = PlayerDiagramMarkerResolver.resolve(view, occupant, interaction, hovered);
+            markerCache.put(occupant.player().id(), markers);
+        }
+        return markers;
+    }
+
+    private List<DiagramMarker> publicMarkers(net.methanium.veiled.network.view.PublicMatchView view, UUID player) {
+        if (markerView != view) {
+            markerCache.clear();
+            markerView = view;
+        }
+        return markerCache.computeIfAbsent(player, id -> PlayerDiagramMarkerResolver.resolvePublic(view, id));
+    }
+
+    private DiagramLayout layout(DiagramViewport viewport, net.methanium.veiled.network.view.TableLayoutView table) {
+        if (!viewport.equals(cachedViewport) || cachedLayout == null || cachedLayout.seats().size() != table.seatCount()
+                || cachedLayout.executionSlots().size() != table.executionSlotCount()) {
+            cachedLayout = PlayerDiagramLayout.calculate(viewport.left(), viewport.top(), viewport.right(), viewport.bottom(),
+                table.seatCount(), table.executionSlotCount());
+            cachedViewport = viewport;
+        }
+        return cachedLayout;
+    }
 
     DiagramPoint center() {
         if (lastFrame == null) return null;
@@ -41,35 +94,40 @@ final class PlayerDiagramRenderer {
 
     void extract(GuiGraphicsExtractor graphics, Minecraft minecraft, PlayerGameView view, DiagramViewport viewport,
             DiagramInteractionSnapshot interaction, double mouseX, double mouseY) {
-        DiagramLayout layout = PlayerDiagramLayout.calculate(viewport.left(), viewport.top(), viewport.right(), viewport.bottom(),
-            view.tableLayout().seatCount(), view.tableLayout().executionSlotCount());
-        PlayerDiagramModel model = PlayerDiagramModel.from(view);
-        lastFrame = new PlayerDiagramFrame(layout, model);
+        DiagramLayout layout = layout(viewport, view.tableLayout());
+        if (cachedModelView != view) {
+            try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
+                    net.methanium.veiled.debug.performance.PerformanceStage.CLIENT_DIAGRAM_BUILD)) {
+                cachedModel = PlayerDiagramModel.from(view);
+            }
+            cachedModelView = view;
+        }
+        PlayerDiagramModel model = cachedModel;
+        if (lastFrame == null || lastFrame.layout() != layout || lastFrame.model() != model)
+            lastFrame = new PlayerDiagramFrame(layout, model);
         DiagramPlayer hovered = playerAt(mouseX, mouseY);
         hoveredPlayer = hovered == null ? null : hovered.player().id();
-        Map<UUID, RoleArchetype> badTeamMembers = view.badTeamMembers().stream()
-            .collect(java.util.stream.Collectors.toUnmodifiableMap(
-                member -> member.playerId(),
-                member -> member.archetype()
-            ));
-        extractNodes(graphics, minecraft, view, layout, layout.seats(), model.seats(), false, interaction, badTeamMembers);
+        if (cachedKnowledgeView != view || cachedBook != ClientBookReferenceState.view()) {
+            cachedArchetypes = knownSeatArchetypes(view);
+            cachedKnowledgeView = view;
+            cachedBook = ClientBookReferenceState.view();
+        }
+        Map<UUID, RoleArchetype> knownArchetypes = cachedArchetypes;
+        extractNodes(graphics, minecraft, view, layout, layout.seats(), model.seats(), false, interaction, knownArchetypes);
         extractNodes(graphics, minecraft, view, layout, layout.executionSlots(), model.executionSlots(), true, interaction,
-            badTeamMembers);
+            knownArchetypes);
         extractClockwise(graphics, layout);
     }
 
     private void extractNodes(GuiGraphicsExtractor graphics, Minecraft minecraft, PlayerGameView view, DiagramLayout layout,
             List<DiagramPoint> points, Map<Integer, DiagramPlayer> occupants, boolean execution,
-            DiagramInteractionSnapshot interaction, Map<UUID, RoleArchetype> badTeamMembers) {
+            DiagramInteractionSnapshot interaction, Map<UUID, RoleArchetype> knownArchetypes) {
         for (int index = 0; index < points.size(); index++) {
             DiagramPoint point = points.get(index);
             DiagramPlayer occupant = occupants.get(index);
             int x = left(point, layout.nodeSize());
             int y = top(point, layout.nodeSize());
-            if (occupant != null) {
-                extractInteractionBackdrop(graphics, view, x, y, layout.nodeSize(), occupant, interaction);
-            }
-            Identifier relationship = badTeamTexture(occupant, badTeamMembers);
+            Identifier relationship = knownSeatTexture(occupant, knownArchetypes);
             if (execution && relationship != null) {
                 int framePadding = Math.max(2, (int) Math.round(2.0 * layout.scale()));
                 int frameSize = layout.nodeSize() + framePadding * 2;
@@ -83,8 +141,7 @@ final class PlayerDiagramRenderer {
                 : occupant == null ? EMPTY_SEAT_TEXTURE : relationship != null ? relationship : SEAT_TEXTURE;
             base.seat(graphics, baseTexture, x, y, layout.nodeSize());
             if (occupant != null) {
-                List<DiagramMarker> markers = PlayerDiagramMarkerResolver.resolve(
-                    view, occupant, interaction, hoveredPlayer);
+                List<DiagramMarker> markers = markers(view, occupant, interaction, hoveredPlayer);
                 DiagramMarker marker = PlayerDiagramMarkerResolver.primary(markers);
                 if (marker != null) {
                     renderMarker(graphics, layout, point, marker);
@@ -99,10 +156,17 @@ final class PlayerDiagramRenderer {
 
     void extractPublic(GuiGraphicsExtractor graphics, Minecraft minecraft,
             net.methanium.veiled.network.view.PublicMatchView view, DiagramViewport viewport, int mouseX, int mouseY) {
-        var layout = PlayerDiagramLayout.calculate(viewport.left(), viewport.top(), viewport.right(), viewport.bottom(),
-            view.tableLayout().seatCount(), view.tableLayout().executionSlotCount());
-        var model = PlayerDiagramModel.from(view);
-        lastFrame = new PlayerDiagramFrame(layout, model);
+        var layout = layout(viewport, view.tableLayout());
+        if (cachedModelView != view) {
+            try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
+                    net.methanium.veiled.debug.performance.PerformanceStage.CLIENT_DIAGRAM_BUILD)) {
+                cachedModel = PlayerDiagramModel.from(view);
+            }
+            cachedModelView = view;
+        }
+        var model = cachedModel;
+        if (lastFrame == null || lastFrame.layout() != layout || lastFrame.model() != model)
+            lastFrame = new PlayerDiagramFrame(layout, model);
         extractPublicNodes(graphics, minecraft, view, layout, layout.seats(), model.seats(), false);
         extractPublicNodes(graphics, minecraft, view, layout, layout.executionSlots(), model.executionSlots(), true);
         var hovered = playerAt(mouseX, mouseY);
@@ -110,7 +174,7 @@ final class PlayerDiagramRenderer {
             var lines = new ArrayList<Component>();
             lines.add(Component.literal(hovered.player().name()));
             lines.add(Component.translatable(hovered.player().alive() ? "status.veiled.alive" : "status.veiled.dead"));
-            for (var marker : PlayerDiagramMarkerResolver.resolvePublic(view, hovered.player().id()))
+            for (var marker : publicMarkers(view, hovered.player().id()))
                 lines.add(DiagramMarkerText.description(marker));
             graphics.setComponentTooltipForNextFrame(minecraft.font, lines, mouseX, mouseY);
         }
@@ -127,7 +191,7 @@ final class PlayerDiagramRenderer {
             base.seat(graphics, execution ? EXECUTION_TEXTURE : occupant == null ? EMPTY_SEAT_TEXTURE : SEAT_TEXTURE,
                 x, y, layout.nodeSize());
             if (occupant == null) continue;
-            var markers = PlayerDiagramMarkerResolver.resolvePublic(view, occupant.player().id());
+            var markers = publicMarkers(view, occupant.player().id());
             if (!markers.isEmpty()) {
                 renderMarker(graphics, layout, point, markers.getFirst());
                 if (markers.size() > 1) renderAdditionalMarkerCount(graphics, layout, point, markers.size() - 1);
@@ -146,46 +210,57 @@ final class PlayerDiagramRenderer {
             markerSize, markerSize, MARKER_TEXTURE_SIZE, MARKER_TEXTURE_SIZE, color);
     }
 
-    private static Identifier badTeamTexture(DiagramPlayer player,
-            Map<UUID, RoleArchetype> badTeamMembers) {
+    private static Map<UUID, RoleArchetype> knownSeatArchetypes(PlayerGameView view) {
+        Map<UUID, RoleArchetype> archetypes = new HashMap<>();
+        // Use explicit reports only. Candidate lists do not identify a particular player.
+        for (var knowledge : view.knowledge()) {
+            var value = knowledge.value();
+            List<PlayerRoleValue> roles = switch (value.type()) {
+                case ROLE -> knowledge.subject().players().size() == 1
+                    ? List.of(new PlayerRoleValue(knowledge.subject().players().getFirst(), value.roleId())) : List.of();
+                case PLAYER_ROLE_PAIRS -> value.playerRoles();
+                case GRIMOIRE -> value.grimoire().stream()
+                    .map(entry -> new PlayerRoleValue(entry.player(), entry.roleId())).toList();
+                default -> List.of();
+            };
+            for (var role : roles) {
+                ClientBookReferenceState.role(role.roleId()).ifPresent(definition ->
+                    archetypes.put(role.player(), RoleArchetype.valueOf(definition.archetype())));
+            }
+            if (value.type() == InformationValueType.ARCHETYPE
+                    && knowledge.subject().players().size() == 1) {
+                archetypes.put(knowledge.subject().players().getFirst(), RoleArchetype.valueOf(value.roleId()));
+            }
+        }
+        archetypes.entrySet().removeIf(entry -> entry.getValue() != RoleArchetype.BURDENER);
+        archetypes.remove(view.selfId());
+        if (view.ownRole() != null && RoleArchetype.BURDENER.name().equals(view.ownRole().archetype())) {
+            archetypes.put(view.selfId(), RoleArchetype.BURDENER);
+        }
+        for (var member : view.badTeamMembers()) archetypes.put(member.playerId(), member.archetype());
+        return archetypes;
+    }
+
+    private static Identifier knownSeatTexture(DiagramPlayer player,
+            Map<UUID, RoleArchetype> knownArchetypes) {
         if (player == null) return null;
-        RoleArchetype archetype = badTeamMembers.get(player.player().id());
+        RoleArchetype archetype = knownArchetypes.get(player.player().id());
         if (archetype == null) return null;
         return switch (archetype) {
             case INSTIGATOR -> THRONE_TEXTURE;
             case ACCOMPLICE -> BAD_SEAT_TEXTURE;
-            case VILLAGER, BURDENER -> null;
+            case BURDENER -> BURDENER_TEXTURE;
+            case VILLAGER -> null;
         };
     }
 
-    private void extractInteractionBackdrop(GuiGraphicsExtractor graphics, PlayerGameView view, int x, int y, int size,
-            DiagramPlayer player, DiagramInteractionSnapshot interaction) {
-        if (!interaction.active()) return;
-        UUID id = player.player().id();
-        if (id.equals(interaction.rolePlayer())) {
-            graphics.outline(x - 3, y - 3, size + 6, size + 6, 0xFFFFFF55);
-            return;
-        }
-        if (interaction.selected(id)) {
-            graphics.outline(x - 2, y - 2, size + 4, size + 4,
-                interaction.pendingSubmission() ? 0xFFFFFFFF : 0xFF55FFFF);
-            return;
-        }
-        if (!ClientTargetEligibility.evaluate(view, interaction, player.player()).selectable()) {
-            graphics.outline(x - 1, y - 1, size + 2, size + 2, 0xFF777777);
-            return;
-        }
-        if (id.equals(hoveredPlayer) && !interaction.pendingSubmission()
-                && ClientTargetEligibility.evaluate(view, interaction, player.player()).selectable())
-            graphics.outline(x - 2, y - 2, size + 4, size + 4, 0xFFFFFFFF);
-    }
-
     private static void extractClockwise(GuiGraphicsExtractor graphics, DiagramLayout layout) {
-        int size = layout.clockwiseSize();
+        int width = layout.clockwiseSize();
+        int height = Math.max(1, (int) Math.round(width * (double) CLOCKWISE_TEXTURE_HEIGHT / CLOCKWISE_TEXTURE_WIDTH));
         blitScaledTexture(graphics, CLOCKWISE_TEXTURE,
-            (int) Math.round(layout.centerX() - size / 2.0),
-            (int) Math.round(layout.centerY() - size / 2.0),
-            size, size, CLOCKWISE_TEXTURE_SIZE, CLOCKWISE_TEXTURE_SIZE);
+            (int) Math.round(layout.centerX() - width / 2.0),
+            (int) Math.round(layout.centerY() - layout.radius() + layout.nodeSize() / 2.0 + layout.scaledSize(4)),
+            width, height, CLOCKWISE_TEXTURE_WIDTH, CLOCKWISE_TEXTURE_HEIGHT);
     }
 
     private static void blitScaledTexture(GuiGraphicsExtractor graphics, Identifier texture, int x, int y,
@@ -204,7 +279,7 @@ final class PlayerDiagramRenderer {
         DiagramPlayer hovered = playerAt(mouseX, mouseY);
         if (hovered == null) return;
         List<Component> lines = new ArrayList<>(PlayerDiagramTooltip.lines(view, hovered));
-        for (var marker : PlayerDiagramMarkerResolver.resolve(view, hovered, interaction, hovered.player().id()))
+        for (var marker : markers(view, hovered, interaction, hovered.player().id()))
             lines.add(DiagramMarkerText.description(marker).copy().withStyle(net.minecraft.ChatFormatting.GRAY));
         if (interaction.active()) {
             var publicPlayer = view.players().stream().filter(player -> player.id().equals(hovered.player().id())).findFirst().orElse(null);

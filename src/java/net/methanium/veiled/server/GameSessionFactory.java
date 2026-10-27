@@ -26,6 +26,7 @@ public final class GameSessionFactory {
     private final MatchAuditStore audits;
     private final VoicePolicyService voice;
     private final ContentCatalog content;
+    private final net.methanium.veiled.game.role.RosterAnalysisService rosterAnalysis;
 
     public GameSessionFactory(MinecraftServer server, HandStateService hands, WorldHost worlds,
             MatchAuditStore audits, VoicePolicyService voice) {
@@ -34,12 +35,20 @@ public final class GameSessionFactory {
 
     public GameSessionFactory(MinecraftServer server, HandStateService hands, WorldHost worlds,
             MatchAuditStore audits, VoicePolicyService voice, ContentCatalog content) {
+        this(server, hands, worlds, audits, voice, content, new net.methanium.veiled.game.role.RosterAnalysisService(
+            new net.methanium.veiled.game.role.RosterPlanner(content)));
+    }
+
+    public GameSessionFactory(MinecraftServer server, HandStateService hands, WorldHost worlds,
+            MatchAuditStore audits, VoicePolicyService voice, ContentCatalog content,
+            net.methanium.veiled.game.role.RosterAnalysisService rosterAnalysis) {
         this.server = server;
         this.hands = hands;
         this.worlds = worlds;
         this.audits = audits;
         this.voice = voice;
         this.content = content;
+        this.rosterAnalysis = rosterAnalysis;
     }
 
     public GameSession create(MatchId matchId, GameConfig config, RosterConfiguration rosterConfiguration, List<UUID> participants,
@@ -54,6 +63,6 @@ public final class GameSessionFactory {
         }
         return new GameSession(matchId, new MinecraftMatchHost(server, runtime, worlds.lobby(), participantNames, voice), config, rosterConfiguration,
             runtime.world().definition(),
-            players, roster, seed, hands, audits, content, setupPlan);
+            players, roster, seed, hands, audits, content, setupPlan, rosterAnalysis);
     }
 }

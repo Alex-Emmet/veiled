@@ -47,6 +47,22 @@ final class GameSettingWidgetFactory {
                 public AbstractWidget widget() { return widget; }
             };
         }
+        if (definition.type() == GameSettingType.CHOICE) {
+            return new SettingValueEditor() {
+                private String value = initialValue;
+                private final Button widget = Button.builder(label(), button -> {
+                    var choices = definition.allowedValues();
+                    value = choices.get((choices.indexOf(value) + 1) % choices.size());
+                    button.setMessage(label());
+                    onChange.accept(value);
+                }).bounds(x, y, width, 20).build();
+                private Component label() { return GameSettingText.choice(definition, value); }
+                { GameSettingText.tooltip(definition).ifPresent(text -> widget.setTooltip(Tooltip.create(text))); }
+                public String value() { return value; }
+                public boolean valid() { return validInput(definition, value); }
+                public AbstractWidget widget() { return widget; }
+            };
+        }
         var field = new EditBox(Minecraft.getInstance().font, x, y, width, 20,
             Component.translatable(GameSettingText.labelKey(definition)));
         field.setMaxLength(256);

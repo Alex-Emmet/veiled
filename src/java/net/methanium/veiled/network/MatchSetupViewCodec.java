@@ -36,6 +36,9 @@ public final class MatchSetupViewCodec {
             buf.writeBoolean(map.compatible()); writeIssues(buf, map.issues());
         }
         writeIssues(buf, view.issues());
+        buf.writeEnum(view.locatorBarMode());
+        buf.writeEnum(view.defaultLocatorBarMode());
+        buf.writeBoolean(view.locatorBarOverridden());
     }
 
     private static MatchSetupView read(RegistryFriendlyByteBuf buf) {
@@ -54,7 +57,9 @@ public final class MatchSetupViewCodec {
         List<MatchSetupMapView> maps = new ArrayList<>(count);
         for (int i = 0; i < count; i++) maps.add(new MatchSetupMapView(buf.readUtf(), buf.readUtf(),
             buf.readVarInt(), buf.readVarInt(), buf.readBoolean(), readIssues(buf)));
-        return new MatchSetupView(revision, roster, selected, total, timing, rules, advanced, role, participants, maps, readIssues(buf));
+        return new MatchSetupView(revision, roster, selected, total, timing, rules, advanced, role, participants, maps, readIssues(buf),
+            buf.readEnum(net.methanium.veiled.config.LocatorBarMode.class),
+            buf.readEnum(net.methanium.veiled.config.LocatorBarMode.class), buf.readBoolean());
     }
 
     private static void writeIssues(RegistryFriendlyByteBuf buf, List<MatchSetupIssueView> issues) {

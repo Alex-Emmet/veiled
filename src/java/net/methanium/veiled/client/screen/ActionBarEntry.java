@@ -42,7 +42,7 @@ record AbilityActionBarEntry(AbilityView ability) implements ActionBarEntry {
         };
     }
     @Override public String shortLabel() { return ActionBarEntry.shortLabel(ability.id(), name()); }
-    @Override public boolean interactive() { return ability.availableNow(); }
+    @Override public boolean interactive() { return ability.availableNow() && !ability.selectionLocked(); }
 }
 
 record PromptActionBarEntry(PendingPromptView prompt) implements ActionBarEntry {

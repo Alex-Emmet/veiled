@@ -90,11 +90,14 @@ class ExpandedKnowledgePresentationTest {
                         if (locale.equals("de_de")) expected = snitch
                             ? "Der Spitzel Alice hat dir mitgeteilt, dass Mönch, Koch und Verwalter Rollen sind, die in diesem Spiel nicht vorkommen."
                             : switch (roles.size()) {
-                                case 1 -> "Du erfährst, dass der Mönch nicht für dieses Spiel ausgewählt wurde.";
-                                case 2 -> "Du erfährst, dass der Mönch und der Koch nicht für dieses Spiel ausgewählt wurden.";
-                                default -> "Du erfährst, dass der Mönch, der Koch und der Verwalter nicht für dieses Spiel ausgewählt wurden.";
+                                case 1 -> "Du erfährst, dass die Rolle Mönch nicht für dieses Spiel ausgewählt wurde.";
+                                case 2 -> "Du erfährst, dass die Rolle Mönch und die Rolle Koch nicht für dieses Spiel ausgewählt wurden.";
+                                default -> "Du erfährst, dass die Rolle Mönch, die Rolle Koch und die Rolle Verwalter nicht für dieses Spiel ausgewählt wurden.";
                             };
                         assertEquals(expected, KnowledgeTextFormatter.format(game, entry).getString());
+                        if (locale.equals("de_de") && !snitch && roles.size() > 1) expected = roles.size() == 2
+                            ? "Du erfährst, dass folgende Rollen nicht ausgewählt wurden: Mönch und Koch."
+                            : "Du erfährst, dass folgende Rollen nicht ausgewählt wurden: Mönch, Koch und Verwalter.";
                         var paragraphs = KnowledgeSentenceFormatter.format(reference, game, entry);
                         assertEquals(expected, KnowledgeSentenceFormatterTest.text(paragraphs));
                         assertEquals(roles.size() + (snitch ? 1 : 0), KnowledgeSentenceFormatterTest.actions(paragraphs).size());

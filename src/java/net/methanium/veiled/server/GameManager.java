@@ -22,6 +22,7 @@ import net.methanium.veiled.game.role.RosterCounts;
 import net.methanium.veiled.game.role.RosterAllocator;
 import net.methanium.veiled.game.role.RosterConfigurationValidator;
 import net.methanium.veiled.game.role.RosterPlanner;
+import net.methanium.veiled.game.role.RosterAnalysisService;
 import net.methanium.veiled.game.role.synergy.RoleSynergyQueries;
 import net.methanium.veiled.game.role.synergy.RoleSynergyValidator;
 import net.methanium.veiled.network.payload.RolePoolOperation;
@@ -56,6 +57,7 @@ public final class GameManager {
     final MapPreviewCoordinator previews = new MapPreviewCoordinator(this);
     final MapOperationsCoordinator mapOperations = new MapOperationsCoordinator(this);
     final MinecraftServer server;
+    final MatchLocatorPolicy locatorPolicy = new MatchLocatorPolicy();
     private final net.methanium.veiled.server.audience.MatchAudienceService observers = new net.methanium.veiled.server.audience.MatchAudienceService();
     private final PlayerVisibilityService visibility = new PlayerVisibilityService(observers);
     final ObserverCoordinator observerCoordinator = new ObserverCoordinator(this);
@@ -75,7 +77,9 @@ public final class GameManager {
     final GameSessionFactory sessions;
     final ContentCatalog content;
     final RosterAllocator rosterAllocator;
+    final RosterPlanner rosterPlanner;
     final RosterConfigurationValidator rosterConfigurationValidator;
+    final RosterAnalysisService rosterAnalysis;
     final RoleSynergyValidator roleSynergyValidator;
     final WaitingRosterConfigurationEditor rosterEditor;
 
@@ -90,8 +94,7 @@ public final class GameManager {
     private final CommandVisibilitySynchronizer commandVisibility = new CommandVisibilitySynchronizer();
     private int startCheckTick = Integer.MIN_VALUE;
     private boolean startReady;
-    private record StartCheckInputs(WaitingConfig config, WaitingRoster.Snapshot roster,
-            MapDefinition map, net.methanium.veiled.world.WorldState templateState) {}
+    private record StartCheckInputs(WaitingConfig config, WaitingRoster.Snapshot roster, MapDefinition map) {}
     private StartCheckInputs startCheckInputs;
     private final MapSaveRecovery recovery;
 
@@ -105,9 +108,10 @@ public final class GameManager {
         MapValidationService validation = new MapValidationService();
         content = ContentCatalog.fromRegistries();
         rosterEditor = new WaitingRosterConfigurationEditor(content);
-        RosterPlanner rosterPlanner = new RosterPlanner(content);
+        rosterPlanner = new RosterPlanner(content);
         rosterAllocator = new RosterAllocator(content, rosterPlanner);
-        rosterConfigurationValidator = new RosterConfigurationValidator(content, rosterPlanner);
+        rosterAnalysis = new RosterAnalysisService(rosterPlanner);
+        rosterConfigurationValidator = new RosterConfigurationValidator(content, rosterAnalysis);
         roleSynergyValidator = new RoleSynergyValidator(rosterPlanner, new RoleSynergyQueries(content, rosterPlanner));
         maps = new MapRepository(new MapStore(net.fabricmc.loader.api.FabricLoader.getInstance()
             .getConfigDir().resolve("veiled").resolve("maps"), validation), validation);
@@ -138,7 +142,7 @@ public final class GameManager {
                 "Repaired {} player data file(s) that referenced disposable Veiled runtime dimensions", repaired);
         }
         voice = new VoicePolicyService(server, observers);
-        sessions = new GameSessionFactory(server, hands, worldHost, MatchAuditStore.defaultStore(), voice, content);
+        sessions = new GameSessionFactory(server, hands, worldHost, MatchAuditStore.defaultStore(), voice, content, rosterAnalysis);
         editorRuntimes = new EditorRuntimeRegistry();
         var editorPublisher = new net.methanium.veiled.network.MapEditorViewPublisher(server, editorRuntimes);
         mapAdmin = new MapAdministrationService(new MapEditorService(maps, editorRuntimes, editorPublisher),
@@ -403,11 +407,12 @@ public final class GameManager {
             && !shutdown.hasPendingCleanup();
         if (canStart) {
             var map = waitingConfig().mapId() == null ? null : maps.get(waitingConfig().mapId());
-            var inputs = new StartCheckInputs(waitingConfig(), connections.waitingRosterSnapshot(), map,
-                map == null ? null : worldHost.templateState(map));
+            var inputs = new StartCheckInputs(waitingConfig(), connections.waitingRosterSnapshot(), map);
             // Configuration and roster edits invalidate immediately. Refresh external artifacts once a second.
             if (!inputs.equals(startCheckInputs) || server.getTickCount() - startCheckTick >= 20) {
-                startReady = checkStart().ready();
+                boolean templateAvailable = map != null
+                    && worldHost.templateState(map) == net.methanium.veiled.world.WorldState.AVAILABLE;
+                startReady = templateAvailable && checkStart().ready();
                 startCheckInputs = inputs;
                 startCheckTick = server.getTickCount();
             }
@@ -667,7 +672,6 @@ public final class GameManager {
             throw VeiledOperationException.translated("error.veiled.game.not_waiting_for_night_input");
         int forced = active.actions().forceResolveNightDecisions(playerId);
         forced += active.collectiveNightActions().forceResolveUnresolved(playerId);
-        active.actions().nightReady(playerId);
         active.audit("admin_force_night_player", playerId + ":decisions=" + forced);
         active.views().publishAll();
     }
@@ -726,6 +730,7 @@ public final class GameManager {
         try {
             shutdown.shutdown();
         } finally {
+            locatorPolicy.restore();
             voice.shutdown();
             worldHost.shutdown();
             net.methanium.veiled.voice.VeiledVoiceRouting.clear();

@@ -146,7 +146,7 @@ final class MatchStartupCoordinator {
         GameConfig effectiveConfig = manager.configuration.resolveGameConfig(map, manager.configuration.waitingConfig.gameOverrides());
         var parameters = net.methanium.veiled.game.MatchParameters.snapshot(effectiveConfig, rosterConfiguration);
         var setupPlan = net.methanium.veiled.game.core.CoreNextRoleSetup.planBeforeRoster(rosterConfiguration,
-            parameters, manager.content, participants.size(), matchSeed);
+            parameters, manager.content, participants.size(), matchSeed, manager.rosterPlanner);
         List<net.methanium.veiled.game.role.RoleDefinition> forcedRoles = setupPlan.publicHitmanContractRoleIds()
             .stream().map(manager.content::role).toList();
         RoleRoster preparedRoster = manager.rosterAllocator.allocate(
@@ -173,6 +173,7 @@ final class MatchStartupCoordinator {
         cancelPendingMatchStart = false;
         try {
             pending.prepare(manager.worldHost, map, () -> cancelPendingMatchStart, manager.server, prepared -> {
+                manager.locatorPolicy.prepare(prepared.world().level(), effectiveConfig.locatorBarMode());
                 var session = manager.sessions.create(matchId, effectiveConfig, rosterConfiguration,
                     participants, connectedParticipants, participantNames, prepared, preparedRoster, setupPlan, matchSeed);
                 for (var participant : session.players()) {

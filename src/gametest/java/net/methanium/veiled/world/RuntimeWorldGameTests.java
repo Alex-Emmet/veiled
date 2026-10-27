@@ -83,13 +83,16 @@ public final class RuntimeWorldGameTests {
         var server = helper.getLevel().getServer();
         String id = "failed-recovery-" + UUID.randomUUID();
         Path root = FabricLoader.getInstance().getGameDir().resolve("veiled-worlds/gametest/" + id);
-        Path blocked = Files.createDirectories(root.resolve("runtime/stale/blocked"));
-        Files.writeString(blocked.resolve("data"), "stale runtime");
-        var permissions = Files.getPosixFilePermissions(blocked);
-        Files.setPosixFilePermissions(blocked, java.util.Set.of());
+        var io = new WorldIoExecutor();
+        var release = new java.util.concurrent.CountDownLatch(1);
+        io.run(release::await);
         var backend = new MinecraftDynamicDimensionBackend(server, new MinecraftServerLevelLifecycle(server),
-            new WorldTemplateStore(root.resolve("templates")), root.resolve("runtime"));
+            new WorldTemplateStore(root.resolve("templates")), root.resolve("runtime"), io);
         try {
+            // Block recovery after storage initialization without relying on filesystem permissions.
+            Files.delete(root.resolve("runtime"));
+            Files.writeString(root.resolve("runtime"), "blocked runtime directory");
+            release.countDown();
             var clone = backend.cloneWorldAsync(new WorldSource.Generated("minecraft:overworld"), id);
             server.managedBlock(clone::isDone);
             if (!clone.isCompletedExceptionally() || !backend.diagnostics().recoveryState().equals("FAILED")
@@ -97,7 +100,7 @@ public final class RuntimeWorldGameTests {
                 throw new AssertionError("Failed recovery was reported as ready");
             helper.succeed();
         } finally {
-            Files.setPosixFilePermissions(blocked, permissions);
+            release.countDown();
             backend.shutdown();
         }
     }

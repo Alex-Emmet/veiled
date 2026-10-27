@@ -8,7 +8,6 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.methanium.veiled.client.ClientBookReferenceState;
 import net.methanium.veiled.client.ClientGameState;
-import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.server.ServerRuntime;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.MouseButtonInfo;
@@ -24,12 +23,12 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
                     client.getResourceManager(), List.of("en_us", locale), false));
                 for (int[] size : new int[][] {{320, 240}, {426, 240}, {640, 360}, {854, 480}}) {
                     var bounds = RoleBookLayout.calculate(size[0], size[1]).leftBody();
-                    for (var chapter : RoleArchetype.values()) {
-                        var roles = RoleBookRoleList.roles(reference, chapter);
+                    for (var chapter : RoleBookSection.values()) {
+                        var roles = chapter.entries(reference);
                         var pages = RoleBookRoleList.paginate(reference, roles, bounds, client.font);
                         if (pages.stream().mapToInt(List::size).sum() != roles.size()) throw new AssertionError("Pagination removed catalogue roles");
                         for (var page : pages) {
-                            int used = page.stream().mapToInt(role -> RoleBookRoleList.height(reference, role, client.font, bounds.width())).sum();
+                            int used = page.stream().mapToInt(role -> RoleBookRoleList.height(reference, role, client.font, bounds)).sum();
                             if (used > bounds.height()) throw new AssertionError("Eligibility labels overflow in " + locale + " at " + size[0] + "x" + size[1]
                                 + ", bounds " + bounds + ", used " + used + ", roles " + page.stream().map(role -> role.id()).toList());
                         }
@@ -76,8 +75,8 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
                     var reference = ClientBookReferenceState.view();
                     assertTranslatedRolePagination(client, reference);
                     var layout = (RoleBookLayout.Layout) field(screen, "bookLayout");
-                    for (var chapter : RoleArchetype.values()) {
-                        if (RoleBookRoleList.roles(reference, chapter).isEmpty()) throw new AssertionError("Missing waiting chapter " + chapter);
+                    for (var chapter : RoleBookSection.values()) {
+                        if (chapter.entries(reference).isEmpty()) throw new AssertionError("Missing waiting chapter " + chapter);
                         var marker = new RoleBookMarkerRenderer().bounds(layout.book(), chapter.ordinal(),
                             chapter == field(screen, "chapter"));
                         screen.mouseClicked(click(marker.left() + 1, marker.top() + 1), false);
@@ -121,11 +120,11 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
                         int y = top + (span.line() - scroll) * client.font.lineHeight + 1;
                         if (letters.actionAt(x, y) instanceof LetterAction.OpenRole role && role.roleId().equals("witch")) {
                             screen.mouseClicked(click(x, y), false);
-                            if (field(screen, "chapter") != RoleArchetype.ACCOMPLICE || !field(screen, "selectedRoleId").equals("witch")) {
+                            if (field(screen, "chapter") != RoleBookSection.ACCOMPLICE || !field(screen, "selectedRoleId").equals("witch")) {
                                 throw new AssertionError("Role link did not open Witch in its chapter");
                             }
                             @SuppressWarnings("unchecked")
-                            var pages = (List<List<net.methanium.veiled.network.view.RolePublicView>>) field(screen, "rolePages");
+                            var pages = (List<List<RoleBookSection.Entry>>) field(screen, "rolePages");
                             int page = (int) field(screen, "roleListPage");
                             if (pages.get(page).stream().noneMatch(candidate -> candidate.id().equals("witch"))) {
                                 throw new AssertionError("Linked role is not visible on the selected list page");
@@ -172,7 +171,7 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
                     var screen = (BookAndLetterScreen) client.gui.screen();
                     if (!field(screen, "selectedRoleId").equals("witch")) throw new AssertionError("Disabling a role removed it from the book");
                     @SuppressWarnings("unchecked")
-                    var rolePages = (List<List<net.methanium.veiled.network.view.RolePublicView>>) field(screen, "rolePages");
+                    var rolePages = (List<List<RoleBookSection.Entry>>) field(screen, "rolePages");
                     int selectedPage = (int) field(screen, "roleListPage");
                     if (rolePages.get(selectedPage).stream().noneMatch(role -> role.id().equals("witch")))
                         throw new AssertionError("Eligibility update moved the selected role off its visible page");

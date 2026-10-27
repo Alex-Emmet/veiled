@@ -30,6 +30,9 @@ final class DiagramInteractionController {
     private boolean directionPickerOpen;
     private ChoiceRequirement choiceRequirement = ChoiceRequirement.REQUIRED;
     private boolean existingDecision;
+    private boolean passed;
+    private AbilityTargetData confirmedTarget;
+    private boolean poAttack;
     private PendingOperation pendingOperation;
 
     DiagramInteractionController() { this(NetworkClientActionSink.INSTANCE); }
@@ -52,7 +55,8 @@ final class DiagramInteractionController {
     int selectedCount() { return targetSpec != null && targetSpec.kind() == TargetInputKind.GUESS_LIST ? guesses.size() : selectedPlayers.size(); }
     boolean canSubmit() {
         int count = selectedCount();
-        return targetSpec != null && count >= targetSpec.minimumPlayers() && count <= targetSpec.maximumPlayers();
+        return targetSpec != null && count >= Math.max(poAttack ? 1 : 0, targetSpec.minimumPlayers())
+            && count <= targetSpec.maximumPlayers();
     }
     boolean hasGuess(UUID id) { return guesses.stream().anyMatch(guess -> guess.player().equals(id)); }
     String guessedRole(UUID id) { return guesses.stream().filter(guess -> guess.player().equals(id)).map(PlayerRoleGuess::roleId).findFirst().orElse(null); }
@@ -68,6 +72,7 @@ final class DiagramInteractionController {
         guesses.stream().map(PlayerRoleGuess::player).forEach(players::add);
         AbilityTarget pending = pendingTarget();
         if (pending != null) {
+            players.clear();
             AbilityTargetData pendingData = AbilityTargetData.from(pending);
             players.addAll(pendingData.players());
             pendingData.guesses().stream().map(PlayerRoleGuess::player).forEach(players::add);
@@ -76,23 +81,37 @@ final class DiagramInteractionController {
             pendingSubmission(), targetSpec, Set.copyOf(players), rolePlayer, presentationId);
     }
 
-    void activate(AbilityView ability) {
+    void useAbility(AbilityView ability) {
+        if (pendingSubmission()) return;
+        if (ability.instanceId().equals(activeAbilityId()) && targetSpec != null
+                && (targetSpec.kind() == TargetInputKind.PLAYER_LIST || targetSpec.kind() == TargetInputKind.GUESS_LIST)) {
+            submitDraft();
+        } else activate(ability);
+    }
+    void activate(AbilityView ability) { activate(ability, true); }
+    void activate(AbilityView ability, boolean immediateInput) {
         reset();
         source = new InteractionSource.Ability(ability.instanceId());
         presentationId = ability.presentationId();
         targetSpec = ability.targetSpec();
+        poAttack = "po_kill".equals(ability.id());
         choiceRequirement = ability.choiceRequirement();
+        confirmedTarget = ability.selectedTarget();
         if (ability.selectedTarget() != null) { existingDecision = true; loadExisting(ability.selectedTarget()); }
-        else if (ability.nightDecisionState() == net.methanium.veiled.game.action.NightDecisionState.PASSED) existingDecision = true;
-        beginImmediateInputIfNeeded();
+        else if (ability.nightDecisionState() == net.methanium.veiled.game.action.NightDecisionState.PASSED) {
+            existingDecision = true;
+            passed = true;
+        }
+        if (immediateInput) beginImmediateInputIfNeeded();
     }
-    void activate(PendingPromptView prompt) {
+    void activate(PendingPromptView prompt) { activate(prompt, true); }
+    void activate(PendingPromptView prompt, boolean immediateInput) {
         reset();
         source = new InteractionSource.Prompt(prompt.promptId());
         presentationId = prompt.presentationId();
         targetSpec = prompt.targetSpec();
         choiceRequirement = prompt.choiceRequirement();
-        beginImmediateInputIfNeeded();
+        if (immediateInput) beginImmediateInputIfNeeded();
     }
     void activateNomination(TargetSpec spec) {
         reset();
@@ -115,8 +134,8 @@ final class DiagramInteractionController {
             }
             case ROLE -> rolePickerOpen = true;
             case GUESS_LIST -> {
-                boolean selected = hasGuess(playerId);
-                if (!selected && guesses.size() >= targetSpec.maximumPlayers()) return;
+                if (hasGuess(playerId)) { removeGuess(playerId); return; }
+                if (guesses.size() >= targetSpec.maximumPlayers()) return;
                 rolePlayer = playerId; rolePickerOpen = true;
             }
             case NONE, TEXT -> { }
@@ -153,12 +172,23 @@ final class DiagramInteractionController {
     void pass() {
         if (pendingSubmission()) return;
         if (source instanceof InteractionSource.Ability ability) {
+            if (passed) { clear(); return; }
             actions.passAbility(ability.abilityInstance());
             pendingOperation = new PendingOperation.Pass();
         } else if (source instanceof InteractionSource.Prompt prompt) {
             actions.skipPrompt(prompt.promptId());
             pendingOperation = new PendingOperation.Pass();
         }
+        if (pendingOperation instanceof PendingOperation.Pass) {
+            selectedPlayers.clear(); guesses.clear(); rolePlayer = null;
+            rolePickerOpen = false; directionPickerOpen = false;
+        }
+    }
+    void charge() {
+        if (!poAttack || targetSpec == null || targetSpec.kind() != TargetInputKind.PLAYER_LIST
+                || targetSpec.minimumPlayers() != 0 || targetSpec.maximumPlayers() != 1 || pendingSubmission()) return;
+        selectedPlayers.clear();
+        submit(new AbilityTarget.PlayerListTarget(List.of()));
     }
     void clear() {
         if (pendingSubmission() || !(source instanceof InteractionSource.Ability ability)) return;
@@ -169,7 +199,8 @@ final class DiagramInteractionController {
     void reconcile(PlayerGameView view) {
         if (source instanceof InteractionSource.Ability activeAbility) {
             AbilityView ability = view.abilities().stream().filter(value -> value.instanceId().equals(activeAbility.abilityInstance())).findFirst().orElse(null);
-            if (ability == null) { reset(); return; }
+            if (ability == null || ability.selectionLocked()) { reset(); return; }
+            confirmedTarget = ability.selectedTarget();
             if (pendingOperation instanceof PendingOperation.Pass) {
                 if (ability.nightDecisionState() == net.methanium.veiled.game.action.NightDecisionState.PASSED
                         || !ability.availableNow()) reset();
@@ -181,9 +212,15 @@ final class DiagramInteractionController {
                     && ability.nightDecisionState() != net.methanium.veiled.game.action.NightDecisionState.PASSED;
                 if (!cleared) return;
                 selectedPlayers.clear(); guesses.clear(); existingDecision = false;
+                passed = false;
                 rolePlayer = null; rolePickerOpen = false; directionPickerOpen = false;
                 pendingOperation = null;
                 if (!ability.availableNow()) reset();
+                else beginImmediateInputIfNeeded();
+                return;
+            }
+            if (ability.nightDecisionState() == net.methanium.veiled.game.action.NightDecisionState.PASSED) {
+                reset();
                 return;
             }
             AbilityTarget target = pendingTarget();
@@ -217,7 +254,11 @@ final class DiagramInteractionController {
             case null -> false;
         };
         if (!applies) return;
-        if (pendingOperation instanceof PendingOperation.Target target) restoreRejectedTarget(target.target());
+        if (source instanceof InteractionSource.Ability) {
+            selectedPlayers.clear(); guesses.clear(); rolePlayer = null;
+            rolePickerOpen = false; directionPickerOpen = false;
+            if (confirmedTarget != null) loadExisting(confirmedTarget);
+        } else if (pendingOperation instanceof PendingOperation.Target target) restoreRejectedTarget(target.target());
         pendingOperation = null;
     }
     private void beginImmediateInputIfNeeded() {
@@ -247,7 +288,7 @@ final class DiagramInteractionController {
     }
     private void reset() {
         source = null; targetSpec = null; presentationId = null; selectedPlayers.clear(); guesses.clear(); rolePlayer = null;
-        rolePickerOpen = false; directionPickerOpen = false; existingDecision = false; pendingOperation = null;
+        rolePickerOpen = false; directionPickerOpen = false; existingDecision = false; passed = false; confirmedTarget = null; pendingOperation = null; poAttack = false;
     }
 
     private AbilityTarget pendingTarget() {

@@ -33,6 +33,7 @@ public final class GameConfigs {
         b.maxEarlyEndCallsByPlayer = 1;
         b.earlyEndVoteTicks = seconds(5);
         b.defenderVoiceGain = 1.0D;
+        b.locatorBarMode = LocatorBarMode.DOTS;
         b.roleRules = net.methanium.veiled.config.role.CoreRoleRuleSettings.defaults();
         return b.build();
     }

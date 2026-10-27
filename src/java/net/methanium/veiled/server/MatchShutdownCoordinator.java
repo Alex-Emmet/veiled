@@ -86,6 +86,7 @@ final class MatchShutdownCoordinator {
         manager.observerCoordinator.evacuateMatch(finished.matchId());
         if (active.portalStates() != null) active.portalStates().release();
         if (active.portalAccess() != null) active.portalAccess().release();
+        manager.locatorPolicy.restore(active.runtimeMap().level());
         manager.worldHost.release(active.runtimeMap());
             manager.startup.activeMatch = null;
             manager.tabs.publish(true);
@@ -131,6 +132,7 @@ final class MatchShutdownCoordinator {
         DetachedMatchCleanup detached = pending.session == null ? null : pending.session.detachedShutdownCleanup();
         try {
             manager.observerCoordinator.evacuateMatch(pending.matchId);
+            manager.locatorPolicy.restore(pending.runtimeMap.level());
             manager.worldHost.release(pending.runtimeMap);
         } catch (RuntimeException exception) {
             return new FailedStartCleanupAttempt(false, appendFailure(failure, exception));

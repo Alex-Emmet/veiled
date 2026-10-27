@@ -11,6 +11,7 @@ public final class GameConfigBuilder {
     public int maxNominationsByPlayer, maxNominationsOfPlayer, maxEarlyEndCallsByPlayer;
     public long earlyEndVoteTicks;
     public double defenderVoiceGain;
+    public LocatorBarMode locatorBarMode = LocatorBarMode.DOTS;
     public net.methanium.veiled.config.role.RoleRuleConfig roleRules =
         net.methanium.veiled.config.role.CoreRoleRuleSettings.defaults();
     public void setRoleRule(String id, String raw) { roleRules = roleRules.with(id, raw); }
@@ -35,6 +36,7 @@ public final class GameConfigBuilder {
         b.maxEarlyEndCallsByPlayer = source.maxEarlyEndCallsByPlayer();
         b.earlyEndVoteTicks = source.earlyEndVoteTicks();
         b.defenderVoiceGain = source.defenderVoiceGain();
+        b.locatorBarMode = source.locatorBarMode();
         b.roleRules = source.roleRules();
         return b;
     }
@@ -47,7 +49,7 @@ public final class GameConfigBuilder {
             executionPositioningTicks, executionIntervalTicks, triggeredPromptTimeoutTicks,
             eventSplashTicks, votingPopupTicks,
             maxNominationsByPlayer, maxNominationsOfPlayer, maxEarlyEndCallsByPlayer, earlyEndVoteTicks,
-            defenderVoiceGain, roleRules);
+            defenderVoiceGain, locatorBarMode, roleRules);
         GameConfigValidator.validate(result);
         return result;
     }

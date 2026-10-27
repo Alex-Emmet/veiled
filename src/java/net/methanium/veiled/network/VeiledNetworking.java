@@ -31,6 +31,8 @@ public final class VeiledNetworking {
     private VeiledNetworking() {}
 
     public static void registerPayloadTypes() {
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.LocatorPresentationPayload.TYPE,
+            net.methanium.veiled.network.payload.LocatorPresentationPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.LobbyPresencePayload.TYPE,
             net.methanium.veiled.network.payload.LobbyPresencePayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.PlayerPresenceSnapshotPayload.TYPE,
@@ -53,6 +55,8 @@ public final class VeiledNetworking {
             net.methanium.veiled.network.payload.MatchClientLoadingPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.MatchClientReadyPayload.TYPE,
             net.methanium.veiled.network.payload.MatchClientReadyPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.MatchClockPayload.TYPE,
+            net.methanium.veiled.network.payload.MatchClockPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.PublicMatchViewPayload.TYPE,
             net.methanium.veiled.network.payload.PublicMatchViewPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.PrivatePlayerViewPayload.TYPE,

@@ -20,6 +20,11 @@ final class GameSettingText {
         return "setting.veiled." + snakeCase(definition.id());
     }
 
+    static Component choice(GameSettingDefinition definition, String value) {
+        return Component.translatable("setting.veiled." + snakeCase(definition.id()) + "."
+            + value.toLowerCase(Locale.ROOT));
+    }
+
     static Optional<Component> tooltip(GameSettingDefinition definition) {
         MutableComponent result = Component.empty();
         String semanticKey = labelKey(definition) + ".tooltip";

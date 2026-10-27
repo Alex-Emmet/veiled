@@ -6,9 +6,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import net.methanium.veiled.client.ClientBookReferenceState;
 import net.methanium.veiled.client.ClientGameState;
 import net.methanium.veiled.client.VeiledKeyMappings;
-import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.network.view.BookReferenceView;
-import net.methanium.veiled.network.view.RolePublicView;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.ImageButton;
@@ -40,9 +38,9 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
     private final EnvelopeDock envelopes = new EnvelopeDock(presentation);
     private List<LetterModel> letterModels = List.of();
     private LetterKind initialLetter;
-    private RoleArchetype chapter = RoleArchetype.VILLAGER;
+    private RoleBookSection chapter = RoleBookSection.TERMINOLOGY;
     private RoleBookLayout.Layout bookLayout;
-    private List<List<RolePublicView>> rolePages = List.of();
+    private List<List<RoleBookSection.Entry>> rolePages = List.of();
     private RoleBookDetailRenderer.Pages detailPages;
     private int roleListPage;
     private int detailPage;
@@ -78,7 +76,7 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
         var view = ClientBookReferenceState.view();
         if (view == null) return;
         ensureSelection(view);
-        rolePages = RoleBookRoleList.paginate(view, RoleBookRoleList.roles(view, chapter), bookLayout.leftBody(), font);
+        rolePages = RoleBookRoleList.paginate(view, chapter.entries(view), bookLayout.leftBody(), font);
         if (followSelectedRole) {
             for (int page = 0; page < rolePages.size(); page++) {
                 if (rolePages.get(page).stream().anyMatch(role -> role.id().equals(selectedRoleId))) { roleListPage = page; break; }
@@ -88,7 +86,7 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
         roleListPage = Math.clamp(roleListPage, 0, rolePages.size() - 1);
         addRoleListWidgets();
         addNavigation(bookLayout.leftPage(), roleListPage, rolePages.size(), false);
-        RolePublicView selected = selectedRole(view);
+        var selected = selectedRole(view);
         if (selected != null) {
             detailPages = detailRenderer.paginate(font, selected, bookLayout.rightBody());
             detailPage = Math.clamp(detailPage, 0, detailPages.body().size() - 1);
@@ -187,18 +185,18 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
 
     private void ensureSelection(BookReferenceView view) {
         var selected = selectedRole(view);
-        if (selected != null && selected.archetype().equals(chapter.name())) return;
-        selectedRoleId = RoleBookRoleList.roles(view, chapter).stream().findFirst().map(RolePublicView::id).orElse(null);
+        if (selected != null) return;
+        selectedRoleId = chapter.entries(view).getFirst().id();
         roleListPage = 0;
         detailPage = 0;
     }
 
-    private RolePublicView selectedRole(BookReferenceView view) {
-        return view.roles().stream()
+    private RoleBookSection.Entry selectedRole(BookReferenceView view) {
+        return chapter.entries(view).stream()
             .filter(role -> role.id().equals(selectedRoleId)).findFirst().orElse(null);
     }
 
-    private void selectChapter(RoleArchetype next) {
+    private void selectChapter(RoleBookSection next) {
         if (chapter == next) return;
         playPageTurnSound();
         chapter = next;
@@ -212,12 +210,12 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
         var reference = ClientBookReferenceState.view();
         if (reference == null) return;
         var role = reference.roles().stream().filter(candidate -> candidate.id().equals(roleId)).findFirst().orElse(null);
-        if (role == null) return;
+        if (role == null && !roleId.startsWith("term:")) return;
         playPageTurnSound();
-        chapter = RoleArchetype.valueOf(role.archetype());
-        selectedRoleId = role.id();
+        chapter = role == null ? RoleBookSection.TERMINOLOGY : RoleBookSection.valueOf(role.archetype());
+        selectedRoleId = roleId;
         detailPage = 0;
-        var pages = RoleBookRoleList.paginate(reference, RoleBookRoleList.roles(reference, chapter), bookLayout.leftBody(), font);
+        var pages = RoleBookRoleList.paginate(reference, chapter.entries(reference), bookLayout.leftBody(), font);
         for (int page = 0; page < pages.size(); page++) {
             if (pages.get(page).stream().anyMatch(candidate -> candidate.id().equals(roleId))) {
                 roleListPage = page;
@@ -225,6 +223,10 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
             }
         }
         rebuildWidgets();
+    }
+
+    void openTerm(String termId) {
+        openRole("term:" + termId);
     }
 
     private void selectRole(String roleId) {
@@ -243,9 +245,10 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
         if (bounds.width() == 0 || bounds.height() == 0) return;
         int y = bounds.top();
         for (var role : rolePages.get(roleListPage)) {
-            Component label = RoleBookRoleList.label(ClientBookReferenceState.view(), role, role.id().equals(selectedRoleId), bounds.width());
-            int textHeight = font.split(label, bounds.width()).size() * font.lineHeight;
-            var button = addRenderableWidget(new PlainTextButton(bounds.left(), y, bounds.width(), textHeight,
+            Component label = RoleBookRoleList.label(ClientBookReferenceState.view(), role, role.id().equals(selectedRoleId), font, bounds);
+            int inset = role.sectionHeader() ? Math.min(4, bounds.width() - 1) : 0;
+            int textHeight = font.split(label, Math.max(1, bounds.width() - inset)).size() * font.lineHeight;
+            var button = addRenderableWidget(new PlainTextButton(bounds.left() + inset, y, bounds.width() - inset, textHeight,
                 label, ignored -> selectRole(role.id()), font) {
                 @Override
                 public void playDownSound(SoundManager soundManager) {
@@ -254,16 +257,19 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
 
                 @Override
                 public void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-                    Component text = isHoveredOrFocused()
+                    Component text = !role.sectionHeader() && isHoveredOrFocused()
                         ? getMessage().copy().withStyle(ChatFormatting.UNDERLINE) : getMessage();
                     RoleBookTextRenderer.drawWrapped(graphics, font, text, getX(), getY(), getWidth());
                 }
             });
-            var eligibility = RoleBookEligibility.of(ClientBookReferenceState.view(), role.id());
-            button.setTooltip(Tooltip.create(net.methanium.veiled.client.VeiledRoleText.roleName(role).copy()
-                .append(eligibility.suffix(false)).append("\n").append(eligibility.tooltip())
-                .append("\n").append(Component.translatable("tooltip.veiled.role.open"))));
-            y += RoleBookRoleList.height(ClientBookReferenceState.view(), role, font, bounds.width());
+            if (role.sectionHeader()) button.active = false;
+            if (role.role() != null) {
+                var eligibility = RoleBookEligibility.of(ClientBookReferenceState.view(), role.id());
+                button.setTooltip(Tooltip.create(role.title().copy()
+                    .append(eligibility.suffix(false)).append("\n").append(eligibility.tooltip())
+                    .append("\n").append(Component.translatable("tooltip.veiled.role.open"))));
+            }
+            y += RoleBookRoleList.height(ClientBookReferenceState.view(), role, font, bounds);
         }
     }
 
@@ -318,9 +324,9 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
             if (hint != null) graphics.setComponentTooltipForNextFrame(font,
                 List.of(Component.translatable(hint)), mouseX, mouseY);
         }
-        RoleArchetype hoveredChapter = markerRenderer.at(bookLayout.book(), chapter, mouseX, mouseY);
+        RoleBookSection hoveredChapter = markerRenderer.at(bookLayout.book(), chapter, mouseX, mouseY);
         if (!overEnvelope && hoveredLetter == null && hoveredChapter != null) graphics.setComponentTooltipForNextFrame(font,
-            List.of(Component.translatable("archetype.veiled." + hoveredChapter.name().toLowerCase(java.util.Locale.ROOT))), mouseX, mouseY);
+            List.of(hoveredChapter.title()), mouseX, mouseY);
         if (overEnvelope) {
             var model = letterModels.stream().filter(candidate -> candidate.id().equals(envelopeId)).findFirst().orElseThrow();
             var tooltip = new java.util.ArrayList<Component>();
@@ -363,6 +369,7 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
             if (action != null) {
                 switch (action) {
                     case LetterAction.OpenRole role -> openRole(role.roleId());
+                    case LetterAction.OpenTerm term -> openTerm(term.termId());
                     case LetterAction.OpenGrimoire grimoire -> {
                         playPageTurnSound();
                         minecraft.gui.setScreen(new GrimoireScreen(this, grimoire.entries()));

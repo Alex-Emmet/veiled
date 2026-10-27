@@ -22,6 +22,11 @@ public final class CoreNextRoleSetup {
 
     public static MatchSetupPlan planBeforeRoster(RosterConfiguration configuration, MatchParameters parameters,
             ContentCatalog content, int playerCount, long matchSeed) {
+        return planBeforeRoster(configuration, parameters, content, playerCount, matchSeed, new RosterPlanner(content));
+    }
+
+    public static MatchSetupPlan planBeforeRoster(RosterConfiguration configuration, MatchParameters parameters,
+            ContentCatalog content, int playerCount, long matchSeed, RosterPlanner planner) {
         if (!configuration.possibleRoleIds().contains("hitman")
                 || !parameters.roleRules().get(CoreRoleRuleSettings.HITMAN_PUBLIC_TARGET_LIST)) {
             return MatchSetupPlan.empty();
@@ -30,24 +35,20 @@ public final class CoreNextRoleSetup {
         List<RoleDefinition> candidates = configuration.possibleRoleIds().stream().map(content::role)
             .filter(role -> role.archetype() == RoleArchetype.VILLAGER || role.archetype() == RoleArchetype.BURDENER)
             .toList();
-        List<RoleDefinition> contract = findPublicContract(configuration, content, playerCount,
-            new GameRandom(RandomDomain.PUBLIC_ROSTER_SETUP.seed(matchSeed)).shuffled(candidates), length);
+        List<RoleDefinition> contract;
+        try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
+                net.methanium.veiled.debug.performance.PerformanceStage.ROSTER_CONTRACT_SEARCH)) {
+            contract = findPublicContract(configuration, planner, playerCount,
+                new GameRandom(RandomDomain.PUBLIC_ROSTER_SETUP.seed(matchSeed)).shuffled(candidates), length, 0, new ArrayList<>());
+        }
         if (contract == null) throw new IllegalStateException("No feasible public Hitman contract can be generated");
         return new MatchSetupPlan(contract.stream().map(RoleDefinition::id).toList());
     }
 
-    private static List<RoleDefinition> findPublicContract(RosterConfiguration configuration, ContentCatalog content,
-            int playerCount, List<RoleDefinition> candidates, int length) {
-        return findPublicContract(configuration, new RosterPlanner(content), playerCount, candidates, length, 0,
-            new ArrayList<>());
-    }
-
     private static List<RoleDefinition> findPublicContract(RosterConfiguration configuration, RosterPlanner planner,
             int playerCount, List<RoleDefinition> candidates, int length, int start, List<RoleDefinition> chosen) {
-        if (chosen.size() == length) {
-            return planner.findWithForcedRoles(configuration, playerCount, chosen).isPresent()
-                ? List.copyOf(chosen) : null;
-        }
+        if (planner.findWithForcedRoles(configuration, playerCount, chosen).isEmpty()) return null;
+        if (chosen.size() == length) return List.copyOf(chosen);
         int stillNeeded = length - chosen.size();
         for (int index = start; index <= candidates.size() - stillNeeded; index++) {
             chosen.add(candidates.get(index));

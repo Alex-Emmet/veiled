@@ -99,18 +99,21 @@ class FailedAbilityEffectSemanticsTest {
     }
 
     @Test
-    void poisonedEmptySuccessConsumesWithoutFailureFeedback() {
-        var session = TestSessionFactory.createConfiguredRoles("imp", "monk", "saint");
+    void poisonedMechanicalAbilityResolvesAndConsumesWithoutFailureFeedback() {
+        var session = TestSessionFactory.createConfiguredRoles("monk", "imp", "saint");
         var actor = session.players().getFirst();
         var definition = RuleResolutionBudgetTest.definition("empty", AbilityTrigger.ACTIVE_NIGHT,
-            (context, intent, output) -> { fail("Poisoned NO_EFFECT must not execute role code"); return false; });
+            (context, intent, output) -> {
+                output.protect(new ProtectionEffect(intent.actorId(), intent.actorId(), "empty"));
+                return true;
+            });
         var ability = new AbilityInstance(definition);
         actor.abilities().add(ability);
         TestSessionFactory.applyStatus(session, new StatusApplication(actor.id(), actor.id(), CoreStatuses.POISONED,
             0, new StatusLifetime.SourceDeath()));
         var result = new AbilityExecutor(session).execute(new AbilityIntent(actor.id(), ability.instanceId(), new AbilityTarget.NoTarget()), null);
         assertTrue(result.successful());
-        assertFalse(result.effects().hasGameplayEffects());
+        assertEquals(1, result.effects().protections().size());
         assertEquals(0, ability.usesRemaining());
         session.effects().apply(List.of(result), DeathCause.ABILITY);
         assertTrue(session.auditEntries().stream().noneMatch(entry -> entry.type().equals("private_ability_feedback")));

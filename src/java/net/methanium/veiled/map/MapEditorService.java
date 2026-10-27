@@ -19,6 +19,10 @@ public final class MapEditorService {
     private final Map<String, MapEditorWorkspace> workspaces = new HashMap<>();
     private final Map<UUID, net.methanium.veiled.map.validation.ValidationReport> publishedValidation = new HashMap<>();
     private final Map<UUID, Long> publishedWorldRevisions = new HashMap<>();
+    private record CachedValidation(long draftRevision, long worldRevision, RuntimeMap runtime, long checkedTick,
+            MapDefinition definition, List<net.methanium.veiled.map.validation.ValidationIssue> compilationIssues,
+            ValidationReport report) {}
+    private final Map<UUID, CachedValidation> validationCache = new HashMap<>();
     private final MapRepository maps;
     private final EditorRuntimeRegistry editorWorlds;
     private final MapEditorListener listener;
@@ -125,6 +129,7 @@ public final class MapEditorService {
 
     public synchronized MapDefinition prepareSave(ServerPlayer admin) {
         MapDefinition map = prepareDraftSave(admin);
+        validationCache.remove(admin.getUUID());
         var report = validation(map, admin.getUUID());
         if (!report.valid()) {
             throw VeiledOperationException.validation("error.veiled.map.publish_blocked", report.issues());
@@ -310,19 +315,35 @@ public final class MapEditorService {
     public synchronized net.methanium.veiled.map.validation.ValidationReport validationReport(ServerPlayer admin) {
         MapDraft draft = editing(admin.getUUID());
         if (draft == null) throw VeiledOperationException.translated("error.veiled.map.no_edit_in_progress");
+        validationCache.remove(admin.getUUID());
         var report = validation(draft.build(), admin.getUUID());
         publishChanged(admin.getUUID());
         return report;
     }
 
     private net.methanium.veiled.map.validation.ValidationReport validation(MapDefinition definition, UUID administrator) {
-        var issues = new java.util.ArrayList<>(maps.validateDefinition(definition).issues());
         RuntimeMap runtime = editorWorlds.get(administrator);
-        if (runtime != null) issues.addAll(new net.methanium.veiled.map.validation.MapWorldValidator().validate(definition, runtime.level()).issues());
         var workspace = workspaceFor(administrator);
-        if (workspace != null) issues.addAll(workspace.compilationIssues(
-            workspace.document().draftRevision(), editorWorlds.worldRevision(administrator)));
-        return new net.methanium.veiled.map.validation.ValidationReport(issues);
+        long draftRevision = workspace == null ? -1 : workspace.document().draftRevision();
+        long worldRevision = editorWorlds.worldRevision(administrator);
+        var compilation = workspace == null ? List.<net.methanium.veiled.map.validation.ValidationIssue>of()
+            : workspace.compilationIssues(draftRevision, worldRevision);
+        long tick = runtime == null ? 0 : runtime.level().getServer().getTickCount();
+        var previous = validationCache.get(administrator);
+        if (previous != null && previous.draftRevision() == draftRevision
+                && previous.runtime() == runtime && previous.worldRevision() == worldRevision
+                && previous.definition().equals(definition) && previous.compilationIssues().equals(compilation)
+                && tick - previous.checkedTick() < 200) return previous.report();
+        try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
+                net.methanium.veiled.debug.performance.PerformanceStage.MAP_EDITOR_VALIDATE)) {
+            var issues = new java.util.ArrayList<>(maps.validateDefinition(definition).issues());
+            if (runtime != null) issues.addAll(new net.methanium.veiled.map.validation.MapWorldValidator().validate(definition, runtime.level()).issues());
+            issues.addAll(compilation);
+            var report = new ValidationReport(issues);
+            validationCache.put(administrator, new CachedValidation(draftRevision, worldRevision, runtime, tick,
+                definition, compilation, report));
+            return report;
+        }
     }
 
     public synchronized void abandon(UUID administrator) {
@@ -506,10 +527,16 @@ public final class MapEditorService {
 
     public synchronized void refreshWorldValidation() {
         for (var entry : sessions.entrySet()) {
-            if (editorWorlds.get(entry.getKey()) == null) continue;
+            var runtime = editorWorlds.get(entry.getKey());
+            if (runtime == null) continue;
+            var cached = validationCache.get(entry.getKey());
+            long worldRevision = editorWorlds.worldRevision(entry.getKey());
+            var document = entry.getValue().document();
+            if (cached != null && cached.runtime() == runtime && cached.draftRevision() == document.draftRevision()
+                    && cached.worldRevision() == worldRevision && runtime.level().getServer().getTickCount() - cached.checkedTick() < 200
+                    && cached.compilationIssues().equals(entry.getValue().workspace().compilationIssues(document.draftRevision(), worldRevision))) continue;
             var current = validation(entry.getValue().document().draft().build(), entry.getKey());
             var previous = publishedValidation.get(entry.getKey());
-            long worldRevision = editorWorlds.worldRevision(entry.getKey());
             if (previous == null || !previous.issues().equals(current.issues())
                     || publishedWorldRevisions.getOrDefault(entry.getKey(), -1L) != worldRevision) {
                 entry.getValue().document().refreshPresentation();
@@ -531,6 +558,7 @@ public final class MapEditorService {
     }
 
     private void notifyClosed(UUID administrator, UUID sessionId) {
+        validationCache.remove(administrator);
         publishedWorldRevisions.remove(administrator);
         publishedValidation.remove(administrator);
         notifySafely("closed", administrator, () -> listener.closed(administrator, sessionId));

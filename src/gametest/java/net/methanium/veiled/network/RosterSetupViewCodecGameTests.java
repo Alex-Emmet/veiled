@@ -23,7 +23,7 @@ public final class RosterSetupViewCodecGameTests {
         RolePublicView role = new RolePublicView("test", "role.test.name", "role.test.timing",
             "role.test.ability", "role.test.after_death", "GOOD", "VILLAGER", 2, 4, 3);
         RosterSetupView original = new RosterSetupView(42L, "auto_standard", 10,
-            List.of(new RosterPresetOptionView("auto_standard", true, 5, 15)),
+            List.of(new RosterPresetOptionView("auto_standard", true, List.of(5, 10, 15))),
             List.of(new RoleSetupArchetypeView("VILLAGER", 6, 11)),
             List.of(new RoleSetupEntryView(role, true, false, false)),
             List.of(new RoleSetupIssueView(RoleSetupIssueSeverity.ERROR, "roster.player_count", List.of("6", "5")),

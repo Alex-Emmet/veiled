@@ -35,6 +35,7 @@ public final class GameConfigResolver {
             value(overrides.maxEarlyEndCallsByPlayer(), defaults.maxEarlyEndCallsByPlayer()),
             value(overrides.earlyEndVoteTicks(), defaults.earlyEndVoteTicks()),
             value(overrides.defenderVoiceGain(), defaults.defenderVoiceGain()),
+            overrides.locatorBarMode() == null ? defaults.locatorBarMode() : overrides.locatorBarMode(),
             resolveRoleRules(defaults.roleRules(), overrides.roleRules()));
     }
 

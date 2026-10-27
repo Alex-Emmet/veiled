@@ -39,12 +39,26 @@ import net.methanium.veiled.network.view.PublicActionView;
 import net.methanium.veiled.network.view.RolePublicView;
 
 public final class PlayerViewService {
+    private GameSession publicActionSession;
+    private int publicActionRevision = -1;
+    private List<PublicActionView> publicActions = List.of();
+    private final java.util.Map<RoleDefinition, RolePublicView> roleViews = new java.util.HashMap<>();
+    private net.methanium.veiled.game.RoleRuleValues cachedPublicRules;
+    private List<String> cachedPublicTargets;
+    private net.methanium.veiled.network.view.PublicMatchParametersView cachedPublicParameters;
     public PlayerGameView build(GameSession session, UUID viewerId) {
         var shared = buildPublic(session, 0);
         return buildPrivate(session, viewerId, 0, shared).combine(shared);
     }
 
     public net.methanium.veiled.network.view.PublicMatchView buildPublic(GameSession session, long revision) {
+        if (publicActionSession != session || publicActionRevision != session.ledger().publicActionRevision()) {
+            publicActions = List.copyOf(session.ledger().publicActions().stream().map(record -> new PublicActionView(
+                record.round(), record.tick(), record.actor(), ActionPresentationRegistry.presentationIdForAbility(record.abilityId()),
+                net.methanium.veiled.network.view.PublicActionKind.PLAYER_ACTION, AbilityTargetData.from(record.target()))).toList());
+            publicActionSession = session;
+            publicActionRevision = session.ledger().publicActionRevision();
+        }
         List<PlayerPublicView> players = session.players().stream()
             .map(player -> new PlayerPublicView(
                 player.id(), session.playerName(player.id()),
@@ -53,9 +67,7 @@ public final class PlayerViewService {
             )).toList();
         return new net.methanium.veiled.network.view.PublicMatchView(session.matchId().value(), revision, session.currentTick(),
             session.phase(), session.round(), session.meeting().state() == MeetingState.VOTING ? 0 : session.phaseTicksRemaining(),
-            players, session.ledger().publicActions().stream().map(record -> new PublicActionView(
-                record.round(), record.tick(), record.actor(), ActionPresentationRegistry.presentationIdForAbility(record.abilityId()),
-                net.methanium.veiled.network.view.PublicActionKind.PLAYER_ACTION, AbilityTargetData.from(record.target()))).toList(),
+            players, publicActions,
             rosterConfiguration(session), publicParameters(session),
             new net.methanium.veiled.network.view.TableLayoutView(session.map().playerSlots().size(), session.meeting().executionSlotCount()),
             new MeetingPublicView(session.meeting().state(), session.meeting().currentNominee(), session.meeting().boardOccupants(),
@@ -80,7 +92,7 @@ public final class PlayerViewService {
             session.matchId().value(),
             revision, shared.revision(), session.currentTick(),
             viewer.id(),
-            RoleViewProjector.project(role), role.winRules().stream().map(value -> value.descriptionTranslationKey()).toList(),
+            roleViews.computeIfAbsent(role, RoleViewProjector::project), role.winRules().stream().map(value -> value.descriptionTranslationKey()).toList(),
             viewer.alive(), session.actions().nightReady(viewer.id()),
             viewer.voting().deadYesVotesRemaining(),
             java.util.stream.Stream.concat(
@@ -133,8 +145,13 @@ public final class PlayerViewService {
                 .orElseThrow(() -> new IllegalStateException("Public Hitman contract was not initialized"))
                 .targetRoleIds();
         }
-        return new net.methanium.veiled.network.view.PublicMatchParametersView(
+        if (cachedPublicParameters != null && rules.equals(cachedPublicRules) && targets.equals(cachedPublicTargets))
+            return cachedPublicParameters;
+        cachedPublicParameters = new net.methanium.veiled.network.view.PublicMatchParametersView(
             net.methanium.veiled.game.core.CoreRolePublicRules.resolve(rules), targets);
+        cachedPublicRules = rules;
+        cachedPublicTargets = targets;
+        return cachedPublicParameters;
     }
 
     private List<String> privateHitmanContract(GameSession session, GamePlayer viewer) {
@@ -186,7 +203,8 @@ public final class PlayerViewService {
         boolean manual = ability.definition().actionWindow() != ActionWindow.NONE;
         boolean selectionLocked = ability.definition().actionWindow() == ActionWindow.NIGHT
             && session.actions().nightSelectionLocked(viewer.id());
-        boolean available = manual && !completedImmediateNightDecision && ability.hasUses()
+        boolean editingExisting = selected != null && !completedImmediateNightDecision && !selectionLocked;
+        boolean available = manual && !completedImmediateNightDecision && (ability.hasUses() || editingExisting)
             && lifeAllowed(viewer, ability.definition().ownerLifePolicy())
             && ActionWindowRules.allows(session, ability.definition().actionWindow())
             && !selectionLocked
@@ -202,7 +220,7 @@ public final class PlayerViewService {
             selected == null ? null : AbilityTargetData.from(selected),
             ability.definition().choiceRequirement(),
             decisionState,
-            selectionLocked, manual, available
+            selectionLocked, manual, available, session.actions().autoPassSecondsRemaining(ability.instanceId())
         );
     }
 

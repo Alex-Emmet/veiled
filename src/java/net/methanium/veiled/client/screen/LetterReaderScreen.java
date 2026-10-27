@@ -63,6 +63,9 @@ final class LetterReaderScreen extends VeiledSubScreen {
                             || event.x() < body().left() + span.x() || event.x() >= body().left() + span.x() + span.width()) continue;
                     if (span.action() instanceof LetterAction.OpenRole role) {
                         ClientBookReferenceState.role(role.roleId()).ifPresent(view -> minecraft.gui.setScreen(new RoleInfoScreen(this, view)));
+                    } else if (span.action() instanceof LetterAction.OpenTerm term) {
+                        minecraft.gui.setScreen(parent);
+                        parent.openTerm(term.termId());
                     } else if (span.action() instanceof LetterAction.OpenGrimoire grimoire) {
                         minecraft.gui.setScreen(new GrimoireScreen(this, grimoire.entries()));
                     }

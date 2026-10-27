@@ -13,6 +13,7 @@ public final class RoleService {
 
     public net.methanium.veiled.game.event.GameEvent.RoleChanged transform(UUID playerId, RoleDefinition newRole) {
         var player = session.player(playerId);
+        for (AbilityInstance ability : player.abilities()) session.actions().invalidateAbility(ability.instanceId());
         String previous = player.role().definition().id();
         player.role().setCurrentDefinition(newRole);
         player.role().setApparentDefinition(newRole);

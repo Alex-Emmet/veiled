@@ -31,17 +31,45 @@ final class RoleBookRoleList {
         return label.append(eligibility.suffix(width < 80));
     }
 
-    static int height(BookReferenceView view, RolePublicView role, Font font, int width) {
-        // Measure the selected style on every row so selecting a wrapped name cannot overflow the page.
-        return font.split(label(view, role, true, width), Math.max(1, width)).size() * font.lineHeight + RoleBookLayout.SCREEN_MARGIN / 4;
+    static Component label(BookReferenceView view, RoleBookSection.Entry entry, boolean selected, Font font, UiRect bounds) {
+        if (entry.sectionHeader()) {
+            return Component.literal("  ").append(entry.title().copy().withStyle(ChatFormatting.DARK_PURPLE, ChatFormatting.BOLD))
+                .withStyle(style -> style.withoutShadow());
+        }
+        var label = entry.role() != null ? label(view, entry.role(), selected, bounds.width()).copy() : entry.title().copy();
+        if (entry.role() == null) {
+            if (selected) label.withStyle(ChatFormatting.BOLD);
+            if (selected && bounds.width() >= 80) label = Component.literal("› ").withStyle(ChatFormatting.DARK_GRAY).append(label);
+        }
+        int maxLines = Math.max(1, (bounds.height() - RoleBookLayout.SCREEN_MARGIN / 4) / font.lineHeight);
+        String full = label.getString();
+        int length = full.length();
+        while (length > 0 && font.split(label, Math.max(1, bounds.width())).size() > maxLines) {
+            length = full.offsetByCodePoints(length, -1);
+            label = Component.literal(full.substring(0, length) + "…").setStyle(label.getStyle());
+        }
+        return label.withStyle(style -> style.withoutShadow());
     }
 
-    static List<List<RolePublicView>> paginate(BookReferenceView view, List<RolePublicView> roles, UiRect bounds, Font font) {
-        List<List<RolePublicView>> pages = new ArrayList<>();
-        List<RolePublicView> current = new ArrayList<>();
+    static int height(BookReferenceView view, RoleBookSection.Entry entry, Font font, UiRect bounds) {
+        // Measure the selected style so selecting a wrapped name cannot overflow the page.
+        return Math.min(bounds.height(), font.split(label(view, entry, !entry.sectionHeader(), font, bounds), Math.max(1, bounds.width())).size()
+            * font.lineHeight + RoleBookLayout.SCREEN_MARGIN / 4);
+    }
+
+    static List<List<RoleBookSection.Entry>> paginate(BookReferenceView view, List<RoleBookSection.Entry> roles, UiRect bounds, Font font) {
+        List<List<RoleBookSection.Entry>> pages = new ArrayList<>();
+        List<RoleBookSection.Entry> current = new ArrayList<>();
         int used = 0;
-        for (RolePublicView role : roles) {
-            int height = height(view, role, font, bounds.width());
+        for (int index = 0; index < roles.size(); index++) {
+            var role = roles.get(index);
+            int height = height(view, role, font, bounds);
+            if (role.sectionHeader() && index + 1 < roles.size() && !current.isEmpty()
+                && used + height + height(view, roles.get(index + 1), font, bounds) > bounds.height()) {
+                pages.add(List.copyOf(current));
+                current.clear();
+                used = 0;
+            }
             if (!current.isEmpty() && used + height > bounds.height()) {
                 pages.add(List.copyOf(current));
                 current.clear();

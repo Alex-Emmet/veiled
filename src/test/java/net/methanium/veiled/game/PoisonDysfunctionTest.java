@@ -17,8 +17,9 @@ import net.methanium.veiled.game.status.StatusLifetime;
 
 class PoisonDysfunctionTest {
     @Test
-    void poisonSuppressesMechanicalAbilities() {
+    void poisonDoesNotSuppressInstigatorKills() {
         var session = TestSessionFactory.createConfiguredRoles("imp", "monk", "saint");
+        session.advanceRound();
         var imp = session.players().stream().filter(player -> player.role().definition().id().equals("imp"))
             .findFirst().orElseThrow();
         var monk = session.players().stream().filter(player -> player.role().definition().id().equals("monk"))
@@ -31,7 +32,8 @@ class PoisonDysfunctionTest {
         var resolution = new AbilityExecutor(session).execute(new AbilityIntent(imp.id(), ability.instanceId(),
             new AbilityTarget.PlayerTarget(monk.id())), null);
 
-        assertTrue(resolution.effects().lethalAttempts().isEmpty());
+        assertTrue(resolution.successful());
+        assertEquals(1, resolution.effects().lethalAttempts().size());
         assertTrue(monk.alive());
     }
 
@@ -57,7 +59,7 @@ class PoisonDysfunctionTest {
     }
 
     @Test
-    void poisonedAdderDoesNotCommitItsDelayedAttack() {
+    void poisonedAdderStillCommitsItsDelayedAttack() {
         var session = TestSessionFactory.createConfiguredRoles("adder", "monk", "saint");
         var adder = session.players().stream().filter(player -> player.role().definition().id().equals("adder"))
             .findFirst().orElseThrow();
@@ -72,10 +74,10 @@ class PoisonDysfunctionTest {
             new AbilityTarget.PlayerTarget(target.id())), null);
 
         assertTrue(resolution.successful());
-        assertTrue(resolution.effects().statusApplications().isEmpty());
-        assertTrue(resolution.effects().scheduledLethals().isEmpty());
+        assertEquals(1, resolution.effects().statusApplications().size());
+        assertEquals(1, resolution.effects().scheduledLethals().size());
         session.applyAbilityResolutions(java.util.List.of(resolution));
-        assertTrue(session.committedEffects().scheduledLethals().isEmpty());
+        assertEquals(1, session.committedEffects().scheduledLethals().size());
     }
 
     @Test

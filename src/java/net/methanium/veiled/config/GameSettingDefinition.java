@@ -5,6 +5,7 @@ import java.util.Optional;
 public interface GameSettingDefinition {
     String id();
     GameSettingType type();
+    default java.util.List<String> allowedValues() { return java.util.List.of(); }
     GameSettingSection section();
     Optional<String> ownerRoleId();
     Object configuredValue(GameConfig config);

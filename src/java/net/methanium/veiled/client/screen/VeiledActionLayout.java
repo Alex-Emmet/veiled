@@ -1,9 +1,11 @@
 package net.methanium.veiled.client.screen;
 
+import java.util.ArrayList;
+import java.util.List;
+
 final class VeiledActionLayout {
-    static final int ACTION_SIZE = 18;
-    static final int ACTION_GAP = 3;
-    static final int ACTION_COLUMNS = 3;
+    static final int ACTION_HEIGHT = 20;
+    static final int ACTION_GAP = 4;
     static final int CONTEXT_WIDTH = 72;
     static final int CONTEXT_HEIGHT = 20;
     static final int CONTEXT_GAP = 4;
@@ -11,26 +13,49 @@ final class VeiledActionLayout {
 
     private VeiledActionLayout() {}
 
-    record ActionGrid(UiRect bounds, int columns, int pageSize) {}
+    record ActionGrid(UiRect bounds, int pageSize) {}
+
+    // Empty means that at least one whole group needs the compact selector.
+    static <T> List<List<T>> paginate(List<T> groups, int availableHeight, java.util.function.ToIntFunction<T> height) {
+        var pages = new ArrayList<List<T>>();
+        var page = new ArrayList<T>();
+        int used = 0;
+        for (T group : groups) {
+            int size = height.applyAsInt(group);
+            if (size > availableHeight) return List.of();
+            int gap = page.isEmpty() ? 0 : ACTION_GAP;
+            if (used + gap + size > availableHeight) {
+                pages.add(List.copyOf(page));
+                page.clear();
+                used = 0;
+                gap = 0;
+            }
+            page.add(group);
+            used += gap + size;
+        }
+        if (!page.isEmpty()) pages.add(List.copyOf(page));
+        return List.copyOf(pages);
+    }
+
+    static UiRect groupButtonSlot(UiRect bounds, List<ActionButtonGroup> groups, int groupIndex, int buttonIndex) {
+        int totalHeight = groups.stream().mapToInt(ActionButtonGroup::height).sum()
+            + Math.max(0, groups.size() - 1) * ACTION_GAP;
+        int y = bounds.top() + Math.max(0, (bounds.height() - totalHeight) / 2);
+        for (int i = 0; i < groupIndex; i++) y += groups.get(i).height() + ACTION_GAP;
+        y += buttonIndex * ACTION_HEIGHT;
+        return new UiRect(bounds.left(), y, bounds.right(), y + ACTION_HEIGHT);
+    }
 
     static ActionGrid calculateGrid(UiRect rail, int contextCount) {
-        int bottom = Math.max(rail.top(), contextTop(rail, contextCount) - SECTION_GAP - 20);
-        int columns = Math.max(1, Math.min(ACTION_COLUMNS, (rail.width() + ACTION_GAP) / (ACTION_SIZE + ACTION_GAP)));
-        int rows = (bottom - rail.top() + ACTION_GAP) / (ACTION_SIZE + ACTION_GAP);
-        int capacity = rail.width() < ACTION_SIZE ? 0 : rows * columns;
-        return new ActionGrid(new UiRect(rail.left(), rail.top(), rail.right(), bottom), columns, capacity);
+        int bottom = Math.max(rail.top(), contextTop(rail, contextCount) - SECTION_GAP - 24);
+        int top = rail.top() + 24;
+        int rows = Math.max(0, (bottom - top + ACTION_GAP) / (ACTION_HEIGHT + ACTION_GAP));
+        int capacity = rail.width() < 40 ? 0 : rows;
+        return new ActionGrid(new UiRect(rail.left(), top, rail.right(), bottom), capacity);
     }
 
     static boolean contextFits(UiRect rail, int contextCount) {
         return rail.width() >= CONTEXT_WIDTH && contextTop(rail, contextCount) >= rail.top();
-    }
-
-    static UiRect actionSlot(UiRect rail, int columns, int index) {
-        int gridWidth = columns * ACTION_SIZE + Math.max(0, columns - 1) * ACTION_GAP;
-        int left = rail.left() + (rail.width() - gridWidth) / 2;
-        int x = left + index % columns * (ACTION_SIZE + ACTION_GAP);
-        int y = rail.top() + index / columns * (ACTION_SIZE + ACTION_GAP);
-        return new UiRect(x, y, x + ACTION_SIZE, y + ACTION_SIZE);
     }
 
     static int contextTop(UiRect rail, int contextCount) {

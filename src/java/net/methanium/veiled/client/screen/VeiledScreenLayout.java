@@ -1,12 +1,13 @@
 package net.methanium.veiled.client.screen;
 
-record VeiledScreenLayout(UiRect bookAndLettersButton, UiRect actionRail, UiRect rolePicker, DiagramViewport diagram) {
+record VeiledScreenLayout(UiRect bookAndLettersButton, UiRect actionRail, UiRect rolePicker, DiagramViewport diagram,
+        boolean compact, boolean rolePickerOpen) {
     private static final int MARGIN = 8;
     private static final int HEADER_BOTTOM = 48;
-    private static final int LEFT_UTILITY_WIDTH = 80;
     private static final int BOOK_BUTTON_WIDTH = 48;
     private static final int BOOK_BUTTON_HEIGHT = 32;
-    private static final int ROLE_PICKER_WIDTH = 124;
+    private static final int ROLE_PICKER_WIDTH = 149;
+    private static final int LEFT_UTILITY_WIDTH = ROLE_PICKER_WIDTH;
     private static final int ROLE_PICKER_GAP = 8;
 
     static VeiledScreenLayout calculate(int width, int height, boolean rolePickerOpen) {
@@ -15,20 +16,18 @@ record VeiledScreenLayout(UiRect bookAndLettersButton, UiRect actionRail, UiRect
 
     static VeiledScreenLayout calculate(int width, int height, boolean rolePickerOpen, boolean actionActive) {
         UiRect bookAndLetters = bookButton(width);
-        UiRect actionRail = new UiRect(MARGIN, HEADER_BOTTOM + 4, MARGIN + LEFT_UTILITY_WIDTH,
-            HotbarLayout.chromeTop(height) - MARGIN);
+        int expandedLeft = MARGIN + LEFT_UTILITY_WIDTH + ROLE_PICKER_GAP;
+        boolean compact = width - expandedLeft * 2 < 160;
+        UiRect actionRail = new UiRect(MARGIN, HEADER_BOTTOM + 4,
+            MARGIN + (compact ? VeiledActionLayout.CONTEXT_WIDTH : LEFT_UTILITY_WIDTH),
+            compact ? HEADER_BOTTOM + 24 : HotbarLayout.chromeTop(height) - MARGIN);
         int pickerLeft = width - MARGIN - ROLE_PICKER_WIDTH;
-        int diagramTop = HEADER_BOTTOM + (actionActive ? (height < 300 ? 56 : 76) : 0);
-        int diagramBottom = height - HEADER_BOTTOM;
-        UiRect picker = new UiRect(pickerLeft, diagramTop, width - MARGIN, diagramBottom);
-        int diagramRight = rolePickerOpen ? pickerLeft - ROLE_PICKER_GAP : width - MARGIN;
-        diagramRight = Math.max(MARGIN + 1, diagramRight);
+        UiRect picker = new UiRect(pickerLeft, HEADER_BOTTOM, width - MARGIN, height - HEADER_BOTTOM);
+        int safeLeft = compact ? MARGIN : expandedLeft;
+        int left = Math.min(safeLeft, Math.max(0, width / 2 - 1));
+        int top = Math.min(HEADER_BOTTOM, Math.max(0, height / 2 - 1));
         return new VeiledScreenLayout(bookAndLetters, actionRail, picker,
-            new DiagramViewport(actionRail.right() + ROLE_PICKER_GAP, diagramTop, diagramRight, diagramBottom));
-    }
-
-    UiRect instructionPanel(int width) {
-        return new UiRect(actionRail.right() + 6, HEADER_BOTTOM, width - MARGIN, diagram.top() - 4);
+            new DiagramViewport(left, top, width - left, height - top), compact, rolePickerOpen);
     }
 
     private static UiRect bookButton(int width) {
@@ -38,6 +37,7 @@ record VeiledScreenLayout(UiRect bookAndLettersButton, UiRect actionRail, UiRect
     }
 
     boolean isDiagramInteractionPoint(double x, double y) {
-        return diagram.contains(x, y) && !actionRail.contains(x, y);
+        return diagram.contains(x, y) && !actionRail.contains(x, y)
+            && !(rolePickerOpen && rolePicker.contains(x, y));
     }
 }

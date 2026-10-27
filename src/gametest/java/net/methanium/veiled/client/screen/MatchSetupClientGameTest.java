@@ -66,7 +66,7 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
                     "roster.synergy.no_instigator_night_kill.unusable.possible", "roster", SetupIssueDestination.ROLES,
                     List.of("sage"));
                 ClientMatchSetupState.update(new MatchSetupView(Long.MAX_VALUE, setup.roster(), "map_0", 0, 0, 0, 0, 0,
-                    setup.participants(), maps, List.of(warning)));
+                    setup.participants(), maps, List.of(warning), setup.locatorBarMode(), setup.defaultLocatorBarMode(), false));
                 var roster = ClientRosterSetupState.view();
                 ClientRosterSetupState.update(new RosterSetupView(Long.MAX_VALUE, roster.sourcePresetId(), roster.playerCount(),
                     roster.presets(), roster.archetypes(), roster.roles(), List.of(new RoleSetupIssueView(
@@ -115,7 +115,8 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
             "error.veiled.map.action_handled_elsewhere", "runtime", SetupIssueDestination.RUNTIME, List.of());
         ClientMatchSetupState.update(new MatchSetupView(readyView.revision(), readyView.roster(), readyView.selectedMapId(),
             readyView.overrideCount(), readyView.timingOverrideCount(), readyView.ruleOverrideCount(), readyView.advancedOverrideCount(),
-            readyView.roleOverrideCount(), readyView.participants(), readyView.maps(), List.of(failure)));
+            readyView.roleOverrideCount(), readyView.participants(), readyView.maps(), List.of(failure),
+            readyView.locatorBarMode(), readyView.defaultLocatorBarMode(), readyView.locatorBarOverridden()));
         root.refreshFromMatchSetup();
         if (button(root, Component.translatable("screen.veiled.match_setup.start").getString()).active)
             throw new AssertionError("A server runtime error did not disable Start");

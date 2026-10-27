@@ -26,7 +26,7 @@ public final class NavigationGraphReceiver {
             var commands = net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal("veiled-client-performance");
             commands.then(net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal("reset").executes(context -> {
                 net.methanium.veiled.debug.performance.PerformanceRegistry.shared.reset();
-                context.getSource().sendFeedback(net.minecraft.network.chat.Component.literal("Client performance measurements reset"));
+                context.getSource().sendFeedback(net.minecraft.network.chat.Component.translatable("command.veiled.client_performance.reset"));
                 return 1;
             }));
             commands.then(net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal("export").executes(context -> {
@@ -35,8 +35,8 @@ public final class NavigationGraphReceiver {
                 worker.supplyTimed(PerformanceStage.NAVIGATION_ARTIFACT_WRITE,
                     () -> net.methanium.veiled.debug.performance.PerformanceReportWriter.write(directory, snapshot))
                     .whenComplete((path, failure) -> Minecraft.getInstance().execute(() -> {
-                        if (failure == null) context.getSource().sendFeedback(net.minecraft.network.chat.Component.literal("Client performance report: " + path));
-                        else context.getSource().sendError(net.minecraft.network.chat.Component.literal("Could not export client performance report"));
+                        if (failure == null) context.getSource().sendFeedback(net.minecraft.network.chat.Component.translatable("command.veiled.client_performance.report", path.toString()));
+                        else context.getSource().sendError(net.minecraft.network.chat.Component.translatable("command.veiled.client_performance.export_failed"));
                     }));
                 return 1;
             }));

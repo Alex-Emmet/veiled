@@ -77,11 +77,6 @@ public final class AbilityExecutor {
         boolean devoured = session.statuses().hasFlag(actor, StatusFlag.DUD_ABILITIES);
         boolean dud = ability.executionMode() == AbilityExecutionMode.DUD || devoured;
         boolean poisoned = session.statuses().hasFlag(actor, StatusFlag.POISONED);
-        if (poisoned && definition.dysfunctionPolicy() == DysfunctionPolicy.NO_EFFECT) {
-            if (definition.consumptionTiming() == ConsumptionTiming.ON_SUCCESS) ability.consume();
-            session.audit("ability_resolution", intent.abilityInstanceId() + ":poisoned");
-            return new AbilityResolution(ability, intent, new ResolutionAccumulator(), true);
-        }
         boolean unreliableInformation = definition.dysfunctionPolicy() == DysfunctionPolicy.UNRELIABLE_INFORMATION
             && (dud || poisoned);
         if (dud && definition.dysfunctionPolicy() == DysfunctionPolicy.NO_EFFECT) {

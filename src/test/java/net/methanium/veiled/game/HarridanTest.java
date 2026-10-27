@@ -27,17 +27,17 @@ class HarridanTest {
     }
 
     @Test
-    void curseChoiceIsAvailableEverySecondNight() {
+    void curseChoiceIsAvailableEveryNight() {
         GameSession session = setup();
         var ability = session.players().getFirst().abilities().stream()
             .filter(value -> value.definition().id().equals("vote_curse")).findFirst().orElseThrow();
         var context = new AbilityAvailabilityContext(session, session.players().getFirst(), ability, null);
 
-        assertFalse(ability.definition().availabilityRule().available(context));
+        assertTrue(ability.definition().availabilityRule().available(context));
         session.advanceRound();
         assertTrue(ability.definition().availabilityRule().available(context));
         session.advanceRound();
-        assertFalse(ability.definition().availabilityRule().available(context));
+        assertTrue(ability.definition().availabilityRule().available(context));
     }
 
     @Test

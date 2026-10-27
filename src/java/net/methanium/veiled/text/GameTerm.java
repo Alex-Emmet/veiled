@@ -6,6 +6,8 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 public enum GameTerm {
+    GOOD_VICTORY("good_victory"), EVIL_VICTORY("evil_victory"),
+    COUNTS("counts"), MAY("may"), NEUTRAL("neutral", "archetype.veiled.neutral"),
     REGISTRATION("registration"), TRUE_IDENTITY("true_identity"),
     GOOD("good", "team.veiled.good"), EVIL("evil", "team.veiled.bad"),
     VILLAGER("villager", "archetype.veiled.villager"),

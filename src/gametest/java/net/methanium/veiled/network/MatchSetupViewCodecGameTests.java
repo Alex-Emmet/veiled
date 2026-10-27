@@ -38,7 +38,8 @@ public final class MatchSetupViewCodecGameTests {
             new MatchSetupMapView("monastery", "Monastery", 12, 3, true, List.of()));
         for (String selection : new String[] { null, "village" }) {
             var original = new MatchSetupView(42, new MatchSetupRosterView(selection == null ? null : "standard",
-                10, 6, 2, 1, 1, 18, true), selection, 5, 1, 2, 1, 1, participants, maps, List.of(warning, synergy, error));
+                10, 6, 2, 1, 1, 18, true), selection, 5, 1, 2, 1, 1, participants, maps, List.of(warning, synergy, error),
+                net.methanium.veiled.config.LocatorBarMode.HEADS, net.methanium.veiled.config.LocatorBarMode.DOTS, true);
             var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), helper.getLevel().registryAccess());
             try {
                 MatchSetupViewCodec.CODEC.encode(buffer, original);
@@ -50,7 +51,8 @@ public final class MatchSetupViewCodecGameTests {
             } finally { buffer.release(); }
         }
         var ready = new MatchSetupView(43, new MatchSetupRosterView(null, 10, 6, 2, 1, 1, 18, true),
-            null, 0, 0, 0, 0, 0, participants, List.of(), List.of(warning, synergy));
+            null, 0, 0, 0, 0, 0, participants, List.of(), List.of(warning, synergy),
+            net.methanium.veiled.config.LocatorBarMode.DOTS, net.methanium.veiled.config.LocatorBarMode.DOTS, false);
         helper.assertTrue(ready.ready(), "Warnings alone must not block start");
         helper.succeed();
     }

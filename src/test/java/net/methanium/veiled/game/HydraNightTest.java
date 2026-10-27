@@ -146,7 +146,7 @@ class HydraNightTest {
     }
 
     @Test
-    void alreadyPoisonedHydraProducesNeitherAttacksNorDisagreementPoison() {
+    void alreadyPoisonedHydraStillResolvesAttacksOrDisagreementPoison() {
         for (boolean agree : List.of(true, false)) {
             var session = hydraSession("hydra", "baron", "chef", "slayer", "soldier");
             session.beginLaterNightForTesting(0);
@@ -155,8 +155,8 @@ class HydraNightTest {
             choose(session, 0, 2);
             choose(session, 1, agree ? 2 : 3);
             resolveNight(session);
-            assertTrue(session.ledger().lethalAttempts().isEmpty());
-            assertTrue(session.ledger().statusApplications().isEmpty());
+            assertEquals(agree ? 1 : 0, session.ledger().lethalAttempts().size());
+            assertEquals(agree ? 0 : 1, session.ledger().statusApplications().size());
         }
     }
 

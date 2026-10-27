@@ -48,6 +48,9 @@ class NightDecisionTest {
         session = TestSessionFactory.createForNightTest(2);
         actor = session.players().getFirst();
         target = session.players().get(1);
+        net.methanium.veiled.game.role.RoleRegistry.initialize();
+        for (var player : session.players()) player.setRole(new net.methanium.veiled.game.role.RoleInstance(
+            net.methanium.veiled.game.role.RoleRegistry.get("soldier")));
         session.beginInitialNightForTesting(0L);
     }
 
@@ -63,7 +66,7 @@ class NightDecisionTest {
         assertEquals(NightDecisionState.SELECTED, session.actions().nightDecisionState(actor, ability));
         assertTrue(session.actions().nightComplete(actor));
         assertTrue(session.actions().nightComplete(target));
-        assertTrue(session.actions().allNightReady());
+        assertTrue(session.actions().allNightDecisionsResolved());
         session.tick(6);
         assertEquals(MatchPhase.NIGHT_RESOLUTION, session.phase());
     }
@@ -160,7 +163,7 @@ class NightDecisionTest {
         assertTrue(session.actions().allNightDecisionsResolved());
         assertTrue(session.actions().nightReady(actor.id()));
         assertTrue(session.actions().nightReady(target.id()));
-        assertTrue(session.actions().allNightReady());
+        assertTrue(session.actions().allNightDecisionsResolved());
     }
 
     @Test
@@ -239,24 +242,81 @@ class NightDecisionTest {
     }
 
     @Test
-    void paidSelectionCanBeEditedAndClearedWithoutRefund() {
+    void paidSelectionCanBeEditedClearedAndPassedWithBoundedRefund() {
+        var ability = addPaidAbility(ConsumptionTiming.ON_SELECTION);
+        session.actions().select(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id()));
+        assertEquals(0, ability.usesRemaining());
+        assertTrue(new net.methanium.veiled.network.PlayerViewService().build(session, actor.id())
+            .abilities().stream().filter(view -> view.instanceId().equals(ability.instanceId())).findFirst().orElseThrow().availableNow());
+        session.actions().select(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id()));
+        assertEquals(0, ability.usesRemaining());
+        session.actions().clearNightDecision(actor.id(), ability.instanceId());
+        assertEquals(NightDecisionState.UNRESOLVED, session.actions().nightDecisionState(actor, ability));
+        assertEquals(1, ability.usesRemaining());
+        session.actions().clearNightDecision(actor.id(), ability.instanceId());
+        assertEquals(1, ability.usesRemaining());
+        session.actions().select(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id()));
+        session.actions().passNightAbility(actor.id(), ability.instanceId());
+        assertEquals(NightDecisionState.PASSED, session.actions().nightDecisionState(actor, ability));
+        assertEquals(1, ability.usesRemaining());
+        assertFalse(session.actions().lockAllAndSnapshot().containsKey(ability.instanceId()));
+    }
+
+    @Test
+    void lockConsumesOnlyOnceAndRejectedClearDoesNotRefund() {
+        var ability = addPaidAbility(ConsumptionTiming.ON_LOCK);
+        session.actions().select(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id()));
+        session.actions().clearNightDecision(actor.id(), ability.instanceId());
+        assertEquals(1, ability.usesRemaining());
+        session.actions().select(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id()));
+        var snapshot = session.actions().lockAllAndSnapshot();
+        assertEquals(0, ability.usesRemaining());
+        assertEquals(snapshot, session.actions().lockAllAndSnapshot());
+        assertEquals(0, ability.usesRemaining());
+        assertThrows(GameRuleException.class, () -> session.actions().clearNightDecision(actor.id(), ability.instanceId()));
+        assertEquals(0, ability.usesRemaining());
+    }
+
+    @Test
+    void transformationRefundsSelectionReservationBeforeRemovingAbility() {
+        var ability = addPaidAbility(ConsumptionTiming.ON_SELECTION);
+        session.actions().select(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id()));
+        session.roles().transform(actor.id(), session.content().role("soldier"));
+        assertEquals(1, ability.usesRemaining());
+        assertFalse(session.actions().lockAllAndSnapshot().containsKey(ability.instanceId()));
+    }
+
+    private AbilityInstance addPaidAbility(ConsumptionTiming consumptionTiming) {
         var base = AbilityRegistry.get("assassin_kill");
-        var paid = new AbilityDefinition("paid_selection", "paid_selection", "", base.trigger(), base.actionWindow(),
-            ResolutionTiming.NIGHT_END, base.resolutionStep(), base.deliveryTiming(), ConsumptionTiming.ON_SELECTION,
+        var paid = new AbilityDefinition(base.id(), base.nameTranslationKey(), "", base.trigger(), base.actionWindow(),
+            ResolutionTiming.NIGHT_END, base.resolutionStep(), base.deliveryTiming(), consumptionTiming,
             base.resetPolicy(), base.ownerLifePolicy(), base.pendingDeathPolicy(), base.targetValidationPolicy(),
             1, base.targetRule(), base.effect(), base.availabilityRule(), base.targetSpec(),
             base.triggerInteraction(), base.promptVisibility(), base.actionVisibility());
         var ability = new AbilityInstance(paid);
         actor.abilities().add(ability);
+        return ability;
+    }
+
+    @Test
+    void clearedSelectionDoesNotEnterSnapshot() {
+        var ability = addAbility("assassin_kill");
         session.actions().select(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id()));
-        assertEquals(0, ability.usesRemaining());
         session.actions().clearNightDecision(actor.id(), ability.instanceId());
-        assertEquals(NightDecisionState.UNRESOLVED, session.actions().nightDecisionState(actor, ability));
-        assertThrows(GameRuleException.class, () -> session.actions().select(actor.id(), ability.instanceId(),
-            new AbilityTarget.PlayerTarget(target.id())));
-        session.actions().passNightAbility(actor.id(), ability.instanceId());
-        assertEquals(NightDecisionState.PASSED, session.actions().nightDecisionState(actor, ability));
-        assertEquals(0, ability.usesRemaining());
+        session.actions().forceResolveNightDecisions();
+        assertFalse(session.actions().lockAllAndSnapshot().containsKey(ability.instanceId()));
+    }
+
+    @Test
+    void replacementIsTheOnlyLockedTarget() {
+        session = TestSessionFactory.createNightSelection(3);
+        actor = session.players().getFirst();
+        target = session.players().get(1);
+        var ability = addAbility("advocate_choose");
+        session.actions().select(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id()));
+        var replacement = new AbilityTarget.PlayerTarget(session.players().get(2).id());
+        session.actions().select(actor.id(), ability.instanceId(), replacement);
+        assertEquals(replacement, session.actions().lockAllAndSnapshot().get(ability.instanceId()).target());
     }
 
     private net.methanium.veiled.game.ability.AbilityInstance addAbility(String id) {

@@ -17,6 +17,14 @@ public final class ClientGameState {
         return true;
     }
 
+    public static boolean receive(net.methanium.veiled.network.view.MatchClockView clock) {
+        if (ClientUiState.matchEnded(clock.matchId())) return false;
+        var combined = snapshots.receive(clock);
+        if (combined == null) return false;
+        update(combined);
+        return true;
+    }
+
     public static boolean receive(net.methanium.veiled.network.view.PrivatePlayerView snapshot, java.util.UUID viewerId) {
         if (ClientUiState.matchEnded(snapshot.matchId())) return false;
         var combined = snapshots.receive(snapshot, viewerId);

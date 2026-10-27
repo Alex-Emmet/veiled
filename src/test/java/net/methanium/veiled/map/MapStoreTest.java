@@ -44,6 +44,7 @@ class MapStoreTest {
     void gameDefaultsRoundTrip() throws Exception {
         MapStore store = new MapStore(root);
         GameConfig custom = GameConfigEditor.set(GameConfigs.standard(), GameSettingKey.FREE_DAY_TICKS, "9000");
+        custom = GameConfigEditor.set(custom, GameSettingKey.LOCATOR_BAR_MODE, "HEADS");
         MapDefinition original = withDefaults(map("custom", 1), custom);
         store.save(original);
         MapDefinition loaded = store.loadAll().current().getFirst();
@@ -88,7 +89,7 @@ class MapStoreTest {
         var json = com.google.gson.JsonParser.parseString(Files.readString(path)).getAsJsonObject();
         var gameDefaults = json.getAsJsonObject("gameDefaults");
         for (String key : List.of("maxNominationsByPlayer", "maxNominationsOfPlayer",
-                "maxEarlyEndCallsByPlayer", "earlyEndVoteTicks", "defenderVoiceGain")) gameDefaults.remove(key);
+                "maxEarlyEndCallsByPlayer", "earlyEndVoteTicks", "defenderVoiceGain", "locatorBarMode")) gameDefaults.remove(key);
         Files.writeString(path, json.toString());
 
         assertEquals(defaults.build(), store.loadAll().current().getFirst().gameDefaults());

@@ -19,5 +19,14 @@ public record AbilityView(
     NightDecisionState nightDecisionState,
     boolean selectionLocked,
     boolean manual,
-    boolean availableNow
-) {}
+    boolean availableNow,
+    int autoPassSecondsRemaining
+) {
+    public AbilityView(UUID instanceId, String id, String name, String description, String presentationId,
+            int usesRemaining, TargetSpec targetSpec, AbilityTargetData selectedTarget,
+            ChoiceRequirement choiceRequirement, NightDecisionState nightDecisionState,
+            boolean selectionLocked, boolean manual, boolean availableNow) {
+        this(instanceId, id, name, description, presentationId, usesRemaining, targetSpec, selectedTarget,
+            choiceRequirement, nightDecisionState, selectionLocked, manual, availableNow, 0);
+    }
+}

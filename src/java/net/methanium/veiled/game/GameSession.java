@@ -116,13 +116,21 @@ public final class GameSession {
             MapDefinition map, Map<UUID, GamePlayer> players, RoleRoster preparedRoster, long seed,
             HandStateService hands, MatchAuditStore auditStore, ContentCatalog content,
             net.methanium.veiled.game.setup.MatchSetupPlan setupPlan) {
+        this(matchId, host, config, rosterConfiguration, map, players, preparedRoster, seed, hands, auditStore, content,
+            setupPlan, new net.methanium.veiled.game.role.RosterAnalysisService(new RosterPlanner(content)));
+    }
+
+    public GameSession(MatchId matchId, MatchHost host, GameConfig config, RosterConfiguration rosterConfiguration,
+            MapDefinition map, Map<UUID, GamePlayer> players, RoleRoster preparedRoster, long seed,
+            HandStateService hands, MatchAuditStore auditStore, ContentCatalog content,
+            net.methanium.veiled.game.setup.MatchSetupPlan setupPlan,
+            net.methanium.veiled.game.role.RosterAnalysisService rosterAnalysis) {
         this.matchId = java.util.Objects.requireNonNull(matchId);
         this.content = java.util.Objects.requireNonNull(content);
         this.rosterConfiguration = java.util.Objects.requireNonNull(rosterConfiguration);
         this.matchParameters = MatchParameters.snapshot(config, rosterConfiguration);
         this.committedEffects = new net.methanium.veiled.game.effect.CommittedEffectService(this);
-        this.publicRosterScenarios = new RosterPlanner(content)
-            .publicScenarios(rosterConfiguration, players.size());
+        this.publicRosterScenarios = rosterAnalysis.publicScenarios(rosterConfiguration, players.size());
         if (publicRosterScenarios.isEmpty()) {
             throw new IllegalArgumentException("Match was created with no legal public roster scenario.");
         }
@@ -528,8 +536,7 @@ public final class GameSession {
         outcome.announcePublicDeaths();
         if (phase() == MatchPhase.GAME_END) return;
         if (phase() == MatchPhase.NIGHT_SELECTION) {
-            List<UUID> changed = actions.revalidateReadyPlayers();
-            if (!changed.isEmpty()) views.publishAll();
+            views.publishAll();
         }
         meeting.removeDeadExecutionBoardOccupants();
         meeting.onResolutionStable();

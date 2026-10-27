@@ -28,9 +28,18 @@ public final class MatchSnapshots {
         return assemble();
     }
 
+    public PlayerGameView receive(MatchClockView clock) {
+        if (ended.contains(clock.matchId())) return null;
+        var next = clock.applyTo(shared);
+        if (next == shared) return null;
+        shared = next;
+        return assemble();
+    }
+
     private PlayerGameView assemble() {
         return shared != null && own != null && shared.matchId().equals(own.matchId())
-            && shared.revision() == own.publicRevision() ? own.combine(shared) : null;
+            && shared.revision() == own.publicRevision() && own.sampledTick() >= shared.sampledTick()
+            ? own.combine(shared) : null;
     }
 
     public void end(UUID matchId) {

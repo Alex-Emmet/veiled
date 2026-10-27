@@ -23,6 +23,8 @@ public final class MatchViewPublisher implements MatchViews {
     private long publicSnapshots;
     private long privateSnapshots;
     private final java.util.Map<UUID, Long> deliveredPublic = new java.util.HashMap<>();
+    private final java.util.Set<UUID> deliveredLocator = new java.util.HashSet<>();
+    private final java.util.Map<UUID, net.methanium.veiled.network.view.MatchClockView> deliveredClocks = new java.util.HashMap<>();
 
     public MatchViewPublisher(GameSession session, MinecraftMatchHost minecraft) {
         this.session = session;
@@ -33,6 +35,7 @@ public final class MatchViewPublisher implements MatchViews {
         ServerPlayer player = minecraft.player(playerId);
         GamePlayer gamePlayer = session.findPlayer(playerId);
         if (player == null || gamePlayer == null || gamePlayer.role() == null) return;
+        publishLocator(player);
         if (shared == null) rebuildPublic();
         if (!java.util.Objects.equals(deliveredPublic.get(playerId), shared.revision())) {
             try (var ignored = PerformanceTimer.start(PerformanceStage.NETWORK_PAYLOAD_SEND)) {
@@ -40,6 +43,9 @@ public final class MatchViewPublisher implements MatchViews {
             }
             deliveredPublic.put(playerId, shared.revision());
             publicSnapshots++;
+            deliveredClocks.put(playerId, new net.methanium.veiled.network.view.MatchClockView(shared));
+        } else {
+            publishClock(player);
         }
         net.methanium.veiled.network.view.PrivatePlayerView privateView;
         try (var ignored = PerformanceTimer.start(PerformanceStage.VIEW_PRIVATE_BUILD)) {
@@ -61,31 +67,56 @@ public final class MatchViewPublisher implements MatchViews {
         if (shared == null || session.currentTick() - shared.sampledTick() >= 20
                 || observers.stream().anyMatch(player -> !deliveredPublic.containsKey(player.getUUID()))) rebuildPublic();
         for (ServerPlayer observer : observers) {
+            publishLocator(observer);
             if (java.util.Objects.equals(deliveredPublic.get(observer.getUUID()), shared.revision())) continue;
             ServerPlayNetworking.send(observer, new net.methanium.veiled.network.payload.ObserverMatchViewPayload(shared));
             deliveredPublic.put(observer.getUUID(), shared.revision());
+            deliveredClocks.put(observer.getUUID(), new net.methanium.veiled.network.view.MatchClockView(shared));
         }
+        for (var observer : observers) publishClock(observer);
     }
 
-    public void forgetObserver(UUID id) { deliveredPublic.remove(id); }
+    public void forgetObserver(UUID id) { deliveredPublic.remove(id); deliveredClocks.remove(id); deliveredLocator.remove(id); }
+
+    private void publishLocator(ServerPlayer player) {
+        if (deliveredLocator.contains(player.getUUID())) return;
+        ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.LocatorPresentationPayload(
+            session.matchId().value(), session.config().locatorBarMode(), session.map().playArea().radius() * 2.0));
+        deliveredLocator.add(player.getUUID());
+    }
+
+    private void publishClock(ServerPlayer player) {
+        var clock = new net.methanium.veiled.network.view.MatchClockView(shared);
+        if (clock.equals(deliveredClocks.get(player.getUUID()))) return;
+        ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.MatchClockPayload(clock));
+        deliveredClocks.put(player.getUUID(), clock);
+    }
 
     public String diagnostics() { return "revision=" + revision + ", public=" + publicSnapshots + ", private=" + privateSnapshots; }
 
     private void rebuildPublic() {
         try (var ignored = PerformanceTimer.start(PerformanceStage.VIEW_PUBLIC_BUILD)) {
-            shared = views.buildPublic(session, ++revision);
+            var candidate = views.buildPublic(session, revision + 1);
+            if (candidate.sameContent(shared)) shared = candidate.withRevision(shared.revision());
+            else {
+                revision++;
+                shared = candidate;
+            }
         }
     }
 
     @Override
     public void resynchronize(UUID playerId) {
+        deliveredLocator.remove(playerId);
         rebuildPublic();
         deliveredPublic.remove(playerId);
         publish(playerId);
     }
 
     public void sessionEnded(UUID playerId) {
+        deliveredLocator.remove(playerId);
         deliveredPublic.remove(playerId);
+        deliveredClocks.remove(playerId);
         ServerPlayer player = minecraft.player(playerId);
         if (player != null) ServerPlayNetworking.send(player, new SessionEndedPayload(session.matchId().value()));
     }

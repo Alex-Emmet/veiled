@@ -9,6 +9,7 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.FriendsButton;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
 
@@ -36,7 +37,13 @@ public final class VeiledTitleMenu {
             }
 
             Button join = Button.builder(Component.translatable("menu.veiled.join"),
-                button -> VeiledServerConnection.join(screen))
+                button -> {
+                    if (client.hasControlDown() && client.hasShiftDown()) {
+                        client.gui.setScreen(new JoinMultiplayerScreen(screen));
+                    } else {
+                        VeiledServerConnection.join(screen);
+                    }
+                })
                 .bounds(width / 2 - 100, joinY, 200, 20).build();
             join.active = client.allowsMultiplayer();
             if (!join.active) {

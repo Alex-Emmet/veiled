@@ -16,4 +16,21 @@ public record PublicMatchView(UUID matchId, long revision, long sampledTick, Mat
         publicActions = List.copyOf(publicActions);
         publicDeclarations = List.copyOf(publicDeclarations);
     }
+
+    public boolean sameContent(PublicMatchView other) {
+        return other != null && matchId.equals(other.matchId) && phase == other.phase && round == other.round
+            && players.equals(other.players) && publicActions.equals(other.publicActions)
+            && publicRoster.equals(other.publicRoster) && publicParameters.equals(other.publicParameters)
+            && tableLayout.equals(other.tableLayout) && clientTiming.equals(other.clientTiming)
+            && java.util.Objects.equals(result, other.result) && publicDeclarations.equals(other.publicDeclarations)
+            && meeting.state() == other.meeting.state()
+            && java.util.Objects.equals(meeting.currentNominee(), other.meeting.currentNominee())
+            && meeting.boardOccupants().equals(other.meeting.boardOccupants())
+            && meeting.nominationEndTick() == other.meeting.nominationEndTick();
+    }
+
+    public PublicMatchView withRevision(long nextRevision) {
+        return new PublicMatchView(matchId, nextRevision, sampledTick, phase, round, ticksRemaining, players,
+            publicActions, publicRoster, publicParameters, tableLayout, meeting, clientTiming, result, publicDeclarations);
+    }
 }

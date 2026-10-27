@@ -15,14 +15,22 @@ final class CommandVisibilitySynchronizer {
     private final Map<UUID, List<Boolean>> snapshots = new HashMap<>();
 
     static List<Boolean> snapshot(CommandSourceStack source) {
-        return List.of(CommandAccess.administrator(source),
-            CommandAccess.canStartMatch(source), CommandAccess.canStopMatch(source),
-            CommandAccess.canForceNightProgress(source), CommandAccess.canOpenEditor(source),
-            CommandAccess.canModifyEditor(source), CommandAccess.canInspectEditor(source),
-            CommandAccess.canCancelEditor(source), CommandAccess.canOpenPreview(source),
-            CommandAccess.canExitPreview(source), CommandAccess.canConfigureWaiting(source),
-            CommandAccess.canRetryCleanup(source), CommandAccess.canReloadMaps(source),
-            CommandAccess.canDeleteMap(source));
+        try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
+                net.methanium.veiled.debug.performance.PerformanceStage.COMMAND_CAPABILITIES)) {
+            if (!CommandAccess.administrator(source)) return java.util.Collections.nCopies(14, false);
+            var manager = ServerRuntime.find(source.getServer());
+            if (manager == null) return List.of(true, false, false, false, false, false, false,
+                false, false, false, false, false, false, false);
+            var player = source.getPlayer();
+            var availability = manager.administrationAvailability(player == null ? null : player.getUUID());
+            boolean playerSource = source.getEntity() instanceof net.minecraft.server.level.ServerPlayer;
+            return List.of(true, availability.canStartMatch(), availability.canStopMatch(),
+                manager.canForceNightProgress(), playerSource && availability.canOpenEditor(),
+                playerSource && availability.canModifyEditor(), playerSource && availability.canInspectEditor(),
+                playerSource && availability.canCancelEditor(), playerSource && availability.canOpenPreview(),
+                playerSource && availability.canExitPreview(), availability.canConfigureWaiting(),
+                availability.pendingCleanup(), manager.canReloadMaps(), manager.canDeleteMapNow());
+        }
     }
 
     void synchronize(MinecraftServer server) {

@@ -42,6 +42,12 @@ public final class ClientAudienceState {
         sampledAt = System.nanoTime();
     }
 
+    public static void receive(net.methanium.veiled.network.view.MatchClockView clock) {
+        if (localMode == null || view == null) return;
+        var next = clock.applyTo(view);
+        if (next != view) receive(next);
+    }
+
     public static PlayerPresence presence(UUID id) { return players.getOrDefault(id, PlayerPresence.LOBBY); }
     public static boolean isOrdinaryObserver(UUID id) { return presence(id) == PlayerPresence.OBSERVER; }
     public static boolean isObserving(UUID id) {

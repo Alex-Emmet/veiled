@@ -24,6 +24,9 @@ public final class AcousticRuntime {
     private IndexedAcousticTraversal indexedTraversal;
     private long traversalRevision = -1;
     private final Map<UUID, AcousticLocation> locations = new HashMap<>();
+    private final Map<UUID, AcousticLocation> nextLocations = new HashMap<>();
+    private boolean routingDirty = true;
+    private net.methanium.veiled.voice.MatchVoiceRoutingSnapshot publishedRouting;
     private final AcousticSearchMode searchMode;
     private final AcousticFieldScheduler scheduler;
     private boolean released;
@@ -43,8 +46,10 @@ public final class AcousticRuntime {
     private Set<UUID> adminObservers = Set.of();
 
     private void publishVoice() {
-        VeiledVoiceRouting.publish(new net.methanium.veiled.voice.MatchVoiceRoutingSnapshot(
-            voiceSnapshot.participants(), ordinaryObservers, adminObservers, voiceSnapshot.audible(), voiceSnapshot.pendingSources()));
+        var candidate = new net.methanium.veiled.voice.MatchVoiceRoutingSnapshot(
+            voiceSnapshot.participants(), ordinaryObservers, adminObservers, voiceSnapshot.audible(), voiceSnapshot.pendingSources());
+        if (!candidate.equals(VeiledVoiceRouting.snapshot())) VeiledVoiceRouting.publish(candidate);
+        publishedRouting = VeiledVoiceRouting.snapshot();
     }
 
     public AcousticRuntime(ServerLevel level, AcousticTopology topology) {
@@ -85,6 +90,7 @@ public final class AcousticRuntime {
         var runtime = reference == null ? null : reference.get();
         if (runtime == null || runtime.released || runtime.topology.grid().index(pos) < 0) return;
         runtime.geometryChanges.add(pos.immutable());
+        runtime.routingDirty = true;
         runtime.fields.clear();
         runtime.fieldBytes = 0;
         if (runtime.scheduler != null) runtime.scheduler.cancelPending();
@@ -137,8 +143,11 @@ public final class AcousticRuntime {
 
     public void tick(Collection<ServerPlayer> players, Collection<ServerPlayer> observers,
             Collection<ServerPlayer> administrators, AcousticMode nextMode) {
-        ordinaryObservers = observers.stream().map(ServerPlayer::getUUID).collect(java.util.stream.Collectors.toUnmodifiableSet());
-        adminObservers = administrators.stream().map(ServerPlayer::getUUID).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        var ordinary = observers.stream().map(ServerPlayer::getUUID).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        var admins = administrators.stream().map(ServerPlayer::getUUID).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        routingDirty |= !ordinary.equals(ordinaryObservers) || !admins.equals(adminObservers);
+        ordinaryObservers = ordinary;
+        adminObservers = admins;
         var receivers = new java.util.ArrayList<>(players);
         receivers.addAll(observers);
         receivers.addAll(administrators);
@@ -153,6 +162,7 @@ public final class AcousticRuntime {
         if (released) return;
         rebuildRuntimeGeometry();
         if (mode != nextMode) {
+            routingDirty = true;
             mode = nextMode;
             refreshResolvers();
             traversalRevision = -1;
@@ -166,6 +176,7 @@ public final class AcousticRuntime {
         }
         portals.tick();
         if (traversalRevision != portals.revision()) {
+            routingDirty = true;
             if (scheduler != null) scheduler.cancelPending();
             fields.clear(); fieldBytes = 0;
             voiceSnapshot = new AcousticVoiceSnapshot(voiceSnapshot.participants(), Map.of());
@@ -173,7 +184,7 @@ public final class AcousticRuntime {
             indexedTraversal = new IndexedAcousticTraversal(mode == AcousticMode.NIGHT ? topology : runtimeTopology, portals);
             traversalRevision = portals.revision();
         }
-        locations.clear();
+        nextLocations.clear();
         Set<UUID> participants = new HashSet<>();
         players.forEach(player -> participants.add(player.getUUID()));
         for (ServerPlayer player : receivers) {
@@ -185,9 +196,17 @@ public final class AcousticRuntime {
                 if (physical == null) physical = locator.physicalOverlapRoom(player, mode);
                 if (physical == null || !physical.equals(topology.nightRooms().roomAt(location.pos()))) continue;
             }
-            locations.put(player.getUUID(), location);
+            nextLocations.put(player.getUUID(), location);
         }
-        locator.retainPlayers(locations.keySet());
+        locator.retainPlayers(nextLocations.keySet());
+        if (!routingDirty && nextLocations.equals(locations) && participants.equals(voiceSnapshot.participants())
+                && voiceSnapshot.pendingSources().isEmpty() && publishedRouting == VeiledVoiceRouting.snapshot()) {
+            net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
+                net.methanium.veiled.debug.performance.PerformanceCounter.ACOUSTIC_ROUTING_REUSES, 1);
+            return;
+        }
+        locations.clear();
+        locations.putAll(nextLocations);
         Set<AcousticFieldKey> current = new HashSet<>();
         locations.forEach((id, location) -> {
             if (participants.contains(id) || adminObservers.contains(id)) current.add(fieldKey(location));
@@ -237,6 +256,7 @@ public final class AcousticRuntime {
         net.methanium.veiled.debug.performance.PerformanceRegistry.shared.gauge(
             net.methanium.veiled.debug.performance.PerformanceGauge.ACOUSTIC_FIELD_CACHE_BYTES, metricOwner, fieldBytes);
         publishVoice();
+        routingDirty = false;
         boolean incomplete = activeFields.size() < current.size();
         if (incomplete) {
             if (audioPendingSince == 0) audioPendingSince = System.nanoTime();
@@ -274,6 +294,7 @@ public final class AcousticRuntime {
     public AcousticTopology topology() { return topology; }
     public void blockChanging(BlockPos position) {
         if (!portals.markDirty(position)) return;
+        routingDirty = true;
         if (audioPendingSince == 0) audioPendingSince = System.nanoTime();
         net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
             net.methanium.veiled.debug.performance.PerformanceCounter.ACOUSTIC_INCOMPLETE_SNAPSHOTS, 1);
@@ -309,6 +330,7 @@ public final class AcousticRuntime {
         return new AcousticFieldKey(topology.grid().index(location.pos()), location.medium(), mode, portals.revision());
     }
     private void retainField(AcousticFieldKey key, IndexedAcousticDistanceField field) {
+        routingDirty = true;
         visitedCells += field.visitedCells();
         net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
             net.methanium.veiled.debug.performance.PerformanceCounter.ACOUSTIC_NODES_VISITED, field.visitedCells());

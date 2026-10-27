@@ -97,13 +97,14 @@ public final class PlayerGameViewCodec {
         buffer.writeBoolean(value.selectionLocked());
         buffer.writeBoolean(value.manual());
         buffer.writeBoolean(value.availableNow());
+        buffer.writeVarInt(value.autoPassSecondsRemaining());
     }
 
     private static AbilityView ability(RegistryFriendlyByteBuf buffer) {
         return new AbilityView(uuid(buffer), string(buffer), string(buffer), string(buffer), string(buffer), buffer.readVarInt(),
             targetSpec(buffer), optional(buffer, AbilityTargetCodec.CODEC::decode),
             buffer.readEnum(ChoiceRequirement.class), buffer.readEnum(NightDecisionState.class),
-            buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean());
+            buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean(), buffer.readVarInt());
     }
 
     private static void prompt(RegistryFriendlyByteBuf buffer, PendingPromptView value) {

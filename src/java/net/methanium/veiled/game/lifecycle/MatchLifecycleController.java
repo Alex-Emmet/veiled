@@ -118,15 +118,13 @@ public final class MatchLifecycleController {
     }
 
     private void tickNightSelection(long tick) {
+        session.actions().tickAutoPass();
         if (tick < nightMinimumEndTick) return;
-        if (!session.actions().allNightReady()) return;
+        if (!session.actions().allNightDecisionsResolved()) return;
         closeNight();
     }
 
     private void closeNight() {
-        if (!session.actions().allNightReady()) {
-            throw new IllegalStateException("Night closed before all players were ready");
-        }
         if (!session.actions().allNightDecisionsResolved()) {
             throw new IllegalStateException("Night closed with unresolved decisions");
         }
@@ -139,9 +137,8 @@ public final class MatchLifecycleController {
         if (phase() != MatchPhase.NIGHT_SELECTION) throw new IllegalStateException("Not during night selection");
         int forcedDecisions = session.actions().forceResolveNightDecisions();
         forcedDecisions += session.collectiveNightActions().forceResolveUnresolved();
-        int forcedReady = session.actions().forceReadyAll();
         closeNight();
-        session.audit("admin_force_night_selection", "decisions=" + forcedDecisions + ",ready=" + forcedReady);
+        session.audit("admin_force_night_selection", "decisions=" + forcedDecisions);
     }
 
     public void skipPhase() {
