@@ -28,9 +28,9 @@ class EnvelopeDockLayoutTest {
 
     @Test
     void usesLeftWhenOffhandMakesRightTooSmall() {
-        var layout = EnvelopeDockLayout.calculate(models(1), 450, 240, HumanoidArm.LEFT, 0);
+        var layout = EnvelopeDockLayout.calculate(models(1), 386, 240, HumanoidArm.LEFT, 0);
         assertFalse(layout.aboveHotbar());
-        assertTrue(layout.placements().getFirst().restingBounds().right() < HotbarLayout.x(450));
+        assertTrue(layout.placements().getFirst().restingBounds().right() < HotbarLayout.x(386));
     }
 
     @Test
@@ -72,9 +72,9 @@ class EnvelopeDockLayoutTest {
         var first = EnvelopeDockLayout.calculate(models, 640, 360, HumanoidArm.RIGHT, 0).placements().getFirst();
         var rebuilt = EnvelopeDockLayout.calculate(models, 640, 360, HumanoidArm.RIGHT, 0).placements().getFirst();
         assertEquals(EnvelopePose.animated(first, 1), EnvelopePose.animated(rebuilt, 1));
-        assertEquals(-56, EnvelopePose.animated(first, 1).offsetY());
+        assertEquals(-EnvelopeDockLayout.RAISE, EnvelopePose.animated(first, 1).offsetY());
         assertNotEquals(EnvelopePose.animated(first, 0).rotation(), EnvelopePose.animated(first, 1).rotation());
-        var shortPlacement = new EnvelopeDockLayout.Placement(models.getFirst(), new UiRect(0, 10, 96, 74));
+        var shortPlacement = new EnvelopeDockLayout.Placement(models.getFirst(), new UiRect(0, 10, 64, 58));
         assertEquals(-8, EnvelopePose.animated(shortPlacement, 1).offsetY());
         assertTrue(EnvelopeDockLayout.calculate(models, 40, 100, HumanoidArm.RIGHT, 0).placements().isEmpty());
         assertTrue(EnvelopeDockLayout.calculate(List.of(), 320, 180, HumanoidArm.RIGHT, 0).placements().isEmpty());

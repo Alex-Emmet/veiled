@@ -124,8 +124,38 @@ public final class PlayerViewService {
             privateHitmanContract(session, viewer),
             privateHitmanCompleted(session, viewer),
             viewer.role().definition().id().equals("hunter")
-                ? session.memory().getOrDefault(net.methanium.veiled.game.core.CoreMemoryKeys.HUNTER_TROPHIES, 0) : -1
+                ? session.memory().getOrDefault(net.methanium.veiled.game.core.CoreMemoryKeys.HUNTER_TROPHIES, 0) : -1,
+            viewer.role().definition().id().equals("plaguebearer")
+                ? session.playersBySeat().stream().filter(player -> session.statuses()
+                    .find(player, net.methanium.veiled.game.core.CoreStatuses.PLAGUE_INFECTED).isPresent())
+                    .map(GamePlayer::id).toList() : List.of(),
+            hostessNeighbours(session, viewer),
+            viewer.role().definition().id().equals("adder")
+                ? session.playersBySeat().stream().filter(player -> player.alive() && player.statuses().stream()
+                    .anyMatch(status -> status.definition().equals(net.methanium.veiled.game.core.CoreStatuses.POISONED)
+                        && status.source().actor().equals(viewerId) && status.source().abilityId().equals("adder_poison")))
+                    .map(GamePlayer::id).toList() : List.of(),
+            viewer.role().definition().id().equals("adder")
+                ? java.util.stream.Stream.concat(
+                    session.committedEffects().scheduledLethals().stream()
+                        .filter(effect -> effect.source().actor().equals(viewerId)
+                            && effect.source().abilityId().equals("adder_poison") && effect.resolveRound() <= session.round())
+                        .filter(effect -> session.player(effect.target()).alive()).map(effect -> effect.target()),
+                    session.ledger().deathsInRound(session.round()).stream()
+                        .filter(death -> !session.presentation().publiclyAlive(death.victim()))
+                        .filter(death -> death.sources().stream().anyMatch(source -> viewerId.equals(source.actor())
+                            && source.abilityId().equals("adder_poison")))
+                        .map(net.methanium.veiled.game.death.DeathRecord::victim))
+                    .distinct().toList() : List.of()
         );
+    }
+
+    private List<UUID> hostessNeighbours(GameSession session, GamePlayer viewer) {
+        if (!viewer.alive() || !viewer.role().definition().id().equals("hostess")) return List.of();
+        var previous = session.seats().previousAlive(viewer);
+        var next = session.seats().nextAlive(viewer);
+        // Show the passive ability's neighbours, not whether their hidden roles allow protection.
+        return java.util.stream.Stream.of(previous.id(), next.id()).filter(id -> !id.equals(viewer.id())).distinct().toList();
     }
 
     private net.methanium.veiled.network.view.PublicMatchParametersView publicParameters(GameSession session) {

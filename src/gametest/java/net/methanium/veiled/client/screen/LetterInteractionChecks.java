@@ -40,7 +40,7 @@ final class LetterInteractionChecks {
         if (store.state(initial.id()).closed) throw new AssertionError("Opening initial information left it closed");
         if (!text(initial).contains("7")) throw new AssertionError("Initial reading missing");
         openFromDock(screen, claims.id());
-        if (claims.kind().seal() != EnvelopeSeal.SAFE_CLAIMS || store.state(claims.id()).closed) throw new AssertionError("Safe claims did not open with its own seal");
+        if (claims.kind().seal() != EnvelopeSeal.INSTIGATOR_SAFE_CLAIMS || store.state(claims.id()).closed) throw new AssertionError("Safe claims did not open with its own seal");
         if (text(model(screen, LetterKind.ROLE)).contains("7") || text(model(screen, LetterKind.ROLE)).contains("Monk")) {
             throw new AssertionError("Knowledge was duplicated in Identity");
         }

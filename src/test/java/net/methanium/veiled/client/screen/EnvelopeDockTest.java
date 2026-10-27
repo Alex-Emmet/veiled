@@ -35,14 +35,14 @@ class EnvelopeDockTest {
         assertNull(dock.clickableAt(x, y));
         finishAnimation(x, y);
         assertNull(dock.clickableAt(x, y));
-        assertEquals("letter_0", dock.clickableAt(x, y - 56));
-        dock.updateHover(x, y - 56);
-        finishAnimation(x, y - 56);
-        assertEquals("letter_0", dock.clickableAt(x, y - 56));
+        assertEquals("letter_0", dock.clickableAt(x, y - EnvelopeDockLayout.RAISE));
+        dock.updateHover(x, y - EnvelopeDockLayout.RAISE);
+        finishAnimation(x, y - EnvelopeDockLayout.RAISE);
+        assertEquals("letter_0", dock.clickableAt(x, y - EnvelopeDockLayout.RAISE));
         dock.updateHover(0, 0);
         finishAnimation(0, 0);
         assertEquals("letter_0", dock.clickableAt(x, y));
-        assertNull(dock.clickableAt(x, y - 56));
+        assertNull(dock.clickableAt(x, y - EnvelopeDockLayout.RAISE));
         assertNull(dock.clickableAt(x, 361));
     }
 
@@ -106,7 +106,7 @@ class EnvelopeDockTest {
 
     @Test
     void scrollingPreservesPinsAndConsumesOnlyDockOverflow() {
-        var layout = setup(30, 420);
+        var layout = setup(30, 356);
         var rest = layout.placements().getLast().restingBounds();
         int x = rest.left() + 40;
         int y = rest.top() + 10;

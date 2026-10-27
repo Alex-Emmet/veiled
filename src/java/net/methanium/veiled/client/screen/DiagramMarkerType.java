@@ -5,7 +5,7 @@ import net.methanium.veiled.game.presentation.ActionPresentationRegistry;
 
 enum DiagramMarkerType {
     GENERIC("generic_marker.png", true, 100),
-    KILL("kill_marker.png", true, 0),
+    KILL("kill.png", true, 0),
     PROTECT("protected_marker.png", true, 30),
     POISON("poison_marker.png", true, 10),
     CURSE("curse_marker.png", true, 20),
@@ -19,7 +19,7 @@ enum DiagramMarkerType {
     CARTOGRAPHER_FIRST("cartographer_1.png", true, 40),
     CARTOGRAPHER_SECOND("cartographer_2.png", true, 41),
     CARTOGRAPHER_TARGET("cartographer_target.png", true, 42),
-    HARBINGER_MARK("choose_marker.png", true, 25);
+    HARBINGER_MARK("harbinger_mark.png", true, 25);
 
     private final Identifier texture;
     private final boolean fadePreview;

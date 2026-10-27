@@ -23,6 +23,7 @@ final class DiagramInteractionController {
     private InteractionSource source;
     private TargetSpec targetSpec;
     private String presentationId;
+    private String abilityId;
     private final LinkedHashSet<UUID> selectedPlayers = new LinkedHashSet<>();
     private final List<PlayerRoleGuess> guesses = new ArrayList<>();
     private UUID rolePlayer;
@@ -78,7 +79,7 @@ final class DiagramInteractionController {
             pendingData.guesses().stream().map(PlayerRoleGuess::player).forEach(players::add);
         }
         return new DiagramInteractionSnapshot(true, source instanceof InteractionSource.Nomination,
-            pendingSubmission(), targetSpec, Set.copyOf(players), rolePlayer, presentationId, List.copyOf(players));
+            pendingSubmission(), targetSpec, Set.copyOf(players), rolePlayer, presentationId, List.copyOf(players), abilityId);
     }
 
     void useAbility(AbilityView ability) {
@@ -93,6 +94,7 @@ final class DiagramInteractionController {
         reset();
         source = new InteractionSource.Ability(ability.instanceId());
         presentationId = ability.presentationId();
+        abilityId = ability.id();
         targetSpec = ability.targetSpec();
         poAttack = "po_kill".equals(ability.id());
         choiceRequirement = ability.choiceRequirement();
@@ -109,6 +111,7 @@ final class DiagramInteractionController {
         reset();
         source = new InteractionSource.Prompt(prompt.promptId());
         presentationId = prompt.presentationId();
+        abilityId = prompt.abilityId();
         targetSpec = prompt.targetSpec();
         choiceRequirement = prompt.choiceRequirement();
         if (immediateInput) beginImmediateInputIfNeeded();
@@ -287,7 +290,7 @@ final class DiagramInteractionController {
         }
     }
     private void reset() {
-        source = null; targetSpec = null; presentationId = null; selectedPlayers.clear(); guesses.clear(); rolePlayer = null;
+        source = null; targetSpec = null; presentationId = null; abilityId = null; selectedPlayers.clear(); guesses.clear(); rolePlayer = null;
         rolePickerOpen = false; directionPickerOpen = false; existingDecision = false; passed = false; confirmedTarget = null; pendingOperation = null; poAttack = false;
     }
 

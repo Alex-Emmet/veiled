@@ -39,6 +39,7 @@ public final class GrimoireScreen extends VeiledSubScreen {
                 case PROTECTED -> RoleBookTermStyle.style(GameTerm.PROTECTION,
                     Component.translatable("knowledge.veiled.grimoire.protected"));
                 case MURDER_TARGET -> Component.translatable("knowledge.veiled.grimoire.murder_target");
+                case BADGE -> Component.literal(mark.detailId().replace('_', ' '));
             };
             text.append(status);
         }

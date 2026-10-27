@@ -11,7 +11,7 @@ import net.minecraft.resources.Identifier;
 
 final class LetterRenderer {
     private static final Identifier TEXTURE = Identifier.fromNamespaceAndPath("veiled", "textures/gui/sprites/ui/spritesheets/letter.png");
-    private static final Identifier CLOSE_CORNER = Identifier.fromNamespaceAndPath("veiled", "textures/gui/sprites/ui/letter_close_corner.png");
+    private static final Identifier CLOSE_CORNER = Identifier.fromNamespaceAndPath("veiled", "textures/gui/sprites/ui/spritesheets/letter_close_corner.png");
     private final Map<String, Long> seeds = new HashMap<>();
 
     void extract(GuiGraphicsExtractor graphics, LetterModel model, UiRect paper, boolean hoveredClose) {

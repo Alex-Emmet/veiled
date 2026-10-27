@@ -6,6 +6,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import net.methanium.veiled.game.presentation.PublicDeclaration;
+import net.methanium.veiled.game.information.InformationPresentations;
+import net.methanium.veiled.Veiled;
 import net.minecraft.network.chat.Component;
 
 import net.methanium.veiled.network.view.KnowledgeView;
@@ -25,8 +27,24 @@ final class LetterModelFactory {
         if (game != null) result.add(roleLetter(reference, game));
         result.add(rosterLetter(reference, game));
         if (game != null && !game.publicDeclarations().isEmpty()) {
-            result.add(new LetterModel(game.matchId() + ":public_announcements", LetterKind.PUBLIC_ANNOUNCEMENTS,
-                declarationParagraphs(game.publicDeclarations())));
+            var announcements = game.publicDeclarations().stream()
+                .filter(declaration -> !declaration.titleTranslationKey().equals("splash.veiled.hydra_revealed.title")).toList();
+            var byTitle = new LinkedHashMap<String, List<PublicDeclaration>>();
+            for (var announcement : announcements) {
+                byTitle.computeIfAbsent(announcement.titleTranslationKey(), ignored -> new ArrayList<>()).add(announcement);
+            }
+            byTitle.forEach((title, declarations) -> {
+                String seal = switch (title) {
+                    case "splash.veiled.heretic.title" -> "heretic_reveal";
+                    case "public.veiled.ice_witch.title" -> "ice_witch_deferred";
+                    default -> "public_announcements";
+                };
+                String argument = declarations.getLast().argument();
+                result.add(new LetterModel(game.matchId() + ":public_announcements:" + title, LetterKind.PUBLIC_ANNOUNCEMENTS,
+                    declarationParagraphs(declarations), Veiled.id("textures/gui/sprites/ui/seals/" + seal + ".png"),
+                    Component.translatable(title, argument.startsWith("role.veiled.")
+                        ? Component.translatable(argument) : Component.literal(argument))));
+            });
         }
         if (game != null) {
             var groups = LetterKnowledgeRouting.partition(game.knowledge());
@@ -34,8 +52,10 @@ final class LetterModelFactory {
                 LetterKind.INITIAL_INFORMATION, "initial_information");
             addKnowledgeLetter(result, reference, game, groups.get(LetterKnowledgeRouting.Group.DAILY),
                 LetterKind.ROLE_INFORMATION, "information");
-            var team = teamLetter(reference, game, groups.get(LetterKnowledgeRouting.Group.TEAM));
+            var team = teamLetter(game);
             if (team != null) result.add(team);
+            addKnowledgeLetter(result, reference, game, groups.get(LetterKnowledgeRouting.Group.TEAM),
+                LetterKind.TEAM_DOSSIER, "team_information");
             addKnowledgeLetter(result, reference, game, groups.get(LetterKnowledgeRouting.Group.SAFE_CLAIMS),
                 LetterKind.SAFE_CLAIMS, "safe_claims");
             boolean hitmanPossible = reference.availableRoleIds().contains("hitman");
@@ -49,9 +69,20 @@ final class LetterModelFactory {
             }
             addKnowledgeLetter(result, reference, game, groups.get(LetterKnowledgeRouting.Group.PROSECUTOR),
                 LetterKind.PROSECUTOR_CONTRACT, "prosecutor_contract");
+            var hydraReveal = groups.get(LetterKnowledgeRouting.Group.HYDRA_REVEAL);
+            if (!hydraReveal.isEmpty()) {
+                addKnowledgeLetter(result, reference, game, hydraReveal, LetterKind.HYDRA, "hydra_reveal");
+            } else {
+                var declarations = game.publicDeclarations().stream()
+                    .filter(declaration -> declaration.titleTranslationKey().equals("splash.veiled.hydra_revealed.title")).toList();
+                if (!declarations.isEmpty()) result.add(new LetterModel(game.matchId() + ":hydra_reveal",
+                    LetterKind.HYDRA, declarationParagraphs(declarations)));
+            }
             if (game.ownRole().id().equals("hydra")) {
                 result.add(new LetterModel(game.matchId() + ":hydra", LetterKind.HYDRA,
-                    List.of(LetterTextTemplate.translated("ability.veiled.hydra_consensus.description", Map.of()))));
+                    List.of(LetterTextTemplate.translated("ability.veiled.hydra_consensus.description", Map.of())),
+                    Veiled.id("textures/gui/sprites/ui/seals/hydra_instructions.png"),
+                    Component.translatable("ability.veiled.hydra_consensus.name")));
             }
         }
         if (matchResult != null) result.add(summaryLetter(reference, matchResult));
@@ -61,8 +92,17 @@ final class LetterModelFactory {
     private static void addKnowledgeLetter(List<LetterModel> output, BookReferenceView reference,
             PlayerGameView game, List<KnowledgeView> entries, LetterKind kind, String suffix) {
         if (entries.isEmpty()) return;
-        var paragraphs = KnowledgeSentenceFormatter.format(reference, game, entries);
-        if (!paragraphs.isEmpty()) output.add(new LetterModel(game.matchId() + ":" + suffix, kind, paragraphs));
+        var bySource = new LinkedHashMap<String, List<KnowledgeView>>();
+        for (var entry : entries) bySource.computeIfAbsent(entry.source(), ignored -> new ArrayList<>()).add(entry);
+        bySource.forEach((source, readings) -> {
+            var paragraphs = KnowledgeSentenceFormatter.format(reference, game, readings);
+            String seal = source.equals("hydra_execution_reveal") ? "hydra" : source;
+            var label = Component.translatable(InformationPresentations.require(source).sourceLabelTranslationKey());
+            if (!paragraphs.isEmpty()) output.add(new LetterModel(game.matchId() + ":" + suffix + ":" + source, kind, paragraphs,
+                Veiled.id("textures/gui/sprites/ui/seals/" + seal + ".png"),
+                Component.translatable("letter.veiled.envelope." + kind.name().toLowerCase(java.util.Locale.ROOT))
+                    .append(" · ").append(label)));
+        });
     }
 
     private static LetterModel roleLetter(BookReferenceView reference, PlayerGameView game) {
@@ -78,7 +118,7 @@ final class LetterModelFactory {
         return new LetterModel(game.matchId() + ":role", LetterKind.ROLE, paragraphs);
     }
 
-    private static LetterModel teamLetter(BookReferenceView reference, PlayerGameView game, List<KnowledgeView> knowledge) {
+    private static LetterModel teamLetter(PlayerGameView game) {
         List<LetterParagraph> paragraphs = new ArrayList<>();
         var teammates = game.badTeamMembers().stream().filter(member -> !member.playerId().equals(game.selfId())).toList();
         for (var archetype : teammates.stream().map(member -> member.archetype()).distinct().toList()) {
@@ -93,7 +133,6 @@ final class LetterModelFactory {
             paragraphs.add(players.size() == 1 ? LetterTextTemplate.translated(key, Map.of("player", players.getFirst()))
                 : LetterTextTemplate.translatedList(key + ".plural", players, "letter.veiled.list.join"));
         }
-        paragraphs.addAll(KnowledgeSentenceFormatter.format(reference, game, knowledge));
         return paragraphs.isEmpty() ? null : new LetterModel(game.matchId() + ":team", LetterKind.TEAM_DOSSIER, paragraphs);
     }
 

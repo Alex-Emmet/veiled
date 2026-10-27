@@ -20,6 +20,11 @@ public final class GrimoireProjections {
     );
 
     public static List<GrimoireMark> forAbility(String abilityId) {
-        return BY_ABILITY.getOrDefault(abilityId, List.of());
+        var marks = BY_ABILITY.getOrDefault(abilityId, List.of());
+        if (net.methanium.veiled.game.presentation.ActionPresentationRegistry.GENERIC.equals(
+                net.methanium.veiled.game.presentation.ActionPresentationRegistry.presentationIdForAbility(abilityId))) return marks;
+        var result = new java.util.ArrayList<>(marks);
+        result.add(GrimoireMark.badge(net.methanium.veiled.game.presentation.ActionPresentationRegistry.badgeIdForAbility(abilityId)));
+        return List.copyOf(result);
     }
 }

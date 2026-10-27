@@ -1,7 +1,6 @@
 package net.methanium.veiled.client.screen;
 
 import java.util.List;
-import java.util.Locale;
 import java.util.function.Consumer;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.network.chat.Component;
@@ -29,8 +28,7 @@ final class ClosedLetterSelectorScreen extends VeiledSubScreen {
             var model = models.get(index);
             int y = 28 + index * 24 - scroll.offset();
             if (y < 28 || y + 20 > height - 36) continue;
-            addRenderableWidget(Button.builder(Component.translatable("letter.veiled.envelope."
-                + model.kind().name().toLowerCase(Locale.ROOT)), ignored -> {
+            addRenderableWidget(Button.builder(model.title(), ignored -> {
                     goBack();
                     select.accept(model.id());
                 }).bounds((width - buttonWidth) / 2, y, buttonWidth, 20).build());

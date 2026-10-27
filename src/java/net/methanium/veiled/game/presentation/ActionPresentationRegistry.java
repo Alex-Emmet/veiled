@@ -62,5 +62,45 @@ public final class ActionPresentationRegistry {
     public static String presentationIdForAbility(String abilityId) {
         return forAbility(abilityId).id();
     }
+
+    public static String badgeIdForAbility(String abilityId) {
+        return switch (abilityId) {
+            case "bodyguard_guard" -> "protect_bodyguard";
+            case "adder_poison" -> "adder_poison";
+            case "monk_protect" -> "protect";
+            case "taster_choose" -> "protect_taster";
+            case "innkeeper_choose" -> "protect_innkeeper";
+            case "pardoner_choose" -> "protect_pardoner";
+            case "professor_revive" -> "revive";
+            case "advocate_choose" -> "advocate";
+            case "agitator_choose" -> "agitator";
+            case "fearmonger_choose" -> "fearmonger";
+            case "exorcist_choose" -> "exorcist";
+            case "nightwatchman_info" -> "nightwatchman";
+            case "devourer_devour" -> "devoured";
+            case "plaguebearer_infect" -> "plague_target";
+            case "auditor_info" -> "auditor";
+            case "apothecary_info" -> "apothecary";
+            case "infiltrator_info" -> "infiltrator";
+            case "sentinel_info" -> "sentinel";
+            case "cartographer_info" -> "cartographer";
+            case "forger_choose" -> "forger";
+            case "censor_choose" -> "censor";
+            case "ballot_thief_choose" -> "ballot_thief";
+            case "headsman_kill" -> "headsman";
+            case "mimic_kill" -> "mimic";
+            case "reaper_kill" -> "reaper";
+            case "harbinger_mark" -> "harbinger_mark";
+            case "harbinger_kill" -> "harbinger_kill";
+            case "potential_man_attempt" -> "potential_man";
+            default -> switch (presentationIdForAbility(abilityId)) {
+                case PICK_MASTER -> "butler";
+                case MOONCHILD_CHOICE -> "moonchild";
+                case KLUTZ_CHOICE -> "klutz";
+                case KILL, PROTECT, POISON, CURSE, INVESTIGATE, GUESS -> presentationIdForAbility(abilityId);
+                default -> "generic";
+            };
+        };
+    }
     public static ActionPresentation byId(String id) { return BY_ID.getOrDefault(id, GENERIC_PRESENTATION); }
 }

@@ -48,7 +48,7 @@ class LetterModelFactoryTest {
     }
 
     @Test
-    void hydraExecutionRevealCanBeRenderedInInformationLetter() throws Exception {
+    void hydraExecutionRevealUsesHydraLetter() throws Exception {
         for (String locale : List.of("en_us", "de_de")) {
             try (var ignored = new LetterTranslations(locale)) {
                 var reference = LetterTestViews.reference();
@@ -57,7 +57,7 @@ class LetterModelFactoryTest {
                 var game = LetterTestViews.game(reference, List.of(reveal));
                 var letters = assertDoesNotThrow(() -> LetterModelFactory.build(reference, game));
                 var information = letters.getLast();
-                assertEquals(LetterKind.ROLE_INFORMATION, information.kind());
+                assertEquals(LetterKind.HYDRA, information.kind());
                 String expected = locale.equals("en_us")
                     ? "After the execution, Bob was publicly revealed as Hydra."
                     : "Nach der Hinrichtung wurde Bob öffentlich als Hydra enthüllt.";

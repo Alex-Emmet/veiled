@@ -1,6 +1,5 @@
 package net.methanium.veiled.client.screen;
 
-import java.util.Locale;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.methanium.veiled.client.ClientBookReferenceState;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -15,7 +14,7 @@ final class LetterReaderScreen extends VeiledSubScreen {
     private LetterTextLayout.Layout text;
 
     LetterReaderScreen(BookAndLetterScreen parent, LetterModel model, ClientLetterPresentationStore presentation) {
-        super(parent, Component.translatable("letter.veiled.envelope." + model.kind().name().toLowerCase(Locale.ROOT)));
+        super(parent, model.title());
         this.parent = parent;
         this.model = model;
         this.presentation = presentation;

@@ -153,6 +153,9 @@ public final class GrimoireService {
 
     private List<ProjectedMark> projectedTruth() {
         List<ProjectedMark> marks = new ArrayList<>(statusMarks());
+        for (var badge : GrimoireBadgeProjection.capture(session)) {
+            marks.add(new ProjectedMark(badge.player(), badge.sourceAbilityInstanceId(), GrimoireMark.badge(badge.badgeId())));
+        }
         session.ledger().protectionsTonight(session.round()).forEach(record ->
             marks.add(new ProjectedMark(record.target(), record.abilityInstanceId(),
                 GrimoireMark.protectedPlayer())));
@@ -186,8 +189,10 @@ public final class GrimoireService {
         List<ProjectedMark> marks = new ArrayList<>(projectedTruth());
         marks.removeIf(mark -> opportunity.abilityInstanceId().equals(mark.sourceAbilityInstanceId()));
         if (target != null) {
-            for (UUID player : targetPlayers(target)) {
-                for (GrimoireMark projection : opportunity.projections()) {
+            for (GrimoireMark projection : opportunity.projections()) {
+                var players = projection.type() == GrimoireMarkType.BADGE
+                    ? GrimoireBadgeProjection.targets(session, opportunity.abilityId(), target) : target.explicitPlayers();
+                for (UUID player : players) {
                     marks.add(new ProjectedMark(player, opportunity.abilityInstanceId(), projection));
                 }
             }
@@ -210,11 +215,4 @@ public final class GrimoireService {
         return InformationValue.grimoire(entries);
     }
 
-    private static List<UUID> targetPlayers(AbilityTarget target) {
-        return switch (target) {
-            case AbilityTarget.PlayerTarget player -> List.of(player.playerId());
-            case AbilityTarget.PlayerListTarget list -> list.players();
-            default -> List.of();
-        };
-    }
 }

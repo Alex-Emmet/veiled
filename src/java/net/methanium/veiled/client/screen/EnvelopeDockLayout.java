@@ -6,10 +6,10 @@ import net.minecraft.world.entity.HumanoidArm;
 
 final class EnvelopeDockLayout {
     static final int REST_VISIBLE = 40;
-    static final int RAISE = 56;
+    static final int RAISE = 40;
     static final int SCREEN_MARGIN = 8;
     static final int HOTBAR_GAP = 8;
-    static final int PREFERRED_STEP = 64;
+    static final int PREFERRED_STEP = 40;
     static final int MIN_STEP = 32;
 
     record Placement(LetterModel model, UiRect restingBounds) {}

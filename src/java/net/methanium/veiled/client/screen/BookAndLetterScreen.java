@@ -330,7 +330,7 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
         if (overEnvelope) {
             var model = letterModels.stream().filter(candidate -> candidate.id().equals(envelopeId)).findFirst().orElseThrow();
             var tooltip = new java.util.ArrayList<Component>();
-            tooltip.add(Component.translatable("letter.veiled.envelope." + model.kind().name().toLowerCase(java.util.Locale.ROOT)));
+            tooltip.add(model.title());
             tooltip.add(Component.translatable("tooltip.veiled.envelope.open"));
             tooltip.add(Component.translatable(presentation.state(envelopeId).pinned
                 ? "tooltip.veiled.envelope.unpin" : "tooltip.veiled.envelope.pin"));

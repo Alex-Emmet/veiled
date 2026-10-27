@@ -37,7 +37,7 @@ final class RoleBookTermStyle {
             case BASE_VOTE, VALID_YES_VOTE, PASSING_THRESHOLD, PLACEMENT_SCORE,
                  QUALIFY_FOR_EXECUTION_BOARD, EXECUTION_BOARD, NOMINATION, NOMINATOR, NOMINEE,
                  EFFECTIVE_VOTE -> ChatFormatting.BLUE;
-            case DEAD -> ChatFormatting.DARK_GRAY;
+            case DEAD, NEUTRAL -> ChatFormatting.DARK_GRAY;
             default -> ChatFormatting.DARK_PURPLE;
         };
     }

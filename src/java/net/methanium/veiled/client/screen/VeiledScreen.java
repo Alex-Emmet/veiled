@@ -517,7 +517,8 @@ public final class VeiledScreen
             var state = slot.entry().visualState();
             if (state != ActionBarVisualState.UNRESOLVED && state != ActionBarVisualState.BLOCKING_PROMPT) continue;
             var bounds = slot.bounds();
-            if (!bounds.contains(mouseX, mouseY) && minecraft.level.getGameTime() % 20 >= 10) continue;
+            if (bounds.contains(mouseX, mouseY) || isActiveEntry(slot.entry())
+                    || minecraft.level.getGameTime() % 20 >= 10) continue;
             graphics.outline(bounds.left(), bounds.top(), bounds.width(), bounds.height(), 0xFFFFC44D);
         }
         UiRect rail = screenLayout().actionRail();

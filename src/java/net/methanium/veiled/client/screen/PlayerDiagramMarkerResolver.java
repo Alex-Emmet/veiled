@@ -35,10 +35,10 @@ final class PlayerDiagramMarkerResolver {
         UUID playerId = occupant.player().id();
         List<DiagramMarker> markers = new ArrayList<>();
         addNominationMarker(markers, view, playerId);
-        addActiveInteractionMarker(markers, interaction, playerId);
+        addActiveInteractionMarker(markers, view, interaction, playerId);
         addPreviewMarker(markers, view, occupant, interaction, hoveredPlayer);
         addPublicActionMarkers(markers, view, playerId);
-        addHistoricMarkers(markers, occupant.ownActions(), playerId);
+        addHistoricMarkers(markers, view, occupant.ownActions(), playerId, interaction);
         return normalize(markers);
     }
 
@@ -53,25 +53,27 @@ final class PlayerDiagramMarkerResolver {
     }
 
     private static void addActiveInteractionMarker(List<DiagramMarker> markers,
-            DiagramInteractionSnapshot interaction, UUID playerId) {
+            PlayerGameView view, DiagramInteractionSnapshot interaction, UUID playerId) {
+        if (!interactionEditable(view, interaction)) return;
         if (interaction.active() && interaction.selected(playerId)) {
             var type = "cartographer".equals(interaction.presentationId())
                 ? interaction.orderedPlayers().indexOf(playerId) == 0 ? DiagramMarkerType.CARTOGRAPHER_FIRST : DiagramMarkerType.CARTOGRAPHER_SECOND
                 : DiagramMarkerType.fromPresentationId(interaction.presentationId());
             markers.add(new DiagramMarker(type,
-                DiagramMarkerSource.ACTIVE_SELECTION));
+                DiagramMarkerSource.ACTIVE_SELECTION, interaction.abilityId()));
         }
     }
 
     private static void addPreviewMarker(List<DiagramMarker> markers, PlayerGameView view, DiagramPlayer occupant,
             DiagramInteractionSnapshot interaction, UUID hoveredPlayer) {
         if (!interaction.active()) return;
+        if (!interactionEditable(view, interaction)) return;
         UUID playerId = occupant.player().id();
         if (!playerId.equals(hoveredPlayer)) return;
         var publicPlayer = view.players().stream().filter(player -> player.id().equals(playerId)).findFirst().orElse(null);
         if (publicPlayer == null || !ClientTargetEligibility.evaluate(view, interaction, publicPlayer).selectable()) return;
         markers.add(new DiagramMarker(DiagramMarkerType.fromPresentationId(interaction.presentationId()),
-            DiagramMarkerSource.HOVER_PREVIEW));
+            DiagramMarkerSource.HOVER_PREVIEW, interaction.abilityId()));
     }
 
     private static void addPublicActionMarkers(List<DiagramMarker> markers, PlayerGameView view, UUID playerId) {
@@ -85,15 +87,26 @@ final class PlayerDiagramMarkerResolver {
         }
     }
 
-    private static void addHistoricMarkers(List<DiagramMarker> markers, List<AbilityView> actions, UUID playerId) {
+    private static boolean interactionEditable(PlayerGameView view, DiagramInteractionSnapshot interaction) {
+        if (interaction.nomination() || view.prompts().stream()
+                .anyMatch(prompt -> java.util.Objects.equals(prompt.abilityId(), interaction.abilityId()) && prompt.canAnswer())) return true;
+        return view.abilities().stream().noneMatch(action -> action.id().equals(interaction.abilityId())
+            && (action.selectionLocked() || !action.availableNow()));
+    }
+
+    private static void addHistoricMarkers(List<DiagramMarker> markers, PlayerGameView view, List<AbilityView> actions,
+            UUID playerId, DiagramInteractionSnapshot interaction) {
         for (AbilityView action : actions) {
+            if (interaction.active() && action.id().equals(interaction.abilityId()) && interactionEditable(view, interaction)) continue;
             var target = action.selectedTarget();
-            if (target != null && target.players().contains(playerId)) {
+            if (target != null && (target.players().contains(playerId)
+                    || target.guesses().stream().anyMatch(guess -> guess.player().equals(playerId)))) {
                 var type = "cartographer".equals(action.presentationId())
                     ? target.players().indexOf(playerId) == 0 ? DiagramMarkerType.CARTOGRAPHER_FIRST : DiagramMarkerType.CARTOGRAPHER_SECOND
                     : DiagramMarkerType.fromPresentationId(action.presentationId());
                 markers.add(new DiagramMarker(type,
-                    DiagramMarkerSource.HISTORIC_ACTION));
+                    DiagramBadge.editable(view, action) ? DiagramMarkerSource.ACTIVE_SELECTION : DiagramMarkerSource.HISTORIC_ACTION,
+                    action.id()));
             }
         }
     }

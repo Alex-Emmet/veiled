@@ -34,6 +34,7 @@ final class PlayerDiagramRenderer {
         "veiled", "textures/gui/sprites/ui/seats/throne.png");
     private static final int NODE_TEXTURE_SIZE = 16;
     private static final int MARKER_TEXTURE_SIZE = 24;
+    private static final int BADGE_TEXTURE_SIZE = 12;
     private static final int CLOCKWISE_TEXTURE_WIDTH = 48;
     private static final int CLOCKWISE_TEXTURE_HEIGHT = 16;
 
@@ -117,6 +118,15 @@ final class PlayerDiagramRenderer {
         extractNodes(graphics, minecraft, view, layout, layout.executionSlots(), model.executionSlots(), true, interaction,
             knownArchetypes);
         extractClockwise(graphics, layout);
+        // Draw all badges last so neighboring seats and action markers cannot cover them.
+        for (var player : model.players()) {
+            var points = player.location() instanceof DiagramLocation.Seat ? layout.seats() : layout.executionSlots();
+            int index = player.location() instanceof DiagramLocation.Seat seat ? seat.index()
+                : ((DiagramLocation.Execution) player.location()).index();
+            if (index < 0 || index >= points.size()) continue;
+            renderBadges(graphics, layout, points.get(index),
+                DiagramBadge.resolve(view, player, interaction, markers(view, player, interaction, hoveredPlayer)));
+        }
     }
 
     private void extractNodes(GuiGraphicsExtractor graphics, Minecraft minecraft, PlayerGameView view, DiagramLayout layout,
@@ -142,10 +152,13 @@ final class PlayerDiagramRenderer {
             base.seat(graphics, baseTexture, x, y, layout.nodeSize());
             if (occupant != null) {
                 List<DiagramMarker> markers = markers(view, occupant, interaction, hoveredPlayer);
-                DiagramMarker marker = PlayerDiagramMarkerResolver.primary(markers);
+                for (var marker : markers) {
+                    if (marker.type() == DiagramMarkerType.NOMINATED) renderMarker(graphics, layout, point, marker);
+                }
+                DiagramMarker marker = markers.stream().filter(candidate -> candidate.source() == DiagramMarkerSource.ACTIVE_SELECTION
+                    || candidate.source() == DiagramMarkerSource.HOVER_PREVIEW).findFirst().orElse(null);
                 if (marker != null) {
                     renderMarker(graphics, layout, point, marker);
-                    if (markers.size() > 1) renderAdditionalMarkerCount(graphics, layout, point, markers.size() - 1);
                 }
                 base.face(graphics, minecraft, occupant, x, y, layout);
             }
@@ -169,6 +182,14 @@ final class PlayerDiagramRenderer {
             lastFrame = new PlayerDiagramFrame(layout, model);
         extractPublicNodes(graphics, minecraft, view, layout, layout.seats(), model.seats(), false);
         extractPublicNodes(graphics, minecraft, view, layout, layout.executionSlots(), model.executionSlots(), true);
+        for (var player : model.players()) {
+            var points = player.location() instanceof DiagramLocation.Seat ? layout.seats() : layout.executionSlots();
+            int index = player.location() instanceof DiagramLocation.Seat seat ? seat.index()
+                : ((DiagramLocation.Execution) player.location()).index();
+            if (index < 0 || index >= points.size()) continue;
+            renderBadges(graphics, layout, points.get(index),
+                DiagramBadge.fromPublicActions(view.publicActions(), view.round(), player.player().id()));
+        }
         var hovered = playerAt(mouseX, mouseY);
         if (hovered != null) {
             var lines = new ArrayList<Component>();
@@ -191,10 +212,8 @@ final class PlayerDiagramRenderer {
             base.seat(graphics, execution ? EXECUTION_TEXTURE : occupant == null ? EMPTY_SEAT_TEXTURE : SEAT_TEXTURE,
                 x, y, layout.nodeSize());
             if (occupant == null) continue;
-            var markers = publicMarkers(view, occupant.player().id());
-            if (!markers.isEmpty()) {
-                renderMarker(graphics, layout, point, markers.getFirst());
-                if (markers.size() > 1) renderAdditionalMarkerCount(graphics, layout, point, markers.size() - 1);
+            for (var marker : publicMarkers(view, occupant.player().id())) {
+                if (marker.type() == DiagramMarkerType.NOMINATED) renderMarker(graphics, layout, point, marker);
             }
             base.face(graphics, minecraft, occupant, x, y, layout);
         }
@@ -204,7 +223,7 @@ final class PlayerDiagramRenderer {
             DiagramPoint point, DiagramMarker marker) {
         int markerSize = (int) Math.round(MARKER_TEXTURE_SIZE * layout.scale());
         int color = marker.preview() && marker.type().fadePreview() ? 0x80FFFFFF : 0xFFFFFFFF;
-        blitScaledTexture(graphics, marker.type().texture(),
+        blitScaledTexture(graphics, marker.texture(),
             (int) Math.round(point.centerX() - markerSize / 2.0),
             (int) Math.round(point.centerY() - markerSize / 2.0),
             markerSize, markerSize, MARKER_TEXTURE_SIZE, MARKER_TEXTURE_SIZE, color);
@@ -315,13 +334,18 @@ final class PlayerDiagramRenderer {
         graphics.setComponentTooltipForNextFrame(minecraft.font, lines, mouseX, mouseY);
     }
 
-    private static void renderAdditionalMarkerCount(GuiGraphicsExtractor graphics, DiagramLayout layout, DiagramPoint point, int count) {
-        var font = Minecraft.getInstance().font;
-        String label = "+" + count;
-        int x = (int) Math.round(point.centerX() + layout.nodeSize() / 2.0);
-        int y = (int) Math.round(point.centerY() - layout.nodeSize() / 2.0);
-        graphics.fill(x, y, x + font.width(label) + 4, y + font.lineHeight + 3, 0xE0202020);
-        graphics.text(font, Component.literal(label), x + 2, y + 2, 0xFFFFFFFF, false);
+    private static void renderBadges(GuiGraphicsExtractor graphics, DiagramLayout layout, DiagramPoint point,
+            List<DiagramBadge> badges) {
+        int size = layout.scaledSize(BADGE_TEXTURE_SIZE);
+        int overlap = layout.scaledSize(6);
+        boolean right = point.centerX() >= layout.centerX();
+        int x = left(point, layout.nodeSize()) + (right ? layout.nodeSize() - overlap : overlap - size);
+        int y = top(point, layout.nodeSize()) + overlap - size;
+        for (var badge : badges) {
+            blitScaledTexture(graphics, badge.texture(), x, y, size, size, BADGE_TEXTURE_SIZE, BADGE_TEXTURE_SIZE);
+            x += right ? overlap : -overlap;
+            y -= overlap;
+        }
     }
 
     DiagramPlayer playerAt(double mouseX, double mouseY) {

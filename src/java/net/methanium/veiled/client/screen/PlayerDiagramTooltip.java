@@ -28,6 +28,12 @@ final class PlayerDiagramTooltip {
             ownActions.add(Component.translatable(key, KnowledgeTextFormatter.player(view, player.player().id())));
         }
         List<PlayerTooltipSection> knowledge = new ArrayList<>();
+        if (view.privatePlaguePlayers().contains(player.player().id())) {
+            ownActions.add(Component.translatable("status.veiled.plague_infected"));
+        }
+        if (view.privateHostessNeighbours().contains(player.player().id())) {
+            ownActions.add(Component.translatable("ability.veiled.hostess_protection.name"));
+        }
         for (KnowledgeView entry : view.knowledge()) {
             if (!referencesPlayer(entry, player.player().id())) continue;
             List<Component> entryLines = entry.value().type() == InformationValueType.GRIMOIRE
@@ -71,6 +77,7 @@ final class PlayerDiagramTooltip {
                         case STATUS -> Component.translatable("status.veiled." + mark.detailId());
                         case PROTECTED -> Component.translatable("knowledge.veiled.grimoire.protected");
                         case MURDER_TARGET -> Component.translatable("knowledge.veiled.grimoire.murder_target");
+                        case BADGE -> Component.literal(mark.detailId().replace('_', ' '));
                     });
                 }
                 return List.copyOf(lines);
