@@ -49,11 +49,17 @@ class ClientMapEditorStateTest {
         ClientMapEditorState.update(view(first, 0));
         ClientMapEditorState.select(EditorTarget.daySpawn());
         ClientMapEditorState.togglePointing();
+        ClientMapEditorState.cartographyPage("bridge");
+        ClientMapEditorState.pendingStroke(List.of(new net.methanium.veiled.map.cartography.MapPoint(1, 2)));
+        ClientMapEditorState.capturedRegion("region", "bridge", 1);
 
         UUID next = UUID.randomUUID();
         ClientMapEditorState.update(view(next, 0));
 
         assertNull(ClientMapEditorState.selectedTarget());
+        assertNull(ClientMapEditorState.cartographyPage());
+        assertNull(ClientMapEditorState.capturedRegionId());
+        org.junit.jupiter.api.Assertions.assertTrue(ClientMapEditorState.pendingStroke().isEmpty());
         org.junit.jupiter.api.Assertions.assertFalse(ClientMapEditorState.pointing());
     }
 

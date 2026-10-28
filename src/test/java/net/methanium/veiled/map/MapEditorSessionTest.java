@@ -7,6 +7,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 
 class MapEditorSessionTest {
+    @Test void historyEvictionKeepsUndoRedoAndAuthorsTogether() {
+        var document = new MapEditorDocument(new MapDraft("test", "Test", "test", new CircularPlayArea(0, 0, 10)), 0, false, 5000);
+        document.mutate(draft -> draft.setDisplayName("One"), "Alice");
+        document.mutate(draft -> draft.setDisplayName("Two"), "Bob");
+        document.mutate(draft -> draft.setDisplayName("Three"), "Carol");
+        assertTrue(document.historyBytes() <= 5000);
+        assertEquals("Carol", document.undoAuthor());
+        assertTrue(document.undo()); assertEquals("Two", document.draft().displayName());
+        assertEquals("Bob", document.undoAuthor());
+        assertTrue(document.redo()); assertEquals("Three", document.draft().displayName());
+        assertTrue(document.undo()); assertTrue(document.undo());
+        assertEquals("One", document.draft().displayName());
+        assertFalse(document.undo());
+        document.markSaved(1); assertEquals(0, document.historyBytes());
+    }
     @Test
     void mutationUndoAndRedoAdvanceDraftAndViewRevisions() {
         MapEditorDocument session = new MapEditorDocument(

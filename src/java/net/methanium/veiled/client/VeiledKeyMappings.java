@@ -67,6 +67,9 @@ public final class VeiledKeyMappings {
         new KeyMapping("key.veiled.open_map_editor", InputConstants.Type.KEYBOARD,
             InputConstants.UNKNOWN.getValue(), CATEGORY));
 
+    public static final KeyMapping OPEN_MAP = KeyMappingHelper.registerKeyMapping(
+        new KeyMapping("key.veiled.open_map", InputConstants.Type.KEYBOARD, InputConstants.KEY_G, CATEGORY));
+
     public static final KeyMapping OPEN_ERRORS = KeyMappingHelper.registerKeyMapping(
         new KeyMapping("key.veiled.open_errors", InputConstants.Type.KEYBOARD, InputConstants.KEY_J, CATEGORY));
 
@@ -98,6 +101,7 @@ public final class VeiledKeyMappings {
 
     public static void register() {
         ClientLifecycleEvents.CLIENT_STARTED.register(client -> {
+            if (MapEditorTools.resolveMapConflict()) { KeyMapping.resetMapping(); client.options.save(); }
             if (!FabricLoader.getInstance().isModLoaded("voicechat")) return;
             boolean changed = false;
             // Wait until all mods and saved keybindings have loaded before resolving conflicts.
@@ -139,7 +143,20 @@ public final class VeiledKeyMappings {
                 }
                 while (OPEN_MAP_EDITOR.consumeClick()) {
                     if (client.player != null && ClientMapEditorState.view() != null && client.gui.screen() == null) {
-                        client.gui.setScreen(ClientMapEditorState.panel());
+                        client.gui.setScreen(ClientMapEditorState.capturedRegionId() == null ? ClientMapEditorState.panel()
+                            : ClientMapEditorState.cartographyPanel(null));
+                    }
+                }
+                while (OPEN_MAP.consumeClick()) {
+                    if (client.player == null || client.gui.screen() != null) continue;
+                    if (ClientMapEditorState.view() != null) {
+                        client.gui.setScreen(ClientMapEditorState.cartographyPanel(null));
+                    } else if (ClientGameState.inGame() && client.level != null && ClientCartographyState.availableFor(
+                            ClientGameState.view().matchId(), client.level.dimension().identifier().toString())) {
+                        client.gui.setScreen(new net.methanium.veiled.client.screen.MapViewerScreen());
+                    } else if (ClientGameState.inGame() && ClientCartographyState.state() == ClientCartographyState.CartographyState.FAILED) {
+                        net.methanium.veiled.client.hud.ClientUiState.showError("cartography", net.minecraft.network.chat.Component.translatable("screen.veiled.map.title"),
+                            net.minecraft.network.chat.Component.translatable("screen.veiled.map.failed"), java.util.List.of());
                     }
                 }
             });

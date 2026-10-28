@@ -17,6 +17,11 @@ public final class MapEditorHud {
             var view = ClientMapEditorState.view();
             if (view == null || minecraft.level == null || !minecraft.level.dimension().identifier().toString().equals(view.levelId())) return;
             var lines = new ArrayList<Component>();
+            if (ClientMapEditorState.capturedRegionId() != null) {
+                lines.add(Component.literal(ClientMapEditorState.capturedRegionName()));
+                lines.add(Component.translatable("screen.veiled.cartography.first_captured"));
+                lines.add(Component.translatable("screen.veiled.cartography.move_corner"));
+            }
             lines.add(Component.translatable("hud.veiled.map_editor.revision", view.mapId(), view.draftRevision(),
                 Component.translatable(view.dirty() ? "hud.veiled.map_editor.unsaved" : "hud.veiled.map_editor.saved")));
             lines.add(Component.translatable("hud.veiled.map_editor.object_counts", view.slots().size(), view.executionPositions().size()));
@@ -47,7 +52,7 @@ public final class MapEditorHud {
             lines.add(Component.translatable(pointing ? "hud.veiled.map_editor.pointing_enabled" : "hud.veiled.map_editor.pointing_disabled"));
             lines.add(Component.translatable(pointing ? "hud.veiled.map_editor.disable_pointing_hint" : "hud.veiled.map_editor.enable_pointing_hint",
                 VeiledKeyMappings.pointingKeyLabel()));
-            lines.add(Component.translatable("hud.veiled.map_editor.teleport_hint", MapEditorTools.teleportKeyLabel()));
+            if (MapEditorTools.teleportBound()) lines.add(Component.translatable("hud.veiled.map_editor.teleport_hint", MapEditorTools.teleportKeyLabel()));
             lines.add(Component.translatable(pointing ? "hud.veiled.map_editor.define_target_hint" : "hud.veiled.map_editor.normal_interaction_hint"));
             int y = 8;
             for (Component line : lines) {

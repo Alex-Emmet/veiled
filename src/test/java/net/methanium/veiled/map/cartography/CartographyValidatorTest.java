@@ -1,0 +1,75 @@
+package net.methanium.veiled.map.cartography;
+
+import static org.junit.jupiter.api.Assertions.*;
+import java.util.*;
+import java.util.stream.IntStream;
+import org.junit.jupiter.api.Test;
+
+class CartographyValidatorTest {
+    private final CartographyValidator validator = new CartographyValidator();
+    private CartographyDefinition withPage(MapPage page) {
+        return new CartographyDefinition(page.id(), false, CartographyDefinition.PageFallback.BASE_PAGE, List.of(page));
+    }
+    private boolean has(CartographyDefinition book, String code) {
+        return validator.validate(book).issues().stream().anyMatch(issue -> issue.code().equals("cartography." + code));
+    }
+    @Test void absenceIsValidAndPagesCanFormCyclesWithoutRegions() {
+        assertTrue(validator.validate(null).issues().isEmpty());
+        assertTrue(validator.validate(CartographyFixtures.book()).valid());
+        assertFalse(has(CartographyFixtures.book(), "unreachable"));
+    }
+    @Test void everyCollectionLimitRejectsTheNextValue() {
+        var page = CartographyFixtures.page("base");
+        var pages = IntStream.rangeClosed(0, CartographyLimits.PAGES).mapToObj(i -> CartographyFixtures.page("page_" + i)).toList();
+        assertTrue(has(new CartographyDefinition("page_0", false, CartographyDefinition.PageFallback.BASE_PAGE, pages), "pages"));
+        var elements = IntStream.rangeClosed(0, CartographyLimits.ELEMENTS).<MapElement>mapToObj(i -> new MapElement.Label("element_" + i, new MapPoint(1, 1), "Label", 0xFF000000)).toList();
+        assertTrue(has(withPage(CartographyEdits.elements(page, elements)), "elements"));
+        assertThrows(IllegalArgumentException.class, () -> new PixelSpan(8192, 0, 1, 0xFF000000));
+        var polygon = IntStream.rangeClosed(0, CartographyLimits.POLYGON_VERTICES)
+            .mapToObj(i -> new MapPoint(100 + 20 * Math.cos(i), 100 + 20 * Math.sin(i))).toList();
+        assertFalse(CartographyValidator.validHotspot(new MapHotspot("stairs", "Stairs", polygon, 0,
+            new MapHotspotAction.OpenPage("base", new MapPoint(10, 10)))));
+        var hotspots = IntStream.rangeClosed(0, CartographyLimits.HOTSPOTS).mapToObj(i -> new MapHotspot("stairs_" + i, "Stairs",
+            CartographyFixtures.polygon(), 0, new MapHotspotAction.OpenPage("base", new MapPoint(10, 10)))).toList();
+        assertTrue(has(withPage(CartographyEdits.hotspots(page, hotspots)), "hotspots"));
+        var regions = IntStream.rangeClosed(0, CartographyLimits.WORLD_REGIONS).mapToObj(i -> new MapWorldRegion("region_" + i, i, 0, 0, i + 1, 1, 1, 0)).toList();
+        assertTrue(has(withPage(CartographyEdits.regions(page, regions)), "regions"));
+    }
+    @Test void namesDimensionsLabelsAndCoordinatesAreBounded() {
+        var page = CartographyFixtures.page("base");
+        assertTrue(has(withPage(CartographyEdits.rename(page, "a".repeat(CartographyLimits.NAME_LENGTH + 1))), "name"));
+        assertTrue(has(withPage(new MapPage(page.id(), page.displayName(), CartographyLimits.PAGE_DIMENSION + 1, 512, page.projection(), page.drawing(), List.of(), List.of())), "dimensions"));
+        assertFalse(CartographyValidator.validElement(new MapElement.Label("label", new MapPoint(1, 1), "a".repeat(CartographyLimits.LABEL_LENGTH + 1), 0xFF000000)));
+        assertFalse(CartographyValidator.validElement(new MapElement.Label("label", new MapPoint(Double.NaN, 1), "a", 0xFF000000)));
+        assertTrue(has(withPage(CartographyEdits.elements(page, List.of(new MapElement.Label("clipped", new MapPoint(-1, 1), "a", 0xFF000000)))), "element"));
+    }
+    @Test void labelAnchorsMustRemainInsideThePageIncludingAfterResize() {
+        var page = CartographyFixtures.page("base");
+        var label = new MapElement.Label("label", new MapPoint(page.width(), 20), "Wide", 0xFF000000);
+        assertTrue(CartographyValidator.validElement(label));
+        assertTrue(CartographyValidator.validElement(page, label));
+        var previous = withPage(CartographyEdits.elements(page, List.of(label)));
+        var smaller = new MapPage(page.id(), page.displayName(), 10, page.height(), page.projection(),
+            previous.page(page.id()).drawing(), page.hotspots(), page.worldRegions());
+        assertFalse(CartographyValidator.validElement(smaller, label));
+        assertThrows(RuntimeException.class, () -> CartographyValidator.requireValidMutation(previous, withPage(smaller)));
+    }
+    @Test void duplicateIdsBrokenLinksAndFocusArePublicationErrors() {
+        var page = CartographyFixtures.page("base");
+        assertTrue(has(new CartographyDefinition("missing", false, CartographyDefinition.PageFallback.BASE_PAGE, List.of(page)), "base"));
+        assertTrue(has(new CartographyDefinition("base", false, CartographyDefinition.PageFallback.BASE_PAGE, List.of(page, page)), "id"));
+        var hotspot = new MapHotspot("stairs", "Stairs", CartographyFixtures.polygon(), 0, new MapHotspotAction.OpenPage("missing", new MapPoint(1, 1)));
+        assertTrue(has(withPage(CartographyEdits.hotspots(page, List.of(hotspot))), "link"));
+        hotspot = new MapHotspot("stairs", "Stairs", hotspot.polygon(), 0, new MapHotspotAction.OpenPage("base", new MapPoint(513, 1)));
+        assertTrue(has(withPage(CartographyEdits.hotspots(page, List.of(hotspot))), "focus"));
+        assertTrue(has(withPage(CartographyEdits.elements(page, List.of(page.drawing().elements().getFirst(), page.drawing().elements().getFirst()))), "id"));
+    }
+    @Test void limitsTotalUncompressedDocumentSize() {
+        var pages = IntStream.range(0, 10).mapToObj(p -> {
+            var elements = IntStream.range(0, CartographyLimits.ELEMENTS).<MapElement>mapToObj(i -> new MapElement.Label("label_" + i,
+                new MapPoint(1, 1), "a".repeat(CartographyLimits.LABEL_LENGTH), 0xFF000000)).toList();
+            return CartographyEdits.elements(CartographyFixtures.page("page_" + p), elements);
+        }).toList();
+        assertTrue(has(new CartographyDefinition("page_0", false, CartographyDefinition.PageFallback.BASE_PAGE, pages), "size"));
+    }
+}

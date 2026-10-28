@@ -1,0 +1,39 @@
+package net.methanium.veiled.client;
+
+import java.util.function.BiConsumer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.methanium.veiled.map.cartography.CartographyDefinition;
+import net.methanium.veiled.network.CartographyCodec;
+import net.methanium.veiled.network.payload.*;
+import net.methanium.veiled.world.WorldIoExecutor;
+import net.minecraft.client.Minecraft;
+
+public final class ClientCartographyNetworking {
+    private static final WorldIoExecutor worker = new WorldIoExecutor("Veiled-Cartography", 2);
+    private ClientCartographyNetworking() {}
+    public static void register() {
+        ClientPlayNetworking.registerGlobalReceiver(CartographyManifestPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> ClientCartographyState.receive(payload)));
+        ClientPlayNetworking.registerGlobalReceiver(CartographyFragmentPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> ClientCartographyState.fragment(payload)));
+        ClientPlayNetworking.registerGlobalReceiver(CartographyUnavailablePayload.TYPE,
+            (payload, context) -> context.client().execute(() -> ClientCartographyState.unavailable(payload.matchId())));
+        ClientPlayNetworking.registerGlobalReceiver(CartographyEditorSnapshotPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> ClientMapEditorState.cartographySnapshot(payload)));
+        ClientPlayNetworking.registerGlobalReceiver(CartographyEditorFragmentPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> ClientMapEditorState.cartographyFragment(payload)));
+        ClientPlayNetworking.registerGlobalReceiver(CartographyEditorDeltaPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> ClientMapEditorState.cartographyDelta(payload)));
+        ClientPlayNetworking.registerGlobalReceiver(CartographyEditorAckPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> CartographyEditClient.acknowledge(payload)));
+        ClientTickEvents.END_CLIENT_TICK.register(client -> { ClientCartographyState.tick(); ClientMapEditorState.tickCartography(); });
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> worker.terminate());
+    }
+
+    static void decode(byte[] bytes, BiConsumer<CartographyDefinition, Throwable> complete) {
+        worker.supply(() -> CartographyCodec.decode(bytes))
+            .whenComplete((book, failure) -> Minecraft.getInstance().execute(() -> complete.accept(book, failure)));
+    }
+}

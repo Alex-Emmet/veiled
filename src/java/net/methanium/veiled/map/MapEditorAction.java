@@ -1,6 +1,40 @@
 package net.methanium.veiled.map;
 
+import java.util.List;
+import net.methanium.veiled.map.cartography.*;
+
 public sealed interface MapEditorAction {
+    record CreateMap() implements MapEditorAction {}
+    record DisableMap() implements MapEditorAction {}
+    record AddPage(String pageId, String displayName) implements MapEditorAction {}
+    record RemovePage(String pageId) implements MapEditorAction {}
+    record RenamePage(String pageId, String name) implements MapEditorAction {}
+    record SetBasePage(String pageId) implements MapEditorAction {}
+    record SetMapSettings(boolean automaticSelection, CartographyDefinition.PageFallback fallback) implements MapEditorAction {}
+    record SetPageProjection(String pageId, MapProjection projection) implements MapEditorAction {}
+    record SetPageDimensions(String pageId, int width, int height) implements MapEditorAction {}
+    record PaintMapPixels(String pageId, List<PixelSpan> spans) implements MapEditorAction {
+        public PaintMapPixels {
+            spans = List.copyOf(spans);
+            if (spans.size() > CartographyLimits.PIXEL_SPANS
+                    || spans.stream().mapToLong(PixelSpan::length).sum() > (long) CartographyLimits.PAGE_DIMENSION * CartographyLimits.PAGE_DIMENSION)
+                throw new IllegalArgumentException("Pixel gesture is too large");
+        }
+    }
+    record AddMapElement(String pageId, MapElement element) implements MapEditorAction {}
+    record ReplaceMapElement(String pageId, MapElement element) implements MapEditorAction {}
+    record RemoveMapElement(String pageId, String elementId) implements MapEditorAction {}
+    record AddMapHotspot(String pageId, MapHotspot hotspot) implements MapEditorAction {}
+    record AddReciprocalMapHotspot(String pageId, MapHotspot hotspot, MapHotspot reverse) implements MapEditorAction {}
+    record ReplaceMapHotspot(String pageId, MapHotspot hotspot) implements MapEditorAction {}
+    record RemoveMapHotspot(String pageId, String hotspotId) implements MapEditorAction {}
+    record SetPageWorldRegions(String pageId, List<MapWorldRegion> regions) implements MapEditorAction {
+        public SetPageWorldRegions { regions = List.copyOf(regions); }
+    }
+    record CopyMapDrawing(String pageId, String sourcePageId) implements MapEditorAction {}
+    record CaptureMapCorner(String pageId, String regionId, boolean first, int priority, String name) implements MapEditorAction {
+        public CaptureMapCorner(String pageId, String regionId, boolean first, int priority) { this(pageId, regionId, first, priority, regionId); }
+    }
     record Place(EditorTarget target) implements MapEditorAction {}
     record Clear(EditorTarget target) implements MapEditorAction {}
     record Goto(EditorTarget target) implements MapEditorAction {}

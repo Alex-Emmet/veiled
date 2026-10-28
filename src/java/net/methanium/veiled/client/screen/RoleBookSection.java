@@ -72,7 +72,7 @@ enum RoleBookSection {
                     term.descriptionTranslationKey(), null)));
             }
         } else {
-            view.roles().stream().filter(role -> role.archetype().equals(name()))
+            view.roles().stream().filter(role -> VeiledRoleText.displayArchetype(role).equals(name()))
                 .sorted(Comparator.comparing(role -> Component.translatable(role.name()).getString(), String.CASE_INSENSITIVE_ORDER))
                 .forEach(role -> entries.add(new Entry(role.id(), VeiledRoleText.roleName(role), null, role)));
         }

@@ -555,7 +555,7 @@ public final class MinecraftWorldHost implements WorldHost {
         try {
             MapDefinition definition = new MapDefinition(MapDefinition.CURRENT_SCHEMA, newId, source.displayName(),
                 newId, source.playArea(), source.verticalBounds(), source.daySpawn(), source.playerSlots(), source.executionPositions(),
-                source.gameDefaults(), 0L, source.meetingArea());
+                source.gameDefaults(), 0L, source.meetingArea(), source.cartography());
             return acquireAsync(runtimeId, WorldPurpose.EDIT, editor, definition,
                 new WorldSource.Template(source.worldTemplateId(), source.revision(), true));
         } catch (RuntimeException failure) {
@@ -585,9 +585,11 @@ public final class MinecraftWorldHost implements WorldHost {
             + "_" + UUID.randomUUID().toString().replace("-", "");
         try {
             MapDefinition runtimeDefinition = new MapDefinition(MapDefinition.CURRENT_SCHEMA, legacyMap.id(),
-                legacyMap.displayName(), templateId, legacyMap.playArea(), legacyMap.daySpawn(),
+                legacyMap.displayName(), templateId, legacyMap.playArea(), legacyMap.verticalBounds() == null
+                    ? net.methanium.veiled.map.VerticalPlayBounds.aroundPositions(legacyMap.daySpawn(), legacyMap.meetingArea(),
+                        legacyMap.playerSlots(), legacyMap.executionPositions()) : legacyMap.verticalBounds(), legacyMap.daySpawn(),
                 legacyMap.playerSlots(), legacyMap.executionPositions(), legacyMap.gameDefaults(), legacyMap.revision(),
-                legacyMap.meetingArea());
+                legacyMap.meetingArea(), legacyMap.cartography());
             return acquireAsync(runtimeId, WorldPurpose.EDIT, administrator, runtimeDefinition,
                 new WorldSource.ExistingLevel(legacyMap.worldTemplateId()));
         } catch (RuntimeException failure) {
@@ -706,7 +708,7 @@ public final class MinecraftWorldHost implements WorldHost {
                 leaseInstalled = true;
                 MapDefinition bounded = new MapDefinition(map.schemaVersion(), map.id(), map.displayName(), map.worldTemplateId(),
                     map.playArea(), map.verticalBounds().clampedTo(level.getMinY(), level.getMaxY()), map.daySpawn(),
-                    map.playerSlots(), map.executionPositions(), map.gameDefaults(), map.revision(), map.meetingArea());
+                    map.playerSlots(), map.executionPositions(), map.gameDefaults(), map.revision(), map.meetingArea(), map.cartography());
                 return new RuntimeMap(bounded, id, level, purpose);
             } catch (RuntimeException failure) {
                 if (leaseInstalled) leases.remove(id, lease);

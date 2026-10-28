@@ -48,6 +48,7 @@ public final class ClientGameState {
     ) {
         if (view == null && newView.result() == null) lastResult = null;
         PlayerGameView previous = view;
+        ClientCartographyState.reconcile(newView.matchId());
         view = newView;
         if (newView.result() != null) lastResult = newView.result();
         ClientUiState.onViewChanged(previous, newView);
@@ -56,6 +57,7 @@ public final class ClientGameState {
     }
 
     public static void clear() {
+        ClientCartographyState.clear();
         snapshots.clear();
         NavigationPathRenderer.clear();
         view = null;
@@ -63,6 +65,7 @@ public final class ClientGameState {
     }
 
     public static void clearLiveSession() {
+        ClientCartographyState.clearActive();
         if (view != null) snapshots.end(view.matchId());
         view = null;
         NavigationPathRenderer.clear();

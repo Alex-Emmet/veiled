@@ -28,12 +28,18 @@ final class ObserverTestMatch implements AutoCloseable {
     }
 
     ObserverTestMatch(GameManager manager, ServerLevel level, PositionRegion spawn, List<UUID> participants, RuntimeMap owned) {
+        this(manager, level, spawn, participants, owned, null);
+    }
+
+    ObserverTestMatch(GameManager manager, ServerLevel level, PositionRegion spawn, List<UUID> participants, RuntimeMap owned,
+            net.methanium.veiled.map.cartography.CartographyDefinition cartography) {
         this.manager = manager;
         previous = manager.startup.activeMatch;
         var slots = participants.stream().map(id -> new PlayerSlot(spawn,
             new PositionRegion(spawn.x() + 20, spawn.y(), spawn.z(), 0, 0, 1))).toList();
         var definition = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "observer-test", "Observer test", "test",
-            new CircularPlayArea(spawn.x(), spawn.z(), 32), spawn, slots, List.of(spawn), GameConfigs.standard(), 1, spawn);
+            new CircularPlayArea(spawn.x(), spawn.z(), 32), VerticalPlayBounds.aroundPositions(spawn, spawn, slots, List.of(spawn)),
+            spawn, slots, List.of(spawn), GameConfigs.standard(), 1, spawn, cartography);
         world = new RuntimeMap(definition, owned == null ? "observer-test-" + UUID.randomUUID() : owned.runtimeId(), level,
             owned == null ? WorldPurpose.MATCH : owned.purpose());
         int x = (int) Math.floor(spawn.x()), y = (int) Math.floor(spawn.y()), z = (int) Math.floor(spawn.z());

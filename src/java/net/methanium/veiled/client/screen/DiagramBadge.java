@@ -1,5 +1,6 @@
 package net.methanium.veiled.client.screen;
 
+import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.UUID;
@@ -135,7 +136,23 @@ enum DiagramBadge {
                 || marker.source() == DiagramMarkerSource.HOVER_PREVIEW).findFirst()
             .filter(marker -> marker.abilityId() != null)
             .ifPresent(marker -> badges.remove(fromId(ActionPresentationRegistry.badgeIdForAbility(marker.abilityId()))));
-        return List.copyOf(badges);
+        var effects = new EnumMap<DiagramBadge, DiagramBadge>(DiagramBadge.class);
+        for (var badge : badges) {
+            effects.merge(badge.effect(), badge,
+                (previous, current) -> current == current.effect() ? previous : current);
+        }
+        return badges.stream().filter(badge -> effects.get(badge.effect()) == badge).toList();
+    }
+
+    private DiagramBadge effect() {
+        return switch (this) {
+            case POISON, ADDER_POISON -> POISONED;
+            case PROTECT, BODYGUARD_PROTECT, HOSTESS_PROTECT, PARDONER_PROTECT -> PROTECTED;
+            case KILL, ADDER_KILL, HEADSMAN, MIMIC, REAPER, HARBINGER_KILL -> MURDER_TARGET;
+            case CURSE -> WITCH_CURSE;
+            case PLAGUE_TARGET -> PLAGUE;
+            default -> this;
+        };
     }
 
     static List<DiagramBadge> fromPublicActions(List<PublicActionView> actions, int round, UUID player) {

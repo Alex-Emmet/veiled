@@ -14,12 +14,20 @@ import net.minecraft.world.level.Level;
 public final class MapEditorTools {
     private static final net.minecraft.client.KeyMapping TELEPORT = net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper.registerKeyMapping(
         new net.minecraft.client.KeyMapping("key.veiled.editor_teleport", com.mojang.blaze3d.platform.InputConstants.Type.KEYBOARD,
-            com.mojang.blaze3d.platform.InputConstants.KEY_G, net.minecraft.client.KeyMapping.Category.register(net.methanium.veiled.Veiled.id("editor"))));
+            com.mojang.blaze3d.platform.InputConstants.UNKNOWN.getValue(), net.minecraft.client.KeyMapping.Category.register(net.methanium.veiled.Veiled.id("editor"))));
 
     private MapEditorTools() {}
 
     public static net.minecraft.network.chat.Component teleportKeyLabel() {
         return TELEPORT.getTranslatedKeyMessage();
+    }
+    public static boolean teleportBound() { return !TELEPORT.isUnbound(); }
+    public static boolean resolveMapConflict() {
+        if (!TELEPORT.isUnbound() && TELEPORT.same(VeiledKeyMappings.OPEN_MAP)) {
+            TELEPORT.setKey(com.mojang.blaze3d.platform.InputConstants.UNKNOWN);
+            return true;
+        }
+        return false;
     }
 
     public static void register() {

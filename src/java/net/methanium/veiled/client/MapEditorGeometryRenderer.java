@@ -49,7 +49,17 @@ public final class MapEditorGeometryRenderer {
         var pose = context.poseStack();
         pose.pushPose();
         pose.translate(-camera.pos.x(), -camera.pos.y(), -camera.pos.z());
-        var geometry = cachedGeometry;
+        var geometry = new ArrayList<>(cachedGeometry);
+        var book = ClientMapEditorState.cartography();
+        var page = book == null ? null : book.page(ClientMapEditorState.cartographyPage());
+        if (page != null) for (var region : page.worldRegions())
+            cuboid(geometry, region.minX(), region.minY(), region.minZ(), region.maxX(), region.maxY(), region.maxZ(), 0xB036BFD0);
+        var first = ClientMapEditorState.capturedRegionCorner();
+        if (first != null) {
+            var second = minecraft.player.blockPosition();
+            cuboid(geometry, Math.min(first.getX(), second.getX()), Math.min(first.getY(), second.getY()), Math.min(first.getZ(), second.getZ()),
+                Math.max(first.getX(), second.getX()) + 1, Math.max(first.getY(), second.getY()) + 1, Math.max(first.getZ(), second.getZ()) + 1, 0xFFE46820);
+        }
         context.submitNodeCollector().submitCustomGeometry(pose, RenderTypes.linesTranslucent(),
             (transform, vertices) -> geometry.forEach(line -> draw(transform, vertices, line)));
         pose.popPose();
@@ -99,6 +109,16 @@ public final class MapEditorGeometryRenderer {
 
     private static Vec3 center(net.methanium.veiled.network.view.MapEditorRegionView region) {
         return new Vec3(region.x(), region.y() + 0.15, region.z());
+    }
+
+    private static void cuboid(List<Line> lines, int minX, int minY, int minZ, int maxX, int maxY, int maxZ, int color) {
+        var corners = new Vec3[] {new Vec3(minX, minY, minZ), new Vec3(maxX, minY, minZ), new Vec3(maxX, minY, maxZ), new Vec3(minX, minY, maxZ),
+            new Vec3(minX, maxY, minZ), new Vec3(maxX, maxY, minZ), new Vec3(maxX, maxY, maxZ), new Vec3(minX, maxY, maxZ)};
+        for (int i = 0; i < 4; i++) {
+            lines.add(new Line(corners[i], corners[(i + 1) % 4], color, 2));
+            lines.add(new Line(corners[i + 4], corners[(i + 1) % 4 + 4], color, 2));
+            lines.add(new Line(corners[i], corners[i + 4], color, 2));
+        }
     }
 
     private static void ring(List<Line> lines, double x, double y, double z, double radius, int color, float width, boolean dashed) {

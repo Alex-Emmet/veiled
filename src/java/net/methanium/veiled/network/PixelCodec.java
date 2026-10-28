@@ -1,0 +1,63 @@
+package net.methanium.veiled.network;
+
+import java.io.*;
+import java.util.*;
+import java.util.zip.*;
+import net.methanium.veiled.map.cartography.*;
+import net.minecraft.network.FriendlyByteBuf;
+
+public final class PixelCodec {
+    private PixelCodec() {}
+
+    public static void writeLayer(FriendlyByteBuf buffer, PixelLayer layer) {
+        buffer.writeVarInt(layer.tiles().size());
+        for (var tile : layer.tiles()) {
+            buffer.writeVarInt(tile.tileX()); buffer.writeVarInt(tile.tileY()); buffer.writeByteArray(tile.pixels());
+        }
+    }
+
+    public static PixelLayer readLayer(FriendlyByteBuf buffer) {
+        int count = MapElementCodec.count(buffer, 65536);
+        var tiles = new ArrayList<PixelTile>(count);
+        int bytes = 0;
+        for (int i = 0; i < count; i++) {
+            int x = buffer.readVarInt(), y = buffer.readVarInt();
+            byte[] pixels = buffer.readByteArray(PixelTile.CELLS * 6);
+            bytes += pixels.length;
+            if (bytes > CartographyLimits.DOCUMENT_BYTES) throw CartographyValidator.invalid("size");
+            tiles.add(new PixelTile(x, y, pixels));
+        }
+        return new PixelLayer(tiles);
+    }
+
+    public static byte[] compress(List<PixelSpan> spans) {
+        try {
+            var bytes = new ByteArrayOutputStream();
+            try (var output = new DataOutputStream(new DeflaterOutputStream(bytes))) {
+                output.writeInt(spans.size());
+                int previousX = 0, previousY = 0;
+                for (var span : spans) {
+                    output.writeShort(span.x() - previousX); output.writeShort(span.y() - previousY); output.writeShort(span.length()); output.writeInt(span.color());
+                    previousX = span.x(); previousY = span.y();
+                }
+            }
+            if (bytes.size() > CartographyLimits.ACTION_BYTES - 128) throw CartographyValidator.invalid("size");
+            return bytes.toByteArray();
+        } catch (IOException impossible) { throw new UncheckedIOException(impossible); }
+    }
+
+    public static List<PixelSpan> decompress(byte[] bytes) {
+        try (var input = new DataInputStream(new InflaterInputStream(new ByteArrayInputStream(bytes)))) {
+            int count = input.readInt();
+            if (count < 0 || count > CartographyLimits.PIXEL_SPANS) throw CartographyValidator.invalid("size");
+            var spans = new ArrayList<PixelSpan>(count);
+            int x = 0, y = 0;
+            for (int i = 0; i < count; i++) {
+                x += input.readShort(); y += input.readShort();
+                spans.add(new PixelSpan(x, y, input.readUnsignedShort(), input.readInt()));
+            }
+            if (input.read() != -1) throw new IllegalArgumentException("Trailing pixel patch bytes");
+            return List.copyOf(spans);
+        } catch (IOException failure) { throw new IllegalArgumentException("Invalid pixel patch", failure); }
+    }
+}

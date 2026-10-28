@@ -212,7 +212,7 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
         var role = reference.roles().stream().filter(candidate -> candidate.id().equals(roleId)).findFirst().orElse(null);
         if (role == null && !roleId.startsWith("term:")) return;
         playPageTurnSound();
-        chapter = role == null ? RoleBookSection.TERMINOLOGY : RoleBookSection.valueOf(role.archetype());
+        chapter = role == null ? RoleBookSection.TERMINOLOGY : RoleBookSection.valueOf(net.methanium.veiled.client.VeiledRoleText.displayArchetype(role));
         selectedRoleId = roleId;
         detailPage = 0;
         var pages = RoleBookRoleList.paginate(reference, chapter.entries(reference), bookLayout.leftBody(), font);

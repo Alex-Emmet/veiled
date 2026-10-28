@@ -1,0 +1,75 @@
+package net.methanium.veiled.client;
+
+import java.util.*;
+import net.methanium.veiled.map.cartography.CartographyDefinition;
+import net.methanium.veiled.network.CartographyFragmentAssembler;
+import net.methanium.veiled.network.payload.*;
+
+public final class ClientCartographyState {
+    public enum CartographyState { UNAVAILABLE, LOADING, READY, FAILED }
+    private static CartographyManifestPayload manifest;
+    private static CartographyDefinition book;
+    private static CartographyState state = CartographyState.UNAVAILABLE;
+    private static CartographyFragmentAssembler transfer;
+    private static final Map<String, String> lastPages = new HashMap<>();
+    private static int retries;
+    private static long retryAt;
+    private ClientCartographyState() {}
+
+    public static boolean availableFor(UUID match, String dimension) {
+        return state == CartographyState.READY && manifest != null && book != null
+            && manifest.matchId().equals(match) && manifest.dimension().equals(dimension);
+    }
+    public static CartographyDefinition book() { return book; }
+    public static CartographyState state() { return state; }
+    public static String lastPage() { return manifest == null ? null : lastPages.get(identity()); }
+    public static void lastPage(String id) { if (manifest != null) lastPages.put(identity(), id); }
+    public static String identity() { return manifest == null ? "" : manifest.matchId() + "/" + manifest.mapId() + "/" + manifest.hash(); }
+
+    static void receive(CartographyManifestPayload next) {
+        if (net.methanium.veiled.client.hud.ClientUiState.matchEnded(next.matchId())) return;
+        if (next.equals(manifest) && state == CartographyState.READY) return;
+        clearActive(); manifest = next; state = CartographyState.LOADING; retries = 0; request();
+    }
+    private static void request() {
+        transfer = new CartographyFragmentAssembler(manifest.hash(), manifest.length(), manifest.fragments());
+        retryAt = System.nanoTime() + 20_000_000_000L; retries++;
+        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(new CartographyRequestPayload(manifest.matchId(), manifest.hash()));
+    }
+    static void tick() {
+        if (state == CartographyState.LOADING && System.nanoTime() >= retryAt) {
+            if (retries < 3) request(); else { state = CartographyState.FAILED; transfer = null; }
+        }
+    }
+    static void fragment(CartographyFragmentPayload payload) {
+        if (state != CartographyState.LOADING || transfer == null || manifest == null
+                || !manifest.matchId().equals(payload.matchId()) || !manifest.hash().equals(payload.hash())) return;
+        try {
+            if (!transfer.accept(payload.index(), payload.bytes())) return;
+            byte[] bytes = transfer.finish(); transfer = null;
+            var current = manifest;
+            ClientCartographyNetworking.decode(bytes, (decoded, failure) -> {
+                if (manifest != current) return;
+                if (failure != null) { retryAt = 0; return; }
+                book = decoded; state = CartographyState.READY;
+            });
+        } catch (RuntimeException failure) { transfer = null; retryAt = 0; }
+    }
+    public static void reconcile(UUID match) {
+        if (manifest != null && !manifest.matchId().equals(match)) clearActive();
+    }
+    public static void ended(UUID match) {
+        if (manifest != null && manifest.matchId().equals(match)) clearActive();
+    }
+    static void unavailable(UUID match) {
+        if (manifest != null && !manifest.matchId().equals(match)) return;
+        if (ClientGameState.view() != null && !ClientGameState.view().matchId().equals(match)) return;
+        clearActive();
+    }
+    public static void clearActive() {
+        manifest = null; book = null; transfer = null; state = CartographyState.UNAVAILABLE;
+        var client = net.minecraft.client.Minecraft.getInstance();
+        if (client != null && client.gui.screen() instanceof net.methanium.veiled.client.screen.MapViewerScreen) client.gui.setScreen(null);
+    }
+    public static void clear() { clearActive(); lastPages.clear(); }
+}

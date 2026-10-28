@@ -37,15 +37,26 @@ public final class MinecraftMatchHost implements MatchHost {
     private final VoicePolicyService voice;
     private final MinecraftMovementPort movement = new MinecraftMovementPort(this);
     private MatchNavigation navigation;
+    private MatchCartography cartography;
 
     @Override
     public void tickNavigation(GameSession session) {
         if (navigation == null) navigation = new MatchNavigation(this, session, runtime.navigation());
         navigation.tick();
+        if (cartography == null) cartography = new MatchCartography(this, session);
+        cartography.tick();
     }
 
     public void requestNavigationGraph(UUID player, UUID match, String hash) {
         if (navigation != null) navigation.request(player, match, hash);
+    }
+
+    public void requestCartography(UUID player, UUID match, String hash) {
+        if (cartography != null) cartography.request(player, match, hash);
+    }
+
+    public void resynchronizeCartography(UUID player) {
+        if (cartography != null) cartography.forget(player);
     }
 
     public MinecraftMatchHost(MinecraftServer server, PreparedMatchRuntime runtime, WorldLocation lobby,
@@ -173,6 +184,7 @@ public final class MinecraftMatchHost implements MatchHost {
     }
 
     public void prepareReconnectedParticipant(UUID id) {
+        resynchronizeCartography(id);
         if (navigation != null) navigation.forget(id);
         ServerPlayer player = player(id);
         if (player == null) return;

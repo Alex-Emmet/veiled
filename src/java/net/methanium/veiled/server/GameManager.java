@@ -224,6 +224,12 @@ public final class GameManager {
                 && active.host() instanceof net.methanium.veiled.server.match.MinecraftMatchHost host)
             host.requestNavigationGraph(player, match, hash);
     }
+    public void requestCartography(UUID player, UUID match, String hash) {
+        var active = session();
+        if (active != null && active.matchId().value().equals(match) && active.findPlayer(player) != null
+                && active.host() instanceof net.methanium.veiled.server.match.MinecraftMatchHost host)
+            host.requestCartography(player, match, hash);
+    }
     public net.methanium.veiled.debug.performance.PerformanceRegistry performance() {
         return net.methanium.veiled.debug.performance.PerformanceRegistry.shared;
     }
@@ -695,7 +701,11 @@ public final class GameManager {
             observerCoordinator.resynchronize(player);
             return;
         }
-        if (session() != null) session().views().resynchronize(playerId);
+        if (session() != null) {
+            session().views().resynchronize(playerId);
+            if (session().host() instanceof net.methanium.veiled.server.match.MinecraftMatchHost host)
+                host.resynchronizeCartography(playerId);
+        }
     }
 
     public void finishSession(GameSession finished) { shutdown.finishSession(finished); }

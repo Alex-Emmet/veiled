@@ -122,6 +122,7 @@ public final class VeiledClientNetworking {
                 net.methanium.veiled.client.locator.ClientLocatorBarState.ended(payload.matchId());
                 ClientMatchLoading.clear(payload.matchId());
                 net.methanium.veiled.client.navigation.NavigationGraphReceiver.ended(payload.matchId());
+                ClientCartographyState.ended(payload.matchId());
                 if (ClientGameState.view() == null
                         || !ClientGameState.view().matchId().equals(payload.matchId())) return;
                 ClientGameState.clearLiveSession();
@@ -137,6 +138,7 @@ public final class VeiledClientNetworking {
                     context.client().gui.setScreen(null);
                 }
                 if (!payload.success()) {
+                    if (payload.action().equals("map_editor_action")) ClientMapEditorState.rejectCartographyEdit();
                     if (payload.action().equals("start_match") && context.client().gui.screen()
                             instanceof net.methanium.veiled.client.screen.MatchSetupScreen setup) setup.startRejected();
                     var details = new java.util.ArrayList<Component>();

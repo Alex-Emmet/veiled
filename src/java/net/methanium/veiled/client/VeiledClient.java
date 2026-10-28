@@ -22,6 +22,7 @@ public final class VeiledClient
         VeiledClientNetworking.register();
         ClientMatchLoading.register();
         net.methanium.veiled.client.navigation.NavigationGraphReceiver.register();
+        ClientCartographyNetworking.register();
         VeiledKeyMappings.register();
         VeiledScreenHooks.register();
         VeiledTitleMenu.register();

@@ -8,6 +8,10 @@ import net.methanium.veiled.config.GameConfigValidator;
 
 public final class MapDefinitionValidator {
     public ValidationReport validate(MapDefinition map) {
+        return validate(map, true);
+    }
+
+    public ValidationReport validate(MapDefinition map, boolean includeCartography) {
         List<ValidationIssue> issues = new ArrayList<>();
         if (map == null) return new ValidationReport(List.of(new ValidationIssue(IssueSeverity.ERROR, "map.missing", "")));
         if (map.schemaVersion() != MapDefinition.CURRENT_SCHEMA) error(issues, "map.schema.unsupported", "schemaVersion");
@@ -33,6 +37,8 @@ public final class MapDefinitionValidator {
             if (!GameConfigValidator.issues(map.gameDefaults()).isEmpty())
                 error(issues, "map.game_defaults.invalid", "gameDefaults");
         }
+        if (includeCartography && map.cartography() != null) issues.addAll(
+            new net.methanium.veiled.map.cartography.CartographyValidator().validate(map.cartography()).issues());
         return new ValidationReport(issues);
     }
 

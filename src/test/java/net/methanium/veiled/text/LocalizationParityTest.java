@@ -16,6 +16,17 @@ import net.minecraft.locale.Language;
 import org.junit.jupiter.api.Test;
 
 final class LocalizationParityTest {
+    @Test void cartographyControlsAndValidationHaveBothTranslations() throws IOException {
+        for (String locale : java.util.List.of("en_us", "de_de")) {
+            var translations = load(locale);
+            for (String key : java.util.List.of("key.veiled.open_map", "screen.veiled.map.title", "screen.veiled.map_editor.tab.cartography",
+                    "screen.veiled.cartography.create", "screen.veiled.cartography.projection", "screen.veiled.cartography.capture_corner"))
+                assertTrue(translations.containsKey(key), locale + " missing " + key);
+            for (String code : java.util.List.of("pages", "settings", "id", "name", "dimensions", "projection", "drawing", "elements", "element",
+                    "clipped", "hotspots", "polygon", "link", "focus", "reverse", "action", "regions", "region", "overlap", "base", "unreachable", "no_regions", "page_no_regions", "size", "incoming", "stale"))
+                assertTrue(translations.containsKey("validation.veiled.cartography." + code), locale + " missing cartography " + code);
+        }
+    }
     @Test
     void everyGameSettingHasSemanticTooltip() throws IOException {
         var english = load("en_us");

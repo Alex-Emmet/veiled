@@ -119,7 +119,7 @@ public final class MapEditorScreen extends Screen {
     }
 
     private void buildTabNavigation() {
-        int columns = width < 480 ? 3 : 6;
+        int columns = width < 480 ? 4 : MapEditorTab.values().length;
         int tabWidth = layout.tabs().width() / columns;
         for (var tab : MapEditorTab.values()) {
             var button = addRenderableWidget(Button.builder(Component.translatable(tab.translationKey()), ignored -> selectTab(tab))
@@ -136,9 +136,24 @@ public final class MapEditorScreen extends Screen {
             case PLAY_AREA -> buildPlayAreaTab(view, x, buildAcoustic(x, y));
             case RULES -> buildRulesTab(view, x, y);
             case ORDERING -> buildOrderingTab(view, selected, x, y);
+            case CARTOGRAPHY -> buildCartographyTab(view, x, y);
             case VALIDATION -> buildValidationTab(view, x, y);
             case SAVE -> buildSaveTab(view, x, y);
         };
+    }
+
+    private int buildCartographyTab(MapEditorView view, int x, int y) {
+        labels.add(new FieldLabel(Component.translatable(view.cartography().configured()
+            ? "screen.veiled.cartography.configured" : "screen.veiled.map.no_map"), x, y));
+        y += 18;
+        if (view.cartography().configured()) {
+            labels.add(new FieldLabel(Component.translatable("screen.veiled.cartography.page_count", view.cartography().pages().size()), x, y));
+            y += 18;
+        }
+        addRenderableWidget(Button.builder(Component.translatable(view.cartography().configured()
+            ? "screen.veiled.cartography.open_editor" : "screen.veiled.cartography.create"), ignored ->
+                minecraft.gui.setScreen(ClientMapEditorState.cartographyPanel(this))).bounds(x, y, 300, 20).build());
+        return y + 26;
     }
 
     private int buildLocationNavigation(int x, int y) {

@@ -140,9 +140,11 @@ public final class MapEditorWorldController {
         }
         requireNoPending(administrator, mapId);
         MapDefinition migrated = new MapDefinition(MapDefinition.CURRENT_SCHEMA, legacy.id(), legacy.displayName(),
-            legacy.id(), legacy.playArea(), legacy.daySpawn(), legacy.playerSlots(), legacy.executionPositions(),
+            legacy.id(), legacy.playArea(), legacy.verticalBounds() == null ? VerticalPlayBounds.aroundPositions(
+                legacy.daySpawn(), legacy.meetingArea(), legacy.playerSlots(), legacy.executionPositions()) : legacy.verticalBounds(),
+            legacy.daySpawn(), legacy.playerSlots(), legacy.executionPositions(),
             legacy.gameDefaults() == null ? net.methanium.veiled.config.GameConfigs.standard() : legacy.gameDefaults(),
-            Math.max(1L, legacy.revision() + 1L), legacy.meetingArea());
+            Math.max(1L, legacy.revision() + 1L), legacy.meetingArea(), legacy.cartography());
         queue(administrator, mapId, worlds.createMigrationWorldAsync(legacy, administrator.getUUID()),
             runtime -> {
                 revisionCommitter.commitDraft(runtime, migrated, () -> repository.save(migrated));

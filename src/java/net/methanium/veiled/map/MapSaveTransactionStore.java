@@ -8,10 +8,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 
 public final class MapSaveTransactionStore {
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    private static final Gson GSON = MapJson.create();
     private final Path root;
 
     public MapSaveTransactionStore(Path root) {
@@ -44,8 +43,11 @@ public final class MapSaveTransactionStore {
             List<MapSaveTransaction> result = new ArrayList<>();
             for (Path path : paths.filter(value -> value.getFileName().toString().endsWith(".json"))
                     .sorted().toList()) {
-                MapSaveTransaction transaction = GSON.fromJson(
-                    Files.readString(path, StandardCharsets.UTF_8), MapSaveTransaction.class);
+                var json = com.google.gson.JsonParser.parseString(Files.readString(path, StandardCharsets.UTF_8)).getAsJsonObject();
+                if (json.has("targetDefinition") && json.get("targetDefinition").isJsonObject()) {
+                    json.add("targetDefinition", GSON.toJsonTree(MapStore.migrate(json.getAsJsonObject("targetDefinition"))));
+                }
+                MapSaveTransaction transaction = GSON.fromJson(json, MapSaveTransaction.class);
                 if (transaction == null || transaction.targetDefinition() == null || transaction.stage() == null
                         || !path.equals(path(transaction.mapId()))
                         || !transaction.mapId().equals(transaction.targetDefinition().id())

@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
+import net.methanium.veiled.map.cartography.*;
 
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -120,6 +122,7 @@ public final class MapEditorService {
     public synchronized void cancel(ServerPlayer admin) {
         var workspace = workspaceFor(admin.getUUID());
         if (workspace != null && workspace.state() == MapEditorWorkspace.State.SAVING) workspace.requireEditable();
+        cartographyCorners.remove(admin.getUUID());
         MapEditorSession session = sessions.remove(admin.getUUID());
         if (session != null) {
             detach(session);
@@ -209,9 +212,9 @@ public final class MapEditorService {
         MapDefinition definition = document.draft().build();
         return new MapEditorStatus(administrator, session.sessionId(), document.draftRevision(), document.viewRevision(),
             session.workspace().hasUnsavedChanges(editorWorlds.worldRevision(session.workspace().runtime())),
-            document.canUndo(), document.canRedo(), definition, validation(definition, administrator),
+            document.canUndo(), document.canRedo(), definition, validation(definition, administrator, false),
             session.workspace().participants().stream().map(participant -> editorName(session.workspace(), participant.administrator())).toList(),
-            session.workspace().state() == MapEditorWorkspace.State.SAVING, document.undoAuthor());
+            session.workspace().state() == MapEditorWorkspace.State.SAVING, document.undoAuthor(), document.cartographyRevision());
     }
 
     private String editorName(MapEditorWorkspace workspace, UUID administrator) {
@@ -230,6 +233,51 @@ public final class MapEditorService {
             throw VeiledOperationException.translated("error.veiled.map.editor_action_stale");
         }
         switch (action) {
+            case MapEditorAction.CreateMap ignored -> mutate(admin, draft -> {
+                editorWorlds.requireCurrent(admin);
+                if (draft.cartography() != null) throw CartographyValidator.invalid("settings");
+                draft.setCartography(new CartographyDefinition("base", false, CartographyDefinition.PageFallback.BASE_PAGE,
+                    List.of(new MapPage("base", Component.translatable("screen.veiled.map.base").getString(), 512, 512,
+                        new MapProjection(admin.getX(), admin.getZ(), 256, 256, 1, 1), MapDrawing.empty(), List.of(), List.of()))));
+            });
+            case MapEditorAction.DisableMap ignored -> mutate(admin, draft -> draft.setCartography(null));
+            case MapEditorAction.AddPage value -> editCartography(admin, book -> CartographyEdits.addPage(book, value.pageId(), value.displayName()));
+            case MapEditorAction.RemovePage value -> editCartography(admin, book -> CartographyEdits.removePage(book, value.pageId()));
+            case MapEditorAction.RenamePage value -> editPage(admin, value.pageId(), page -> CartographyEdits.rename(page, value.name()));
+            case MapEditorAction.SetBasePage value -> editCartography(admin, book -> new CartographyDefinition(
+                value.pageId(), book.automaticPageSelection(), book.fallback(), book.pages()));
+            case MapEditorAction.SetMapSettings value -> editCartography(admin, book -> new CartographyDefinition(
+                book.basePageId(), value.automaticSelection(), value.fallback(), book.pages()));
+            case MapEditorAction.SetPageProjection value -> editPage(admin, value.pageId(), page -> CartographyEdits.projection(page, value.projection()));
+            case MapEditorAction.SetPageDimensions value -> editPage(admin, value.pageId(), page -> new MapPage(page.id(), page.displayName(),
+                value.width(), value.height(), page.projection(), page.drawing(), page.hotspots(), page.worldRegions()));
+            case MapEditorAction.AddMapElement value -> editPage(admin, value.pageId(), page -> CartographyEdits.editElement(page, value.element().id(), value.element(), false));
+            case MapEditorAction.PaintMapPixels value -> editPage(admin, value.pageId(), page -> CartographyEdits.drawing(page,
+                new MapDrawing(page.drawing().pixels().paint(value.spans(), page.width(), page.height()), page.drawing().elements())));
+            case MapEditorAction.ReplaceMapElement value -> editPage(admin, value.pageId(), page -> CartographyEdits.editElement(page, value.element().id(), value.element(), true));
+            case MapEditorAction.RemoveMapElement value -> editPage(admin, value.pageId(), page -> CartographyEdits.editElement(page, value.elementId(), null, true));
+            case MapEditorAction.AddMapHotspot value -> editPage(admin, value.pageId(), page -> CartographyEdits.editHotspot(page, value.hotspot().id(), value.hotspot(), false));
+            case MapEditorAction.AddReciprocalMapHotspot value -> editCartography(admin, book -> {
+                if (!(value.hotspot().action() instanceof MapHotspotAction.OpenPage actionLink)
+                        || !(value.reverse().action() instanceof MapHotspotAction.OpenPage reverse)
+                        || !value.pageId().equals(reverse.pageId())) throw CartographyValidator.invalid("action");
+                var sourcePage = CartographyEdits.requirePage(book, value.pageId());
+                var source = CartographyEdits.replacePage(book,
+                    CartographyEdits.editHotspot(sourcePage, value.hotspot().id(), value.hotspot(), false));
+                return CartographyEdits.replacePage(source, CartographyEdits.editHotspot(
+                    CartographyEdits.requirePage(source, actionLink.pageId()), value.reverse().id(), value.reverse(), false));
+            });
+            case MapEditorAction.ReplaceMapHotspot value -> editPage(admin, value.pageId(), page -> CartographyEdits.editHotspot(page, value.hotspot().id(), value.hotspot(), true));
+            case MapEditorAction.RemoveMapHotspot value -> editPage(admin, value.pageId(), page -> CartographyEdits.editHotspot(page, value.hotspotId(), null, true));
+            case MapEditorAction.SetPageWorldRegions value -> {
+                editorWorlds.requireCurrent(admin);
+                editPage(admin, value.pageId(), page -> CartographyEdits.regions(page, value.regions()));
+            }
+            case MapEditorAction.CopyMapDrawing value -> editCartography(admin, book -> CartographyEdits.replacePage(book,
+                CartographyEdits.drawing(CartographyEdits.requirePage(book, value.pageId()), new MapDrawing(
+                    CartographyEdits.requirePage(book, value.sourcePageId()).drawing().pixels(),
+                    CartographyEdits.requirePage(book, value.sourcePageId()).drawing().elements().stream().map(CartographyEdits::copy).toList()))));
+            case MapEditorAction.CaptureMapCorner value -> captureMapCorner(admin, value);
             case MapEditorAction.Place value -> place(admin, value.target());
             case MapEditorAction.Clear value -> clearTarget(admin, value.target());
             case MapEditorAction.Goto value -> gotoMarker(admin, value.target());
@@ -267,6 +315,48 @@ public final class MapEditorService {
             case MapEditorAction.FitVerticalBounds ignored ->
                 throw VeiledOperationException.translated("error.veiled.map.action_handled_elsewhere");
         }
+    }
+
+    private record CapturedCorner(UUID sessionId, String pageId, String regionId, net.minecraft.core.BlockPos position) {}
+    private final Map<UUID, CapturedCorner> cartographyCorners = new HashMap<>();
+
+    private void captureMapCorner(ServerPlayer admin, MapEditorAction.CaptureMapCorner action) {
+        editorWorlds.requireCurrent(admin);
+        var current = session(admin);
+        current.workspace().requireEditable();
+        var book = current.document().draft().cartography();
+        if (book == null || !CartographyValidator.validId(action.regionId())) throw CartographyValidator.invalid("region");
+        CartographyEdits.requirePage(book, action.pageId());
+        if (action.first()) {
+            cartographyCorners.put(admin.getUUID(), new CapturedCorner(current.sessionId(), action.pageId(), action.regionId(), admin.blockPosition()));
+            return;
+        }
+        var first = cartographyCorners.remove(admin.getUUID());
+        if (first == null || !first.sessionId().equals(current.sessionId()) || !first.pageId().equals(action.pageId())
+                || !first.regionId().equals(action.regionId())) throw CartographyValidator.invalid("region");
+        var a = first.position();
+        var b = admin.blockPosition();
+        var region = new MapWorldRegion(action.regionId(), action.name(),
+            Math.min(a.getX(), b.getX()), Math.min(a.getY(), b.getY()), Math.min(a.getZ(), b.getZ()),
+            Math.max(a.getX(), b.getX()) + 1, Math.max(a.getY(), b.getY()) + 1, Math.max(a.getZ(), b.getZ()) + 1, action.priority());
+        editPage(admin, action.pageId(), page -> {
+            var regions = new java.util.ArrayList<>(page.worldRegions());
+            regions.add(region);
+            return CartographyEdits.regions(page, regions);
+        });
+    }
+
+    private void editPage(ServerPlayer admin, String pageId, UnaryOperator<MapPage> edit) {
+        editCartography(admin, book -> CartographyEdits.replacePage(book, edit.apply(CartographyEdits.requirePage(book, pageId))));
+    }
+
+    private void editCartography(ServerPlayer admin, UnaryOperator<CartographyDefinition> edit) {
+        mutate(admin, draft -> {
+            if (draft.cartography() == null) throw CartographyValidator.invalid("pages");
+            var replacement = edit.apply(draft.cartography());
+            session(admin).document().validateCartographyMutation(replacement);
+            draft.setCartography(replacement);
+        });
     }
 
     public synchronized void setVerticalTolerance(ServerPlayer admin, EditorTarget target, double tolerance) {
@@ -322,6 +412,10 @@ public final class MapEditorService {
     }
 
     private net.methanium.veiled.map.validation.ValidationReport validation(MapDefinition definition, UUID administrator) {
+        return validation(definition, administrator, true);
+    }
+
+    private net.methanium.veiled.map.validation.ValidationReport validation(MapDefinition definition, UUID administrator, boolean full) {
         RuntimeMap runtime = editorWorlds.get(administrator);
         var workspace = workspaceFor(administrator);
         long draftRevision = workspace == null ? -1 : workspace.document().draftRevision();
@@ -330,13 +424,17 @@ public final class MapEditorService {
             : workspace.compilationIssues(draftRevision, worldRevision);
         long tick = runtime == null ? 0 : runtime.level().getServer().getTickCount();
         var previous = validationCache.get(administrator);
-        if (previous != null && previous.draftRevision() == draftRevision
+        if (!full && previous != null && previous.draftRevision() == draftRevision
                 && previous.runtime() == runtime && previous.worldRevision() == worldRevision
                 && previous.definition().equals(definition) && previous.compilationIssues().equals(compilation)
                 && tick - previous.checkedTick() < 200) return previous.report();
         try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
                 net.methanium.veiled.debug.performance.PerformanceStage.MAP_EDITOR_VALIDATE)) {
-            var issues = new java.util.ArrayList<>(maps.validateDefinition(definition).issues());
+            var issues = new java.util.ArrayList<>(full ? maps.validateDefinition(definition).issues()
+                : new net.methanium.veiled.map.validation.MapDefinitionValidator().validate(definition, false).issues());
+            if (!full) issues.addAll(new net.methanium.veiled.map.validation.MapGeometryValidator().validate(definition).issues());
+            if (!full && previous != null && previous.definition().cartography() == definition.cartography())
+                issues.addAll(previous.report().issues().stream().filter(issue -> issue.code().startsWith("cartography.")).toList());
             if (runtime != null) issues.addAll(new net.methanium.veiled.map.validation.MapWorldValidator().validate(definition, runtime.level()).issues());
             issues.addAll(compilation);
             var report = new ValidationReport(issues);
@@ -347,6 +445,7 @@ public final class MapEditorService {
     }
 
     public synchronized void abandon(UUID administrator) {
+        cartographyCorners.remove(administrator);
         MapEditorSession session = sessions.remove(administrator);
         if (session != null) {
             detach(session);
@@ -386,10 +485,12 @@ public final class MapEditorService {
     }
 
     private void attach(ServerPlayer admin, MapEditorWorkspace workspace) {
+        cartographyCorners.remove(admin.getUUID());
         sessions.put(admin.getUUID(), workspace.attach(admin.getUUID()));
     }
 
     private void detach(MapEditorSession session) {
+        cartographyCorners.remove(session.administrator());
         var workspace = session.workspace();
         workspace.detach(session.administrator());
         if (workspace.participants().isEmpty() && workspace.state() != MapEditorWorkspace.State.SAVING)
@@ -535,7 +636,7 @@ public final class MapEditorService {
             if (cached != null && cached.runtime() == runtime && cached.draftRevision() == document.draftRevision()
                     && cached.worldRevision() == worldRevision && runtime.level().getServer().getTickCount() - cached.checkedTick() < 200
                     && cached.compilationIssues().equals(entry.getValue().workspace().compilationIssues(document.draftRevision(), worldRevision))) continue;
-            var current = validation(entry.getValue().document().draft().build(), entry.getKey());
+            var current = validation(entry.getValue().document().draft().build(), entry.getKey(), false);
             var previous = publishedValidation.get(entry.getKey());
             if (previous == null || !previous.issues().equals(current.issues())
                     || publishedWorldRevisions.getOrDefault(entry.getKey(), -1L) != worldRevision) {

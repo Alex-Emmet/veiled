@@ -1,0 +1,37 @@
+package net.methanium.veiled.client.screen;
+
+import java.util.UUID;
+import net.methanium.veiled.client.ClientMapEditorState;
+import net.methanium.veiled.map.MapEditorAction;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+
+abstract class CartographyEditorPanel extends Screen {
+    final UUID editorSession;
+    final Screen back;
+    long documentRevision;
+
+    CartographyEditorPanel(String title, Screen back) {
+        super(Component.translatable(title)); this.back = back;
+        var view = ClientMapEditorState.view();
+        editorSession = view == null ? null : view.sessionId(); documentRevision = view == null ? -1 : view.draftRevision();
+    }
+    final boolean submit(MapEditorAction action) {
+        var view = ClientMapEditorState.view();
+        if (view == null || !view.sessionId().equals(editorSession) || view.draftRevision() != documentRevision || view.saving()) {
+            net.methanium.veiled.client.hud.ClientUiState.showError("cartography", title,
+                Component.translatable("error.veiled.map.editor_action_stale"), java.util.List.of());
+            return false;
+        }
+        return net.methanium.veiled.client.CartographyEditClient.submit(action);
+    }
+    @Override public void tick() {
+        var view = ClientMapEditorState.view();
+        if (view == null || !view.sessionId().equals(editorSession)) minecraft.gui.setScreen(null);
+    }
+    @Override public void onClose() {
+        var view = ClientMapEditorState.view();
+        minecraft.gui.setScreen(view != null && view.sessionId().equals(editorSession) ? back : null);
+    }
+    @Override public boolean isPauseScreen() { return false; }
+}

@@ -8,7 +8,6 @@ import java.util.List;
 import java.util.ArrayList;
 
 import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -16,10 +15,7 @@ import net.methanium.veiled.Veiled;
 
 public final class MapStore {
     public record LoadedMaps(List<MapDefinition> current, List<MapDefinition> legacy, List<MapDefinition> drafts) {}
-    private static final Gson GSON =
-        new GsonBuilder()
-            .setPrettyPrinting()
-            .create();
+    private static final Gson GSON = MapJson.create();
     private final MapValidationService validation;
     private final Path directory;
 
@@ -39,7 +35,7 @@ public final class MapStore {
             long nominationDelayTicks, long executionPositioningTicks, long executionIntervalTicks,
             long nightResolutionPromptTicks, long eventSplashTicks) {}
 
-    private static MapDefinition migrate(JsonObject json) {
+    static MapDefinition migrate(JsonObject json) {
         int schema = json.get("schemaVersion").getAsInt();
         if (schema == 3) {
             GameConfigV3 old = GSON.fromJson(json.get("gameDefaults"), GameConfigV3.class);
@@ -86,6 +82,7 @@ public final class MapStore {
                 old.daySpawn(), old.meetingArea(), old.playerSlots(), old.executionPositions())));
             json.addProperty("schemaVersion", MapDefinition.CURRENT_SCHEMA);
         }
+        if (schema == 5) json.addProperty("schemaVersion", MapDefinition.CURRENT_SCHEMA);
         return GSON.fromJson(json, MapDefinition.class);
     }
 

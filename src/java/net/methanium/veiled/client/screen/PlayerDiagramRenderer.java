@@ -151,6 +151,7 @@ final class PlayerDiagramRenderer {
                 : occupant == null ? EMPTY_SEAT_TEXTURE : relationship != null ? relationship : SEAT_TEXTURE;
             base.seat(graphics, baseTexture, x, y, layout.nodeSize());
             if (occupant != null) {
+                base.face(graphics, minecraft, occupant, x, y, layout);
                 List<DiagramMarker> markers = markers(view, occupant, interaction, hoveredPlayer);
                 for (var marker : markers) {
                     if (marker.type() == DiagramMarkerType.NOMINATED) renderMarker(graphics, layout, point, marker);
@@ -160,7 +161,6 @@ final class PlayerDiagramRenderer {
                 if (marker != null) {
                     renderMarker(graphics, layout, point, marker);
                 }
-                base.face(graphics, minecraft, occupant, x, y, layout);
             }
         }
     }
@@ -212,10 +212,10 @@ final class PlayerDiagramRenderer {
             base.seat(graphics, execution ? EXECUTION_TEXTURE : occupant == null ? EMPTY_SEAT_TEXTURE : SEAT_TEXTURE,
                 x, y, layout.nodeSize());
             if (occupant == null) continue;
+            base.face(graphics, minecraft, occupant, x, y, layout);
             for (var marker : publicMarkers(view, occupant.player().id())) {
                 if (marker.type() == DiagramMarkerType.NOMINATED) renderMarker(graphics, layout, point, marker);
             }
-            base.face(graphics, minecraft, occupant, x, y, layout);
         }
     }
 

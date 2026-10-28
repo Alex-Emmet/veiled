@@ -15,6 +15,7 @@ import net.minecraft.server.level.ServerPlayer;
 public final class MapEditorViewPublisher implements MapEditorListener {
     private final MinecraftServer server;
     private final EditorRuntimeRegistry runtimes;
+    private final java.util.Map<UUID, MapEditorStatus> previous = new java.util.HashMap<>();
 
     public MapEditorViewPublisher(MinecraftServer server, EditorRuntimeRegistry runtimes) {
         this.server = server;
@@ -33,6 +34,7 @@ public final class MapEditorViewPublisher implements MapEditorListener {
 
     @Override
     public void closed(UUID administrator, UUID sessionId) {
+        previous.remove(administrator);
         ServerPlayer player = server.getPlayerList().getPlayer(administrator);
         if (player != null) ServerPlayNetworking.send(player, new MapEditorClosedPayload(sessionId));
     }
@@ -43,6 +45,15 @@ public final class MapEditorViewPublisher implements MapEditorListener {
         if (player == null || runtime == null) return;
         String levelId = runtime.level().dimension().identifier().toString();
         var view = MapEditorViewProjector.project(status, levelId);
+        var old = previous.put(administrator, status);
+        if (old != null && old.sessionId().equals(status.sessionId()) && old.cartographyRevision() != status.cartographyRevision()
+                && old.definition().cartography() != null && status.definition().cartography() != null) {
+            var delta = net.methanium.veiled.map.cartography.CartographyDelta.between(old.definition().cartography(), status.definition().cartography());
+            byte[] bytes = CartographyDeltaCodec.encode(delta);
+            if (bytes != null)
+                ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.CartographyEditorDeltaPayload(
+                    status.sessionId(), old.cartographyRevision(), status.cartographyRevision(), bytes));
+        }
         ServerPlayNetworking.send(player, new MapEditorViewPayload(view));
     }
 }

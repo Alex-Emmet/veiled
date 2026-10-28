@@ -31,6 +31,7 @@ public final class VeiledNetworking {
     private VeiledNetworking() {}
 
     public static void registerPayloadTypes() {
+        CartographyNetworking.registerTypes();
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.LocatorPresentationPayload.TYPE,
             net.methanium.veiled.network.payload.LocatorPresentationPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.LobbyPresencePayload.TYPE,
@@ -161,6 +162,7 @@ public final class VeiledNetworking {
     }
 
     public static void registerServerReceivers() {
+        CartographyNetworking.registerServer();
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.KnockDoorPayload.TYPE,
             (payload, context) -> ServerRuntime.get(context.server()).knockOnMatchDoor(context.player(), payload.position()));
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.NavigationGraphRequestPayload.TYPE,
@@ -227,11 +229,18 @@ public final class VeiledNetworking {
                     sendFailure(player, "map_editor_action", "PERMISSION_DENIED");
                     return;
                 }
+                long actionRevision = -1;
                 try {
                     GameManager manager = ServerRuntime.get(context.server());
                     var status = manager.mapAdmin().status(player.getUUID());
                     if (status == null || !status.sessionId().equals(payload.sessionId())) {
                         throw new GameRuleException("MAP_EDITOR_SESSION_INACTIVE");
+                    }
+                    var previousOperation = CartographyNetworking.operations(player.getUUID(), payload.sessionId()).get(payload.operationId());
+                    if (previousOperation != null) {
+                        ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.CartographyEditorAckPayload(
+                            payload.sessionId(), payload.operationId(), payload.revision(), previousOperation.revision(), previousOperation.accepted()));
+                        return;
                     }
                     operation = switch (payload.action()) {
                         case net.methanium.veiled.map.MapEditorAction.Save ignored -> new net.methanium.veiled.server.diagnostic.OperationContext(
@@ -248,6 +257,7 @@ public final class VeiledNetworking {
                         manager.mapAdmin().publishWorkspaceChanged(manager.mapAdmin().workspaceFor(player.getUUID()));
                         throw new GameRuleException("MAP_EDITOR_STALE_ACTION");
                     }
+                    actionRevision = status.draftRevision();
                     switch (payload.action()) {
                          case net.methanium.veiled.map.MapEditorAction.Save ignored ->
                               reportMapSave(player, status.definition().id(), manager.saveMapEditor(player), "command.veiled.maps.saved");
@@ -270,10 +280,24 @@ public final class VeiledNetworking {
                                 else player.sendSystemMessage(net.minecraft.network.chat.Component.translatable(
                                     "command.veiled.map.vertical_bounds.proposed", bounds.minY(), bounds.maxY()));
                             }, context.server());
-                        default -> manager.mapAdmin().applyAction(
-                            player, payload.sessionId(), payload.revision(), payload.action());
+                         default -> manager.mapAdmin().applyAction(
+                             player, payload.sessionId(), payload.revision(), payload.action());
+                     }
+                    var accepted = manager.mapAdmin().status(player.getUUID());
+                    if (accepted != null) {
+                        CartographyNetworking.operations(player.getUUID(), payload.sessionId()).complete(payload.operationId(), true, accepted.draftRevision());
+                        ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.CartographyEditorAckPayload(
+                            payload.sessionId(), payload.operationId(), payload.revision(), accepted.draftRevision(), true));
                     }
                 } catch (RuntimeException exception) {
+                    var status = ServerRuntime.get(context.server()).mapAdmin().status(player.getUUID());
+                    if (status != null && status.sessionId().equals(payload.sessionId())) {
+                        // A delivery failure after mutation must not turn a committed edit into a rejection.
+                        boolean committed = actionRevision >= 0 && status.draftRevision() > actionRevision;
+                        var outcome = CartographyNetworking.operations(player.getUUID(), payload.sessionId()).complete(payload.operationId(), committed, status.draftRevision());
+                        ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.CartographyEditorAckPayload(
+                            payload.sessionId(), payload.operationId(), payload.revision(), outcome.revision(), outcome.accepted()));
+                    }
                     sendFailure(player, "map_editor_action", operation, exception);
                 }
             });

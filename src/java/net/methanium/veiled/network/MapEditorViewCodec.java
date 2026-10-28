@@ -43,6 +43,11 @@ public final class MapEditorViewCodec {
         view.editorNames().forEach(buffer::writeUtf);
         buffer.writeBoolean(view.saving());
         buffer.writeUtf(view.undoAuthor());
+        buffer.writeBoolean(view.cartography().configured());
+        buffer.writeVarLong(view.cartography().revision());
+        buffer.writeUtf(view.cartography().basePageId(), 80);
+        buffer.writeVarInt(view.cartography().pages().size());
+        for (var page : view.cartography().pages()) { buffer.writeUtf(page.id(), 80); buffer.writeUtf(page.displayName(), 80); }
         buffer.writeVarInt(view.slots().size());
         for (MapEditorSlotView slot : view.slots()) {
             buffer.writeVarInt(slot.index());
@@ -92,6 +97,12 @@ public final class MapEditorViewCodec {
         for (int i = 0; i < editorCount; i++) editors.add(buffer.readUtf());
         boolean saving = buffer.readBoolean();
         String undoAuthor = buffer.readUtf();
+        boolean configured = buffer.readBoolean();
+        long cartographyRevision = buffer.readVarLong();
+        String base = buffer.readUtf(80);
+        int pageCount = MapElementCodec.count(buffer, net.methanium.veiled.map.cartography.CartographyLimits.PAGES);
+        var pages = new ArrayList<net.methanium.veiled.network.view.MapPageSummary>(pageCount);
+        for (int i = 0; i < pageCount; i++) pages.add(new net.methanium.veiled.network.view.MapPageSummary(buffer.readUtf(80), buffer.readUtf(80)));
         int slotCount = readSize(buffer);
         List<MapEditorSlotView> slots = new ArrayList<>(slotCount);
         for (int index = 0; index < slotCount; index++) {
@@ -114,7 +125,8 @@ public final class MapEditorViewCodec {
             issues.add(new MapEditorIssueView(severity, code, path, arguments, category, target, location));
         }
         return new MapEditorView(sessionId, draftRevision, viewRevision, mapId, displayName, levelId, area, vertical, day, slots, executions, issues,
-            meeting, dirty, canUndo, canRedo, gameDefaults, editors, saving, undoAuthor);
+            meeting, dirty, canUndo, canRedo, gameDefaults, editors, saving, undoAuthor,
+            new net.methanium.veiled.network.view.CartographyEditorSummary(configured, base, pages, cartographyRevision));
     }
 
     private static void writeRegion(RegistryFriendlyByteBuf buffer, MapEditorRegionView region) {

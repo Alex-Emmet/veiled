@@ -16,6 +16,7 @@ public final class VeiledRoleText {
             case "BURDENER" -> ChatFormatting.GOLD;
             case "ACCOMPLICE" -> ChatFormatting.RED;
             case "INSTIGATOR" -> ChatFormatting.DARK_RED;
+            case "NEUTRAL" -> ChatFormatting.DARK_GRAY;
             default -> ChatFormatting.WHITE;
         };
     }
@@ -29,12 +30,16 @@ public final class VeiledRoleText {
     }
 
     public static MutableComponent roleName(RolePublicView role) {
-        return Component.translatable(role.name()).withStyle(archetypeColor(role.archetype()));
+        return Component.translatable(role.name()).withStyle(archetypeColor(displayArchetype(role)));
+    }
+
+    public static String displayArchetype(RolePublicView role) {
+        return net.methanium.veiled.game.role.RoleFamilies.GOON.contains(role.id()) ? "NEUTRAL" : role.archetype();
     }
 
     public static MutableComponent archetype(RolePublicView role) {
-        return Component.translatable("archetype.veiled." + role.archetype().toLowerCase(Locale.ROOT))
-            .withStyle(archetypeColor(role.archetype()));
+        return Component.translatable("archetype.veiled." + displayArchetype(role).toLowerCase(Locale.ROOT))
+            .withStyle(archetypeColor(displayArchetype(role)));
     }
 
     public static MutableComponent team(RolePublicView role) {
