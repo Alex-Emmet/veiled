@@ -6,6 +6,45 @@ import net.methanium.veiled.map.*;
 import org.junit.jupiter.api.Test;
 
 class CartographyAuthoringTest {
+    @Test void paintingSharesUntouchedTilesAndPatchesDeletedRows() {
+        var before = PixelLayer.empty().paint(List.of(new PixelSpan(0, 0, 64, 0xFF112233), new PixelSpan(0, 32, 32, 0xFF445566)), 64, 64);
+        var after = before.paint(List.of(new PixelSpan(0, 0, 1, 0xFF778899)), 64, 64);
+        assertSame(before.tile(1, 0), after.tile(1, 0)); assertSame(before.tile(0, 1), after.tile(0, 1));
+        assertEquals(0xFF112233, before.sample(0, 0)); assertEquals(0xFF778899, after.sample(0, 0));
+        var delta = after.difference(before); assertEquals(1, delta.tiles().size()); assertEquals(after, before.patch(delta));
+        var empty = before.paint(List.of(new PixelSpan(0, 0, 64, 0), new PixelSpan(0, 32, 32, 0)), 64, 64);
+        assertEquals(PixelLayer.empty(), empty); assertEquals(empty, before.patch(empty.difference(before)));
+    }
+    @Test void pageDuplicationReorderingAndCodecsPreservePresentationSettings() {
+        var style = new MapLabelStyle("Rooms", 2, 16, 7);
+        var label = new MapElement.Label("label", new MapPoint(4, 4), "Room", 0xFF112233, style);
+        var polygon = List.of(new MapPoint(0, 0), new MapPoint(10, 0), new MapPoint(10, 10), new MapPoint(0, 10));
+        var page = new MapPage("base", "Base", 32, 32, new MapProjection(0, 0, 0, 0, 1, 1), new MapDrawing(PixelLayer.empty(), List.of(label)),
+            List.of(new MapHotspot("door", "Door", polygon, 0, new MapHotspotAction.OpenPage("base", new MapPoint(4, 4)))), List.of());
+        var book = new CartographyDefinition("base", false, CartographyDefinition.PageFallback.BASE_PAGE, List.of(page), java.util.Map.of("Ink", 0xFF112233));
+        var duplicate = CartographyEdits.duplicatePage(book, "base", "copy", "Copy");
+        assertEquals(style, ((MapElement.Label) duplicate.page("copy").drawing().elements().getFirst()).style());
+        assertNotEquals(label.id(), duplicate.page("copy").drawing().elements().getFirst().id());
+        assertEquals("copy", ((MapHotspotAction.OpenPage) duplicate.page("copy").hotspots().getFirst().action()).pageId());
+        var reordered = CartographyEdits.movePage(duplicate, "copy", 0);
+        assertEquals("copy", reordered.pages().getFirst().id()); assertEquals(book.palette(), reordered.palette());
+        assertEquals(reordered, net.methanium.veiled.network.CartographyCodec.decode(net.methanium.veiled.network.CartographyCodec.encode(reordered)));
+        var delta = CartographyDelta.between(book, reordered);
+        assertEquals(reordered, net.methanium.veiled.network.CartographyDeltaCodec.decode(net.methanium.veiled.network.CartographyDeltaCodec.encode(delta)).apply(book));
+        var gson = MapJson.create(); assertEquals(reordered, gson.fromJson(gson.toJson(reordered), CartographyDefinition.class));
+        var oldJson = gson.toJsonTree(book).getAsJsonObject(); oldJson.remove("palette");
+        oldJson.getAsJsonArray("pages").get(0).getAsJsonObject().getAsJsonObject("drawing").getAsJsonArray("elements").get(0).getAsJsonObject().remove("style");
+        var migrated = gson.fromJson(oldJson, CartographyDefinition.class);
+        assertTrue(migrated.palette().isEmpty()); assertEquals(MapLabelStyle.DEFAULT, ((MapElement.Label) migrated.page("base").drawing().elements().getFirst()).style());
+    }
+    @Test void issueTargetsRemainStableAfterPageReordering() {
+        var page = new MapPage("base", "Base", 32, 32, new MapProjection(0, 0, 0, 0, 1, 1), MapDrawing.empty(), List.of(), List.of());
+        var book = new CartographyDefinition("base", false, CartographyDefinition.PageFallback.BASE_PAGE, List.of(page));
+        var duplicate = CartographyEdits.duplicatePage(book, "base", "copy", "Copy");
+        var target = CartographyIssueTarget.resolve(duplicate, "cartography.pages[1].projection");
+        assertEquals("copy", target.pageId()); assertEquals("projection", target.section());
+        assertNotNull(CartographyEdits.movePage(duplicate, "copy", 0).page(target.pageId()));
+    }
     @Test void twoAnchorsRecoverRotationAndUniformScaleAtNegativeCoordinates() {
         var projection = MapProjection.calibrate(List.of(new WorldXZ(-100, -200), new WorldXZ(-90, -200)),
             List.of(new MapPoint(10, 20), new MapPoint(10, 40)));

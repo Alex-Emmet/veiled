@@ -45,6 +45,9 @@ public final class MapEditorViewCodec {
         buffer.writeUtf(view.undoAuthor());
         buffer.writeBoolean(view.cartography().configured());
         buffer.writeVarLong(view.cartography().revision());
+        buffer.writeBoolean(view.cartography().unpublished());
+        buffer.writeBoolean(view.cartography().canUndo());
+        buffer.writeBoolean(view.cartography().canRedo());
         buffer.writeUtf(view.cartography().basePageId(), 80);
         buffer.writeVarInt(view.cartography().pages().size());
         for (var page : view.cartography().pages()) { buffer.writeUtf(page.id(), 80); buffer.writeUtf(page.displayName(), 80); }
@@ -70,6 +73,12 @@ public final class MapEditorViewCodec {
                 buffer.writeInt(issue.location().x());
                 buffer.writeInt(issue.location().y());
                 buffer.writeInt(issue.location().z());
+            }
+            buffer.writeBoolean(issue.cartography() != null);
+            if (issue.cartography() != null) {
+                buffer.writeUtf(issue.cartography().pageId(), 80);
+                buffer.writeUtf(issue.cartography().objectId(), 80);
+                buffer.writeUtf(issue.cartography().section(), 80);
             }
         }
     }
@@ -99,6 +108,9 @@ public final class MapEditorViewCodec {
         String undoAuthor = buffer.readUtf();
         boolean configured = buffer.readBoolean();
         long cartographyRevision = buffer.readVarLong();
+        boolean unpublished = buffer.readBoolean();
+        boolean canUndoCartography = buffer.readBoolean();
+        boolean canRedoCartography = buffer.readBoolean();
         String base = buffer.readUtf(80);
         int pageCount = MapElementCodec.count(buffer, net.methanium.veiled.map.cartography.CartographyLimits.PAGES);
         var pages = new ArrayList<net.methanium.veiled.network.view.MapPageSummary>(pageCount);
@@ -122,11 +134,14 @@ public final class MapEditorViewCodec {
             EditorTarget target = buffer.readBoolean() ? readTarget(buffer) : null;
             var location = buffer.readBoolean() ? new net.methanium.veiled.map.validation.IssueLocation(
                 buffer.readInt(), buffer.readInt(), buffer.readInt()) : null;
-            issues.add(new MapEditorIssueView(severity, code, path, arguments, category, target, location));
+            var cartography = buffer.readBoolean() ? new net.methanium.veiled.map.cartography.CartographyIssueTarget(
+                buffer.readUtf(80), buffer.readUtf(80), buffer.readUtf(80)) : null;
+            issues.add(new MapEditorIssueView(severity, code, path, arguments, category, target, location, cartography));
         }
         return new MapEditorView(sessionId, draftRevision, viewRevision, mapId, displayName, levelId, area, vertical, day, slots, executions, issues,
             meeting, dirty, canUndo, canRedo, gameDefaults, editors, saving, undoAuthor,
-            new net.methanium.veiled.network.view.CartographyEditorSummary(configured, base, pages, cartographyRevision));
+            new net.methanium.veiled.network.view.CartographyEditorSummary(configured, base, pages, cartographyRevision,
+                unpublished, canUndoCartography, canRedoCartography));
     }
 
     private static void writeRegion(RegistryFriendlyByteBuf buffer, MapEditorRegionView region) {

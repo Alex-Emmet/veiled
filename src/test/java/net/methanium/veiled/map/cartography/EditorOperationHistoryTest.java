@@ -5,6 +5,12 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class EditorOperationHistoryTest {
+    @Test void expiredOutcomesStillRejectDelayedDuplicates() {
+        var history = new EditorOperationHistory(); var first = UUID.randomUUID(); history.complete(first, true, 1);
+        for (int i = 0; i < 10000; i++) history.complete(UUID.randomUUID(), true, i + 2);
+        assertNotNull(history.get(first)); assertFalse(history.get(first).accepted());
+        assertFalse(history.complete(first, true, 20000).accepted());
+    }
     @Test void missingAcknowledgementRecoversCommittedOutcomeAndDuplicatesCannotReplaceIt() {
         var history = new EditorOperationHistory(); var id = UUID.randomUUID();
         var committed = history.complete(id, true, 7);

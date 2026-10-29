@@ -17,6 +17,7 @@ public final class CartographyCodec {
         try {
             buffer.writeUtf(book.basePageId(), CartographyLimits.ID_LENGTH);
             buffer.writeBoolean(book.automaticPageSelection()); buffer.writeEnum(book.fallback());
+            MapPaletteCodec.write(buffer, book.palette());
             buffer.writeVarInt(book.pages().size());
             for (MapPage page : book.pages()) {
                 buffer.writeUtf(page.id(), CartographyLimits.ID_LENGTH); buffer.writeUtf(page.displayName(), CartographyLimits.NAME_LENGTH);
@@ -39,6 +40,7 @@ public final class CartographyCodec {
             String base = buffer.readUtf(CartographyLimits.ID_LENGTH);
             boolean automatic = buffer.readBoolean();
             var fallback = buffer.readEnum(CartographyDefinition.PageFallback.class);
+            var palette = MapPaletteCodec.read(buffer);
             int count = MapElementCodec.count(buffer, CartographyLimits.PAGES);
             var pages = new ArrayList<MapPage>(count);
             for (int i = 0; i < count; i++) {
@@ -55,7 +57,7 @@ public final class CartographyCodec {
                 pages.add(new MapPage(id, name, width, height, projection, new MapDrawing(pixels, drawing), hotspots, MapWorldRegionCodec.read(buffer)));
             }
             if (buffer.isReadable()) throw new IllegalArgumentException("Trailing cartography bytes");
-            var book = new CartographyDefinition(base, automatic, fallback, pages);
+            var book = new CartographyDefinition(base, automatic, fallback, pages, palette);
             CartographyValidator.requireValid(book); return book;
         } finally { buffer.release(); }
     }

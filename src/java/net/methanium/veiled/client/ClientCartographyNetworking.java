@@ -31,7 +31,9 @@ public final class ClientCartographyNetworking {
         ClientPlayNetworking.registerGlobalReceiver(CartographyEditorAckPayload.TYPE,
             (payload, context) -> context.client().execute(() -> CartographyEditClient.acknowledge(payload)));
         ClientTickEvents.END_CLIENT_TICK.register(client -> { ClientCartographyState.tick(); ClientMapEditorState.tickCartography(); });
-        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> worker.terminate());
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
+            worker.terminate(); net.methanium.veiled.client.screen.MapCanvasRenderer.clearTextures();
+        });
     }
 
     static void decode(byte[] bytes, BiConsumer<CartographyDefinition, Throwable> complete) {

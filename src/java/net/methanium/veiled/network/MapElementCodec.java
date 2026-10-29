@@ -30,6 +30,8 @@ public final class MapElementCodec {
             case MapElement.Label value -> {
                 buffer.writeByte(2); buffer.writeInt(value.color()); point(buffer, value.position());
                 buffer.writeUtf(value.text(), CartographyLimits.LABEL_LENGTH);
+                buffer.writeUtf(value.style().category(), CartographyLimits.NAME_LENGTH);
+                buffer.writeDouble(value.style().minimumZoom()); buffer.writeDouble(value.style().maximumZoom()); buffer.writeInt(value.style().priority());
             }
         }
     }
@@ -39,7 +41,8 @@ public final class MapElementCodec {
         int type = buffer.readUnsignedByte();
         int color = buffer.readInt();
         MapElement element = switch (type) {
-            case 2 -> new MapElement.Label(id, point(buffer), buffer.readUtf(CartographyLimits.LABEL_LENGTH), color);
+            case 2 -> new MapElement.Label(id, point(buffer), buffer.readUtf(CartographyLimits.LABEL_LENGTH), color,
+                new MapLabelStyle(buffer.readUtf(CartographyLimits.NAME_LENGTH), buffer.readDouble(), buffer.readDouble(), buffer.readInt()));
             default -> throw new IllegalArgumentException("Unknown drawing element");
         };
         CartographyValidator.requireValidElement(element);

@@ -46,6 +46,9 @@ public final class MapEditorScreen extends Screen {
         super(Component.translatable("screen.veiled.map_editor.title"));
     }
 
+    public boolean hasPendingLocalChanges() { return fields.hasPending(); }
+    public boolean hasLocalConflicts() { return !fields.conflicts().isEmpty(); }
+
     List<Choice> choices() {
         MapEditorView view = ClientMapEditorState.view();
         if (view == null) return List.of();
@@ -132,7 +135,7 @@ public final class MapEditorScreen extends Screen {
     private int buildActiveTab(MapEditorView view, Choice selected, int x, int y) {
         return switch (activeTab) {
             case LOCATIONS -> buildOverlays(x, buildLocationActions(selected, x,
-                buildLocationFields(selected, x, buildLocationNavigation(x, y))));
+                buildLocationFields(selected, x, buildLocationNavigation(view, selected, x, y))));
             case PLAY_AREA -> buildPlayAreaTab(view, x, buildAcoustic(x, y));
             case RULES -> buildRulesTab(view, x, y);
             case ORDERING -> buildOrderingTab(view, selected, x, y);
@@ -156,12 +159,20 @@ public final class MapEditorScreen extends Screen {
         return y + 26;
     }
 
-    private int buildLocationNavigation(int x, int y) {
+    private int buildLocationNavigation(MapEditorView view, Choice selected, int x, int y) {
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.select_marker"), button ->
             minecraft.gui.setScreen(new MapEditorMarkerScreen(this))).bounds(x, y, 145, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.overview"), button ->
             minecraft.gui.setScreen(new MapOverviewScreen(this))).bounds(x + 155, y, 145, 20).build());
         y += 26;
+        if (view.cartography().configured() && selected.region() != null) {
+            addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.show_in_cartography"), ignored -> {
+                var editor = ClientMapEditorState.cartographyPanel(this);
+                editor.focusWorldTarget(selected.target());
+                minecraft.gui.setScreen(editor);
+            }).bounds(x, y, 300, 20).build());
+            y += 26;
+        }
         return y;
     }
 
@@ -612,6 +623,12 @@ public final class MapEditorScreen extends Screen {
     }
 
     private void focusIssue(net.methanium.veiled.network.view.MapEditorIssueView issue) {
+        if (issue.category().equals("cartography")) {
+            var editor = ClientMapEditorState.cartographyPanel(this);
+            editor.focusIssue(issue);
+            minecraft.gui.setScreen(editor);
+            return;
+        }
         if (issue.location() != null) {
             ClientMapEditorState.focusIssue(issue);
             activeTab = MapEditorTab.PLAY_AREA;

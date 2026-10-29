@@ -2,6 +2,7 @@ package net.methanium.veiled.map;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.ArrayDeque;
 import java.util.function.Consumer;
 import net.methanium.veiled.map.cartography.CartographyDefinition;
 import net.methanium.veiled.map.cartography.CartographySizeBudget;
@@ -12,6 +13,10 @@ public final class MapEditorDocument {
     private record HistoryEntry(MapDraftState state, String author, long bytes) {}
     private final Deque<HistoryEntry> undo = new ArrayDeque<>();
     private final Deque<HistoryEntry> redo = new ArrayDeque<>();
+    private record CartographySnapshot(CartographyDefinition definition) {}
+    private final Deque<CartographySnapshot> cartographyUndo = new ArrayDeque<>();
+    private final Deque<CartographySnapshot> cartographyRedo = new ArrayDeque<>();
+    private static final int CARTOGRAPHY_HISTORY_LIMIT = 64;
     private final long historyBudget;
     private long historyBytes;
     private boolean dirty;
@@ -68,7 +73,12 @@ public final class MapEditorDocument {
         mutation.accept(draft);
         MapDraftState current = draft.snapshot();
         if (current.equals(previous)) return false;
-        if (!java.util.Objects.equals(current.cartography(), previous.cartography())) cartographyRevision++;
+        if (!java.util.Objects.equals(current.cartography(), previous.cartography())) {
+            cartographyUndo.push(new CartographySnapshot(previous.cartography()));
+            trimCartographyHistory(cartographyUndo);
+            cartographyRedo.clear();
+            cartographyRevision++;
+        }
         push(undo, previous, author);
         for (var entry : redo) historyBytes -= entry.bytes();
         redo.clear();
@@ -86,7 +96,9 @@ public final class MapEditorDocument {
         var previous = draft.cartography();
         draft.restore(entry.state());
         trimHistory();
-        if (!java.util.Objects.equals(previous, draft.cartography())) cartographyRevision++;
+        if (!java.util.Objects.equals(previous, draft.cartography())) {
+            cartographyUndo.clear(); cartographyRedo.clear(); cartographyRevision++;
+        }
         draftRevision++;
         viewRevision++;
         updateDirty();
@@ -100,11 +112,41 @@ public final class MapEditorDocument {
         var previous = draft.cartography();
         draft.restore(entry.state());
         trimHistory();
-        if (!java.util.Objects.equals(previous, draft.cartography())) cartographyRevision++;
+        if (!java.util.Objects.equals(previous, draft.cartography())) {
+            cartographyUndo.clear(); cartographyRedo.clear(); cartographyRevision++;
+        }
         draftRevision++;
         viewRevision++;
         updateDirty();
         return true;
+    }
+
+    public boolean undoCartography() { return moveCartography(cartographyUndo, cartographyRedo); }
+    public boolean redoCartography() { return moveCartography(cartographyRedo, cartographyUndo); }
+    public boolean canUndoCartography() { return !cartographyUndo.isEmpty(); }
+    public boolean canRedoCartography() { return !cartographyRedo.isEmpty(); }
+
+    private boolean moveCartography(Deque<CartographySnapshot> from, Deque<CartographySnapshot> to) {
+        if (from.isEmpty()) return false;
+        var previous = draft.snapshot();
+        var current = draft.cartography();
+        var replacement = from.pop().definition();
+        to.push(new CartographySnapshot(current));
+        trimCartographyHistory(to);
+        draft.setCartography(replacement);
+        push(undo, previous, "");
+        for (var entry : redo) historyBytes -= entry.bytes();
+        redo.clear();
+        trimHistory();
+        draftRevision++;
+        cartographyRevision++;
+        viewRevision++;
+        updateDirty();
+        return true;
+    }
+
+    private static void trimCartographyHistory(Deque<CartographySnapshot> history) {
+        while (history.size() > CARTOGRAPHY_HISTORY_LIMIT) history.removeLast();
     }
 
     public void markSaved(long revision) {
@@ -113,6 +155,7 @@ public final class MapEditorDocument {
         cleanState = draft.snapshot();
         undo.clear();
         redo.clear();
+        cartographyUndo.clear(); cartographyRedo.clear();
         historyBytes = 0;
         dirty = false;
         viewRevision++;

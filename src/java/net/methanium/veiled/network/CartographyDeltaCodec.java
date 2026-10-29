@@ -14,6 +14,7 @@ public final class CartographyDeltaCodec {
         try {
             buffer.writeUtf(delta.basePageId(), CartographyLimits.ID_LENGTH);
             buffer.writeBoolean(delta.automaticPageSelection()); buffer.writeEnum(delta.fallback());
+            MapPaletteCodec.write(buffer, delta.palette());
             buffer.writeVarInt(delta.pageIds().size());
             delta.pageIds().forEach(id -> buffer.writeUtf(id, CartographyLimits.ID_LENGTH));
             buffer.writeVarInt(delta.changes().size());
@@ -47,6 +48,7 @@ public final class CartographyDeltaCodec {
         try {
             String base = buffer.readUtf(CartographyLimits.ID_LENGTH);
             boolean automatic = buffer.readBoolean(); var fallback = buffer.readEnum(CartographyDefinition.PageFallback.class);
+            var palette = MapPaletteCodec.read(buffer);
             int pageCount = MapElementCodec.count(buffer, CartographyLimits.PAGES);
             var ids = new ArrayList<String>(pageCount);
             for (int i = 0; i < pageCount; i++) ids.add(buffer.readUtf(CartographyLimits.ID_LENGTH));
@@ -72,7 +74,7 @@ public final class CartographyDeltaCodec {
                     new MapDrawing(pixels, drawing), links, regions), prefix, removed, hotspotsChanged, regionsChanged, pixelsChanged));
             }
             if (buffer.isReadable()) throw new IllegalArgumentException("Trailing cartography delta bytes");
-            return new CartographyDelta(base, automatic, fallback, ids, changes);
+            return new CartographyDelta(base, automatic, fallback, ids, changes, palette);
         } finally { buffer.release(); }
     }
 }

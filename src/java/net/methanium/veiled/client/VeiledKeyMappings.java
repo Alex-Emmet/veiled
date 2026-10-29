@@ -121,6 +121,7 @@ public final class VeiledKeyMappings {
         ClientTickEvents
             .END_CLIENT_TICK
             .register(client -> {
+                net.methanium.veiled.client.screen.MapCanvasRenderer.trimTextures();
                 while (OPEN_ERRORS.consumeClick()) {
                     if (client.player != null && client.gui.screen() == null
                             && net.methanium.veiled.client.hud.ClientUiState.errorCount() > 0)
@@ -151,12 +152,10 @@ public final class VeiledKeyMappings {
                     if (client.player == null || client.gui.screen() != null) continue;
                     if (ClientMapEditorState.view() != null) {
                         client.gui.setScreen(ClientMapEditorState.cartographyPanel(null));
-                    } else if (ClientGameState.inGame() && client.level != null && ClientCartographyState.availableFor(
-                            ClientGameState.view().matchId(), client.level.dimension().identifier().toString())) {
+                    } else if (client.level != null && ClientCartographyState.viewable(client.level.dimension().identifier().toString())) {
                         client.gui.setScreen(new net.methanium.veiled.client.screen.MapViewerScreen());
-                    } else if (ClientGameState.inGame() && ClientCartographyState.state() == ClientCartographyState.CartographyState.FAILED) {
-                        net.methanium.veiled.client.hud.ClientUiState.showError("cartography", net.minecraft.network.chat.Component.translatable("screen.veiled.map.title"),
-                            net.minecraft.network.chat.Component.translatable("screen.veiled.map.failed"), java.util.List.of());
+                    } else {
+                        client.gui.setScreen(new net.methanium.veiled.client.screen.MapLoadingScreen());
                     }
                 }
             });

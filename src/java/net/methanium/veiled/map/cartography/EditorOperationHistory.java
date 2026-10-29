@@ -1,17 +1,35 @@
 package net.methanium.veiled.map.cartography;
 
-import java.util.HashMap;
-import java.util.Map;
-import java.util.UUID;
+import java.util.*;
 
-/** Session-scoped outcomes. Recovering an unknown ID also prevents its later execution. */
+/** Recent outcomes plus fixed-size tombstones. Expired IDs can never execute again. */
 public final class EditorOperationHistory {
     public record Outcome(boolean accepted, long revision) {}
-    private final Map<UUID, Outcome> outcomes = new HashMap<>();
+    private static final int RECENT = 4096, BITS = 1 << 20;
+    private final Map<UUID, Outcome> outcomes = new LinkedHashMap<>();
+    private final BitSet seen = new BitSet(BITS);
+    private long latestRevision;
 
-    public Outcome get(UUID id) { return outcomes.get(id); }
+    public Outcome get(UUID id) {
+        var outcome = outcomes.get(id);
+        if (outcome != null) return outcome;
+        for (int bit : bits(id)) if (!seen.get(bit)) return null;
+        // A false positive rejects a new edit rather than risking a duplicate mutation.
+        return new Outcome(false, latestRevision);
+    }
     public Outcome complete(UUID id, boolean accepted, long revision) {
-        return outcomes.computeIfAbsent(id, ignored -> new Outcome(accepted, revision));
+        var previous = get(id); if (previous != null) return previous;
+        latestRevision = Math.max(latestRevision, revision);
+        for (int bit : bits(id)) seen.set(bit);
+        var outcome = new Outcome(accepted, revision); outcomes.put(id, outcome);
+        if (outcomes.size() > RECENT) outcomes.remove(outcomes.keySet().iterator().next());
+        return outcome;
     }
     public Outcome recover(UUID id, long revision) { return complete(id, false, revision); }
+    private static int[] bits(UUID id) {
+        long a = id.getMostSignificantBits(), b = id.getLeastSignificantBits();
+        a ^= a >>> 33; a *= 0xff51afd7ed558ccdl; a ^= a >>> 33;
+        b ^= b >>> 33; b *= 0xc4ceb9fe1a85ec53l; b ^= b >>> 33;
+        return new int[] {(int) a & (BITS - 1), (int) b & (BITS - 1), (int) (a + b) & (BITS - 1), (int) (a + 3 * b) & (BITS - 1)};
+    }
 }

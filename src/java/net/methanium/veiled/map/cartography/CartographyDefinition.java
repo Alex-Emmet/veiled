@@ -1,10 +1,13 @@
 package net.methanium.veiled.map.cartography;
 
-import java.util.List;
+import java.util.*;
 
 public record CartographyDefinition(String basePageId, boolean automaticPageSelection,
-        PageFallback fallback, List<MapPage> pages) {
-    public CartographyDefinition { pages = List.copyOf(pages); }
+        PageFallback fallback, List<MapPage> pages, Map<String, Integer> palette) {
+    public CartographyDefinition { pages = List.copyOf(pages); palette = palette == null ? Map.of() : Map.copyOf(palette); }
+    public CartographyDefinition(String basePageId, boolean automaticPageSelection, PageFallback fallback, List<MapPage> pages) {
+        this(basePageId, automaticPageSelection, fallback, pages, Map.of());
+    }
     public enum PageFallback { BASE_PAGE, LAST_OPENED }
 
     public MapPage page(String id) {

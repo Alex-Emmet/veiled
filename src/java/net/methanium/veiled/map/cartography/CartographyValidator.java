@@ -17,6 +17,8 @@ public final class CartographyValidator {
         if (book.pages().isEmpty() || book.pages().size() > CartographyLimits.PAGES)
             error(issues, "pages", "cartography.pages");
         if (book.fallback() == null) error(issues, "settings", "cartography.fallback");
+        if (book.palette().size() > 64 || book.palette().entrySet().stream().anyMatch(entry -> !text(entry.getKey(), CartographyLimits.NAME_LENGTH) || entry.getValue() >>> 24 != 255))
+            error(issues, "settings", "cartography.palette");
         Set<String> pageIds = new HashSet<>();
         for (int i = 0; i < book.pages().size(); i++) {
             MapPage page = book.pages().get(i);
@@ -82,25 +84,19 @@ public final class CartographyValidator {
                     List<MapWorldRegion> others = book.pages().get(p).worldRegions();
                     int end = p == i ? j : others.size();
                     for (int r = 0; r < end; r++) if (others.get(r) != null && region.priority() == others.get(r).priority()
-                            && region.overlaps(others.get(r))) { overlap = true; break search; }
+                            && region.overlaps(others.get(r))) {
+                        String otherPath = "cartography.pages[" + p + "].worldRegions[" + r + "]";
+                        if (issues.stream().noneMatch(issue -> issue.code().equals("cartography.overlap") && issue.path().equals(otherPath))) warning(issues, "overlap", otherPath);
+                        overlap = true; break search;
+                    }
                 }
                 if (overlap) warning(issues, "overlap", regionPath);
             }
         }
         if (!pageIds.contains(book.basePageId())) error(issues, "base", "cartography.basePageId");
         else if (publication) {
-            Set<String> visited = new HashSet<>();
-            Deque<String> pending = new ArrayDeque<>();
-            pending.add(book.basePageId());
-            while (!pending.isEmpty()) {
-                String id = pending.remove();
-                if (!visited.add(id)) continue;
-                MapPage page = book.page(id);
-                if (page != null) for (MapHotspot hotspot : page.hotspots())
-                    if (hotspot != null && hotspot.action() instanceof MapHotspotAction.OpenPage action && action.pageId() != null)
-                        pending.add(action.pageId());
-            }
-            for (int i = 0; i < book.pages().size(); i++) if (!visited.contains(book.pages().get(i).id()))
+            Set<String> reachable = reachablePages(book);
+            for (int i = 0; i < book.pages().size(); i++) if (!reachable.contains(book.pages().get(i).id()))
                 warning(issues, "unreachable", "cartography.pages[" + i + "]");
         }
         if (book.automaticPageSelection() && book.pages().stream().allMatch(page -> page.worldRegions().isEmpty()))
@@ -114,6 +110,22 @@ public final class CartographyValidator {
 
     public static boolean validId(String id) {
         return id != null && id.length() <= CartographyLimits.ID_LENGTH && id.matches("[a-zA-Z0-9_-]+");
+    }
+
+    public static Set<String> reachablePages(CartographyDefinition book) {
+        Set<String> visited = new HashSet<>();
+        if (book == null || book.page(book.basePageId()) == null) return visited;
+        Deque<String> pending = new ArrayDeque<>();
+        pending.add(book.basePageId());
+        while (!pending.isEmpty()) {
+            String id = pending.remove();
+            if (!visited.add(id)) continue;
+            MapPage page = book.page(id);
+            if (page != null) for (MapHotspot hotspot : page.hotspots())
+                if (hotspot != null && hotspot.action() instanceof MapHotspotAction.OpenPage action && action.pageId() != null)
+                    pending.add(action.pageId());
+        }
+        return Set.copyOf(visited);
     }
 
     public static boolean validPoint(MapPoint point) {
@@ -138,7 +150,10 @@ public final class CartographyValidator {
     public static boolean validElement(MapElement element) {
         if (element == null || !validId(element.id())) return false;
         return switch (element) {
-            case MapElement.Label label -> validPoint(label.position()) && text(label.text(), CartographyLimits.LABEL_LENGTH);
+            case MapElement.Label label -> validPoint(label.position()) && text(label.text(), CartographyLimits.LABEL_LENGTH)
+                && label.style().category() != null && label.style().category().length() <= CartographyLimits.NAME_LENGTH
+                && Double.isFinite(label.style().minimumZoom()) && Double.isFinite(label.style().maximumZoom())
+                && label.style().minimumZoom() >= 0 && label.style().maximumZoom() >= label.style().minimumZoom() && label.style().maximumZoom() <= 32;
         };
     }
 

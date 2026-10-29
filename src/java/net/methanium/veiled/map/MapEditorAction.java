@@ -14,9 +14,15 @@ public sealed interface MapEditorAction {
         public AddPage(String pageId, String displayName) { this(pageId, displayName, 0, 0, null); }
     }
     record RemovePage(String pageId) implements MapEditorAction {}
+    record RedirectRemovePage(String pageId, String destinationPageId) implements MapEditorAction {}
+    record MoveMapPage(String pageId, int index) implements MapEditorAction {}
+    record DuplicateMapPage(String sourcePageId, String pageId, String name) implements MapEditorAction {}
     record RenamePage(String pageId, String name) implements MapEditorAction {}
     record SetBasePage(String pageId) implements MapEditorAction {}
     record SetMapSettings(boolean automaticSelection, CartographyDefinition.PageFallback fallback) implements MapEditorAction {}
+    record SetMapPalette(java.util.Map<String, Integer> colors) implements MapEditorAction {
+        public SetMapPalette { colors = java.util.Map.copyOf(colors); }
+    }
     record SetPageProjection(String pageId, MapProjection projection) implements MapEditorAction {}
     record SetPageDimensions(String pageId, int width, int height, Mode mode) implements MapEditorAction {
         public enum Mode { PRESERVE, CROP, RESAMPLE }
@@ -52,6 +58,8 @@ public sealed interface MapEditorAction {
     record Rotate(EditorTarget target, float yaw, float pitch) implements MapEditorAction {}
     record Undo() implements MapEditorAction {}
     record Redo() implements MapEditorAction {}
+    record UndoCartography() implements MapEditorAction {}
+    record RedoCartography() implements MapEditorAction {}
     record AddSlot() implements MapEditorAction {}
     record InsertSlot(int index) implements MapEditorAction {}
     record RemoveSlot(int index) implements MapEditorAction {}

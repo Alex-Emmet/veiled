@@ -8,6 +8,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
 public record CartographyManifestPayload(UUID matchId, String dimension, String mapId, long revision,
         String hash, int length, int fragments) implements CustomPacketPayload {
+    public static final UUID PREVIEW = new UUID(0, 0);
     public CartographyManifestPayload {
         validate(hash, length, fragments, revision);
     }

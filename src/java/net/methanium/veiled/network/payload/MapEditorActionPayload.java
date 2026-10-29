@@ -31,7 +31,8 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
         PAINT_MAP_PIXELS, CREATE_MAP, DISABLE_MAP, ADD_PAGE, REMOVE_PAGE, RENAME_PAGE, SET_BASE_PAGE, SET_MAP_SETTINGS,
         SET_PAGE_PROJECTION, ADD_MAP_ELEMENT, REPLACE_MAP_ELEMENT, REMOVE_MAP_ELEMENT,
         ADD_MAP_HOTSPOT, REPLACE_MAP_HOTSPOT, REMOVE_MAP_HOTSPOT, SET_PAGE_WORLD_REGIONS, COPY_MAP_DRAWING, CAPTURE_MAP_CORNER, ADD_RECIPROCAL_MAP_HOTSPOT, SET_PAGE_DIMENSIONS,
-        START_WORLD_BRUSH, CONTROL_WORLD_BRUSH, SET_PLAY_AREA
+        START_WORLD_BRUSH, CONTROL_WORLD_BRUSH, SET_PLAY_AREA, MOVE_MAP_PAGE, DUPLICATE_MAP_PAGE, SET_MAP_PALETTE,
+        UNDO_CARTOGRAPHY, REDO_CARTOGRAPHY, REDIRECT_REMOVE_PAGE
     }
 
     @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
@@ -57,9 +58,15 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
                 if (value.projection() != null) { buffer.writeVarInt(value.width()); buffer.writeVarInt(value.height()); MapProjectionCodec.write(buffer, value.projection()); }
             }
             case MapEditorAction.RemovePage value -> { buffer.writeEnum(Kind.REMOVE_PAGE); buffer.writeUtf(value.pageId(), ID_LENGTH); }
+            case MapEditorAction.RedirectRemovePage value -> {
+                buffer.writeEnum(Kind.REDIRECT_REMOVE_PAGE); buffer.writeUtf(value.pageId(), ID_LENGTH); buffer.writeUtf(value.destinationPageId(), ID_LENGTH);
+            }
+            case MapEditorAction.MoveMapPage value -> { buffer.writeEnum(Kind.MOVE_MAP_PAGE); buffer.writeUtf(value.pageId(), ID_LENGTH); buffer.writeVarInt(value.index()); }
+            case MapEditorAction.DuplicateMapPage value -> { buffer.writeEnum(Kind.DUPLICATE_MAP_PAGE); buffer.writeUtf(value.sourcePageId(), ID_LENGTH); buffer.writeUtf(value.pageId(), ID_LENGTH); buffer.writeUtf(value.name(), NAME_LENGTH); }
             case MapEditorAction.RenamePage value -> { buffer.writeEnum(Kind.RENAME_PAGE); buffer.writeUtf(value.pageId(), ID_LENGTH); buffer.writeUtf(value.name(), NAME_LENGTH); }
             case MapEditorAction.SetBasePage value -> { buffer.writeEnum(Kind.SET_BASE_PAGE); buffer.writeUtf(value.pageId(), ID_LENGTH); }
             case MapEditorAction.SetMapSettings value -> { buffer.writeEnum(Kind.SET_MAP_SETTINGS); buffer.writeBoolean(value.automaticSelection()); buffer.writeEnum(value.fallback()); }
+            case MapEditorAction.SetMapPalette value -> { buffer.writeEnum(Kind.SET_MAP_PALETTE); MapPaletteCodec.write(buffer, value.colors()); }
             case MapEditorAction.SetPageProjection value -> { buffer.writeEnum(Kind.SET_PAGE_PROJECTION); buffer.writeUtf(value.pageId(), ID_LENGTH); MapProjectionCodec.write(buffer, value.projection()); }
             case MapEditorAction.SetPageDimensions value -> { buffer.writeEnum(Kind.SET_PAGE_DIMENSIONS); buffer.writeUtf(value.pageId(), ID_LENGTH); buffer.writeVarInt(value.width()); buffer.writeVarInt(value.height()); buffer.writeEnum(value.mode()); }
             case MapEditorAction.AddMapElement value -> { buffer.writeEnum(Kind.ADD_MAP_ELEMENT); buffer.writeUtf(value.pageId(), ID_LENGTH); MapElementCodec.write(buffer, value.element()); }
@@ -93,6 +100,8 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
             case MapEditorAction.Rotate action -> { buffer.writeEnum(Kind.ROTATE); writeTarget(buffer, action.target()); buffer.writeFloat(action.yaw()); buffer.writeFloat(action.pitch()); }
             case MapEditorAction.Undo ignored -> buffer.writeEnum(Kind.UNDO);
             case MapEditorAction.Redo ignored -> buffer.writeEnum(Kind.REDO);
+            case MapEditorAction.UndoCartography ignored -> buffer.writeEnum(Kind.UNDO_CARTOGRAPHY);
+            case MapEditorAction.RedoCartography ignored -> buffer.writeEnum(Kind.REDO_CARTOGRAPHY);
             case MapEditorAction.AddSlot ignored -> buffer.writeEnum(Kind.ADD_SLOT);
             case MapEditorAction.InsertSlot action -> { buffer.writeEnum(Kind.INSERT_SLOT); buffer.writeVarInt(action.index()); }
             case MapEditorAction.RemoveSlot action -> { buffer.writeEnum(Kind.REMOVE_SLOT); buffer.writeVarInt(action.index()); }
@@ -131,9 +140,13 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
                 yield buffer.readBoolean() ? new MapEditorAction.AddPage(id, name, MapElementCodec.count(buffer, PAGE_DIMENSION), MapElementCodec.count(buffer, PAGE_DIMENSION), MapProjectionCodec.read(buffer)) : new MapEditorAction.AddPage(id, name);
             }
             case REMOVE_PAGE -> new MapEditorAction.RemovePage(buffer.readUtf(ID_LENGTH));
+            case REDIRECT_REMOVE_PAGE -> new MapEditorAction.RedirectRemovePage(buffer.readUtf(ID_LENGTH), buffer.readUtf(ID_LENGTH));
+            case MOVE_MAP_PAGE -> new MapEditorAction.MoveMapPage(buffer.readUtf(ID_LENGTH), MapElementCodec.count(buffer, PAGES - 1));
+            case DUPLICATE_MAP_PAGE -> new MapEditorAction.DuplicateMapPage(buffer.readUtf(ID_LENGTH), buffer.readUtf(ID_LENGTH), buffer.readUtf(NAME_LENGTH));
             case RENAME_PAGE -> new MapEditorAction.RenamePage(buffer.readUtf(ID_LENGTH), buffer.readUtf(NAME_LENGTH));
             case SET_BASE_PAGE -> new MapEditorAction.SetBasePage(buffer.readUtf(ID_LENGTH));
             case SET_MAP_SETTINGS -> new MapEditorAction.SetMapSettings(buffer.readBoolean(), buffer.readEnum(CartographyDefinition.PageFallback.class));
+            case SET_MAP_PALETTE -> new MapEditorAction.SetMapPalette(MapPaletteCodec.read(buffer));
             case SET_PAGE_PROJECTION -> new MapEditorAction.SetPageProjection(buffer.readUtf(ID_LENGTH), MapProjectionCodec.read(buffer));
             case SET_PAGE_DIMENSIONS -> new MapEditorAction.SetPageDimensions(buffer.readUtf(ID_LENGTH), MapElementCodec.count(buffer, PAGE_DIMENSION), MapElementCodec.count(buffer, PAGE_DIMENSION), buffer.readEnum(MapEditorAction.SetPageDimensions.Mode.class));
             case ADD_MAP_ELEMENT -> new MapEditorAction.AddMapElement(buffer.readUtf(ID_LENGTH), MapElementCodec.read(buffer));
@@ -159,6 +172,8 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
             case ROTATE -> new MapEditorAction.Rotate(readTarget(buffer), buffer.readFloat(), buffer.readFloat());
             case UNDO -> new MapEditorAction.Undo();
             case REDO -> new MapEditorAction.Redo();
+            case UNDO_CARTOGRAPHY -> new MapEditorAction.UndoCartography();
+            case REDO_CARTOGRAPHY -> new MapEditorAction.RedoCartography();
             case ADD_SLOT -> new MapEditorAction.AddSlot();
             case INSERT_SLOT -> new MapEditorAction.InsertSlot(buffer.readVarInt());
             case REMOVE_SLOT -> new MapEditorAction.RemoveSlot(buffer.readVarInt());

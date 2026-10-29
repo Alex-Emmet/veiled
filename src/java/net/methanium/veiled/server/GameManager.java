@@ -155,6 +155,7 @@ public final class GameManager {
 
     public void tick() {
         long tick = server.getTickCount();
+        lobbyCartography.tick();
         worldHost.tick();
         mapAdmin.tickWorldBrush();
             editorWorlds.tick();
@@ -227,6 +228,7 @@ public final class GameManager {
     }
     public void requestCartography(UUID player, UUID match, String hash) {
         var active = session();
+        if (active == null) { lobbyCartography.request(player, match, hash); return; }
         if (active != null && active.matchId().value().equals(match) && active.findPlayer(player) != null
                 && active.host() instanceof net.methanium.veiled.server.match.MinecraftMatchHost host)
             host.requestCartography(player, match, hash);
@@ -358,6 +360,7 @@ public final class GameManager {
         return session() == null ? List.of() : session().auditEntries();
     }
     public WaitingConfig waitingConfig() { return configuration.waitingConfig(); }
+    private final LobbyCartography lobbyCartography = new LobbyCartography(this);
 
     boolean isWaitingOperational() {
         return session() == null

@@ -33,7 +33,8 @@ final class MapCanvasSelection {
         var font = net.minecraft.client.Minecraft.getInstance().font;
         double factor = MapLabelLayout.canvasScale(scale);
         return switch (element) {
-            case MapElement.Label label -> p.x() >= label.position().x() - tolerance && p.x() <= label.position().x() + font.width(label.text()) * factor + tolerance
+            case MapElement.Label label -> scale >= label.style().minimumZoom() && scale <= label.style().maximumZoom()
+                && p.x() >= label.position().x() - tolerance && p.x() <= label.position().x() + font.width(label.text()) * factor + tolerance
                 && p.y() >= label.position().y() - tolerance && p.y() <= label.position().y() + font.lineHeight * factor + tolerance;
         };
     }

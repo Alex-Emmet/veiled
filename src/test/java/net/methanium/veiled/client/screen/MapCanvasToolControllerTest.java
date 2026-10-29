@@ -66,7 +66,8 @@ class MapCanvasToolControllerTest {
             var hidden = CartographyWorkspaceLayout.calculate(width, height, false, false);
             assertNull(hidden.pages()); assertNull(hidden.inspector());
             var pages = CartographyWorkspaceLayout.calculate(width, height, true, true);
-            assertNotNull(pages.pages()); assertNull(pages.inspector());
+            assertNotNull(pages.pages());
+            if (width >= 980) assertNotNull(pages.inspector()); else assertNull(pages.inspector());
             assertTrue(layout.canvas().bottom() < layout.footer().top());
         }
     }

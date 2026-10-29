@@ -134,6 +134,7 @@ public final class ClientMapEditorState {
 
     public static net.methanium.veiled.client.screen.MapCanvasEditorScreen cartographyPanel(net.minecraft.client.gui.screens.Screen back) {
         if (cartographyPanel == null) cartographyPanel = new net.methanium.veiled.client.screen.MapCanvasEditorScreen(back);
+        cartographyPanel.returnTo(back);
         if (capturedRegionId != null) cartographyPanel.resumeRegionCapture();
         return cartographyPanel;
     }
@@ -142,6 +143,8 @@ public final class ClientMapEditorState {
         if (panel == null) panel = new net.methanium.veiled.client.screen.MapEditorScreen();
         return panel;
     }
+    public static boolean hasPendingMapEditorFields() { return panel != null && panel.hasPendingLocalChanges(); }
+    public static boolean hasMapEditorFieldConflicts() { return panel != null && panel.hasLocalConflicts(); }
     private static final java.util.Set<String> hiddenOverlays = new java.util.HashSet<>(java.util.Set.of("order", "pairing"));
 
     public static boolean overlay(String name) { return !hiddenOverlays.contains(name); }

@@ -8,7 +8,9 @@ import net.minecraft.network.chat.Component;
 
 abstract class CartographyEditorPanel extends Screen {
     final UUID editorSession;
-    final Screen back;
+    private Screen back;
+
+    public final void returnTo(Screen screen) { back = screen; }
     long documentRevision;
 
     CartographyEditorPanel(String title, Screen back) {

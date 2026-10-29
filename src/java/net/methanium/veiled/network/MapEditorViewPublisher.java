@@ -44,7 +44,9 @@ public final class MapEditorViewPublisher implements MapEditorListener {
         RuntimeMap runtime = runtimes.get(administrator);
         if (player == null || runtime == null) return;
         String levelId = runtime.level().dimension().identifier().toString();
-        var view = MapEditorViewProjector.project(status, levelId);
+        var published = net.methanium.veiled.server.ServerRuntime.get(server).maps().get(status.definition().id());
+        var view = MapEditorViewProjector.project(status, levelId, published == null
+            || !java.util.Objects.equals(published.cartography(), status.definition().cartography()));
         var old = previous.put(administrator, status);
         if (old != null && old.sessionId().equals(status.sessionId()) && old.cartographyRevision() != status.cartographyRevision()
                 && old.definition().cartography() != null && status.definition().cartography() != null) {

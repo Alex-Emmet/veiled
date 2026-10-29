@@ -240,6 +240,10 @@ public final class VeiledNetworking {
                     if (previousOperation != null) {
                         ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.CartographyEditorAckPayload(
                             payload.sessionId(), payload.operationId(), payload.revision(), previousOperation.revision(), previousOperation.accepted()));
+                        if (!previousOperation.accepted()) {
+                            manager.mapAdmin().publishWorkspaceChanged(manager.mapAdmin().workspaceFor(player.getUUID()));
+                            sendFailure(player, "map_editor_action", "MAP_EDITOR_STALE_ACTION");
+                        }
                         return;
                     }
                     operation = switch (payload.action()) {

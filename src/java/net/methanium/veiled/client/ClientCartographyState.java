@@ -22,12 +22,21 @@ public final class ClientCartographyState {
     }
     public static CartographyDefinition book() { return book; }
     public static CartographyState state() { return state; }
+    public static boolean preview() { return manifest != null && manifest.matchId().equals(CartographyManifestPayload.PREVIEW); }
+    public static boolean viewable(String dimension) {
+        return state == CartographyState.READY && book != null && (preview() && !ClientGameState.inGame()
+            || ClientGameState.inGame() && availableFor(ClientGameState.view().matchId(), dimension));
+    }
+    public static void retry() {
+        if (manifest != null && state == CartographyState.FAILED) { state = CartographyState.LOADING; retries = 0; request(); }
+    }
     public static String lastPage() { return manifest == null ? null : lastPages.get(identity()); }
     public static void lastPage(String id) { if (manifest != null) lastPages.put(identity(), id); }
     public static String identity() { return manifest == null ? "" : manifest.matchId() + "/" + manifest.mapId() + "/" + manifest.hash(); }
 
     static void receive(CartographyManifestPayload next) {
-        if (net.methanium.veiled.client.hud.ClientUiState.matchEnded(next.matchId())) return;
+        if (net.methanium.veiled.client.hud.ClientUiState.matchEnded(next.matchId())
+                || next.matchId().equals(CartographyManifestPayload.PREVIEW) && ClientGameState.inGame()) return;
         if (next.equals(manifest) && state == CartographyState.READY) return;
         clearActive(); manifest = next; state = CartographyState.LOADING; retries = 0; request();
     }
@@ -67,9 +76,10 @@ public final class ClientCartographyState {
         clearActive();
     }
     public static void clearActive() {
+        ClientMapAnnotations.clear();
         manifest = null; book = null; transfer = null; state = CartographyState.UNAVAILABLE;
         var client = net.minecraft.client.Minecraft.getInstance();
         if (client != null && client.gui.screen() instanceof net.methanium.veiled.client.screen.MapViewerScreen) client.gui.setScreen(null);
     }
-    public static void clear() { clearActive(); lastPages.clear(); }
+    public static void clear() { clearActive(); lastPages.clear(); net.methanium.veiled.client.screen.MapCanvasRenderer.clearTextures(); }
 }

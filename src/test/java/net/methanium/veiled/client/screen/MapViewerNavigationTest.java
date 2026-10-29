@@ -6,6 +6,16 @@ import net.methanium.veiled.map.cartography.*;
 import org.junit.jupiter.api.Test;
 
 class MapViewerNavigationTest {
+    @Test void linksToTheSamePageKeepDifferentArrivalPoints() {
+        var polygon = List.of(new MapPoint(0, 0), new MapPoint(4, 0), new MapPoint(4, 4), new MapPoint(0, 4));
+        var a = new MapPage("a", "A", 64, 64, new MapProjection(0, 0, 0, 0, 1, 1), MapDrawing.empty(),
+            List.of(new MapHotspot("west", "West door", polygon, 0, new MapHotspotAction.OpenPage("b", new MapPoint(4, 4))),
+                new MapHotspot("east", "East door", polygon, 1, new MapHotspotAction.OpenPage("b", new MapPoint(40, 40)))), List.of());
+        var b = new MapPage("b", "B", 64, 64, a.projection(), MapDrawing.empty(), List.of(), List.of());
+        var book = new CartographyDefinition("a", false, CartographyDefinition.PageFallback.BASE_PAGE, List.of(a, b));
+        var links = MapViewerScreen.connections(book, "a");
+        assertEquals(2, links.size()); assertNotEquals(links.get(0).focus(), links.get(1).focus());
+    }
     @Test void overviewUsesExistingOutgoingAndIncomingHotspots() {
         var polygon = List.of(new MapPoint(0, 0), new MapPoint(10, 0), new MapPoint(10, 10), new MapPoint(0, 10));
         var a = new MapPage("a", "A", 64, 64, new MapProjection(0, 0, 0, 0, 1, 1), MapDrawing.empty(),

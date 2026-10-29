@@ -16,7 +16,7 @@ public final class CartographyEdits {
         List<MapPage> pages = new ArrayList<>(book.pages());
         int index = pages.indexOf(requirePage(book, replacement.id()));
         pages.set(index, replacement);
-        return new CartographyDefinition(book.basePageId(), book.automaticPageSelection(), book.fallback(), pages);
+        return new CartographyDefinition(book.basePageId(), book.automaticPageSelection(), book.fallback(), pages, book.palette());
     }
 
     public static CartographyDefinition addPage(CartographyDefinition book, String id, String name) {
@@ -24,7 +24,7 @@ public final class CartographyEdits {
         MapPage base = requirePage(book, book.basePageId());
         List<MapPage> pages = new ArrayList<>(book.pages());
         pages.add(new MapPage(id, name, base.width(), base.height(), base.projection(), MapDrawing.empty(), List.of(), List.of()));
-        return new CartographyDefinition(book.basePageId(), book.automaticPageSelection(), book.fallback(), pages);
+        return new CartographyDefinition(book.basePageId(), book.automaticPageSelection(), book.fallback(), pages, book.palette());
     }
 
     public static CartographyDefinition removePage(CartographyDefinition book, String id) {
@@ -33,7 +33,46 @@ public final class CartographyEdits {
                 .flatMap(page -> page.hotspots().stream()).anyMatch(hotspot -> hotspot.action() instanceof MapHotspotAction.OpenPage action
                     && action.pageId().equals(id))) throw CartographyValidator.invalid("incoming");
         return new CartographyDefinition(book.basePageId(), book.automaticPageSelection(), book.fallback(),
-            book.pages().stream().filter(page -> !page.id().equals(id)).toList());
+            book.pages().stream().filter(page -> !page.id().equals(id)).toList(), book.palette());
+    }
+    public static CartographyDefinition redirectAndRemovePage(CartographyDefinition book, String id, String destinationId) {
+        requirePage(book, id);
+        var destination = requirePage(book, destinationId);
+        if (id.equals(book.basePageId()) || id.equals(destinationId)) throw CartographyValidator.invalid("incoming");
+        var pages = new ArrayList<MapPage>();
+        for (var page : book.pages()) {
+            if (page.id().equals(id)) continue;
+            var hotspots = page.hotspots().stream().map(hotspot -> {
+                if (!(hotspot.action() instanceof MapHotspotAction.OpenPage link) || !link.pageId().equals(id)) return hotspot;
+                double x = Math.clamp(link.focus().x(), 0, destination.width() - 1);
+                double y = Math.clamp(link.focus().y(), 0, destination.height() - 1);
+                return new MapHotspot(hotspot.id(), hotspot.label(), hotspot.polygon(), hotspot.priority(),
+                    new MapHotspotAction.OpenPage(destinationId, new MapPoint(x, y)));
+            }).toList();
+            pages.add(new MapPage(page.id(), page.displayName(), page.width(), page.height(), page.projection(), page.drawing(), hotspots, page.worldRegions()));
+        }
+        return new CartographyDefinition(book.basePageId(), book.automaticPageSelection(), book.fallback(), pages, book.palette());
+    }
+    public static CartographyDefinition movePage(CartographyDefinition book, String id, int index) {
+        var pages = new ArrayList<>(book.pages()); var page = requirePage(book, id);
+        if (index < 0 || index >= pages.size()) throw CartographyValidator.invalid("pages");
+        pages.remove(page); pages.add(index, page);
+        return new CartographyDefinition(book.basePageId(), book.automaticPageSelection(), book.fallback(), pages, book.palette());
+    }
+    public static CartographyDefinition duplicatePage(CartographyDefinition book, String sourceId, String id, String name) {
+        if (book.page(id) != null) throw CartographyValidator.invalid("id");
+        var source = requirePage(book, sourceId);
+        var hotspots = source.hotspots().stream().map(h -> {
+            var link = (MapHotspotAction.OpenPage) h.action();
+            return new MapHotspot(UUID.randomUUID().toString(), h.label(), h.polygon(), h.priority(),
+                new MapHotspotAction.OpenPage(link.pageId().equals(sourceId) ? id : link.pageId(), link.focus()));
+        }).toList();
+        var regions = source.worldRegions().stream().map(r -> new MapWorldRegion(UUID.randomUUID().toString(), r.name(), r.minX(), r.minY(), r.minZ(),
+            r.maxX(), r.maxY(), r.maxZ(), r.priority(), r.footprint())).toList();
+        var pages = new ArrayList<>(book.pages());
+        pages.add(pages.indexOf(source) + 1, new MapPage(id, name, source.width(), source.height(), source.projection(),
+            new MapDrawing(source.drawing().pixels(), source.drawing().elements().stream().map(CartographyEdits::copy).toList()), hotspots, regions));
+        return new CartographyDefinition(book.basePageId(), book.automaticPageSelection(), book.fallback(), pages, book.palette());
     }
 
     public static MapPage rename(MapPage page, String name) {
@@ -52,7 +91,7 @@ public final class CartographyEdits {
         UnaryOperator<MapPoint> point = p -> new MapPoint(p.x() * sx, p.y() * sy);
         var elements = page.drawing().elements().stream().map(element -> {
             var label = (MapElement.Label) element;
-            return (MapElement) new MapElement.Label(label.id(), point.apply(label.position()), label.text(), label.color());
+            return (MapElement) new MapElement.Label(label.id(), point.apply(label.position()), label.text(), label.color(), label.style());
         }).filter(element -> { var p = ((MapElement.Label) element).position(); return p.x() <= width && p.y() <= height; }).toList();
         var hotspots = page.hotspots().stream().map(h -> new MapHotspot(h.id(), h.label(), h.polygon().stream().map(point).toList(), h.priority(), h.action()))
             .filter(h -> h.polygon().stream().allMatch(p -> p.x() <= width && p.y() <= height)).toList();
@@ -69,7 +108,7 @@ public final class CartographyEdits {
                 var focus = point.apply(link.focus());
                 focus = new MapPoint(Math.clamp(focus.x(), 0, width), Math.clamp(focus.y(), 0, height));
                 return new MapHotspot(h.id(), h.label(), h.polygon(), h.priority(), new MapHotspotAction.OpenPage(link.pageId(), focus));
-            }).toList())).toList());
+            }).toList())).toList(), book.palette());
     }
 
     public static MapPage projection(MapPage page, MapProjection value) {
@@ -117,14 +156,14 @@ public final class CartographyEdits {
     public static MapElement move(MapElement element, double dx, double dy) {
         UnaryOperator<MapPoint> move = point -> new MapPoint(point.x() + dx, point.y() + dy);
         return switch (element) {
-            case MapElement.Label label -> new MapElement.Label(label.id(), move.apply(label.position()), label.text(), label.color());
+            case MapElement.Label label -> new MapElement.Label(label.id(), move.apply(label.position()), label.text(), label.color(), label.style());
         };
     }
 
     public static MapElement copy(MapElement element) {
         String id = UUID.randomUUID().toString();
         return switch (element) {
-            case MapElement.Label label -> new MapElement.Label(id, label.position(), label.text(), label.color());
+            case MapElement.Label label -> new MapElement.Label(id, label.position(), label.text(), label.color(), label.style());
         };
     }
 }

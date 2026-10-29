@@ -207,6 +207,20 @@ public final class MapEditorService {
         publishChanged(admin.getUUID());
     }
 
+    public synchronized void undoCartography(ServerPlayer admin) {
+        var current = session(admin);
+        current.workspace().requireEditable();
+        if (!current.document().undoCartography()) throw VeiledOperationException.translated("error.veiled.map.nothing_to_undo");
+        publishChanged(admin.getUUID());
+    }
+
+    public synchronized void redoCartography(ServerPlayer admin) {
+        var current = session(admin);
+        current.workspace().requireEditable();
+        if (!current.document().redoCartography()) throw VeiledOperationException.translated("error.veiled.map.nothing_to_redo");
+        publishChanged(admin.getUUID());
+    }
+
     public synchronized MapEditorStatus status(UUID administrator) {
         MapEditorSession session = sessions.get(administrator);
         if (session == null) return null;
@@ -216,7 +230,8 @@ public final class MapEditorService {
             session.workspace().hasUnsavedChanges(editorWorlds.worldRevision(session.workspace().runtime())),
             document.canUndo(), document.canRedo(), definition, validation(definition, administrator, false),
             session.workspace().participants().stream().map(participant -> editorName(session.workspace(), participant.administrator())).toList(),
-            session.workspace().state() == MapEditorWorkspace.State.SAVING, document.undoAuthor(), document.cartographyRevision());
+            session.workspace().state() == MapEditorWorkspace.State.SAVING, document.undoAuthor(), document.cartographyRevision(),
+            document.canUndoCartography(), document.canRedoCartography());
     }
 
     private String editorName(MapEditorWorkspace workspace, UUID administrator) {
@@ -258,11 +273,17 @@ public final class MapEditorService {
                     value.projection(), MapDrawing.empty(), List.of(), List.of()));
             });
             case MapEditorAction.RemovePage value -> editCartography(admin, book -> CartographyEdits.removePage(book, value.pageId()));
+            case MapEditorAction.RedirectRemovePage value -> editCartography(admin,
+                book -> CartographyEdits.redirectAndRemovePage(book, value.pageId(), value.destinationPageId()));
+            case MapEditorAction.MoveMapPage value -> editCartography(admin, book -> CartographyEdits.movePage(book, value.pageId(), value.index()));
+            case MapEditorAction.DuplicateMapPage value -> editCartography(admin, book -> CartographyEdits.duplicatePage(book, value.sourcePageId(), value.pageId(), value.name()));
             case MapEditorAction.RenamePage value -> editPage(admin, value.pageId(), page -> CartographyEdits.rename(page, value.name()));
             case MapEditorAction.SetBasePage value -> editCartography(admin, book -> new CartographyDefinition(
-                value.pageId(), book.automaticPageSelection(), book.fallback(), book.pages()));
+                value.pageId(), book.automaticPageSelection(), book.fallback(), book.pages(), book.palette()));
             case MapEditorAction.SetMapSettings value -> editCartography(admin, book -> new CartographyDefinition(
-                book.basePageId(), value.automaticSelection(), value.fallback(), book.pages()));
+                book.basePageId(), value.automaticSelection(), value.fallback(), book.pages(), book.palette()));
+            case MapEditorAction.SetMapPalette value -> editCartography(admin, book -> new CartographyDefinition(
+                book.basePageId(), book.automaticPageSelection(), book.fallback(), book.pages(), value.colors()));
             case MapEditorAction.SetPageProjection value -> editPage(admin, value.pageId(), page -> CartographyEdits.projection(page, value.projection()));
             case MapEditorAction.SetPageDimensions value -> editCartography(admin, book -> CartographyEdits.resize(book, value));
             case MapEditorAction.AddMapElement value -> editPage(admin, value.pageId(), page -> CartographyEdits.editElement(page, value.element().id(), value.element(), false));
@@ -300,6 +321,8 @@ public final class MapEditorService {
             case MapEditorAction.Rotate value -> rotate(admin, value.target(), value.yaw(), value.pitch());
             case MapEditorAction.Undo ignored -> undo(admin);
             case MapEditorAction.Redo ignored -> redo(admin);
+            case MapEditorAction.UndoCartography ignored -> undoCartography(admin);
+            case MapEditorAction.RedoCartography ignored -> redoCartography(admin);
             case MapEditorAction.AddSlot ignored -> addSlot(admin);
             case MapEditorAction.InsertSlot value -> insertSlot(admin, value.index());
             case MapEditorAction.RemoveSlot value -> removeSlot(admin, value.index());

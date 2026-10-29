@@ -4,8 +4,11 @@ import java.util.*;
 
 /** Authoritative list splices preserve server-generated IDs and drawing order. */
 public record CartographyDelta(String basePageId, boolean automaticPageSelection,
-        CartographyDefinition.PageFallback fallback, List<String> pageIds, List<PageChange> changes) {
-    public CartographyDelta { pageIds = List.copyOf(pageIds); changes = List.copyOf(changes); }
+        CartographyDefinition.PageFallback fallback, List<String> pageIds, List<PageChange> changes, Map<String, Integer> palette) {
+    public CartographyDelta { pageIds = List.copyOf(pageIds); changes = List.copyOf(changes); palette = Map.copyOf(palette); }
+    public CartographyDelta(String basePageId, boolean automaticPageSelection, CartographyDefinition.PageFallback fallback, List<String> pageIds, List<PageChange> changes) {
+        this(basePageId, automaticPageSelection, fallback, pageIds, changes, Map.of());
+    }
     public record PageChange(MapPage page, int prefix, int removed, boolean hotspotsChanged, boolean regionsChanged, boolean pixelsChanged) {}
 
     public static CartographyDelta between(CartographyDefinition before, CartographyDefinition after) {
@@ -26,7 +29,7 @@ public record CartographyDelta(String basePageId, boolean automaticPageSelection
                 old == null || !page.worldRegions().equals(old.worldRegions()), old == null || !page.drawing().pixels().equals(old.drawing().pixels())));
         }
         return new CartographyDelta(after.basePageId(), after.automaticPageSelection(), after.fallback(),
-            after.pages().stream().map(MapPage::id).toList(), changes);
+            after.pages().stream().map(MapPage::id).toList(), changes, after.palette());
     }
 
     public CartographyDefinition apply(CartographyDefinition before) {
@@ -44,6 +47,6 @@ public record CartographyDelta(String basePageId, boolean automaticPageSelection
                 change.regionsChanged() ? page.worldRegions() : Objects.requireNonNull(old).worldRegions()));
         }
         return new CartographyDefinition(basePageId, automaticPageSelection, fallback,
-            pageIds.stream().map(id -> Objects.requireNonNull(pages.get(id))).toList());
+            pageIds.stream().map(id -> Objects.requireNonNull(pages.get(id))).toList(), palette);
     }
 }

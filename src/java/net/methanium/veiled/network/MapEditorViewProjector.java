@@ -18,6 +18,9 @@ public final class MapEditorViewProjector {
     private MapEditorViewProjector() {}
 
     public static MapEditorView project(MapEditorStatus status, String levelId) {
+        return project(status, levelId, false);
+    }
+    public static MapEditorView project(MapEditorStatus status, String levelId, boolean unpublishedCartography) {
         MapDefinition map = status.definition();
         List<MapEditorSlotView> slots = IntStream.range(0, map.playerSlots().size())
             .mapToObj(index -> {
@@ -34,7 +37,8 @@ public final class MapEditorViewProjector {
                 new MapEditorIssueView(issue.severity(), issue.code(), issue.path(), issue.arguments(),
                     issue.code().startsWith("map.acoustic.") ? "acoustics" : issue.code().startsWith("map.navigation.") ? "navigation" :
                     issue.code().startsWith("cartography.") ? "cartography" : issue.code().startsWith("map.world.") ? "world" : issue.code().startsWith("map.position.") ? "geometry" : "definition",
-                    EditorTargetProjection.fromValidationPath(issue.path()), issue.location())).toList(),
+                    EditorTargetProjection.fromValidationPath(issue.path()), issue.location(),
+                    net.methanium.veiled.map.cartography.CartographyIssueTarget.resolve(map.cartography(), issue.path()))).toList(),
             region(map.meetingArea()), status.dirty(), status.canUndo(), status.canRedo(),
              net.methanium.veiled.config.GameSettingCatalog.all().stream().collect(
                  java.util.stream.Collectors.toMap(net.methanium.veiled.config.GameSettingDefinition::id,
@@ -42,7 +46,8 @@ public final class MapEditorViewProjector {
             status.editorNames(), status.saving(), status.undoAuthor(), map.cartography() == null
                 ? net.methanium.veiled.network.view.CartographyEditorSummary.unavailable()
                 : new net.methanium.veiled.network.view.CartographyEditorSummary(true, map.cartography().basePageId(),
-                    map.cartography().pages().stream().map(page -> new net.methanium.veiled.network.view.MapPageSummary(page.id(), page.displayName())).toList(), status.cartographyRevision()));
+                    map.cartography().pages().stream().map(page -> new net.methanium.veiled.network.view.MapPageSummary(page.id(), page.displayName())).toList(),
+                    status.cartographyRevision(), unpublishedCartography, status.canUndoCartography(), status.canRedoCartography()));
     }
 
     private static MapEditorRegionView region(PositionRegion value) {
