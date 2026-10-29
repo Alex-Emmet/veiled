@@ -90,7 +90,7 @@ public final class MapPolygons {
             && p.y() <= Math.max(a.y(), b.y());
     }
 
-    private static boolean intersects(MapPoint a, MapPoint b, MapPoint c, MapPoint d) {
+    public static boolean intersects(MapPoint a, MapPoint b, MapPoint c, MapPoint d) {
         return onSegment(a, b, c) || onSegment(a, b, d) || onSegment(c, d, a) || onSegment(c, d, b)
             || Math.signum(cross(a, b, c)) != Math.signum(cross(a, b, d))
                 && Math.signum(cross(c, d, a)) != Math.signum(cross(c, d, b));

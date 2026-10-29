@@ -70,6 +70,11 @@ class CartographyCodecTest {
     @Test void everyCartographyEditorActionRoundTripsThroughActualCodec() {
         var page = CartographyFixtures.book().pages().getFirst(); var element = page.drawing().elements().getFirst(); var hotspot = page.hotspots().getFirst();
         List<MapEditorAction> actions = List.of(new MapEditorAction.CreateMap(), new MapEditorAction.DisableMap(),
+            new MapEditorAction.StartWorldBrush("base", 0xFF123456, 4, true, true, -64, 320),
+            new MapEditorAction.ControlWorldBrush(MapEditorAction.ControlWorldBrush.Command.CLOSE),
+            new MapEditorAction.SetPlayArea(new net.methanium.veiled.map.RectangleArea(-32, -16, 32, 16)),
+            new MapEditorAction.AddPage("floor", "Floor", 1024, 256, new MapProjection(-200, -500, 512, 128, 1, 1)),
+            new MapEditorAction.SetPageDimensions("base", 1024, 256, MapEditorAction.SetPageDimensions.Mode.RESAMPLE),
             new MapEditorAction.PaintMapPixels("base", PixelPainting.line(0, 0, 511, 511, 0xFF493426)),
             new MapEditorAction.AddPage("tower", "Tower A"), new MapEditorAction.RemovePage("tower"), new MapEditorAction.RenamePage("base", "Village"),
             new MapEditorAction.SetBasePage("base"), new MapEditorAction.SetMapSettings(true, CartographyDefinition.PageFallback.LAST_OPENED),

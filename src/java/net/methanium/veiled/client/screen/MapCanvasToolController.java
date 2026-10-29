@@ -15,10 +15,12 @@ final class MapCanvasToolController {
     MapElement preview;
     List<MapPoint> movedPolygon = List.of();
     int color = 0xFF493426;
+    int diameter = 1;
+    private PixelStroke stroke;
 
     void selectTool(Tool next) { cancel(); tool = next; }
-    void cancel() { preview = null; dragStart = null; last = null; movedPolygon = List.of(); polygon.clear(); spans.clear(); }
-    List<PixelSpan> pixels() { return List.copyOf(spans); }
+    void cancel() { preview = null; dragStart = null; last = null; stroke = null; movedPolygon = List.of(); polygon.clear(); spans.clear(); }
+    List<PixelSpan> pixels() { return stroke == null ? List.copyOf(spans) : stroke.spans(CartographyLimits.PIXEL_SPANS); }
 
     boolean finishPolygon() {
         if (polygon.size() < 3) return false;
@@ -51,7 +53,10 @@ final class MapCanvasToolController {
         }
         dragStart = last = point;
         if (tool == Tool.SELECT) selection.select(page, point, 6 / scale, cycle, scale);
-        else if (tool == Tool.DRAW || tool == Tool.ERASER) spans.add(new PixelSpan((int) point.x(), (int) point.y(), 1, tool == Tool.ERASER ? 0 : color));
+        else if (tool == Tool.DRAW || tool == Tool.ERASER) {
+            stroke = new PixelStroke(page.width(), page.height(), diameter, tool == Tool.ERASER ? 0 : color);
+            stroke.segment(point, point);
+        }
         else drag(page, point, scale);
         return null;
     }
@@ -73,11 +78,12 @@ final class MapCanvasToolController {
             polygon.addAll(List.of(new MapPoint(left, top), new MapPoint(right, top), new MapPoint(right, bottom), new MapPoint(left, bottom)));
         } else if (tool == Tool.DRAW || tool == Tool.ERASER) {
             if (!last.equals(end)) {
-                var segment = PixelPainting.line((int) last.x(), (int) last.y(), (int) end.x(), (int) end.y(), tool == Tool.ERASER ? 0 : color);
-                if (spans.size() + segment.size() > CartographyLimits.PIXEL_SPANS) throw new IllegalArgumentException("Gesture is too large");
-                spans.addAll(segment); last = end;
+                stroke.segment(last, end); last = end;
             }
         } else if (tool == Tool.LINE || tool == Tool.RECTANGLE || tool == Tool.OUTLINE) {
+            if (tool == Tool.LINE) {
+                stroke = new PixelStroke(page.width(), page.height(), diameter, color); stroke.segment(dragStart, end); return true;
+            }
             spans.clear();
             spans.addAll(tool == Tool.LINE ? PixelPainting.line((int) dragStart.x(), (int) dragStart.y(), (int) end.x(), (int) end.y(), color)
                 : PixelPainting.rectangle((int) dragStart.x(), (int) dragStart.y(), (int) end.x(), (int) end.y(), color, tool == Tool.RECTANGLE));
@@ -88,7 +94,8 @@ final class MapCanvasToolController {
     MapEditorAction release(MapPage page, MapPoint screen, double scale) {
         if (dragStart == null) return null;
         MapEditorAction action = null;
-        if (!spans.isEmpty()) action = new MapEditorAction.PaintMapPixels(page.id(), spans);
+        var pixels = pixels();
+        if (!pixels.isEmpty()) action = new MapEditorAction.PaintMapPixels(page.id(), pixels);
         else if (preview != null && CartographyValidator.validElement(page, preview) && !preview.equals(selection.element(page)))
             action = new MapEditorAction.ReplaceMapElement(page.id(), preview);
         else if (!movedPolygon.isEmpty()) {
@@ -97,7 +104,7 @@ final class MapCanvasToolController {
             if (CartographyValidator.validHotspot(replacement) && movedPolygon.stream().allMatch(p -> CartographyValidator.inside(page, p)))
                 action = new MapEditorAction.ReplaceMapHotspot(page.id(), replacement);
         }
-        preview = null; dragStart = null; last = null; movedPolygon = List.of(); spans.clear();
+        preview = null; dragStart = null; last = null; stroke = null; movedPolygon = List.of(); spans.clear();
         return action;
     }
 }

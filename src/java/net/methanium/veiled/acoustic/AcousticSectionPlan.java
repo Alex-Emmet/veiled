@@ -2,12 +2,12 @@ package net.methanium.veiled.acoustic;
 
 import java.util.ArrayList;
 import java.util.List;
-import net.methanium.veiled.map.CircularPlayArea;
+import net.methanium.veiled.map.PlayArea;
 
 public final class AcousticSectionPlan {
     public record Key(int x, int y, int z) {}
     private AcousticSectionPlan() {}
-    public static List<Key> create(AcousticGrid grid, CircularPlayArea area) {
+    public static List<Key> create(AcousticGrid grid, PlayArea area) {
         int last = grid.cellCount() - 1;
         var result = new ArrayList<Key>();
         for (int x = grid.xAt(0) >> 4; x <= grid.xAt(last) >> 4; x++) {

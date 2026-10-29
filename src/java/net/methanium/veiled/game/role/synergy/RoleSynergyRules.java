@@ -30,7 +30,11 @@ public final class RoleSynergyRules {
             new PlayerCountSynergyRule("witch", "minimum_players", 4),
             new PlayerCountSynergyRule("innkeeper", "minimum_players", 3),
             new PlayerCountSynergyRule("taster", "minimum_players", 2),
-            new PlayerCountSynergyRule("bodyguard", "minimum_players", 2));
+            new PlayerCountSynergyRule("bodyguard", "minimum_players", 2),
+            new PlayerCountSynergyRule("fortune_teller", "minimum_players", 3),
+            new PlayerCountSynergyRule("seamstress", "minimum_players", 3),
+            new PlayerCountSynergyRule("chambermaid", "minimum_players", 3),
+            new PlayerCountSynergyRule("cartographer", "minimum_players", 3));
     }
 
     public static List<RoleSynergyRule> forContext(RoleSynergyContext context) {
@@ -38,7 +42,7 @@ public final class RoleSynergyRules {
         var rules = new ArrayList<>(basic().stream().map(rule -> new RoleSynergyRule(rule.affectedRoleId(),
             rule.mechanicId(), rule.kind(), kills)).toList());
         rules.add(new RoleSynergyRule("sentinel", "no_ability_attack", RoleSynergyKind.UNUSABLE,
-            matching(context, role -> RoleCapabilities.has(role, context.content(), RoleCapability.CAUSES_ABILITY_ATTACK_DEATH))));
+            matching(context, role -> RoleCapabilities.has(role, context.content(), RoleCapability.CAUSES_ATTRIBUTABLE_NIGHT_DEATH))));
         rules.add(new RoleSynergyRule("auditor", "no_counted_vote_modifier", RoleSynergyKind.PARTIALLY_IMPAIRED,
             matching(context, role -> RoleCapabilities.has(role, context.content(),
                 RoleCapability.CAN_DIFFER_SHOWN_COUNTED_VOTE))));
@@ -51,10 +55,35 @@ public final class RoleSynergyRules {
                 role, context.content(), context.roleRules()))));
         rules.add(new RoleSynergyRule("mourner", "no_accomplice_execution", RoleSynergyKind.UNUSABLE,
             matching(context, role -> role.archetype() == RoleArchetype.ACCOMPLICE)));
+        var pool = context.publicRolePool();
+        add(rules, "town_crier", "no_accomplice_nominator", RoleSynergyKind.PREDICTABLE_INFORMATION, matching(context,
+            role -> PublicRegistrations.possibleRegistrations(role, pool).stream().anyMatch(reg -> reg.archetype() == RoleArchetype.ACCOMPLICE)));
+        add(rules, "coroner", "no_good_night_death_source", RoleSynergyKind.UNUSABLE, matching(context,
+            role -> RoleCapabilities.has(role, context.content(), RoleCapability.CAUSES_GOOD_NIGHT_DEATH)));
+        add(rules, "chambermaid", "no_active_night_selection", RoleSynergyKind.UNUSABLE, matching(context,
+            role -> RoleCapabilities.has(role, context.content(), RoleCapability.HAS_ACTIVE_NIGHT_SELECTION)));
+        add(rules, "infiltrator", "no_night_target_selection", RoleSynergyKind.UNUSABLE, matching(context,
+            role -> RoleCapabilities.has(role, context.content(), RoleCapability.SELECTS_OTHER_PLAYER_AT_NIGHT)));
+        add(rules, "fortune_teller", "no_red_herring", RoleSynergyKind.UNUSABLE, matching(context, role -> role.team() == Team.GOOD));
+        add(rules, "grandmother", "no_grandmother_link", RoleSynergyKind.UNUSABLE, matching(context,
+            role -> PublicRegistrations.possibleRegistrations(role, pool).stream().anyMatch(reg -> reg.team() == Team.GOOD)));
+        add(rules, "goon", "no_recruitment_source", RoleSynergyKind.UNUSABLE, matching(context,
+            role -> role.abilityIds().stream().map(context.content()::ability).anyMatch(a -> a.trigger() == net.methanium.veiled.game.ability.AbilityTrigger.ACTIVE_NIGHT
+                && a.targetSpec().maximumPlayers() > 0)));
+        add(rules, "ravenkeeper", "no_night_death_source", RoleSynergyKind.UNUSABLE, matching(context,
+            role -> RoleCapabilities.has(role, context.content(), RoleCapability.CAUSES_ATTRIBUTABLE_NIGHT_DEATH)));
+        add(rules, "censor", "no_morning_information", RoleSynergyKind.PARTIALLY_IMPAIRED, matching(context,
+            role -> RoleCapabilities.has(role, context.content(), RoleCapability.PRODUCES_MORNING_INFORMATION)));
+        add(rules, "snitch", "no_accomplice_execution", RoleSynergyKind.UNUSABLE, matching(context,
+            role -> role.archetype() == RoleArchetype.ACCOMPLICE));
+        add(rules, "pardoner", "no_good_execution_target", RoleSynergyKind.UNUSABLE, matching(context,
+            role -> PublicRegistrations.possibleRegistrations(role, pool).stream().anyMatch(reg -> reg.team() == Team.GOOD)));
+        add(rules, "reaper", "no_good_execution_target", RoleSynergyKind.UNUSABLE, matching(context, role -> role.team() == Team.GOOD));
         var good = matching(context, role -> role.team() == Team.GOOD);
         for (String role : List.of("farmer", "moonchild")) rules.add(new RoleSynergyRule(role,
             "no_other_good", RoleSynergyKind.UNUSABLE, good));
-        var pool = context.publicRolePool();
+        rules.add(new RoleSynergyRule("turncoat", "no_other_evil", RoleSynergyKind.UNUSABLE,
+            matching(context, role -> role.team() == Team.BAD)));
         var villagers = matching(context, role -> PublicRegistrations.possibleRegistrations(role, pool).stream()
             .anyMatch(identity -> identity.archetype() == RoleArchetype.VILLAGER));
         for (String role : List.of("professor", "virgin")) rules.add(new RoleSynergyRule(role,
@@ -73,6 +102,9 @@ public final class RoleSynergyRules {
         }
         return List.copyOf(rules);
     }
+
+    private static void add(List<RoleSynergyRule> rules, String affected, String mechanic, RoleSynergyKind kind,
+            Set<String> producers) { rules.add(new RoleSynergyRule(affected, mechanic, kind, producers)); }
 
     private static Set<String> matching(RoleSynergyContext context, Predicate<RoleDefinition> predicate) {
         return context.publicRolePool().stream().filter(predicate).map(RoleDefinition::id)

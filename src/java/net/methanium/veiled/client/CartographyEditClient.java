@@ -65,7 +65,9 @@ public final class CartographyEditClient {
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
             new net.methanium.veiled.network.payload.MapEditorActionPayload(view.sessionId(), view.draftRevision(), id, action));
         // These operations do not change the draft synchronously.
-        if (action instanceof MapEditorAction.Save || action instanceof MapEditorAction.CaptureMapCorner corner && corner.first()) return true;
+        if (action instanceof MapEditorAction.Save || action instanceof MapEditorAction.StartWorldBrush
+                || action instanceof MapEditorAction.ControlWorldBrush control && control.command() != MapEditorAction.ControlWorldBrush.Command.FINISH && control.command() != MapEditorAction.ControlWorldBrush.Command.CLOSE
+                || action instanceof MapEditorAction.CaptureMapCorner corner && corner.first()) return true;
         track(view.sessionId(), view.draftRevision(), id, action, System.nanoTime());
         return true;
     }

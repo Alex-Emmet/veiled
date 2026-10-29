@@ -40,7 +40,7 @@ public final class MatchNavigation {
             if (delivery == null || delivery.player != player) {
                 delivery = new Delivery(player); deliveries.put(participant.id(), delivery);
                 ServerPlayNetworking.send(player, new NavigationManifestPayload(session.matchId().value(), host.runtimeWorldId(),
-                    session.map().revision(), data.hash(), data.length(), data.fragments()));
+                    data.graph().revision(), data.hash(), data.length(), data.fragments()));
             }
             var projected = projector.forPlayer(session, participant.id(), data.graph(), 0);
             if (!projected.equals(delivery.access)) {

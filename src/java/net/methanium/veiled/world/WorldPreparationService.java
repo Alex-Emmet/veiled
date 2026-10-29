@@ -5,7 +5,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 import net.methanium.veiled.map.MapDefinition;
-import net.methanium.veiled.map.CircularPlayArea;
+import net.methanium.veiled.map.PlayArea;
 import net.methanium.veiled.map.PositionRegion;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
@@ -191,12 +191,13 @@ public final class WorldPreparationService {
         chunks.add(ChunkPos.pack(x, z));
     }
 
-    private static void addPlayArea(Set<Long> chunks, CircularPlayArea area) {
+    private static void addPlayArea(Set<Long> chunks, PlayArea area) {
         if (area == null) return;
-        int minChunkX = SectionPos.blockToSectionCoord(Mth.floor(area.centerX() - area.radius()));
-        int maxChunkX = SectionPos.blockToSectionCoord(Mth.floor(area.centerX() + area.radius()));
-        int minChunkZ = SectionPos.blockToSectionCoord(Mth.floor(area.centerZ() - area.radius()));
-        int maxChunkZ = SectionPos.blockToSectionCoord(Mth.floor(area.centerZ() + area.radius()));
+        var bounds = area.bounds();
+        int minChunkX = SectionPos.blockToSectionCoord(Mth.floor(bounds.minX()));
+        int maxChunkX = SectionPos.blockToSectionCoord(Mth.floor(bounds.maxX()));
+        int minChunkZ = SectionPos.blockToSectionCoord(Mth.floor(bounds.minZ()));
+        int maxChunkZ = SectionPos.blockToSectionCoord(Mth.floor(bounds.maxZ()));
         for (int chunkX = minChunkX; chunkX <= maxChunkX; chunkX++) {
             for (int chunkZ = minChunkZ; chunkZ <= maxChunkZ; chunkZ++) {
                 if (chunkIntersects(area, chunkX, chunkZ)) chunks.add(ChunkPos.pack(chunkX, chunkZ));
@@ -204,7 +205,7 @@ public final class WorldPreparationService {
         }
     }
 
-    static boolean chunkIntersects(CircularPlayArea area, int chunkX, int chunkZ) {
+    static boolean chunkIntersects(PlayArea area, int chunkX, int chunkZ) {
         return area.intersectsChunk(chunkX, chunkZ);
     }
 }

@@ -54,29 +54,36 @@ public final class MapRevisionCommitter {
         return commitAsync(MapSaveTransaction.SaveKind.DRAFT, runtime, definition, null, mapCommit);
     }
 
+    public java.util.concurrent.CompletableFuture<Void> commitMetadataAsync(MapDefinition definition,
+            MapSaveTransaction.SaveKind kind, Runnable mapCommit) {
+        if (definition.artifactRevision() >= definition.revision()) throw new IllegalArgumentException("Metadata save must reuse an earlier artifact revision");
+        return commitAsync(kind, null, definition, null, mapCommit);
+    }
+
     private java.util.concurrent.CompletableFuture<Void> commitAsync(MapSaveTransaction.SaveKind kind, RuntimeMap runtime,
             MapDefinition definition, net.methanium.veiled.acoustic.AcousticTopology topology, Runnable mapCommit) {
         long publicationStarted = System.nanoTime();
+        boolean metadataOnly = definition.artifactRevision() != definition.revision();
         if (transactions.loadAll().stream().anyMatch(value -> value.mapId().equals(definition.id()))) recover.accept(definition.id());
         if (transactions.loadAll().stream().anyMatch(value -> value.mapId().equals(definition.id())))
             throw new IllegalStateException("Map has an unresolved save transaction: " + definition.id());
         var tx = new MapSaveTransaction(definition.id(), definition.worldTemplateId(), definition.revision(), definition, kind,
             MapSaveTransaction.Stage.PREPARED, topology != null && topology.navigation() != null,
             new PublicationRequirements(kind == MapSaveTransaction.SaveKind.PUBLISHED, topology != null && topology.navigation() != null,
-                kind == MapSaveTransaction.SaveKind.PUBLISHED));
+                 kind == MapSaveTransaction.SaveKind.PUBLISHED && !metadataOnly));
         transactions.write(tx);
         faults.after(PublicationCheckpoint.TRANSACTION_PREPARED);
         java.util.concurrent.CompletableFuture<Void> published;
-        try { published = worlds.publishEditorWorldAsync(runtime, definition); }
+        try { published = metadataOnly ? java.util.concurrent.CompletableFuture.completedFuture(null) : worlds.publishEditorWorldAsync(runtime, definition); }
         catch (RuntimeException failure) { published = java.util.concurrent.CompletableFuture.failedFuture(failure); }
         return published.thenComposeAsync(ignored -> {
             transactions.write(tx.withStage(MapSaveTransaction.Stage.TEMPLATE_PUBLISHED));
             faults.after(PublicationCheckpoint.TEMPLATE_PUBLISHED);
-            if (kind != MapSaveTransaction.SaveKind.PUBLISHED) return java.util.concurrent.CompletableFuture.completedFuture(null);
+            if (kind != MapSaveTransaction.SaveKind.PUBLISHED || metadataOnly) return java.util.concurrent.CompletableFuture.completedFuture(null);
             var matchTemplate = worlds.publishMatchTemplateAsync(definition, topology);
             return matchTemplate.thenComposeAsync(nothing -> worlds.submitArtifact(
                 net.methanium.veiled.debug.performance.PerformanceStage.ACOUSTIC_ARTIFACT_WRITE, () -> {
-                acoustics.save(definition.worldTemplateId(), definition.revision(), topology.requiringMatchTemplate());
+                acoustics.save(definition.worldTemplateId(), definition.artifactRevision(), topology.requiringMatchTemplate());
                 return null;
             }), server);
         }, server).thenComposeAsync(ignored -> {
@@ -86,20 +93,20 @@ public final class MapRevisionCommitter {
             }
             if (topology == null || topology.navigation() == null) return java.util.concurrent.CompletableFuture.completedFuture(null);
             return worlds.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.NAVIGATION_ARTIFACT_WRITE, () -> {
-                long bytes = acoustics.navigationArtifacts().save(definition.worldTemplateId(), definition.revision(), topology.navigation());
+                long bytes = acoustics.navigationArtifacts().save(definition.worldTemplateId(), definition.artifactRevision(), topology.navigation());
                 net.methanium.veiled.debug.performance.PerformanceRegistry.shared.navigationArtifactBytes(definition.id(), definition.revision(), bytes);
                 return null;
             });
         }, server).thenRunAsync(() -> {
             if (kind == MapSaveTransaction.SaveKind.PUBLISHED) {
-                if (topology.navigation() != null) transactions.write(tx.withStage(MapSaveTransaction.Stage.NAVIGATION_PUBLISHED));
+                if (topology != null && topology.navigation() != null) transactions.write(tx.withStage(MapSaveTransaction.Stage.NAVIGATION_PUBLISHED));
                 faults.after(PublicationCheckpoint.NAVIGATION_PUBLISHED);
             }
             long start = System.nanoTime();
             mapCommit.run();
             faults.after(PublicationCheckpoint.MAP_METADATA_COMMITTED);
             Veiled.LOGGER.info("Map {} metadata commitment completed in {} ms", definition.id(), (System.nanoTime() - start) / 1_000_000.0);
-            if (kind == MapSaveTransaction.SaveKind.PUBLISHED) worlds.publishCompiledAcoustics(definition, topology.requiringMatchTemplate());
+            if (kind == MapSaveTransaction.SaveKind.PUBLISHED && !metadataOnly) worlds.publishCompiledAcoustics(definition, topology.requiringMatchTemplate());
             net.methanium.veiled.debug.performance.PerformanceRegistry.shared.publicationCommitted(definition.id(), definition.revision(), System.nanoTime() - publicationStarted);
             try { transactions.delete(definition.id()); }
             catch (RuntimeException cleanup) { Veiled.LOGGER.error("Map {} committed but transaction cleanup failed", definition.id(), cleanup); }

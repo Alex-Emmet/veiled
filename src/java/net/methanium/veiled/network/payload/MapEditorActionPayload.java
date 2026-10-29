@@ -30,7 +30,8 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
         SET_GAME_DEFAULT, SAVE_DRAFT, INSPECT_ACOUSTIC, SET_VERTICAL_BOUNDS, FIT_VERTICAL_BOUNDS, SAVE_DRAFT_AND_EXIT, EXIT,
         PAINT_MAP_PIXELS, CREATE_MAP, DISABLE_MAP, ADD_PAGE, REMOVE_PAGE, RENAME_PAGE, SET_BASE_PAGE, SET_MAP_SETTINGS,
         SET_PAGE_PROJECTION, ADD_MAP_ELEMENT, REPLACE_MAP_ELEMENT, REMOVE_MAP_ELEMENT,
-        ADD_MAP_HOTSPOT, REPLACE_MAP_HOTSPOT, REMOVE_MAP_HOTSPOT, SET_PAGE_WORLD_REGIONS, COPY_MAP_DRAWING, CAPTURE_MAP_CORNER, ADD_RECIPROCAL_MAP_HOTSPOT, SET_PAGE_DIMENSIONS
+        ADD_MAP_HOTSPOT, REPLACE_MAP_HOTSPOT, REMOVE_MAP_HOTSPOT, SET_PAGE_WORLD_REGIONS, COPY_MAP_DRAWING, CAPTURE_MAP_CORNER, ADD_RECIPROCAL_MAP_HOTSPOT, SET_PAGE_DIMENSIONS,
+        START_WORLD_BRUSH, CONTROL_WORLD_BRUSH, SET_PLAY_AREA
     }
 
     @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
@@ -41,16 +42,26 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
         buffer.writeVarLong(payload.revision());
         buffer.writeUUID(payload.operationId());
         switch (payload.action()) {
+            case MapEditorAction.SetPlayArea value -> { buffer.writeEnum(Kind.SET_PLAY_AREA); PlayAreaCodec.write(buffer, value.area()); }
+            case MapEditorAction.StartWorldBrush value -> {
+                buffer.writeEnum(Kind.START_WORLD_BRUSH); buffer.writeUtf(value.pageId(), ID_LENGTH); buffer.writeInt(value.color());
+                buffer.writeVarInt(value.diameter()); buffer.writeBoolean(value.outline()); buffer.writeBoolean(value.restrictY()); buffer.writeInt(value.minY()); buffer.writeInt(value.maxY());
+            }
+            case MapEditorAction.ControlWorldBrush value -> { buffer.writeEnum(Kind.CONTROL_WORLD_BRUSH); buffer.writeEnum(value.command()); }
             case MapEditorAction.PaintMapPixels value -> { buffer.writeEnum(Kind.PAINT_MAP_PIXELS); buffer.writeUtf(value.pageId(), ID_LENGTH); buffer.writeByteArray(PixelCodec.compress(value.spans())); }
             case MapEditorAction.CreateMap ignored -> buffer.writeEnum(Kind.CREATE_MAP);
             case MapEditorAction.DisableMap ignored -> buffer.writeEnum(Kind.DISABLE_MAP);
-            case MapEditorAction.AddPage value -> { buffer.writeEnum(Kind.ADD_PAGE); buffer.writeUtf(value.pageId(), ID_LENGTH); buffer.writeUtf(value.displayName(), NAME_LENGTH); }
+            case MapEditorAction.AddPage value -> {
+                buffer.writeEnum(Kind.ADD_PAGE); buffer.writeUtf(value.pageId(), ID_LENGTH); buffer.writeUtf(value.displayName(), NAME_LENGTH);
+                buffer.writeBoolean(value.projection() != null);
+                if (value.projection() != null) { buffer.writeVarInt(value.width()); buffer.writeVarInt(value.height()); MapProjectionCodec.write(buffer, value.projection()); }
+            }
             case MapEditorAction.RemovePage value -> { buffer.writeEnum(Kind.REMOVE_PAGE); buffer.writeUtf(value.pageId(), ID_LENGTH); }
             case MapEditorAction.RenamePage value -> { buffer.writeEnum(Kind.RENAME_PAGE); buffer.writeUtf(value.pageId(), ID_LENGTH); buffer.writeUtf(value.name(), NAME_LENGTH); }
             case MapEditorAction.SetBasePage value -> { buffer.writeEnum(Kind.SET_BASE_PAGE); buffer.writeUtf(value.pageId(), ID_LENGTH); }
             case MapEditorAction.SetMapSettings value -> { buffer.writeEnum(Kind.SET_MAP_SETTINGS); buffer.writeBoolean(value.automaticSelection()); buffer.writeEnum(value.fallback()); }
             case MapEditorAction.SetPageProjection value -> { buffer.writeEnum(Kind.SET_PAGE_PROJECTION); buffer.writeUtf(value.pageId(), ID_LENGTH); MapProjectionCodec.write(buffer, value.projection()); }
-            case MapEditorAction.SetPageDimensions value -> { buffer.writeEnum(Kind.SET_PAGE_DIMENSIONS); buffer.writeUtf(value.pageId(), ID_LENGTH); buffer.writeVarInt(value.width()); buffer.writeVarInt(value.height()); }
+            case MapEditorAction.SetPageDimensions value -> { buffer.writeEnum(Kind.SET_PAGE_DIMENSIONS); buffer.writeUtf(value.pageId(), ID_LENGTH); buffer.writeVarInt(value.width()); buffer.writeVarInt(value.height()); buffer.writeEnum(value.mode()); }
             case MapEditorAction.AddMapElement value -> { buffer.writeEnum(Kind.ADD_MAP_ELEMENT); buffer.writeUtf(value.pageId(), ID_LENGTH); MapElementCodec.write(buffer, value.element()); }
             case MapEditorAction.ReplaceMapElement value -> { buffer.writeEnum(Kind.REPLACE_MAP_ELEMENT); buffer.writeUtf(value.pageId(), ID_LENGTH); MapElementCodec.write(buffer, value.element()); }
             case MapEditorAction.RemoveMapElement value -> { buffer.writeEnum(Kind.REMOVE_MAP_ELEMENT); buffer.writeUtf(value.pageId(), ID_LENGTH); buffer.writeUtf(value.elementId(), ID_LENGTH); }
@@ -109,16 +120,22 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
         long revision = buffer.readVarLong();
         UUID operationId = buffer.readUUID();
         MapEditorAction action = switch (buffer.readEnum(Kind.class)) {
+            case SET_PLAY_AREA -> new MapEditorAction.SetPlayArea(PlayAreaCodec.read(buffer));
+            case START_WORLD_BRUSH -> new MapEditorAction.StartWorldBrush(buffer.readUtf(ID_LENGTH), buffer.readInt(), buffer.readVarInt(), buffer.readBoolean(), buffer.readBoolean(), buffer.readInt(), buffer.readInt());
+            case CONTROL_WORLD_BRUSH -> new MapEditorAction.ControlWorldBrush(buffer.readEnum(MapEditorAction.ControlWorldBrush.Command.class));
             case PAINT_MAP_PIXELS -> new MapEditorAction.PaintMapPixels(buffer.readUtf(ID_LENGTH), PixelCodec.decompress(buffer.readByteArray(ACTION_BYTES)));
             case CREATE_MAP -> new MapEditorAction.CreateMap();
             case DISABLE_MAP -> new MapEditorAction.DisableMap();
-            case ADD_PAGE -> new MapEditorAction.AddPage(buffer.readUtf(ID_LENGTH), buffer.readUtf(NAME_LENGTH));
+            case ADD_PAGE -> {
+                String id = buffer.readUtf(ID_LENGTH), name = buffer.readUtf(NAME_LENGTH);
+                yield buffer.readBoolean() ? new MapEditorAction.AddPage(id, name, MapElementCodec.count(buffer, PAGE_DIMENSION), MapElementCodec.count(buffer, PAGE_DIMENSION), MapProjectionCodec.read(buffer)) : new MapEditorAction.AddPage(id, name);
+            }
             case REMOVE_PAGE -> new MapEditorAction.RemovePage(buffer.readUtf(ID_LENGTH));
             case RENAME_PAGE -> new MapEditorAction.RenamePage(buffer.readUtf(ID_LENGTH), buffer.readUtf(NAME_LENGTH));
             case SET_BASE_PAGE -> new MapEditorAction.SetBasePage(buffer.readUtf(ID_LENGTH));
             case SET_MAP_SETTINGS -> new MapEditorAction.SetMapSettings(buffer.readBoolean(), buffer.readEnum(CartographyDefinition.PageFallback.class));
             case SET_PAGE_PROJECTION -> new MapEditorAction.SetPageProjection(buffer.readUtf(ID_LENGTH), MapProjectionCodec.read(buffer));
-            case SET_PAGE_DIMENSIONS -> new MapEditorAction.SetPageDimensions(buffer.readUtf(ID_LENGTH), MapElementCodec.count(buffer, PAGE_DIMENSION), MapElementCodec.count(buffer, PAGE_DIMENSION));
+            case SET_PAGE_DIMENSIONS -> new MapEditorAction.SetPageDimensions(buffer.readUtf(ID_LENGTH), MapElementCodec.count(buffer, PAGE_DIMENSION), MapElementCodec.count(buffer, PAGE_DIMENSION), buffer.readEnum(MapEditorAction.SetPageDimensions.Mode.class));
             case ADD_MAP_ELEMENT -> new MapEditorAction.AddMapElement(buffer.readUtf(ID_LENGTH), MapElementCodec.read(buffer));
             case REPLACE_MAP_ELEMENT -> new MapEditorAction.ReplaceMapElement(buffer.readUtf(ID_LENGTH), MapElementCodec.read(buffer));
             case REMOVE_MAP_ELEMENT -> new MapEditorAction.RemoveMapElement(buffer.readUtf(ID_LENGTH), buffer.readUtf(ID_LENGTH));

@@ -62,7 +62,7 @@ class MapStoreTest {
             defaults.configuredExecutionSlots(), defaults.deadYesVoteLimit(), defaults.gameEndTicks(),
             defaults.nominationDelayTicks(), defaults.executionPositioningTicks(), defaults.executionIntervalTicks(),
             defaults.triggeredPromptTimeoutTicks(), defaults.eventSplashTicks());
-        MapV3 old = new MapV3(3, current.id(), current.displayName(), current.worldTemplateId(), current.playArea(),
+        MapV3 old = new MapV3(3, current.id(), current.displayName(), current.worldTemplateId(), (CircularPlayArea) current.playArea(),
             current.daySpawn(), current.playerSlots(), current.executionPositions(), legacy, current.revision());
         Path directory = root.resolve("migrated");
         Files.createDirectories(directory);

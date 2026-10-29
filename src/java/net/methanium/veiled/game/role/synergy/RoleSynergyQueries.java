@@ -38,4 +38,14 @@ public final class RoleSynergyQueries {
         excluded.remove(affectedRole);
         return planner.findConstrained(configuration, playerCount, Set.of(affectedRole), excluded).isPresent();
     }
+
+    public boolean canHaveDistinctSubjects(RosterConfiguration configuration, int playerCount, String affectedRole,
+            List<java.util.function.Predicate<net.methanium.veiled.game.role.RoleDefinition>> subjects) {
+        if (!configuration.possibleRoleIds().contains(affectedRole) || subjects.size() + 1 > playerCount) return false;
+        var constraints = new java.util.ArrayList<java.util.function.Predicate<net.methanium.veiled.game.role.RoleDefinition>>();
+        constraints.add(role -> role.id().equals(affectedRole));
+        constraints.addAll(subjects);
+        while (constraints.size() < playerCount) constraints.add(role -> true);
+        return planner.findMatching(configuration, constraints).isPresent();
+    }
 }

@@ -161,7 +161,11 @@ public final class CartographyValidator {
 
     public static boolean validRegion(MapWorldRegion region) {
         return region != null && validId(region.id()) && text(region.name(), CartographyLimits.NAME_LENGTH) && region.minX() < region.maxX()
-            && region.minY() < region.maxY() && region.minZ() < region.maxZ();
+            && region.minY() < region.maxY() && region.minZ() < region.maxZ()
+            && (region.footprint().isEmpty() || region.footprint().size() <= CartographyLimits.POLYGON_VERTICES
+                && region.footprint().stream().allMatch(p -> Double.isFinite(p.x()) && Double.isFinite(p.y())
+                    && p.x() >= region.minX() && p.x() <= region.maxX() && p.y() >= region.minZ() && p.y() <= region.maxZ())
+                && MapPolygons.valid(region.footprint()) && MapPolygons.orthogonal(region.footprint()));
     }
 
     public static void requireValid(CartographyDefinition book) {

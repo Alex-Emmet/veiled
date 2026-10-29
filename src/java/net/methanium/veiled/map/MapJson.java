@@ -15,6 +15,7 @@ public final class MapJson {
 
     public static Gson create() {
         return new GsonBuilder().registerTypeAdapter(MapElement.class, new MapElementAdapter())
+            .registerTypeAdapter(PlayArea.class, new PlayAreaAdapter())
             .registerTypeAdapter(net.methanium.veiled.map.cartography.PixelTile.class, new net.methanium.veiled.map.cartography.PixelTileAdapter())
             .registerTypeAdapter(MapPoint.class, (JsonDeserializer<MapPoint>) (json, type, context) -> {
                 var point = json.getAsJsonObject();
@@ -22,7 +23,8 @@ public final class MapJson {
                         || !point.getAsJsonPrimitive("x").isNumber() || !point.getAsJsonPrimitive("y").isNumber())
                     throw new JsonParseException("Missing point coordinates");
                 var value = new MapPoint(point.get("x").getAsDouble(), point.get("y").getAsDouble());
-                if (!net.methanium.veiled.map.cartography.CartographyValidator.validPoint(value)) throw new JsonParseException("Invalid point coordinates");
+                // World-region footprints also use points and can be far beyond the canvas dimensions.
+                if (!Double.isFinite(value.x()) || !Double.isFinite(value.y())) throw new JsonParseException("Invalid point coordinates");
                 return value;
             })
             .registerTypeAdapter(MapHotspotAction.class, new MapHotspotActionAdapter())

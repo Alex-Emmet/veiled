@@ -272,12 +272,14 @@ public final class MapEditorScreen extends Screen {
         y += 12;
         playAreaRadius = new EditBox(font, x, y, 145, 20, Component.translatable("screen.veiled.map_editor.play_area_radius"));
         fields.bind("area", playAreaRadius, Double.toString(view.playArea() == null ? 16 : view.playArea().radius()));
+        boolean circular = view.playArea() == null || view.playArea().shape() instanceof net.methanium.veiled.map.CircularPlayArea;
+        playAreaRadius.setEditable(circular);
         addRenderableWidget(playAreaRadius);
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.set_play_area_radius"), button -> {
             Double value = parse(playAreaRadius.getValue());
             playAreaError = value == null || value < 0.1 ? Component.translatable("screen.veiled.map_editor.play_area_radius_invalid") : null;
             if (playAreaError == null) applyField("area", new MapEditorAction.SetPlayAreaRadius(value));
-        }).bounds(x + 155, y, 145, 20).build());
+        }).bounds(x + 155, y, 145, 20).build()).active = circular;
         y += 26 + errorHeight("screen.veiled.map_editor.play_area_radius_invalid", 300);
         labels.add(new FieldLabel(Component.translatable("screen.veiled.map_editor.minimum_y"), x, y));
         labels.add(new FieldLabel(Component.translatable("screen.veiled.map_editor.maximum_y"), x + 155, y));

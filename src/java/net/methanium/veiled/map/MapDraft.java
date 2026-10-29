@@ -10,7 +10,7 @@ public final class MapDraft {
     private final String id;
     private String displayName;
     private String worldTemplateId;
-    private CircularPlayArea playArea;
+    private PlayArea playArea;
     private VerticalPlayBounds verticalBounds = new VerticalPlayBounds(-10, 10);
     private GameConfig gameDefaults;
     private PositionRegion daySpawn;
@@ -19,18 +19,18 @@ public final class MapDraft {
     private final List<PlayerSlot> playerSlots = new ArrayList<>();
     private final List<PositionRegion> executionPositions = new ArrayList<>();
 
-    public MapDraft(String id, String displayName, String worldTemplateId, CircularPlayArea playArea) {
+    public MapDraft(String id, String displayName, String worldTemplateId, PlayArea playArea) {
         this(id, displayName, worldTemplateId, playArea, GameConfigs.standard());
     }
 
-    public MapDraft(String id, String displayName, String worldTemplateId, CircularPlayArea playArea,
+    public MapDraft(String id, String displayName, String worldTemplateId, PlayArea playArea,
             PositionRegion daySpawn) {
         this(id, displayName, worldTemplateId, playArea, GameConfigs.standard());
         this.daySpawn = daySpawn;
         verticalBounds = VerticalPlayBounds.aroundPositions(daySpawn, null, List.of(), List.of());
     }
 
-    private MapDraft(String id, String displayName, String worldTemplateId, CircularPlayArea playArea,
+    private MapDraft(String id, String displayName, String worldTemplateId, PlayArea playArea,
             GameConfig gameDefaults) {
         this.id = id;
         this.displayName = displayName;
@@ -64,7 +64,7 @@ public final class MapDraft {
     public String id() { return id; }
     public String displayName() { return displayName; }
     public String worldTemplateId() { return worldTemplateId; }
-    public CircularPlayArea playArea() { return playArea; }
+    public PlayArea playArea() { return playArea; }
     public VerticalPlayBounds verticalBounds() { return verticalBounds; }
     public void setVerticalBounds(VerticalPlayBounds value) { verticalBounds = java.util.Objects.requireNonNull(value); }
     public void expandVerticalBoundsFor(PositionRegion region) {
@@ -95,7 +95,7 @@ public final class MapDraft {
         executionPositions.addAll(state.executionPositions());
     }
     public void setDisplayName(String value) { displayName = value; }
-    public void setPlayArea(CircularPlayArea value) { playArea = value; }
+    public void setPlayArea(PlayArea value) { playArea = value; }
     public void setDaySpawn(PositionRegion value) { daySpawn = value; }
     public void setMeetingArea(PositionRegion value) { meetingArea = value; }
     public void addPlayerSlot() { playerSlots.add(new PlayerSlot(null, null)); }

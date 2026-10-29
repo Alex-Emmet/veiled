@@ -65,8 +65,8 @@ public final class AcousticCompilationJob {
         this.worker = worker;
         var area = map.playArea();
         var bounds = map.verticalBounds().clampedTo(worldMinY, worldMaxY);
-        grid = new AcousticGrid(Mth.floor(area.centerX() - area.radius()), Mth.floor(area.centerX() + area.radius()),
-            bounds.minY(), bounds.maxY(), Mth.floor(area.centerZ() - area.radius()), Mth.floor(area.centerZ() + area.radius()));
+        grid = new AcousticGrid(Mth.floor(area.bounds().minX()), Mth.floor(area.bounds().maxX()),
+            bounds.minY(), bounds.maxY(), Mth.floor(area.bounds().minZ()), Mth.floor(area.bounds().maxZ()));
         cells = captureCells ? new BlockState[grid.cellCount()] : null;
     }
 

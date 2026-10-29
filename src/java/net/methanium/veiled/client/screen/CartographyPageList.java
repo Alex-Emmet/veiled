@@ -25,6 +25,7 @@ final class CartographyPageList {
             String name = (page.id().equals(selected) ? "> " : "") + page.displayName() + (page.id().equals(book.basePageId()) ? " *" : "");
             var button = Button.builder(Component.literal(font.plainSubstrByWidth(name, bounds.width() - 18)), ignored -> choose.accept(page.id()))
                 .bounds(bounds.left() + 4, bounds.top() + 38 + i * 22, bounds.width() - 8, 20).build();
+            button.active = !page.id().equals(selected);
             button.setTooltip(Tooltip.create(Component.literal(page.displayName()))); add.accept(button);
         }
         if (create != null) add.accept(Button.builder(Component.translatable("screen.veiled.cartography.add_page"), ignored -> create.run())

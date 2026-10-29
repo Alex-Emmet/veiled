@@ -40,41 +40,50 @@ public final class MapSaveRecovery {
                 blocked.put(transaction.mapId(), "Cannot establish committed metadata: " + failure.getMessage());
                 throw failure;
             }
-            boolean templateExists = templates.exists(transaction.templateId(), transaction.targetRevision());
+            long artifactRevision = transaction.targetDefinition().artifactRevision();
+            boolean sharedArtifacts = artifactRevision != transaction.targetRevision();
+            boolean templateExists = templates.exists(transaction.templateId(), artifactRevision);
 
             if (committed && !templateExists) {
-                blocked.put(transaction.mapId(), "Missing committed template " + transaction.templateId() + "@" + transaction.targetRevision());
+                blocked.put(transaction.mapId(), "Missing committed template " + transaction.templateId() + "@" + artifactRevision);
                 throw new IllegalStateException("Map '" + transaction.mapId()
-                    + "' references committed template revision " + transaction.targetRevision()
+                    + "' references committed template revision " + artifactRevision
                     + " but that template is unavailable");
             }
             if (!committed) {
-                templates.delete(transaction.templateId(), transaction.targetRevision());
-                templates.matchVariants().delete(transaction.templateId(), transaction.targetRevision());
-                acoustics.delete(transaction.templateId(), transaction.targetRevision());
-                acoustics.navigationArtifacts().delete(transaction.templateId(), transaction.targetRevision());
+                if (!sharedArtifacts) {
+                    templates.delete(transaction.templateId(), artifactRevision);
+                    templates.matchVariants().delete(transaction.templateId(), artifactRevision);
+                    acoustics.delete(transaction.templateId(), artifactRevision);
+                    acoustics.navigationArtifacts().delete(transaction.templateId(), artifactRevision);
+                }
                 abandoned.add(transaction.templateId() + "@" + transaction.targetRevision());
             } else if (transaction.kind() == MapSaveTransaction.SaveKind.PUBLISHED
-                    && !acoustics.exists(transaction.templateId(), transaction.targetRevision())) {
-                blocked.put(transaction.mapId(), "Missing compiled acoustics for revision " + transaction.targetRevision());
+                    && !acoustics.exists(transaction.templateId(), artifactRevision)) {
+                blocked.put(transaction.mapId(), "Missing compiled acoustics for revision " + artifactRevision);
                 throw new IllegalStateException("Committed map " + transaction.mapId()
-                    + " is missing compiled acoustics " + transaction.targetRevision());
+                    + " is missing compiled acoustics " + artifactRevision);
             }
             if (committed) {
                 if (transaction.requirements().navigationRequired()) {
-                    acoustics.navigationArtifacts().load(transaction.templateId(), transaction.targetRevision());
+                    acoustics.navigationArtifacts().load(transaction.templateId(), artifactRevision);
                 }
                 if (transaction.requirements().matchTemplateRequired()) {
-                    var match = templates.matchVariants().validate(transaction.templateId(), transaction.targetRevision(), true);
+                    var match = templates.matchVariants().validate(transaction.templateId(), artifactRevision, true);
                     if (!match.valid()) throw new IllegalStateException("Missing or invalid committed match template: " + match.reason());
                 }
-                var validation = templates.validate(transaction.templateId(), transaction.targetRevision());
+                var validation = templates.validate(transaction.templateId(), artifactRevision);
                 if (!validation.valid()) {
                     blocked.put(transaction.mapId(), validation.reason());
                     throw new IllegalStateException("Committed map " + transaction.mapId() + ": " + validation.reason());
                 }
                 if (transaction.kind() == MapSaveTransaction.SaveKind.PUBLISHED) {
-                    try { acoustics.load(transaction.templateId(), transaction.targetRevision()); }
+                    try {
+                        var topology = acoustics.load(transaction.templateId(), artifactRevision);
+                        if (topology.requiresNavigation()) acoustics.navigationArtifacts().load(transaction.templateId(), artifactRevision);
+                        if (topology.requiresMatchTemplate() && !templates.matchVariants().validate(transaction.templateId(), artifactRevision, true).valid())
+                            throw new IllegalStateException("Missing or invalid committed match template");
+                    }
                     catch (RuntimeException failure) {
                         blocked.put(transaction.mapId(), "Revision " + transaction.targetRevision() + ": " + failure.getMessage());
                         throw failure;

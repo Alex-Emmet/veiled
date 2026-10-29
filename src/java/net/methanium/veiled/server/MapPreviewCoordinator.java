@@ -100,7 +100,7 @@ final class MapPreviewCoordinator {
         }
         if (manager.worldHost.templateState(map) != net.methanium.veiled.world.WorldState.AVAILABLE) {
             throw VeiledOperationException.translated("error.veiled.map.missing_template",
-                map.id(), map.worldTemplateId() + "@" + map.revision());
+                map.id(), map.worldTemplateId() + "@" + map.artifactRevision());
         }
     }
 

@@ -10,6 +10,12 @@ public record PixelLayer(List<PixelTile> tiles) {
             throw new IllegalArgumentException("Duplicate pixel tile");
     }
     public static PixelLayer empty() { return new PixelLayer(List.of()); }
+    public int sample(int x, int y) {
+        if (x < 0 || y < 0) return 0;
+        for (var tile : tiles) if (tile.tileX() == x / PixelTile.SIZE && tile.tileY() == y / PixelTile.SIZE)
+            return tile.decode()[y % PixelTile.SIZE * PixelTile.SIZE + x % PixelTile.SIZE];
+        return 0;
+    }
     private static int key(int x, int y) { return y * 256 + x; }
 
     /** Changed tiles only. A transparent tile deletes an earlier tile. */
@@ -63,5 +69,29 @@ public record PixelLayer(List<PixelTile> tiles) {
                     && (tile.tileX() * 32 + i % 32 >= width || tile.tileY() * 32 + i / 32 >= height)) return false;
         }
         return true;
+    }
+
+    /** Sparse nearest-neighbor resampling. A crop passes unit scale and keeps calibration unchanged. */
+    public PixelLayer resize(int width, int height, double sx, double sy) {
+        var spans = new ArrayList<PixelSpan>();
+        for (var tile : tiles) {
+            int[] colors = tile.decode();
+            for (int row = 0; row < PixelTile.SIZE; row++) for (int column = 0; column < PixelTile.SIZE;) {
+                int color = colors[row * PixelTile.SIZE + column], end = column + 1;
+                while (end < PixelTile.SIZE && colors[row * PixelTile.SIZE + end] == color) end++;
+                if (color != 0) {
+                    int left = (int) Math.ceil((tile.tileX() * PixelTile.SIZE + column) * sx);
+                    int right = Math.min(width, (int) Math.ceil((tile.tileX() * PixelTile.SIZE + end) * sx));
+                    int top = (int) Math.ceil((tile.tileY() * PixelTile.SIZE + row) * sy);
+                    int bottom = Math.min(height, (int) Math.ceil((tile.tileY() * PixelTile.SIZE + row + 1) * sy));
+                    if (left < right) for (int y = top; y < bottom; y++) {
+                        if (spans.size() >= CartographyLimits.PIXEL_SPANS) throw new IllegalArgumentException("Resized drawing exceeds the pixel span budget");
+                        spans.add(new PixelSpan(left, y, right - left, color));
+                    }
+                }
+                column = end;
+            }
+        }
+        return empty().paint(spans, width, height);
     }
 }

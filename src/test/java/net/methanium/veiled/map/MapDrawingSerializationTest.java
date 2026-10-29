@@ -30,7 +30,7 @@ class MapDrawingSerializationTest {
         var json = MapJson.create().toJsonTree(map).getAsJsonObject(); json.addProperty("schemaVersion", 5); json.remove("cartography");
         Files.createDirectories(root.resolve("old")); Files.writeString(root.resolve("old/map.json"), json.toString());
         var loaded = new MapStore(root).loadAll().current().getFirst();
-        assertEquals(6, loaded.schemaVersion()); assertNull(loaded.cartography()); assertFalse(loaded.hasCartography());
+        assertEquals(MapDefinition.CURRENT_SCHEMA, loaded.schemaVersion()); assertNull(loaded.cartography()); assertFalse(loaded.hasCartography());
         assertEquals(map.verticalBounds(), loaded.verticalBounds());
         assertTrue(new MapValidationService().validateDefinition(loaded).valid());
     }
@@ -62,7 +62,7 @@ class MapDrawingSerializationTest {
         json.getAsJsonObject("targetDefinition").addProperty("schemaVersion", 5);
         Files.writeString(root.resolve("recovery.json"), json.toString());
         var recovered = new MapSaveTransactionStore(root).loadAll().getFirst().targetDefinition();
-        assertEquals(6, recovered.schemaVersion()); assertNull(recovered.cartography()); assertEquals(definition, recovered);
+        assertEquals(MapDefinition.CURRENT_SCHEMA, recovered.schemaVersion()); assertNull(recovered.cartography()); assertEquals(definition, recovered);
     }
     @Test void immutableSnapshotsPreservePagesAcrossPaintUndoRedoAndFork() {
         var original = CartographyFixtures.book();

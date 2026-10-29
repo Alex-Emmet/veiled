@@ -52,8 +52,16 @@ public final class MapEditorGeometryRenderer {
         var geometry = new ArrayList<>(cachedGeometry);
         var book = ClientMapEditorState.cartography();
         var page = book == null ? null : book.page(ClientMapEditorState.cartographyPage());
-        if (page != null) for (var region : page.worldRegions())
-            cuboid(geometry, region.minX(), region.minY(), region.minZ(), region.maxX(), region.maxY(), region.maxZ(), 0xB036BFD0);
+        if (page != null) for (var region : page.worldRegions()) {
+            var vertices = region.outline();
+            for (int i = 0; i < vertices.size(); i++) {
+                var a = vertices.get(i); var b = vertices.get((i + 1) % vertices.size());
+                var bottom = new Vec3(a.x(), region.minY(), a.y()); var top = new Vec3(a.x(), region.maxY(), a.y());
+                geometry.add(new Line(bottom, new Vec3(b.x(), region.minY(), b.y()), 0xB036BFD0, 2));
+                geometry.add(new Line(top, new Vec3(b.x(), region.maxY(), b.y()), 0xB036BFD0, 2));
+                geometry.add(new Line(bottom, top, 0xB036BFD0, 2));
+            }
+        }
         var first = ClientMapEditorState.capturedRegionCorner();
         if (first != null) {
             var second = minecraft.player.blockPosition();
@@ -92,7 +100,19 @@ public final class MapEditorGeometryRenderer {
         }
         if (ClientMapEditorState.overlay("play-area") && view.playArea() != null) {
             var area = view.playArea();
-            ring(lines, area.centerX(), minecraft.player.getY() + 0.08, area.centerZ(), area.radius(), 0xB0FFFFFF, 2, false);
+            double y = minecraft.player.getY() + 0.08;
+            if (area.shape() instanceof net.methanium.veiled.map.CircularPlayArea)
+                ring(lines, area.centerX(), y, area.centerZ(), area.radius(), 0xB0FFFFFF, 2, false);
+            else {
+                var bounds = area.shape().bounds();
+                var vertices = area.shape() instanceof net.methanium.veiled.map.PolygonArea polygon ? polygon.vertices() : List.of(
+                    new net.methanium.veiled.map.cartography.MapPoint(bounds.minX(), bounds.minZ()), new net.methanium.veiled.map.cartography.MapPoint(bounds.maxX(), bounds.minZ()),
+                    new net.methanium.veiled.map.cartography.MapPoint(bounds.maxX(), bounds.maxZ()), new net.methanium.veiled.map.cartography.MapPoint(bounds.minX(), bounds.maxZ()));
+                for (int i = 0; i < vertices.size(); i++) {
+                    var a = vertices.get(i); var b = vertices.get((i + 1) % vertices.size());
+                    lines.add(new Line(new Vec3(a.x(), y, a.y()), new Vec3(b.x(), y, b.y()), 0xB0FFFFFF, 2));
+                }
+            }
         }
         for (int i = 0; i < view.slots().size(); i++) {
             var slot = view.slots().get(i);

@@ -141,7 +141,7 @@ class CoreContentTest {
         for (var role : RoleRegistry.all().stream()
                 .filter(role -> role.archetype() == net.methanium.veiled.game.role.RoleArchetype.INSTIGATOR)
                 .filter(role -> !role.id().startsWith("test_")).toList()) {
-            assertEquals(!role.id().equals("general"), role.winRules().stream().anyMatch(rule ->
+            assertEquals(!Set.of("general", "hitman").contains(role.id()), role.winRules().stream().anyMatch(rule ->
                 rule.id().equals(net.methanium.veiled.game.win.StandardWinRules.BAD_FINAL_THREE_ID)), role.id());
         }
         assertEquals(List.of("general_deadline"), RoleRegistry.get("general").winRules().stream()

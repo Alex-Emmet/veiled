@@ -18,6 +18,17 @@ public record MapProjection(double originX, double originZ, double offsetX, doub
     }
 
     public static MapProjection calibrate(java.util.List<WorldXZ> world, java.util.List<MapPoint> map) {
+        if (world.size() == 2 && map.size() == 2) {
+            var a = world.getFirst(); var target = map.getFirst();
+            double x = world.getLast().x() - a.x(), z = world.getLast().z() - a.z();
+            double u = map.getLast().x() - target.x(), v = map.getLast().y() - target.y();
+            double length = x * x + z * z;
+            if (!Double.isFinite(length) || length < 1e-8) throw new IllegalArgumentException("World anchors must be distinct");
+            double scale = (u * x + v * z) / length, rotation = (v * x - u * z) / length;
+            var projection = new MapProjection(a.x(), a.z(), target.x(), target.y(), scale, scale, -rotation, rotation);
+            CartographyValidator.requireValidProjection(projection);
+            return projection;
+        }
         if (world.size() != 3 || map.size() != 3) throw new IllegalArgumentException("Three calibration pairs required");
         var a = world.get(0); var target = map.get(0);
         double bx = world.get(1).x() - a.x(), bz = world.get(1).z() - a.z();

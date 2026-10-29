@@ -82,7 +82,7 @@ public final class MapStore {
                 old.daySpawn(), old.meetingArea(), old.playerSlots(), old.executionPositions())));
             json.addProperty("schemaVersion", MapDefinition.CURRENT_SCHEMA);
         }
-        if (schema == 5) json.addProperty("schemaVersion", MapDefinition.CURRENT_SCHEMA);
+        if (schema >= 5 && schema <= 7) json.addProperty("schemaVersion", MapDefinition.CURRENT_SCHEMA);
         return GSON.fromJson(json, MapDefinition.class);
     }
 

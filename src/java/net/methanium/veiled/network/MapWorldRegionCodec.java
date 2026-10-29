@@ -16,14 +16,20 @@ public final class MapWorldRegionCodec {
             buffer.writeUtf(value.name(), CartographyLimits.NAME_LENGTH);
             buffer.writeInt(value.minX()); buffer.writeInt(value.minY()); buffer.writeInt(value.minZ());
             buffer.writeInt(value.maxX()); buffer.writeInt(value.maxY()); buffer.writeInt(value.maxZ()); buffer.writeInt(value.priority());
+            buffer.writeVarInt(value.footprint().size());
+            for (var point : value.footprint()) { buffer.writeDouble(point.x()); buffer.writeDouble(point.y()); }
         }
     }
     public static List<MapWorldRegion> read(FriendlyByteBuf buffer) {
         int count = MapElementCodec.count(buffer, CartographyLimits.WORLD_REGIONS);
         var values = new ArrayList<MapWorldRegion>(count);
         for (int i = 0; i < count; i++) {
-            var value = new MapWorldRegion(buffer.readUtf(CartographyLimits.ID_LENGTH), buffer.readUtf(CartographyLimits.NAME_LENGTH), buffer.readInt(), buffer.readInt(),
-                buffer.readInt(), buffer.readInt(), buffer.readInt(), buffer.readInt(), buffer.readInt());
+            String id = buffer.readUtf(CartographyLimits.ID_LENGTH), name = buffer.readUtf(CartographyLimits.NAME_LENGTH);
+            int minX = buffer.readInt(), minY = buffer.readInt(), minZ = buffer.readInt(), maxX = buffer.readInt(), maxY = buffer.readInt(), maxZ = buffer.readInt(), priority = buffer.readInt();
+            int vertices = MapElementCodec.count(buffer, CartographyLimits.POLYGON_VERTICES);
+            var footprint = new ArrayList<MapPoint>(vertices);
+            for (int j = 0; j < vertices; j++) footprint.add(new MapPoint(buffer.readDouble(), buffer.readDouble()));
+            var value = new MapWorldRegion(id, name, minX, minY, minZ, maxX, maxY, maxZ, priority, footprint);
             if (!CartographyValidator.validRegion(value)) throw CartographyValidator.invalid("region");
             values.add(value);
         }

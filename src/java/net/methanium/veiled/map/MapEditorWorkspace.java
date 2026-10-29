@@ -108,8 +108,10 @@ public final class MapEditorWorkspace {
     }
 
     public boolean hasUnsavedChanges(long worldRevision) {
-        return document.dirty() || worldRevision != savedWorldRevision;
+        return document.dirty() || hasWorldChanges(worldRevision);
     }
+
+    public boolean hasWorldChanges(long worldRevision) { return worldRevision != savedWorldRevision; }
 
     public void markSaved(long revision, long worldRevision) {
         document.markSaved(revision);

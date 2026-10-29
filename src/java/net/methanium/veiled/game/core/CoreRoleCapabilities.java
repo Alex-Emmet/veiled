@@ -14,6 +14,12 @@ final class CoreRoleCapabilities {
                 "hydra_resolve", "hitman_kill", "hunter_guess", "scythe_anchor", "scythe_step", "adder_poison",
                 "headsman_kill", "mimic_kill", "reaper_kill", "reaper_execution_attack", "harbinger_kill", "potential_man_attempt"})
             RoleCapabilities.declare(id, INSTIGATOR_NIGHT_KILL, CAUSES_ABILITY_ATTACK_DEATH);
+        for (String id : new String[] {"imp_kill", "shabaloth_kill", "po_kill", "greater_imp_kill", "fang_gu_kill",
+                "hydra_resolve", "hitman_kill", "scythe_anchor", "scythe_step", "headsman_kill", "gambler_guess",
+                "godfather_kill", "assassin_kill", "moonchild_resolve", "moonchild_choice", "witch_trigger"})
+            RoleCapabilities.declare(id, CAUSES_ATTRIBUTABLE_NIGHT_DEATH);
+        for (String id : new String[] {"moonchild_resolve", "moonchild_choice", "grandmother_death"})
+            RoleCapabilities.declare(id, CAUSES_GOOD_NIGHT_DEATH);
         RoleCapabilities.declare("potential_man_attempt", APPLIES_POISONED);
         RoleCapabilities.declare("ballot_thief_choose", CAN_DIFFER_SHOWN_COUNTED_VOTE);
         RoleCapabilities.declare("forger_choose", MODIFIES_REGISTRATION);
@@ -26,11 +32,13 @@ final class CoreRoleCapabilities {
         RoleCapabilities.declare("devourer_devour", APPLIES_DEVOURED);
         for (String id : new String[] {"imp_kill", "shabaloth_kill", "po_kill", "greater_imp_kill",
                 "fang_gu_kill", "hitman_kill", "hunter_guess", "scythe_anchor", "scythe_step",
-                "headsman_kill", "slayer_shot", "godfather_kill", "assassin_kill", "moonchild_resolve",
+                "headsman_kill", "godfather_kill", "assassin_kill", "moonchild_resolve",
                 "moonchild_choice", "gambler_guess", "grandmother_death", "witch_trigger", "vote_curse_trigger",
                 "plaguebearer_infect", "plaguebearer_spread", "tinkerer_morning_check", "tinkerer_meeting_check",
                 "tinkerer_evening_check", "tinkerer_nominate_check", "tinkerer_nominated_check", "tinkerer_yes_vote_check",
                 "tinkerer_board_check", "tinkerer_early_end_check", "tinkerer_targeted_check", "tinkerer_death_check"})
             RoleCapabilities.declare(id, CAUSES_ABILITY_ATTACK_DEATH);
+        for (String id : new String[] {"fortune_teller_setup", "grandmother_setup"})
+            RoleCapabilities.declare(id, PRODUCES_MORNING_INFORMATION);
     }
 }

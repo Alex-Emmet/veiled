@@ -130,7 +130,7 @@ public final class NavigationGraphCompiler {
             }
             adjacency.add(List.copyOf(edges));
         }
-        var graph = new NavigationGraph(map.revision(), NavigationGraph.STANDARD_PLAYER, nodes, adjacency, List.copyOf(portals.keySet()));
+        var graph = new NavigationGraph(map.artifactRevision(), NavigationGraph.STANDARD_PLAYER, nodes, adjacency, List.copyOf(portals.keySet()));
         NavigationGraphValidator.validateDestinations(graph, targets);
         var stats = new NavigationCompilationStats(geometry.sections().size(), geometry.sections().size() * 4096L,
             surfaces.size(), candidateLandings, nodes.size(), candidateEdges, edgeCount, candidateEdges - edgeCount, world.cacheEntries());

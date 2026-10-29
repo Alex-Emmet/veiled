@@ -28,6 +28,7 @@ public final class MapEditorService {
     private final MapRepository maps;
     private final EditorRuntimeRegistry editorWorlds;
     private final MapEditorListener listener;
+    private final WorldBrushController worldBrush = new WorldBrushController();
 
     public MapEditorService(MapRepository maps, EditorRuntimeRegistry editorWorlds) {
         this(maps, editorWorlds, MapEditorListener.NO_OP);
@@ -76,7 +77,7 @@ public final class MapEditorService {
     }
 
     public synchronized MapDraft createMap(ServerPlayer admin, String id, String templateId,
-            CircularPlayArea playArea, PositionRegion daySpawn) {
+            PlayArea playArea, PositionRegion daySpawn) {
         requireCanCreate(admin, id);
         return createMap(admin, new MapDraft(id, id, templateId, playArea, daySpawn));
     }
@@ -89,7 +90,7 @@ public final class MapEditorService {
     }
 
     public synchronized MapDraft createMap(ServerPlayer admin, String id, String templateId,
-            CircularPlayArea playArea, VerticalPlayBounds bounds, PositionRegion spawn) {
+            PlayArea playArea, VerticalPlayBounds bounds, PositionRegion spawn) {
         MapDraft draft = new MapDraft(id, id, templateId, playArea, spawn);
         draft.setVerticalBounds(bounds);
         return createMap(admin, draft);
@@ -143,6 +144,7 @@ public final class MapEditorService {
     public synchronized MapDefinition prepareDraftSave(ServerPlayer admin) {
         MapEditorSession session = session(admin);
         session.workspace().requireEditable();
+        worldBrush.suspend(admin);
         MapEditorDocument document = session.document();
         MapDraft draft = document.draft();
         MapDefinition current = maps.getEditable(draft.id());
@@ -233,6 +235,15 @@ public final class MapEditorService {
             throw VeiledOperationException.translated("error.veiled.map.editor_action_stale");
         }
         switch (action) {
+            case MapEditorAction.StartWorldBrush value -> {
+                editorWorlds.requireCurrent(admin); current.workspace().requireEditable();
+                worldBrush.start(admin, current, value);
+            }
+            case MapEditorAction.ControlWorldBrush value -> {
+                editorWorlds.requireCurrent(admin); current.workspace().requireEditable();
+                worldBrush.control(admin, current, value.command(), paint -> editPage(admin, paint.pageId(), page -> CartographyEdits.drawing(page,
+                    new MapDrawing(page.drawing().pixels().paint(paint.spans(), page.width(), page.height()), page.drawing().elements()))));
+            }
             case MapEditorAction.CreateMap ignored -> mutate(admin, draft -> {
                 editorWorlds.requireCurrent(admin);
                 if (draft.cartography() != null) throw CartographyValidator.invalid("settings");
@@ -241,7 +252,11 @@ public final class MapEditorService {
                         new MapProjection(admin.getX(), admin.getZ(), 256, 256, 1, 1), MapDrawing.empty(), List.of(), List.of()))));
             });
             case MapEditorAction.DisableMap ignored -> mutate(admin, draft -> draft.setCartography(null));
-            case MapEditorAction.AddPage value -> editCartography(admin, book -> CartographyEdits.addPage(book, value.pageId(), value.displayName()));
+            case MapEditorAction.AddPage value -> editCartography(admin, book -> {
+                var next = CartographyEdits.addPage(book, value.pageId(), value.displayName());
+                return value.projection() == null ? next : CartographyEdits.replacePage(next, new MapPage(value.pageId(), value.displayName(), value.width(), value.height(),
+                    value.projection(), MapDrawing.empty(), List.of(), List.of()));
+            });
             case MapEditorAction.RemovePage value -> editCartography(admin, book -> CartographyEdits.removePage(book, value.pageId()));
             case MapEditorAction.RenamePage value -> editPage(admin, value.pageId(), page -> CartographyEdits.rename(page, value.name()));
             case MapEditorAction.SetBasePage value -> editCartography(admin, book -> new CartographyDefinition(
@@ -249,8 +264,7 @@ public final class MapEditorService {
             case MapEditorAction.SetMapSettings value -> editCartography(admin, book -> new CartographyDefinition(
                 book.basePageId(), value.automaticSelection(), value.fallback(), book.pages()));
             case MapEditorAction.SetPageProjection value -> editPage(admin, value.pageId(), page -> CartographyEdits.projection(page, value.projection()));
-            case MapEditorAction.SetPageDimensions value -> editPage(admin, value.pageId(), page -> new MapPage(page.id(), page.displayName(),
-                value.width(), value.height(), page.projection(), page.drawing(), page.hotspots(), page.worldRegions()));
+            case MapEditorAction.SetPageDimensions value -> editCartography(admin, book -> CartographyEdits.resize(book, value));
             case MapEditorAction.AddMapElement value -> editPage(admin, value.pageId(), page -> CartographyEdits.editElement(page, value.element().id(), value.element(), false));
             case MapEditorAction.PaintMapPixels value -> editPage(admin, value.pageId(), page -> CartographyEdits.drawing(page,
                 new MapDrawing(page.drawing().pixels().paint(value.spans(), page.width(), page.height()), page.drawing().elements())));
@@ -294,6 +308,10 @@ public final class MapEditorService {
             case MapEditorAction.AddExecution value -> addExecutionPosition(admin, value.radius());
             case MapEditorAction.RemoveExecution value -> removeExecutionPosition(admin, value.index());
             case MapEditorAction.SetPlayAreaRadius value -> setMapRadius(admin, value.radius());
+            case MapEditorAction.SetPlayArea value -> {
+                editorWorlds.requireCurrent(admin);
+                mutate(admin, draft -> draft.setPlayArea(java.util.Objects.requireNonNull(value.area())));
+            }
             case MapEditorAction.SetPlayAreaCenter ignored -> setPlayAreaCenter(admin);
             case MapEditorAction.SetVerticalBounds value -> setVerticalBounds(admin, value.minY(), value.maxY());
             case MapEditorAction.SetDisplayName value -> setDisplayName(admin, value.name());
@@ -490,6 +508,7 @@ public final class MapEditorService {
     }
 
     private void detach(MapEditorSession session) {
+        worldBrush.clear(session.administrator());
         cartographyCorners.remove(session.administrator());
         var workspace = session.workspace();
         workspace.detach(session.administrator());
@@ -527,7 +546,8 @@ public final class MapEditorService {
         }
         if (draft(admin).playArea() == null) editorWorlds.requireCurrent(admin);
         mutate(admin, draft -> {
-            CircularPlayArea area = draft.playArea();
+            PlayArea area = draft.playArea();
+            if (area != null && !(area instanceof CircularPlayArea)) throw new IllegalArgumentException("Radius applies only to circular play areas");
             draft.setPlayArea(new CircularPlayArea(area == null ? admin.getX() : area.centerX(),
                 area == null ? admin.getZ() : area.centerZ(), radius));
         });
@@ -535,9 +555,9 @@ public final class MapEditorService {
     public synchronized void setPlayAreaCenter(ServerPlayer admin) {
         editorWorlds.requireCurrent(admin);
         MapDraft draft = draft(admin);
-        CircularPlayArea area = draft.playArea();
+        PlayArea area = draft.playArea();
         if (area == null) throw VeiledOperationException.translated("error.veiled.map.set_play_area_first");
-        mutate(admin, value -> value.setPlayArea(new CircularPlayArea(admin.getX(), admin.getZ(), area.radius())));
+        mutate(admin, value -> value.setPlayArea(area.translated(admin.getX() - area.centerX(), admin.getZ() - area.centerZ())));
     }
     public synchronized int addSlot(ServerPlayer admin) {
         MapDraft draft = draft(admin);
@@ -643,6 +663,16 @@ public final class MapEditorService {
                 entry.getValue().document().refreshPresentation();
                 publishChanged(entry.getKey());
             }
+        }
+    }
+
+    public synchronized void tickWorldBrush() {
+        for (var session : sessions.values()) {
+            var runtime = session.workspace().runtime();
+            if (runtime == null) continue;
+            var player = runtime.level().getServer().getPlayerList().getPlayer(session.administrator());
+            if (player == null) worldBrush.clear(session.administrator());
+            else worldBrush.tick(player, session);
         }
     }
 

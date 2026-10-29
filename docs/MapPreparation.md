@@ -1,6 +1,10 @@
 # Map preparation and compiled acoustics
 
-Full editor saves compile and validate acoustics and navigation before publishing a revision. New published revisions have editor and marker-free match templates, a map definition, and binary acoustic and navigation artifacts. Draft saves retain their editor template without requiring compiled geometry. Existing published revisions keep their acoustic gameplay semantics and gain client guidance when republished.
+Geometry-changing editor saves compile and validate acoustics and navigation before publishing a revision. New geometry revisions have editor and marker-free match templates, a map definition, and binary acoustic and navigation artifacts. Draft saves retain their editor template without requiring compiled geometry. Existing published revisions keep their acoustic gameplay semantics and gain client guidance when republished.
+
+Cartography, display-name, and game-default edits automatically use a metadata-only save when the physical world and gameplay geometry have not changed. The map revision advances, while `artifactRevision` keeps referencing the existing world templates, acoustics, and navigation. No world flush, template copy, or geometry compilation runs. The same optimization applies to draft checkpoints and to publishing a metadata-only draft.
+
+New maps, block changes, play-area or vertical-bound changes, and gameplay-position changes still use full publication. A draft with unpublished geometry also needs compilation before publication. Schema 8 stores the artifact reference separately; older maps default it to their existing revision. Recovery never deletes shared artifacts when a metadata save fails, and history pruning retains referenced artifact revisions.
 
 Administrators editing the same map share one workspace, world runtime, document revision, and undo history. Each administrator has a separate attachment token. Stale actions refresh the sender's view and must be retried. Undo reverses the latest shared edit, whose author appears in its tooltip. The template lease belongs to the workspace and survives individual departures.
 

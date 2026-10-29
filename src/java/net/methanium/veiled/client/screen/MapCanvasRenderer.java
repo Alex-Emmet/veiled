@@ -76,9 +76,12 @@ public final class MapCanvasRenderer {
             }
             var player = options.player();
             if (player != null) {
+                // Markers keep a fixed screen size, even when the page is smaller than the arrow.
+                graphics.disableScissor();
+                graphics.enableScissor(viewport.left(), viewport.top(), viewport.right(), viewport.bottom());
                 var marker = MapPlayerMarker.of(page, player.getX(), player.getY(), player.getZ(), player.getYRot());
-                var position = transform.toScreen(marker.position());
-                int color = switch (marker.presence()) { case INSIDE -> 0xFF2F6983; case OUTSIDE -> 0xFFB35424; case UNCONFIGURED -> 0xFF70665A; };
+                var position = markerPosition(page, transform, marker);
+                int color = marker.presence() == MapPlayerMarker.Presence.OUTSIDE ? 0xFFB35424 : 0xFF2F6983;
                 double angle = marker.heading(), dx = Math.cos(angle), dy = Math.sin(angle);
                 var tip = new MapPoint(position.x() + dx * 7, position.y() + dy * 7);
                 var left = new MapPoint(position.x() - dx * 4 - dy * 4, position.y() - dy * 4 + dx * 4);
@@ -91,6 +94,14 @@ public final class MapCanvasRenderer {
                 }
             }
         } finally { graphics.disableScissor(); }
+    }
+
+    static MapPoint markerPosition(MapPage page, MapCanvasTransform transform, MapPlayerMarker marker) {
+        var min = transform.toScreen(new MapPoint(0, 0)); var max = transform.toScreen(new MapPoint(page.width(), page.height()));
+        var position = transform.toScreen(marker.position());
+        double insetX = Math.min(8, (max.x() - min.x()) / 2), insetY = Math.min(8, (max.y() - min.y()) / 2);
+        return new MapPoint(Math.clamp(position.x(), min.x() + insetX, max.x() - insetX),
+            Math.clamp(position.y(), min.y() + insetY, max.y() - insetY));
     }
 
     private static void label(GuiGraphicsExtractor graphics, MapCanvasTransform transform, MapElement element, MapPoint top, MapPoint bottom) {
@@ -117,7 +128,7 @@ public final class MapCanvasRenderer {
         }
     }
 
-    private static void line(GuiGraphicsExtractor graphics, MapPoint a, MapPoint b, int color) {
+    static void line(GuiGraphicsExtractor graphics, MapPoint a, MapPoint b, int color) {
         var clip = graphics.scissorStack.peek();
         if (clip == null) return;
         // Clip in double precision before stepping. Geographic overlays can be far off-page.

@@ -14,6 +14,27 @@ import net.methanium.veiled.world.WorldTemplateStore;
 
 class MapSaveRecoveryTest {
     @TempDir Path root;
+
+    @Test void metadataRecoveryNeverDeletesSharedArtifacts() throws Exception {
+        for (boolean committed : new boolean[] {false, true}) {
+            var fixture = new Fixture(root.resolve(Boolean.toString(committed)));
+            var previous = MapStoreTest.map("village", 1);
+            fixture.maps.save(previous); fixture.publish(1);
+            fixture.acoustics.save("village", 1, net.methanium.veiled.acoustic.AcousticTestGrid.topology(
+                new net.methanium.veiled.acoustic.AcousticGrid(0, 0, 0, 0, 0, 0)));
+            var draft = MapDraft.from(previous); draft.setDisplayName("Updated settings");
+            var next = draft.build(2).withArtifactRevision(1);
+            fixture.transactions.write(new MapSaveTransaction(next.id(), next.worldTemplateId(), 2, next,
+                MapSaveTransaction.SaveKind.PUBLISHED, MapSaveTransaction.Stage.PREPARED));
+            if (committed) fixture.maps.save(next);
+            fixture.recover();
+            assertTrue(fixture.templates.exists("village", 1));
+            assertTrue(fixture.acoustics.exists("village", 1));
+            assertFalse(fixture.templates.exists("village", 2));
+            org.junit.jupiter.api.Assertions.assertEquals(committed ? next : previous, fixture.maps.require("village"));
+            assertTrue(fixture.transactions.loadAll().isEmpty());
+        }
+    }
     @Test void requiredMatchVariantIsIndependentOfNavigation() throws Exception {
         var fixture = new Fixture(root);
         var map = MapStoreTest.map("village", 1);

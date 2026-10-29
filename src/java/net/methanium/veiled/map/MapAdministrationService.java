@@ -31,11 +31,11 @@ public final class MapAdministrationService {
         return editor().createMap(admin, id, templateId, radius);
     }
     public MapDraft create(ServerPlayer admin, String id, String templateId,
-            CircularPlayArea playArea, PositionRegion daySpawn) {
+            PlayArea playArea, PositionRegion daySpawn) {
         return editor().createMap(admin, id, templateId, playArea, daySpawn);
     }
     public MapDraft create(ServerPlayer admin, MapDraft draft) { return editor().createMap(admin, draft); }
-    public MapDraft create(ServerPlayer admin, String id, String templateId, CircularPlayArea area,
+    public MapDraft create(ServerPlayer admin, String id, String templateId, PlayArea area,
             VerticalPlayBounds bounds, PositionRegion spawn) {
         return editor().createMap(admin, id, templateId, area, bounds, spawn);
     }
@@ -90,6 +90,7 @@ public final class MapAdministrationService {
         editor().setVerticalTolerance(admin, target, tolerance);
     }
     public void refreshWorldValidation() { editor.refreshWorldValidation(); }
+    public void tickWorldBrush() { editor.tickWorldBrush(); }
 
     public MapDraft draft(UUID administrator) {
         return findDraft(administrator);

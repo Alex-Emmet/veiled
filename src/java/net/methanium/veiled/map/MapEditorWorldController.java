@@ -121,7 +121,7 @@ public final class MapEditorWorldController {
         }
         if (worlds.templateState(definition, net.methanium.veiled.world.WorldPurpose.EDIT) != net.methanium.veiled.world.WorldState.AVAILABLE) {
             throw VeiledOperationException.translated("error.veiled.map.missing_template",
-                mapId, definition.worldTemplateId() + "@" + definition.revision());
+                mapId, definition.worldTemplateId() + "@" + definition.artifactRevision());
         }
         workspace = maps.reserveWorkspace(definition);
         try {
@@ -202,7 +202,7 @@ public final class MapEditorWorldController {
         runtimes.bind(editor.getUUID(), runtime, workspaceId);
         try {
             maps.create(editor, mapId, initial.worldTemplateId(),
-                new CircularPlayArea(spawn.x(), spawn.z(), initial.playArea().radius()),
+                initial.playArea().translated(spawn.x() - initial.playArea().centerX(), spawn.z() - initial.playArea().centerZ()),
                 initialVerticalBounds(spawn, runtime.level()), spawn);
         } catch (RuntimeException failure) {
             runtimes.remove(editor.getUUID(), runtime);
@@ -369,7 +369,7 @@ public final class MapEditorWorldController {
         return beginSave(editor, definition, MapSaveTransaction.SaveKind.PUBLISHED, true);
     }
 
-    private CompletableFuture<Void> beginSave(ServerPlayer editor, MapDefinition definition, MapSaveTransaction.SaveKind kind, boolean exitAfterSave) {
+    private CompletableFuture<Void> beginSave(ServerPlayer editor, MapDefinition proposed, MapSaveTransaction.SaveKind kind, boolean exitAfterSave) {
         long publicationStarted = System.nanoTime();
         var workspace = maps.workspaceFor(editor.getUUID());
         workspace.beginSave();
@@ -378,39 +378,46 @@ public final class MapEditorWorldController {
         RuntimeMap runtime = workspace.runtime();
         var status = maps.status(editor.getUUID());
         long worldRevision = runtimes.worldRevision(runtime);
+        var previous = repository.getEditable(proposed.id());
+        var published = repository.get(proposed.id());
+        boolean metadataOnly = workspace.document().persisted() && previous != null
+            && previous.revision() == workspace.document().baseMapRevision()
+            && proposed.revision() > previous.revision()
+            && !workspace.hasWorldChanges(worldRevision) && proposed.sameGeometryAs(previous)
+            && (kind == MapSaveTransaction.SaveKind.DRAFT || published != null
+                && previous.artifactRevision() == published.artifactRevision()
+                && proposed.sameGeometryAs(published) && worlds.hasCompiledAcoustics(published));
+        var definition = proposed.withArtifactRevision(metadataOnly ? previous.artifactRevision() : proposed.revision());
         var request = new MapSaveRequest(id, editor.getUUID(), status.draftRevision(), worldRevision, definition,
             kind, exitAfterSave);
         var save = new PendingMapSave(request, runtime);
         pendingSaves.put(id, save);
         try {
-            workspace.saveStage(EditorSaveState.CAPTURING);
-            save.compilation = kind == MapSaveTransaction.SaveKind.DRAFT ? CompletableFuture.completedFuture(null)
+            workspace.saveStage(metadataOnly ? EditorSaveState.COMMITTING : EditorSaveState.CAPTURING);
+            save.compilation = metadataOnly || kind == MapSaveTransaction.SaveKind.DRAFT ? CompletableFuture.completedFuture(null)
                 : worlds.compileEditorAcoustics(runtime, definition,
                     net.methanium.veiled.acoustic.AcousticCompilationKey.publication(runtime.runtimeId(), status.draftRevision(), worldRevision));
             save.result = save.compilation.thenComposeAsync(topology -> {
                 if (pendingSaves.get(id) != save) throw VeiledOperationException.translated("error.veiled.map.save_cancelled");
                 requireSaveStillCurrent(request);
-                if (kind == MapSaveTransaction.SaveKind.PUBLISHED) {
+                if (kind == MapSaveTransaction.SaveKind.PUBLISHED && !metadataOnly) {
                     long start = System.nanoTime();
                     var report = new net.methanium.veiled.acoustic.AcousticMapValidator().validate(definition, topology);
                     if (!report.valid()) throw new net.methanium.veiled.map.validation.MapCompilationException(report.issues());
                     workspace.clearCompilationIssues();
                     net.methanium.veiled.Veiled.LOGGER.info("Map {} validation completed in {} ms", definition.id(), (System.nanoTime() - start) / 1_000_000.0);
                 }
-                workspace.saveStage(EditorSaveState.FLUSHING);
+                if (!metadataOnly) workspace.saveStage(EditorSaveState.FLUSHING);
                 Runnable commit = () -> {
                     workspace.saveStage(EditorSaveState.COMMITTING);
                     requireSaveStillCurrent(request);
-                    maps.commitCheckpoint(workspace.id(), definition, false);
+                    maps.commitCheckpoint(workspace.id(), definition, kind == MapSaveTransaction.SaveKind.DRAFT);
                 };
-                var result = kind == MapSaveTransaction.SaveKind.PUBLISHED
+                var result = metadataOnly ? revisionCommitter.commitMetadataAsync(definition, kind, commit)
+                    : kind == MapSaveTransaction.SaveKind.PUBLISHED
                     ? revisionCommitter.commitPublishedAsync(runtime, definition, topology, commit)
-                    : revisionCommitter.commitDraftAsync(runtime, definition, () -> {
-                        workspace.saveStage(EditorSaveState.COMMITTING);
-                        requireSaveStillCurrent(request);
-                        maps.commitCheckpoint(workspace.id(), definition, true);
-                    });
-                workspace.saveStage(EditorSaveState.COPYING);
+                    : revisionCommitter.commitDraftAsync(runtime, definition, commit);
+                if (!metadataOnly) workspace.saveStage(EditorSaveState.COPYING);
                 return result;
             }, server);
             save.result = save.result.whenCompleteAsync((ignored, failure) -> {

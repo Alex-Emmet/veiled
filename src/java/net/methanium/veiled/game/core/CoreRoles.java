@@ -49,7 +49,8 @@ public final class CoreRoles {
         villager("investigator", scores(1, 4, 3), "investigator_info");
         villager("chef", scores(1, 4, 4), "chef_info");
         villager("empath", scores(1, 4, 3), "empath_info");
-        villager("fortune_teller", scores(2, 4, 3), "fortune_teller_setup", "fortune_teller_info");
+        constrainedVillager("fortune_teller", scores(2, 4, 3), List.of("fortune_teller_setup", "fortune_teller_info"),
+            net.methanium.veiled.game.role.RoleSetupConstraints.otherRegistrations(1, identity -> identity.team() == Team.GOOD));
         villager("undertaker", scores(1, 4, 3), "undertaker_info");
         villager("monk", scores(2, 4, 4), "monk_protect");
         villager("ravenkeeper", scores(1, 4, 3), "ravenkeeper_info");
@@ -61,8 +62,8 @@ public final class CoreRoles {
             List.of(), List.of(RoleModifierBinding.aliveOnly("mayor_interceptor", mayorInterceptor())), List.of(), List.of(),
             RoleSetupHooks.NONE, List.of(CoreAdditionalRoleRules.MAYOR_NO_EXECUTION),
             List.of(CoreAdditionalRoleRules.MAYOR_FINAL_THREE_HOLD));
-        villager("grandmother", scores(1, 4, 3), List.of("grandmother_setup", "grandmother_death"),
-            RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
+        constrainedVillager("grandmother", scores(1, 4, 3), List.of("grandmother_setup", "grandmother_death"),
+            net.methanium.veiled.game.role.RoleSetupConstraints.otherRegistrations(1, identity -> identity.team() == Team.GOOD));
         villager("gambler", scores(2, 4, 3), "gambler_guess");
         villager("oracle", scores(1, 4, 3), "oracle_info");
         villager("clockmaker", scores(1, 3, 3), "clockmaker_info");
@@ -322,6 +323,13 @@ public final class CoreRoles {
             RoleSetupHooks.NONE, List.of(), List.of()).withSetupConstraints(constraints));
     }
 
+    private static void constrainedVillager(String id, RoleScores scores, List<String> abilities,
+            net.methanium.veiled.game.role.RoleSetupConstraint... constraints) {
+        RoleRegistry.register(new RoleDefinition(id, text(id), Team.GOOD, RoleArchetype.VILLAGER,
+            abilities, RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), scores,
+            RoleSetupHooks.NONE, List.of(), List.of()).withSetupConstraints(constraints));
+    }
+
     private static void villager(String id, RoleScores scores, List<String> abilities, RosterModifier modifier,
             List<RoleModifierBinding<VoteModifier>> votes, List<RoleModifierBinding<DeathInterceptor>> deaths,
             List<RoleModifierBinding<RegistrationModifier>> registrations,
@@ -364,7 +372,7 @@ public final class CoreRoles {
         instigator(id, scores, RosterModifiers.NONE, List.of(), abilities);
     }
 
-    private static void instigatorWithoutStandardFinalThree(String id, RoleScores scores,
+    static void instigatorWithoutStandardFinalThree(String id, RoleScores scores,
             List<RoleWinRule> winRules, String... abilities) {
         registerInstigator(id, scores, RosterModifiers.NONE, List.of(), winRules, List.of(), RoleSetupHooks.NONE, abilities);
     }

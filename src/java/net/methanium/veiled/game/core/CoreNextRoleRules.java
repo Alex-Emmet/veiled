@@ -21,8 +21,8 @@ public final class CoreNextRoleRules {
     private CoreNextRoleRules() {}
 
     public static void initialize() {
-        CoreRoles.instigator("hitman", new RoleScores(3, 2, -1), RosterModifiers.NONE, List.of(),
-            List.of(hitmanWin()), List.of(), RoleSetupHooks.NONE, "hitman_kill", "hitman_progress");
+        CoreRoles.instigatorWithoutStandardFinalThree("hitman", new RoleScores(3, 2, -1),
+            List.of(hitmanWin()), "hitman_kill", "hitman_progress");
         CoreRoles.instigator("hunter", new RoleScores(4, 3, -1), RosterModifiers.NONE, List.of(),
             List.of(hunterWin()), List.of(), hunterSetup(), "hunter_guess");
         CoreRoles.instigator("devourer", new RoleScores(2, 1, -1), RosterModifiers.NONE, List.of(),

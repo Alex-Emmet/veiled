@@ -36,6 +36,14 @@ public final class RoleCapabilities {
             case SELECTS_NIGHT_TARGETS -> role.abilityIds().stream().map(content::ability)
                 .anyMatch(ability -> ability.trigger() == AbilityTrigger.ACTIVE_NIGHT
                     && ability.targetSpec().maximumPlayers() > 0) || declared(role, capability);
+            case HAS_ACTIVE_NIGHT_SELECTION -> role.abilityIds().stream().map(content::ability)
+                .anyMatch(ability -> ability.trigger() == AbilityTrigger.ACTIVE_NIGHT
+                    && (ability.targetSpec().maximumPlayers() > 0
+                        || ability.choiceRequirement() != net.methanium.veiled.game.ability.ChoiceRequirement.OPTIONAL));
+            case SELECTS_OTHER_PLAYER_AT_NIGHT -> role.abilityIds().stream().map(content::ability)
+                .anyMatch(ability -> ability.trigger() == AbilityTrigger.ACTIVE_NIGHT
+                    && ability.targetSpec().maximumPlayers() > 0
+                    && !ability.targetSpec().allowSelf()) || declared(role, capability);
             default -> declared(role, capability);
         };
     }

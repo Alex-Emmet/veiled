@@ -1,6 +1,6 @@
 package net.methanium.veiled.map;
 
-public record CircularPlayArea(double centerX, double centerZ, double radius) {
+public record CircularPlayArea(double centerX, double centerZ, double radius) implements PlayArea {
     public CircularPlayArea {
         if (!Double.isFinite(centerX) || !Double.isFinite(centerZ) || !Double.isFinite(radius)) {
             throw new IllegalArgumentException("Play area values must be finite");
@@ -25,4 +25,6 @@ public record CircularPlayArea(double centerX, double centerZ, double radius) {
         double dz = Math.clamp(centerZ, minZ, minZ + 16) - centerZ;
         return dx * dx + dz * dz <= radius * radius;
     }
+    public Bounds2D bounds() { return new Bounds2D(centerX - radius, centerZ - radius, centerX + radius, centerZ + radius); }
+    public PlayArea translated(double dx, double dz) { return new CircularPlayArea(centerX + dx, centerZ + dz, radius); }
 }

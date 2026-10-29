@@ -18,7 +18,7 @@ public final class AcousticSnapshotCapture {
     private final Map<Long, AcousticSectionSnapshot> previous;
     private final java.util.Set<Long> dirty;
 
-    public AcousticSnapshotCapture(ServerLevel level, AcousticGrid grid, net.methanium.veiled.map.CircularPlayArea area) {
+    public AcousticSnapshotCapture(ServerLevel level, AcousticGrid grid, net.methanium.veiled.map.PlayArea area) {
         this.level = level;
         plan = AcousticSectionPlan.create(grid, area);
         store = net.methanium.veiled.map.EditorWorldMutationTracker.geometry(level);

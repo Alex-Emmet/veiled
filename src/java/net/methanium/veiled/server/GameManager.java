@@ -156,6 +156,7 @@ public final class GameManager {
     public void tick() {
         long tick = server.getTickCount();
         worldHost.tick();
+        mapAdmin.tickWorldBrush();
             editorWorlds.tick();
             if (tick % 40 == 0) mapAdmin.refreshWorldValidation();
             startup.finishPendingMatchStart(tick);

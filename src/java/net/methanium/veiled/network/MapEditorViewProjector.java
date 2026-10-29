@@ -3,7 +3,7 @@ package net.methanium.veiled.network;
 import java.util.List;
 import java.util.stream.IntStream;
 
-import net.methanium.veiled.map.CircularPlayArea;
+import net.methanium.veiled.map.PlayArea;
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.MapEditorStatus;
 import net.methanium.veiled.map.PlayerSlot;
@@ -50,8 +50,8 @@ public final class MapEditorViewProjector {
         return new MapEditorRegionView(value.x(), value.y(), value.z(), value.radius(), value.yaw(), value.pitch(), value.target().verticalTolerance());
     }
 
-    private static MapEditorAreaView area(CircularPlayArea value) {
+    private static MapEditorAreaView area(PlayArea value) {
         if (value == null) return null;
-        return new MapEditorAreaView(value.centerX(), value.centerZ(), value.radius());
+        return new MapEditorAreaView(value);
     }
 }

@@ -6,7 +6,7 @@ import net.methanium.veiled.map.cartography.CartographyDefinition;
 
 public record MapDraftState(
     String displayName,
-    CircularPlayArea playArea,
+    PlayArea playArea,
     VerticalPlayBounds verticalBounds,
     PositionRegion daySpawn,
     List<PlayerSlot> playerSlots,

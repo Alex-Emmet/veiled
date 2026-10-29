@@ -49,6 +49,7 @@ public final class CartographyNetworking {
         client.register(CartographyEditorFragmentPayload.TYPE, CartographyEditorFragmentPayload.CODEC);
         client.register(CartographyEditorDeltaPayload.TYPE, CartographyEditorDeltaPayload.CODEC);
         client.register(CartographyEditorAckPayload.TYPE, CartographyEditorAckPayload.CODEC);
+        client.register(WorldBrushStatePayload.TYPE, WorldBrushStatePayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(CartographyRequestPayload.TYPE, CartographyRequestPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(CartographyEditorSnapshotRequestPayload.TYPE, CartographyEditorSnapshotRequestPayload.CODEC);
     }

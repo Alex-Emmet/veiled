@@ -24,13 +24,9 @@ class SynergyIssueTextTest {
         var rules = RoleSynergyRules.forContext(new RoleSynergyContext(content, configuration, values));
         var codes = new java.util.HashSet<String>();
         for (var rule : rules) {
-            for (var certainty : SynergyCertainty.values()) {
-                if (certainty == SynergyCertainty.POSSIBLE
-                        && (rule.kind() == RoleSynergyKind.PREDICTABLE_INFORMATION
-                            || rule.mechanicId().equals("no_other_good"))) continue;
-                codes.add(new RoleSynergyIssue(
-                    rule.affectedRoleId(), rule.mechanicId(), rule.kind(), certainty).code());
-            }
+            if (rule.producerRoleIds().isEmpty()) continue;
+            codes.add(new RoleSynergyIssue(rule.affectedRoleId(), rule.mechanicId(), rule.kind(),
+                SynergyCertainty.GUARANTEED).code());
         }
         codes.add("roster.synergy.minimum_players.unusable.guaranteed");
         for (var certainty : SynergyCertainty.values())

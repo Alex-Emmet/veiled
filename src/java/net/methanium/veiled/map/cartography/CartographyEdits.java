@@ -40,6 +40,38 @@ public final class CartographyEdits {
         return new MapPage(page.id(), name, page.width(), page.height(), page.projection(), page.drawing(), page.hotspots(), page.worldRegions());
     }
 
+    public static CartographyDefinition resize(CartographyDefinition book, net.methanium.veiled.map.MapEditorAction.SetPageDimensions action) {
+        var page = requirePage(book, action.pageId());
+        int width = action.width(), height = action.height();
+        if (width < 1 || height < 1 || width > CartographyLimits.PAGE_DIMENSION || height > CartographyLimits.PAGE_DIMENSION)
+            throw new IllegalArgumentException("Page dimensions must be between 1 and 8192");
+        if (action.mode() == net.methanium.veiled.map.MapEditorAction.SetPageDimensions.Mode.PRESERVE)
+            return replacePage(book, new MapPage(page.id(), page.displayName(), width, height, page.projection(), page.drawing(), page.hotspots(), page.worldRegions()));
+        boolean resample = action.mode() == net.methanium.veiled.map.MapEditorAction.SetPageDimensions.Mode.RESAMPLE;
+        double sx = resample ? width / (double) page.width() : 1, sy = resample ? height / (double) page.height() : 1;
+        UnaryOperator<MapPoint> point = p -> new MapPoint(p.x() * sx, p.y() * sy);
+        var elements = page.drawing().elements().stream().map(element -> {
+            var label = (MapElement.Label) element;
+            return (MapElement) new MapElement.Label(label.id(), point.apply(label.position()), label.text(), label.color());
+        }).filter(element -> { var p = ((MapElement.Label) element).position(); return p.x() <= width && p.y() <= height; }).toList();
+        var hotspots = page.hotspots().stream().map(h -> new MapHotspot(h.id(), h.label(), h.polygon().stream().map(point).toList(), h.priority(), h.action()))
+            .filter(h -> h.polygon().stream().allMatch(p -> p.x() <= width && p.y() <= height)).toList();
+        var projection = page.projection();
+        if (resample) projection = new MapProjection(projection.originX(), projection.originZ(), projection.offsetX() * sx, projection.offsetY() * sy,
+            projection.scaleX() * sx, projection.scaleY() * sy, projection.shearX() * sx, projection.shearY() * sy);
+        var resized = new MapPage(page.id(), page.displayName(), width, height, projection,
+            new MapDrawing(page.drawing().pixels().resize(width, height, sx, sy), elements), hotspots, page.worldRegions());
+        var next = replacePage(book, resized);
+        // Arrival points on every referring page must follow the resized destination.
+        return new CartographyDefinition(next.basePageId(), next.automaticPageSelection(), next.fallback(), next.pages().stream().map(source -> hotspots(source,
+            source.hotspots().stream().map(h -> {
+                if (!(h.action() instanceof MapHotspotAction.OpenPage link) || !link.pageId().equals(page.id())) return h;
+                var focus = point.apply(link.focus());
+                focus = new MapPoint(Math.clamp(focus.x(), 0, width), Math.clamp(focus.y(), 0, height));
+                return new MapHotspot(h.id(), h.label(), h.polygon(), h.priority(), new MapHotspotAction.OpenPage(link.pageId(), focus));
+            }).toList())).toList());
+    }
+
     public static MapPage projection(MapPage page, MapProjection value) {
         return new MapPage(page.id(), page.displayName(), page.width(), page.height(), value, page.drawing(), page.hotspots(), page.worldRegions());
     }

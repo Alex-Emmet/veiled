@@ -11,14 +11,15 @@ public final class NavigationSurfaceScanner {
     static NavigationColumnIndex scan(CapturedMapGeometry geometry, NavigationCollisionSnapshot collision) {
         var result = new NavigationColumnIndex();
         var area = geometry.definition().playArea();
+        var bounds = area.bounds();
         for (long key : geometry.sections().keySet().stream().sorted().toList()) {
             if (Thread.currentThread().isInterrupted()) throw new CancellationException();
             var section = SectionPos.of(key);
             geometry.sections().get(key).forEachState((x, y, z, raw) -> {
                 if (raw.isAir()) return;
                 var pos = new BlockPos(section.minBlockX() + x, section.minBlockY() + y, section.minBlockZ() + z);
-                if (pos.getX() + 2 < area.centerX() - area.radius() || pos.getX() - 1 > area.centerX() + area.radius()
-                        || pos.getZ() + 2 < area.centerZ() - area.radius() || pos.getZ() - 1 > area.centerZ() + area.radius()) return;
+                if (pos.getX() + 2 < bounds.minX() || pos.getX() - 1 > bounds.maxX()
+                        || pos.getZ() + 2 < bounds.minZ() || pos.getZ() - 1 > bounds.maxZ()) return;
                 for (var box : collision.supportShapes(pos)) {
                     if (box.maxY < geometry.getMinY() + .01 || box.maxY > geometry.getMinY() + geometry.getHeight() - 1.81) continue;
                     // A player's support box extends .3 blocks beyond its center. Include boundary samples.

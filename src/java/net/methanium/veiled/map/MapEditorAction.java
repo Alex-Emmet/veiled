@@ -5,14 +5,23 @@ import net.methanium.veiled.map.cartography.*;
 
 public sealed interface MapEditorAction {
     record CreateMap() implements MapEditorAction {}
+    record StartWorldBrush(String pageId, int color, int diameter, boolean outline, boolean restrictY, int minY, int maxY) implements MapEditorAction {}
+    record ControlWorldBrush(Command command) implements MapEditorAction {
+        public enum Command { PAUSE, CONTINUE, FINISH, CLOSE, DISCARD }
+    }
     record DisableMap() implements MapEditorAction {}
-    record AddPage(String pageId, String displayName) implements MapEditorAction {}
+    record AddPage(String pageId, String displayName, int width, int height, MapProjection projection) implements MapEditorAction {
+        public AddPage(String pageId, String displayName) { this(pageId, displayName, 0, 0, null); }
+    }
     record RemovePage(String pageId) implements MapEditorAction {}
     record RenamePage(String pageId, String name) implements MapEditorAction {}
     record SetBasePage(String pageId) implements MapEditorAction {}
     record SetMapSettings(boolean automaticSelection, CartographyDefinition.PageFallback fallback) implements MapEditorAction {}
     record SetPageProjection(String pageId, MapProjection projection) implements MapEditorAction {}
-    record SetPageDimensions(String pageId, int width, int height) implements MapEditorAction {}
+    record SetPageDimensions(String pageId, int width, int height, Mode mode) implements MapEditorAction {
+        public enum Mode { PRESERVE, CROP, RESAMPLE }
+        public SetPageDimensions(String pageId, int width, int height) { this(pageId, width, height, Mode.PRESERVE); }
+    }
     record PaintMapPixels(String pageId, List<PixelSpan> spans) implements MapEditorAction {
         public PaintMapPixels {
             spans = List.copyOf(spans);
@@ -51,6 +60,7 @@ public sealed interface MapEditorAction {
     record AddExecution(double radius) implements MapEditorAction {}
     record RemoveExecution(int index) implements MapEditorAction {}
     record SetPlayAreaRadius(double radius) implements MapEditorAction {}
+    record SetPlayArea(PlayArea area) implements MapEditorAction {}
     record SetPlayAreaCenter() implements MapEditorAction {}
     record SetVerticalBounds(int minY, int maxY) implements MapEditorAction {}
     record SetDisplayName(String name) implements MapEditorAction {}

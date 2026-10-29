@@ -33,6 +33,9 @@ public final class MapPublicationGameTests {
     @GameTest
     public void malformedDoorDiagnosticsBelongToWorkspaceRevisions(GameTestHelper helper) { save(helper, "malformed"); }
 
+    @GameTest
+    public void cartographyAndSettingsReusePublishedGeometry(GameTestHelper helper) { save(helper, "metadata"); }
+
     private static void save(GameTestHelper helper, String scenario) {
         var player = helper.makeMockServerPlayerInLevel();
         boolean malformed = scenario.equals("malformed");
@@ -45,11 +48,18 @@ public final class MapPublicationGameTests {
         var runtimes = new EditorRuntimeRegistry();
         var admin = new MapAdministrationService(new MapEditorService(repository, runtimes), () -> true);
         var compiled = new java.util.concurrent.atomic.AtomicReference<>(new CompletableFuture<AcousticTopology>());
+        var compilations = new java.util.concurrent.atomic.AtomicInteger();
+        var copies = new java.util.concurrent.atomic.AtomicInteger();
         var worlds = (WorldHost) Proxy.newProxyInstance(WorldHost.class.getClassLoader(), new Class<?>[]{WorldHost.class},
             (proxy, method, arguments) -> switch (method.getName()) {
                 case "submitArtifact" -> java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, arguments);
-                case "compileEditorAcoustics" -> compiled.get();
+                case "compileEditorAcoustics" -> { compilations.incrementAndGet(); yield compiled.get(); }
+                case "hasCompiledAcoustics" -> {
+                    var map = (MapDefinition) arguments[0];
+                    yield artifacts.exists(map.worldTemplateId(), map.artifactRevision());
+                }
                 case "publishEditorWorldAsync" -> {
+                    copies.incrementAndGet();
                     var source = Files.createDirectories(root.resolve("source/region"));
                     Files.writeString(source.resolve("r.0.0.mca"), "region");
                     templates.publish(id, 1, source.getParent(), "minecraft:overworld");
@@ -123,7 +133,7 @@ public final class MapPublicationGameTests {
             else compiled.get().completeExceptionally(failure);
         });
         saved.whenComplete((ignored, failure) -> helper.runAfterDelay(1, () -> {
-            boolean valid = scenario.equals("valid") || scenario.equals("definition") || scenario.equals("disconnect");
+            boolean valid = scenario.equals("valid") || scenario.equals("definition") || scenario.equals("disconnect") || scenario.equals("metadata");
             helper.assertTrue((failure == null) == valid, "Only a valid unchanged topology may publish: " + failure);
             helper.assertTrue(templates.exists(id, 1) == valid, "Template publication must match save success");
             helper.assertTrue(artifacts.exists(id, 1) == valid, "Acoustic publication must match save success");
@@ -131,6 +141,40 @@ public final class MapPublicationGameTests {
             helper.assertTrue(templates.matchVariants().exists(id, 1) == valid, "Match template publication must match save success");
             helper.assertTrue((repository.get(id) != null) == valid, "Map definition must commit only after validation");
             helper.assertFalse(controller.hasPendingSave(player.getUUID()), "Completed saves must clear pending state");
+            if (scenario.equals("metadata")) {
+                admin.applyAction(player, admin.status(player.getUUID()).sessionId(), admin.status(player.getUUID()).draftRevision(), new MapEditorAction.CreateMap());
+                admin.setDisplayName(player, "Updated cartography");
+                var defaults = net.methanium.veiled.config.GameConfigBuilder.from(definition.gameDefaults());
+                defaults.morningTicks += 20;
+                admin.setGameDefaults(player, defaults.build());
+                controller.checkpoint(player, admin.prepareSave(player)).thenComposeAsync(nothing -> {
+                    helper.assertTrue(repository.require(id).artifactRevision() == 1, "Cartography save replaced the artifact reference");
+                    admin.setDisplayName(player, "Draft settings");
+                    return controller.checkpointDraft(player, admin.prepareDraftSave(player));
+                }, helper.getLevel().getServer()).thenComposeAsync(nothing -> {
+                    helper.assertTrue(repository.getEditable(id).revision() == 3 && repository.getEditable(id).artifactRevision() == 1,
+                        "Metadata draft must advance its revision and reuse the original world");
+                    return controller.checkpoint(player, admin.prepareSave(player));
+                }, helper.getLevel().getServer()).whenComplete((nothing, metadataFailure) -> helper.runAfterDelay(1, () -> {
+                    helper.assertTrue(metadataFailure == null, "Metadata save failed: " + metadataFailure);
+                    helper.assertTrue(repository.require(id).revision() == 4 && repository.require(id).artifactRevision() == 1,
+                        "Publishing a metadata draft did not preserve artifact reuse");
+                    helper.assertTrue(compilations.get() == 1 && copies.get() == 1, "Metadata edits compiled or copied the world");
+                    helper.assertFalse(templates.exists(id, 2) || templates.exists(id, 3) || templates.exists(id, 4), "Metadata saves created world copies");
+                    helper.assertTrue(artifacts.navigationArtifacts().exists(id, 1), "Metadata save lost existing navigation");
+                    compiled.set(new CompletableFuture<>());
+                    runtimes.markWorldChanged(player.getUUID());
+                    var changedWorld = controller.checkpoint(player, admin.prepareSave(player));
+                    helper.assertTrue(compilations.get() == 2 && !changedWorld.isDone(), "Block changes must still compile geometry");
+                    compiled.get().completeExceptionally(new IllegalStateException("Stop after verifying full-save selection"));
+                    changedWorld.whenComplete((unused, expectedFailure) -> helper.runAfterDelay(1, () -> {
+                        helper.assertTrue(expectedFailure != null && repository.require(id).revision() == 4, "Failed geometry save changed metadata");
+                        admin.cancel(player); runtimes.remove(player.getUUID()); runtimes.released(runtime); player.discard();
+                        helper.succeed();
+                    }));
+                }));
+                return;
+            }
             if (malformed) {
                 var cause = net.methanium.veiled.server.diagnostic.FailureCauses.unwrap(failure);
                 helper.assertTrue(cause instanceof net.methanium.veiled.map.validation.MapCompilationException, "Expected a typed compiler failure");

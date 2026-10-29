@@ -429,7 +429,7 @@ final class WaitingConfigurationCoordinator {
         GameConfig effective = GameConfigResolver.resolve(map.gameDefaults(), waitingConfig.gameOverrides());
         issues.addAll(cachedCompatibility(map, playerCount, effective, mapWorldState(map)).validation().issues());
         if (!manager.worldHost.hasCompiledAcoustics(map)) issues.add(new ValidationIssue(
-            IssueSeverity.ERROR, "map.acoustic.missing", "map", List.of(map.id(), Long.toString(map.revision()))));
+            IssueSeverity.ERROR, "map.acoustic.missing", "map", List.of(map.id(), Long.toString(map.artifactRevision()))));
         return List.copyOf(issues);
     }
 

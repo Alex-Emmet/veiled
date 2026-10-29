@@ -5,10 +5,10 @@ import net.methanium.veiled.network.view.MapEditorAreaView;
 
 record MapOverviewProjection(double centerX, double centerZ, double scale, UiRect bounds) {
     static MapOverviewProjection fit(MapEditorAreaView area, List<MapEditorScreen.Choice> choices, UiRect bounds) {
-        double minX = area == null ? Double.POSITIVE_INFINITY : area.centerX() - area.radius();
-        double maxX = area == null ? Double.NEGATIVE_INFINITY : area.centerX() + area.radius();
-        double minZ = area == null ? Double.POSITIVE_INFINITY : area.centerZ() - area.radius();
-        double maxZ = area == null ? Double.NEGATIVE_INFINITY : area.centerZ() + area.radius();
+        double minX = area == null ? Double.POSITIVE_INFINITY : area.shape().bounds().minX();
+        double maxX = area == null ? Double.NEGATIVE_INFINITY : area.shape().bounds().maxX();
+        double minZ = area == null ? Double.POSITIVE_INFINITY : area.shape().bounds().minZ();
+        double maxZ = area == null ? Double.NEGATIVE_INFINITY : area.shape().bounds().maxZ();
         for (var choice : choices) {
             var region = choice.region();
             if (region == null) continue;

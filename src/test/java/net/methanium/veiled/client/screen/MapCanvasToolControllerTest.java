@@ -57,12 +57,16 @@ class MapCanvasToolControllerTest {
         selection.select(page, new MapPoint(2, 2), 1, false); assertEquals("first", selection.id);
         selection.select(page, new MapPoint(2, 2), 1, true); assertEquals("second", selection.id);
     }
-    @Test void compactLayoutUsesOneReadablePanelAndWideLayoutUsesBoth() {
+    @Test void everyLayoutHonorsPanelVisibility() {
         for (int width : new int[] {320, 480, 699, 700, 1280}) for (int height : new int[] {240, 360, 720}) {
             var layout = CartographyWorkspaceLayout.calculate(width, height, false, true);
             assertTrue(layout.canvas().width() >= 100); assertTrue(layout.canvas().height() > 0);
             assertTrue(layout.inspector().width() >= 150);
-            assertEquals(width >= 700, layout.pages() != null);
+            assertNull(layout.pages());
+            var hidden = CartographyWorkspaceLayout.calculate(width, height, false, false);
+            assertNull(hidden.pages()); assertNull(hidden.inspector());
+            var pages = CartographyWorkspaceLayout.calculate(width, height, true, true);
+            assertNotNull(pages.pages()); assertNull(pages.inspector());
             assertTrue(layout.canvas().bottom() < layout.footer().top());
         }
     }

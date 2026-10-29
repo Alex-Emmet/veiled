@@ -89,6 +89,10 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
                     });
                     throw failure;
                 }
+                context.runOnClient(client -> {
+                    try { checkSnapshotBeforeFirstTick(client); }
+                    catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+                });
                 context.waitTick();
                 context.runOnClient(client -> {
                     var screen = client.gui.screen();
@@ -112,6 +116,15 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
                 });
                 context.runOnClient(client -> client.gui.toastManager().clear());
                 context.waitTick(); context.takeScreenshot("cartography-editor");
+                context.runOnClient(client -> click(client.gui.screen(), "screen.veiled.cartography.pick_color"));
+                context.waitTick(); context.takeScreenshot("cartography-color-picker");
+                context.runOnClient(client -> {
+                    var screen = client.gui.screen();
+                    var hex = screen.children().stream().filter(EditBox.class::isInstance).map(EditBox.class::cast).findFirst().orElseThrow();
+                    hex.setValue("#493426");
+                    click(screen, "screen.veiled.cartography.apply");
+                    if (!(client.gui.screen() instanceof MapCanvasEditorScreen)) throw new AssertionError("Color picker did not return to the persistent workspace");
+                });
                 context.waitFor(client -> !CartographyEditClient.pending());
                 context.runOnClient(client -> {
                     click(client.gui.screen(), "screen.veiled.map.pages");
@@ -210,6 +223,23 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
     private static void pressG(Minecraft client) {
         KeyMapping.click(InputConstants.getKey(new KeyEvent(InputConstants.KEY_G, 0, 0)));
         ClientTickEvents.END_CLIENT_TICK.invoker().onEndTick(client);
+    }
+    private static void checkSnapshotBeforeFirstTick(Minecraft client) throws ReflectiveOperationException {
+        var snapshot = ClientMapEditorState.class.getDeclaredField("cartography");
+        snapshot.setAccessible(true);
+        var book = snapshot.get(null); var previous = client.gui.screen();
+        try {
+            snapshot.set(null, null);
+            var loading = new MapCanvasEditorScreen();
+            client.gui.setScreen(loading);
+            // Deliver the document after init, then render without an intervening screen tick.
+            snapshot.set(null, book);
+            var graphics = new net.minecraft.client.gui.GuiGraphicsExtractor(client,
+                new net.minecraft.client.renderer.state.gui.GuiRenderState(), 0, 0);
+            loading.extractRenderState(graphics, 0, 0, 0);
+        } finally {
+            snapshot.set(null, book); client.gui.setScreen(previous);
+        }
     }
     private static MouseButtonEvent mouse(double x, double y, int button) { return new MouseButtonEvent(x, y, new MouseButtonInfo(button, 0)); }
     private static void click(Screen screen, String key) {

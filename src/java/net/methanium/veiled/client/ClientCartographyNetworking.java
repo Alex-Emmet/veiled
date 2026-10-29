@@ -14,6 +14,8 @@ public final class ClientCartographyNetworking {
     private static final WorldIoExecutor worker = new WorldIoExecutor("Veiled-Cartography", 2);
     private ClientCartographyNetworking() {}
     public static void register() {
+        ClientPlayNetworking.registerGlobalReceiver(WorldBrushStatePayload.TYPE,
+            (payload, context) -> context.client().execute(() -> ClientWorldBrushState.receive(payload)));
         ClientPlayNetworking.registerGlobalReceiver(CartographyManifestPayload.TYPE,
             (payload, context) -> context.client().execute(() -> ClientCartographyState.receive(payload)));
         ClientPlayNetworking.registerGlobalReceiver(CartographyFragmentPayload.TYPE,

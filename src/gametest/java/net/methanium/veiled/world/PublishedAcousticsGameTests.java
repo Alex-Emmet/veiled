@@ -56,7 +56,10 @@ public final class PublishedAcousticsGameTests {
                         helper.assertTrue(templates.matchVariants().validate(id, 1, true).valid(), "Match variant must have a valid manifest");
                          helper.assertTrue(artifacts.navigationArtifacts().exists(id, 1) == (mode != net.methanium.veiled.navigation.NavigationPublicationMode.DISABLED), "Navigation durability follows publication mode independently of sharing");
                         helper.assertTrue(editor.level().getBlockState(marker).is(net.methanium.veiled.block.VeiledBlocks.ROOM_BORDER), "Editor markers must remain intact");
-                        return host.createMatchWorldAsync(map, MatchId.create()).thenCompose(runtime -> {
+                         var metadata = MapDraft.from(map).build(2).withArtifactRevision(1);
+                         return host.createMatchWorldAsync(metadata, MatchId.create()).thenCompose(runtime -> {
+                             helper.assertTrue(runtime.definition().revision() == 2 && runtime.definition().artifactRevision() == 1,
+                                 "Runtime clone lost the metadata-only artifact reference");
                             // Inspect the clone before prepareMatchWorld can run any compatibility cleanup.
                             return new WorldPreparationService().prepareMatch(runtime.level(), map).future().thenCompose(loaded -> {
                                 try { helper.assertTrue(runtime.level().getBlockState(marker).isAir(), "Template clone must already omit markers before preparation"); }
@@ -69,7 +72,7 @@ public final class PublishedAcousticsGameTests {
                              helper.assertTrue((transfer != null) == (sharing && mode != net.methanium.veiled.navigation.NavigationPublicationMode.DISABLED), "Sharing controls runtime transfer only");
                              host.release(prepared.world());
                              artifacts.navigationArtifacts().delete(id, 1);
-                             return host.createMatchWorldAsync(map, MatchId.create()).thenCompose(host::prepareMatchWorld).thenAccept(warm -> {
+                              return host.createMatchWorldAsync(metadata, MatchId.create()).thenCompose(host::prepareMatchWorld).thenAccept(warm -> {
                                  helper.assertTrue(warm.navigation() == transfer, "Warm startup reuses the exact transfer without reading or encoding");
                                  host.release(warm.world()); host.release(editor);
                              });

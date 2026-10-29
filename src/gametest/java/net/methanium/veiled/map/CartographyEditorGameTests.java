@@ -54,6 +54,39 @@ public final class CartographyEditorGameTests {
             try { apply(service, first, new MapEditorAction.RemovePage("bridge")); helper.fail("Deleted a page with incoming links"); }
             catch (VeiledOperationException expected) {}
             helper.assertTrue(service.status(first.getUUID()).draftRevision() == revision, "Rejected action changed revision");
+            var beforeBrush = service.status(first.getUUID()).definition().cartography();
+            apply(service, first, new MapEditorAction.StartWorldBrush("base", 0xFF123456, 3, true, false, 0, 0));
+            var identity = new net.minecraft.server.players.NameAndId(first.getGameProfile());
+            helper.getLevel().getServer().getPlayerList().op(identity,
+                Optional.of(net.minecraft.server.permissions.LevelBasedPermissionSet.MODERATOR), Optional.empty());
+            var position = first.position();
+            try {
+                first.setPos(position.x() + 8, position.y() + 10, position.z());
+                service.tickWorldBrush();
+            } finally {
+                first.setPos(position.x(), position.y(), position.z());
+                helper.getLevel().getServer().getPlayerList().deop(identity);
+            }
+            apply(service, first, new MapEditorAction.ControlWorldBrush(MapEditorAction.ControlWorldBrush.Command.PAUSE));
+            helper.assertTrue(service.status(first.getUUID()).draftRevision() == revision, "Recording changed the shared draft");
+            apply(service, first, new MapEditorAction.ControlWorldBrush(MapEditorAction.ControlWorldBrush.Command.CLOSE));
+            helper.assertTrue(service.status(first.getUUID()).draftRevision() == revision + 1, "Finish was not exactly one mutation");
+            var painted = service.status(first.getUUID()).definition().cartography().page("base").drawing().pixels();
+            var projected = beforeBrush.page("base").projection().project(position.x() + 8, position.z());
+            helper.assertTrue(painted.sample((int) Math.floor(projected.x()), (int) Math.floor(projected.y())) == 0xFF123456,
+                "World brush did not interpolate X/Z while ignoring the Y change");
+            apply(service, first, new MapEditorAction.Undo());
+            helper.assertTrue(service.status(first.getUUID()).definition().cartography().equals(beforeBrush), "One undo did not restore the pre-brush document");
+            apply(service, first, new MapEditorAction.StartWorldBrush("base", 0xFF123456, 1, false, false, 0, 0));
+            apply(service, first, new MapEditorAction.ControlWorldBrush(MapEditorAction.ControlWorldBrush.Command.DISCARD));
+            helper.assertTrue(service.status(first.getUUID()).definition().cartography().equals(beforeBrush), "Discard changed the document");
+            apply(service, first, new MapEditorAction.StartWorldBrush("base", 0xFF123456, 1, false, false, 0, 0));
+            apply(service, second, new MapEditorAction.RenamePage("base", "Concurrent change"));
+            try {
+                apply(service, first, new MapEditorAction.ControlWorldBrush(MapEditorAction.ControlWorldBrush.Command.FINISH));
+                helper.fail("World brush overwrote a concurrent edit");
+            } catch (IllegalArgumentException expected) {}
+            apply(service, first, new MapEditorAction.ControlWorldBrush(MapEditorAction.ControlWorldBrush.Command.DISCARD));
             for (boolean abandon : new boolean[] {false, true}) {
                 apply(service, first, new MapEditorAction.CaptureMapCorner("base", "capture", true, 0, "Capture"));
                 if (abandon) service.abandon(first.getUUID()); else service.cancel(first);

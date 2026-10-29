@@ -150,14 +150,12 @@ public final class MapEditorViewCodec {
     private static void writeArea(RegistryFriendlyByteBuf buffer, MapEditorAreaView area) {
         buffer.writeBoolean(area != null);
         if (area == null) return;
-        buffer.writeDouble(area.centerX());
-        buffer.writeDouble(area.centerZ());
-        buffer.writeDouble(area.radius());
+        PlayAreaCodec.write(buffer, area.shape());
     }
 
     private static MapEditorAreaView readArea(RegistryFriendlyByteBuf buffer) {
         if (!buffer.readBoolean()) return null;
-        return new MapEditorAreaView(buffer.readDouble(), buffer.readDouble(), buffer.readDouble());
+        return new MapEditorAreaView(PlayAreaCodec.read(buffer));
     }
 
     private static int readSize(RegistryFriendlyByteBuf buffer) {

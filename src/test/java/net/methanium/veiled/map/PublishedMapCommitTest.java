@@ -12,6 +12,28 @@ import net.methanium.veiled.world.WorldHost;
 class PublishedMapCommitTest {
     @TempDir Path root;
 
+    @Test void metadataCommitAdvancesRevisionWithoutTouchingWorldsOrCompiledArtifacts() {
+        var artifacts = new AcousticArtifactStore(root.resolve("acoustics"));
+        var transactions = new MapSaveTransactionStore(root.resolve("transactions"));
+        var maps = new MapRepository(new MapStore(root.resolve("maps")), new MapValidationService());
+        var previous = MapStoreTest.map("village", 7);
+        maps.save(previous);
+        var draft = MapDraft.from(previous); draft.setDisplayName("Renamed village");
+        var next = draft.build(8).withArtifactRevision(7);
+        assertTrue(next.sameGeometryAs(previous));
+        var worlds = (WorldHost) Proxy.newProxyInstance(WorldHost.class.getClassLoader(), new Class<?>[]{WorldHost.class},
+            (proxy, method, arguments) -> { throw new AssertionError("Metadata save called " + method.getName()); });
+        new MapRevisionCommitter(worlds, artifacts, transactions).commitMetadataAsync(next,
+            MapSaveTransaction.SaveKind.PUBLISHED, () -> {
+                assertEquals(7, transactions.loadAll().getFirst().targetDefinition().artifactRevision());
+                maps.save(next);
+            }).join();
+        assertEquals(next, new MapRepository(new MapStore(root.resolve("maps")), new MapValidationService()).require("village"));
+        assertTrue(transactions.loadAll().isEmpty());
+        draft.setPlayArea(new RectangleArea(-10, -10, 10, 10));
+        assertFalse(draft.build(9).sameGeometryAs(next));
+    }
+
     @Test void publishesTemplateAndAcousticsBeforeMapAndCachesOnlyAfterCommit() {
         var artifacts = new AcousticArtifactStore(root.resolve("acoustics"));
         var transactions = new MapSaveTransactionStore(root.resolve("transactions"));

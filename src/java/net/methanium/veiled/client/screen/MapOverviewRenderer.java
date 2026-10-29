@@ -19,12 +19,25 @@ final class MapOverviewRenderer {
         graphics.enableScissor(bounds.left(), bounds.top(), bounds.right(), bounds.bottom());
         var area = view.playArea();
         if (area != null) {
-            int samples = Math.max(64, Math.min(1024, (int) (area.radius() * projection.scale() * 7)));
-            for (int i = 0; i < samples; i++) {
-                double angle = i * Math.PI * 2 / samples;
-                var point = projection.project(area.centerX() + Math.cos(angle) * area.radius(), area.centerZ() + Math.sin(angle) * area.radius());
-                int x = (int) Math.round(point.centerX()), y = (int) Math.round(point.centerY());
-                graphics.fill(x, y, x + 1, y + 1, 0xFFBFC3CA);
+            if (!(area.shape() instanceof net.methanium.veiled.map.CircularPlayArea)) {
+                var world = area.shape().bounds();
+                var vertices = area.shape() instanceof net.methanium.veiled.map.PolygonArea polygon ? polygon.vertices() : List.of(
+                    new net.methanium.veiled.map.cartography.MapPoint(world.minX(), world.minZ()), new net.methanium.veiled.map.cartography.MapPoint(world.maxX(), world.minZ()),
+                    new net.methanium.veiled.map.cartography.MapPoint(world.maxX(), world.maxZ()), new net.methanium.veiled.map.cartography.MapPoint(world.minX(), world.maxZ()));
+                for (int i = 0; i < vertices.size(); i++) {
+                    var a = projection.project(vertices.get(i).x(), vertices.get(i).y());
+                    var b = projection.project(vertices.get((i + 1) % vertices.size()).x(), vertices.get((i + 1) % vertices.size()).y());
+                    MapCanvasRenderer.line(graphics, new net.methanium.veiled.map.cartography.MapPoint(a.centerX(), a.centerY()),
+                        new net.methanium.veiled.map.cartography.MapPoint(b.centerX(), b.centerY()), 0xFFBFC3CA);
+                }
+            } else {
+                int samples = Math.max(64, Math.min(1024, (int) (area.radius() * projection.scale() * 7)));
+                for (int i = 0; i < samples; i++) {
+                    double angle = i * Math.PI * 2 / samples;
+                    var point = projection.project(area.centerX() + Math.cos(angle) * area.radius(), area.centerZ() + Math.sin(angle) * area.radius());
+                    int x = (int) Math.round(point.centerX()), y = (int) Math.round(point.centerY());
+                    graphics.fill(x, y, x + 1, y + 1, 0xFFBFC3CA);
+                }
             }
             var center = projection.project(area.centerX(), area.centerZ());
             graphics.outline((int) center.centerX() - 2, (int) center.centerY() - 2, 5, 5, 0xFFFFFFFF);
