@@ -257,7 +257,9 @@ public final class GameManager {
         if (active.portalStates() != null && active.portalStates().isNightLocked(pos)) return false;
         if (active.session().phase() != net.methanium.veiled.game.MatchPhase.FREE_DAY) return true;
         if (!active.portalAccess().isProtectedBoundary(pos)) return true;
-        return active.portalAccess().mayOperate(player, pos, openingPosition);
+        return active.portalStates() != null
+            ? active.portalStates().mayOperate(player, pos, active.portalAccess())
+            : active.portalAccess().mayOperate(player, pos, openingPosition);
     }
 
     public boolean knockOnMatchDoor(ServerPlayer player, net.minecraft.core.BlockPos pos) {
@@ -276,6 +278,15 @@ public final class GameManager {
                 || active.portalStates() == null || active.portalAccess() == null)
             return net.minecraft.world.InteractionResult.PASS;
         return active.portalStates().operate(player, hit, active.portalAccess());
+    }
+
+    public net.minecraft.world.InteractionResult useMatchDoorTool(ServerPlayer player,
+            net.minecraft.server.level.ServerLevel level, net.minecraft.world.InteractionHand hand,
+            net.minecraft.world.phys.BlockHitResult hit) {
+        var active = startup.activeMatch;
+        return net.methanium.veiled.server.item.DoorToolService.use(player, level, hand, hit,
+            active == null ? null : active.session(), active == null ? null : active.portalStates(),
+            active == null ? null : active.portalAccess(), active == null ? null : active.runtimeMap().level());
     }
 
     public java.util.Optional<net.methanium.veiled.world.MatchPreparationProgress> matchPreparationProgress() {

@@ -20,6 +20,7 @@ import net.methanium.veiled.game.event.GameEvent;
 public final class DeathService {
     private final GameSession session;
     private long nextBatchId;
+    private long nextDeathSequence;
 
     public DeathService(GameSession session) { this.session = session; }
 
@@ -68,7 +69,8 @@ public final class DeathService {
         for (GamePlayer victim : victims) {
             DeathRequest request = merged.get(victim.id());
             DeathRecord record = new DeathRecord(victim.id(), request.cause(), session.round(),
-                session.phase(), request.sources(), snapshots.get(victim.id()), batchId, livingBefore, livingAfter);
+                session.phase(), request.sources(), snapshots.get(victim.id()), batchId, livingBefore, livingAfter,
+                new DeathEventId(session.matchId().value(), nextDeathSequence++));
             session.ledger().death(session.factContext(), record);
             if (session.journal() != null) session.journal().death(record);
             session.audit("death", record.toString());

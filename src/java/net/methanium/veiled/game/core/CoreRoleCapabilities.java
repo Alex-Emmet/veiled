@@ -40,5 +40,6 @@ final class CoreRoleCapabilities {
             RoleCapabilities.declare(id, CAUSES_ABILITY_ATTACK_DEATH);
         for (String id : new String[] {"fortune_teller_setup", "grandmother_setup"})
             RoleCapabilities.declare(id, PRODUCES_MORNING_INFORMATION);
+        RoleCapabilities.declare("bellkeeper_info", PRODUCES_MORNING_INFORMATION);
     }
 }

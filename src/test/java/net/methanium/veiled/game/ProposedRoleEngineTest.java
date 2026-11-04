@@ -233,10 +233,15 @@ class ProposedRoleEngineTest {
     @Test void goonSlotIsRandomWhenBothSlotsAreFeasible() {
         CoreContent.initialize();
         var content = ContentCatalog.fromRegistries();
-        var configuration = new RosterConfiguration(new RosterCounts(1, 1, 0, 0), Set.of("goon", "soldier", "saint"));
+        var configuration = new RosterConfiguration(new RosterCounts(1, 1, 0, 0),
+            Set.of("goon", "goon_burdener", "soldier", "saint"));
+        var includeGoon = new RosterSamplingRules(roster -> roster.selectedRoles().stream()
+            .anyMatch(role -> RoleFamilies.GOON.contains(role.id())), "include-goon");
         var slots = new java.util.HashSet<RoleArchetype>();
         for (int seed = 0; seed < 40; seed++) {
-            var plan = new RosterPlanner(content).plan(configuration, 2, List.of(content.role("goon")), new java.util.Random(seed * 100003L));
+            var plan = new net.methanium.veiled.game.role.RosterSampler(content, new RosterPlanner(content))
+                .sample(configuration, 2, List.of(), includeGoon,
+                    new java.util.Random(seed * 100003L));
             var goon = plan.selectedRoles().stream().filter(role -> RoleFamilies.GOON.contains(role.id())).findFirst().orElseThrow();
             slots.add(goon.rosterArchetype());
             assertTrue(RosterPreflight.validate(configuration, new RoleRoster(java.util.Map.of(), plan.selectedRoles(), plan.actualCounts()), content).isEmpty());

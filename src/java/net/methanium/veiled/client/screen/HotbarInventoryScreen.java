@@ -8,15 +8,17 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.methanium.veiled.server.item.VeiledInventoryMenu;
 
-abstract class HotbarInventoryScreen extends AbstractContainerScreen<InventoryMenu> {
+abstract class HotbarInventoryScreen<M extends AbstractContainerMenu> extends AbstractContainerScreen<M> {
     protected final Player player;
 
     private HotbarMenuLayout hotbarLayout;
     private HumanoidArm appliedMainArm;
 
-    protected HotbarInventoryScreen(Player player, Component title) {
-        super(player.inventoryMenu, player.getInventory(), title, HotbarLayout.WIDTH, HotbarLayout.HEIGHT);
+    protected HotbarInventoryScreen(M menu, Player player, Component title) {
+        super(menu, player.getInventory(), title, HotbarLayout.WIDTH, HotbarLayout.HEIGHT);
         this.player = player;
     }
 
@@ -55,15 +57,29 @@ abstract class HotbarInventoryScreen extends AbstractContainerScreen<InventoryMe
 
     @Override
     protected void slotClicked(Slot slot, int slotId, int buttonNum, ContainerInput input) {
+        if (handlePopupClick(slot, slotId, buttonNum, input)) return;
+        if (menu instanceof VeiledInventoryMenu && input != ContainerInput.PICKUP) return;
+        if (menu instanceof VeiledInventoryMenu veiledMenu && veiledMenu.isPopupOpen()
+                && (input == ContainerInput.SWAP || input == ContainerInput.PICKUP_ALL
+                    || input == ContainerInput.QUICK_CRAFT || input == ContainerInput.QUICK_MOVE)) return;
+        if (menu instanceof VeiledInventoryMenu veiledMenu && veiledMenu.isPopupOpen()
+                && slotId == veiledMenu.popupSourceMenuSlot()) return;
         if (input == ContainerInput.QUICK_MOVE) {
             return;
         }
+        int hotbarStart = menu instanceof VeiledInventoryMenu ? VeiledInventoryMenu.HOTBAR_START
+            : InventoryMenu.USE_ROW_SLOT_START;
+        int hotbarEnd = menu instanceof VeiledInventoryMenu ? hotbarStart + 9
+            : InventoryMenu.USE_ROW_SLOT_END;
         if (input == ContainerInput.PICKUP_ALL
-                && (slot == null || slotId < InventoryMenu.USE_ROW_SLOT_START
-                    || slotId >= InventoryMenu.USE_ROW_SLOT_END)) {
+                && (slot == null || slotId < hotbarStart || slotId >= hotbarEnd)) {
             return;
         }
         super.slotClicked(slot, slotId, buttonNum, input);
+    }
+
+    protected boolean handlePopupClick(Slot slot, int menuSlot, int mouseButton, ContainerInput input) {
+        return false;
     }
 
     @Override

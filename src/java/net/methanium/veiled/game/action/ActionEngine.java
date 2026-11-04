@@ -20,12 +20,14 @@ import net.methanium.veiled.game.ability.OwnerLifePolicy;
 import net.methanium.veiled.game.ability.AbilityAvailabilityContext;
 import net.methanium.veiled.game.ability.ChoiceRequirement;
 import net.methanium.veiled.game.ability.ResolutionTiming;
+import net.methanium.veiled.game.ability.AbilityTrigger;
 import net.methanium.veiled.game.ability.TargetSpec;
 import net.methanium.veiled.game.ability.TargetSpecContext;
 import net.methanium.veiled.game.ability.AbilityTargetValidator;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.status.StatusFlag;
 import net.methanium.veiled.game.history.PublicActionRecord;
+import net.methanium.veiled.game.history.NightTargetCommitmentRecord;
 import net.methanium.veiled.server.GameRuleException;
 
 public final class ActionEngine {
@@ -83,6 +85,7 @@ public final class ActionEngine {
                     player.id(), ability.instanceId(), ability.definition().id(),
                     net.methanium.veiled.game.history.AbilityDecisionRecord.DecisionKind.SELECTED, target,
                     ability.definition().trigger()));
+                recordDirectNightTargets(player, ability, target);
                 net.methanium.veiled.game.core.CoreProposedSelectionRules.locked(session, player.id(), ability.instanceId(),
                     ability.definition().id(), ability.definition().trigger(), target);
             }
@@ -127,6 +130,7 @@ public final class ActionEngine {
                         player.id(), ability.instanceId(), ability.definition().id(),
                         net.methanium.veiled.game.history.AbilityDecisionRecord.DecisionKind.SELECTED, target,
                         ability.definition().trigger()));
+                    recordDirectNightTargets(player, ability, target);
                     net.methanium.veiled.game.core.CoreProposedSelectionRules.locked(session, player.id(), ability.instanceId(),
                         ability.definition().id(), ability.definition().trigger(), target);
                 }
@@ -144,6 +148,15 @@ public final class ActionEngine {
             if (choice instanceof NightChoice.Selected selected) recordPublicAction(player, ability, selected.target());
         }
         session.audit("night_lock", player.id().toString());
+    }
+
+    private void recordDirectNightTargets(GamePlayer actor, AbilityInstance ability, AbilityTarget target) {
+        if (ability.definition().trigger() != AbilityTrigger.ACTIVE_NIGHT || target == null) return;
+        List<UUID> targets = target.explicitPlayers();
+        if (targets.isEmpty()) return;
+
+        session.ledger().causalFact(session.factContext(), new NightTargetCommitmentRecord(
+            session.round(), actor.id(), ability.definition().id(), actor.effectiveTeam(), targets));
     }
 
     public Map<UUID, AbilityIntent> lockAllAndSnapshot() {

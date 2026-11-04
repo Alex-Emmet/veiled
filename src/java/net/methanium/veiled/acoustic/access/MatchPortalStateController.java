@@ -31,7 +31,10 @@ public final class MatchPortalStateController {
     private final Map<BlockPos, BlockState> boundaryStates = new HashMap<>();
     private final Map<BlockPos, BlockState> initialStates = new HashMap<>();
     private final Set<BlockPos> maintained = new java.util.HashSet<>();
+    private final Set<BlockPos> breachedDoors = new java.util.HashSet<>();
     private Map<BlockPos, BlockState> authorizedChanges = Map.of();
+    private ServerPlayer temporaryBypassPlayer;
+    private BlockPos temporaryBypassDoor;
     private MatchPhase phase;
     private boolean locked;
 
@@ -69,6 +72,7 @@ public final class MatchPortalStateController {
     }
 
     public void synchronize(MatchPhase phase) {
+        if (this.phase == MatchPhase.FREE_DAY && phase != MatchPhase.FREE_DAY) breachedDoors.clear();
         boolean night = phase == MatchPhase.NIGHT_SELECTION || phase == MatchPhase.NIGHT_RESOLUTION;
         boolean entering = night && !locked;
         boolean leaving = !night && locked;
@@ -113,6 +117,59 @@ public final class MatchPortalStateController {
 
     public boolean isNightLocked(BlockPos pos) { return locked && entrances.containsKey(pos); }
 
+    public boolean isBreached(BlockPos position) {
+        if (!(level.getBlockState(position).getBlock() instanceof DoorBlock)) return false;
+        BlockPos base = normalizeDoor(position);
+        return breachedDoors.contains(base);
+    }
+
+    public boolean breach(BlockPos position) {
+        if (phase != MatchPhase.FREE_DAY || locked) return false;
+        BlockPos base = normalizeDoor(position);
+        if (doorDescriptor(base) == null) return false;
+        return breachedDoors.add(base);
+    }
+
+    public boolean mayOperate(ServerPlayer player, BlockPos position, MatchPortalAccessService access) {
+        if (locked || phase != MatchPhase.FREE_DAY) return false;
+        if (isBreached(position)) return true;
+        if (player == temporaryBypassPlayer && level.getBlockState(position).getBlock() instanceof DoorBlock
+                && normalizeDoor(position).equals(temporaryBypassDoor)) return true;
+        return access.mayOperate(player, position);
+    }
+
+    public boolean openOnceWithBypass(ServerPlayer player, BlockPos position, MatchPortalAccessService access) {
+        if (locked || phase != MatchPhase.FREE_DAY || doorDescriptor(normalizeDoor(position)) == null
+                || level.getBlockState(position).getValue(DoorBlock.OPEN)) return false;
+        BlockPos base = normalizeDoor(position);
+        BlockPos portalPosition = entrances.containsKey(base) ? base : base.above();
+        ServerPlayer previousPlayer = temporaryBypassPlayer;
+        BlockPos previousDoor = temporaryBypassDoor;
+        temporaryBypassPlayer = player;
+        temporaryBypassDoor = base;
+        try {
+            operate(player, new BlockHitResult(new net.minecraft.world.phys.Vec3(
+                portalPosition.getX() + 0.5, portalPosition.getY() + 0.5, portalPosition.getZ() + 0.5),
+                net.minecraft.core.Direction.UP, portalPosition, false), access);
+            return level.getBlockState(base).getValue(DoorBlock.OPEN);
+        } finally {
+            temporaryBypassPlayer = previousPlayer;
+            temporaryBypassDoor = previousDoor;
+        }
+    }
+
+    private PortalDescriptor doorDescriptor(BlockPos base) {
+        PortalDescriptor portal = entrances.get(base);
+        if (portal == null) portal = entrances.get(base.above());
+        return portal != null && portal.kind() == net.methanium.veiled.acoustic.PortalKind.DOOR ? portal : null;
+    }
+
+    private BlockPos normalizeDoor(BlockPos position) {
+        BlockState state = level.getBlockState(position);
+        if (!(state.getBlock() instanceof DoorBlock)) throw new IllegalArgumentException("Not a door");
+        return state.getValue(DoorBlock.HALF) == DoubleBlockHalf.UPPER ? position.below() : position;
+    }
+
     public static boolean isNightLocked(ServerLevel level, BlockPos pos) {
         var controller = ACTIVE.get(level);
         return controller != null && controller.isNightLocked(pos);
@@ -128,7 +185,7 @@ public final class MatchPortalStateController {
         var pos = hit.getBlockPos();
         if (!entrances.containsKey(pos) || phase != MatchPhase.FREE_DAY) return InteractionResult.PASS;
         if (player.level() != level || player.isSpectator() || !player.isWithinBlockInteractionRange(pos, 0.0)
-                || !access.mayOperate(player, pos)) return InteractionResult.FAIL;
+                || !mayOperate(player, pos, access)) return InteractionResult.FAIL;
         var state = level.getBlockState(pos);
         var target = state.cycle(BlockStateProperties.OPEN);
         if (state.getBlock() instanceof FenceGateBlock && target.getValue(BlockStateProperties.OPEN)
@@ -193,6 +250,9 @@ public final class MatchPortalStateController {
         boundaryStates.clear();
         initialStates.clear();
         maintained.clear();
+        breachedDoors.clear();
         authorizedChanges = Map.of();
+        temporaryBypassPlayer = null;
+        temporaryBypassDoor = null;
     }
 }

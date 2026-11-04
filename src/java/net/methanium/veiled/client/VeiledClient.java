@@ -20,6 +20,7 @@ public final class VeiledClient
         ClientTickEvents.END_CLIENT_TICK.register(VeiledDiscordPresence::onClientTick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> VeiledDiscordPresence.close());
         VeiledClientNetworking.register();
+        VeiledMenuScreens.register();
         ClientMatchLoading.register();
         net.methanium.veiled.client.navigation.NavigationGraphReceiver.register();
         ClientCartographyNetworking.register();
@@ -37,6 +38,7 @@ public final class VeiledClient
         MapEditorTools.register();
         MapEditorLabelRenderer.register();
         ClientTickEvents.END_CLIENT_TICK.register(ClientUiState::tick);
+        ClientTickEvents.END_CLIENT_TICK.register(ClientVeiledInventory::tick);
         ClientTickEvents.END_CLIENT_TICK.register(SpyglassZoomState::tick);
         VeiledHandAnimations.register();
         PointingNomination.register();
@@ -44,8 +46,10 @@ public final class VeiledClient
             VeiledDiscordPresence.onDisconnect();
             ClientLobbySetupAccessState.clear();
             ClientInventoryPolicyState.clear();
+            ClientVeiledInventory.clear();
             ClientUiState.clear(client);
             ClientGameState.clear();
+            ClientShopState.clear();
             ClientAudienceState.clear();
             ClientVictoryOpening.clear();
             SpyglassZoomState.reset();

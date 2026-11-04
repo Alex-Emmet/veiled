@@ -24,7 +24,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.entity.player.Player;
 
-public final class BookAndLetterScreen extends HotbarInventoryScreen implements LiveVeiledScreen, net.methanium.veiled.client.VeiledScreenInputPolicy {
+public final class BookAndLetterScreen extends HotbarInventoryScreen<net.minecraft.world.inventory.AbstractContainerMenu> implements LiveVeiledScreen, net.methanium.veiled.client.VeiledScreenInputPolicy {
     @Override public boolean allowMovement() { return true; }
     private boolean followSelectedRole;
     private static final WidgetSprites NEXT_PAGE = new WidgetSprites(Identifier.fromNamespaceAndPath("veiled", "ui/next_page"));
@@ -56,7 +56,7 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen implements 
     }
 
     public BookAndLetterScreen(Player player, Screen back, LetterKind initialLetter) {
-        super(player, Component.translatable("screen.veiled.book_and_letter"));
+        super(player.containerMenu, player, Component.translatable("screen.veiled.book_and_letter"));
         this.back = back;
         this.initialLetter = initialLetter;
         var position = presentation.bookPosition;

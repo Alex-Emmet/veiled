@@ -6,6 +6,17 @@ import net.methanium.veiled.map.PositionRegion;
 import net.methanium.veiled.position.PlayerMovementPort;
 
 final class FakeMatchHost implements MatchHost {
+    private final net.methanium.veiled.game.photography.PhotographRepository photographs =
+        new net.methanium.veiled.game.photography.PhotographRepository() {
+            private final java.util.Map<UUID, byte[]> images = new java.util.HashMap<>();
+            public StoredPhoto persist(UUID id, byte[] bytes, net.methanium.veiled.game.photography.FilmState.Type type) {
+                images.putIfAbsent(id, bytes.clone());
+                byte[] stored = images.get(id);
+                return new StoredPhoto(Integer.toHexString(java.util.Arrays.hashCode(stored)), stored.length);
+            }
+            public byte[] read(UUID id) { return images.get(id).clone(); }
+            public void deleteAll() { images.clear(); }
+        };
     record PublicSplash(String title, String subtitle) {}
     final java.util.List<PublicSplash> publicSplashes = new java.util.ArrayList<>();
     final java.util.List<UUID> publications = new java.util.ArrayList<>();
@@ -40,6 +51,9 @@ final class FakeMatchHost implements MatchHost {
     public void enforceRestrictedInventory(UUID playerId) {}
     public void releaseParticipant(UUID playerId) {}
     public String runtimeWorldId() { return "test:runtime"; }
+    public net.methanium.veiled.game.photography.PhotographRepository photographRepository(UUID matchId) {
+        return photographs;
+    }
     public MatchPresentation presentation(GameSession session) {
         return new MatchPresentation() {
             public void beginMatch() {}

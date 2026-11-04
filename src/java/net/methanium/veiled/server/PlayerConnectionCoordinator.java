@@ -126,6 +126,11 @@ final class PlayerConnectionCoordinator {
     void enforceInventories() {
         for (ServerPlayer player : manager.server.getPlayerList().getPlayers()) {
             if (!manager.inventoryRestricted(player)) continue;
+            GameSession session = manager.session();
+            if (session != null && session.findPlayer(player.getUUID()) != null) {
+                session.host().reconcileMatchInventory(session, player.getUUID());
+                continue;
+            }
             if (VeiledInventoryPolicy.enforceRestrictedStorage(player)) {
                 net.methanium.veiled.Veiled.LOGGER.warn(
                     "Removed items from disabled inventory slots for {}",
@@ -252,7 +257,10 @@ final class PlayerConnectionCoordinator {
         GameSession active = manager.session();
         if (active != null) {
             GamePlayer gamePlayer = active.findPlayer(playerId);
-            if (gamePlayer != null) gamePlayer.setConnected(false);
+            if (gamePlayer != null) {
+                gamePlayer.setConnected(false);
+                active.photography().cancelPlayerExposures(playerId);
+            }
         }
         MatchStartupCoordinator.PendingMatchStart pending = manager.startup.pendingMatchStart;
         if (pending != null && pending.session() != null) {

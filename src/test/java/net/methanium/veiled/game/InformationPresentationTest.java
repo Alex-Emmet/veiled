@@ -49,7 +49,7 @@ class InformationPresentationTest {
             assertFalse(presentation.sentenceKey().isBlank(), id);
             producers++;
         }
-        assertEquals(20, producers);
+        assertEquals(21, producers);
         assertThrows(IllegalArgumentException.class, () -> InformationPresentations.require("new_information_ability"));
     }
 }

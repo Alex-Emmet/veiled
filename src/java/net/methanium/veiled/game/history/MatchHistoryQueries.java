@@ -1,9 +1,11 @@
 package net.methanium.veiled.game.history;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import net.methanium.veiled.game.ability.AbilityTrigger;
+import net.methanium.veiled.game.role.Team;
 
 /** Historical queries use locked facts, never a player's current role or redirected effects. */
 public final class MatchHistoryQueries {
@@ -27,5 +29,36 @@ public final class MatchHistoryQueries {
             .filter(record -> record.kind() == AbilityDecisionRecord.DecisionKind.SELECTED)
             .filter(record -> record.trigger() == AbilityTrigger.ACTIVE_NIGHT)
             .flatMap(record -> record.target().explicitPlayers().stream()).distinct().toList();
+    }
+
+    public Set<UUID> livingNeighboursAtNightStart(int round, UUID observer) {
+        var opening = ledger.timeline().stream()
+            .map(RecordedFact::value)
+            .filter(NightOpeningSeatsRecord.class::isInstance)
+            .map(NightOpeningSeatsRecord.class::cast)
+            .filter(record -> record.round() == round)
+            .findFirst()
+            .orElseThrow(() -> new IllegalStateException("Missing opening seat snapshot for round " + round));
+
+        List<UUID> living = opening.livingInSeatOrder();
+        int index = living.indexOf(observer);
+        if (index < 0 || living.size() <= 1) return Set.of();
+
+        int size = living.size();
+        return Set.copyOf(List.of(
+            living.get(Math.floorMod(index - 1, size)),
+            living.get((index + 1) % size)));
+    }
+
+    public boolean wasDirectlyTargetedByBadNightAbility(int round, Set<UUID> possibleVictims) {
+        if (possibleVictims.isEmpty()) return false;
+
+        return ledger.timeline().stream()
+            .map(RecordedFact::value)
+            .filter(NightTargetCommitmentRecord.class::isInstance)
+            .map(NightTargetCommitmentRecord.class::cast)
+            .anyMatch(record -> record.round() == round
+                && record.actingTeam() == Team.BAD
+                && record.targets().stream().anyMatch(possibleVictims::contains));
     }
 }

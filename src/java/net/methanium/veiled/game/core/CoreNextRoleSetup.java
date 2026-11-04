@@ -2,61 +2,35 @@ package net.methanium.veiled.game.core;
 
 import java.util.List;
 import java.util.Set;
-import java.util.ArrayList;
 import net.methanium.veiled.config.role.CoreRoleRuleSettings;
 import net.methanium.veiled.game.ContentCatalog;
 import net.methanium.veiled.game.GameRandom;
 import net.methanium.veiled.game.MatchParameters;
 import net.methanium.veiled.game.RandomDomain;
 import net.methanium.veiled.game.role.RosterConfiguration;
-import net.methanium.veiled.game.role.RosterPlanner;
 import net.methanium.veiled.game.setup.MatchSetupPlan;
 
 import net.methanium.veiled.game.GameSession;
-import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.game.role.RoleDefinition;
 import net.methanium.veiled.game.role.RoleRoster;
 
 public final class CoreNextRoleSetup {
     private CoreNextRoleSetup() {}
 
-    public static MatchSetupPlan planBeforeRoster(RosterConfiguration configuration, MatchParameters parameters,
-            ContentCatalog content, int playerCount, long matchSeed) {
-        return planBeforeRoster(configuration, parameters, content, playerCount, matchSeed, new RosterPlanner(content));
-    }
-
-    public static MatchSetupPlan planBeforeRoster(RosterConfiguration configuration, MatchParameters parameters,
-            ContentCatalog content, int playerCount, long matchSeed, RosterPlanner planner) {
+    public static MatchSetupPlan planForRoster(RosterConfiguration configuration, MatchParameters parameters,
+            ContentCatalog content, RoleRoster roster, long matchSeed) {
         if (!configuration.possibleRoleIds().contains("hitman")
                 || !parameters.roleRules().get(CoreRoleRuleSettings.HITMAN_PUBLIC_TARGET_LIST)) {
             return MatchSetupPlan.empty();
         }
         int length = parameters.roleRules().get(CoreRoleRuleSettings.HITMAN_TARGET_LIST_LENGTH);
-        List<RoleDefinition> candidates = configuration.possibleRoleIds().stream().map(content::role)
-            .filter(role -> role.archetype() == RoleArchetype.VILLAGER || role.archetype() == RoleArchetype.BURDENER)
-            .toList();
-        List<RoleDefinition> contract;
-        try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
-                net.methanium.veiled.debug.performance.PerformanceStage.ROSTER_CONTRACT_SEARCH)) {
-            contract = findPublicContract(configuration, planner, playerCount,
-                new GameRandom(RandomDomain.PUBLIC_ROSTER_SETUP.seed(matchSeed)).shuffled(candidates), length, 0, new ArrayList<>());
-        }
-        if (contract == null) throw new IllegalStateException("No feasible public Hitman contract can be generated");
-        return new MatchSetupPlan(contract.stream().map(RoleDefinition::id).toList());
-    }
-
-    private static List<RoleDefinition> findPublicContract(RosterConfiguration configuration, RosterPlanner planner,
-            int playerCount, List<RoleDefinition> candidates, int length, int start, List<RoleDefinition> chosen) {
-        if (planner.findWithForcedRoles(configuration, playerCount, chosen).isEmpty()) return null;
-        if (chosen.size() == length) return List.copyOf(chosen);
-        int stillNeeded = length - chosen.size();
-        for (int index = start; index <= candidates.size() - stillNeeded; index++) {
-            chosen.add(candidates.get(index));
-            var result = findPublicContract(configuration, planner, playerCount, candidates, length, index + 1, chosen);
-            if (result != null) return result;
-            chosen.removeLast();
-        }
-        return null;
+        List<RoleDefinition> eligible = CoreNextRoleParameters.hitmanEligibleRoles(roster).stream()
+            .sorted(java.util.Comparator.comparing(RoleDefinition::id)).toList();
+        if (length < 1 || eligible.size() < length)
+            throw new IllegalStateException("Roster cannot satisfy public Hitman contract");
+        List<String> targets = new GameRandom(RandomDomain.PUBLIC_ROSTER_SETUP.seed(matchSeed))
+            .shuffled(eligible).stream().limit(length).map(RoleDefinition::id).toList();
+        return new MatchSetupPlan(targets);
     }
 
     public static void initializeMatchState(GameSession session, RoleRoster roster) {

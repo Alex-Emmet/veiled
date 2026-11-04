@@ -18,7 +18,7 @@ import net.methanium.veiled.network.view.PublicRuleArgumentView;
 
 class HitmanPublicContractViewTest {
     @Test
-    void productionSetupForcesPublicContractRolesWhenHitmanIsAbsent() {
+    void publicContractIsSelectedFromTheCompletedRosterWhenHitmanIsAbsent() {
         net.methanium.veiled.game.ability.AbilityRegistry.initialize();
         net.methanium.veiled.game.role.RoleRegistry.initialize();
         var content = net.methanium.veiled.game.ContentCatalog.fromRegistries();
@@ -31,12 +31,16 @@ class HitmanPublicContractViewTest {
         builder.setRoleRule("hitmanPublicTargetList", "true");
         var config = builder.build();
         var parameters = MatchParameters.snapshot(config, configuration);
-        var setup = net.methanium.veiled.game.core.CoreNextRoleSetup.planBeforeRoster(
-            configuration, parameters, content, 5, 1234L);
+        var rules = new net.methanium.veiled.game.role.RosterSamplingRules(roster -> !roster.containsRole("hitman")
+            && net.methanium.veiled.game.core.CoreNextRoleParameters.hitmanEligibleRoles(roster).size() >= 2);
+        var roster = new net.methanium.veiled.game.role.RosterAllocator(content).allocate(
+            java.util.stream.IntStream.range(0, 5).mapToObj(ignored -> java.util.UUID.randomUUID()).toList(),
+            configuration, List.of(), rules, new java.util.Random(1234L));
+        var setup = net.methanium.veiled.game.core.CoreNextRoleSetup.planForRoster(
+            configuration, parameters, content, roster, 1234L);
         assertEquals(2, setup.publicHitmanContractRoleIds().size());
         var forced = setup.publicHitmanContractRoleIds().stream().map(content::role).toList();
-        var plan = new net.methanium.veiled.game.role.RosterPlanner(content)
-            .findWithForcedRolesExcluding(configuration, 5, forced, "hitman").orElseThrow();
+        var plan = new net.methanium.veiled.game.role.RosterPlan(roster.selectedRoles(), roster.actualCounts());
         assertFalse(plan.selectedRoles().stream().anyMatch(role -> role.id().equals("hitman")));
         assertTrue(setup.publicHitmanContractRoleIds().stream().allMatch(id -> plan.selectedRoles().stream()
             .anyMatch(role -> role.id().equals(id))));
@@ -47,10 +51,10 @@ class HitmanPublicContractViewTest {
             var role = plan.selectedRoles().get(index);
             assignments.put(ids.get(index), role);
         }
-        var roster = new net.methanium.veiled.game.role.RoleRoster(assignments, plan.selectedRoles(), plan.actualCounts());
+        var assignedRoster = new net.methanium.veiled.game.role.RoleRoster(assignments, plan.selectedRoles(), plan.actualCounts());
         var session = TestSessionFactory.create(MatchId.create(), config, configuration, ids,
-            TestSessionFactory.testMap(5), roster, setup);
-        new net.methanium.veiled.game.setup.MatchSetupService(session).initialize(roster);
+            TestSessionFactory.testMap(5), assignedRoster, setup);
+        new net.methanium.veiled.game.setup.MatchSetupService(session).initialize(assignedRoster);
         assertTrue(session.playersBySeat().stream().noneMatch(player ->
             player.role().definition().id().equals("hitman")));
         assertTrue(setup.publicHitmanContractRoleIds().stream().allMatch(roleId -> session.playersBySeat().stream()

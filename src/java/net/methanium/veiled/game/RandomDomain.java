@@ -6,7 +6,9 @@ public enum RandomDomain {
     SETUP_INFORMATION("setup_information"),
     NIGHT_RESOLUTION("night_resolution"),
     ROLE_TRIGGER("role_trigger"),
-    PRESENTATION_DELAY("presentation_delay");
+    PRESENTATION_DELAY("presentation_delay"),
+    ECONOMY("economy"),
+    FORENSICS("forensics");
 
     private final String seedName;
     RandomDomain(String seedName) { this.seedName = seedName; }

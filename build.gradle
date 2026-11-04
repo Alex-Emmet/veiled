@@ -124,6 +124,18 @@ tasks.register("verifyEngineBoundary") {
 	}
 }
 
+tasks.register("verifyDomainInfrastructureBoundary") {
+	group = "verification"
+	description = "Rejects filesystem and image-processing implementations in the rules engine."
+	doLast {
+		def forbidden = [~/import\s+java\.awt\./, ~/import\s+javax\.imageio\./, ~/import\s+java\.nio\.file\./]
+		def violations = fileTree("src/java/net/methanium/veiled/game").matching { include "**/*.java" }
+			.findAll { file -> forbidden.any { pattern -> file.text =~ pattern } }
+		if (!violations.isEmpty()) throw new GradleException("Domain infrastructure violations:\n" +
+			violations.collect { project.relativePath(it) }.sort().join("\n"))
+	}
+}
+
 tasks.register("generateConfigDocumentation", JavaExec) {
 	group = "documentation"
 	description = "Regenerates the settings reference from validated setting descriptors."
@@ -136,6 +148,7 @@ tasks.register("generateConfigDocumentation", JavaExec) {
 tasks.named("check") {
 	dependsOn "verifySourceSizes"
 	dependsOn "verifyEngineBoundary"
+	dependsOn "verifyDomainInfrastructureBoundary"
 }
 
 tasks.register("verifyVeiled") {

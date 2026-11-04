@@ -107,6 +107,7 @@ public final class GameSession {
     private final HandStateService hands;
     private final MatchPresentation presentation;
     private final net.methanium.veiled.game.participation.ParticipationService participation;
+    private final net.methanium.veiled.game.item.MatchItemSystems itemSystems;
 
     private final RoleRoster roster;
     private final net.methanium.veiled.game.setup.MatchSetupPlan setupPlan;
@@ -149,6 +150,11 @@ public final class GameSession {
         this.hands = hands;
         this.host = java.util.Objects.requireNonNull(host);
         for (RandomDomain domain : RandomDomain.values()) randomStreams.put(domain, new GameRandom(domain.seed(seed)));
+        var economyConfig = matchParameters.economy();
+        this.itemSystems = new net.methanium.veiled.game.item.MatchItemSystems(matchId.value(), economyConfig,
+            players.size(), players.keySet(), seed, randomStreams.get(RandomDomain.FORENSICS),
+            randomStreams.get(RandomDomain.ECONOMY),
+            host.photographRepository(matchId.value()));
 
         this.auditLog = new MatchAuditLog();
         this.auditStore = auditStore;
@@ -318,6 +324,28 @@ public final class GameSession {
     public CollectiveNightActionService collectiveNightActions() { return collectiveNightActions; }
     public MatchViews views() { return views; }
     public MatchHost host() { return host; }
+    public net.methanium.veiled.game.item.MatchItemSystems itemSystems() { return itemSystems; }
+    public net.methanium.veiled.game.item.ItemService items() { return itemSystems.items(); }
+    public net.methanium.veiled.game.item.ItemApplicationService itemOperations() { return itemSystems.operations(); }
+    public net.methanium.veiled.game.item.ItemCustodyService itemCustody() { return itemSystems.custody(); }
+    public net.methanium.veiled.game.economy.ShopService shop() { return itemSystems.shop(); }
+    public net.methanium.veiled.game.economy.IncomeService income() { return itemSystems.income(); }
+    public net.methanium.veiled.game.item.FingerprintService fingerprints() { return itemSystems.fingerprints(); }
+    public net.methanium.veiled.game.document.DocumentStore documents() { return itemSystems.documents(); }
+    public net.methanium.veiled.game.document.NotebookService notebooks() { return itemSystems.notebooks(); }
+    public net.methanium.veiled.game.document.SealService seals() { return itemSystems.seals(); }
+    public net.methanium.veiled.game.document.ContractService contracts() { return itemSystems.contracts(); }
+    public net.methanium.veiled.game.document.MailService mail() { return itemSystems.mail(); }
+    public net.methanium.veiled.game.photography.PhotographyService photography() { return itemSystems.photography(); }
+
+    public net.methanium.veiled.game.item.MorningItemResult beginMorningItems(int day) {
+        Map<UUID, Boolean> incomeBonuses = new java.util.HashMap<>();
+        for (GamePlayer player : players()) {
+            String roleId = player.role().startingDefinition().id();
+            incomeBonuses.put(player.id(), roleId.equals("burdener") || roleId.equals("instigator"));
+        }
+        return itemSystems.beginMorning(day, currentTick(), incomeBonuses);
+    }
 
     public boolean phaseDeadlineExpired() { return lifecycle.deadlineExpired(); }
     public boolean finished() { return lifecycle.finished(); }
@@ -352,6 +380,7 @@ public final class GameSession {
 
     public void tick(long currentTick) {
         if (participants.awaitingActivation()) return;
+        photography().expireExposures(currentTick);
         views.mutate(() -> {
             lifecycle.tick(currentTick);
             host.tickNavigation(this);
@@ -378,6 +407,7 @@ public final class GameSession {
     }
 
     public void onDeathsFinalized(List<DeathRecord> deaths) {
+        for (DeathRecord death : deaths) itemSystems.mail().onCommittedDeath(death.eventId(), death.victim(), round() + 1);
         outcome.onDeathsFinalized(deaths);
     }
 
@@ -546,7 +576,7 @@ public final class GameSession {
 
     public GameOutcome outcome() { return outcome.outcome(); }
     boolean narrativePending() { return outcome.narrativePending(); }
-    PendingNarrativeWrite detachNarrativeWrite() { return outcome.detachNarrativeWrite(); }
+    net.methanium.veiled.journal.PendingNarrativeWrite detachNarrativeWrite() { return outcome.detachNarrativeWrite(); }
     void saveNarrative() throws java.io.IOException { outcome.saveNarrative(); }
 
     public void onResolutionStable() {

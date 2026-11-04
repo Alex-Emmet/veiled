@@ -13,6 +13,8 @@ import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.Slot;
 import net.methanium.veiled.client.ClientGameState;
 import net.methanium.veiled.client.ClientNightInput;
 import net.methanium.veiled.client.ClientText;
@@ -24,7 +26,7 @@ import net.methanium.veiled.network.view.AbilityView;
 import net.methanium.veiled.network.view.PendingPromptView;
 
 public final class VeiledScreen
-        extends HotbarInventoryScreen implements LiveVeiledScreen, net.methanium.veiled.client.VeiledScreenInputPolicy {
+        extends HotbarInventoryScreen<net.methanium.veiled.server.item.VeiledInventoryMenu> implements LiveVeiledScreen, net.methanium.veiled.client.VeiledScreenInputPolicy {
     @Override public boolean allowMovement() { return true; }
     @Override public boolean allowGameplayHotkeys() { return true; }
     private static final Identifier BOOK_AND_LETTERS = Identifier.fromNamespaceAndPath("veiled", "ui/book_letters");
@@ -36,12 +38,14 @@ public final class VeiledScreen
     private int actionPage;
     private boolean followActiveAction;
     private String rolePickerSearch = "";
-    public VeiledScreen(Player player) {
+    private String selectedPopupAction;
+
+    public void popupStateChanged() { selectedPopupAction = null; }
+    public VeiledScreen(net.methanium.veiled.server.item.VeiledInventoryMenu menu, Player player, Component title) {
         super(
+            menu,
             player,
-            Component.translatable(
-                "screen.veiled.main"
-            )
+            title
         );
     }
 
@@ -50,6 +54,26 @@ public final class VeiledScreen
         var view = ClientGameState.view();
         if (view != null) {
             diagram.extract(graphics, minecraft, view, screenLayout().diagram(), interaction.snapshot(), mouseX, mouseY);
+        }
+        var definition = popupDefinition();
+        if (definition == null) return;
+        ItemPopupLayout layout = popupLayout(definition);
+        positionPopupSlots(layout, definition);
+        List<Boolean> emptyStorageCells = new ArrayList<>();
+        for (var cell : definition.cells()) {
+            if (cell instanceof ItemPopupDefinition.PopupCell.Storage) {
+                emptyStorageCells.add(menu.popupSlot(emptyStorageCells.size()).getItem().isEmpty());
+            }
+        }
+        ItemPopupRenderer.extract(graphics, layout, definition, emptyStorageCells);
+        if (selectedPopupAction != null) extractPopupRecipients(graphics, layout);
+        if (definition.itemKind() == net.methanium.veiled.game.item.ItemKind.DOCUMENT_FOLDER) {
+            graphics.text(font, Component.literal("‹"), layout.x() - 9, layout.y() + 7, 0xFFFFFFFF, false);
+            graphics.text(font, Component.literal("›"), layout.x() + layout.width() + 2,
+                layout.y() + 7, 0xFFFFFFFF, false);
+            Component page = Component.translatable("screen.veiled.folder.page", menu.popupPage() + 1, 5);
+            graphics.text(font, page, layout.x() + (layout.width() - font.width(page)) / 2,
+                layout.y() - font.lineHeight - 1, 0xFFE4D7BA, true);
         }
     }
 
@@ -408,11 +432,204 @@ public final class VeiledScreen
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        var definition = popupDefinition();
+        if (definition != null) {
+            ItemPopupLayout layout = popupLayout(definition);
+            if ("inspect_item".equals(selectedPopupAction)
+                    && event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
+                Slot target = menu.slots.stream().filter(candidate -> candidate.isActive()
+                    && candidate.index != menu.popupSourceMenuSlot()
+                    && event.x() >= leftPos + candidate.x && event.x() < leftPos + candidate.x + 16
+                    && event.y() >= topPos + candidate.y && event.y() < topPos + candidate.y + 16)
+                    .findFirst().orElse(null);
+                if (target != null) {
+                    String instanceId = target.getItem().get(net.methanium.veiled.item.VeiledItems.ITEM_INSTANCE);
+                    if (instanceId != null) {
+                        try {
+                            sendPopupAction("inspect_item", null, UUID.fromString(instanceId));
+                        } catch (IllegalArgumentException malformed) {
+                            selectedPopupAction = null;
+                        }
+                    } else {
+                        selectedPopupAction = null;
+                    }
+                } else if (!containsPopup(layout, event.x(), event.y())) {
+                    selectedPopupAction = null;
+                }
+                return true;
+            }
+            if (selectedPopupAction != null && popupRecipientsContain(layout, event.x(), event.y())) {
+                UUID recipient = popupRecipientAt(layout, event.x(), event.y());
+                if (recipient != null) sendPopupAction(selectedPopupAction, recipient);
+                return true;
+            }
+            if (containsPopup(layout, event.x(), event.y())) {
+                int pageDirection = popupPageDirection(layout, event.x(), event.y());
+                if (pageDirection != 0 && definition.itemKind() == net.methanium.veiled.game.item.ItemKind.DOCUMENT_FOLDER
+                        && event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
+                    int next = menu.popupPage() + pageDirection;
+                    if (next >= 0 && next < 5) {
+                        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
+                            new net.methanium.veiled.network.payload.ChangeItemPopupPagePayload(menu.containerId,
+                                menu.popupSessionId(), menu.popupGeneration(), next));
+                    }
+                    return true;
+                }
+                int cell = popupCellAt(layout, event.x(), event.y());
+                if (cell >= 0 && definition.cells().get(cell) instanceof ItemPopupDefinition.PopupCell.Action) {
+                    String actionId = ((ItemPopupDefinition.PopupCell.Action) definition.cells().get(cell)).actionId();
+                    if (actionNeedsRecipient(actionId) || actionId.equals("inspect_item")) {
+                        selectedPopupAction = actionId;
+                    } else {
+                        sendPopupAction(actionId, null);
+                    }
+                    return true;
+                }
+                if (selectedPopupAction != null) {
+                    UUID recipient = popupRecipientAt(layout, event.x(), event.y());
+                    if (recipient != null) sendPopupAction(selectedPopupAction, recipient);
+                    else selectedPopupAction = null;
+                    return true;
+                }
+                return super.mouseClicked(event, doubleClick);
+            }
+        }
         if (screenLayout().actionRail().contains(event.x(), event.y())) {
             return super.mouseClicked(event, doubleClick);
         }
         if (handleDiagramClick(event)) return true;
         return super.mouseClicked(event, doubleClick);
+    }
+
+    @Override
+    protected boolean handlePopupClick(Slot slot, int menuSlot, int mouseButton, ContainerInput input) {
+        if (input != ContainerInput.PICKUP || mouseButton != 1 || slot == null
+                || !menu.isPlayerInventorySlot(menuSlot) || !menu.getCarried().isEmpty()) return false;
+        var stack = slot.getItem();
+        if (stack.isEmpty() || ItemPopupDefinition.forKind(net.methanium.veiled.item.VeiledItems.kind(stack.getItem())) == null) {
+            return false;
+        }
+        String rawId = stack.get(net.methanium.veiled.item.VeiledItems.ITEM_INSTANCE);
+        if (rawId == null) return true;
+        try {
+            net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
+                new net.methanium.veiled.network.payload.SetActiveItemPopupPayload(menu.containerId,
+                    UUID.fromString(rawId), menuSlot));
+        } catch (IllegalArgumentException malformedIdentity) {
+            return true;
+        }
+        return true;
+    }
+
+    @Override
+    protected boolean hasClickedOutside(double mouseX, double mouseY, int left, int top) {
+        var definition = popupDefinition();
+        if (definition != null && containsPopup(popupLayout(definition), mouseX, mouseY)) return false;
+        return super.hasClickedOutside(mouseX, mouseY, left, top);
+    }
+
+    private ItemPopupDefinition popupDefinition() {
+        if (!menu.isPopupOpen()) return null;
+        int sourceSlot = menu.popupSourceMenuSlot();
+        if (sourceSlot < 0 || sourceSlot >= menu.slots.size()) return null;
+        return ItemPopupDefinition.forKind(net.methanium.veiled.item.VeiledItems.kind(menu.getSlot(sourceSlot).getItem().getItem()));
+    }
+
+    private ItemPopupLayout popupLayout(ItemPopupDefinition definition) {
+        int sourceSlot = menu.popupSourceMenuSlot();
+        return sourceSlot == net.methanium.veiled.server.item.VeiledInventoryMenu.OFFHAND_INDEX
+            ? ItemPopupLayout.forOffhand(width, height, player.getMainArm(), definition.cells().size())
+            : ItemPopupLayout.forHotbarSlot(width, height, sourceSlot, definition.cells().size());
+    }
+
+    private void positionPopupSlots(ItemPopupLayout layout, ItemPopupDefinition definition) {
+        int storageIndex = 0;
+        for (var cell : definition.cells()) {
+            if (!(cell instanceof ItemPopupDefinition.PopupCell.Storage)) continue;
+            Slot slot = menu.popupSlot(storageIndex);
+            ((SlotPositionAccess) slot).veiled$setPosition(layout.cellX(
+                definition.cells().indexOf(cell)) + 2 - leftPos, layout.cellY() + 3 - topPos);
+            storageIndex++;
+        }
+    }
+
+    private static boolean containsPopup(ItemPopupLayout layout, double x, double y) {
+        return x >= layout.x() - 12 && x < layout.x() + layout.width() + 12
+            && y >= layout.y() - 12 && y < layout.y() + 22;
+    }
+
+    private static int popupPageDirection(ItemPopupLayout layout, double x, double y) {
+        if (y < layout.y() || y >= layout.y() + 22) return 0;
+        if (x >= layout.x() - 12 && x < layout.x()) return -1;
+        if (x >= layout.x() + layout.width() && x < layout.x() + layout.width() + 12) return 1;
+        return 0;
+    }
+
+    private static int popupCellAt(ItemPopupLayout layout, double x, double y) {
+        if (x < layout.x() + 1 || x >= layout.x() + layout.width() - 1
+                || y < layout.y() || y >= layout.y() + 20) return -1;
+        int index = (int) ((x - layout.x() - 1) / 20);
+        return index >= 0 && index < layout.cellCount() ? index : -1;
+    }
+
+    private void extractPopupRecipients(GuiGraphicsExtractor graphics, ItemPopupLayout layout) {
+        var view = ClientGameState.view();
+        if (view == null) return;
+        var candidates = view.players().stream().filter(candidate -> candidate.alive()
+            && !candidate.id().equals(view.selfId())).toList();
+        int x = recipientPickerX(layout);
+        int y = layout.y();
+        for (var candidate : candidates) {
+            graphics.fill(x, y, x + 88, y + 18, 0xE0302A22);
+            graphics.text(font, Component.literal(candidate.name()), x + 4, y + 5, 0xFFF2E8D2, false);
+            y += 20;
+        }
+    }
+
+    private UUID popupRecipientAt(ItemPopupLayout layout, double mouseX, double mouseY) {
+        var view = ClientGameState.view();
+        if (view == null) return null;
+        var candidates = view.players().stream().filter(candidate -> candidate.alive()
+            && !candidate.id().equals(view.selfId())).toList();
+        int x = recipientPickerX(layout);
+        int y = layout.y();
+        for (var candidate : candidates) {
+            if (mouseX >= x && mouseX < x + 88 && mouseY >= y && mouseY < y + 18) return candidate.id();
+            y += 20;
+        }
+        return null;
+    }
+
+    private boolean popupRecipientsContain(ItemPopupLayout layout, double mouseX, double mouseY) {
+        var view = ClientGameState.view();
+        if (view == null) return false;
+        long count = view.players().stream().filter(candidate -> candidate.alive()
+            && !candidate.id().equals(view.selfId())).count();
+        int left = recipientPickerX(layout);
+        return mouseX >= left && mouseX < left + 88
+            && mouseY >= layout.y() && mouseY < layout.y() + count * 20;
+    }
+
+    private static boolean actionNeedsRecipient(String actionId) {
+        return actionId.equals("make_letter") || actionId.equals("make_contract")
+            || actionId.equals("make_will") || actionId.equals("send_letter");
+    }
+
+    private int recipientPickerX(ItemPopupLayout layout) {
+        int right = layout.x() + layout.width() + 14;
+        return right + 88 <= width ? right : Math.max(0, layout.x() - 102);
+    }
+
+    private void sendPopupAction(String actionId, UUID recipient) {
+        sendPopupAction(actionId, recipient, null);
+    }
+
+    private void sendPopupAction(String actionId, UUID recipient, UUID targetItemId) {
+        if (menu.popupSessionId() == null) return;
+        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
+            new net.methanium.veiled.network.payload.PopupActionPayload(menu.containerId, menu.popupSessionId(),
+                menu.popupGeneration(), UUID.randomUUID(), actionId, recipient, targetItemId));
+        selectedPopupAction = null;
     }
 
     private boolean handleDiagramClick(

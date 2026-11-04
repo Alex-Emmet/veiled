@@ -30,11 +30,31 @@ public record GameConfig(
     long earlyEndVoteTicks,
     double defenderVoiceGain,
     LocatorBarMode locatorBarMode,
-    RoleRuleConfig roleRules
+    RoleRuleConfig roleRules,
+    net.methanium.veiled.game.economy.EconomyConfig economy
 ) {
+    public GameConfig(long morningTicks, long freeDayTicks, long meetingPositioningTicks, long meetingTicks,
+            long postNominationMinimumTicks, long nominationReturnToSeatsTicks, long voterTurnMinTicks,
+            long voterTurnMaxTicks, long voterTurnStepTicks, long returnHomeTicks, long nightMinimumTicks,
+            long positionCorrectionGraceTicks, int configuredExecutionSlots, int deadYesVoteLimit, long gameEndTicks,
+            long nominationDelayTicks, long executionPositioningTicks, long executionIntervalTicks,
+            long triggeredPromptTimeoutTicks, long eventSplashTicks, long votingPopupTicks,
+            int maxNominationsByPlayer, int maxNominationsOfPlayer, int maxEarlyEndCallsByPlayer,
+            long earlyEndVoteTicks, double defenderVoiceGain, LocatorBarMode locatorBarMode,
+            RoleRuleConfig roleRules) {
+        this(morningTicks, freeDayTicks, meetingPositioningTicks, meetingTicks, postNominationMinimumTicks,
+            nominationReturnToSeatsTicks, voterTurnMinTicks, voterTurnMaxTicks, voterTurnStepTicks, returnHomeTicks,
+            nightMinimumTicks, positionCorrectionGraceTicks, configuredExecutionSlots, deadYesVoteLimit,
+            gameEndTicks, nominationDelayTicks, executionPositioningTicks, executionIntervalTicks,
+            triggeredPromptTimeoutTicks, eventSplashTicks, votingPopupTicks, maxNominationsByPlayer,
+            maxNominationsOfPlayer, maxEarlyEndCallsByPlayer, earlyEndVoteTicks, defenderVoiceGain,
+            locatorBarMode, roleRules, null);
+    }
+
     public GameConfig {
         if (locatorBarMode == null) locatorBarMode = LocatorBarMode.DOTS;
         if (roleRules == null) roleRules = defaultRoleRules();
+        if (economy == null) economy = net.methanium.veiled.game.economy.EconomyConfig.defaults();
     }
 
     private static RoleRuleConfig defaultRoleRules() {

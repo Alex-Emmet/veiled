@@ -23,6 +23,8 @@
     "PlayerListDataAccess",
     "PlayerDataStorageAccess",
     "EntitySaveMixin",
+    "VeiledItemDropMixin",
+    "MatchItemEntityMixin",
     "PlayerListPlayerDataMixin",
     "PlayerListLoginTraceMixin",
     "PlayerDataStorageTraceMixin",
@@ -43,7 +45,8 @@
     "client.SpyglassCameraMixin",
     "client.PointingNominationMixin",
     "client.PointingGlowColorMixin",
-    "client.PlayerNameVisibilityMixin"
+    "client.PlayerNameVisibilityMixin",
+    "client.MenuScreensAccessor"
   ],
   "injectors": {
     "defaultRequire": 1

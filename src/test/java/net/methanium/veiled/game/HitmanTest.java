@@ -10,15 +10,21 @@ import org.junit.jupiter.api.Test;
 
 import net.methanium.veiled.config.GameConfigBuilder;
 import net.methanium.veiled.game.core.CoreMemoryKeys;
+import net.methanium.veiled.game.core.CoreStatuses;
 import net.methanium.veiled.game.death.AttackKind;
 import net.methanium.veiled.game.DeathCause;
+import net.methanium.veiled.game.death.DeathRequest;
 import net.methanium.veiled.game.death.DeathRecord;
 import net.methanium.veiled.game.death.DeathSource;
 import net.methanium.veiled.game.event.GameEvent;
+import net.methanium.veiled.game.event.GameEvents;
 import net.methanium.veiled.game.history.RoleSnapshot;
 import net.methanium.veiled.game.player.GamePlayer;
+import net.methanium.veiled.game.resolution.ResolutionStatus;
 import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.game.role.Team;
+import net.methanium.veiled.game.action.StatusApplication;
+import net.methanium.veiled.game.status.StatusLifetime;
 
 class HitmanTest {
     @Test
@@ -76,13 +82,126 @@ class HitmanTest {
         assertTrue(result.effects().matchMemoryEffects().isEmpty());
     }
 
+    @Test
+    void deathBatchesTrackMultipleContractRolesAndKeepUnlimitedUses() {
+        var session = session(true);
+        var hitman = session.players().getFirst();
+        var monk = session.players().get(1);
+        var soldier = session.players().get(2);
+        session.memory().set(CoreMemoryKeys.HITMAN_CONTRACT,
+            new net.methanium.veiled.game.core.HitmanContract(List.of("monk", "soldier"), Set.of()));
+
+        var progress = hitman.abilities().stream()
+            .filter(ability -> ability.definition().id().equals("hitman_progress"))
+            .findFirst()
+            .orElseThrow();
+        assertEquals(-1, progress.usesRemaining());
+
+        dispatchDeaths(session, death(session, monk, DeathCause.EXECUTION));
+        assertEquals(Set.of("monk"), session.memory().get(CoreMemoryKeys.HITMAN_CONTRACT)
+            .orElseThrow().completedRoleIds());
+
+        dispatchDeaths(session, death(session, soldier, DeathCause.ABILITY));
+        assertEquals(Set.of("monk", "soldier"), session.memory().get(CoreMemoryKeys.HITMAN_CONTRACT)
+            .orElseThrow().completedRoleIds());
+        assertEquals(-1, progress.usesRemaining());
+    }
+
+    @Test
+    void unrelatedDeathDoesNotBlockLaterContractProgress() {
+        var session = session(true);
+        var hitman = session.players().getFirst();
+        var unrelated = session.players().get(3);
+        var monk = session.players().get(1);
+        session.memory().set(CoreMemoryKeys.HITMAN_CONTRACT,
+            new net.methanium.veiled.game.core.HitmanContract(List.of("monk", "soldier"), Set.of()));
+
+        dispatchDeaths(session, death(session, unrelated, DeathCause.ABILITY));
+        dispatchDeaths(session, death(session, monk, DeathCause.EXECUTION));
+
+        assertEquals(Set.of("monk"), session.memory().get(CoreMemoryKeys.HITMAN_CONTRACT)
+            .orElseThrow().completedRoleIds());
+    }
+
+    @Test
+    void simultaneousContractDeathsCompleteBothEntries() {
+        var session = session(true);
+        var monk = session.players().get(1);
+        var soldier = session.players().get(2);
+        session.memory().set(CoreMemoryKeys.HITMAN_CONTRACT,
+            new net.methanium.veiled.game.core.HitmanContract(List.of("monk", "soldier"), Set.of()));
+
+        var deaths = session.deaths().resolve(List.of(
+            new DeathRequest(monk.id(), DeathCause.ABILITY, List.of(), false),
+            new DeathRequest(soldier.id(), DeathCause.EXECUTION, List.of(), false)
+        ));
+        dispatchDeaths(session, deaths.toArray(DeathRecord[]::new));
+
+        assertEquals(Set.of("monk", "soldier"), session.memory().get(CoreMemoryKeys.HITMAN_CONTRACT)
+            .orElseThrow().completedRoleIds());
+    }
+
+    @Test
+    void deadHitmanRetainsContractProgress() {
+        var session = session(true);
+        var hitman = session.players().getFirst();
+        var monk = session.players().get(1);
+        session.memory().set(CoreMemoryKeys.HITMAN_CONTRACT,
+            new net.methanium.veiled.game.core.HitmanContract(List.of("monk", "soldier"), Set.of()));
+        var deaths = session.deaths().resolve(List.of(
+            new DeathRequest(hitman.id(), DeathCause.ABILITY, List.of(), false),
+            new DeathRequest(monk.id(), DeathCause.ABILITY, List.of(), false)
+        ));
+
+        dispatchDeaths(session, deaths.toArray(DeathRecord[]::new));
+
+        assertEquals(Set.of("monk"), session.memory().get(CoreMemoryKeys.HITMAN_CONTRACT)
+            .orElseThrow().completedRoleIds());
+    }
+
+    @Test
+    void devouredHitmanProgressesButCannotWin() {
+        var session = session(true);
+        var hitman = session.players().getFirst();
+        var monk = session.players().get(1);
+        session.memory().set(CoreMemoryKeys.HITMAN_CONTRACT,
+            new net.methanium.veiled.game.core.HitmanContract(List.of("monk"), Set.of()));
+        TestSessionFactory.applyStatus(session, new StatusApplication(
+            session.players().getLast().id(), hitman.id(), CoreStatuses.DEVOURED, 0,
+            new StatusLifetime.SourceDeath()));
+
+        dispatchDeaths(session, death(session, monk, DeathCause.ABILITY));
+
+        assertEquals(Set.of("monk"), session.memory().get(CoreMemoryKeys.HITMAN_CONTRACT)
+            .orElseThrow().completedRoleIds());
+        assertTrue(session.winConditions().evaluate().isEmpty());
+    }
+
+    @Test
+    void completingFinalContractEntryAwardsHitmanVictory() {
+        var session = session(true);
+        var monk = session.players().get(1);
+        session.memory().set(CoreMemoryKeys.HITMAN_CONTRACT,
+            new net.methanium.veiled.game.core.HitmanContract(List.of("monk"), Set.of()));
+
+        dispatchDeaths(session, death(session, monk, DeathCause.ABILITY));
+
+        assertEquals(Team.BAD, session.winConditions().evaluate().orElseThrow().winningTeam());
+    }
+
     private static GameSession session(boolean showProgress) {
         GameConfigBuilder b = TestSessionFactory.fastConfig();
         b.setRoleRule("hitmanTargetListLength", "2");
         b.setRoleRule("hitmanPublicTargetList", "true");
         b.setRoleRule("hitmanShowProgress", Boolean.toString(showProgress));
-        return TestSessionFactory.createConfiguredRoles(b.build(),
+        GameSession session = TestSessionFactory.createConfiguredRoles(b.build(),
             "hitman", "monk", "soldier", "butler", "poisoner");
+        for (GamePlayer player : session.players()) {
+            for (String abilityId : player.role().definition().abilityIds()) {
+                player.abilities().add(session.newAbilityInstance(player, session.content().ability(abilityId)));
+            }
+        }
+        return session;
     }
 
     private static net.methanium.veiled.game.action.AbilityResolution triggerDeath(
@@ -94,6 +213,19 @@ class HitmanTest {
                 Team.BAD, RoleArchetype.INSTIGATOR)),
             new RoleSnapshot(victimRole.id(), victimRole.team(), victimRole.archetype()), 5, 4);
         return RoleAbilityTestSupport.resolve(session, hitman, "hitman_progress",
-            new net.methanium.veiled.game.ability.AbilityTarget.NoTarget(), new GameEvent.PlayerDied(death));
+            new net.methanium.veiled.game.ability.AbilityTarget.NoTarget(),
+            new GameEvent.DeathsFinalized(List.of(death)));
+    }
+
+    private static DeathRecord death(GameSession session, GamePlayer victim, DeathCause cause) {
+        return session.deaths().resolve(List.of(new DeathRequest(victim.id(), cause, List.of(), false)))
+            .getFirst();
+    }
+
+    private static void dispatchDeaths(GameSession session, DeathRecord... deaths) {
+        session.resolution().enqueueBatch(GameEvents.forDeaths(List.of(deaths)));
+        session.resolution().pump();
+
+        assertEquals(ResolutionStatus.STABLE, session.resolution().status());
     }
 }

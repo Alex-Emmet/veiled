@@ -14,7 +14,8 @@ public record GameConfigOverrides(
     Long earlyEndVoteTicks,
     Double defenderVoiceGain,
     LocatorBarMode locatorBarMode,
-    RoleRuleOverrides roleRules
+    RoleRuleOverrides roleRules,
+    net.methanium.veiled.game.economy.EconomyConfig economy
 ) {
     public GameConfigOverrides {
         if (roleRules == null) roleRules = RoleRuleOverrides.empty();
@@ -42,6 +43,7 @@ public record GameConfigOverrides(
         builder.maxEarlyEndCallsByPlayer = config.maxEarlyEndCallsByPlayer(); builder.earlyEndVoteTicks = config.earlyEndVoteTicks();
         builder.defenderVoiceGain = config.defenderVoiceGain();
         builder.locatorBarMode = config.locatorBarMode();
+        builder.economy = config.economy();
         for (var key : net.methanium.veiled.config.GameSettingCatalog.all()) {
             if (key.section() == GameSettingSection.ROLE) builder.setRoleRule(key.id(), key.configuredValue(config));
         }

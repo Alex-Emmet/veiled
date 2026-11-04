@@ -12,6 +12,9 @@ import net.methanium.veiled.game.ability.AbilityAvailability;
 import net.methanium.veiled.game.ability.AbilityTrigger;
 import net.methanium.veiled.game.ability.ActionVisibility;
 import net.methanium.veiled.game.ability.AbilityTarget;
+import net.methanium.veiled.game.ability.DysfunctionPolicy;
+import net.methanium.veiled.game.ability.EventRules;
+import net.methanium.veiled.game.ability.OwnerLifePolicy;
 import net.methanium.veiled.game.ability.ResolutionStep;
 import net.methanium.veiled.game.ability.TargetExclusion;
 import net.methanium.veiled.game.ability.TargetInputKind;
@@ -21,10 +24,15 @@ import net.methanium.veiled.game.ability.TargetRules;
 import net.methanium.veiled.game.ability.UseResetPolicy;
 import net.methanium.veiled.game.action.LethalAttempt;
 import net.methanium.veiled.game.action.LethalPolicy;
+import net.methanium.veiled.game.action.MatchMemoryEffect;
+import net.methanium.veiled.game.action.PlayerNoticeEffect;
 import net.methanium.veiled.game.action.RoleMemoryEffect;
 import net.methanium.veiled.game.action.StatusApplication;
 import net.methanium.veiled.game.death.AttackKind;
+import net.methanium.veiled.game.event.GameEvent;
+import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.role.Team;
+import net.methanium.veiled.config.role.CoreRoleRuleSettings;
 
 public final class CoreNextRoleAbilities {
     private CoreNextRoleAbilities() {}
@@ -325,31 +333,60 @@ public final class CoreNextRoleAbilities {
     }
 
     private static void registerHitmanProgress() {
-        AbilityBuilders.eventTrigger("hitman_progress", AbilityTrigger.ON_DEATH,
-            (session, owner, ability, event) -> event instanceof net.methanium.veiled.game.event.GameEvent.PlayerDied,
-            TargetRules.NONE, TargetSpec.none(), net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_OR_DEAD,
-            net.methanium.veiled.game.ability.TriggerInteraction.AUTOMATIC,
-            net.methanium.veiled.game.ability.PromptVisibility.PRIVATE, (context, intent, effects) -> {
-                var death = ((net.methanium.veiled.game.event.GameEvent.PlayerDied) context.event()).death();
-                if (death.victimRole() == null) return true;
-                var contract = context.session().memory().get(CoreMemoryKeys.HITMAN_CONTRACT).orElse(null);
-                if (contract == null || !contract.targetRoleIds().contains(death.victimRole().roleId())
-                        || contract.completedRoleIds().contains(death.victimRole().roleId())) return true;
+        AbilityBuilders.eventTrigger(
+            "hitman_progress",
+            AbilityTrigger.ON_DEATH_BATCH,
+            EventRules.ANY,
+            OwnerLifePolicy.ALIVE_OR_DEAD,
+            -1,
+            UseResetPolicy.NEVER,
+            DysfunctionPolicy.UNAFFECTED,
+            (context, intent, effects) -> {
+                var batch = (GameEvent.DeathsFinalized) context.event();
+
+                var contract = context.session().memory()
+                    .get(CoreMemoryKeys.HITMAN_CONTRACT)
+                    .orElse(null);
+                if (contract == null) return true;
+
                 Set<String> completed = new LinkedHashSet<>(contract.completedRoleIds());
-                completed.add(death.victimRole().roleId());
-                effects.matchMemory(new net.methanium.veiled.game.action.MatchMemoryEffect<>(
-                    CoreMemoryKeys.HITMAN_CONTRACT, new HitmanContract(contract.targetRoleIds(), completed)));
-                if (context.session().matchParameters().roleRules().get(
-                        net.methanium.veiled.config.role.CoreRoleRuleSettings.HITMAN_SHOW_PROGRESS)) {
-                    var recipient = context.session().players().stream()
-                        .filter(net.methanium.veiled.game.player.GamePlayer::alive)
-                        .filter(player -> player.role().definition().id().equals("hitman")).findFirst()
-                        .orElse(context.player(intent.actorId()));
-                    if (recipient.alive()) effects.notice(new net.methanium.veiled.game.action.PlayerNoticeEffect(recipient.id(),
-                        "feedback.veiled.hitman.progress"));
+
+                for (var death : batch.deaths()) {
+                    if (death.victimRole() == null) continue;
+
+                    String roleId = death.victimRole().roleId();
+                    if (contract.targetRoleIds().contains(roleId)) {
+                        completed.add(roleId);
+                    }
                 }
+
+                if (completed.equals(contract.completedRoleIds())) {
+                    return true;
+                }
+
+                effects.matchMemory(new MatchMemoryEffect<>(
+                    CoreMemoryKeys.HITMAN_CONTRACT,
+                    new HitmanContract(contract.targetRoleIds(), completed)
+                ));
+
+                if (context.session().matchParameters().roleRules()
+                        .get(CoreRoleRuleSettings.HITMAN_SHOW_PROGRESS)) {
+                    context.session().players().stream()
+                        .filter(GamePlayer::alive)
+                        .filter(player -> player.role().definition()
+                            .id().equals("hitman"))
+                        .findFirst()
+                        .ifPresent(player -> effects.notice(
+                            new PlayerNoticeEffect(
+                                player.id(),
+                                "feedback.veiled.hitman.progress"
+                            )
+                        ));
+                }
+
                 return true;
-            });
+            }
+        );
     }
 
     private static void registerPlagueSpread() {

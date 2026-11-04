@@ -17,6 +17,8 @@ public final class KnowledgePresentations {
         register("apothecary_info", (game, entry) -> Component.translatable("knowledge.veiled.apothecary."
             + (entry.value().booleanValue() ? "yes" : "no"), entry.round() + 1,
             KnowledgeTextFormatter.player(game, entry.subject().players().getFirst())));
+        register("bellkeeper_info", (game, entry) -> Component.translatable(
+            "knowledge.veiled.bellkeeper." + (entry.value().booleanValue() ? "yes" : "no")));
         register("infiltrator_info", (game, entry) -> Component.translatable("knowledge.veiled.infiltrator"
             + (entry.value().players().isEmpty() ? ".none" : ""), entry.round() + 1,
             KnowledgeTextFormatter.player(game, entry.subject().players().getFirst()),

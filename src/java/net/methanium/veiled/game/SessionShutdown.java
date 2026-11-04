@@ -21,6 +21,7 @@ final class SessionShutdown {
     private boolean transientStateCleared;
     private boolean presentationEnded;
     private boolean positionsCleared;
+    private boolean itemSystemsClosed;
     private final Set<UUID> releasedParticipants = new java.util.HashSet<>();
     private final Set<UUID> endedViews = new java.util.HashSet<>();
 
@@ -93,10 +94,18 @@ final class SessionShutdown {
                 }
             }
         }
-        if (releaseCriticalComplete() && detachedCleanup == null) {
+        if (releaseCriticalComplete() && !itemSystemsClosed) {
+            try {
+                session.itemSystems().close();
+                itemSystemsClosed = true;
+            } catch (RuntimeException exception) {
+                worldFailure = appendFailure(worldFailure, exception);
+            }
+        }
+        if (releaseCriticalComplete() && itemSystemsClosed && detachedCleanup == null) {
             try {
                 detachedCleanup = new DetachedMatchCleanup(session.matchId(), session.seed(), auditStore,
-                    auditLog, session.detachNarrativeWrite());
+                    auditLog, session.detachNarrativeWrite(), session.photography());
             } catch (RuntimeException exception) {
                 worldFailure = appendFailure(worldFailure, exception);
             }

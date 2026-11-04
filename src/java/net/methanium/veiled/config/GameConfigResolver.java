@@ -36,7 +36,8 @@ public final class GameConfigResolver {
             value(overrides.earlyEndVoteTicks(), defaults.earlyEndVoteTicks()),
             value(overrides.defenderVoiceGain(), defaults.defenderVoiceGain()),
             overrides.locatorBarMode() == null ? defaults.locatorBarMode() : overrides.locatorBarMode(),
-            resolveRoleRules(defaults.roleRules(), overrides.roleRules()));
+            resolveRoleRules(defaults.roleRules(), overrides.roleRules()),
+            overrides.economy() == null ? defaults.economy() : overrides.economy());
     }
 
     private static net.methanium.veiled.config.role.RoleRuleConfig resolveRoleRules(

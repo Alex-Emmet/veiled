@@ -16,6 +16,7 @@ import net.methanium.veiled.game.ability.TargetSpec;
 import net.methanium.veiled.game.ability.TargetSpecValidator;
 import net.methanium.veiled.game.core.HydraRules;
 import net.methanium.veiled.game.history.AbilityDecisionRecord;
+import net.methanium.veiled.game.history.NightTargetCommitmentRecord;
 import net.methanium.veiled.server.GameRuleException;
 
 public final class CollectiveNightActionService {
@@ -162,6 +163,12 @@ public final class CollectiveNightActionService {
         }
         lockedHydra = new LockedHydraDecision(session.round(), decisions.values().iterator().next().source(),
             decisions.values().stream().map(CollectiveDecision::participant).toList(), selections);
+        Set<UUID> targets = lockedHydra.hydraSelection();
+        if (!targets.isEmpty()) {
+            var hydra = session.player(lockedHydra.hydra());
+            session.ledger().causalFact(session.factContext(), new NightTargetCommitmentRecord(
+                session.round(), hydra.id(), "hydra_resolve", hydra.effectiveTeam(), targets.stream().sorted().toList()));
+        }
         session.audit("hydra_collective_lock", lockedHydra.toString());
     }
 

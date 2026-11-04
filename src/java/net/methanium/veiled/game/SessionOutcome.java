@@ -7,6 +7,7 @@ import net.methanium.veiled.game.death.DeathRecord;
 import net.methanium.veiled.game.action.PublicNoticeEffect;
 import net.methanium.veiled.game.presentation.PublicDeclaration;
 import net.methanium.veiled.game.win.WinConditionEvaluator;
+import net.methanium.veiled.journal.PendingNarrativeWrite;
 
 final class SessionOutcome {
     private final GameSession session;
@@ -90,10 +91,8 @@ final class SessionOutcome {
 
     void saveNarrative() throws java.io.IOException {
         if (!narrativePending()) return;
-        java.nio.file.Files.writeString(
-            net.methanium.veiled.journal.JournalPaths.narrativeBeside(session.journal().path()),
-            new net.methanium.veiled.journal.NarrativeDossierRenderer().render(session),
-            java.nio.charset.StandardCharsets.UTF_8);
+        new PendingNarrativeWrite(net.methanium.veiled.journal.JournalPaths.narrativeBeside(session.journal().path()),
+            new net.methanium.veiled.journal.NarrativeDossierRenderer().render(session)).save();
         narrativeSaved = true;
     }
 

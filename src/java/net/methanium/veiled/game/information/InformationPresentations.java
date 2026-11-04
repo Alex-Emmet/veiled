@@ -48,6 +48,7 @@ public final class InformationPresentations {
         Map.entry("grandmother_setup", role(InformationValueType.PLAYER_ROLE_PAIRS, PLAYER_ROLE_PAIRS, "grandmother", IMMEDIATE, false, null, "grandmother")),
         Map.entry("godfather_info", role(InformationValueType.ROLES, ROLE_LIST, "godfather", IMMEDIATE, false, null, "godfather")),
         Map.entry("empath_info", role(InformationValueType.INTEGER, INTEGER, "empath", NEXT_MORNING, false, null, "empath")),
+        Map.entry("bellkeeper_info", role(InformationValueType.BOOLEAN, BOOLEAN, "bellkeeper", NEXT_MORNING, false, null, "bellkeeper")),
         Map.entry("undertaker_info", role(InformationValueType.ROLE, ROLE, "undertaker", NEXT_MORNING, true, null, "undertaker")),
         Map.entry("oracle_info", role(InformationValueType.INTEGER, INTEGER, "oracle", NEXT_MORNING, false, null, "oracle")),
         Map.entry("town_crier_info", role(InformationValueType.BOOLEAN, BOOLEAN, "town_crier", NEXT_MORNING, false, null, "town_crier")),

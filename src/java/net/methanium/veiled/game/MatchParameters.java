@@ -11,7 +11,11 @@ import net.methanium.veiled.config.role.RoleRuleSetting;
 import net.methanium.veiled.game.core.GeneralRules;
 import net.methanium.veiled.game.role.RosterConfiguration;
 
-public record MatchParameters(int generalDeadlineDay, RoleRuleValues roleRules) {
+public record MatchParameters(int generalDeadlineDay, RoleRuleValues roleRules,
+        net.methanium.veiled.game.economy.EconomyConfig economy) {
+    public MatchParameters(int generalDeadlineDay, RoleRuleValues roleRules) {
+        this(generalDeadlineDay, roleRules, net.methanium.veiled.game.economy.EconomyConfig.defaults());
+    }
     public MatchParameters {
         if (generalDeadlineDay <= 0) throw new IllegalArgumentException("General deadline day must be positive");
     }
@@ -34,7 +38,7 @@ public record MatchParameters(int generalDeadlineDay, RoleRuleValues roleRules) 
         if (roster.possibleRoleIds().contains("demagogue")
                 && values.get(CoreRoleRuleSettings.DEMAGOGUE_EXECUTION_THRESHOLD) < 1)
             throw new IllegalArgumentException("Demagogue threshold must be positive");
-        return new MatchParameters(Math.max(1, deadline), values);
+        return new MatchParameters(Math.max(1, deadline), values, config.economy());
     }
 
     public static RoleRuleValues resolveRoleRules(GameConfig config, RosterConfiguration roster) {

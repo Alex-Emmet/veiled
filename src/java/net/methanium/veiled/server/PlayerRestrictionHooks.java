@@ -18,6 +18,7 @@ public final class PlayerRestrictionHooks {
     public static void register() {
         PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, blockEntity) -> {
             if (!(player instanceof ServerPlayer serverPlayer)) return true;
+            if (state.is(net.methanium.veiled.block.VeiledBlocks.LANTERN)) return false;
             return ServerRuntime.get(serverPlayer.level().getServer()).canModifyWorld(serverPlayer);
         });
         net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
@@ -29,6 +30,10 @@ public final class PlayerRestrictionHooks {
             if (ObserverInteractionPolicy.administrator(serverPlayer, manager)) return InteractionResult.PASS;
             BlockPos pos = hit.getBlockPos();
             var state = level.getBlockState(pos);
+            InteractionResult lanternResult = net.methanium.veiled.network.LanternNetworking.useOnBlock(serverPlayer, serverLevel, hand, hit);
+            if (lanternResult != InteractionResult.PASS) return lanternResult;
+            InteractionResult toolResult = manager.useMatchDoorTool(serverPlayer, serverLevel, hand, hit);
+            if (toolResult != InteractionResult.PASS) return toolResult;
             if (!requiresPortalAuthorization(state)) return InteractionResult.PASS;
             if (manager.mayUseMatchPortal(serverPlayer, serverLevel, pos))
                 return manager.operateMatchPortal(serverPlayer, serverLevel, hit);
@@ -38,12 +43,18 @@ public final class PlayerRestrictionHooks {
                 ? "message.veiled.portal.night_locked" : "message.veiled.portal.access_denied", VeiledTicks.seconds(3)));
             return InteractionResult.FAIL;
         });
-        net.fabricmc.fabric.api.event.player.UseItemCallback.EVENT.register((player, level, hand) ->
-            player instanceof ServerPlayer serverPlayer && interactionBlocked(serverPlayer)
-                ? net.minecraft.world.InteractionResult.FAIL : net.minecraft.world.InteractionResult.PASS);
+        net.fabricmc.fabric.api.event.player.UseItemCallback.EVENT.register((player, level, hand) -> {
+            if (!(player instanceof ServerPlayer serverPlayer)) return InteractionResult.PASS;
+            if (interactionBlocked(serverPlayer)) return InteractionResult.FAIL;
+            return net.methanium.veiled.network.PhotographyNetworking.openCamera(serverPlayer, hand)
+                ? InteractionResult.SUCCESS : InteractionResult.PASS;
+        });
         net.fabricmc.fabric.api.event.player.UseEntityCallback.EVENT.register((player, level, hand, entity, hit) ->
-            player instanceof ServerPlayer serverPlayer && interactionBlocked(serverPlayer)
-                ? net.minecraft.world.InteractionResult.FAIL : net.minecraft.world.InteractionResult.PASS);
+            player instanceof ServerPlayer serverPlayer
+                ? interactionBlocked(serverPlayer) ? net.minecraft.world.InteractionResult.FAIL
+                    : net.methanium.veiled.network.FingerprintNetworking.investigate(serverPlayer, entity, hand)
+                        ? net.minecraft.world.InteractionResult.SUCCESS : net.minecraft.world.InteractionResult.PASS
+                : net.minecraft.world.InteractionResult.PASS);
         net.fabricmc.fabric.api.event.player.AttackEntityCallback.EVENT.register((player, level, hand, entity, hit) -> {
             if (player instanceof ServerPlayer serverPlayer) {
                 if (interactionBlocked(serverPlayer)) return InteractionResult.FAIL;

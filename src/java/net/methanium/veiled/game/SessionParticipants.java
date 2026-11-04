@@ -89,6 +89,7 @@ final class SessionParticipants {
         }
 
         session.host().prepareReconnectedParticipant(gamePlayer.id());
+        session.host().restoreMatchInventory(session, gamePlayer.id());
 
         session.positionController().teleportToAssignment(gamePlayer.id());
 

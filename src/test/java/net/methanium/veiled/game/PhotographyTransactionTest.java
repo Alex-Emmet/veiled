@@ -1,0 +1,100 @@
+package net.methanium.veiled.game;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import java.io.IOException;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+import net.methanium.veiled.game.item.ItemCustodyService;
+import net.methanium.veiled.game.item.ItemKind;
+import net.methanium.veiled.game.item.ItemLocation;
+import net.methanium.veiled.game.item.ItemService;
+import net.methanium.veiled.game.photography.CameraState;
+import net.methanium.veiled.game.photography.ExposureStatus;
+import net.methanium.veiled.game.photography.FilmState;
+import net.methanium.veiled.game.photography.LensState;
+import net.methanium.veiled.game.photography.PhotographRepository;
+import net.methanium.veiled.game.photography.PhotographyService;
+import org.junit.jupiter.api.Test;
+
+class PhotographyTransactionTest {
+    @Test
+    void filmExposureAndFolderReadingKeepPhysicalIdentityAndState() throws IOException {
+        UUID match = UUID.randomUUID();
+        UUID alice = UUID.randomUUID();
+        ItemService items = new ItemService(match, new ItemCustodyService());
+        var camera = items.create(ItemKind.CAMERA, new ItemLocation.Held(alice, 0), 0, 1);
+        var lens = items.create(ItemKind.LENS, new ItemLocation.Held(alice, 1), 0, 1);
+        var film = items.create(ItemKind.FILM_COLOR, new ItemLocation.Held(alice, 2), 0, 1);
+        MemoryPhotographs store = new MemoryPhotographs();
+        PhotographyService photography = new PhotographyService(match, items, store);
+        photography.registerCamera(new CameraState(camera.id(), 28));
+        items.transfer(alice, lens.id(), new ItemLocation.Contained(camera.id(), 0), 2);
+        photography.installLens(camera.id(), lens.id(), new LensState(28, 50));
+        items.transfer(alice, film.id(), new ItemLocation.Contained(camera.id(), 1), 2);
+        photography.installFilm(camera.id(), film.id(), FilmState.Type.COLOR);
+
+        var exposure = photography.beginExposure(alice, camera.id(), 35, false,
+            net.methanium.veiled.game.MatchPhase.FREE_DAY, 3);
+        UUID cassetteId = photography.finishExposure(alice, exposure.exposureId(), new byte[] {1}, 4);
+        assertEquals(ExposureStatus.COMMITTED, photography.exposure(exposure.exposureId()).status());
+        assertEquals(cassetteId, photography.finishExposure(alice, exposure.exposureId(), new byte[] {2}, 5));
+        assertEquals(19, photography.filmState(film.id()).remainingExposures());
+
+        items.transfer(alice, film.id(), new ItemLocation.Held(alice, 2), 6);
+        items.transfer(alice, film.id(), new ItemLocation.Contained(camera.id(), 1), 7);
+        photography.installFilm(camera.id(), film.id(), FilmState.Type.COLOR);
+        assertEquals(19, photography.filmState(film.id()).remainingExposures());
+
+        items.moveFromSystem(cassetteId, new ItemLocation.Held(alice, 3), 8);
+        photography.develop(alice, cassetteId, net.methanium.veiled.game.MatchPhase.NIGHT_SELECTION);
+        var folder = items.create(ItemKind.DOCUMENT_FOLDER, new ItemLocation.Held(alice, 4), 0, 9);
+        items.transfer(alice, cassetteId, new ItemLocation.Contained(folder.id(), 0), 10);
+        assertArrayEquals(new byte[] {1}, photography.readDevelopedPhoto(alice, cassetteId));
+    }
+
+    @Test
+    void invalidImageDoesNotConsumeFilmOrCommitAnExposure() {
+        UUID match = UUID.randomUUID();
+        UUID alice = UUID.randomUUID();
+        ItemService items = new ItemService(match, new ItemCustodyService());
+        var camera = items.create(ItemKind.CAMERA, new ItemLocation.Held(alice, 0), 0, 1);
+        var lens = items.create(ItemKind.LENS, new ItemLocation.Held(alice, 1), 0, 1);
+        var film = items.create(ItemKind.FILM_BW, new ItemLocation.Held(alice, 2), 0, 1);
+        var photographs = new PhotographyService(match, items, new MemoryPhotographs());
+        photographs.registerCamera(new CameraState(camera.id(), 28));
+        items.transfer(alice, lens.id(), new ItemLocation.Contained(camera.id(), 0), 2);
+        photographs.installLens(camera.id(), lens.id(), new LensState(28, 50));
+        items.transfer(alice, film.id(), new ItemLocation.Contained(camera.id(), 1), 2);
+        photographs.installFilm(camera.id(), film.id(), FilmState.Type.BLACK_AND_WHITE);
+        var exposure = photographs.beginExposure(alice, camera.id(), 28, false,
+            net.methanium.veiled.game.MatchPhase.FREE_DAY, 3);
+
+        assertThrows(IllegalArgumentException.class,
+            () -> photographs.finishExposure(alice, exposure.exposureId(), new byte[0], 4));
+        assertEquals(20, photographs.filmState(film.id()).remainingExposures());
+        assertEquals(ExposureStatus.RESERVED, photographs.exposure(exposure.exposureId()).status());
+    }
+
+    private static final class MemoryPhotographs implements PhotographRepository {
+        private final Map<UUID, byte[]> photos = new HashMap<>();
+
+        @Override public StoredPhoto persist(UUID photoId, byte[] submitted, FilmState.Type filmType) {
+            if (submitted.length == 0) throw new IllegalArgumentException("Empty image");
+            photos.putIfAbsent(photoId, submitted.clone());
+            return new StoredPhoto(Integer.toHexString(java.util.Arrays.hashCode(photos.get(photoId))),
+                photos.get(photoId).length);
+        }
+
+        @Override public byte[] read(UUID photoId) throws IOException {
+            byte[] photo = photos.get(photoId);
+            if (photo == null) throw new IOException("Missing photo");
+            return photo.clone();
+        }
+
+        @Override public void deleteAll() { photos.clear(); }
+    }
+}

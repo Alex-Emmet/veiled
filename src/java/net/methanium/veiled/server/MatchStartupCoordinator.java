@@ -145,13 +145,21 @@ final class MatchStartupCoordinator {
         MapDefinition map = manager.maps.require(manager.configuration.waitingConfig.mapId());
         GameConfig effectiveConfig = manager.configuration.resolveGameConfig(map, manager.configuration.waitingConfig.gameOverrides());
         var parameters = net.methanium.veiled.game.MatchParameters.snapshot(effectiveConfig, rosterConfiguration);
-        var setupPlan = net.methanium.veiled.game.core.CoreNextRoleSetup.planBeforeRoster(rosterConfiguration,
-            parameters, manager.content, participants.size(), matchSeed, manager.rosterPlanner);
-        List<net.methanium.veiled.game.role.RoleDefinition> forcedRoles = setupPlan.publicHitmanContractRoleIds()
-            .stream().map(manager.content::role).toList();
+        boolean hitmanPossible = rosterConfiguration.possibleRoleIds().contains("hitman");
+        boolean publicHitmanContract = parameters.roleRules().get(
+            net.methanium.veiled.config.role.CoreRoleRuleSettings.HITMAN_PUBLIC_TARGET_LIST);
+        int hitmanTargetCount = parameters.roleRules().get(
+            net.methanium.veiled.config.role.CoreRoleRuleSettings.HITMAN_TARGET_LIST_LENGTH);
+        var samplingRules = new net.methanium.veiled.game.role.RosterSamplingRules(roster -> {
+            if (!hitmanPossible || (!publicHitmanContract && !roster.containsRole("hitman"))) return true;
+            return net.methanium.veiled.game.core.CoreNextRoleParameters.hitmanEligibleRoles(roster).size()
+                >= hitmanTargetCount;
+        }, "hitman:" + hitmanPossible + ":" + publicHitmanContract + ":" + hitmanTargetCount);
         RoleRoster preparedRoster = manager.rosterAllocator.allocate(
-            participants, rosterConfiguration, forcedRoles,
+            participants, rosterConfiguration, List.of(), samplingRules,
             new java.util.Random(net.methanium.veiled.game.RandomDomain.ROSTER.seed(matchSeed)));
+        var setupPlan = net.methanium.veiled.game.core.CoreNextRoleSetup.planForRoster(rosterConfiguration,
+            parameters, manager.content, preparedRoster, matchSeed);
         List<String> rosterErrors = net.methanium.veiled.game.role.RosterPreflight.validate(
             rosterConfiguration, preparedRoster, manager.content);
         if (!rosterErrors.isEmpty()) throw new IllegalStateException("RosterPlanner produced an invalid roster: " + rosterErrors);

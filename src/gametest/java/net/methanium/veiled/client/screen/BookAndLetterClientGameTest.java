@@ -51,7 +51,9 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
                 context.waitFor(client -> ClientBookReferenceState.view().availableRoleIds().contains("witch"));
                 context.runOnClient(client -> {
                     if (ClientGameState.view() != null) throw new AssertionError("Waiting player unexpectedly has private game state");
-                    var lobby = new VeiledScreen(client.player);
+                    var lobby = new VeiledScreen(new net.methanium.veiled.server.item.VeiledInventoryMenu(
+                        client.player.containerMenu.containerId, client.player.getInventory()), client.player,
+                        net.minecraft.network.chat.Component.translatable("screen.veiled.main"));
                     client.gui.setScreen(lobby);
                 });
                 context.waitTick();

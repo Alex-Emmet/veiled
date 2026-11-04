@@ -73,6 +73,9 @@ public final class VeiledKeyMappings {
     public static final KeyMapping OPEN_ERRORS = KeyMappingHelper.registerKeyMapping(
         new KeyMapping("key.veiled.open_errors", InputConstants.Type.KEYBOARD, InputConstants.KEY_J, CATEGORY));
 
+    public static final KeyMapping OPEN_SHOP = KeyMappingHelper.registerKeyMapping(
+        new KeyMapping("key.veiled.open_shop", InputConstants.Type.KEYBOARD, InputConstants.KEY_B, CATEGORY));
+
     public static void onScreenKeyPressed(Minecraft client, KeyEvent event) {
         if (TOGGLE_HAND.matches(event)) {
             toggleHand(client);
@@ -127,6 +130,11 @@ public final class VeiledKeyMappings {
                             && net.methanium.veiled.client.hud.ClientUiState.errorCount() > 0)
                         client.gui.setScreen(new net.methanium.veiled.client.screen.VeiledErrorScreen(null));
                 }
+                while (OPEN_SHOP.consumeClick()) {
+                    if (client.player == null || !ClientGameState.inGame() || client.gui.screen() != null) continue;
+                    ClientPlayNetworking.send(new net.methanium.veiled.network.payload.RequestShopViewPayload(
+                        ClientGameState.view().matchId()));
+                }
                 while (TOGGLE_HAND
                         .consumeClick()) {
 
@@ -135,8 +143,13 @@ public final class VeiledKeyMappings {
                 while (OPEN_BOOK_AND_LETTER.consumeClick()) {
                     // Only open from gameplay so another GUI is never replaced.
                     if (client.player != null && client.gui.screen() == null) {
-                        client.gui.setScreen(ClientAudienceState.observing()
-                            ? new net.methanium.veiled.client.screen.ObserverScreen() : new BookAndLetterScreen(client.player));
+                        if (ClientAudienceState.observing()) {
+                            client.gui.setScreen(new net.methanium.veiled.client.screen.ObserverScreen());
+                        } else if (ClientInventoryPolicyState.restricted()) {
+                            ClientVeiledInventory.requestForBook(client);
+                        } else {
+                            client.gui.setScreen(new BookAndLetterScreen(client.player));
+                        }
                     }
                 }
                 while (NOMINATE.consumeClick()) {

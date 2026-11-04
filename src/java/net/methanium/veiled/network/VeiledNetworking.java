@@ -1,5 +1,8 @@
 package net.methanium.veiled.network;
+
+import java.util.UUID;
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.game.GameSession;
 
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -32,6 +35,24 @@ public final class VeiledNetworking {
 
     public static void registerPayloadTypes() {
         CartographyNetworking.registerTypes();
+        ShopNetworking.registerTypes();
+        DocumentNetworking.registerTypes();
+        PayloadTypeRegistry.serverboundPlay().register(
+            net.methanium.veiled.network.payload.RequestVeiledInventoryPayload.TYPE,
+            net.methanium.veiled.network.payload.RequestVeiledInventoryPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(
+            net.methanium.veiled.network.payload.SetActiveItemPopupPayload.TYPE,
+            net.methanium.veiled.network.payload.SetActiveItemPopupPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(
+            net.methanium.veiled.network.payload.ChangeItemPopupPagePayload.TYPE,
+            net.methanium.veiled.network.payload.ChangeItemPopupPagePayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(
+            net.methanium.veiled.network.payload.PopupActionPayload.TYPE,
+            net.methanium.veiled.network.payload.PopupActionPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(
+            net.methanium.veiled.network.payload.PopupStatePayload.TYPE,
+            net.methanium.veiled.network.payload.PopupStatePayload.CODEC);
+        PhotographyNetworking.registerTypes();
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.LocatorPresentationPayload.TYPE,
             net.methanium.veiled.network.payload.LocatorPresentationPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.LobbyPresencePayload.TYPE,
@@ -152,6 +173,8 @@ public final class VeiledNetworking {
         PayloadTypeRegistry.clientboundPlay().register(SplashPayload.TYPE, SplashPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.InteractionFeedbackPayload.TYPE,
             net.methanium.veiled.network.payload.InteractionFeedbackPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.FingerprintResultPayload.TYPE,
+            net.methanium.veiled.network.payload.FingerprintResultPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(RosterSetupPayload.TYPE, RosterSetupPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.GameSettingsPayload.TYPE,
             net.methanium.veiled.network.payload.GameSettingsPayload.CODEC);
@@ -163,6 +186,169 @@ public final class VeiledNetworking {
 
     public static void registerServerReceivers() {
         CartographyNetworking.registerServer();
+        ShopNetworking.registerServer();
+        DocumentNetworking.registerServer();
+        ServerPlayNetworking.registerGlobalReceiver(
+            net.methanium.veiled.network.payload.RequestVeiledInventoryPayload.TYPE,
+            (payload, context) -> {
+                var player = context.player();
+                var session = ServerRuntime.get(context.server()).session();
+                if (session == null || !session.matchId().value().equals(payload.matchId())) return;
+                try {
+                    session.requireParticipant(player.getUUID());
+                    player.openMenu(new net.fabricmc.fabric.api.menu.v1.ExtendedMenuProvider<Boolean>() {
+                        @Override public Boolean getScreenOpeningData(net.minecraft.server.level.ServerPlayer owner) {
+                            return Boolean.TRUE;
+                        }
+
+                        @Override public net.minecraft.network.chat.Component getDisplayName() {
+                            return net.minecraft.network.chat.Component.translatable("screen.veiled.main");
+                        }
+
+                        @Override public net.minecraft.world.inventory.AbstractContainerMenu createMenu(
+                                int containerId, net.minecraft.world.entity.player.Inventory inventory,
+                                net.minecraft.world.entity.player.Player owner) {
+                            return new net.methanium.veiled.server.item.VeiledInventoryMenu(
+                                containerId, inventory, session, owner.getUUID());
+                        }
+                    });
+                } catch (RuntimeException rejected) {
+                    sendFailure(player, "request_inventory", rejected);
+                }
+            });
+        ServerPlayNetworking.registerGlobalReceiver(
+            net.methanium.veiled.network.payload.SetActiveItemPopupPayload.TYPE,
+            (payload, context) -> {
+                var player = context.player();
+                if (player.containerMenu.containerId != payload.containerId()
+                        || !(player.containerMenu instanceof net.methanium.veiled.server.item.VeiledInventoryMenu menu)) return;
+                var state = menu.togglePopup(player, payload.itemId(), payload.sourceMenuSlot());
+                if (state != null) {
+                    menu.broadcastChanges();
+                    ServerPlayNetworking.send(player,
+                        new net.methanium.veiled.network.payload.PopupStatePayload(state.containerId(), state.open(),
+                            state.popupSessionId(), state.sourceItemId(), state.sourceMenuSlot(), state.page(), state.generation()));
+                }
+            });
+        ServerPlayNetworking.registerGlobalReceiver(
+            net.methanium.veiled.network.payload.ChangeItemPopupPagePayload.TYPE,
+            (payload, context) -> {
+                var player = context.player();
+                if (player.containerMenu.containerId != payload.containerId()
+                        || !(player.containerMenu instanceof net.methanium.veiled.server.item.VeiledInventoryMenu menu)) return;
+                var state = menu.changePopupPage(player, payload.popupSessionId(), payload.generation(), payload.page());
+                if (state != null) {
+                    menu.broadcastChanges();
+                    ServerPlayNetworking.send(player, state);
+                }
+            });
+        ServerPlayNetworking.registerGlobalReceiver(
+            net.methanium.veiled.network.payload.PopupActionPayload.TYPE,
+            (payload, context) -> {
+                var player = context.player();
+                if (player.containerMenu.containerId != payload.containerId()
+                        || !(player.containerMenu instanceof net.methanium.veiled.server.item.VeiledInventoryMenu menu)
+                        || !menu.matchesPopup(payload.popupSessionId(), payload.generation())) return;
+                try {
+                    var session = ServerRuntime.get(context.server()).session();
+                    if (session == null || !session.requireParticipant(player.getUUID()).alive()) {
+                        throw new IllegalStateException("Match is not active");
+                    }
+                    var source = menu.validatedPopupSource(player);
+                    if (source == null) throw new IllegalStateException("Popup source is no longer in its locked slot");
+                    switch (payload.actionId()) {
+                        case "make_letter", "make_contract", "make_will" -> {
+                            if (source.kind() != net.methanium.veiled.game.item.ItemKind.TORN_PAGE
+                                    || session.phase() != net.methanium.veiled.game.MatchPhase.FREE_DAY) {
+                                throw new IllegalStateException("Document action is unavailable");
+                            }
+                            var kind = switch (payload.actionId()) {
+                                case "make_letter" -> net.methanium.veiled.game.document.DocumentRecord.Kind.LETTER;
+                                case "make_contract" -> net.methanium.veiled.game.document.DocumentRecord.Kind.CONTRACT;
+                                default -> net.methanium.veiled.game.document.DocumentRecord.Kind.LAST_WILL;
+                            };
+                            var recipient = payload.targetPlayer() == null ? null : session.findPlayer(payload.targetPlayer());
+                            if (recipient == null || !recipient.alive() || recipient.id().equals(player.getUUID())) {
+                                throw new IllegalArgumentException("Choose a living recipient");
+                            }
+                            var seal = findPopupSeal(player, session);
+                            var result = session.itemOperations().sealDocument(player.getUUID(), payload.requestId(),
+                                source.id(), seal.id(), kind, payload.targetPlayer(), context.server().getTickCount());
+                            requirePopupSuccess(result);
+                        }
+                        case "send_letter" -> {
+                            var recipient = payload.targetPlayer() == null ? null : session.findPlayer(payload.targetPlayer());
+                            if (source.kind() != net.methanium.veiled.game.item.ItemKind.LETTER
+                                    || recipient == null || !recipient.alive()
+                                    || recipient.id().equals(player.getUUID())) {
+                                throw new IllegalArgumentException("Choose another living letter recipient");
+                            }
+                            var result = session.itemOperations().sendLetter(player.getUUID(), payload.requestId(),
+                                source.id(), payload.targetPlayer(), session.phase(), session.round(), context.server().getTickCount());
+                            requirePopupSuccess(result);
+                        }
+                        case "sign_contract" -> {
+                            if (source.kind() != net.methanium.veiled.game.item.ItemKind.CONTRACT) {
+                                throw new IllegalArgumentException("Selected item is not a contract");
+                            }
+                            var seal = findPopupSeal(player, session);
+                            var result = session.itemOperations().signContract(player.getUUID(), payload.requestId(),
+                                source.id(), seal.id(), context.server().getTickCount());
+                            requirePopupSuccess(result);
+                        }
+                        case "register_will" -> {
+                            if (source.kind() != net.methanium.veiled.game.item.ItemKind.LAST_WILL) {
+                                throw new IllegalArgumentException("Selected item is not a will");
+                            }
+                            UUID documentId = session.documents().documentForItem(source.id());
+                            UUID recipient = session.documents().require(documentId).recipient();
+                            var result = session.itemOperations().registerWill(player.getUUID(), payload.requestId(),
+                                source.id(), recipient, session.phase(), context.server().getTickCount());
+                            requirePopupSuccess(result);
+                        }
+                        case "develop_photo" -> {
+                            if (source.kind() != net.methanium.veiled.game.item.ItemKind.CASSETTE) {
+                                throw new IllegalArgumentException("Selected item is not an undeveloped cassette");
+                            }
+                            net.methanium.veiled.network.PhotographyNetworking.developPhotograph(
+                                player, session, source.id());
+                        }
+                        case "open_notebook" -> {
+                            if (source.kind() != net.methanium.veiled.game.item.ItemKind.NOTEBOOK) {
+                                throw new IllegalArgumentException("Selected item is not a notebook");
+                            }
+                            net.methanium.veiled.network.DocumentNetworking.openNotebookPage(
+                                player, session, source.id(), 0);
+                        }
+                        case "view_photograph" -> {
+                            if (source.kind() != net.methanium.veiled.game.item.ItemKind.PHOTOGRAPH) {
+                                throw new IllegalArgumentException("Selected item is not a photograph");
+                            }
+                            net.methanium.veiled.network.PhotographyNetworking.openPhotograph(
+                                player, session, source.id());
+                        }
+                        case "inspect_item" -> {
+                            if (source.kind() != net.methanium.veiled.game.item.ItemKind.FINGERPRINT_POWDER
+                                    || payload.targetItemId() == null || payload.targetPlayer() != null) {
+                                throw new IllegalArgumentException("Choose an accessible Veiled item to inspect");
+                            }
+                            var result = session.itemOperations().investigate(player.getUUID(), payload.requestId(),
+                                source.id(), payload.targetItemId(), context.server().getTickCount());
+                            requirePopupSuccess(result);
+                            ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.FingerprintResultPayload(
+                                session.matchId().value(), payload.targetItemId(), result.affectedItems()));
+                        }
+                        default -> throw new IllegalArgumentException("Unknown popup action");
+                    }
+                    session.host().reconcileMatchInventory(session, player.getUUID());
+                    var closed = menu.closePopup();
+                    ServerPlayNetworking.send(player, closed);
+                    menu.broadcastChanges();
+                } catch (RuntimeException failure) {
+                    sendFailure(player, "popup_action", failure);
+                }
+            });
+        PhotographyNetworking.registerServer();
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.KnockDoorPayload.TYPE,
             (payload, context) -> ServerRuntime.get(context.server()).knockOnMatchDoor(context.player(), payload.position()));
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.NavigationGraphRequestPayload.TYPE,
@@ -489,6 +675,26 @@ public final class VeiledNetworking {
             if (failure == null) player.sendSystemMessage(net.minecraft.network.chat.Component.translatable(successKey));
             else sendFailure(player, "save_map", operation, failure);
         }, player.level().getServer());
+    }
+
+    private static net.methanium.veiled.game.item.MatchItem findPopupSeal(
+            net.minecraft.server.level.ServerPlayer player, GameSession session) {
+        var adapter = new net.methanium.veiled.server.item.ItemStackAdapter();
+        var inventory = player.getInventory();
+        for (int slot = 0; slot <= net.minecraft.world.entity.player.Inventory.SLOT_OFFHAND; slot++) {
+            int inventorySlot = slot == 9 ? net.minecraft.world.entity.player.Inventory.SLOT_OFFHAND : slot;
+            var item = adapter.validate(inventory.getItem(inventorySlot), session.matchId().value(), session.items());
+            if (item != null && item.kind() == net.methanium.veiled.game.item.ItemKind.SEAL
+                    && item.location().equals(new net.methanium.veiled.game.item.ItemLocation.Held(
+                        player.getUUID(), inventorySlot))) return item;
+        }
+        throw new IllegalArgumentException("No seal in the permitted inventory slots");
+    }
+
+    private static void requirePopupSuccess(net.methanium.veiled.game.item.ItemOperationResult result) {
+        if (result.status() != net.methanium.veiled.game.item.ItemOperationResult.Status.SUCCEEDED) {
+            throw new IllegalStateException("Popup action rejected: " + result.error());
+        }
     }
 
     private static void sendFailure(net.minecraft.server.level.ServerPlayer player,

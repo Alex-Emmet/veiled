@@ -65,7 +65,8 @@ class CoreContentTest {
             Map.entry("infiltrator_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
             Map.entry("sentinel_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
             Map.entry("cartographer_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
-            Map.entry("potential_man_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY));
+            Map.entry("potential_man_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
+            Map.entry("bellkeeper_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY));
     @Test
     void slayerUsesOpenDayWhileJugglerRemainsFreeDay() {
         AbilityRegistry.initialize();

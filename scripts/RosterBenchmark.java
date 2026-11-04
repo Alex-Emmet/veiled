@@ -27,13 +27,16 @@ public final class RosterBenchmark {
     private static final class Run {
         private final ContentCatalog content;
         private final Object planner;
+        private final RosterSampler sampler;
         private final RosterAnalysisService analysis;
         private Counts bookTotals = new Counts(0, 0, 0, 0);
+        private String marginalFrequencies = "";
 
         Run(ContentCatalog content, Class<?> type) throws ReflectiveOperationException {
             this.content = content;
             planner = type.getConstructor(ContentCatalog.class).newInstance(content);
             analysis = planner instanceof RosterPlanner current ? new RosterAnalysisService(current) : null;
+            sampler = new RosterSampler(content, new RosterPlanner(content));
         }
 
         Findings analyze(RosterConfiguration configuration) {
@@ -78,13 +81,27 @@ public final class RosterBenchmark {
                 counts.fillCalls + bookTotals.fillCalls, counts.searchNodes + bookTotals.searchNodes);
         }
 
+        void prepare(RosterConfiguration configuration) {
+            sampler.calibrate(configuration, configuration.publicCounts().total(), List.of(),
+                RosterSamplingRules.unrestricted());
+        }
+
         void allocate(RosterConfiguration configuration) {
+            prepare(configuration);
+            Map<String, Integer> frequencies = new LinkedHashMap<>();
             for (int seed = 0; seed < 10; seed++) {
-                var plan = (RosterPlan) invoke(planner, "plan", configuration, configuration.publicCounts().total(), List.of(), new Random(seed));
+                var plan = sampler.sample(configuration, configuration.publicCounts().total(), List.of(),
+                    RosterSamplingRules.unrestricted(), new Random(seed));
                 if (!RosterPreflight.validate(configuration, new RoleRoster(Map.of(), plan.selectedRoles(), plan.actualCounts()), content).isEmpty())
                     throw new AssertionError("Invalid allocation at seed " + seed);
+                plan.selectedRoles().stream().map(role -> RoleSamplingIdentity.of(role.id())).distinct()
+                    .forEach(identity -> frequencies.merge(identity, 1, Integer::sum));
             }
+            marginalFrequencies = frequencies.toString();
         }
+
+        RosterSampler.Diagnostics samplerDiagnostics() { return sampler.diagnostics(); }
+        String marginalFrequencies() { return marginalFrequencies; }
     }
 
     private static Object invoke(Object object, String method, Object... arguments) {
@@ -109,6 +126,7 @@ public final class RosterBenchmark {
         if (threads.isCurrentThreadCpuTimeSupported() && !threads.isThreadCpuTimeEnabled()) threads.setThreadCpuTimeEnabled(true);
         long thread = Thread.currentThread().threadId();
         var before = run.counts();
+        var samplerBefore = run.samplerDiagnostics();
         long bytes = allocations == null ? -1 : allocations.getThreadAllocatedBytes(thread);
         long cpu = threads.isCurrentThreadCpuTimeSupported() ? threads.getCurrentThreadCpuTime() : -1;
         long wall = System.nanoTime();
@@ -117,11 +135,17 @@ public final class RosterBenchmark {
         cpu = cpu < 0 ? -1 : threads.getCurrentThreadCpuTime() - cpu;
         bytes = bytes < 0 ? -1 : allocations.getThreadAllocatedBytes(thread) - bytes;
         var counts = run.counts().minus(before);
+        var samplerAfter = run.samplerDiagnostics();
         var slots = configuration.publicCounts();
-        output.printf("%s,%s,%s,%d,%d/%d/%d/%d,%s,%d,%d,%d,%d,%d,%d,%d%n", name, solver, phase,
+        output.printf("%s,%s,%s,%d,%d/%d/%d/%d,%s,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%s,%.5f,%s%n", name, solver, phase,
             slots.total(), slots.villagers(), slots.burdeners(), slots.accomplices(), slots.instigators(),
             String.join("|", configuration.possibleRoleIds().stream().sorted().toList()), wall, cpu, bytes,
-            counts.queries, counts.cacheHits, counts.fillCalls, counts.searchNodes);
+            counts.queries, counts.cacheHits, counts.fillCalls, counts.searchNodes,
+            samplerAfter.proposals() - samplerBefore.proposals(), samplerAfter.accepted() - samplerBefore.accepted(),
+            samplerAfter.rejected() - samplerBefore.rejected(),
+            samplerAfter.exactFallbacks() - samplerBefore.exactFallbacks(), samplerAfter.calibrationIterations(),
+            run.marginalFrequencies(), samplerAfter.maximumMarginalDifference(),
+            Boolean.toString(samplerAfter.calibrationConverged()));
         output.flush();
         return result;
     }
@@ -146,13 +170,15 @@ public final class RosterBenchmark {
         Path path = Path.of(args[0]);
         Files.createDirectories(path.getParent());
         try (var output = new PrintWriter(Files.newBufferedWriter(path))) {
-            output.println("case,solver,phase,players,archetypeCounts,roles,wallNanos,cpuNanos,allocatedBytes,queries,cacheHits,fillCalls,searchNodes");
+            output.println("case,solver,phase,players,archetypeCounts,roles,wallNanos,cpuNanos,allocatedBytes,queries,cacheHits,fillCalls,searchNodes,proposals,accepted,rejected,exactFallbacks,calibrationIterations,marginalFrequencies,maxMarginalDifference,calibrationConverged");
             for (var entry : cases.entrySet()) {
                 var configuration = entry.getValue();
                 var current = new Run(content, RosterPlanner.class);
                 var cold = measure(output, entry.getKey(), "current", "cold", configuration, current, () -> current.analyze(configuration));
                 var warm = measure(output, entry.getKey(), "current", "warm", configuration, current, () -> current.analyze(configuration));
                 if (!cold.equals(warm)) throw new AssertionError("Warm analysis changed " + entry.getKey());
+                measure(output, entry.getKey(), "sampler", "cold-preparation", configuration, current, () -> { current.prepare(configuration); return null; });
+                measure(output, entry.getKey(), "sampler", "warm-preparation", configuration, current, () -> { current.prepare(configuration); return null; });
                 if (baseline != null) {
                     var old = new Run(content, baseline);
                     for (var phase : List.of("cold", "warm")) {

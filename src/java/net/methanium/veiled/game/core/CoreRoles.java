@@ -49,6 +49,7 @@ public final class CoreRoles {
         villager("investigator", scores(1, 4, 3), "investigator_info");
         villager("chef", scores(1, 4, 4), "chef_info");
         villager("empath", scores(1, 4, 3), "empath_info");
+        villager("bellkeeper", RoleScores.UNSCORED, "bellkeeper_info");
         constrainedVillager("fortune_teller", scores(2, 4, 3), List.of("fortune_teller_setup", "fortune_teller_info"),
             net.methanium.veiled.game.role.RoleSetupConstraints.otherRegistrations(1, identity -> identity.team() == Team.GOOD));
         villager("undertaker", scores(1, 4, 3), "undertaker_info");
@@ -262,7 +263,7 @@ public final class CoreRoles {
             case "mastermind" -> "timing.veiled.instigator_executed";
             case "klutz" -> "timing.veiled.when_die";
             case "fang_gu" -> "timing.veiled.start_each_night_except_first";
-            case "empath", "fortune_teller", "dreamer", "poisoner" -> "timing.veiled.each_night";
+            case "empath", "bellkeeper", "fortune_teller", "dreamer", "poisoner" -> "timing.veiled.each_night";
             case "undertaker", "monk", "gambler", "oracle", "town_crier", "flowergirl", "coroner" ->
                 "timing.veiled.each_night_except_first";
             case "ravenkeeper" -> "timing.veiled.when_die_at_night";

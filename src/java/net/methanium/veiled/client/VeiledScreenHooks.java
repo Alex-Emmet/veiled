@@ -34,7 +34,8 @@ public final class VeiledScreenHooks {
                 } else if (ClientLobbySetupAccessState.canOpen() && !ClientGameState.inGame()) {
                     replacement = new net.methanium.veiled.client.screen.MatchSetupScreen();
                 } else if (ClientInventoryPolicyState.restricted()) {
-                    replacement = new VeiledScreen(player);
+                    ClientVeiledInventory.request(client);
+                    replacement = null;
                 } else {
                     return;
                 }
@@ -43,9 +44,7 @@ public final class VeiledScreenHooks {
                     if (client.gui.screen()
                             == screen) {
 
-                        client.gui.setScreen(
-                            replacement
-                        );
+                        client.gui.setScreen(replacement);
                     }
                 });
             }

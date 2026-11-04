@@ -3,6 +3,7 @@ package net.methanium.veiled.game.core;
 import net.methanium.veiled.game.information.InformationSubject;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import net.methanium.veiled.game.ability.AbilityAvailability;
@@ -22,6 +23,7 @@ import net.methanium.veiled.game.information.GrimoireInformationDomains;
 import net.methanium.veiled.game.information.PublicRosterPossibilities;
 import net.methanium.veiled.game.information.KnowledgeEntry;
 import net.methanium.veiled.game.information.ObservationType;
+import net.methanium.veiled.game.history.MatchHistoryQueries;
 import net.methanium.veiled.game.meeting.VoteIntent;
 import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.game.role.Team;
@@ -145,6 +147,20 @@ final class CoreInformationAbilities {
             effects.observe(request);
             return true;
         });
+        AbilityBuilders.nightlyInfo("bellkeeper_info", AbilityAvailability.ALWAYS,
+            DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
+                var history = new MatchHistoryQueries(context.session().ledger());
+                Set<UUID> neighbours = history.livingNeighboursAtNightStart(
+                    context.selectedRound(), intent.actorId());
+                boolean targeted = history.wasDirectlyTargetedByBadNightAbility(
+                    context.selectedRound(), neighbours);
+                var request = ObservationRequest.modifiable(intent.actorId(), InformationSubject.none(),
+                    ObservationType.BOOLEAN_RESULT, InformationValue.yesNo(targeted),
+                    InformationRecipientPolicy.ALIVE_ONLY,
+                    BellkeeperInformationDomains.forNight(context.selectedRound(), neighbours));
+                effects.observe(request);
+                return true;
+            });
         AbilityBuilders.nightlyInfo("undertaker_info", AbilityAvailability.NOT_FIRST_NIGHT, DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
             var execution = context.session().ledger().lastSuccessfulExecutionInRound(context.selectedRound());
             if (execution.isPresent()) {

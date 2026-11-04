@@ -96,18 +96,7 @@ public final class RosterPlanner {
 
     public RosterPlan plan(RosterConfiguration configuration, int playerCount,
             List<RoleDefinition> forcedRoles, Random random) {
-        RosterPlan plan;
-        if (configuration.possibleRoleIds().containsAll(RoleFamilies.GOON)) {
-            boolean burdener = random.nextBoolean();
-            String selectedGoon = burdener ? "goon_burdener" : "goon";
-            String excludedGoon = burdener ? "goon" : "goon_burdener";
-            var normalizedForced = forcedRoles.stream().map(role -> RoleFamilies.GOON.contains(role.id()) ? content.role(selectedGoon) : role).toList();
-            plan = search(configuration, playerCount, normalizedForced, null, Set.of(excludedGoon), random);
-            if (plan == null) {
-                normalizedForced = forcedRoles.stream().map(role -> RoleFamilies.GOON.contains(role.id()) ? content.role(excludedGoon) : role).toList();
-                plan = search(configuration, playerCount, normalizedForced, null, Set.of(selectedGoon), random);
-            }
-        } else plan = search(configuration, playerCount, forcedRoles, null, Set.of(), random);
+        RosterPlan plan = search(configuration, playerCount, forcedRoles, null, Set.of(), null);
         if (plan == null) throw new IllegalStateException("No valid roster can be produced by the selected role pool.");
         return plan;
     }
@@ -265,7 +254,6 @@ public final class RosterPlanner {
         List<RoleDefinition> modifiers = new ArrayList<>(problem.modifiers().stream()
             .filter(role -> !forcedIds.contains(role.id()) && !excludedRoleIds.contains(role.id()))
             .sorted(Comparator.comparing(RoleDefinition::id)).toList());
-        if (random != null) Collections.shuffle(modifiers, random);
         return chooseModifiers(configuration, playerCount, base,
             modifiers, 0, new ArrayList<>(forcedRoles), requiredRoleId, excludedRoleIds, random, playerConstraints);
     }
@@ -278,9 +266,8 @@ public final class RosterPlanner {
         if (index == modifiers.size()) return fill(configuration, playerCount, base, selected,
             requiredRoleId, excludedRoleIds, random, playerConstraints);
         RoleDefinition role = modifiers.get(index);
-        boolean includeFirst = random == null || random.nextBoolean();
         for (int attempt = 0; attempt < 2; attempt++) {
-            boolean include = attempt == 0 ? includeFirst : !includeFirst;
+            boolean include = attempt == 0;
             if (include) {
                 selected.add(role);
                 RosterPlan plan = chooseModifiers(configuration, playerCount, base,
@@ -395,14 +382,6 @@ public final class RosterPlanner {
             }
             if (size < missing) return null;
             candidates = java.util.Arrays.copyOf(candidates, size);
-            if (random != null) {
-                for (int index = size; index > 1; index--) {
-                    int other = random.nextInt(index);
-                    int previous = candidates[index - 1];
-                    candidates[index - 1] = candidates[other];
-                    candidates[other] = previous;
-                }
-            }
             candidatesByArchetype[archetype.ordinal()] = candidates;
         }
         int selectedGoodVillagers = (int) selected.stream()

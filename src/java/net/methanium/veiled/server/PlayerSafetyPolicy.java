@@ -6,7 +6,15 @@ public final class PlayerSafetyPolicy {
     private PlayerSafetyPolicy() {}
 
     public static void enforce(ServerPlayer player) {
-        VeiledInventoryPolicy.clear(player);
+        applyProtection(player);
+    }
+
+    public static void initializeNewMatch(ServerPlayer player) {
+        InventoryPolicy.clear(player);
+        applyProtection(player);
+    }
+
+    public static void applyProtection(ServerPlayer player) {
         player.setPermanentlyInvulnerable(true);
 
         if (player.getHealth() < player.getMaxHealth()) {

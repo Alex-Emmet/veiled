@@ -31,7 +31,9 @@ public final class InputForwardingClientGameTest implements FabricClientGameTest
             context.waitFor(client -> client.player != null && ClientBookReferenceState.view() != null);
             context.runOnClient(client -> {
                 ClientGameState.update(view(client.player.getUUID()));
-                var screen = new VeiledScreen(client.player);
+                var screen = new VeiledScreen(new net.methanium.veiled.server.item.VeiledInventoryMenu(
+                    client.player.containerMenu.containerId, client.player.getInventory()), client.player,
+                    Component.translatable("screen.veiled.main"));
                 client.gui.setScreen(screen);
                 if (!VeiledMenuInput.allowMovement(client, screen) || !VeiledMenuInput.allowGameplayHotkeys(client, screen))
                     throw new AssertionError("Veiled screen did not opt into gameplay input");
@@ -63,7 +65,9 @@ public final class InputForwardingClientGameTest implements FabricClientGameTest
                 client.gui.setScreen(new net.minecraft.client.gui.screens.ConfirmScreen(ignored -> {}, Component.literal("Confirm"), Component.empty()));
                 if (VeiledMenuInput.allowMovement(client, client.gui.screen()) || VeiledMenuInput.allowGameplayHotkeys(client, client.gui.screen()))
                     throw new AssertionError("Confirmation forwarded gameplay input");
-                var screen = new VeiledScreen(client.player);
+                var screen = new VeiledScreen(new net.methanium.veiled.server.item.VeiledInventoryMenu(
+                    client.player.containerMenu.containerId, client.player.getInventory()), client.player,
+                    Component.translatable("screen.veiled.main"));
                 client.gui.setScreen(screen);
                 for (int[] size : new int[][] { {320, 240}, {426, 240}, {640, 360}, {854, 480} }) {
                     screen.resize(size[0], size[1]);

@@ -7,6 +7,7 @@ import net.methanium.veiled.game.PhaseController;
 import net.methanium.veiled.game.ability.UseResetPolicy;
 import net.methanium.veiled.game.action.NightResolver;
 import net.methanium.veiled.game.event.GameEvent;
+import net.methanium.veiled.game.history.NightOpeningSeatsRecord;
 import net.methanium.veiled.game.information.Observation;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.status.StatusExpiry;
@@ -115,6 +116,9 @@ public final class MatchLifecycleController {
     private void startNight(long tick) {
         if (!settleLeavingPhase()) { initialNightPending = session.outcome() == null; return; }
         phases.beginOpenEnded(MatchPhase.NIGHT_SELECTION, tick);
+        session.ledger().causalFact(session.factContext(), new NightOpeningSeatsRecord(
+            session.round(), session.playersBySeat().stream().filter(GamePlayer::alive)
+                .map(GamePlayer::id).toList()));
         session.presentation().splashAll("splash.veiled.night.title", "splash.veiled.night.subtitle", "",
             net.methanium.veiled.network.notice.UiNoticePriority.PHASE, "phase");
         session.journal().beginNight();
@@ -218,6 +222,8 @@ public final class MatchLifecycleController {
         session.host().beginMorning();
         session.resetAbilityUses(UseResetPolicy.EACH_DAY);
         phases.begin(MatchPhase.MORNING, currentTick, session.config().morningTicks());
+        var itemResult = session.beginMorningItems(round);
+        session.host().deliverMatchItems(session, itemResult.deliveries());
         net.methanium.veiled.game.core.CoreProposedCommitments.announceMorning(session);
         session.presentation().revealAllLifeStates();
         session.schedule().deliverMorning(round);

@@ -33,6 +33,9 @@ public final class JournalInformationRenderer {
             case "coroner_info" -> bool(value,
                 "at least one player who died tonight was killed by a Good ability",
                 "no player who died tonight was killed by a Good ability");
+            case "bellkeeper_info" -> bool(value,
+                "at least one living neighbour was directly selected by a Bad player's active night ability",
+                "neither living neighbour was directly selected by a Bad player's active night ability");
             case "washerwoman_info", "librarian_info", "investigator_info" -> candidate(value);
             default -> generic(value);
         };

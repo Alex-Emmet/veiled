@@ -37,6 +37,9 @@ class UnreliableInformationContractTest {
                     session.advanceRound();
                     if (!id.equals("juggler_guesses")) session.advanceRound();
                     else session.beginFreeDayForTesting(0);
+                    session.ledger().causalFact(session.factContext(), new net.methanium.veiled.game.history.NightOpeningSeatsRecord(
+                        session.round(), session.playersBySeat().stream().filter(net.methanium.veiled.game.player.GamePlayer::alive)
+                            .map(net.methanium.veiled.game.player.GamePlayer::id).toList()));
                     var actor = session.players().getFirst();
                     var ability = ability(actor, id);
                     ability.setExecutionMode(mode);

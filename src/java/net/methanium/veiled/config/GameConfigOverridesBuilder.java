@@ -12,6 +12,7 @@ public final class GameConfigOverridesBuilder {
     public Long earlyEndVoteTicks;
     public Double defenderVoiceGain;
     public LocatorBarMode locatorBarMode;
+    public net.methanium.veiled.game.economy.EconomyConfig economy;
     public final java.util.Map<String, String> roleRules = new java.util.LinkedHashMap<>();
     public void setRoleRule(String id, Object value) {
         if (value == null) roleRules.remove(id); else roleRules.put(id, value.toString());
@@ -38,6 +39,7 @@ public final class GameConfigOverridesBuilder {
         b.earlyEndVoteTicks = source.earlyEndVoteTicks();
         b.defenderVoiceGain = source.defenderVoiceGain();
         b.locatorBarMode = source.locatorBarMode();
+        b.economy = source.economy();
         b.roleRules.putAll(source.roleRules().values());
         return b;
     }
@@ -49,6 +51,6 @@ public final class GameConfigOverridesBuilder {
             deadYesVoteLimit, gameEndTicks, nominationDelayTicks, executionPositioningTicks, executionIntervalTicks,
             triggeredPromptTimeoutTicks, eventSplashTicks, votingPopupTicks,
             maxNominationsByPlayer, maxNominationsOfPlayer, maxEarlyEndCallsByPlayer, earlyEndVoteTicks,
-            defenderVoiceGain, locatorBarMode, new net.methanium.veiled.config.role.RoleRuleOverrides(roleRules));
+            defenderVoiceGain, locatorBarMode, new net.methanium.veiled.config.role.RoleRuleOverrides(roleRules), economy);
     }
 }

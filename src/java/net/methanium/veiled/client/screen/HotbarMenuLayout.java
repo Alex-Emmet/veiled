@@ -4,15 +4,23 @@ import java.util.ArrayList;
 import java.util.List;
 
 import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.inventory.Slot;
+import net.methanium.veiled.server.item.VeiledInventoryMenu;
 
 final class HotbarMenuLayout {
-    private final InventoryMenu menu;
+    private final AbstractContainerMenu menu;
     private final List<Snapshot> originalSlots;
+    private final int hotbarStart;
+    private final int offhandIndex;
 
-    HotbarMenuLayout(InventoryMenu menu) {
+    HotbarMenuLayout(AbstractContainerMenu menu) {
         this.menu = menu;
+        hotbarStart = menu instanceof VeiledInventoryMenu ? VeiledInventoryMenu.HOTBAR_START
+            : InventoryMenu.USE_ROW_SLOT_START;
+        offhandIndex = menu instanceof VeiledInventoryMenu ? VeiledInventoryMenu.OFFHAND_INDEX
+            : InventoryMenu.SHIELD_SLOT;
         this.originalSlots = new ArrayList<>(menu.slots.size());
         for (Slot slot : menu.slots) {
             originalSlots.add(new Snapshot(slot, slot.x, slot.y));
@@ -24,12 +32,13 @@ final class HotbarMenuLayout {
             Slot original = originalSlots.get(menuIndex).slot();
             menu.slots.set(menuIndex, original);
 
-            if (menuIndex >= InventoryMenu.USE_ROW_SLOT_START
-                    && menuIndex < InventoryMenu.USE_ROW_SLOT_END) {
-                int hotbarIndex = menuIndex - InventoryMenu.USE_ROW_SLOT_START;
+            if (menuIndex >= hotbarStart && menuIndex < hotbarStart + 9) {
+                int hotbarIndex = menuIndex - hotbarStart;
                 move(original, HotbarLayout.hotbarSlotX(hotbarIndex), HotbarLayout.hotbarSlotY());
-            } else if (menuIndex == InventoryMenu.SHIELD_SLOT) {
+            } else if (menuIndex == offhandIndex) {
                 move(original, HotbarLayout.offhandSlotX(mainArm), HotbarLayout.offhandSlotY());
+            } else if (menu instanceof VeiledInventoryMenu veiledMenu && veiledMenu.isPopupSlot(menuIndex)) {
+                menu.slots.set(menuIndex, original);
             } else {
                 menu.slots.set(menuIndex, new VeiledInactiveSlot(original));
             }
