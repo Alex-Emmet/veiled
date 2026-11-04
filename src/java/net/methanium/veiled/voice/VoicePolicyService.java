@@ -7,7 +7,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.methanium.veiled.network.payload.VoiceGainSnapshotPayload;
+import net.methanium.veiled.network.payload.gameplay.VoiceGainSnapshotPayload;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 

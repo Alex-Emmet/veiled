@@ -28,7 +28,7 @@ import net.methanium.veiled.game.role.synergy.RoleSynergyIssue;
 import net.methanium.veiled.game.role.synergy.RoleSynergyKind;
 import net.methanium.veiled.network.view.PublicRoleRuleView;
 import net.methanium.veiled.network.view.PublicRuleArgumentView;
-import net.methanium.veiled.network.payload.RolePoolOperation;
+import net.methanium.veiled.network.payload.setup.RolePoolOperation;
 import net.methanium.veiled.map.MapDefinition;
 import net.methanium.veiled.map.validation.ValidationIssue;
 import net.methanium.veiled.map.validation.IssueSeverity;
@@ -202,7 +202,7 @@ final class WaitingConfigurationCoordinator {
         var view = rosterSetupView();
         if (view == publishedRoleSetup) return;
         publishedRoleSetup = view;
-        var payload = new net.methanium.veiled.network.payload.RosterSetupPayload(view, false);
+        var payload = new net.methanium.veiled.network.payload.setup.RosterSetupPayload(view, false);
         for (ServerPlayer player : manager.server.getPlayerList().getPlayers()) {
             if (VeiledPermissions.canAdminister(player.createCommandSourceStack())) {
                 ServerPlayNetworking.send(player, payload);
@@ -264,16 +264,16 @@ final class WaitingConfigurationCoordinator {
         var previous = cachedBookReference;
         var reference = bookReferenceView();
         if (reference == previous) return;
-        var payload = new net.methanium.veiled.network.payload.BookReferencePayload(reference);
+        var payload = new net.methanium.veiled.network.payload.documents.BookReferencePayload(reference);
         for (ServerPlayer player : manager.server.getPlayerList().getPlayers()) ServerPlayNetworking.send(player, payload);
     }
 
     void publishBookReference(ServerPlayer player) {
-        ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.BookReferencePayload(bookReferenceView()));
+        ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.documents.BookReferencePayload(bookReferenceView()));
     }
 
     void publishLobbyPresence() {
-        var payload = new net.methanium.veiled.network.payload.LobbyPresencePayload(manager.waitingPlayerCount());
+        var payload = new net.methanium.veiled.network.payload.match.LobbyPresencePayload(manager.waitingPlayerCount());
         for (ServerPlayer player : manager.server.getPlayerList().getPlayers()) ServerPlayNetworking.send(player, payload);
     }
 
@@ -410,7 +410,7 @@ final class WaitingConfigurationCoordinator {
         publishRoleSetup();
         gameSettingsRevision++;
         if (waitingConfig.mapId() != null) {
-            var payload = new net.methanium.veiled.network.payload.GameSettingsPayload(gameSettingsView(), false);
+            var payload = new net.methanium.veiled.network.payload.setup.GameSettingsPayload(gameSettingsView(), false);
             for (ServerPlayer player : manager.server.getPlayerList().getPlayers()) {
                 if (VeiledPermissions.canAdminister(player.createCommandSourceStack())) ServerPlayNetworking.send(player, payload);
             }
@@ -510,7 +510,7 @@ final class WaitingConfigurationCoordinator {
         var view = matchSetupView();
         if (view == publishedMatchSetup) return;
         publishedMatchSetup = view;
-        var payload = new net.methanium.veiled.network.payload.MatchSetupPayload(view, false);
+        var payload = new net.methanium.veiled.network.payload.setup.MatchSetupPayload(view, false);
         for (ServerPlayer player : manager.server.getPlayerList().getPlayers()) {
             if (VeiledPermissions.canAdminister(player.createCommandSourceStack())) ServerPlayNetworking.send(player, payload);
         }
@@ -548,13 +548,13 @@ final class WaitingConfigurationCoordinator {
     }
 
     void applyGameOverrideChanges(List<net.methanium.veiled.config.GameSettingOverrideChange> changes) {
-        var definitions = changes.stream().map(change -> new net.methanium.veiled.network.payload.ApplyGameSettingOverridesPayload.Change(
+        var definitions = changes.stream().map(change -> new net.methanium.veiled.network.payload.setup.ApplyGameSettingOverridesPayload.Change(
             change.key().id(), change instanceof net.methanium.veiled.config.GameSettingOverrideChange.Clear,
             change instanceof net.methanium.veiled.config.GameSettingOverrideChange.Set set ? set.raw() : "")).toList();
         applyGameSettingChanges(definitions);
     }
 
-    void applyGameSettingChanges(List<net.methanium.veiled.network.payload.ApplyGameSettingOverridesPayload.Change> changes) {
+    void applyGameSettingChanges(List<net.methanium.veiled.network.payload.setup.ApplyGameSettingOverridesPayload.Change> changes) {
         GameConfigOverrides next = waitingConfig.gameOverrides();
         for (var change : changes) {
             var definition = net.methanium.veiled.config.GameSettingCatalog.require(change.setting());

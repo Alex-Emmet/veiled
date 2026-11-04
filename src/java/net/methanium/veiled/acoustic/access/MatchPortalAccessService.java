@@ -8,7 +8,7 @@ import net.methanium.veiled.VeiledSounds;
 import net.methanium.veiled.acoustic.AcousticRuntime;
 import net.methanium.veiled.acoustic.AcousticTopology;
 import net.methanium.veiled.game.GameSession;
-import net.methanium.veiled.network.payload.KnockAvailabilityPayload;
+import net.methanium.veiled.network.payload.gameplay.KnockAvailabilityPayload;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;

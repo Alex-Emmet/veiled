@@ -9,9 +9,9 @@ import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
 import net.minecraft.client.Minecraft;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.methanium.veiled.network.payload.CameraExposurePayload;
-import net.methanium.veiled.network.payload.CancelCameraExposurePayload;
-import net.methanium.veiled.network.payload.UploadPhotographPayload;
+import net.methanium.veiled.network.payload.photography.CameraExposurePayload;
+import net.methanium.veiled.network.payload.photography.CancelCameraExposurePayload;
+import net.methanium.veiled.network.payload.photography.UploadPhotographPayload;
 
 public final class ClientPhotographCapture {
     private static final int WIDTH = 640;

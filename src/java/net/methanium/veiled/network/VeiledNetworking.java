@@ -6,24 +6,24 @@ import net.methanium.veiled.game.GameSession;
 
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.methanium.veiled.network.payload.NominatePayload;
-import net.methanium.veiled.network.payload.CallEarlyEndPayload;
-import net.methanium.veiled.network.payload.SelectAbilityPayload;
-import net.methanium.veiled.network.payload.ClearAbilityDecisionPayload;
-import net.methanium.veiled.network.payload.PassAbilityPayload;
-import net.methanium.veiled.network.payload.ToggleHandPayload;
-import net.methanium.veiled.network.payload.SessionEndedPayload;
-import net.methanium.veiled.network.payload.ActionResultPayload;
-import net.methanium.veiled.network.payload.HandStatePayload;
-import net.methanium.veiled.network.payload.SplashPayload;
-import net.methanium.veiled.network.payload.AnswerPromptPayload;
-import net.methanium.veiled.network.payload.RosterSetupPayload;
-import net.methanium.veiled.network.payload.SetRoleEnabledPayload;
-import net.methanium.veiled.network.payload.RolePoolOperationPayload;
-import net.methanium.veiled.network.payload.MatchSetupPayload;
-import net.methanium.veiled.network.payload.RequestMatchSetupPayload;
-import net.methanium.veiled.network.payload.SelectMatchMapPayload;
-import net.methanium.veiled.network.payload.StartMatchPayload;
+import net.methanium.veiled.network.payload.gameplay.NominatePayload;
+import net.methanium.veiled.network.payload.match.CallEarlyEndPayload;
+import net.methanium.veiled.network.payload.gameplay.SelectAbilityPayload;
+import net.methanium.veiled.network.payload.gameplay.ClearAbilityDecisionPayload;
+import net.methanium.veiled.network.payload.gameplay.PassAbilityPayload;
+import net.methanium.veiled.network.payload.gameplay.ToggleHandPayload;
+import net.methanium.veiled.network.payload.match.SessionEndedPayload;
+import net.methanium.veiled.network.payload.gameplay.ActionResultPayload;
+import net.methanium.veiled.network.payload.inventory.HandStatePayload;
+import net.methanium.veiled.network.payload.match.SplashPayload;
+import net.methanium.veiled.network.payload.gameplay.AnswerPromptPayload;
+import net.methanium.veiled.network.payload.setup.RosterSetupPayload;
+import net.methanium.veiled.network.payload.setup.SetRoleEnabledPayload;
+import net.methanium.veiled.network.payload.setup.RolePoolOperationPayload;
+import net.methanium.veiled.network.payload.setup.MatchSetupPayload;
+import net.methanium.veiled.network.payload.setup.RequestMatchSetupPayload;
+import net.methanium.veiled.network.payload.setup.SelectMatchMapPayload;
+import net.methanium.veiled.network.payload.match.StartMatchPayload;
 import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.GameRuleException;
@@ -38,68 +38,68 @@ public final class VeiledNetworking {
         ShopNetworking.registerTypes();
         DocumentNetworking.registerTypes();
         PayloadTypeRegistry.serverboundPlay().register(
-            net.methanium.veiled.network.payload.RequestVeiledInventoryPayload.TYPE,
-            net.methanium.veiled.network.payload.RequestVeiledInventoryPayload.CODEC);
+            net.methanium.veiled.network.payload.inventory.RequestVeiledInventoryPayload.TYPE,
+            net.methanium.veiled.network.payload.inventory.RequestVeiledInventoryPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(
-            net.methanium.veiled.network.payload.SetActiveItemPopupPayload.TYPE,
-            net.methanium.veiled.network.payload.SetActiveItemPopupPayload.CODEC);
+            net.methanium.veiled.network.payload.inventory.SetActiveItemPopupPayload.TYPE,
+            net.methanium.veiled.network.payload.inventory.SetActiveItemPopupPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(
-            net.methanium.veiled.network.payload.ChangeItemPopupPagePayload.TYPE,
-            net.methanium.veiled.network.payload.ChangeItemPopupPagePayload.CODEC);
+            net.methanium.veiled.network.payload.inventory.ChangeItemPopupPagePayload.TYPE,
+            net.methanium.veiled.network.payload.inventory.ChangeItemPopupPagePayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(
-            net.methanium.veiled.network.payload.PopupActionPayload.TYPE,
-            net.methanium.veiled.network.payload.PopupActionPayload.CODEC);
+            net.methanium.veiled.network.payload.inventory.PopupActionPayload.TYPE,
+            net.methanium.veiled.network.payload.inventory.PopupActionPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(
-            net.methanium.veiled.network.payload.PopupStatePayload.TYPE,
-            net.methanium.veiled.network.payload.PopupStatePayload.CODEC);
+            net.methanium.veiled.network.payload.inventory.PopupStatePayload.TYPE,
+            net.methanium.veiled.network.payload.inventory.PopupStatePayload.CODEC);
         PhotographyNetworking.registerTypes();
-        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.LocatorPresentationPayload.TYPE,
-            net.methanium.veiled.network.payload.LocatorPresentationPayload.CODEC);
-        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.LobbyPresencePayload.TYPE,
-            net.methanium.veiled.network.payload.LobbyPresencePayload.CODEC);
-        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.PlayerPresenceSnapshotPayload.TYPE,
-            net.methanium.veiled.network.payload.PlayerPresenceSnapshotPayload.CODEC);
-        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.ObserverMatchViewPayload.TYPE,
-            net.methanium.veiled.network.payload.ObserverMatchViewPayload.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.KnockDoorPayload.TYPE,
-            net.methanium.veiled.network.payload.KnockDoorPayload.CODEC);
-        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.KnockAvailabilityPayload.TYPE,
-            net.methanium.veiled.network.payload.KnockAvailabilityPayload.CODEC);
-        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.NavigationManifestPayload.TYPE,
-            net.methanium.veiled.network.payload.NavigationManifestPayload.CODEC);
-        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.NavigationGraphFragmentPayload.TYPE,
-            net.methanium.veiled.network.payload.NavigationGraphFragmentPayload.CODEC);
-        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.NavigationAccessPayload.TYPE,
-            net.methanium.veiled.network.payload.NavigationAccessPayload.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.NavigationGraphRequestPayload.TYPE,
-            net.methanium.veiled.network.payload.NavigationGraphRequestPayload.CODEC);
-        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.MatchClientLoadingPayload.TYPE,
-            net.methanium.veiled.network.payload.MatchClientLoadingPayload.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.MatchClientReadyPayload.TYPE,
-            net.methanium.veiled.network.payload.MatchClientReadyPayload.CODEC);
-        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.MatchClockPayload.TYPE,
-            net.methanium.veiled.network.payload.MatchClockPayload.CODEC);
-        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.PublicMatchViewPayload.TYPE,
-            net.methanium.veiled.network.payload.PublicMatchViewPayload.CODEC);
-        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.PrivatePlayerViewPayload.TYPE,
-            net.methanium.veiled.network.payload.PrivatePlayerViewPayload.CODEC);
-        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.NavigationRoutePayload.TYPE,
-            net.methanium.veiled.network.payload.NavigationRoutePayload.CODEC);
-        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.LobbySetupAccessPayload.TYPE,
-            net.methanium.veiled.network.payload.LobbySetupAccessPayload.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.SetLobbyParticipantStatePayload.TYPE,
-            net.methanium.veiled.network.payload.SetLobbyParticipantStatePayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.gameplay.LocatorPresentationPayload.TYPE,
+            net.methanium.veiled.network.payload.gameplay.LocatorPresentationPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.match.LobbyPresencePayload.TYPE,
+            net.methanium.veiled.network.payload.match.LobbyPresencePayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.match.PlayerPresenceSnapshotPayload.TYPE,
+            net.methanium.veiled.network.payload.match.PlayerPresenceSnapshotPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.match.ObserverMatchViewPayload.TYPE,
+            net.methanium.veiled.network.payload.match.ObserverMatchViewPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.gameplay.KnockDoorPayload.TYPE,
+            net.methanium.veiled.network.payload.gameplay.KnockDoorPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.gameplay.KnockAvailabilityPayload.TYPE,
+            net.methanium.veiled.network.payload.gameplay.KnockAvailabilityPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.gameplay.NavigationManifestPayload.TYPE,
+            net.methanium.veiled.network.payload.gameplay.NavigationManifestPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.gameplay.NavigationGraphFragmentPayload.TYPE,
+            net.methanium.veiled.network.payload.gameplay.NavigationGraphFragmentPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.gameplay.NavigationAccessPayload.TYPE,
+            net.methanium.veiled.network.payload.gameplay.NavigationAccessPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.gameplay.NavigationGraphRequestPayload.TYPE,
+            net.methanium.veiled.network.payload.gameplay.NavigationGraphRequestPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.match.MatchClientLoadingPayload.TYPE,
+            net.methanium.veiled.network.payload.match.MatchClientLoadingPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.match.MatchClientReadyPayload.TYPE,
+            net.methanium.veiled.network.payload.match.MatchClientReadyPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.match.MatchClockPayload.TYPE,
+            net.methanium.veiled.network.payload.match.MatchClockPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.match.PublicMatchViewPayload.TYPE,
+            net.methanium.veiled.network.payload.match.PublicMatchViewPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.match.PrivatePlayerViewPayload.TYPE,
+            net.methanium.veiled.network.payload.match.PrivatePlayerViewPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.gameplay.NavigationRoutePayload.TYPE,
+            net.methanium.veiled.network.payload.gameplay.NavigationRoutePayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.setup.LobbySetupAccessPayload.TYPE,
+            net.methanium.veiled.network.payload.setup.LobbySetupAccessPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.SetLobbyParticipantStatePayload.TYPE,
+            net.methanium.veiled.network.payload.setup.SetLobbyParticipantStatePayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(MatchSetupPayload.TYPE, MatchSetupPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(RequestMatchSetupPayload.TYPE, RequestMatchSetupPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(SelectMatchMapPayload.TYPE, SelectMatchMapPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(StartMatchPayload.TYPE, StartMatchPayload.CODEC);
-        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.VoiceGainSnapshotPayload.TYPE,
-            net.methanium.veiled.network.payload.VoiceGainSnapshotPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.gameplay.VoiceGainSnapshotPayload.TYPE,
+            net.methanium.veiled.network.payload.gameplay.VoiceGainSnapshotPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(
-            net.methanium.veiled.network.payload.MapEditorActionPayload.TYPE,
-            net.methanium.veiled.network.payload.MapEditorActionPayload.CODEC);
-        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.BookReferencePayload.TYPE,
-            net.methanium.veiled.network.payload.BookReferencePayload.CODEC);
+            net.methanium.veiled.network.payload.cartography.MapEditorActionPayload.TYPE,
+            net.methanium.veiled.network.payload.cartography.MapEditorActionPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.documents.BookReferencePayload.TYPE,
+            net.methanium.veiled.network.payload.documents.BookReferencePayload.CODEC);
         PayloadTypeRegistry
             .serverboundPlay()
             .register(
@@ -125,18 +125,18 @@ public final class VeiledNetworking {
         PayloadTypeRegistry.serverboundPlay().register(CallEarlyEndPayload.TYPE, CallEarlyEndPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(SetRoleEnabledPayload.TYPE, SetRoleEnabledPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(RolePoolOperationPayload.TYPE, RolePoolOperationPayload.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.SetRosterCountsPayload.TYPE,
-            net.methanium.veiled.network.payload.SetRosterCountsPayload.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.ApplyRosterPresetPayload.TYPE,
-            net.methanium.veiled.network.payload.ApplyRosterPresetPayload.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.SetGameSettingOverridePayload.TYPE,
-            net.methanium.veiled.network.payload.SetGameSettingOverridePayload.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.ClearGameSettingOverridePayload.TYPE,
-            net.methanium.veiled.network.payload.ClearGameSettingOverridePayload.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.ClearAllGameSettingOverridesPayload.TYPE,
-            net.methanium.veiled.network.payload.ClearAllGameSettingOverridesPayload.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.ApplyGameSettingOverridesPayload.TYPE,
-            net.methanium.veiled.network.payload.ApplyGameSettingOverridesPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.SetRosterCountsPayload.TYPE,
+            net.methanium.veiled.network.payload.setup.SetRosterCountsPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.ApplyRosterPresetPayload.TYPE,
+            net.methanium.veiled.network.payload.setup.ApplyRosterPresetPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.SetGameSettingOverridePayload.TYPE,
+            net.methanium.veiled.network.payload.setup.SetGameSettingOverridePayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.ClearGameSettingOverridePayload.TYPE,
+            net.methanium.veiled.network.payload.setup.ClearGameSettingOverridePayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.ClearAllGameSettingOverridesPayload.TYPE,
+            net.methanium.veiled.network.payload.setup.ClearAllGameSettingOverridesPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.ApplyGameSettingOverridesPayload.TYPE,
+            net.methanium.veiled.network.payload.setup.ApplyGameSettingOverridesPayload.CODEC);
 
         PayloadTypeRegistry
             .serverboundPlay()
@@ -171,17 +171,17 @@ public final class VeiledNetworking {
                 HandStatePayload.CODEC
             );
         PayloadTypeRegistry.clientboundPlay().register(SplashPayload.TYPE, SplashPayload.CODEC);
-        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.InteractionFeedbackPayload.TYPE,
-            net.methanium.veiled.network.payload.InteractionFeedbackPayload.CODEC);
-        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.FingerprintResultPayload.TYPE,
-            net.methanium.veiled.network.payload.FingerprintResultPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.gameplay.InteractionFeedbackPayload.TYPE,
+            net.methanium.veiled.network.payload.gameplay.InteractionFeedbackPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.gameplay.FingerprintResultPayload.TYPE,
+            net.methanium.veiled.network.payload.gameplay.FingerprintResultPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(RosterSetupPayload.TYPE, RosterSetupPayload.CODEC);
-        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.GameSettingsPayload.TYPE,
-            net.methanium.veiled.network.payload.GameSettingsPayload.CODEC);
-        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.MapEditorViewPayload.TYPE,
-            net.methanium.veiled.network.payload.MapEditorViewPayload.CODEC);
-        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.MapEditorClosedPayload.TYPE,
-            net.methanium.veiled.network.payload.MapEditorClosedPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.setup.GameSettingsPayload.TYPE,
+            net.methanium.veiled.network.payload.setup.GameSettingsPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.cartography.MapEditorViewPayload.TYPE,
+            net.methanium.veiled.network.payload.cartography.MapEditorViewPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.cartography.MapEditorClosedPayload.TYPE,
+            net.methanium.veiled.network.payload.cartography.MapEditorClosedPayload.CODEC);
     }
 
     public static void registerServerReceivers() {
@@ -189,7 +189,7 @@ public final class VeiledNetworking {
         ShopNetworking.registerServer();
         DocumentNetworking.registerServer();
         ServerPlayNetworking.registerGlobalReceiver(
-            net.methanium.veiled.network.payload.RequestVeiledInventoryPayload.TYPE,
+            net.methanium.veiled.network.payload.inventory.RequestVeiledInventoryPayload.TYPE,
             (payload, context) -> {
                 var player = context.player();
                 var session = ServerRuntime.get(context.server()).session();
@@ -217,7 +217,7 @@ public final class VeiledNetworking {
                 }
             });
         ServerPlayNetworking.registerGlobalReceiver(
-            net.methanium.veiled.network.payload.SetActiveItemPopupPayload.TYPE,
+            net.methanium.veiled.network.payload.inventory.SetActiveItemPopupPayload.TYPE,
             (payload, context) -> {
                 var player = context.player();
                 if (player.containerMenu.containerId != payload.containerId()
@@ -226,12 +226,12 @@ public final class VeiledNetworking {
                 if (state != null) {
                     menu.broadcastChanges();
                     ServerPlayNetworking.send(player,
-                        new net.methanium.veiled.network.payload.PopupStatePayload(state.containerId(), state.open(),
+                        new net.methanium.veiled.network.payload.inventory.PopupStatePayload(state.containerId(), state.open(),
                             state.popupSessionId(), state.sourceItemId(), state.sourceMenuSlot(), state.page(), state.generation()));
                 }
             });
         ServerPlayNetworking.registerGlobalReceiver(
-            net.methanium.veiled.network.payload.ChangeItemPopupPagePayload.TYPE,
+            net.methanium.veiled.network.payload.inventory.ChangeItemPopupPagePayload.TYPE,
             (payload, context) -> {
                 var player = context.player();
                 if (player.containerMenu.containerId != payload.containerId()
@@ -243,7 +243,7 @@ public final class VeiledNetworking {
                 }
             });
         ServerPlayNetworking.registerGlobalReceiver(
-            net.methanium.veiled.network.payload.PopupActionPayload.TYPE,
+            net.methanium.veiled.network.payload.inventory.PopupActionPayload.TYPE,
             (payload, context) -> {
                 var player = context.player();
                 if (player.containerMenu.containerId != payload.containerId()
@@ -335,7 +335,7 @@ public final class VeiledNetworking {
                             var result = session.itemOperations().investigate(player.getUUID(), payload.requestId(),
                                 source.id(), payload.targetItemId(), context.server().getTickCount());
                             requirePopupSuccess(result);
-                            ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.FingerprintResultPayload(
+                            ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.gameplay.FingerprintResultPayload(
                                 session.matchId().value(), payload.targetItemId(), result.affectedItems()));
                         }
                         default -> throw new IllegalArgumentException("Unknown popup action");
@@ -349,15 +349,15 @@ public final class VeiledNetworking {
                 }
             });
         PhotographyNetworking.registerServer();
-        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.KnockDoorPayload.TYPE,
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.gameplay.KnockDoorPayload.TYPE,
             (payload, context) -> ServerRuntime.get(context.server()).knockOnMatchDoor(context.player(), payload.position()));
-        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.NavigationGraphRequestPayload.TYPE,
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.gameplay.NavigationGraphRequestPayload.TYPE,
             (payload, context) -> ServerRuntime.get(context.server()).requestNavigationGraph(
                 context.player().getUUID(), payload.matchId(), payload.hash()));
-        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.MatchClientReadyPayload.TYPE,
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.match.MatchClientReadyPayload.TYPE,
             (payload, context) -> ServerRuntime.get(context.server()).matchClientReady(
                 context.player().getUUID(), payload.matchId(), payload.token()));
-        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.SetLobbyParticipantStatePayload.TYPE,
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.SetLobbyParticipantStatePayload.TYPE,
             (payload, context) -> {
                 var player = context.player();
                 if (!VeiledPermissions.canAdminister(player.createCommandSourceStack())) {
@@ -406,7 +406,7 @@ public final class VeiledNetworking {
                 if (manager.session() == null) ServerPlayNetworking.send(player, new MatchSetupPayload(manager.matchSetupView(), false));
             }
         });
-        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.MapEditorActionPayload.TYPE,
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.cartography.MapEditorActionPayload.TYPE,
             (payload, context) -> {
                 var player = context.player();
                 var operation = new net.methanium.veiled.server.diagnostic.OperationContext(
@@ -424,7 +424,7 @@ public final class VeiledNetworking {
                     }
                     var previousOperation = CartographyNetworking.operations(player.getUUID(), payload.sessionId()).get(payload.operationId());
                     if (previousOperation != null) {
-                        ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.CartographyEditorAckPayload(
+                        ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.cartography.CartographyEditorAckPayload(
                             payload.sessionId(), payload.operationId(), payload.revision(), previousOperation.revision(), previousOperation.accepted()));
                         if (!previousOperation.accepted()) {
                             manager.mapAdmin().publishWorkspaceChanged(manager.mapAdmin().workspaceFor(player.getUUID()));
@@ -476,7 +476,7 @@ public final class VeiledNetworking {
                     var accepted = manager.mapAdmin().status(player.getUUID());
                     if (accepted != null) {
                         CartographyNetworking.operations(player.getUUID(), payload.sessionId()).complete(payload.operationId(), true, accepted.draftRevision());
-                        ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.CartographyEditorAckPayload(
+                        ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.cartography.CartographyEditorAckPayload(
                             payload.sessionId(), payload.operationId(), payload.revision(), accepted.draftRevision(), true));
                     }
                 } catch (RuntimeException exception) {
@@ -485,13 +485,13 @@ public final class VeiledNetworking {
                         // A delivery failure after mutation must not turn a committed edit into a rejection.
                         boolean committed = actionRevision >= 0 && status.draftRevision() > actionRevision;
                         var outcome = CartographyNetworking.operations(player.getUUID(), payload.sessionId()).complete(payload.operationId(), committed, status.draftRevision());
-                        ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.CartographyEditorAckPayload(
+                        ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.cartography.CartographyEditorAckPayload(
                             payload.sessionId(), payload.operationId(), payload.revision(), outcome.revision(), outcome.accepted()));
                     }
                     sendFailure(player, "map_editor_action", operation, exception);
                 }
             });
-        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.SetRosterCountsPayload.TYPE, (payload, context) -> {
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.SetRosterCountsPayload.TYPE, (payload, context) -> {
             if (!VeiledPermissions.canAdminister(context.player().createCommandSourceStack())) {
                 sendFailure(context.player(), "set_roster_counts", "PERMISSION_DENIED"); return;
             }
@@ -500,14 +500,14 @@ public final class VeiledNetworking {
                     payload.villagers(), payload.burdeners(), payload.accomplices(), payload.instigators()));
             } catch (RuntimeException exception) { sendFailure(context.player(), "set_roster_counts", exception); }
         });
-        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.ApplyRosterPresetPayload.TYPE, (payload, context) -> {
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.ApplyRosterPresetPayload.TYPE, (payload, context) -> {
             if (!VeiledPermissions.canAdminister(context.player().createCommandSourceStack())) {
                 sendFailure(context.player(), "apply_roster_preset", "PERMISSION_DENIED"); return;
             }
             try { ServerRuntime.get(context.server()).applyPreset(payload.presetId()); }
             catch (RuntimeException exception) { sendFailure(context.player(), "apply_roster_preset", exception); }
         });
-        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.ApplyGameSettingOverridesPayload.TYPE, (payload, context) -> {
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.ApplyGameSettingOverridesPayload.TYPE, (payload, context) -> {
             if (!VeiledPermissions.canAdminister(context.player().createCommandSourceStack())) {
                 sendFailure(context.player(), "apply_game_settings", "PERMISSION_DENIED"); return;
             }
@@ -517,7 +517,7 @@ public final class VeiledNetworking {
                 sendFailure(context.player(), "apply_game_settings", exception);
             }
         });
-        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.SetGameSettingOverridePayload.TYPE,
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.SetGameSettingOverridePayload.TYPE,
             (payload, context) -> {
                 if (!VeiledPermissions.canAdminister(context.player().createCommandSourceStack())) {
                     sendFailure(context.player(), "set_game_setting", "PERMISSION_DENIED"); return;
@@ -529,7 +529,7 @@ public final class VeiledNetworking {
                         "error.veiled.operation.set_setting", java.util.List.of(payload.setting())), exception);
                 }
             });
-        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.ClearGameSettingOverridePayload.TYPE,
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.ClearGameSettingOverridePayload.TYPE,
             (payload, context) -> {
                 if (!VeiledPermissions.canAdminister(context.player().createCommandSourceStack())) {
                     sendFailure(context.player(), "clear_game_setting", "PERMISSION_DENIED"); return;
@@ -538,7 +538,7 @@ public final class VeiledNetworking {
                     ServerRuntime.get(context.server()).clearGameOverride(payload.setting());
                 } catch (RuntimeException exception) { sendFailure(context.player(), "clear_game_setting", exception); }
             });
-        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.ClearAllGameSettingOverridesPayload.TYPE,
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.ClearAllGameSettingOverridesPayload.TYPE,
             (payload, context) -> {
                 if (!VeiledPermissions.canAdminister(context.player().createCommandSourceStack())) {
                     sendFailure(context.player(), "clear_game_settings", "PERMISSION_DENIED"); return;
@@ -719,7 +719,7 @@ public final class VeiledNetworking {
         }
         var payload = new ActionResultPayload(action, false, operation.translationKey(),
             operation.arguments(), projected.messageKey(), projected.arguments(), projected.details().stream()
-                .map(net.methanium.veiled.network.payload.DiagnosticIssuePayload::from).toList());
+                .map(net.methanium.veiled.network.payload.gameplay.DiagnosticIssuePayload::from).toList());
         if (payload.details().stream().anyMatch(issue -> issue.translationKey().equals("error.veiled.diagnostics.truncated"))) {
             Veiled.LOGGER.warn("Complete validation report for action {} by {}: {}", action, player.getUUID(), projected.details());
         }

@@ -7,10 +7,10 @@ import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.MatchViews;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.network.PlayerViewService;
-import net.methanium.veiled.network.payload.PublicMatchViewPayload;
-import net.methanium.veiled.network.payload.PrivatePlayerViewPayload;
+import net.methanium.veiled.network.payload.match.PublicMatchViewPayload;
+import net.methanium.veiled.network.payload.match.PrivatePlayerViewPayload;
 import net.methanium.veiled.network.view.PublicMatchView;
-import net.methanium.veiled.network.payload.SessionEndedPayload;
+import net.methanium.veiled.network.payload.match.SessionEndedPayload;
 import net.minecraft.server.level.ServerPlayer;
 import net.methanium.veiled.debug.performance.*;
 
@@ -69,7 +69,7 @@ public final class MatchViewPublisher implements MatchViews {
         for (ServerPlayer observer : observers) {
             publishLocator(observer);
             if (java.util.Objects.equals(deliveredPublic.get(observer.getUUID()), shared.revision())) continue;
-            ServerPlayNetworking.send(observer, new net.methanium.veiled.network.payload.ObserverMatchViewPayload(shared));
+            ServerPlayNetworking.send(observer, new net.methanium.veiled.network.payload.match.ObserverMatchViewPayload(shared));
             deliveredPublic.put(observer.getUUID(), shared.revision());
             deliveredClocks.put(observer.getUUID(), new net.methanium.veiled.network.view.MatchClockView(shared));
         }
@@ -80,7 +80,7 @@ public final class MatchViewPublisher implements MatchViews {
 
     private void publishLocator(ServerPlayer player) {
         if (deliveredLocator.contains(player.getUUID())) return;
-        ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.LocatorPresentationPayload(
+        ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.gameplay.LocatorPresentationPayload(
             session.matchId().value(), session.config().locatorBarMode(), session.map().playArea().radius() * 2.0));
         deliveredLocator.add(player.getUUID());
     }
@@ -88,7 +88,7 @@ public final class MatchViewPublisher implements MatchViews {
     private void publishClock(ServerPlayer player) {
         var clock = new net.methanium.veiled.network.view.MatchClockView(shared);
         if (clock.equals(deliveredClocks.get(player.getUUID()))) return;
-        ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.MatchClockPayload(clock));
+        ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.match.MatchClockPayload(clock));
         deliveredClocks.put(player.getUUID(), clock);
     }
 

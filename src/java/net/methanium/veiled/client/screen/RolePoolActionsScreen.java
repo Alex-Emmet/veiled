@@ -1,8 +1,8 @@
 package net.methanium.veiled.client.screen;
 
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.methanium.veiled.network.payload.RolePoolOperation;
-import net.methanium.veiled.network.payload.RolePoolOperationPayload;
+import net.methanium.veiled.network.payload.setup.RolePoolOperation;
+import net.methanium.veiled.network.payload.setup.RolePoolOperationPayload;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;

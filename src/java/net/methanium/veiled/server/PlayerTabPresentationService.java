@@ -4,7 +4,7 @@ import java.util.Map;
 import java.util.HashMap;
 import java.util.UUID;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.methanium.veiled.network.payload.PlayerPresenceSnapshotPayload;
+import net.methanium.veiled.network.payload.match.PlayerPresenceSnapshotPayload;
 import net.methanium.veiled.network.view.PlayerPresence;
 import net.minecraft.server.level.ServerPlayer;
 

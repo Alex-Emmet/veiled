@@ -6,7 +6,7 @@ import java.util.Map;
 import java.util.UUID;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.game.MatchId;
-import net.methanium.veiled.network.payload.SessionEndedPayload;
+import net.methanium.veiled.network.payload.match.SessionEndedPayload;
 import net.methanium.veiled.server.audience.ObserverAccessPolicy;
 import net.methanium.veiled.server.audience.ObserverEntry;
 import net.methanium.veiled.server.audience.ObserverMode;

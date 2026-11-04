@@ -5,7 +5,7 @@ import java.util.Map;
 import java.util.UUID;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.map.cartography.*;
-import net.methanium.veiled.network.payload.WorldBrushStatePayload;
+import net.methanium.veiled.network.payload.cartography.WorldBrushStatePayload;
 import net.methanium.veiled.server.VeiledPermissions;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;

@@ -5,7 +5,13 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.navigation.NavigationTransferData;
-import net.methanium.veiled.network.payload.*;
+import net.methanium.veiled.network.payload.cartography.*;
+import net.methanium.veiled.network.payload.documents.*;
+import net.methanium.veiled.network.payload.gameplay.*;
+import net.methanium.veiled.network.payload.inventory.*;
+import net.methanium.veiled.network.payload.match.*;
+import net.methanium.veiled.network.payload.photography.*;
+import net.methanium.veiled.network.payload.setup.*;
 import net.minecraft.server.level.ServerPlayer;
 
 /** Server-owned artifact delivery and guidance policy. No route searches run here. */

@@ -10,7 +10,7 @@ import java.util.UUID;
 
 import net.methanium.veiled.client.ClientGameState;
 import net.methanium.veiled.client.ClientAudienceState;
-import net.methanium.veiled.network.payload.SplashPayload;
+import net.methanium.veiled.network.payload.match.SplashPayload;
 import net.methanium.veiled.client.ClientNightInput;
 import net.methanium.veiled.network.view.PlayerGameView;
 import net.minecraft.client.Minecraft;
@@ -157,7 +157,7 @@ public final class ClientUiState {
         if (id.equals(activeNoticeMatch)) endMatch(minecraft);
     }
 
-    public static void receiveInteractionFeedback(net.methanium.veiled.network.payload.InteractionFeedbackPayload payload) {
+    public static void receiveInteractionFeedback(net.methanium.veiled.network.payload.gameplay.InteractionFeedbackPayload payload) {
         if (payload.matchId() != null && !payload.matchId().equals(activeNoticeMatch)) return;
         showInteractionFeedback(Component.translatable(payload.translationKey()), payload.durationTicks());
     }

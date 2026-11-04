@@ -1,6 +1,6 @@
 package net.methanium.veiled.client;
 
-import net.methanium.veiled.network.payload.WorldBrushStatePayload;
+import net.methanium.veiled.network.payload.cartography.WorldBrushStatePayload;
 
 public final class ClientWorldBrushState {
     private static WorldBrushStatePayload state;

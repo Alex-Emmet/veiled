@@ -7,7 +7,7 @@ import net.methanium.veiled.game.item.ItemLocation;
 import net.methanium.veiled.game.item.ItemMutation;
 import net.methanium.veiled.game.item.MatchItem;
 import net.methanium.veiled.item.VeiledMenuTypes;
-import net.methanium.veiled.network.payload.PopupStatePayload;
+import net.methanium.veiled.network.payload.inventory.PopupStatePayload;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;

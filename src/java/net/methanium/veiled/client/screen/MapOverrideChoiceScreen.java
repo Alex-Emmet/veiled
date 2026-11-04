@@ -2,7 +2,7 @@ package net.methanium.veiled.client.screen;
 
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.ClientMatchSetupState;
-import net.methanium.veiled.network.payload.SelectMatchMapPayload;
+import net.methanium.veiled.network.payload.setup.SelectMatchMapPayload;
 import net.methanium.veiled.network.view.MatchSetupMapView;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;

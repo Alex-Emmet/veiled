@@ -7,10 +7,10 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.item.ItemKind;
 import net.methanium.veiled.game.item.ItemLocation;
-import net.methanium.veiled.network.payload.DocumentViewPayload;
-import net.methanium.veiled.network.payload.EditDocumentPayload;
-import net.methanium.veiled.network.payload.RequestDocumentPayload;
-import net.methanium.veiled.network.payload.TearOutPagePayload;
+import net.methanium.veiled.network.payload.documents.DocumentViewPayload;
+import net.methanium.veiled.network.payload.documents.EditDocumentPayload;
+import net.methanium.veiled.network.payload.documents.RequestDocumentPayload;
+import net.methanium.veiled.network.payload.documents.TearOutPagePayload;
 import net.methanium.veiled.server.ServerRuntime;
 
 public final class DocumentNetworking {

@@ -2,7 +2,7 @@ package net.methanium.veiled.client.screen;
 
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.ClientRosterSetupState;
-import net.methanium.veiled.network.payload.SetRoleEnabledPayload;
+import net.methanium.veiled.network.payload.setup.SetRoleEnabledPayload;
 import net.methanium.veiled.network.view.RoleSetupEntryView;
 import net.methanium.veiled.network.view.RolePublicView;
 import net.minecraft.client.gui.components.Button;

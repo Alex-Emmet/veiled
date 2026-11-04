@@ -7,7 +7,7 @@ import java.util.UUID;
 import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.map.PositionKind;
 import net.methanium.veiled.navigation.NavigationRoute;
-import net.methanium.veiled.network.payload.NavigationRoutePayload;
+import net.methanium.veiled.network.payload.gameplay.NavigationRoutePayload;
 import net.methanium.veiled.network.view.PositionView;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;

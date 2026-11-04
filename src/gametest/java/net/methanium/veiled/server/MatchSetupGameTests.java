@@ -117,15 +117,15 @@ public final class MatchSetupGameTests {
             manager.setGameOverride("generalDayNumber", "3");
             helper.assertTrue(manager.matchSetupView().roleOverrideCount() == 1, "Projection must count role-specific overrides");
             manager.applyGameSettingChanges(List.of(
-                new net.methanium.veiled.network.payload.ApplyGameSettingOverridesPayload.Change("freeDayTicks", true, "")));
+                new net.methanium.veiled.network.payload.setup.ApplyGameSettingOverridesPayload.Change("freeDayTicks", true, "")));
             helper.assertTrue(GameSettingKey.FREE_DAY_TICKS.overrideValue(manager.waitingConfig().gameOverrides()) == null
                 && manager.matchSetupView().roleOverrideCount() == 1, "Section reset must retain role-specific overrides");
             var beforeBatch = manager.waitingConfig();
             byte[] beforeBatchFile = Files.readAllBytes(path);
             try {
                 manager.applyGameSettingChanges(List.of(
-                    new net.methanium.veiled.network.payload.ApplyGameSettingOverridesPayload.Change("freeDayTicks", false, "6m30s"),
-                    new net.methanium.veiled.network.payload.ApplyGameSettingOverridesPayload.Change("voterTurnMinTicks", false, "99m")));
+                    new net.methanium.veiled.network.payload.setup.ApplyGameSettingOverridesPayload.Change("freeDayTicks", false, "6m30s"),
+                    new net.methanium.veiled.network.payload.setup.ApplyGameSettingOverridesPayload.Change("voterTurnMinTicks", false, "99m")));
                 throw new AssertionError("Invalid related settings must reject the whole batch");
             } catch (IllegalArgumentException expectedFailure) {
                 helper.assertTrue(manager.waitingConfig().equals(beforeBatch), "Failed batch must not change memory");

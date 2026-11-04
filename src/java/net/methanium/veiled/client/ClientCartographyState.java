@@ -3,7 +3,13 @@ package net.methanium.veiled.client;
 import java.util.*;
 import net.methanium.veiled.map.cartography.CartographyDefinition;
 import net.methanium.veiled.network.CartographyFragmentAssembler;
-import net.methanium.veiled.network.payload.*;
+import net.methanium.veiled.network.payload.cartography.*;
+import net.methanium.veiled.network.payload.documents.*;
+import net.methanium.veiled.network.payload.gameplay.*;
+import net.methanium.veiled.network.payload.inventory.*;
+import net.methanium.veiled.network.payload.match.*;
+import net.methanium.veiled.network.payload.photography.*;
+import net.methanium.veiled.network.payload.setup.*;
 
 public final class ClientCartographyState {
     public enum CartographyState { UNAVAILABLE, LOADING, READY, FAILED }

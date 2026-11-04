@@ -1,7 +1,7 @@
 package net.methanium.veiled.client;
 
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.methanium.veiled.network.payload.RequestVeiledInventoryPayload;
+import net.methanium.veiled.network.payload.inventory.RequestVeiledInventoryPayload;
 import net.methanium.veiled.server.item.VeiledInventoryMenu;
 import net.minecraft.client.Minecraft;
 

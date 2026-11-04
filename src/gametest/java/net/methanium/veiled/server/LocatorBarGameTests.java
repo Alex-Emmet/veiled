@@ -4,7 +4,7 @@ import io.netty.buffer.Unpooled;
 import java.util.UUID;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.methanium.veiled.config.LocatorBarMode;
-import net.methanium.veiled.network.payload.LocatorPresentationPayload;
+import net.methanium.veiled.network.payload.gameplay.LocatorPresentationPayload;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.world.level.gamerules.GameRules;

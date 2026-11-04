@@ -6,10 +6,10 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.game.economy.ShopReceipt;
-import net.methanium.veiled.network.payload.PlaceShopOrderPayload;
-import net.methanium.veiled.network.payload.RequestShopViewPayload;
-import net.methanium.veiled.network.payload.ShopOrderReceiptPayload;
-import net.methanium.veiled.network.payload.ShopViewPayload;
+import net.methanium.veiled.network.payload.gameplay.PlaceShopOrderPayload;
+import net.methanium.veiled.network.payload.gameplay.RequestShopViewPayload;
+import net.methanium.veiled.network.payload.gameplay.ShopOrderReceiptPayload;
+import net.methanium.veiled.network.payload.gameplay.ShopViewPayload;
 import net.methanium.veiled.server.ServerRuntime;
 
 public final class ShopNetworking {

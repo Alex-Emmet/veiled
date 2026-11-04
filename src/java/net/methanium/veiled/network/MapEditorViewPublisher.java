@@ -7,8 +7,8 @@ import net.methanium.veiled.map.EditorRuntimeRegistry;
 import net.methanium.veiled.map.MapEditorListener;
 import net.methanium.veiled.map.MapEditorStatus;
 import net.methanium.veiled.map.RuntimeMap;
-import net.methanium.veiled.network.payload.MapEditorClosedPayload;
-import net.methanium.veiled.network.payload.MapEditorViewPayload;
+import net.methanium.veiled.network.payload.cartography.MapEditorClosedPayload;
+import net.methanium.veiled.network.payload.cartography.MapEditorViewPayload;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -53,7 +53,7 @@ public final class MapEditorViewPublisher implements MapEditorListener {
             var delta = net.methanium.veiled.map.cartography.CartographyDelta.between(old.definition().cartography(), status.definition().cartography());
             byte[] bytes = CartographyDeltaCodec.encode(delta);
             if (bytes != null)
-                ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.CartographyEditorDeltaPayload(
+                ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.cartography.CartographyEditorDeltaPayload(
                     status.sessionId(), old.cartographyRevision(), status.cartographyRevision(), bytes));
         }
         ServerPlayNetworking.send(player, new MapEditorViewPayload(view));

@@ -9,7 +9,7 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.loader.api.FabricLoader;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.game.meeting.HandState;
-import net.methanium.veiled.network.payload.ToggleHandPayload;
+import net.methanium.veiled.network.payload.gameplay.ToggleHandPayload;
 import net.methanium.veiled.client.screen.BookAndLetterScreen;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -132,7 +132,7 @@ public final class VeiledKeyMappings {
                 }
                 while (OPEN_SHOP.consumeClick()) {
                     if (client.player == null || !ClientGameState.inGame() || client.gui.screen() != null) continue;
-                    ClientPlayNetworking.send(new net.methanium.veiled.network.payload.RequestShopViewPayload(
+                    ClientPlayNetworking.send(new net.methanium.veiled.network.payload.gameplay.RequestShopViewPayload(
                         ClientGameState.view().matchId()));
                 }
                 while (TOGGLE_HAND

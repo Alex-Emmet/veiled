@@ -10,7 +10,7 @@ import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.map.PositionKind;
 import net.methanium.veiled.map.PositionRegion;
 import net.methanium.veiled.navigation.*;
-import net.methanium.veiled.network.payload.NavigationRoutePayload;
+import net.methanium.veiled.network.payload.gameplay.NavigationRoutePayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.phys.Vec3;
 

@@ -178,8 +178,8 @@ class UiNoticeQueueTest {
         assertNull(ClientUiState.currentNotice());
     }
 
-    private static net.methanium.veiled.network.payload.SplashPayload splash(UUID match, String title) {
-        return new net.methanium.veiled.network.payload.SplashPayload(title, "", "", 20,
+    private static net.methanium.veiled.network.payload.match.SplashPayload splash(UUID match, String title) {
+        return new net.methanium.veiled.network.payload.match.SplashPayload(title, "", "", 20,
             UiNoticePriority.PUBLIC_DECLARATION, "declaration", title, match, MatchPhase.MEETING);
     }
 

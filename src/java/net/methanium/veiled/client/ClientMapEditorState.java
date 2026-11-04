@@ -10,7 +10,7 @@ public final class ClientMapEditorState {
     private static net.methanium.veiled.map.cartography.CartographyDefinition cartography;
     private static long cartographyRevision = -1;
     private static String cartographyPage;
-    private static net.methanium.veiled.network.payload.CartographyEditorSnapshotPayload cartographySnapshot;
+    private static net.methanium.veiled.network.payload.cartography.CartographyEditorSnapshotPayload cartographySnapshot;
     private static net.methanium.veiled.network.CartographyFragmentAssembler cartographyTransfer;
     private static long cartographyRequestAt;
     private static int cartographyRetries;
@@ -70,16 +70,16 @@ public final class ClientMapEditorState {
         cartographyRetries++;
         cartographyRequestAt = now + 20_000_000_000L;
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
-            new net.methanium.veiled.network.payload.CartographyEditorSnapshotRequestPayload(view.sessionId(), view.cartography().revision()));
+            new net.methanium.veiled.network.payload.cartography.CartographyEditorSnapshotRequestPayload(view.sessionId(), view.cartography().revision()));
     }
 
-    public static void cartographySnapshot(net.methanium.veiled.network.payload.CartographyEditorSnapshotPayload snapshot) {
+    public static void cartographySnapshot(net.methanium.veiled.network.payload.cartography.CartographyEditorSnapshotPayload snapshot) {
         if (view == null || !snapshot.sessionId().equals(view.sessionId()) || snapshot.revision() != view.cartography().revision()) return;
         cartographySnapshot = snapshot;
         cartographyTransfer = new net.methanium.veiled.network.CartographyFragmentAssembler(snapshot.hash(), snapshot.length(), snapshot.fragments());
     }
 
-    public static void cartographyFragment(net.methanium.veiled.network.payload.CartographyEditorFragmentPayload fragment) {
+    public static void cartographyFragment(net.methanium.veiled.network.payload.cartography.CartographyEditorFragmentPayload fragment) {
         if (view == null || cartographySnapshot == null || cartographyTransfer == null || !fragment.sessionId().equals(view.sessionId())
                 || fragment.revision() != view.cartography().revision() || fragment.revision() != cartographySnapshot.revision()
                 || !fragment.hash().equals(cartographySnapshot.hash())) return;
@@ -98,7 +98,7 @@ public final class ClientMapEditorState {
         } catch (RuntimeException failure) { cartographyTransfer = null; cartographyRequestAt = 0; }
     }
 
-    public static void cartographyDelta(net.methanium.veiled.network.payload.CartographyEditorDeltaPayload delta) {
+    public static void cartographyDelta(net.methanium.veiled.network.payload.cartography.CartographyEditorDeltaPayload delta) {
         if (view == null || !view.sessionId().equals(delta.sessionId()) || delta.revision() <= cartographyRevision) return;
         if (cartography == null || cartographyRevision != delta.previousRevision() || delta.revision() != delta.previousRevision() + 1) {
             retryCartography(); return;

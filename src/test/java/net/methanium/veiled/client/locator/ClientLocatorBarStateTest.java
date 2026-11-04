@@ -3,7 +3,7 @@ package net.methanium.veiled.client.locator;
 import static org.junit.jupiter.api.Assertions.*;
 import java.util.UUID;
 import net.methanium.veiled.config.LocatorBarMode;
-import net.methanium.veiled.network.payload.LocatorPresentationPayload;
+import net.methanium.veiled.network.payload.gameplay.LocatorPresentationPayload;
 import org.junit.jupiter.api.Test;
 
 class ClientLocatorBarStateTest {

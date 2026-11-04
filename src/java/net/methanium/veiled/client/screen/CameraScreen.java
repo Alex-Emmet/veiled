@@ -1,9 +1,9 @@
 package net.methanium.veiled.client.screen;
 
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.methanium.veiled.network.payload.CameraCapturePayload;
-import net.methanium.veiled.network.payload.OpenCameraPayload;
-import net.methanium.veiled.network.payload.PhotographResultPayload;
+import net.methanium.veiled.network.payload.photography.CameraCapturePayload;
+import net.methanium.veiled.network.payload.photography.OpenCameraPayload;
+import net.methanium.veiled.network.payload.photography.PhotographResultPayload;
 import net.methanium.veiled.client.item.CameraController;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;

@@ -25,7 +25,7 @@ import net.methanium.veiled.game.role.RosterPlanner;
 import net.methanium.veiled.game.role.RosterAnalysisService;
 import net.methanium.veiled.game.role.synergy.RoleSynergyQueries;
 import net.methanium.veiled.game.role.synergy.RoleSynergyValidator;
-import net.methanium.veiled.network.payload.RolePoolOperation;
+import net.methanium.veiled.network.payload.setup.RolePoolOperation;
 import net.methanium.veiled.server.match.MinecraftPresentation;
 import net.methanium.veiled.map.MapAdministrationService;
 import net.methanium.veiled.map.MapDefinition;
@@ -393,7 +393,7 @@ public final class GameManager {
             ClientAccess current = new ClientAccess(canOpenLobbySetup(player), inventoryRestricted(player));
             ClientAccess previous = lobbySetupAccess.put(id, current);
             if (!current.equals(previous)) net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(
-                player, new net.methanium.veiled.network.payload.LobbySetupAccessPayload(
+                player, new net.methanium.veiled.network.payload.setup.LobbySetupAccessPayload(
                     current.setupAllowed(), current.inventoryRestricted()));
         }
         lobbySetupAccess.keySet().retainAll(online);
@@ -402,11 +402,11 @@ public final class GameManager {
     public void sendSetupSnapshot(ServerPlayer player) {
         if (!canOpenLobbySetup(player)) throw new IllegalStateException("Match setup is not available");
         net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
-            new net.methanium.veiled.network.payload.RosterSetupPayload(rosterSetupView(), false));
+            new net.methanium.veiled.network.payload.setup.RosterSetupPayload(rosterSetupView(), false));
         if (waitingConfig().mapId() != null) net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
-            new net.methanium.veiled.network.payload.GameSettingsPayload(gameSettingsView(), false));
+            new net.methanium.veiled.network.payload.setup.GameSettingsPayload(gameSettingsView(), false));
         net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
-            new net.methanium.veiled.network.payload.MatchSetupPayload(matchSetupView(), false));
+            new net.methanium.veiled.network.payload.setup.MatchSetupPayload(matchSetupView(), false));
     }
 
     public AdministrationAvailability administrationAvailability(UUID administrator) {
@@ -605,7 +605,7 @@ public final class GameManager {
     public void setGameOverride(String id, String raw) { configuration.setGameOverride(id, raw); }
 
     public void applyGameOverrideChanges(List<net.methanium.veiled.config.GameSettingOverrideChange> changes) { configuration.applyGameOverrideChanges(changes); }
-    public void applyGameSettingChanges(List<net.methanium.veiled.network.payload.ApplyGameSettingOverridesPayload.Change> changes) { configuration.applyGameSettingChanges(changes); }
+    public void applyGameSettingChanges(List<net.methanium.veiled.network.payload.setup.ApplyGameSettingOverridesPayload.Change> changes) { configuration.applyGameSettingChanges(changes); }
 
     public void clearGameOverride(GameSettingKey key) { configuration.clearGameOverride(key); }
     public void clearGameOverride(String id) { configuration.clearGameOverride(id); }

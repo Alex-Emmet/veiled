@@ -245,7 +245,7 @@ final class MatchStartupCoordinator {
                     long token = pending.readiness.request(participant.id());
                     var house = pending.session().slot(participant).house();
                     net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
-                        new net.methanium.veiled.network.payload.MatchClientLoadingPayload(pending.matchId().value(),
+                        new net.methanium.veiled.network.payload.match.MatchClientLoadingPayload(pending.matchId().value(),
                             pending.runtime().level().dimension().identifier().toString(),
                             net.minecraft.util.Mth.floor(house.x()) >> 4, net.minecraft.util.Mth.floor(house.z()) >> 4, token));
                 }

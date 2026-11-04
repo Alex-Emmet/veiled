@@ -29,7 +29,7 @@ public final class CartographyEditClient {
     public static MapElement preview() { return pending() ? preview : null; }
     public static MapEditorAction.PaintMapPixels pixelPreview() { return pending() ? pixelPreview : null; }
 
-    public static void acknowledge(net.methanium.veiled.network.payload.CartographyEditorAckPayload ack) {
+    public static void acknowledge(net.methanium.veiled.network.payload.cartography.CartographyEditorAckPayload ack) {
         if (!ack.sessionId().equals(session) || !ack.operationId().equals(operationId)) return;
         if (!ack.accepted()) {
             pendingRevision = -1; preview = null; pixelPreview = null;
@@ -41,7 +41,7 @@ public final class CartographyEditClient {
         if (!recoveryDue(System.nanoTime())) return;
         ClientMapEditorState.recoverCartography();
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
-            new net.methanium.veiled.network.payload.CartographyEditorSnapshotRequestPayload(session, pendingRevision, operationId));
+            new net.methanium.veiled.network.payload.cartography.CartographyEditorSnapshotRequestPayload(session, pendingRevision, operationId));
     }
 
     static boolean recoveryDue(long now) {
@@ -63,7 +63,7 @@ public final class CartographyEditClient {
         }
         var id = UUID.randomUUID();
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
-            new net.methanium.veiled.network.payload.MapEditorActionPayload(view.sessionId(), view.draftRevision(), id, action));
+            new net.methanium.veiled.network.payload.cartography.MapEditorActionPayload(view.sessionId(), view.draftRevision(), id, action));
         // These operations do not change the draft synchronously.
         if (action instanceof MapEditorAction.Save || action instanceof MapEditorAction.SaveDraft || action instanceof MapEditorAction.StartWorldBrush
                 || action instanceof MapEditorAction.ControlWorldBrush control && control.command() != MapEditorAction.ControlWorldBrush.Command.FINISH && control.command() != MapEditorAction.ControlWorldBrush.Command.CLOSE

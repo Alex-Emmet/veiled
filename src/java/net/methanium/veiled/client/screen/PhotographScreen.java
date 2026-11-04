@@ -2,7 +2,7 @@ package net.methanium.veiled.client.screen;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.network.payload.PhotographViewPayload;
+import net.methanium.veiled.network.payload.photography.PhotographViewPayload;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.RenderPipelines;

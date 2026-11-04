@@ -13,7 +13,7 @@ import net.methanium.veiled.config.RosterPreset;
 import net.methanium.veiled.game.role.RoleDefinition;
 import net.methanium.veiled.game.role.RoleRegistry;
 import net.methanium.veiled.game.role.RosterCounts;
-import net.methanium.veiled.network.payload.RosterSetupPayload;
+import net.methanium.veiled.network.payload.setup.RosterSetupPayload;
 import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.ServerRuntime;
 import net.minecraft.commands.CommandSourceStack;
@@ -30,7 +30,7 @@ final class RosterCommands {
                 var manager = manager(source);
                 var player = source.getPlayerOrException();
                 if (manager.waitingConfig().mapId() != null) ServerPlayNetworking.send(player,
-                    new net.methanium.veiled.network.payload.GameSettingsPayload(manager.gameSettingsView(), false));
+                    new net.methanium.veiled.network.payload.setup.GameSettingsPayload(manager.gameSettingsView(), false));
                 ServerPlayNetworking.send(player, new RosterSetupPayload(manager.rosterSetupView(), true));
             })));
         roster.then(Commands.literal("show").executes(context -> {

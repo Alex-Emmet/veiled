@@ -7,7 +7,7 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.client.*;
 import net.methanium.veiled.client.hud.ClientUiState;
 import net.methanium.veiled.map.EditorTarget;
-import net.methanium.veiled.network.payload.ActionResultPayload;
+import net.methanium.veiled.network.payload.gameplay.ActionResultPayload;
 import net.methanium.veiled.server.ServerRuntime;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;

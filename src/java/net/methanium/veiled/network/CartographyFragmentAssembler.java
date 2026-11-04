@@ -3,7 +3,7 @@ package net.methanium.veiled.network;
 import java.util.Arrays;
 import java.util.BitSet;
 import net.methanium.veiled.map.cartography.CartographyLimits;
-import net.methanium.veiled.network.payload.CartographyManifestPayload;
+import net.methanium.veiled.network.payload.cartography.CartographyManifestPayload;
 
 public final class CartographyFragmentAssembler {
     private final byte[] bytes;

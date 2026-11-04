@@ -6,8 +6,8 @@ import io.netty.buffer.Unpooled;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.methanium.veiled.network.notice.UiNoticePriority;
-import net.methanium.veiled.network.payload.LobbySetupAccessPayload;
-import net.methanium.veiled.network.payload.SplashPayload;
+import net.methanium.veiled.network.payload.setup.LobbySetupAccessPayload;
+import net.methanium.veiled.network.payload.match.SplashPayload;
 import org.junit.jupiter.api.Test;
 
 class ClientAccessAndNoticePayloadTest {

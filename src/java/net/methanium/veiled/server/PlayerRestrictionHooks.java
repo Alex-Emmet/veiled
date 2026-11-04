@@ -9,7 +9,7 @@ import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.methanium.veiled.network.payload.InteractionFeedbackPayload;
+import net.methanium.veiled.network.payload.gameplay.InteractionFeedbackPayload;
 import net.methanium.veiled.config.VeiledTicks;
 
 public final class PlayerRestrictionHooks {

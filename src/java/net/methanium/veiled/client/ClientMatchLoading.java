@@ -3,8 +3,8 @@ package net.methanium.veiled.client;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.methanium.veiled.network.payload.MatchClientLoadingPayload;
-import net.methanium.veiled.network.payload.MatchClientReadyPayload;
+import net.methanium.veiled.network.payload.match.MatchClientLoadingPayload;
+import net.methanium.veiled.network.payload.match.MatchClientReadyPayload;
 
 /** Client-thread-owned loading handshake, independent of presentation and game permissions. */
 public final class ClientMatchLoading {

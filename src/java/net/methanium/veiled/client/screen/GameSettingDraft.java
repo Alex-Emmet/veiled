@@ -5,7 +5,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import net.methanium.veiled.network.payload.ApplyGameSettingOverridesPayload;
+import net.methanium.veiled.network.payload.setup.ApplyGameSettingOverridesPayload;
 import net.methanium.veiled.network.view.GameSettingEntryView;
 
 final class GameSettingDraft {

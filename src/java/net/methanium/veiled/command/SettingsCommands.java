@@ -8,7 +8,7 @@ import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.config.GameSettingCatalog;
-import net.methanium.veiled.network.payload.GameSettingsPayload;
+import net.methanium.veiled.network.payload.setup.GameSettingsPayload;
 import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.ServerRuntime;
 import net.minecraft.commands.CommandSourceStack;

@@ -5,7 +5,7 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.item.ItemKind;
 import net.methanium.veiled.game.item.ItemLocation;
-import net.methanium.veiled.network.payload.FingerprintResultPayload;
+import net.methanium.veiled.network.payload.gameplay.FingerprintResultPayload;
 
 public final class FingerprintNetworking {
     private FingerprintNetworking() {}

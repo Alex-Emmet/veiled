@@ -8,7 +8,7 @@ import net.methanium.veiled.map.PositionKind;
 import net.methanium.veiled.map.PositionRegion;
 import net.methanium.veiled.navigation.NavigationRoute;
 import net.methanium.veiled.network.PlayerViewService;
-import net.methanium.veiled.network.payload.NavigationRoutePayload;
+import net.methanium.veiled.network.payload.gameplay.NavigationRoutePayload;
 import net.methanium.veiled.position.PositionAssignments;
 import net.methanium.veiled.position.PositionTiming;
 import net.minecraft.world.phys.Vec3;

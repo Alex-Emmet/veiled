@@ -99,9 +99,9 @@ class MatchViewPublicationTest {
         var clock = new MatchClockView(fresh);
         var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
         try {
-            var payload = new net.methanium.veiled.network.payload.MatchClockPayload(clock);
-            net.methanium.veiled.network.payload.MatchClockPayload.CODEC.encode(buffer, payload);
-            assertEquals(payload, net.methanium.veiled.network.payload.MatchClockPayload.CODEC.decode(buffer));
+            var payload = new net.methanium.veiled.network.payload.match.MatchClockPayload(clock);
+            net.methanium.veiled.network.payload.match.MatchClockPayload.CODEC.encode(buffer, payload);
+            assertEquals(payload, net.methanium.veiled.network.payload.match.MatchClockPayload.CODEC.decode(buffer));
             assertEquals(0, buffer.readableBytes());
         } finally { buffer.release(); }
         assertNull(snapshots.receive(clock));

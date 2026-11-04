@@ -8,13 +8,13 @@ import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.game.item.ItemKind;
 import net.methanium.veiled.game.item.ItemLocation;
-import net.methanium.veiled.network.payload.CameraCapturePayload;
-import net.methanium.veiled.network.payload.CancelCameraExposurePayload;
-import net.methanium.veiled.network.payload.CameraExposurePayload;
-import net.methanium.veiled.network.payload.OpenCameraPayload;
-import net.methanium.veiled.network.payload.PhotographResultPayload;
-import net.methanium.veiled.network.payload.PhotographViewPayload;
-import net.methanium.veiled.network.payload.UploadPhotographPayload;
+import net.methanium.veiled.network.payload.photography.CameraCapturePayload;
+import net.methanium.veiled.network.payload.photography.CancelCameraExposurePayload;
+import net.methanium.veiled.network.payload.photography.CameraExposurePayload;
+import net.methanium.veiled.network.payload.photography.OpenCameraPayload;
+import net.methanium.veiled.network.payload.photography.PhotographResultPayload;
+import net.methanium.veiled.network.payload.photography.PhotographViewPayload;
+import net.methanium.veiled.network.payload.photography.UploadPhotographPayload;
 import net.methanium.veiled.server.ServerRuntime;
 
 public final class PhotographyNetworking {

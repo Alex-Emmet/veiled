@@ -3,7 +3,7 @@ package net.methanium.veiled.client;
 import static org.junit.jupiter.api.Assertions.*;
 import java.util.*;
 import net.methanium.veiled.map.MapEditorAction;
-import net.methanium.veiled.network.payload.CartographyEditorAckPayload;
+import net.methanium.veiled.network.payload.cartography.CartographyEditorAckPayload;
 import net.methanium.veiled.network.view.*;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;

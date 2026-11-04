@@ -26,7 +26,7 @@ final class MatchCommands {
                 var manager = manager(source);
                 manager.sendSetupSnapshot(player);
                 net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
-                    new net.methanium.veiled.network.payload.MatchSetupPayload(manager.matchSetupView(), true));
+                    new net.methanium.veiled.network.payload.setup.MatchSetupPayload(manager.matchSetupView(), true));
             })));
         match.then(admin("status").executes(context -> CommandRunner.run(context, "Show status",
             () -> showGameInfo(context.getSource()))));

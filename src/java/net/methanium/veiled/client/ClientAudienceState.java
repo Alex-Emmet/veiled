@@ -3,7 +3,7 @@ package net.methanium.veiled.client;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
-import net.methanium.veiled.network.payload.PlayerPresenceSnapshotPayload;
+import net.methanium.veiled.network.payload.match.PlayerPresenceSnapshotPayload;
 import net.methanium.veiled.network.view.PlayerPresence;
 import net.methanium.veiled.network.view.PublicMatchView;
 import net.methanium.veiled.server.ObserverPortalCollisionPolicy;

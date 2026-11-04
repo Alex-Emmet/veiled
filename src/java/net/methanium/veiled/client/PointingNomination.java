@@ -12,7 +12,7 @@ import net.minecraft.world.phys.Vec3;
 import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.game.meeting.HandState;
 import net.methanium.veiled.game.meeting.MeetingState;
-import net.methanium.veiled.network.payload.ToggleHandPayload;
+import net.methanium.veiled.network.payload.gameplay.ToggleHandPayload;
 
 public final class PointingNomination {
     private static final double TARGET_RANGE = 32;

@@ -470,7 +470,7 @@ public final class VeiledScreen
                     int next = menu.popupPage() + pageDirection;
                     if (next >= 0 && next < 5) {
                         net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
-                            new net.methanium.veiled.network.payload.ChangeItemPopupPagePayload(menu.containerId,
+                            new net.methanium.veiled.network.payload.inventory.ChangeItemPopupPagePayload(menu.containerId,
                                 menu.popupSessionId(), menu.popupGeneration(), next));
                     }
                     return true;
@@ -513,7 +513,7 @@ public final class VeiledScreen
         if (rawId == null) return true;
         try {
             net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
-                new net.methanium.veiled.network.payload.SetActiveItemPopupPayload(menu.containerId,
+                new net.methanium.veiled.network.payload.inventory.SetActiveItemPopupPayload(menu.containerId,
                     UUID.fromString(rawId), menuSlot));
         } catch (IllegalArgumentException malformedIdentity) {
             return true;
@@ -627,7 +627,7 @@ public final class VeiledScreen
     private void sendPopupAction(String actionId, UUID recipient, UUID targetItemId) {
         if (menu.popupSessionId() == null) return;
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
-            new net.methanium.veiled.network.payload.PopupActionPayload(menu.containerId, menu.popupSessionId(),
+            new net.methanium.veiled.network.payload.inventory.PopupActionPayload(menu.containerId, menu.popupSessionId(),
                 menu.popupGeneration(), UUID.randomUUID(), actionId, recipient, targetItemId));
         selectedPopupAction = null;
     }

@@ -68,7 +68,7 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
     private EditBox brushDiameterBox;
     private boolean calibrating, advancedCalibration, eyedropper;
     private boolean brushOutline, brushRestrictY;
-    private net.methanium.veiled.network.payload.WorldBrushStatePayload seenBrush;
+    private net.methanium.veiled.network.payload.cartography.WorldBrushStatePayload seenBrush;
     private boolean acceptingWorldBrush;
     private double worldX, worldZ;
     private final List<WorldXZ> calibrationWorld = new ArrayList<>();

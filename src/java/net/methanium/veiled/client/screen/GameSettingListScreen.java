@@ -7,7 +7,7 @@ import java.util.function.Predicate;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.ClientGameSettingsState;
 import net.methanium.veiled.config.*;
-import net.methanium.veiled.network.payload.ApplyGameSettingOverridesPayload;
+import net.methanium.veiled.network.payload.setup.ApplyGameSettingOverridesPayload;
 import net.methanium.veiled.network.view.GameSettingEntryView;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;

@@ -8,7 +8,7 @@ import net.methanium.veiled.game.MatchPresentation;
 import net.methanium.veiled.game.meeting.VoteIntent;
 import net.methanium.veiled.game.presentation.PublicLifeState;
 import net.methanium.veiled.game.player.GamePlayer;
-import net.methanium.veiled.network.payload.SplashPayload;
+import net.methanium.veiled.network.payload.match.SplashPayload;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.core.Holder;

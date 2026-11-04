@@ -6,12 +6,12 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.game.ability.AbilityTarget;
 import net.methanium.veiled.game.ability.PlayerRoleGuess;
 import net.methanium.veiled.network.view.AbilityTargetData;
-import net.methanium.veiled.network.payload.AnswerPromptPayload;
-import net.methanium.veiled.network.payload.SelectAbilityPayload;
-import net.methanium.veiled.network.payload.ClearAbilityDecisionPayload;
-import net.methanium.veiled.network.payload.PassAbilityPayload;
-import net.methanium.veiled.network.payload.NominatePayload;
-import net.methanium.veiled.network.payload.CallEarlyEndPayload;
+import net.methanium.veiled.network.payload.gameplay.AnswerPromptPayload;
+import net.methanium.veiled.network.payload.gameplay.SelectAbilityPayload;
+import net.methanium.veiled.network.payload.gameplay.ClearAbilityDecisionPayload;
+import net.methanium.veiled.network.payload.gameplay.PassAbilityPayload;
+import net.methanium.veiled.network.payload.gameplay.NominatePayload;
+import net.methanium.veiled.network.payload.match.CallEarlyEndPayload;
 
 public final class VeiledClientActions {
     private VeiledClientActions() {}

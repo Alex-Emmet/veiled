@@ -5,7 +5,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.methanium.veiled.game.item.ItemKind;
 import net.methanium.veiled.item.VeiledItems;
-import net.methanium.veiled.network.payload.PopupStatePayload;
+import net.methanium.veiled.network.payload.inventory.PopupStatePayload;
 import net.methanium.veiled.server.item.VeiledInventoryMenu;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;

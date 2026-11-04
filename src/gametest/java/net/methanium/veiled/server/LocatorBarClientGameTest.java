@@ -8,7 +8,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.methanium.veiled.client.locator.ClientLocatorBarState;
 import net.methanium.veiled.config.LocatorBarMode;
 import net.methanium.veiled.map.PositionRegion;
-import net.methanium.veiled.network.payload.LocatorPresentationPayload;
+import net.methanium.veiled.network.payload.gameplay.LocatorPresentationPayload;
 import net.methanium.veiled.server.audience.ObserverMode;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;

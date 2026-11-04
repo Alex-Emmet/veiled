@@ -11,7 +11,7 @@ import io.netty.buffer.Unpooled;
 import net.methanium.veiled.map.EditorTarget;
 import net.methanium.veiled.map.EditorTargetKind;
 import net.methanium.veiled.map.MapEditorAction;
-import net.methanium.veiled.network.payload.MapEditorActionPayload;
+import net.methanium.veiled.network.payload.cartography.MapEditorActionPayload;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 

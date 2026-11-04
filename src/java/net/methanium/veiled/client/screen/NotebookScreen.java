@@ -2,10 +2,10 @@ package net.methanium.veiled.client.screen;
 
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.ClientGameState;
-import net.methanium.veiled.network.payload.EditDocumentPayload;
-import net.methanium.veiled.network.payload.DocumentViewPayload;
-import net.methanium.veiled.network.payload.RequestDocumentPayload;
-import net.methanium.veiled.network.payload.TearOutPagePayload;
+import net.methanium.veiled.network.payload.documents.EditDocumentPayload;
+import net.methanium.veiled.network.payload.documents.DocumentViewPayload;
+import net.methanium.veiled.network.payload.documents.RequestDocumentPayload;
+import net.methanium.veiled.network.payload.documents.TearOutPagePayload;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;

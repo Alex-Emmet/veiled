@@ -3,7 +3,7 @@ package net.methanium.veiled.client.screen;
 import static org.junit.jupiter.api.Assertions.*;
 import java.util.List;
 import org.junit.jupiter.api.Test;
-import net.methanium.veiled.network.payload.ApplyGameSettingOverridesPayload;
+import net.methanium.veiled.network.payload.setup.ApplyGameSettingOverridesPayload;
 import net.methanium.veiled.network.view.GameSettingEntryView;
 
 class GameSettingDraftTest {

@@ -2,7 +2,7 @@ package net.methanium.veiled.client;
 
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.methanium.veiled.config.ConfigStore;
-import net.methanium.veiled.network.payload.NavigationRoutePayload;
+import net.methanium.veiled.network.payload.gameplay.NavigationRoutePayload;
 import net.methanium.veiled.network.view.PlayerGameView;
 import net.methanium.veiled.network.view.PositionView;
 import net.minecraft.client.Minecraft;

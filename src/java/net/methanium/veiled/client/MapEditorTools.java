@@ -4,7 +4,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.map.EditorTarget;
 import net.methanium.veiled.map.MapEditorAction;
-import net.methanium.veiled.network.payload.MapEditorActionPayload;
+import net.methanium.veiled.network.payload.cartography.MapEditorActionPayload;
 import net.methanium.veiled.network.view.MapEditorView;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.InteractionHand;

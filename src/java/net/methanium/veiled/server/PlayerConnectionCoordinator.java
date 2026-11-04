@@ -12,7 +12,7 @@ import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.meeting.HandState;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.world.WorldLocation;
-import net.methanium.veiled.network.payload.HandStatePayload;
+import net.methanium.veiled.network.payload.inventory.HandStatePayload;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.GameType;
 
@@ -190,7 +190,7 @@ final class PlayerConnectionCoordinator {
         manager.voice.synchronize(player);
         manager.tabs.send(player);
         manager.configuration.publishBookReference(player);
-        ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.LobbyPresencePayload(manager.waitingPlayerCount()));
+        ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.match.LobbyPresencePayload(manager.waitingPlayerCount()));
         GameSession active = manager.session();
         if (active == null) {
             prepareLobbyPlayer(player);
