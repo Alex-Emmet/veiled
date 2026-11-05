@@ -50,10 +50,43 @@ class PhotographyTransactionTest {
         assertEquals(19, photography.filmState(film.id()).remainingExposures());
 
         items.moveFromSystem(cassetteId, new ItemLocation.Held(alice, 3), 8);
-        photography.develop(alice, cassetteId, net.methanium.veiled.game.MatchPhase.NIGHT_SELECTION);
+        photography.onNightStarted(9);
+        assertEquals(ItemKind.PHOTOGRAPH, items.require(cassetteId).kind());
+        long developedRevision = items.require(cassetteId).revision();
+        photography.developEligiblePhotographs(10);
+        assertEquals(cassetteId, items.require(cassetteId).id());
+        assertEquals(developedRevision, items.require(cassetteId).revision());
         var folder = items.create(ItemKind.DOCUMENT_FOLDER, new ItemLocation.Held(alice, 4), 0, 9);
         items.transfer(alice, cassetteId, new ItemLocation.Contained(folder.id(), 0), 10);
         assertArrayEquals(new byte[] {1}, photography.readDevelopedPhoto(alice, cassetteId));
+    }
+
+    @Test
+    void exposureUploadedAfterNightStillDevelopsUsingCaptureTick() throws IOException {
+        UUID match = UUID.randomUUID();
+        UUID alice = UUID.randomUUID();
+        ItemService items = new ItemService(match, new ItemCustodyService());
+        var camera = items.create(ItemKind.CAMERA, new ItemLocation.Held(alice, 0), 0, 1);
+        var lens = items.create(ItemKind.LENS, new ItemLocation.Held(alice, 1), 0, 1);
+        var film = items.create(ItemKind.FILM_COLOR, new ItemLocation.Held(alice, 2), 0, 1);
+        var photography = new PhotographyService(match, items, new MemoryPhotographs());
+        photography.registerCamera(new CameraState(camera.id(), 28));
+        items.transfer(alice, lens.id(), new ItemLocation.Contained(camera.id(), 0), 2);
+        photography.installLens(camera.id(), lens.id(), new LensState(28, 50));
+        items.transfer(alice, film.id(), new ItemLocation.Contained(camera.id(), 1), 2);
+        photography.installFilm(camera.id(), film.id(), FilmState.Type.COLOR);
+
+        var exposure = photography.beginExposure(alice, camera.id(), 35, false,
+            MatchPhase.FREE_DAY, 3);
+        photography.onNightStarted(10);
+        UUID photographId = photography.finishExposure(alice, exposure.exposureId(), new byte[] {1}, 11);
+
+        assertEquals(ItemKind.PHOTOGRAPH, items.require(photographId).kind());
+
+        var laterExposure = photography.beginExposure(alice, camera.id(), 35, false,
+            MatchPhase.FREE_DAY, 12);
+        UUID laterCassetteId = photography.finishExposure(alice, laterExposure.exposureId(), new byte[] {2}, 13);
+        assertEquals(ItemKind.CASSETTE, items.require(laterCassetteId).kind());
     }
 
     @Test

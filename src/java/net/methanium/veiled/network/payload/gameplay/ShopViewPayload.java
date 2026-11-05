@@ -9,42 +9,51 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
-public record ShopViewPayload(UUID matchId, int coins, int day, List<Offer> offers,
-        List<String> pendingOrders) implements CustomPacketPayload {
-    public record Offer(String productId, String definitionId, ItemKind kind, int price) {
-        public Offer(ItemKind kind, int price) { this(kind.name().toLowerCase(java.util.Locale.ROOT),
-            "veiled:" + kind.name().toLowerCase(java.util.Locale.ROOT), kind, price); }
-    }
+public record ShopViewPayload(UUID matchId, UUID openRequestId, long revision, int coins, int day,
+        List<Offer> offers, List<Order> pendingOrders) implements CustomPacketPayload {
+    public record Offer(String productId, String definitionId, ItemKind kind, int price) {}
+    public record Order(UUID orderId, String productId, String definitionId, int chargedCoins, int deliveryDay,
+            PublicShopOrderStatus status, boolean cancellable) {}
 
     public static final Type<ShopViewPayload> TYPE = new Type<>(Veiled.id("shop_view"));
     public static final StreamCodec<RegistryFriendlyByteBuf, ShopViewPayload> CODEC = StreamCodec.of(
         (buf, value) -> {
-            buf.writeUUID(value.matchId());
-            buf.writeVarInt(value.coins());
-            buf.writeVarInt(value.day());
+            buf.writeUUID(value.matchId()); buf.writeUUID(value.openRequestId()); buf.writeVarLong(value.revision());
+            buf.writeVarInt(value.coins()); buf.writeVarInt(value.day());
             buf.writeVarInt(value.offers().size());
             value.offers().forEach(offer -> {
-                buf.writeUtf(offer.productId(), 128);
-                buf.writeUtf(offer.definitionId(), 128);
-                buf.writeUtf(offer.kind().name(), 64);
-                buf.writeVarInt(offer.price());
+                buf.writeUtf(offer.productId(), 128); buf.writeUtf(offer.definitionId(), 128);
+                buf.writeUtf(offer.kind().name(), 64); buf.writeVarInt(offer.price());
             });
             buf.writeVarInt(value.pendingOrders().size());
-            value.pendingOrders().forEach(order -> buf.writeUtf(order, 256));
+            value.pendingOrders().forEach(order -> {
+                buf.writeUUID(order.orderId()); buf.writeUtf(order.productId(), 128);
+                buf.writeUtf(order.definitionId(), 128); buf.writeVarInt(order.chargedCoins());
+                buf.writeVarInt(order.deliveryDay()); buf.writeUtf(order.status().name(), 64);
+                buf.writeBoolean(order.cancellable());
+            });
         }, buf -> {
-            UUID matchId = buf.readUUID();
-            int coins = buf.readVarInt();
-            int day = buf.readVarInt();
-            int offerCount = buf.readVarInt();
-            if (offerCount < 0 || offerCount > 128) throw new IllegalArgumentException("Invalid offer count");
+            UUID matchId = buf.readUUID(); UUID openId = buf.readUUID(); long revision = buf.readVarLong();
+            int coins = buf.readVarInt(); int day = buf.readVarInt();
+            int offerCount = boundedCount(buf.readVarInt(), 128, "offer");
             List<Offer> offers = new ArrayList<>(offerCount);
             for (int i = 0; i < offerCount; i++) offers.add(new Offer(buf.readUtf(128), buf.readUtf(128),
                 ItemKind.valueOf(buf.readUtf(64)), buf.readVarInt()));
-            int orderCount = buf.readVarInt();
-            if (orderCount < 0 || orderCount > 128) throw new IllegalArgumentException("Invalid pending order count");
-            List<String> orders = new ArrayList<>(orderCount);
-            for (int i = 0; i < orderCount; i++) orders.add(buf.readUtf(256));
-            return new ShopViewPayload(matchId, coins, day, List.copyOf(offers), List.copyOf(orders));
+            int orderCount = boundedCount(buf.readVarInt(), 128, "order");
+            List<Order> orders = new ArrayList<>(orderCount);
+            for (int i = 0; i < orderCount; i++) {
+                UUID id = buf.readUUID(); String productId = buf.readUtf(128); String definitionId = buf.readUtf(128);
+                int charged = buf.readVarInt(); int deliveryDay = buf.readVarInt();
+                PublicShopOrderStatus status;
+                try { status = PublicShopOrderStatus.valueOf(buf.readUtf(64)); }
+                catch (IllegalArgumentException invalid) { throw new IllegalArgumentException("Invalid shop order status", invalid); }
+                orders.add(new Order(id, productId, definitionId, charged, deliveryDay, status, buf.readBoolean()));
+            }
+            return new ShopViewPayload(matchId, openId, revision, coins, day, List.copyOf(offers), List.copyOf(orders));
         });
+    private static int boundedCount(int count, int maximum, String name) {
+        if (count < 0 || count > maximum) throw new IllegalArgumentException("Invalid " + name + " count");
+        return count;
+    }
     @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 }

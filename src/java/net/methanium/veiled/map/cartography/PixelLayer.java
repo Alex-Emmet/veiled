@@ -83,4 +83,27 @@ public record PixelLayer(List<PixelTile> tiles) {
         }
         return empty().paint(spans, width, height);
     }
+
+    /** Moves existing cells without scaling them, cropping only cells outside the new window. */
+    public PixelLayer window(MapPageWindow window) {
+        var destination = new HashMap<Integer, int[]>();
+        for (var tile : tiles) {
+            int[] source = tile.decode();
+            for (int localY = 0; localY < PixelTile.SIZE; localY++) {
+                int newY = tile.tileY() * PixelTile.SIZE + localY - window.top();
+                if (newY < 0 || newY >= window.height()) continue;
+                for (int localX = 0; localX < PixelTile.SIZE; localX++) {
+                    int color = source[localY * PixelTile.SIZE + localX];
+                    int newX = tile.tileX() * PixelTile.SIZE + localX - window.left();
+                    if (color == 0 || newX < 0 || newX >= window.width()) continue;
+                    int tileX = newX / PixelTile.SIZE, tileY = newY / PixelTile.SIZE;
+                    int[] cells = destination.computeIfAbsent(key(tileX, tileY), ignored -> new int[PixelTile.CELLS]);
+                    cells[newY % PixelTile.SIZE * PixelTile.SIZE + newX % PixelTile.SIZE] = color;
+                }
+            }
+        }
+        var result = new ArrayList<PixelTile>();
+        destination.forEach((tileKey, cells) -> result.add(PixelTile.encode(tileKey % 256, tileKey / 256, cells)));
+        return new PixelLayer(result);
+    }
 }

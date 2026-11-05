@@ -13,6 +13,11 @@ public final class CameraController {
     private boolean awaitingExposureId;
 
     public CameraController(UUID matchId, UUID cameraId, double minimumFocalLengthMm, double maximumFocalLengthMm) {
+        this(matchId, cameraId, minimumFocalLengthMm, maximumFocalLengthMm, minimumFocalLengthMm);
+    }
+
+    public CameraController(UUID matchId, UUID cameraId, double minimumFocalLengthMm, double maximumFocalLengthMm,
+            double initialFocalLengthMm) {
         if (matchId == null || cameraId == null || !Double.isFinite(minimumFocalLengthMm)
                 || !Double.isFinite(maximumFocalLengthMm) || minimumFocalLengthMm <= 0
                 || maximumFocalLengthMm < minimumFocalLengthMm) {
@@ -22,7 +27,7 @@ public final class CameraController {
         this.cameraId = cameraId;
         this.minimumFocalLengthMm = minimumFocalLengthMm;
         this.maximumFocalLengthMm = maximumFocalLengthMm;
-        focalLengthMm = minimumFocalLengthMm;
+        setFocalLength(initialFocalLengthMm);
     }
 
     public void scroll(double steps) { setFocalLength(focalLengthMm + steps); }
@@ -58,4 +63,5 @@ public final class CameraController {
     public double focalLengthMm() { return focalLengthMm; }
     public boolean exposurePending() { return awaitingExposureId || pendingExposureId != null; }
     public UUID pendingExposureId() { return pendingExposureId; }
+    public boolean awaitingExposureId() { return awaitingExposureId; }
 }

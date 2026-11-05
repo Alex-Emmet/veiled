@@ -132,8 +132,24 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
                 context.runOnClient(client -> {
                     var pixels = ClientMapEditorState.cartography().pages().getFirst().drawing().pixels();
                     var expected = PixelLayer.empty().paint(PixelPainting.line(220, 220, 280, 280, 0xFF493426), 512, 512);
-                    if (!pixels.equals(expected)) throw new AssertionError("Painting mouse coordinates differ after zoom and pan");
+                    if (!pixels.equals(expected)) {
+                        var actual = pixels.tiles().stream().flatMap(tile -> {
+                            int[] cells = tile.decode(); var entries = new java.util.ArrayList<String>();
+                            for (int i = 0; i < cells.length; i++) if (cells[i] != 0)
+                                entries.add((tile.tileX() * 32 + i % 32) + "," + (tile.tileY() * 32 + i / 32) + "=" + Integer.toHexString(cells[i]));
+                            return entries.stream();
+                        }).toList();
+                        throw new AssertionError("Painting mouse coordinates differ after zoom and pan: " + actual);
+                    }
                 });
+                context.runOnClient(client -> {
+                    var screen = (MapCanvasEditorScreen) client.gui.screen();
+                    var position = screenPoint(screen, new MapPoint(300.5, 300.5));
+                    screen.mouseClicked(mouse(position.x(), position.y(), InputConstants.MOUSE_BUTTON_RIGHT), false);
+                    screen.mouseReleased(mouse(position.x(), position.y(), InputConstants.MOUSE_BUTTON_RIGHT));
+                });
+                context.waitFor(client -> ClientMapEditorState.cartographyReady() && !CartographyEditClient.pending()
+                    && ClientMapEditorState.cartography().pages().getFirst().drawing().pixels().sample(300, 300) == 0xFF367FA0);
                 context.runOnClient(client -> {
                     click(client.gui.screen(), "screen.veiled.cartography.calibration_tab");
                     field(client.gui.screen(), "blocks_per_pixel").setValue("3.25");
@@ -163,15 +179,60 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
                 });
                 context.runOnClient(client -> client.gui.toastManager().clear());
                 context.waitTick(); context.takeScreenshot("cartography-editor");
-                context.runOnClient(client -> click(client.gui.screen(), "screen.veiled.cartography.pick_color"));
+                context.runOnClient(client -> click(client.gui.screen(), "screen.veiled.cartography.primary_color"));
                 context.waitTick(); context.takeScreenshot("cartography-color-picker");
                 context.runOnClient(client -> {
                     var screen = client.gui.screen();
-                    var hex = screen.children().stream().filter(EditBox.class::isInstance).map(EditBox.class::cast).findFirst().orElseThrow();
-                    hex.setValue("#493426");
+                    int oldColor = 0xFF493426;
+                    int size = Math.max(24, Math.min(144, screen.height - 176));
+                    double left = screen.width / 2.0 - size / 2.0 - 12;
+                    screen.mouseClicked(mouse(left + size * 0.72, 38 + size * 0.31, InputConstants.MOUSE_BUTTON_LEFT), false);
+                    screen.mouseReleased(mouse(left + size * 0.72, 38 + size * 0.31, InputConstants.MOUSE_BUTTON_LEFT));
                     click(screen, "screen.veiled.cartography.apply");
                     if (!(client.gui.screen() instanceof MapCanvasEditorScreen)) throw new AssertionError("Color picker did not return to the persistent workspace");
+                    if (paintColor(client.gui.screen(), "primary") == oldColor) throw new AssertionError("HSV selection did not update the primary color");
                 });
+                context.runOnClient(client -> {
+                    var screen = client.gui.screen();
+                    int oldColor = paintColor(screen, "secondary");
+                    Object oldActive = paintActive(screen);
+                    click(screen, "screen.veiled.cartography.secondary_color");
+                    var picker = client.gui.screen();
+                    int size = Math.max(24, Math.min(144, picker.height - 176));
+                    double left = picker.width / 2.0 - size / 2.0 - 12;
+                    picker.mouseClicked(mouse(left + size * 0.4, 38 + size * 0.6, InputConstants.MOUSE_BUTTON_LEFT), false);
+                    picker.mouseReleased(mouse(left + size * 0.4, 38 + size * 0.6, InputConstants.MOUSE_BUTTON_LEFT));
+                    click(picker, "gui.cancel");
+                    if (paintColor(client.gui.screen(), "secondary") != oldColor
+                            || paintActive(client.gui.screen()) != oldActive)
+                        throw new AssertionError("Cancel changed local paint settings");
+                });
+                context.runOnClient(client -> {
+                    var screen = client.gui.screen();
+                    click(screen, "screen.veiled.cartography.text");
+                    var position = screenPoint((MapCanvasEditorScreen) screen, new MapPoint(350.5, 350.5));
+                    screen.mouseClicked(mouse(position.x(), position.y(), InputConstants.MOUSE_BUTTON_LEFT), false);
+                    field(client.gui.screen(), "text").setValue("Color picker label");
+                    String oldColor = field(client.gui.screen(), "color").getValue();
+                    click(client.gui.screen(), "screen.veiled.cartography.choose_label_color");
+                    var picker = client.gui.screen();
+                    int size = Math.max(24, Math.min(144, picker.height - 176));
+                    double left = picker.width / 2.0 - size / 2.0 - 12;
+                    picker.mouseClicked(mouse(left + size * 0.8, 38 + size * 0.2, InputConstants.MOUSE_BUTTON_LEFT), false);
+                    picker.mouseReleased(mouse(left + size * 0.8, 38 + size * 0.2, InputConstants.MOUSE_BUTTON_LEFT));
+                    click(picker, "screen.veiled.cartography.apply");
+                    var editor = (MapCanvasEditorScreen) client.gui.screen();
+                    String selectedColor = field(editor, "color").getValue();
+                    if (oldColor.equals(selectedColor)) throw new AssertionError("Label picker did not update the local form");
+                    if (previewLabelColor(editor) != (Integer.parseInt(selectedColor.replace("#", ""), 16) | 0xFF000000))
+                        throw new AssertionError("Canvas label preview did not use the form color");
+                    if (!ClientMapEditorState.cartography().pages().getFirst().drawing().elements().isEmpty())
+                        throw new AssertionError("Choosing a label color changed the map before Apply Label");
+                    click(editor, "screen.veiled.cartography.apply_label");
+                });
+                context.waitFor(client -> ClientMapEditorState.cartographyReady() && !CartographyEditClient.pending()
+                    && ClientMapEditorState.cartography().pages().getFirst().drawing().elements().stream()
+                        .anyMatch(element -> element instanceof MapElement.Label label && label.text().equals("Color picker label")));
                 context.waitFor(client -> !CartographyEditClient.pending());
                 context.runOnClient(client -> {
                     click(client.gui.screen(), "screen.veiled.map.pages");
@@ -202,8 +263,12 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
                 });
                 context.waitTick(); context.takeScreenshot("cartography-inline-link");
                 context.runOnClient(client -> click(client.gui.screen(), "screen.veiled.cartography.apply_link"));
-                context.waitFor(client -> ClientMapEditorState.cartographyReady() && !CartographyEditClient.pending()
-                    && ClientMapEditorState.cartography().pages().stream().allMatch(page -> page.hotspots().size() == 1));
+                context.waitFor(client -> !CartographyEditClient.pending());
+                context.runOnClient(client -> {
+                    var counts = ClientMapEditorState.cartography().pages().stream().map(page -> page.id() + ":" + page.hotspots().size()).toList();
+                    if (counts.size() != 2 || ClientMapEditorState.cartography().pages().stream().anyMatch(page -> page.hotspots().size() != 1))
+                        throw new AssertionError("Reciprocal link was not applied: " + counts);
+                });
                 context.waitTick();
                 context.runOnClient(client -> click(client.gui.screen(), "screen.veiled.map_editor.undo"));
                 context.waitFor(client -> ClientMapEditorState.cartographyReady() && !CartographyEditClient.pending()
@@ -217,7 +282,7 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
                     click(client.gui.screen(), "screen.veiled.cartography.world_regions");
                     field(client.gui.screen(), "region_name").setValue("Tower landing");
                     click(client.gui.screen(), "screen.veiled.cartography.capture_first");
-                    if (client.gui.screen() != null) throw new AssertionError("First corner did not return to world movement: " + net.methanium.veiled.client.hud.ClientUiState.lastError());
+                    if (client.gui.screen() != null) throw new AssertionError("First corner did not return to world movement");
                 });
                 context.waitTicks(3);
                 context.runOnClient(client -> {
@@ -244,7 +309,9 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
                             screen.mouseReleased(mouse(b.x(), b.y(), InputConstants.MOUSE_BUTTON_LEFT));
                         }
                         for (var child : screen.children()) if (child instanceof net.minecraft.client.gui.components.AbstractWidget widget && widget.visible && widget.getY() >= 82
-                                && widget.getY() + widget.getHeight() > screen.height - 26) throw new AssertionError("Side-panel widget overlaps the footer");
+                                && widget.getY() + widget.getHeight() > screen.height - 26) throw new AssertionError("Side-panel widget overlaps the footer: "
+                                    + widget.getMessage().getString() + " at " + widget.getX() + "," + widget.getY() + " size " + widget.getWidth() + "x" + widget.getHeight()
+                                    + " screen=" + screen.width + "x" + screen.height);
                     });
                     context.waitFor(client -> ClientMapEditorState.cartographyReady() && !CartographyEditClient.pending());
                     context.waitTick(); context.takeScreenshot("cartography-pixel-workspace-scale-" + scale);
@@ -323,6 +390,44 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
     private static EditBox field(Screen screen, String key) {
         return screen.children().stream().filter(child -> child instanceof EditBox box && box.getMessage().getString().equals(Component.translatable("screen.veiled.cartography." + key).getString()))
             .map(EditBox.class::cast).findFirst().orElseThrow();
+    }
+    private static Object paintSettings(Screen screen) {
+        try {
+            var field = MapCanvasEditorScreen.class.getDeclaredField("paint");
+            field.setAccessible(true);
+            return field.get(screen);
+        } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+    }
+    private static int paintColor(Screen screen, String slot) {
+        try {
+            var field = paintSettings(screen).getClass().getDeclaredField(slot);
+            field.setAccessible(true);
+            return field.getInt(paintSettings(screen));
+        } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+    }
+    private static Object paintActive(Screen screen) {
+        try {
+            var field = paintSettings(screen).getClass().getDeclaredField("active");
+            field.setAccessible(true);
+            return field.get(paintSettings(screen));
+        } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+    }
+    private static MapPoint screenPoint(MapCanvasEditorScreen screen, MapPoint point) {
+        try {
+            var field = MapCanvasEditorScreen.class.getDeclaredField("transform");
+            field.setAccessible(true);
+            return ((MapCanvasTransform) field.get(screen)).toScreen(point);
+        } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+    }
+    private static int previewLabelColor(MapCanvasEditorScreen screen) {
+        try {
+            var inspectorField = MapCanvasEditorScreen.class.getDeclaredField("elementInspector");
+            inspectorField.setAccessible(true);
+            Object inspector = inspectorField.get(screen);
+            var method = inspector.getClass().getDeclaredMethod("previewLabel");
+            method.setAccessible(true);
+            return ((MapElement.Label) method.invoke(inspector)).color();
+        } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
     }
     private static void clickLiteral(Screen screen, String label) {
         for (int attempt = 0; attempt < 40; attempt++) {

@@ -9,6 +9,8 @@ import net.methanium.veiled.map.cartography.MapHotspotActionAdapter;
 import net.methanium.veiled.map.cartography.MapPoint;
 import com.google.gson.JsonDeserializer;
 import com.google.gson.JsonParseException;
+import com.google.gson.JsonSerializer;
+import net.methanium.veiled.game.economy.ShopPricePolicy;
 
 public final class MapJson {
     private MapJson() {}
@@ -28,6 +30,19 @@ public final class MapJson {
                 return value;
             })
             .registerTypeAdapter(MapHotspotAction.class, new MapHotspotActionAdapter())
+            .registerTypeAdapter(ShopPricePolicy.class, (JsonSerializer<ShopPricePolicy>) (policy, type, context) -> {
+                var json = context.serialize(policy, policy.getClass()).getAsJsonObject();
+                json.addProperty("type", policy instanceof ShopPricePolicy.Fixed ? "fixed" : "daily_range");
+                return json;
+            })
+            .registerTypeAdapter(ShopPricePolicy.class, (JsonDeserializer<ShopPricePolicy>) (json, type, context) -> {
+                var value = json.getAsJsonObject();
+                return switch (value.get("type").getAsString()) {
+                    case "fixed" -> context.deserialize(value, ShopPricePolicy.Fixed.class);
+                    case "daily_range" -> context.deserialize(value, ShopPricePolicy.DailyRange.class);
+                    default -> throw new JsonParseException("Unknown shop price policy");
+                };
+            })
             .setPrettyPrinting().create();
     }
 }

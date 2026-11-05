@@ -8,7 +8,7 @@ import java.util.HashMap;
 
 /** Stable match item definitions, separate from their Minecraft item representation. */
 public final class ItemDefinitionRegistry {
-    public enum Interaction { POPUP, CAMERA, DOCUMENT, SEAL, DEVELOP, PLACE, TOOL, INVESTIGATE }
+    public enum Interaction { POPUP, CAMERA, DOCUMENT, SEAL, PLACE, TOOL, INVESTIGATE }
 
     public record ItemDefinition(String id, ItemKind kind, int initialUses, Set<Interaction> interactions,
             ItemContainerService.ContainerDefinition container, boolean droppable, String shopProductId,
@@ -41,14 +41,15 @@ public final class ItemDefinitionRegistry {
         add(kinds, ids, "last_will", ItemKind.LAST_WILL, 0, Set.of(Interaction.DOCUMENT, Interaction.POPUP), containers, true, false);
         add(kinds, ids, "document_folder", ItemKind.DOCUMENT_FOLDER, 0, Set.of(Interaction.POPUP), containers, true, true);
         add(kinds, ids, "camera", ItemKind.CAMERA, 0, Set.of(Interaction.CAMERA, Interaction.POPUP), containers, true, true);
-        add(kinds, ids, "film_bw", ItemKind.FILM_BW, 0, Set.of(Interaction.POPUP), containers, true, true);
-        add(kinds, ids, "film_color", ItemKind.FILM_COLOR, 0, Set.of(Interaction.POPUP), containers, true, true);
+        add(kinds, ids, "camera_case", ItemKind.CAMERA_CASE, 0, Set.of(Interaction.POPUP), containers, true, true);
+        add(kinds, ids, "film_bw", ItemKind.FILM_BW, 20, Set.of(Interaction.POPUP), containers, true, true);
+        add(kinds, ids, "film_color", ItemKind.FILM_COLOR, 20, Set.of(Interaction.POPUP), containers, true, true);
         addLens(kinds, ids, containers, "lens_standard", 28, 50, false);
         addLens(kinds, ids, containers, "lens_telephoto", 50, 100, true);
         addLens(kinds, ids, containers, "lens_long", 100, 200, true);
         add(kinds, ids, "flashbulb", ItemKind.FLASHBULB, 1, Set.of(Interaction.POPUP), containers, true, true);
-        add(kinds, ids, "cassette", ItemKind.CASSETTE, 0, Set.of(Interaction.DEVELOP, Interaction.POPUP), containers, true, false);
-        add(kinds, ids, "photograph", ItemKind.PHOTOGRAPH, 0, Set.of(Interaction.DOCUMENT, Interaction.POPUP), containers, true, false);
+        add(kinds, ids, "cassette", ItemKind.CASSETTE, 0, Set.of(), containers, true, false);
+        add(kinds, ids, "photograph", ItemKind.PHOTOGRAPH, 0, Set.of(Interaction.DOCUMENT), containers, true, false);
         add(kinds, ids, "crowbar", ItemKind.CROWBAR, 5, Set.of(Interaction.TOOL), containers, true, true);
         add(kinds, ids, "lockpick", ItemKind.LOCKPICK, 10, Set.of(Interaction.TOOL), containers, true, true);
         add(kinds, ids, "fingerprint_powder", ItemKind.FINGERPRINT_POWDER, 1, Set.of(Interaction.INVESTIGATE), containers, true, true);
@@ -104,6 +105,11 @@ public final class ItemDefinitionRegistry {
                 new net.methanium.veiled.game.item.popup.PopupCellDefinition.Storage(0, ItemContainerService.ItemCategory.LENS),
                 new net.methanium.veiled.game.item.popup.PopupCellDefinition.Storage(1, ItemContainerService.ItemCategory.FILM),
                 new net.methanium.veiled.game.item.popup.PopupCellDefinition.Storage(2, ItemContainerService.ItemCategory.FLASHBULB)));
+            case CAMERA_CASE -> new net.methanium.veiled.game.item.popup.PopupDefinition(id,
+                java.util.stream.IntStream.range(0, 4).mapToObj(index ->
+                    (net.methanium.veiled.game.item.popup.PopupCellDefinition)
+                        new net.methanium.veiled.game.item.popup.PopupCellDefinition.Storage(
+                            index, ItemContainerService.ItemCategory.CAMERA)).toList());
             case DOCUMENT_FOLDER -> new net.methanium.veiled.game.item.popup.PopupDefinition(id,
                 java.util.stream.IntStream.range(0, 6).mapToObj(index ->
                     (net.methanium.veiled.game.item.popup.PopupCellDefinition)
@@ -116,8 +122,6 @@ public final class ItemDefinitionRegistry {
             case LETTER -> actionPopup(id, "send_letter");
             case CONTRACT -> actionPopup(id, "sign_contract");
             case LAST_WILL -> actionPopup(id, "register_will");
-            case CASSETTE -> actionPopup(id, "develop_photo");
-            case PHOTOGRAPH -> actionPopup(id, "view_photograph");
             case FINGERPRINT_POWDER -> actionPopup(id, "inspect_item");
             default -> null;
         };

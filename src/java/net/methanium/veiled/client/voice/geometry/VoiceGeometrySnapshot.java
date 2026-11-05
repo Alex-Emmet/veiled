@@ -1,0 +1,53 @@
+package net.methanium.veiled.client.voice.geometry;
+
+import java.util.List;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.AABB;
+
+/** A compact detached voxel index. Null cells are unknown, empty lists are known air. */
+public final class VoiceGeometrySnapshot {
+    public record Opening(BlockPos cell, boolean xPlane) {}
+    private final long revision;
+    private final BlockPos origin;
+    private final int width, height, depth;
+    private final List<List<AABB>> cells;
+    private final List<Opening> openings;
+
+    public VoiceGeometrySnapshot(long revision, BlockPos origin, int width, int height, int depth,
+                                 List<List<AABB>> cells, List<Opening> openings) {
+        if (width <= 0 || height <= 0 || depth <= 0 || cells.size() != width * height * depth)
+            throw new IllegalArgumentException("Invalid geometry dimensions");
+        this.revision = revision;
+        this.origin = origin.immutable();
+        this.width = width;
+        this.height = height;
+        this.depth = depth;
+        var copy = new java.util.ArrayList<List<AABB>>(cells.size());
+        for (var cell : cells) copy.add(cell == null ? null : List.copyOf(cell));
+        this.cells = java.util.Collections.unmodifiableList(copy);
+        this.openings = List.copyOf(openings);
+    }
+
+    public long revision() { return revision; }
+    public BlockPos origin() { return origin; }
+    public int width() { return width; }
+    public int height() { return height; }
+    public int depth() { return depth; }
+    public List<Opening> openings() { return openings; }
+    public List<AABB> boxes(int x, int y, int z) {
+        x -= origin.getX(); y -= origin.getY(); z -= origin.getZ();
+        if (x < 0 || y < 0 || z < 0 || x >= width || y >= height || z >= depth) return null;
+        return cells.get((y * depth + z) * width + x);
+    }
+
+    public boolean contains(BlockPos pos) {
+        return pos.getX() >= origin.getX() && pos.getX() < origin.getX() + width
+            && pos.getY() >= origin.getY() && pos.getY() < origin.getY() + height
+            && pos.getZ() >= origin.getZ() && pos.getZ() < origin.getZ() + depth;
+    }
+
+    public boolean overlapsChunk(int x, int z) {
+        return (x << 4) <= origin.getX() + width && (x << 4) + 15 >= origin.getX() - 1
+            && (z << 4) <= origin.getZ() + depth && (z << 4) + 15 >= origin.getZ() - 1;
+    }
+}

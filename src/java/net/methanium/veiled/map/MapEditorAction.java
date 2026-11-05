@@ -5,7 +5,13 @@ import net.methanium.veiled.map.cartography.*;
 
 public sealed interface MapEditorAction {
     record CreateMap() implements MapEditorAction {}
-    record StartWorldBrush(String pageId, int color, int diameter, boolean outline, boolean restrictY, int minY, int maxY) implements MapEditorAction {}
+    record StartWorldBrush(String pageId, int color, int diameter, boolean outline, boolean restrictY, int minY, int maxY,
+            CartographyPaintSource source) implements MapEditorAction {
+        public StartWorldBrush { java.util.Objects.requireNonNull(source); }
+        public StartWorldBrush(String pageId, int color, int diameter, boolean outline, boolean restrictY, int minY, int maxY) {
+            this(pageId, color, diameter, outline, restrictY, minY, maxY, CartographyPaintSource.MANUAL);
+        }
+    }
     record ControlWorldBrush(Command command) implements MapEditorAction {
         public enum Command { PAUSE, CONTINUE, FINISH, CLOSE, DISCARD }
     }
@@ -35,6 +41,19 @@ public sealed interface MapEditorAction {
                     || spans.stream().mapToLong(PixelSpan::length).sum() > (long) CartographyLimits.PAGE_DIMENSION * CartographyLimits.PAGE_DIMENSION)
                 throw new IllegalArgumentException("Pixel gesture is too large");
         }
+    }
+    record PaintMapTerrain(String pageId, List<PixelSpan> coverage) implements MapEditorAction {
+        public PaintMapTerrain {
+            coverage = List.copyOf(coverage);
+            long cells = coverage.stream().mapToLong(PixelSpan::length).sum();
+            if (coverage.size() > CartographyLimits.PIXEL_SPANS || cells > CartographyLimits.TERRAIN_CELLS_PER_ACTION)
+                throw new IllegalArgumentException("Terrain gesture exceeds sampling budget");
+            if (coverage.stream().anyMatch(span -> span.color() != 0xFFFFFFFF))
+                throw new IllegalArgumentException("Invalid terrain coverage mask");
+        }
+    }
+    record EditPageWindow(String pageId, MapPageWindow window, boolean discardOutside) implements MapEditorAction {
+        public EditPageWindow { java.util.Objects.requireNonNull(window); }
     }
     record AddMapElement(String pageId, MapElement element) implements MapEditorAction {}
     record ReplaceMapElement(String pageId, MapElement element) implements MapEditorAction {}

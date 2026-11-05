@@ -15,6 +15,10 @@ public abstract class SpyglassScrollMixin {
     @Shadow @Final private Minecraft minecraft;
     @Inject(method = "onScroll", at = @At("HEAD"), cancellable = true)
     private void veiled$scrollZoom(long window, double horizontal, double vertical, CallbackInfo ci) {
-        if (window == minecraft.getWindow().handle() && SpyglassZoomState.scroll(minecraft, vertical)) ci.cancel();
+        if (window != minecraft.getWindow().handle()) return;
+        if (net.methanium.veiled.client.CameraViewfinderState.isAiming()) {
+            net.methanium.veiled.client.CameraViewfinderState.scroll(vertical);
+            ci.cancel();
+        } else if (SpyglassZoomState.scroll(minecraft, vertical)) ci.cancel();
     }
 }

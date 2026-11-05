@@ -132,8 +132,11 @@ public final class VeiledKeyMappings {
                 }
                 while (OPEN_SHOP.consumeClick()) {
                     if (client.player == null || !ClientGameState.inGame() || client.gui.screen() != null) continue;
+                    var matchId = ClientGameState.view().matchId();
+                    var requestId = java.util.UUID.randomUUID();
+                    net.methanium.veiled.client.ClientShopState.beginOpen(matchId, requestId);
                     ClientPlayNetworking.send(new net.methanium.veiled.network.payload.gameplay.RequestShopViewPayload(
-                        ClientGameState.view().matchId()));
+                        matchId, requestId));
                 }
                 while (TOGGLE_HAND
                         .consumeClick()) {

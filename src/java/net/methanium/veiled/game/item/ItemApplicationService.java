@@ -428,9 +428,16 @@ public final class ItemApplicationService {
         if (photography != null) photography.cancelExposure(actor, exposureId);
     }
 
-    public void developPhoto(UUID actor, UUID cassetteId, MatchPhase phase) {
-        if (closed || photography == null) throw new IllegalStateException("Photography is unavailable");
-        photography.develop(actor, cassetteId, phase);
+    public void cancelExposureRequest(UUID actor, UUID requestId) {
+        if (photography == null) return;
+        PendingExposure exposure = requestedExposures.get(new RequestKey(actor, requestId));
+        if (exposure != null) photography.cancelExposure(actor, exposure.exposureId());
+    }
+
+    public void recordCaptureMetadata(UUID exposureId, String dimension, double x, double y, double z,
+            float yaw, float pitch, String phase, UUID targetEntityId) {
+        if (photography != null) photography.recordCaptureMetadata(exposureId, dimension, x, y, z,
+            yaw, pitch, phase, targetEntityId);
     }
 
     private ItemOperationResult cached(UUID actor, UUID requestId, String fingerprint) {

@@ -28,6 +28,7 @@ public final class ShopFulfillmentService {
     private final PhotographyService photography;
     private final ItemDefinitionRegistry definitions;
     private final Map<UUID, FulfillmentRecord> byOrderId = new HashMap<>();
+    private final Map<UUID, UUID> orderByPrimaryItem = new HashMap<>();
 
     public ShopFulfillmentService(ItemService items, DocumentStore documents, PhotographyService photography,
             ItemDefinitionRegistry definitions) {
@@ -44,6 +45,7 @@ public final class ShopFulfillmentService {
                 ? List.of(UUID.randomUUID(), UUID.randomUUID()) : List.of(UUID.randomUUID());
             record = new FulfillmentRecord(order.id(), order.buyer(), ids, FulfillmentStatus.PREPARED);
             byOrderId.put(order.id(), record);
+            orderByPrimaryItem.put(ids.getFirst(), order.id());
         } else if (!record.buyer().equals(order.buyer())) {
             throw new IllegalStateException("Order fulfillment buyer changed");
         }
@@ -76,9 +78,11 @@ public final class ShopFulfillmentService {
     }
 
     public void markItemMaterialized(UUID itemId) {
-        byOrderId.values().stream().filter(record -> record.createdItems().getFirst().equals(itemId))
-            .findFirst().ifPresent(record -> markMaterialized(record.orderId()));
+        UUID orderId = orderByPrimaryItem.get(itemId);
+        if (orderId != null) markMaterialized(orderId);
     }
+
+    public UUID orderIdForPrimaryItem(UUID itemId) { return orderByPrimaryItem.get(itemId); }
 
     public FulfillmentRecord fulfillment(UUID orderId) { return byOrderId.get(orderId); }
 

@@ -86,7 +86,7 @@ dependencies {
 	implementation "de.maxhenkel.voicechat:voicechat-api:${project.voicechat_api_version}"
 	runtimeOnly "maven.modrinth:simple-voice-chat:fabric-${project.voicechat_version}"
 	runtimeOnly "de.maxhenkel.voicechat:voicechat-api:${project.voicechat_api_version}:fabric-stub"
-	clientRuntimeOnly "maven.modrinth:sound-physics-remastered:${project.sound_physics_version}"
+	clientCompileOnly "maven.modrinth:simple-voice-chat:fabric-${project.voicechat_version}"
 	// Minecraft supplies jDRPC's Gson, SLF4J API, and Commons Lang runtime dependencies.
 	clientImplementation("com.github.CrashSystemZ:jDRPC:v1.0.0") { transitive = false }
 	include("com.github.CrashSystemZ:jDRPC:v1.0.0") { transitive = false }
@@ -96,6 +96,9 @@ dependencies {
 
 test {
 	useJUnitPlatform()
+	environment "ALSOFT_DRIVERS", "null"
+	// Tests use declared dependencies, not the developer's runtime mods directory.
+	systemProperty "fabric.modsFolder", layout.buildDirectory.dir("unit-test-mods").get().asFile.absolutePath
 }
 
 tasks.register("verifySourceSizes") {

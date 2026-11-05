@@ -65,6 +65,20 @@ class CartographyAuthoringTest {
         for (int x = 0; x < 32; x++) for (int y = 9; y <= 11; y++) assertEquals(0xFF112233, pixels.sample(x, y));
         assertEquals(2, stroke.spans(2).size());
     }
+    @Test void coloredBrushKeepsFirstSampleForOverlappingCellsAndMergesMatchingRuns() {
+        var stroke = new ColoredPixelStroke(16, 8, 1);
+        stroke.segment(new MapPoint(-4, 2), new MapPoint(12, 2), (x, y, t) -> x < 4 ? 0xFF112233 : 0xFF445566);
+        stroke.segment(new MapPoint(0, 2), new MapPoint(12, 2), (x, y, t) -> 0xFFFFFFFF);
+        assertEquals(List.of(new PixelSpan(0, 2, 4, 0xFF112233), new PixelSpan(4, 2, 9, 0xFF445566)), stroke.spans(CartographyLimits.PIXEL_SPANS));
+    }
+    @Test void terrainPaintActionsRejectMasksAboveThePerActionCellBudget() {
+        assertDoesNotThrow(() -> new MapEditorAction.PaintMapTerrain("base",
+            List.of(new PixelSpan(0, 0, CartographyLimits.TERRAIN_CELLS_PER_ACTION, 0xFFFFFFFF))));
+        assertThrows(IllegalArgumentException.class, () -> new MapEditorAction.PaintMapTerrain("base",
+            List.of(new PixelSpan(0, 0, CartographyLimits.TERRAIN_CELLS_PER_ACTION + 1, 0xFFFFFFFF))));
+        assertThrows(IllegalArgumentException.class, () -> new MapEditorAction.PaintMapTerrain("base",
+            List.of(new PixelSpan(0, 0, 1, 0xFF112233))));
+    }
     @Test void resizeScalesCalibrationLabelsAndIncomingArrivalPointsTogether() {
         var original = new MapPage("base", "Base", 16, 16, new MapProjection(-8, -8, 0, 0, 1, 1),
             new MapDrawing(PixelLayer.empty().paint(List.of(new PixelSpan(2, 3, 2, 0xFF112233)), 16, 16),
@@ -82,6 +96,37 @@ class CartographyAuthoringTest {
         assertEquals(original.projection(), crop.page("base").projection());
         assertTrue(crop.page("base").drawing().pixels().tiles().isEmpty());
         assertTrue(crop.page("base").drawing().elements().isEmpty());
+    }
+    @Test void pageWindowMovesPixelsProjectionLabelsAndIncomingLinksTogether() {
+        var projection = new MapProjection(100, 200, 16, 16, 1, 1);
+        var pixels = PixelLayer.empty().paint(List.of(new PixelSpan(4, 5, 1, 0xFF112233)), 32, 32);
+        var page = new MapPage("base", "Base", 32, 32, projection,
+            new MapDrawing(pixels, List.of(new MapElement.Label("label", new MapPoint(4, 5), "Label", 0xFFFFFFFF))), List.of(), List.of());
+        var link = new MapHotspot("link", "Link", List.of(new MapPoint(0, 0), new MapPoint(4, 0), new MapPoint(4, 4)), 0,
+            new MapHotspotAction.OpenPage("base", new MapPoint(8, 8)));
+        var other = new MapPage("other", "Other", 32, 32, projection, MapDrawing.empty(), List.of(link), List.of());
+        var book = new CartographyDefinition("base", false, CartographyDefinition.PageFallback.BASE_PAGE, List.of(page, other));
+        var window = new MapPageWindow(-8, -4, 32, 32);
+        var result = CartographyEdits.editWindow(book, new MapEditorAction.EditPageWindow("base", window, false));
+        var changed = result.page("base");
+        assertEquals(40, changed.width()); assertEquals(36, changed.height());
+        assertEquals(0xFF112233, changed.drawing().pixels().sample(12, 9));
+        assertEquals(new MapPoint(12, 9), ((MapElement.Label) changed.drawing().elements().getFirst()).position());
+        assertEquals(projection.project(105, 205).x() + 8, changed.projection().project(105, 205).x(), 1e-9);
+        assertEquals(projection.project(105, 205).y() + 4, changed.projection().project(105, 205).y(), 1e-9);
+        assertEquals(new MapPoint(16, 12), ((MapHotspotAction.OpenPage) result.page("other").hotspots().getFirst().action()).focus());
+        assertEquals(result, CartographyDelta.between(book, result).apply(book));
+    }
+
+    @Test void pageWindowRejectsClippedObjectsUnlessDiscardWasConfirmed() {
+        var label = new MapElement.Label("label", new MapPoint(1, 1), "Label", 0xFFFFFFFF);
+        var page = new MapPage("base", "Base", 16, 16, new MapProjection(0, 0, 8, 8, 1, 1),
+            new MapDrawing(PixelLayer.empty(), List.of(label)), List.of(), List.of());
+        var book = new CartographyDefinition("base", false, CartographyDefinition.PageFallback.BASE_PAGE, List.of(page));
+        var action = new MapEditorAction.EditPageWindow("base", new MapPageWindow(2, 2, 16, 16), false);
+        assertThrows(RuntimeException.class, () -> CartographyEdits.editWindow(book, action));
+        var discarded = CartographyEdits.editWindow(book, new MapEditorAction.EditPageWindow("base", action.window(), true));
+        assertTrue(discarded.page("base").drawing().elements().isEmpty());
     }
     @Test void polygonRegionsUseTheirFootprintAndVerticalBounds() {
         var outline = List.of(new MapPoint(-16, -16), new MapPoint(16, -16), new MapPoint(16, 0), new MapPoint(0, 0), new MapPoint(0, 16), new MapPoint(-16, 16));

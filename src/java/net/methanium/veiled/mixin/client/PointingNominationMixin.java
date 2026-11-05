@@ -13,12 +13,18 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class PointingNominationMixin {
     @Inject(method = "startAttack", at = @At("HEAD"), cancellable = true)
     private void veiled$nominatePointedPlayer(CallbackInfoReturnable<Boolean> callback) {
+        if (net.methanium.veiled.client.CameraViewfinderState.isAiming()) {
+            net.methanium.veiled.client.CameraViewfinderState.shutter((Minecraft) (Object) this);
+            callback.setReturnValue(false);
+            return;
+        }
         if (PointingNomination.interceptAttack((Minecraft) (Object) this)) callback.setReturnValue(false);
     }
 
     @Inject(method = "continueAttack", at = @At("HEAD"), cancellable = true)
     private void veiled$preventPointingAttack(boolean attacking, CallbackInfo callback) {
-        if (PointingNomination.suppressAttack((Minecraft) (Object) this)) callback.cancel();
+        if (net.methanium.veiled.client.CameraViewfinderState.isAiming()
+                || PointingNomination.suppressAttack((Minecraft) (Object) this)) callback.cancel();
     }
 
     @Inject(method = "shouldEntityAppearGlowing", at = @At("HEAD"), cancellable = true)

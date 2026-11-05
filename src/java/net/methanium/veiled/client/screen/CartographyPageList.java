@@ -19,13 +19,9 @@ final class CartographyPageList {
     private final List<Row> visible = new ArrayList<>();
 
     void build(UiRect bounds, Font font, CartographyDefinition book, String selected,
+            Set<String> invalidPages,
             Consumer<AbstractWidget> add, Consumer<String> choose, Runnable rebuild, Runnable create) {
         visible.clear();
-        var invalidPages = new HashSet<String>();
-        for (var issue : new CartographyValidator().validate(book).issues()) {
-            var target = CartographyIssueTarget.resolve(book, issue.path());
-            if (target != null) invalidPages.add(target.pageId());
-        }
         boolean compact = bounds.height() < (create == null ? 64 : 88);
         previewRows = thumbnails && bounds.height() >= (create == null ? 86 : 110);
         if (!compact) {

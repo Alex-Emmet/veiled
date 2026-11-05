@@ -6,6 +6,14 @@ import net.methanium.veiled.map.cartography.*;
 import org.junit.jupiter.api.Test;
 
 class MapViewerNavigationTest {
+    @Test void compactAndExpandedLayoutsKeepTheirControlsInsideTheViewer() {
+        var compact = CartographyViewerLayout.compute(1280, 720, false, true);
+        var expanded = CartographyViewerLayout.compute(1280, 720, true, false);
+        assertTrue(compact.window().width() <= 440); assertTrue(compact.window().height() <= 350);
+        assertTrue(compact.window().contains(compact.viewport().left(), compact.viewport().top()));
+        assertNull(expanded.pages()); assertTrue(expanded.window().contains(expanded.viewport().right(), expanded.viewport().bottom()));
+        assertTrue(expanded.window().width() > compact.window().width());
+    }
     @Test void linksToTheSamePageKeepDifferentArrivalPoints() {
         var polygon = List.of(new MapPoint(0, 0), new MapPoint(4, 0), new MapPoint(4, 4), new MapPoint(0, 4));
         var a = new MapPage("a", "A", 64, 64, new MapProjection(0, 0, 0, 0, 1, 1), MapDrawing.empty(),

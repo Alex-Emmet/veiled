@@ -18,5 +18,6 @@ public enum ItemKind {
     CROWBAR,
     LOCKPICK,
     FINGERPRINT_POWDER,
-    LANTERN
+    LANTERN,
+    CAMERA_CASE
 }

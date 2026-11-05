@@ -115,6 +115,13 @@ public final class GameManager {
         roleSynergyValidator = new RoleSynergyValidator(rosterPlanner, new RoleSynergyQueries(content, rosterPlanner));
         maps = new MapRepository(new MapStore(net.fabricmc.loader.api.FabricLoader.getInstance()
             .getConfigDir().resolve("veiled").resolve("maps"), validation), validation);
+        if (hasPersistedWaitingConfig && loadedWaiting.mapId() != null
+                && maps.get(loadedWaiting.mapId()) == null) {
+            net.methanium.veiled.Veiled.LOGGER.warn(
+                "Configured waiting map '{}' does not exist; clearing the selected map", loadedWaiting.mapId());
+            loadedWaiting = loadedWaiting.withMapId(null);
+            ConfigStore.saveWaitingConfig(loadedWaiting);
+        }
         if (hasPersistedWaitingConfig) configuration.validateWaitingConfiguration(loadedWaiting);
         configuration.waitingConfig = loadedWaiting;
         var worldConfig = WorldConfigStore.load(net.fabricmc.loader.api.FabricLoader.getInstance()

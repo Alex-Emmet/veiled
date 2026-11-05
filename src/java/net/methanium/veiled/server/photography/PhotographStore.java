@@ -1,6 +1,5 @@
 package net.methanium.veiled.server.photography;
 
-import java.awt.Color;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -36,12 +35,22 @@ public final class PhotographStore implements PhotographRepository {
             byte[] existing = Files.readAllBytes(target);
             return new PhotographRepository.StoredPhoto(hash(existing), existing.length);
         }
-        BufferedImage decoded = decode(submitted);
-        BufferedImage stored = filmType == FilmState.Type.BLACK_AND_WHITE
-            ? grayscale(decoded) : decoded;
-        ByteArrayOutputStream encoded = new ByteArrayOutputStream();
-        if (!ImageIO.write(stored, "jpg", encoded)) throw new IOException("JPEG encoder is unavailable");
-        byte[] bytes = encoded.toByteArray();
+        BufferedImage decoded;
+        try {
+            decoded = decode(submitted);
+        } catch (IOException invalidImage) {
+            throw new IllegalArgumentException("Photograph JPEG could not be decoded", invalidImage);
+        }
+        byte[] bytes;
+        if (filmType == FilmState.Type.BLACK_AND_WHITE) {
+            ByteArrayOutputStream encoded = new ByteArrayOutputStream();
+            if (!ImageIO.write(grayscale(decoded), "jpg", encoded)) {
+                throw new IOException("JPEG encoder is unavailable");
+            }
+            bytes = encoded.toByteArray();
+        } else {
+            bytes = submitted.clone();
+        }
         if (bytes.length > MAX_COMPRESSED_BYTES) throw new IllegalArgumentException("Stored photograph exceeds size limit");
         Files.createDirectories(directory);
         Path temporary = Files.createTempFile(directory, photoId.toString(), ".tmp");
@@ -106,12 +115,14 @@ public final class PhotographStore implements PhotographRepository {
     }
 
     private static BufferedImage grayscale(BufferedImage source) {
-        BufferedImage grayscale = new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_BYTE_GRAY);
+        BufferedImage grayscale = new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB);
         for (int y = 0; y < HEIGHT; y++) for (int x = 0; x < WIDTH; x++) {
-            int gray = new Color(source.getRGB(x, y)).getRed() * 299 / 1000
-                + new Color(source.getRGB(x, y)).getGreen() * 587 / 1000
-                + new Color(source.getRGB(x, y)).getBlue() * 114 / 1000;
-            grayscale.getRaster().setSample(x, y, 0, gray);
+            int rgb = source.getRGB(x, y);
+            int red = (rgb >>> 16) & 0xFF;
+            int green = (rgb >>> 8) & 0xFF;
+            int blue = rgb & 0xFF;
+            int gray = (int) Math.round(0.299 * red + 0.587 * green + 0.114 * blue);
+            grayscale.setRGB(x, y, (gray << 16) | (gray << 8) | gray);
         }
         return grayscale;
     }

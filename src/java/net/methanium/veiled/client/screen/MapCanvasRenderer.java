@@ -16,6 +16,8 @@ import org.joml.Matrix3x2fc;
 public final class MapCanvasRenderer {
     private MapCanvasRenderer() {}
     private static final MapTileRenderer raster = new MapTileRenderer();
+    private static TexturePreparationBudget textureBudget = new TexturePreparationBudget(12);
+    static void beginFrame() { textureBudget = new TexturePreparationBudget(12); }
     public static void trimTextures() {
         raster.trim();
         if (System.nanoTime() - previewUsed > 2_000_000_000L) { previewSource = previewPixels = null; previewGesture = List.of(); }
@@ -85,7 +87,7 @@ public final class MapCanvasRenderer {
                 pixels = previewPixels;
             }
             graphics.nextStratum();
-            raster.render(graphics, pixels, transform, top, bottom);
+            raster.render(graphics, pixels, transform, top, bottom, textureBudget);
             graphics.nextStratum();
             var scissor = graphics.scissorStack.peek();
             if (scissor != null && options.showGrid() && options.gridOpacity() > 0 && transform.scale() >= 4)

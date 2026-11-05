@@ -8,9 +8,13 @@ import net.methanium.veiled.game.item.ItemMutation;
 import net.methanium.veiled.game.item.MatchItem;
 import net.methanium.veiled.item.VeiledMenuTypes;
 import net.methanium.veiled.network.payload.inventory.PopupStatePayload;
+import net.methanium.veiled.server.VeiledInventoryPolicy;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.ArmorSlot;
+import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.item.ItemStack;
@@ -23,6 +27,8 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
     public static final int OFFHAND_INDEX = 9;
     public static final int POPUP_START = 10;
     public static final int POPUP_CAPACITY = 6;
+    public static final int ARMOR_START = POPUP_START + POPUP_CAPACITY;
+    public static final int ARMOR_COUNT = 4;
 
     private final Inventory inventory;
     private final SimpleContainer popupProjection = new SimpleContainer(POPUP_CAPACITY);
@@ -33,6 +39,7 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
     private final InventoryClickCoordinator clickCoordinator = new InventoryClickCoordinator();
     private PopupSession popup;
     private long popupGeneration;
+    private net.methanium.veiled.network.payload.inventory.CameraAttachmentInfoPayload lastCameraInfo;
 
     public VeiledInventoryMenu(int containerId, Inventory inventory) {
         this(containerId, inventory, null, null);
@@ -49,10 +56,26 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
             popupSlots[i] = new PopupSlot(popupProjection, i);
             addSlot(popupSlots[i]);
         }
+        addSlot(new ArmorSlot(inventory, inventory.player, EquipmentSlot.FEET,
+            36, 0, 0, InventoryMenu.EMPTY_ARMOR_SLOT_BOOTS));
+        addSlot(new ArmorSlot(inventory, inventory.player, EquipmentSlot.LEGS,
+            37, 0, 0, InventoryMenu.EMPTY_ARMOR_SLOT_LEGGINGS));
+        addSlot(new ArmorSlot(inventory, inventory.player, EquipmentSlot.CHEST,
+            38, 0, 0, InventoryMenu.EMPTY_ARMOR_SLOT_CHESTPLATE));
+        addSlot(new ArmorSlot(inventory, inventory.player, EquipmentSlot.HEAD,
+            39, 0, 0, InventoryMenu.EMPTY_ARMOR_SLOT_HELMET));
     }
 
     public boolean isPlayerInventorySlot(int menuSlot) {
         return menuSlot >= HOTBAR_START && menuSlot <= OFFHAND_INDEX;
+    }
+
+    public boolean isArmorSlot(int menuSlot) {
+        return menuSlot >= ARMOR_START && menuSlot < ARMOR_START + ARMOR_COUNT;
+    }
+
+    public boolean isAccessibleInventorySlot(int menuSlot) {
+        return isPlayerInventorySlot(menuSlot) || isArmorSlot(menuSlot);
     }
 
     public boolean isPopupSlot(int menuSlot) {
@@ -90,7 +113,7 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
         if (popup == null) {
             clearProjection();
         } else {
-            int visible = storageCells(sourceKind());
+        int visible = storageCells(sourceKind());
             for (int i = 0; i < visible; i++) popupSlots[i].setPopupActive(true);
         }
     }
@@ -124,6 +147,38 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
                 popup.sourceMenuSlot(), popup.page(), popupGeneration);
     }
 
+    @Override
+    public void broadcastChanges() {
+        super.broadcastChanges();
+        if (session == null || popup == null || sourceKind() != ItemKind.CAMERA
+                || !(inventory.player instanceof ServerPlayer player)) return;
+        UUID cameraId = popup.sourceItemId();
+        double lensMinimum = -1;
+        double lensMaximum = -1;
+        UUID lensId = session.items().containers().itemAt(session.items(), cameraId, 0);
+        if (lensId != null) {
+            var lens = session.photography().lensForCamera(cameraId);
+            lensMinimum = lens.minimumMm();
+            lensMaximum = lens.maximumMm();
+        }
+        String filmType = "none";
+        int exposures = -1;
+        UUID filmId = session.items().containers().itemAt(session.items(), cameraId, 1);
+        if (filmId != null) {
+            var film = session.photography().filmState(filmId);
+            filmType = film.type().name().toLowerCase(java.util.Locale.ROOT);
+            exposures = film.remainingExposures();
+        }
+        int flashes = -1;
+        UUID flashId = session.items().containers().itemAt(session.items(), cameraId, 2);
+        if (flashId != null) flashes = session.items().require(flashId).remainingUses();
+        var info = new net.methanium.veiled.network.payload.inventory.CameraAttachmentInfoPayload(containerId, cameraId,
+            lensMinimum, lensMaximum, filmType, exposures, flashes);
+        if (info.equals(lastCameraInfo)) return;
+        lastCameraInfo = info;
+        net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player, info);
+    }
+
     public PopupStatePayload changePopupPage(Player player, UUID popupSessionId, long expectedGeneration, int page) {
         if (session == null || popup == null || player.containerMenu != this
                 || !ownerId.equals(player.getUUID()) || !popup.sessionId().equals(popupSessionId)
@@ -151,9 +206,11 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
 
     @Override
     public void clicked(int slotIndex, int button, net.minecraft.world.inventory.ContainerInput input, Player player) {
+        if (session != null && (ownerId == null || !ownerId.equals(player.getUUID())
+                || player.containerMenu != this)) return;
         if (popup != null && validatedPopupSource(player) == null) {
             closePopup();
-            resynchronizeMenu();
+            publishPopupState(player);
             return;
         }
         if (popup != null && (slotIndex == popup.sourceMenuSlot()
@@ -171,7 +228,7 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
             return;
         }
         if (input == net.minecraft.world.inventory.ContainerInput.THROW) {
-            if (slotIndex >= 0 && isPlayerInventorySlot(slotIndex)) clickPlayerThrow(slotIndex, button, player);
+            if (slotIndex >= 0 && isAccessibleInventorySlot(slotIndex)) clickPlayerThrow(slotIndex, button, player);
             else resynchronizeMenu();
             return;
         }
@@ -183,10 +240,35 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
             clickPopupSlot(slotIndex - POPUP_START, player);
             return;
         }
-        if (slotIndex >= POPUP_START) return;
-        if (slotIndex < 0 || isPlayerInventorySlot(slotIndex)) {
-            clickPlayerSlot(slotIndex, player);
+        if (slotIndex >= 0 && !isAccessibleInventorySlot(slotIndex)) {
+            resynchronizeMenu();
+            return;
         }
+        ItemStack cursor = getCarried();
+        ItemStack target = slotIndex < 0 ? ItemStack.EMPTY : inventory.getItem(inventorySlot(slotIndex));
+        var cursorIdentity = stackIdentity(cursor);
+        var targetIdentity = stackIdentity(target);
+        if (cursorIdentity == ItemStackAdapter.StackIdentity.INVALID_MATCH_ITEM
+                || targetIdentity == ItemStackAdapter.StackIdentity.INVALID_MATCH_ITEM) {
+            resynchronizeMenu();
+            return;
+        }
+        boolean ordinaryCursor = cursorIdentity == ItemStackAdapter.StackIdentity.OTHER_ITEM;
+        boolean ordinaryTarget = targetIdentity == ItemStackAdapter.StackIdentity.OTHER_ITEM;
+        if (ordinaryCursor && ordinaryTarget) {
+            super.clicked(slotIndex, button, input, player);
+            resynchronizeMenu();
+            return;
+        }
+        if (ordinaryCursor != ordinaryTarget && !cursor.isEmpty() && !target.isEmpty()) {
+            resynchronizeMenu();
+            return;
+        }
+        clickPlayerSlot(slotIndex, player);
+    }
+
+    private ItemStackAdapter.StackIdentity stackIdentity(ItemStack stack) {
+        return stackAdapter.inspect(stack, session.matchId().value(), session.items()).identity();
     }
 
     @Override public boolean stillValid(Player player) {
@@ -213,56 +295,40 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
         }
         MatchItem cursorItem = cursorIdentity.item();
         MatchItem targetItem = targetIdentity.item();
-        if (cursorIdentity.identity() == ItemStackAdapter.StackIdentity.OTHER_ITEM
-                && targetIdentity.identity() == ItemStackAdapter.StackIdentity.OTHER_ITEM) {
-            if (menuSlot >= 0 && !isPlayerInventorySlot(menuSlot)) {
+        int targetInventorySlot = menuSlot < 0 ? -1 : inventorySlot(menuSlot);
+        if (!heldAt(targetItem, targetInventorySlot)
+                || cursorItem != null && (!session.items().controls(ownerId, cursorItem.id())
+                    || !cursorItem.location().equals(new ItemLocation.Cursor(ownerId, containerId)))) {
+            resynchronizeMenu();
+            return;
+        }
+        if (menuSlot >= 0) {
+            Slot destination = getSlot(menuSlot);
+            if (targetItem != null && !destination.mayPickup(player)
+                    || cursorItem != null && (!allowedMatchItemDestination(cursorItem.kind(), targetInventorySlot)
+                        || !destination.mayPlace(cursor))) {
                 resynchronizeMenu();
                 return;
             }
-            super.clicked(menuSlot, 0, net.minecraft.world.inventory.ContainerInput.PICKUP, player);
-            return;
         }
-        int targetInventorySlot = menuSlot < 0 ? -1 : inventorySlot(menuSlot);
-        if (targetItem != null && (!(targetItem.location() instanceof ItemLocation.Held held)
-                || !held.playerId().equals(ownerId) || held.slot() != targetInventorySlot)) return;
         var moves = new java.util.ArrayList<ItemMutation.Move>(2);
         try {
-            if (cursorIdentity.identity() == ItemStackAdapter.StackIdentity.OTHER_ITEM
-                    && targetIdentity.identity() == ItemStackAdapter.StackIdentity.MATCH_ITEM) {
-                if (targetInventorySlot < 0) {
-                    resynchronizeMenu();
-                    return;
-                }
-                ItemStack ordinaryCursor = cursor.copy();
-                moves.add(new ItemMutation.Move(targetItem.id(),
-                    new ItemLocation.Cursor(ownerId, containerId), targetItem.revision()));
-                applyClickProposal(player, targetInventorySlot, ordinaryCursor,
-                    stackAdapter.create(targetItem), new java.util.ArrayList<ItemMutation>(moves));
-            } else if (cursorIdentity.identity() == ItemStackAdapter.StackIdentity.MATCH_ITEM
-                    && targetIdentity.identity() == ItemStackAdapter.StackIdentity.OTHER_ITEM) {
-                if (targetInventorySlot < 0) {
-                    resynchronizeMenu();
-                    return;
-                }
-                ItemStack ordinaryTarget = target.copy();
-                moves.add(new ItemMutation.Move(cursorItem.id(),
-                    new ItemLocation.Held(ownerId, targetInventorySlot), cursorItem.revision()));
-                applyClickProposal(player, targetInventorySlot, stackAdapter.create(cursorItem),
-                    ordinaryTarget, new java.util.ArrayList<ItemMutation>(moves));
-            } else if (cursorItem == null && targetItem != null) {
+            if (cursorItem == null && targetItem != null) {
                 moves.add(new ItemMutation.Move(targetItem.id(), new ItemLocation.Cursor(ownerId, containerId), targetItem.revision()));
                 applyClickProposal(player, targetInventorySlot, ItemStack.EMPTY,
                     stackAdapter.create(targetItem), new java.util.ArrayList<ItemMutation>(moves));
             } else if (cursorItem != null && targetItem == null) {
                 if (targetInventorySlot < 0) {
-                    dropCursorItem(player, cursorItem);
+                    if (player instanceof ServerPlayer serverPlayer) {
+                        new GroundItemInteractionService().dropCursor(serverPlayer, containerId, cursor);
+                    }
+                    resynchronizeMenu();
                     return;
                 }
                 moves.add(new ItemMutation.Move(cursorItem.id(), new ItemLocation.Held(ownerId, targetInventorySlot), cursorItem.revision()));
                 applyClickProposal(player, targetInventorySlot, stackAdapter.create(cursorItem),
                     ItemStack.EMPTY, new java.util.ArrayList<ItemMutation>(moves));
             } else if (cursorItem != null) {
-                if (targetInventorySlot < 0) return;
                 moves.add(new ItemMutation.Move(cursorItem.id(), new ItemLocation.Held(ownerId, targetInventorySlot), cursorItem.revision()));
                 moves.add(new ItemMutation.Move(targetItem.id(), new ItemLocation.Cursor(ownerId, containerId), targetItem.revision()));
                 applyClickProposal(player, targetInventorySlot, stackAdapter.create(cursorItem),
@@ -275,37 +341,26 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
         resynchronizeMenu();
     }
 
+    private static boolean allowedMatchItemDestination(ItemKind kind, int inventorySlot) {
+        // Current match item kinds are not equipment.
+        return VeiledInventoryPolicy.allowedSlot(inventorySlot);
+    }
+
     private void resynchronizeMenu() {
         broadcastFullState();
+    }
+
+    private void publishPopupState(Player player) {
+        broadcastFullState();
+        if (player instanceof ServerPlayer serverPlayer) {
+            net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(serverPlayer, currentPopupState());
+        }
     }
 
     private void applyClickProposal(Player player, int inventorySlot, ItemStack resultingSlot,
             ItemStack resultingCursor, java.util.List<ItemMutation> mutations) {
         clickCoordinator.commit(session, (ServerPlayer) player, this,
             new ProposedInventoryClick(java.util.Map.of(inventorySlot, resultingSlot), resultingCursor, mutations));
-    }
-
-    private void dropCursorItem(Player player, MatchItem item) {
-        UUID entityId = UUID.randomUUID();
-        try {
-            MatchItem moved = session.items().moveFromSystem(item.id(), new ItemLocation.Ground(entityId),
-                currentTick(player));
-            ItemEntity entity = new ItemEntity(player.level(), player.getX(), player.getY(), player.getZ(),
-                stackAdapter.create(moved));
-            entity.setUUID(entityId);
-            entity.setUnlimitedLifetime();
-            if (player.level().addFreshEntity(entity)) {
-                setCarried(ItemStack.EMPTY);
-            } else {
-                MatchItem current = session.items().require(item.id());
-                MatchItem restored = session.items().moveFromSystem(item.id(),
-                    new ItemLocation.Cursor(ownerId, containerId), currentTick(player));
-                setCarried(stackAdapter.create(restored));
-            }
-        } catch (RuntimeException rejected) {
-            setCarried(stackAdapter.refresh(getCarried(), session.matchId().value(), session.items()));
-        }
-        resynchronizeMenu();
     }
 
     private void clickPlayerSwap(int menuSlot, int button, Player player) {
@@ -365,7 +420,9 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
     }
 
     private void clickPlayerThrow(int menuSlot, int button, Player player) {
-        if (session == null || ownerId == null || !ownerId.equals(player.getUUID()) || button < 0 || button > 1) {
+        if (!(player instanceof ServerPlayer serverPlayer) || session == null || ownerId == null
+                || !ownerId.equals(player.getUUID()) || button < 0 || button > 1
+                || !isAccessibleInventorySlot(menuSlot) || popup != null && menuSlot == popup.sourceMenuSlot()) {
             resynchronizeMenu();
             return;
         }
@@ -376,8 +433,8 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
             resynchronizeMenu();
             return;
         }
-        if (identity.identity() == ItemStackAdapter.StackIdentity.OTHER_ITEM) {
-            super.clicked(menuSlot, button, net.minecraft.world.inventory.ContainerInput.THROW, player);
+        if (isArmorSlot(menuSlot) && identity.identity() != ItemStackAdapter.StackIdentity.OTHER_ITEM) {
+            resynchronizeMenu();
             return;
         }
         MatchItem item = identity.item();
@@ -385,24 +442,7 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
             resynchronizeMenu();
             return;
         }
-        UUID entityId = UUID.randomUUID();
-        try {
-            MatchItem moved = session.items().moveFromSystem(item.id(), new ItemLocation.Ground(entityId), currentTick(player));
-            inventory.setItem(slot, ItemStack.EMPTY);
-            ItemEntity entity = new ItemEntity(player.level(), player.getX(), player.getY(), player.getZ(),
-                stackAdapter.create(moved));
-            entity.setUUID(entityId);
-            entity.setUnlimitedLifetime();
-            if (!player.level().addFreshEntity(entity)) {
-                MatchItem current = session.items().require(item.id());
-                MatchItem restored = session.items().moveFromSystem(item.id(), new ItemLocation.Held(ownerId, slot),
-                    currentTick(player));
-                inventory.setItem(slot, stackAdapter.create(restored));
-            }
-            inventory.setChanged();
-        } catch (RuntimeException rejected) {
-            // Reject the predicted drop and leave the committed slot unchanged.
-        }
+        new GroundItemInteractionService().dropSlot(serverPlayer, slot, button == 1);
         resynchronizeMenu();
     }
 
@@ -411,20 +451,29 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
                 || visibleIndex >= POPUP_CAPACITY || !popupSlots[visibleIndex].isActive()) return;
         MatchItem source = validatedPopupSource(player);
         if (source == null) {
-            broadcastFullState();
+            closePopup();
+            publishPopupState(player);
             return;
         }
         int absoluteSlot = (source.kind() == ItemKind.DOCUMENT_FOLDER ? popup.page() * POPUP_CAPACITY : 0) + visibleIndex;
         UUID occupantId = session.items().containers().itemAt(session.items(), source.id(), absoluteSlot);
         MatchItem occupant = occupantId == null ? null : session.items().require(occupantId);
         MatchItem cursorItem = authoritativeStack(getCarried(), true);
-        if (!getCarried().isEmpty() && cursorItem == null) return;
+        if (!getCarried().isEmpty() && cursorItem == null) { resynchronizeMenu(); return; }
         if (cursorItem == null && occupant == null) return;
-        if (cursorItem != null && !session.items().containers().accepts(source.kind(), absoluteSlot, cursorItem.kind())) return;
+        if (cursorItem != null && !session.items().containers().accepts(source.kind(), absoluteSlot, cursorItem.kind())) {
+            player.sendSystemMessage(net.minecraft.network.chat.Component.translatable(
+                "screen.veiled.camera.attachment_rejected"));
+            resynchronizeMenu();
+            return;
+        }
         if (source.kind() == ItemKind.CAMERA && cursorItem != null) {
             try {
                 session.itemSystems().photography().validateAttachment(source.id(), absoluteSlot, cursorItem.id());
             } catch (RuntimeException rejected) {
+                player.sendSystemMessage(net.minecraft.network.chat.Component.translatable(
+                    "screen.veiled.camera.attachment_rejected"));
+                resynchronizeMenu();
                 return;
             }
         }
@@ -437,7 +486,12 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
             if (occupant != null) moves.add(new ItemMutation.Move(occupant.id(), new ItemLocation.Cursor(ownerId, containerId), occupant.revision()));
         }
         try {
-            session.items().apply(moves, currentTick(player));
+            if (source.kind() == ItemKind.CAMERA && cursorItem != null) {
+                session.itemSystems().photography().applyAttachmentTransaction(source.id(), absoluteSlot,
+                    cursorItem.id(), moves, currentTick(player));
+            } else {
+                session.items().apply(moves, currentTick(player));
+            }
             if (cursorItem == null) {
                 setCarried(stackAdapter.create(session.items().require(occupant.id())));
             } else if (occupant == null) {
@@ -445,13 +499,17 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
             } else {
                 setCarried(stackAdapter.create(session.items().require(occupant.id())));
             }
-            if (source.kind() == ItemKind.CAMERA && cursorItem != null) {
-                session.itemSystems().photography().installAttachment(source.id(), absoluteSlot,
-                    cursorItem.id());
-            }
             projectContents(session.items().require(source.id()));
-        } catch (RuntimeException rejected) {
+        } catch (IllegalArgumentException rejected) {
             // Keep the open popup and resynchronize the cursor and storage projection.
+            player.sendSystemMessage(net.minecraft.network.chat.Component.translatable(
+                "screen.veiled.camera.attachment_rejected"));
+            projectContents(session.items().require(source.id()));
+        } catch (RuntimeException failure) {
+            net.methanium.veiled.Veiled.LOGGER.error(
+                "Item popup transaction failed: source={}, slot={}", source.id(), absoluteSlot, failure);
+            player.sendSystemMessage(net.minecraft.network.chat.Component.translatable(
+                "screen.veiled.camera.attachment_rejected"));
             projectContents(session.items().require(source.id()));
         }
         broadcastFullState();
@@ -483,20 +541,17 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
             setCarried(ItemStack.EMPTY);
             return;
         }
+        GroundItemMaterializer materializer = new GroundItemMaterializer();
         UUID entityId = UUID.randomUUID();
-        session.items().apply(java.util.List.of(new ItemMutation.Move(item.id(),
-            new ItemLocation.Ground(entityId), item.revision())), currentTick(player));
-        ItemEntity entity = new ItemEntity(player.level(), player.getX(), player.getY(), player.getZ(),
-            stackAdapter.create(session.items().require(item.id())));
-        entity.setUUID(entityId);
-        entity.setUnlimitedLifetime();
-        if (player.level().addFreshEntity(entity)) {
+        ItemEntity entity = materializer.create((net.minecraft.server.level.ServerLevel) player.level(), entityId, materializer.dropPosition(player),
+            stackAdapter.create(item));
+        if (materializer.spawn((net.minecraft.server.level.ServerLevel) player.level(), entity)) {
+            session.items().apply(java.util.List.of(new ItemMutation.Move(item.id(),
+                new ItemLocation.Ground(entityId), item.revision())), currentTick(player));
+            entity.setItem(stackAdapter.create(session.items().require(item.id())));
             setCarried(ItemStack.EMPTY);
         } else {
-            MatchItem current = session.items().require(item.id());
-            session.items().apply(java.util.List.of(new ItemMutation.Move(item.id(),
-                new ItemLocation.Cursor(ownerId, containerId), current.revision())), currentTick(player));
-            setCarried(stackAdapter.create(session.items().require(item.id())));
+            setCarried(stackAdapter.create(item));
         }
     }
 
@@ -531,7 +586,12 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
     }
 
     private static int inventorySlot(int menuSlot) {
-        return menuSlot == OFFHAND_INDEX ? Inventory.SLOT_OFFHAND : menuSlot;
+        if (menuSlot >= HOTBAR_START && menuSlot < HOTBAR_START + 9) return menuSlot - HOTBAR_START;
+        if (menuSlot == OFFHAND_INDEX) return Inventory.SLOT_OFFHAND;
+        if (menuSlot >= ARMOR_START && menuSlot < ARMOR_START + ARMOR_COUNT) {
+            return 36 + menuSlot - ARMOR_START;
+        }
+        throw new IllegalArgumentException("Not a player inventory slot: " + menuSlot);
     }
 
     private boolean supportsPopup(String definitionId) {
@@ -546,6 +606,7 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
         if (kind == null) return 0;
         return switch (kind) {
             case CAMERA -> 3;
+            case CAMERA_CASE -> 4;
             case DOCUMENT_FOLDER -> POPUP_CAPACITY;
             default -> 0;
         };

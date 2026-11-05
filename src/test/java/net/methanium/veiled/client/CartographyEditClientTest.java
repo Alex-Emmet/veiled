@@ -52,4 +52,18 @@ class CartographyEditClientTest {
         CartographyEditClient.acknowledge(new CartographyEditorAckPayload(session, id, 1, 1, false));
         assertFalse(CartographyEditClient.pending());
     }
+
+    @Test void trackedSubmissionWaitsForAcknowledgementAndAuthoritativeRevision() {
+        var session = UUID.randomUUID(); var id = UUID.randomUUID();
+        ClientMapEditorState.update(view(session, 1, false));
+        var ticket = new CartographyEditClient.SubmissionTicket(session, id, 1);
+        CartographyEditClient.track(session, 1, id, new MapEditorAction.CreateMap(), 0);
+
+        assertEquals(CartographyEditClient.SubmissionStatus.PENDING, CartographyEditClient.status(ticket));
+        CartographyEditClient.acknowledge(new CartographyEditorAckPayload(session, id, 1, 2, true));
+        assertEquals(CartographyEditClient.SubmissionStatus.PENDING, CartographyEditClient.status(ticket));
+
+        ClientMapEditorState.update(view(session, 2, false));
+        assertEquals(CartographyEditClient.SubmissionStatus.ACCEPTED, CartographyEditClient.status(ticket));
+    }
 }

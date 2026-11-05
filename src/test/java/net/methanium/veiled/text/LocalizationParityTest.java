@@ -16,6 +16,26 @@ import net.minecraft.locale.Language;
 import org.junit.jupiter.api.Test;
 
 final class LocalizationParityTest {
+    @Test
+    void everyShopProductAndResultHasEnglishAndGermanTranslations() throws IOException {
+        var english = load("en_us");
+        var german = load("de_de");
+        var productKeys = new HashSet<String>();
+        for (var product : net.methanium.veiled.game.economy.EconomyConfig.defaults().products().values()) {
+            productKeys.add("item." + product.definitionId().replace(':', '.'));
+            productKeys.add("tooltip.veiled.shop." + product.definitionId().substring(product.definitionId().indexOf(':') + 1));
+        }
+        for (String key : productKeys) {
+            assertTrue(english.containsKey(key), "Missing English shop translation: " + key);
+            assertTrue(german.containsKey(key), "Missing German shop translation: " + key);
+        }
+        for (var result : net.methanium.veiled.network.payload.gameplay.ShopResultCode.values()) {
+            String key = "screen.veiled.shop.result." + result.name().toLowerCase(Locale.ROOT);
+            assertTrue(english.containsKey(key), "Missing English shop result: " + key);
+            assertTrue(german.containsKey(key), "Missing German shop result: " + key);
+        }
+    }
+
     @Test void cartographyControlsAndValidationHaveBothTranslations() throws IOException {
         for (String locale : java.util.List.of("en_us", "de_de")) {
             var translations = load(locale);

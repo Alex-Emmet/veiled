@@ -138,6 +138,14 @@ public final class ClientMapEditorState {
         if (capturedRegionId != null) cartographyPanel.resumeRegionCapture();
         return cartographyPanel;
     }
+    private static void discardCartographyPanel() {
+        var previous = cartographyPanel;
+        cartographyPanel = null;
+        if (previous == null) return;
+        var minecraft = net.minecraft.client.Minecraft.getInstance();
+        if (minecraft.isSameThread()) previous.dispose();
+        else minecraft.execute(previous::dispose);
+    }
 
     public static net.methanium.veiled.client.screen.MapEditorScreen panel() {
         if (panel == null) panel = new net.methanium.veiled.client.screen.MapEditorScreen();
@@ -181,7 +189,7 @@ public final class ClientMapEditorState {
         if (newSession || focusedIssue != null && !incoming.issues().contains(focusedIssue)) focusedIssue = null;
         if (newSession) {
             panel = null;
-            cartographyPanel = null;
+            discardCartographyPanel();
             selectedTarget = null;
             pointing = false;
             return;
@@ -206,7 +214,7 @@ public final class ClientMapEditorState {
             clearCartography();
             focusedIssue = null;
             panel = null;
-            cartographyPanel = null;
+            discardCartographyPanel();
             selectedTarget = null;
             pointing = false;
         }
@@ -217,7 +225,7 @@ public final class ClientMapEditorState {
         view = null;
         focusedIssue = null;
         panel = null;
-        cartographyPanel = null;
+        discardCartographyPanel();
         selectedTarget = null;
         pointing = false;
         hiddenOverlays.clear();

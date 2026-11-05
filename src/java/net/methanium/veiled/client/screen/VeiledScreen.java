@@ -66,6 +66,9 @@ public final class VeiledScreen
             }
         }
         ItemPopupRenderer.extract(graphics, layout, definition, emptyStorageCells);
+        if (menu instanceof net.methanium.veiled.server.item.VeiledInventoryMenu veiledMenu) {
+            ItemPopupRenderer.extractCameraTooltip(graphics, layout, definition, veiledMenu, mouseX, mouseY);
+        }
         if (selectedPopupAction != null) extractPopupRecipients(graphics, layout);
         if (definition.itemKind() == net.methanium.veiled.game.item.ItemKind.DOCUMENT_FOLDER) {
             graphics.text(font, Component.literal("‹"), layout.x() - 9, layout.y() + 7, 0xFFFFFFFF, false);
@@ -493,6 +496,8 @@ public final class VeiledScreen
                 }
                 return super.mouseClicked(event, doubleClick);
             }
+            closePopup();
+            return true;
         }
         if (screenLayout().actionRail().contains(event.x(), event.y())) {
             return super.mouseClicked(event, doubleClick);
@@ -502,9 +507,26 @@ public final class VeiledScreen
     }
 
     @Override
+    public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
+        if (event.key() == com.mojang.blaze3d.platform.InputConstants.KEY_ESCAPE && menu.isPopupOpen()) {
+            closePopup();
+            return true;
+        }
+        return super.keyPressed(event);
+    }
+
+    private void closePopup() {
+        if (menu.popupSessionId() == null) return;
+        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
+            new net.methanium.veiled.network.payload.inventory.CloseItemPopupPayload(
+                menu.containerId, menu.popupSessionId(), menu.popupGeneration()));
+        selectedPopupAction = null;
+    }
+
+    @Override
     protected boolean handlePopupClick(Slot slot, int menuSlot, int mouseButton, ContainerInput input) {
         if (input != ContainerInput.PICKUP || mouseButton != 1 || slot == null
-                || !menu.isPlayerInventorySlot(menuSlot) || !menu.getCarried().isEmpty()) return false;
+                || !menu.isPlayerInventorySlot(menuSlot)) return false;
         var stack = slot.getItem();
         if (stack.isEmpty() || ItemPopupDefinition.forKind(net.methanium.veiled.item.VeiledItems.kind(stack.getItem())) == null) {
             return false;

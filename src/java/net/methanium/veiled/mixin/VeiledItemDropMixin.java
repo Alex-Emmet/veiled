@@ -2,6 +2,9 @@ package net.methanium.veiled.mixin;
 
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.methanium.veiled.server.ServerRuntime;
+import net.methanium.veiled.server.item.GroundItemInteractionService;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -9,10 +12,24 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(ServerPlayer.class)
 public abstract class VeiledItemDropMixin {
+    @Inject(method = "drop(Z)V", at = @At("HEAD"), cancellable = true)
+    private void veiled$dropSelectedMatchItem(boolean entireStack, org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        ServerPlayer player = (ServerPlayer) (Object) this;
+        var manager = ServerRuntime.find(player.level().getServer());
+        if (manager == null || !manager.isActiveMatchLevel(player.level()) || manager.session() == null
+                || manager.session().findPlayer(player.getUUID()) == null) return;
+        new GroundItemInteractionService().dropSelected(player, entireStack);
+        ci.cancel();
+    }
+
     @Inject(method = "drop(Lnet/minecraft/world/item/ItemStack;ZLnet/minecraft/util/Prediction;)Lnet/minecraft/world/entity/item/ItemEntity;",
-        at = @At("RETURN"))
-    private void veiled$persistMatchDrop(ItemStack stack, boolean thrown, net.minecraft.util.Prediction prediction,
-            CallbackInfoReturnable<net.minecraft.world.entity.item.ItemEntity> callback) {
-        net.methanium.veiled.server.item.WorldItemPersistence.dropped((ServerPlayer) (Object) this, stack, callback.getReturnValue());
+        at = @At("HEAD"), cancellable = true)
+    private void veiled$guardUnmanagedMatchDrop(ItemStack stack, boolean thrown, net.minecraft.util.Prediction prediction,
+            CallbackInfoReturnable<ItemEntity> cir) {
+        ServerPlayer player = (ServerPlayer) (Object) this;
+        var manager = ServerRuntime.find(player.level().getServer());
+        if (manager == null || !manager.isActiveMatchLevel(player.level())) return;
+        if (net.methanium.veiled.item.VeiledItems.kind(stack.getItem()) != null
+                || stack.has(net.methanium.veiled.item.VeiledItems.ITEM_INSTANCE)) cir.setReturnValue(null);
     }
 }

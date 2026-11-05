@@ -24,6 +24,8 @@ public final class MapViewerScreen extends Screen {
     private Button backButton;
     private final CartographyPageList pages = new CartographyPageList();
     private boolean showPages, showHotspots, rebuildPages;
+    private boolean expanded;
+    private CartographyViewerLayout layout;
     private int connectionOffset;
     record Connection(String pageId, MapPoint focus, boolean outgoing, String label) {}
     static List<Connection> connections(CartographyDefinition book, String pageId) {
@@ -49,10 +51,10 @@ public final class MapViewerScreen extends Screen {
     private CartographyDefinition book() { return source.document(); }
     private CartographyViewSource.WorldPosition worldPosition() { return source.worldPosition(); }
     private boolean showPlayerMarker() { return worldPosition() != null; }
-    private UiRect pageBounds() { return new UiRect(8, 36, Math.min(160, width / 2), height - 36); }
+    private UiRect pageBounds() { return layout.pages() == null ? new UiRect(layout.window().left() + 8, layout.window().top() + 30, layout.window().left() + 8, layout.window().bottom() - 30) : layout.pages(); }
     private UiRect connectionBounds() { var bounds = pageBounds(); return new UiRect(bounds.left(), (bounds.top() + bounds.bottom()) / 2, bounds.right(), bounds.bottom()); }
-    private UiRect paperBounds() { return new UiRect(showPages ? pageBounds().right() + 6 : 8, 36, width - 8, height - 36); }
-    private UiRect viewport() { return new UiRect(paperBounds().left() + 12, 68, width - 26, height - 54); }
+    private UiRect paperBounds() { return layout.paper(); }
+    private UiRect viewport() { return layout.viewport(); }
     private MapPage page() { var book = book(); return book == null ? null : book.page(pageId); }
     private MapCanvasTransform transform() { return transforms.computeIfAbsent(pageId, ignored -> fit()); }
     private MapCanvasTransform fit() {
@@ -61,6 +63,7 @@ public final class MapViewerScreen extends Screen {
     }
 
     @Override protected void init() {
+        layout = CartographyViewerLayout.compute(width, height, expanded, showPages);
         if (!source.available()) { onClose(); return; }
         var nextViewport = viewport();
         if (previousViewport != null) {
@@ -74,22 +77,26 @@ public final class MapViewerScreen extends Screen {
             if (pageId == null || book().page(pageId) == null) pageId = book().basePageId();
             if (worldPosition() != null) locate(false);
         }
-        int footerWidth = Math.min(120, (width - 28) / 3), fitWidth = Math.min(104, footerWidth);
-        backButton = button("screen.veiled.map.back", 8, height - 28, footerWidth, () -> { if (!history.isEmpty()) openPage(history.pop(), null, false); });
+        var window = layout.window();
+        int footerWidth = Math.min(56, (window.width() - 28) / 4), locateWidth = Math.min(104, (window.width() - 28) / 3), fitWidth = locateWidth;
+        backButton = button("screen.veiled.map.back", window.left() + 8, window.bottom() - 26, footerWidth, () -> { if (!history.isEmpty()) openPage(history.pop(), null, false); });
         backButton.active = !history.isEmpty();
-        button("screen.veiled.map.locate", (width - footerWidth) / 2, height - 28, footerWidth, () -> locate(true)).active = showPlayerMarker();
-        button("screen.veiled.map.fit", width - 8 - fitWidth, height - 28, fitWidth, () -> transforms.put(pageId, fit()));
-        button("gui.veiled.back", width - 80, 8, 72, this::onClose);
-        button("screen.veiled.map.pages", 8, 8, Math.max(40, Math.min(160, width - 188)), () -> { showPages = !showPages; rebuildWidgets(); });
-        button(showHotspots ? "screen.veiled.map.links_on" : "screen.veiled.map.links_off", Math.min(172, width - 172), 8, 80,
+        button("screen.veiled.map.locate", window.left() + (window.width() - locateWidth) / 2, window.bottom() - 26, locateWidth, () -> locate(true)).active = showPlayerMarker();
+        button("screen.veiled.map.fit", window.right() - 8 - fitWidth, window.bottom() - 26, fitWidth, () -> transforms.put(pageId, fit()));
+        button("gui.veiled.back", window.right() - 80, window.top() + 6, 72, this::onClose);
+        button("screen.veiled.map.pages", window.left() + 8, window.top() + 6, Math.max(40, Math.min(120, window.width() - 194)), () -> { showPages = !showPages; rebuildWidgets(); });
+        button(showHotspots ? "screen.veiled.map.links_on" : "screen.veiled.map.links_off", window.left() + Math.min(132, window.width() - 172), window.top() + 6, 80,
             () -> { showHotspots = !showHotspots; rebuildWidgets(); });
-        if (width >= 430) button(followPlayer ? "screen.veiled.map.follow_on" : "screen.veiled.map.follow_off", width - 166, 8, 80,
+        if (window.width() >= 430) button(followPlayer ? "screen.veiled.map.follow_on" : "screen.veiled.map.follow_off", window.right() - 166, window.top() + 6, 80,
             () -> { followPlayer = !followPlayer; if (followPlayer) locate(true); rebuildWidgets(); }).active = showPlayerMarker();
-        button("screen.veiled.map.zoom_out", paperBounds().right() - 52, 40, 20, () -> zoom(1 / 1.25));
-        button("screen.veiled.map.zoom_in", paperBounds().right() - 28, 40, 20, () -> zoom(1.25));
+        button(expanded ? "screen.veiled.map.restore" : "screen.veiled.map.expand", window.left() + 12 + footerWidth, window.bottom() - 26, footerWidth, this::toggleExpanded);
+        button("screen.veiled.map.zoom_out", paperBounds().right() - 52, window.top() + 34, 20, () -> zoom(1 / 1.25));
+        button("screen.veiled.map.zoom_in", paperBounds().right() - 28, window.top() + 34, 20, () -> zoom(1.25));
         if (showPages) {
             var bounds = pageBounds(); var connections = connectionBounds();
-            pages.build(new UiRect(bounds.left(), bounds.top(), bounds.right(), connections.top() - 4), font, book(), pageId,
+            var document = book();
+            pages.build(new UiRect(bounds.left(), bounds.top(), bounds.right(), connections.top() - 4), font, document, pageId,
+                CartographyValidationCache.invalidPages(identity, System.identityHashCode(document), document),
                 widget -> addRenderableWidget(widget), id -> { openPage(id, null, true); rebuildWidgets(); }, () -> rebuildPages = true, null);
             var links = connections(book(), pageId);
             int visible = Math.max(0, (connections.height() - 20) / 22);
@@ -103,6 +110,14 @@ public final class MapViewerScreen extends Screen {
                     ? page().displayName() + " -> " + target.displayName() : target.displayName() + " -> " + page().displayName())));
             }
         }
+    }
+    private void toggleExpanded() {
+        var old = viewport();
+        var center = transform().toCanvas((old.left() + old.right()) / 2.0, (old.top() + old.bottom()) / 2.0);
+        expanded = !expanded;
+        rebuildWidgets();
+        var next = viewport();
+        transforms.put(pageId, transform().center(center, (next.left() + next.right()) / 2.0, (next.top() + next.bottom()) / 2.0));
     }
     private Button button(String key, int x, int y, int w, Runnable action) {
         return addRenderableWidget(Button.builder(Component.translatable(key), ignored -> action.run()).bounds(x, y, w, 20).build());
@@ -140,6 +155,7 @@ public final class MapViewerScreen extends Screen {
         }
     }
     @Override public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (layout != null && !layout.window().contains(event.x(), event.y())) { onClose(); return true; }
         if (page() != null && viewport().contains(event.x(), event.y())) {
             setFocused(null);
             if (event.button() == InputConstants.MOUSE_BUTTON_RIGHT && source.allowAnnotations()) {
@@ -178,7 +194,9 @@ public final class MapViewerScreen extends Screen {
         return super.mouseScrolled(x, y, horizontal, vertical);
     }
     @Override public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+        MapCanvasRenderer.beginFrame();
         var page = page(); if (page == null) { super.extractRenderState(graphics, mouseX, mouseY, delta); return; }
+        graphics.fill(layout.window().left(), layout.window().top(), layout.window().right(), layout.window().bottom(), 0xF0181D19);
         paper.extract(graphics, paperBounds(), (identity + pageId).hashCode(), false, false);
         var bounds = viewport(); graphics.enableScissor(bounds.left(), bounds.top(), bounds.right(), bounds.bottom());
         var hovered = bounds.contains(mouseX, mouseY) ? MapPolygons.hit(page.hotspots(), transform().toCanvas(mouseX, mouseY)) : null;
@@ -200,8 +218,8 @@ public final class MapViewerScreen extends Screen {
         if (showPages) pages.extract(graphics, font);
         String zoom = Math.round(transform().scale() * 100) + "%";
         int zoomX = paperBounds().right() - 58 - font.width(zoom);
-        graphics.text(font, zoom, zoomX, 44, 0xFF4C3627, false);
-        graphics.text(font, font.plainSubstrByWidth(page.displayName(), Math.max(1, zoomX - paperBounds().left() - 18)), paperBounds().left() + 12, 44, 0xFF4C3627, false);
+        graphics.text(font, zoom, zoomX, layout.window().top() + 38, 0xFF4C3627, false);
+        graphics.text(font, font.plainSubstrByWidth(page.displayName(), Math.max(1, zoomX - paperBounds().left() - 18)), paperBounds().left() + 12, layout.window().top() + 38, 0xFF4C3627, false);
         String breadcrumb = "";
         if (!history.isEmpty()) {
             var path = new ArrayList<String>();
@@ -211,7 +229,7 @@ public final class MapViewerScreen extends Screen {
         }
         boolean outside = marker != null && marker.presence() == MapPlayerMarker.Presence.OUTSIDE;
         if (outside) breadcrumb = Component.translatable("screen.veiled.map.projected_outside").getString() + (breadcrumb.isEmpty() ? "" : " | " + breadcrumb);
-        if (!breadcrumb.isEmpty()) graphics.text(font, font.plainSubstrByWidth(breadcrumb, Math.max(1, paperBounds().width() - 24)), paperBounds().left() + 12, 56, outside ? 0xFFB35424 : 0xFF4C3627, false);
+        if (!breadcrumb.isEmpty()) graphics.text(font, font.plainSubstrByWidth(breadcrumb, Math.max(1, paperBounds().width() - 24)), paperBounds().left() + 12, layout.window().top() + 52, outside ? 0xFFB35424 : 0xFF4C3627, false);
         if (showPages) graphics.text(font, font.plainSubstrByWidth(Component.translatable("screen.veiled.map.connections").getString(), connectionBounds().width()),
             connectionBounds().left(), connectionBounds().top() + 4, 0xFFDCCDA7, false);
         if (bounds.contains(mouseX, mouseY)) {

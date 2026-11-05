@@ -37,6 +37,7 @@ public final class ClientUiState {
         public ErrorNotice { details = java.util.List.copyOf(details); }
     }
     private static long nextErrorId;
+    private static final int MAX_RETAINED_ERRORS = 64;
     private static final java.util.LinkedHashMap<Long, ErrorNotice> ERRORS = new java.util.LinkedHashMap<>();
     private static UUID activeNoticeMatch;
     private static final Set<UUID> endedMatches = new HashSet<>();
@@ -232,6 +233,7 @@ public final class ClientUiState {
     public static long showError(String action, Component operation, Component summary, java.util.List<Component> details) {
         long id = ++nextErrorId;
         ERRORS.put(id, new ErrorNotice(id, action, operation, summary, details));
+        while (ERRORS.size() > MAX_RETAINED_ERRORS) ERRORS.remove(ERRORS.keySet().iterator().next());
         return id;
     }
 

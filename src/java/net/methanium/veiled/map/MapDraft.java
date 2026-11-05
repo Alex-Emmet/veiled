@@ -81,6 +81,19 @@ public final class MapDraft {
     public MapDraftState snapshot() {
         return new MapDraftState(displayName, playArea, verticalBounds, daySpawn, playerSlots, executionPositions, gameDefaults, meetingArea, cartography);
     }
+
+    public MapDraft isolatedCopy() {
+        MapDraft copy = new MapDraft(
+            id,
+            displayName,
+            worldTemplateId,
+            playArea,
+            gameDefaults
+        );
+        copy.restore(snapshot());
+        return copy;
+    }
+
     public void restore(MapDraftState state) {
         displayName = state.displayName();
         playArea = state.playArea();

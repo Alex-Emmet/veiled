@@ -37,6 +37,10 @@ final class HotbarMenuLayout {
                 move(original, HotbarLayout.hotbarSlotX(hotbarIndex), HotbarLayout.hotbarSlotY());
             } else if (menuIndex == offhandIndex) {
                 move(original, HotbarLayout.offhandSlotX(mainArm), HotbarLayout.offhandSlotY());
+            } else if (original.container instanceof net.minecraft.world.entity.player.Inventory
+                    && original.getContainerSlot() >= 36 && original.getContainerSlot() < 40) {
+                int equipmentIndex = original.getContainerSlot() - 36;
+                move(original, HotbarLayout.armorSlotX(mainArm, equipmentIndex), HotbarLayout.armorSlotY());
             } else if (menu instanceof VeiledInventoryMenu veiledMenu && veiledMenu.isPopupSlot(menuIndex)) {
                 menu.slots.set(menuIndex, original);
             } else {

@@ -10,16 +10,23 @@ import net.methanium.veiled.client.hud.VeiledHud;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.methanium.veiled.client.animation.VeiledHandAnimations;
 import net.methanium.veiled.voice.ClientVoiceGainState;
+import net.methanium.veiled.client.voice.VeiledSpatialVoice;
 
 public final class VeiledClient
         implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        VeiledSpatialVoice.initialize();
+        ClientTickEvents.END_CLIENT_TICK.register(VeiledSpatialVoice::tick);
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> VeiledSpatialVoice.shutdown());
         VeiledDiscordPresence.initialize();
         ClientTickEvents.END_CLIENT_TICK.register(VeiledDiscordPresence::onClientTick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> VeiledDiscordPresence.close());
         VeiledClientNetworking.register();
+        CameraViewfinderState.register();
+        net.methanium.veiled.client.item.GroundItemTargeting.register();
+        net.methanium.veiled.client.item.GroundItemPromptRenderer.register();
         VeiledMenuScreens.register();
         ClientMatchLoading.register();
         net.methanium.veiled.client.navigation.NavigationGraphReceiver.register();
@@ -43,6 +50,8 @@ public final class VeiledClient
         VeiledHandAnimations.register();
         PointingNomination.register();
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            net.methanium.veiled.client.photography.ClientCaptureOperations.clear();
+            ClientPhotographCapture.clearPending();
             VeiledDiscordPresence.onDisconnect();
             ClientLobbySetupAccessState.clear();
             ClientInventoryPolicyState.clear();
@@ -53,6 +62,8 @@ public final class VeiledClient
             ClientAudienceState.clear();
             ClientVictoryOpening.clear();
             SpyglassZoomState.reset();
+            CameraViewfinderState.clear();
+            net.methanium.veiled.client.item.GroundItemTargeting.clear();
             net.methanium.veiled.client.screen.ClientLetterPresentationStore.get().clear();
             ClientRosterSetupState.clear();
             ClientBookReferenceState.clear();
@@ -62,6 +73,7 @@ public final class VeiledClient
             ClientMapEditorState.clear();
             ClientHandState.clear();
             ClientVoiceGainState.clear();
+            VeiledSpatialVoice.reset();
             VeiledHandAnimations.clear();
             PointingNomination.clear();
             net.methanium.veiled.debug.MemoryDiagnostics.logJvm("client-disconnect");

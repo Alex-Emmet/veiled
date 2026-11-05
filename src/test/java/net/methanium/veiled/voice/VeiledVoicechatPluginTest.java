@@ -20,6 +20,7 @@ class VeiledVoicechatPluginTest {
         VeiledVoiceRouting.clear();
         VoiceModerationBridge.clear();
         ClientVoiceGainState.clear();
+        ClientVoiceEventBridge.uninstall();
     }
 
     private static <T> T proxy(Class<T> type, java.lang.reflect.InvocationHandler handler) {
@@ -59,6 +60,10 @@ class VeiledVoicechatPluginTest {
         assertTrue(handlers.containsKey(VoiceDistanceEvent.class));
         assertTrue(handlers.containsKey(MicrophonePacketEvent.class));
         assertTrue(handlers.containsKey(ClientReceiveSoundEvent.EntitySound.class));
+        assertTrue(handlers.containsKey(ClientReceiveSoundEvent.LocationalSound.class));
+        assertTrue(handlers.containsKey(ClientReceiveSoundEvent.StaticSound.class));
+        assertTrue(handlers.containsKey(OpenALSoundEvent.Post.class));
+        assertTrue(handlers.containsKey(ClientVoicechatConnectionEvent.class));
         assertTrue(handlers.containsKey(EntitySoundPacketEvent.class));
         assertTrue(handlers.containsKey(LocationalSoundPacketEvent.class));
         assertTrue(handlers.containsKey(StaticSoundPacketEvent.class));
@@ -80,11 +85,16 @@ class VeiledVoicechatPluginTest {
         }
     }
 
-    @Test void clientGainAmplifiesAndSaturatesDecodedSamples() {
+    @Test void clientGainLeavesDecodedSamplesUntouchedAndForwardsEvents() {
         UUID speaker = UUID.randomUUID();
         ClientVoiceGainState.replace(Map.of(speaker, 2.0D));
         short[] input = {100, -100, 20_000, -20_000, 0};
         short[][] replacement = {null};
+        Object[] received = {null};
+        ClientVoiceEventBridge.install(new ClientVoiceEventBridge.Listener() {
+            public void onEntitySound(ClientReceiveSoundEvent.EntitySound event) { received[0] = event; }
+            public void onOpenALSound(OpenALSoundEvent.Post event) {}
+        });
         var event = proxy(ClientReceiveSoundEvent.EntitySound.class, (ignored, method, arguments) -> switch (method.getName()) {
             case "getEntityId" -> speaker;
             case "getRawAudio" -> input;
@@ -92,8 +102,27 @@ class VeiledVoicechatPluginTest {
             default -> throw new AssertionError("Unexpected audio-thread access: " + method.getName());
         });
         deliver(ClientReceiveSoundEvent.EntitySound.class, event);
-        assertArrayEquals(new short[]{200, -200, Short.MAX_VALUE, Short.MIN_VALUE, 0}, replacement[0]);
+        assertSame(event, received[0]);
+        assertNull(replacement[0]);
         assertArrayEquals(new short[]{100, -100, 20_000, -20_000, 0}, input);
+    }
+
+    @Test void forwardsConnectionAndOpenAlEventsWithoutMinecraftClientTypes() {
+        boolean[] connected = {true};
+        Object[] received = {null};
+        ClientVoiceEventBridge.install(new ClientVoiceEventBridge.Listener() {
+            public void onEntitySound(ClientReceiveSoundEvent.EntitySound event) {}
+            public void onOpenALSound(OpenALSoundEvent.Post event) { received[0] = event; }
+            public void onConnectionChanged(boolean value) { connected[0] = value; }
+        });
+        var sound = proxy(OpenALSoundEvent.Post.class, (ignored, method, arguments) -> null);
+        deliver(OpenALSoundEvent.Post.class, sound);
+        assertSame(sound, received[0]);
+        deliver(ClientVoicechatConnectionEvent.class, proxy(ClientVoicechatConnectionEvent.class,
+            (ignored, method, arguments) -> false));
+        assertFalse(connected[0]);
+        ClientVoiceEventBridge.uninstall();
+        assertDoesNotThrow(() -> deliver(OpenALSoundEvent.Post.class, sound));
     }
 
     @Test void unityGainDoesNotReadOrReplaceAudio() {

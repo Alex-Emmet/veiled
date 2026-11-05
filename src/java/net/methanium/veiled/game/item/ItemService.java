@@ -42,7 +42,7 @@ public final class ItemService {
         ItemTransaction transaction = new ItemTransaction(items);
         for (ItemCreation creation : creations) {
             transaction.create(new MatchItem(creation.id(), creation.definitionId(), creation.kind(), matchId, creation.location(),
-                0, creation.remainingUses()));
+                0, initialUses(creation)));
         }
         commit(transaction, tick);
         return creations.stream().map(creation -> items.get(creation.id())).toList();
@@ -87,10 +87,18 @@ public final class ItemService {
         mutations.forEach(transaction::apply);
         for (ItemCreation creation : creations) {
             transaction.create(new MatchItem(creation.id(), creation.definitionId(), creation.kind(), matchId, creation.location(),
-                0, creation.remainingUses()));
+                0, initialUses(creation)));
         }
         commit(transaction, tick, companionCommit);
         return creations.stream().map(creation -> items.get(creation.id())).toList();
+    }
+
+    private static int initialUses(ItemCreation creation) {
+        if (creation.remainingUses() > 0) return creation.remainingUses();
+        return switch (creation.kind()) {
+            case FILM_BW, FILM_COLOR -> 20;
+            default -> 0;
+        };
     }
 
     public void commit(ItemTransaction transaction, long tick) {

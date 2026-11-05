@@ -22,10 +22,9 @@ final class EnvelopeDockLayout {
     static Layout calculate(List<LetterModel> closed, int screenWidth, int screenHeight, HumanoidArm mainArm, int firstVisible) {
         int count = closed.size();
         if (count == 0) return new Layout(List.of(), new UiRect(0, 0, screenWidth, screenHeight), 0, 0, PREFERRED_STEP, false);
-        int rightStart = HotbarLayout.x(screenWidth) + HotbarLayout.WIDTH + HOTBAR_GAP;
-        int leftEnd = HotbarLayout.x(screenWidth) - HOTBAR_GAP;
-        if (HotbarLayout.offhandOnLeft(mainArm)) leftEnd -= HotbarLayout.OFFHAND_FRAME_WIDTH;
-        else rightStart += HotbarLayout.OFFHAND_FRAME_WIDTH;
+        int hotbarX = HotbarLayout.x(screenWidth);
+        int leftEnd = hotbarX + HotbarLayout.chromeLeft(mainArm) - HOTBAR_GAP;
+        int rightStart = hotbarX + HotbarLayout.chromeRight(mainArm) + HOTBAR_GAP;
         int rightSpace = Math.max(0, screenWidth - SCREEN_MARGIN - rightStart);
         int leftSpace = Math.max(0, leftEnd - SCREEN_MARGIN);
         boolean useRight = rightSpace >= EnvelopeRenderer.WIDTH;

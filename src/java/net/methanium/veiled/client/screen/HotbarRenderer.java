@@ -10,6 +10,7 @@ final class HotbarRenderer {
     private static final Identifier HOTBAR_SELECTION = Identifier.fromNamespaceAndPath("minecraft", "hud/hotbar_selection");
     private static final Identifier OFFHAND_LEFT = Identifier.fromNamespaceAndPath("veiled", "hud/hotbar_offhand_left");
     private static final Identifier OFFHAND_RIGHT = Identifier.fromNamespaceAndPath("veiled", "hud/hotbar_offhand_right");
+    private static final Identifier ARMOR = Identifier.fromNamespaceAndPath("veiled", "hud/armor");
 
     private HotbarRenderer() {}
 
@@ -32,6 +33,14 @@ final class HotbarRenderer {
             y + HotbarLayout.offhandFrameY(),
             HotbarLayout.OFFHAND_FRAME_WIDTH,
             HotbarLayout.OFFHAND_FRAME_HEIGHT
+        );
+        graphics.blitSprite(
+            RenderPipelines.GUI_TEXTURED,
+            ARMOR,
+            x + HotbarLayout.armorFrameX(mainArm),
+            y + HotbarLayout.armorFrameY(),
+            HotbarLayout.ARMOR_FRAME_WIDTH,
+            HotbarLayout.ARMOR_FRAME_HEIGHT
         );
     }
 }

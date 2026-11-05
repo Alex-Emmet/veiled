@@ -14,6 +14,8 @@ public abstract class SpyglassCameraMixin {
     private void veiled$applyZoom(float partialTick, CallbackInfoReturnable<Float> ci) {
         var client = Minecraft.getInstance();
         if (((Camera) (Object) this).entity() == client.player)
-            ci.setReturnValue(SpyglassZoomState.adjustFov(client, ci.getReturnValueF()));
+            ci.setReturnValue(net.methanium.veiled.client.CameraViewfinderState.isAiming()
+                ? net.methanium.veiled.client.CameraViewfinderState.adjustFov(ci.getReturnValueF())
+                : SpyglassZoomState.adjustFov(client, ci.getReturnValueF()));
     }
 }

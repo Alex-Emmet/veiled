@@ -7,7 +7,7 @@ import java.util.UUID;
 
 /** Match-domain container capacities and accepted item categories. */
 public final class ItemContainerService {
-    public enum ItemCategory { FILM, LENS, FLASHBULB, PAPER }
+    public enum ItemCategory { FILM, LENS, FLASHBULB, PAPER, CAMERA }
 
     public record ContainerSlotDefinition(int index, ItemCategory category) {
         public ContainerSlotDefinition {
@@ -31,6 +31,7 @@ public final class ItemContainerService {
             new ContainerSlotDefinition(0, ItemCategory.LENS),
             new ContainerSlotDefinition(1, ItemCategory.FILM),
             new ContainerSlotDefinition(2, ItemCategory.FLASHBULB))),
+        ItemKind.CAMERA_CASE, cameraCaseDefinition(),
         ItemKind.DOCUMENT_FOLDER, folderDefinition());
 
     public ContainerDefinition definition(ItemKind kind) { return DEFINITIONS.get(kind); }
@@ -80,7 +81,14 @@ public final class ItemContainerService {
             case FLASHBULB -> kind == ItemKind.FLASHBULB;
             case PAPER -> kind == ItemKind.TORN_PAGE || kind == ItemKind.LETTER || kind == ItemKind.CONTRACT
                 || kind == ItemKind.LAST_WILL || kind == ItemKind.PHOTOGRAPH;
+            case CAMERA -> kind == ItemKind.CAMERA;
         };
+    }
+
+    private static ContainerDefinition cameraCaseDefinition() {
+        List<ContainerSlotDefinition> slots = new ArrayList<>(4);
+        for (int index = 0; index < 4; index++) slots.add(new ContainerSlotDefinition(index, ItemCategory.CAMERA));
+        return new ContainerDefinition(ItemKind.CAMERA_CASE, slots);
     }
 
     private static ContainerDefinition folderDefinition() {

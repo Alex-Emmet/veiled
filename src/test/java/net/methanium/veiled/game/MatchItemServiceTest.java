@@ -97,6 +97,28 @@ class MatchItemServiceTest {
     }
 
     @Test
+    void groundTransfersIncrementRevisionsAndRecordTheNewHolder() {
+        UUID match = UUID.randomUUID();
+        UUID player = UUID.randomUUID();
+        UUID entity = UUID.randomUUID();
+        ItemCustodyService custody = new ItemCustodyService();
+        ItemService items = new ItemService(match, custody);
+        var item = items.create(ItemKind.PHOTOGRAPH, new ItemLocation.Ground(entity), 0, 1);
+
+        items.apply(java.util.List.of(new ItemMutation.Move(item.id(), new ItemLocation.Held(player, 0),
+            item.revision())), 2);
+        var held = items.require(item.id());
+
+        assertEquals(1, held.revision());
+        assertEquals(player, custody.historyIncludingCurrentHolder(item.id(), 2).getLast().playerId());
+
+        items.apply(java.util.List.of(new ItemMutation.Move(held.id(), new ItemLocation.Ground(UUID.randomUUID()),
+            held.revision())), 3);
+        assertEquals(2, items.require(item.id()).revision());
+        assertEquals(player, custody.historyIncludingCurrentHolder(item.id(), 3).getLast().playerId());
+    }
+
+    @Test
     void rejectedBatchLeavesEveryItemUnchanged() {
         UUID match = UUID.randomUUID();
         UUID alice = UUID.randomUUID();
@@ -194,6 +216,21 @@ class MatchItemServiceTest {
         assertEquals(false, containers.accepts(ItemKind.CAMERA, 0, ItemKind.FILM_COLOR));
         assertEquals(true, containers.accepts(ItemKind.DOCUMENT_FOLDER, 29, ItemKind.PHOTOGRAPH));
         assertEquals(false, containers.accepts(ItemKind.DOCUMENT_FOLDER, 30, ItemKind.TORN_PAGE));
+        assertEquals(true, containers.accepts(ItemKind.CAMERA_CASE, 0, ItemKind.CAMERA));
+        assertEquals(true, containers.accepts(ItemKind.CAMERA_CASE, 3, ItemKind.CAMERA));
+        assertEquals(false, containers.accepts(ItemKind.CAMERA_CASE, 0, ItemKind.FILM_COLOR));
+        assertEquals(false, containers.accepts(ItemKind.CAMERA_CASE, 4, ItemKind.CAMERA));
+        var caseDefinition = new net.methanium.veiled.game.item.ItemDefinitionRegistry()
+            .require("veiled:camera_case");
+        assertEquals(4, caseDefinition.popup().cells().size());
+
+        UUID match = UUID.randomUUID();
+        UUID alice = UUID.randomUUID();
+        ItemService items = new ItemService(match, new ItemCustodyService());
+        var cameraCase = items.create(ItemKind.CAMERA_CASE, new ItemLocation.Held(alice, 0), 0, 1);
+        var camera = items.create(ItemKind.CAMERA, new ItemLocation.Held(alice, 1), 0, 1);
+        items.transfer(alice, camera.id(), new ItemLocation.Contained(cameraCase.id(), 0), 1);
+        assertEquals(new ItemLocation.Contained(cameraCase.id(), 0), items.require(camera.id()).location());
     }
 
     @Test

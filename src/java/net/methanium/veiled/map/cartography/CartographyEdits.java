@@ -111,6 +111,57 @@ public final class CartographyEdits {
             }).toList())).toList(), book.palette());
     }
 
+    public static CartographyDefinition editWindow(CartographyDefinition book, net.methanium.veiled.map.MapEditorAction.EditPageWindow action) {
+        MapPage old = requirePage(book, action.pageId());
+        MapPageWindow window = action.window();
+        var shiftedProjection = old.projection();
+        var projection = new MapProjection(shiftedProjection.originX(), shiftedProjection.originZ(),
+            shiftedProjection.offsetX() - window.left(), shiftedProjection.offsetY() - window.top(),
+            shiftedProjection.scaleX(), shiftedProjection.scaleY(), shiftedProjection.shearX(), shiftedProjection.shearY());
+        List<MapElement> elements = new ArrayList<>();
+        for (var element : old.drawing().elements()) {
+            var label = (MapElement.Label) element;
+            var shifted = new MapElement.Label(label.id(), window.translate(label.position()), label.text(), label.color(), label.style());
+            if (!CartographyValidator.inside(new MapPage(old.id(), old.displayName(), window.width(), window.height(), projection,
+                    new MapDrawing(old.drawing().pixels().window(window), List.of()), List.of(), old.worldRegions()), shifted.position())) {
+                if (action.discardOutside()) continue;
+                throw CartographyValidator.invalid("drawing");
+            }
+            elements.add(shifted);
+        }
+        MapPage resized = new MapPage(old.id(), old.displayName(), window.width(), window.height(), projection,
+            new MapDrawing(old.drawing().pixels().window(window), elements), List.of(), old.worldRegions());
+        var result = new ArrayList<MapPage>();
+        for (var page : book.pages()) {
+            var hotspots = new ArrayList<MapHotspot>();
+            for (var hotspot : page.hotspots()) {
+                List<MapPoint> polygon = hotspot.polygon();
+                if (page.id().equals(old.id())) polygon = polygon.stream().map(window::translate).toList();
+                MapHotspotAction hotspotAction = hotspot.action();
+                if (hotspotAction instanceof MapHotspotAction.OpenPage link && link.pageId().equals(old.id())) {
+                    MapPoint focus = window.translate(link.focus());
+                    if (!CartographyValidator.inside(resized, focus)) {
+                        if (!action.discardOutside()) throw CartographyValidator.invalid("focus");
+                        focus = new MapPoint(Math.clamp(focus.x(), 0, window.width()), Math.clamp(focus.y(), 0, window.height()));
+                    }
+                    hotspotAction = new MapHotspotAction.OpenPage(link.pageId(), focus);
+                }
+                boolean validPolygon = page.id().equals(old.id())
+                    ? polygon.stream().allMatch(point -> CartographyValidator.inside(resized, point))
+                    : polygon.stream().allMatch(CartographyValidator::validPoint);
+                if (!validPolygon) {
+                    if (action.discardOutside() && page.id().equals(old.id())) continue;
+                    throw CartographyValidator.invalid("polygon");
+                }
+                hotspots.add(new MapHotspot(hotspot.id(), hotspot.label(), polygon, hotspot.priority(), hotspotAction));
+            }
+            result.add(page.id().equals(old.id())
+                ? new MapPage(resized.id(), resized.displayName(), resized.width(), resized.height(), resized.projection(), resized.drawing(), hotspots, old.worldRegions())
+                : new MapPage(page.id(), page.displayName(), page.width(), page.height(), page.projection(), page.drawing(), hotspots, page.worldRegions()));
+        }
+        return new CartographyDefinition(book.basePageId(), book.automaticPageSelection(), book.fallback(), result, book.palette());
+    }
+
     public static MapPage projection(MapPage page, MapProjection value) {
         return new MapPage(page.id(), page.displayName(), page.width(), page.height(), value, page.drawing(), page.hotspots(), page.worldRegions());
     }

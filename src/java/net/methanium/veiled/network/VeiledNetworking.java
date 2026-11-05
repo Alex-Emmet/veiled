@@ -38,11 +38,17 @@ public final class VeiledNetworking {
         ShopNetworking.registerTypes();
         DocumentNetworking.registerTypes();
         PayloadTypeRegistry.serverboundPlay().register(
+            net.methanium.veiled.network.payload.inventory.InteractGroundItemPayload.TYPE,
+            net.methanium.veiled.network.payload.inventory.InteractGroundItemPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(
             net.methanium.veiled.network.payload.inventory.RequestVeiledInventoryPayload.TYPE,
             net.methanium.veiled.network.payload.inventory.RequestVeiledInventoryPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(
             net.methanium.veiled.network.payload.inventory.SetActiveItemPopupPayload.TYPE,
             net.methanium.veiled.network.payload.inventory.SetActiveItemPopupPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(
+            net.methanium.veiled.network.payload.inventory.CloseItemPopupPayload.TYPE,
+            net.methanium.veiled.network.payload.inventory.CloseItemPopupPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(
             net.methanium.veiled.network.payload.inventory.ChangeItemPopupPagePayload.TYPE,
             net.methanium.veiled.network.payload.inventory.ChangeItemPopupPagePayload.CODEC);
@@ -52,6 +58,9 @@ public final class VeiledNetworking {
         PayloadTypeRegistry.clientboundPlay().register(
             net.methanium.veiled.network.payload.inventory.PopupStatePayload.TYPE,
             net.methanium.veiled.network.payload.inventory.PopupStatePayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(
+            net.methanium.veiled.network.payload.inventory.CameraAttachmentInfoPayload.TYPE,
+            net.methanium.veiled.network.payload.inventory.CameraAttachmentInfoPayload.CODEC);
         PhotographyNetworking.registerTypes();
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.gameplay.LocatorPresentationPayload.TYPE,
             net.methanium.veiled.network.payload.gameplay.LocatorPresentationPayload.CODEC);
@@ -189,6 +198,16 @@ public final class VeiledNetworking {
         ShopNetworking.registerServer();
         DocumentNetworking.registerServer();
         ServerPlayNetworking.registerGlobalReceiver(
+            net.methanium.veiled.network.payload.inventory.InteractGroundItemPayload.TYPE,
+            (payload, context) -> {
+                var manager = ServerRuntime.find(context.server());
+                if (manager == null) return;
+                GameSession session = manager.session();
+                if (session == null || !session.matchId().value().equals(payload.matchId())) return;
+                new net.methanium.veiled.server.item.GroundItemInteractionService()
+                    .interact(manager, session, context.player(), payload);
+            });
+        ServerPlayNetworking.registerGlobalReceiver(
             net.methanium.veiled.network.payload.inventory.RequestVeiledInventoryPayload.TYPE,
             (payload, context) -> {
                 var player = context.player();
@@ -229,6 +248,17 @@ public final class VeiledNetworking {
                         new net.methanium.veiled.network.payload.inventory.PopupStatePayload(state.containerId(), state.open(),
                             state.popupSessionId(), state.sourceItemId(), state.sourceMenuSlot(), state.page(), state.generation()));
                 }
+            });
+        ServerPlayNetworking.registerGlobalReceiver(
+            net.methanium.veiled.network.payload.inventory.CloseItemPopupPayload.TYPE,
+            (payload, context) -> {
+                var player = context.player();
+                if (player.containerMenu.containerId != payload.containerId()
+                        || !(player.containerMenu instanceof net.methanium.veiled.server.item.VeiledInventoryMenu menu)
+                        || !menu.matchesPopup(payload.popupSessionId(), payload.generation())) return;
+                var state = menu.closePopup();
+                menu.broadcastChanges();
+                ServerPlayNetworking.send(player, state);
             });
         ServerPlayNetworking.registerGlobalReceiver(
             net.methanium.veiled.network.payload.inventory.ChangeItemPopupPagePayload.TYPE,
@@ -306,26 +336,12 @@ public final class VeiledNetworking {
                                 source.id(), recipient, session.phase(), context.server().getTickCount());
                             requirePopupSuccess(result);
                         }
-                        case "develop_photo" -> {
-                            if (source.kind() != net.methanium.veiled.game.item.ItemKind.CASSETTE) {
-                                throw new IllegalArgumentException("Selected item is not an undeveloped cassette");
-                            }
-                            net.methanium.veiled.network.PhotographyNetworking.developPhotograph(
-                                player, session, source.id());
-                        }
                         case "open_notebook" -> {
                             if (source.kind() != net.methanium.veiled.game.item.ItemKind.NOTEBOOK) {
                                 throw new IllegalArgumentException("Selected item is not a notebook");
                             }
                             net.methanium.veiled.network.DocumentNetworking.openNotebookPage(
                                 player, session, source.id(), 0);
-                        }
-                        case "view_photograph" -> {
-                            if (source.kind() != net.methanium.veiled.game.item.ItemKind.PHOTOGRAPH) {
-                                throw new IllegalArgumentException("Selected item is not a photograph");
-                            }
-                            net.methanium.veiled.network.PhotographyNetworking.openPhotograph(
-                                player, session, source.id());
                         }
                         case "inspect_item" -> {
                             if (source.kind() != net.methanium.veiled.game.item.ItemKind.FINGERPRINT_POWDER

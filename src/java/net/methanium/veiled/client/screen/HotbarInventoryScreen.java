@@ -58,15 +58,17 @@ abstract class HotbarInventoryScreen<M extends AbstractContainerMenu> extends Ab
     @Override
     protected void slotClicked(Slot slot, int slotId, int buttonNum, ContainerInput input) {
         if (handlePopupClick(slot, slotId, buttonNum, input)) return;
-        if (menu instanceof VeiledInventoryMenu && input != ContainerInput.PICKUP) return;
+        if (menu instanceof VeiledInventoryMenu veiledMenu && input == ContainerInput.THROW) {
+            if (slot == null || !veiledMenu.isAccessibleInventorySlot(slotId)
+                    || veiledMenu.isPopupOpen() && slotId == veiledMenu.popupSourceMenuSlot()) return;
+            super.slotClicked(slot, slotId, buttonNum, input);
+            return;
+        }
         if (menu instanceof VeiledInventoryMenu veiledMenu && veiledMenu.isPopupOpen()
                 && (input == ContainerInput.SWAP || input == ContainerInput.PICKUP_ALL
                     || input == ContainerInput.QUICK_CRAFT || input == ContainerInput.QUICK_MOVE)) return;
         if (menu instanceof VeiledInventoryMenu veiledMenu && veiledMenu.isPopupOpen()
                 && slotId == veiledMenu.popupSourceMenuSlot()) return;
-        if (input == ContainerInput.QUICK_MOVE) {
-            return;
-        }
         int hotbarStart = menu instanceof VeiledInventoryMenu ? VeiledInventoryMenu.HOTBAR_START
             : InventoryMenu.USE_ROW_SLOT_START;
         int hotbarEnd = menu instanceof VeiledInventoryMenu ? hotbarStart + 9

@@ -49,6 +49,7 @@ public final class VeiledItems {
     public static final Item LAST_WILL = register(ItemKind.LAST_WILL, "last_will");
     public static final Item DOCUMENT_FOLDER = register(ItemKind.DOCUMENT_FOLDER, "document_folder");
     public static final Item CAMERA = register(ItemKind.CAMERA, "camera");
+    public static final Item CAMERA_CASE = register(ItemKind.CAMERA_CASE, "camera_case");
     public static final Item FILM_BW = register(ItemKind.FILM_BW, "film_bw");
     public static final Item FILM_COLOR = register(ItemKind.FILM_COLOR, "film_color");
     public static final Item LENS = register(ItemKind.LENS, "lens_standard");
@@ -64,10 +65,17 @@ public final class VeiledItems {
 
     private static Item register(ItemKind kind, String name) {
         ResourceKey<Item> key = ResourceKey.create(Registries.ITEM, Veiled.id(name));
-        Item item = Registry.register(BuiltInRegistries.ITEM, key, kind == ItemKind.LANTERN
-            ? new net.minecraft.world.item.BlockItem(net.methanium.veiled.block.VeiledBlocks.LANTERN,
-                new Item.Properties().setId(key).useBlockDescriptionPrefix().stacksTo(1))
-            : new Item(new Item.Properties().setId(key).stacksTo(1)));
+        Item.Properties properties = new Item.Properties().setId(key)
+            .stacksTo(kind == ItemKind.FILM_BW || kind == ItemKind.FILM_COLOR ? 64 : 1);
+        if (kind == ItemKind.CROWBAR) properties.durability(5);
+        if (kind == ItemKind.LOCKPICK) properties.durability(10);
+        Item item = switch (kind) {
+            case LANTERN -> new net.minecraft.world.item.BlockItem(
+                net.methanium.veiled.block.VeiledBlocks.LANTERN, properties.useBlockDescriptionPrefix());
+            case PHOTOGRAPH -> new PhotographItem(properties);
+            default -> new Item(properties);
+        };
+        item = Registry.register(BuiltInRegistries.ITEM, key, item);
         ITEMS.putIfAbsent(kind, item);
         DEFINITIONS.put("veiled:" + name, item);
         KINDS.put(item, kind);

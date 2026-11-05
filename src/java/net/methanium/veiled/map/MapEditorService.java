@@ -29,6 +29,7 @@ public final class MapEditorService {
     private final EditorRuntimeRegistry editorWorlds;
     private final MapEditorListener listener;
     private final WorldBrushController worldBrush = new WorldBrushController();
+    private final CartographyTerrainPainter terrainPainter = new CartographyTerrainPainter(new CartographyBlockColorSampler());
 
     public MapEditorService(MapRepository maps, EditorRuntimeRegistry editorWorlds) {
         this(maps, editorWorlds, MapEditorListener.NO_OP);
@@ -102,8 +103,11 @@ public final class MapEditorService {
         if (existing != null) {
             if (existing.state() == MapEditorWorkspace.State.LOADING) {
                 var runtime = editorWorlds.require(admin.getUUID());
-                existing.document().draft().setVerticalBounds(existing.document().draft().verticalBounds()
-                    .clampedTo(runtime.level().getMinY(), runtime.level().getMaxY()));
+                existing.document().initializeNormalized(draft -> {
+                    draft.setVerticalBounds(draft.verticalBounds()
+                        .clampedTo(runtime.level().getMinY(), runtime.level().getMaxY()));
+                    return draft;
+                });
                 existing.ready(runtime);
             }
             attach(admin, existing);
@@ -286,9 +290,19 @@ public final class MapEditorService {
                 book.basePageId(), book.automaticPageSelection(), book.fallback(), book.pages(), value.colors()));
             case MapEditorAction.SetPageProjection value -> editPage(admin, value.pageId(), page -> CartographyEdits.projection(page, value.projection()));
             case MapEditorAction.SetPageDimensions value -> editCartography(admin, book -> CartographyEdits.resize(book, value));
+            case MapEditorAction.EditPageWindow value -> editCartography(admin, book -> CartographyEdits.editWindow(book, value));
             case MapEditorAction.AddMapElement value -> editPage(admin, value.pageId(), page -> CartographyEdits.editElement(page, value.element().id(), value.element(), false));
             case MapEditorAction.PaintMapPixels value -> editPage(admin, value.pageId(), page -> CartographyEdits.drawing(page,
                 new MapDrawing(page.drawing().pixels().paint(value.spans(), page.width(), page.height()), page.drawing().elements())));
+            case MapEditorAction.PaintMapTerrain value -> {
+                editorWorlds.requireCurrent(admin);
+                var level = (net.minecraft.server.level.ServerLevel) admin.level();
+                editPage(admin, value.pageId(), page -> {
+                    var spans = terrainPainter.paintSurface(level, page, value.coverage());
+                    return CartographyEdits.drawing(page, new MapDrawing(
+                        page.drawing().pixels().paint(spans, page.width(), page.height()), page.drawing().elements()));
+                });
+            }
             case MapEditorAction.ReplaceMapElement value -> editPage(admin, value.pageId(), page -> CartographyEdits.editElement(page, value.element().id(), value.element(), true));
             case MapEditorAction.RemoveMapElement value -> editPage(admin, value.pageId(), page -> CartographyEdits.editElement(page, value.elementId(), null, true));
             case MapEditorAction.AddMapHotspot value -> editPage(admin, value.pageId(), page -> CartographyEdits.editHotspot(page, value.hotspot().id(), value.hotspot(), false));

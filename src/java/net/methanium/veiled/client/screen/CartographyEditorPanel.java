@@ -19,13 +19,16 @@ abstract class CartographyEditorPanel extends Screen {
         editorSession = view == null ? null : view.sessionId(); documentRevision = view == null ? -1 : view.draftRevision();
     }
     final boolean submit(MapEditorAction action) {
+        return submitTracked(action) != null;
+    }
+    final net.methanium.veiled.client.CartographyEditClient.SubmissionTicket submitTracked(MapEditorAction action) {
         var view = ClientMapEditorState.view();
         if (view == null || !view.sessionId().equals(editorSession) || view.draftRevision() != documentRevision || view.saving()) {
             net.methanium.veiled.client.hud.ClientUiState.showError("cartography", title,
                 Component.translatable("error.veiled.map.editor_action_stale"), java.util.List.of());
-            return false;
+            return null;
         }
-        return net.methanium.veiled.client.CartographyEditClient.submit(action);
+        return net.methanium.veiled.client.CartographyEditClient.trackedSubmit(action);
     }
     @Override public void tick() {
         var view = ClientMapEditorState.view();

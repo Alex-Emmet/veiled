@@ -2,7 +2,10 @@ package net.methanium.veiled.game.photography;
 
 import java.io.IOException;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.game.item.ItemKind;
@@ -11,6 +14,7 @@ import net.methanium.veiled.game.item.ItemService;
 import net.methanium.veiled.game.item.MatchItem;
 
 public final class PhotographyService {
+    public record ExposureCompletion(UUID playerId, UUID exposureId, UUID resultingItemId) {}
     private static final long EXPOSURE_TIMEOUT_TICKS = 200;
     private final UUID matchId;
     private final ItemService items;
@@ -26,6 +30,14 @@ public final class PhotographyService {
     private final Map<UUID, UUID> photoByExposure = new HashMap<>();
     private final Map<UUID, UUID> cassetteByExposure = new HashMap<>();
     private final Map<UUID, ExposureRecord> exposureRecords = new HashMap<>();
+    private final Map<UUID, CaptureMetadata> captureMetadata = new HashMap<>();
+    private final Map<UUID, Long> recoveryAttemptedAt = new HashMap<>();
+    private long lastDevelopmentCutoffTick = Long.MIN_VALUE;
+    private final Set<UUID> changedPhotographItems = new HashSet<>();
+    private final Set<UUID> pendingDevelopmentRetries = new HashSet<>();
+    private final Map<UUID, Long> developmentRetryAttemptedAt = new HashMap<>();
+    private final Map<UUID, String> developmentFailureReasons = new HashMap<>();
+    private final Map<UUID, ExposureCompletion> exposureCompletions = new HashMap<>();
 
     public PhotographyService(UUID matchId, ItemService items, PhotographRepository store) {
         this.matchId = matchId;
@@ -85,6 +97,32 @@ public final class PhotographyService {
         }
     }
 
+    public void applyAttachmentTransaction(UUID cameraId, int slot, UUID itemId,
+            java.util.List<net.methanium.veiled.game.item.ItemMutation.Move> moves, long tick) {
+        MatchItem attachment = items.require(itemId);
+        validateAttachment(cameraId, slot, itemId);
+        LensState lens = slot == 0 ? requireRegisteredLens(itemId) : null;
+        FilmState.Type filmType = slot == 1
+            ? attachment.kind() == ItemKind.FILM_BW ? FilmState.Type.BLACK_AND_WHITE : FilmState.Type.COLOR
+            : null;
+        if (filmType != null) {
+            FilmState existing = films.get(itemId);
+            if (existing != null && existing.type() != filmType) throw new IllegalStateException("Film type changed");
+        }
+        items.applyAndCreate(moves, java.util.List.of(), tick, () -> {
+            switch (slot) {
+                case 0 -> {
+                    lenses.putIfAbsent(itemId, lens);
+                    CameraState camera = requireCamera(cameraId);
+                    cameras.put(cameraId, new CameraState(cameraId, lens.clamp(camera.focalLengthMm())));
+                }
+                case 1 -> ensureFilm(itemId, filmType);
+                case 2 -> { }
+                default -> throw new IllegalArgumentException("Invalid camera attachment slot");
+            }
+        });
+    }
+
     public LensState lensForCamera(UUID cameraId) {
         UUID lensId = requireAttachment(cameraId, 0, ItemKind.LENS);
         return requireLens(lensId);
@@ -117,7 +155,7 @@ public final class PhotographyService {
 
     public FilmState initializeFilm(UUID filmId, FilmState.Type type) {
         if (films.containsKey(filmId)) throw new IllegalStateException("Film already initialized");
-        FilmState state = new FilmState(filmId, type, 20);
+        FilmState state = new FilmState(filmId, type, items.require(filmId).remainingUses());
         films.put(filmId, state);
         return state;
     }
@@ -151,17 +189,9 @@ public final class PhotographyService {
             requireContained(cameraId, flashbulbId, 2, ItemKind.FLASHBULB);
             var bulb = items.require(flashbulbId);
             if (bulb.remainingUses() == 0) throw new IllegalStateException("Flashbulb is exhausted");
-            if (bulb.remainingUses() == 1) {
-                items.apply(java.util.List.of(new net.methanium.veiled.game.item.ItemMutation.SetUses(
-                        bulb.id(), 0),
-                    new net.methanium.veiled.game.item.ItemMutation.Move(bulb.id(),
-                        new ItemLocation.Consumed(), bulb.revision())), tick);
-            } else {
-                items.apply(java.util.List.of(new net.methanium.veiled.game.item.ItemMutation.SetUses(
-                    bulb.id(), bulb.remainingUses() - 1)), tick);
-            }
         }
         double focal = lens.clamp(focalLengthMm);
+        cameras.put(cameraId, new CameraState(cameraId, focal));
         PendingExposure exposure = new PendingExposure(UUID.randomUUID(), player, cameraId, filmId,
             lensId, focal, flash, tick);
         exposures.put(exposure.exposureId(), exposure);
@@ -169,6 +199,12 @@ public final class PhotographyService {
         exposureRecords.put(exposure.exposureId(), new ExposureRecord(exposure.exposureId(), player, cameraId,
             filmId, UUID.randomUUID(), UUID.randomUUID(), ExposureStatus.RESERVED));
         return exposure;
+    }
+
+    public void recordCaptureMetadata(UUID exposureId, String dimension, double x, double y, double z,
+            float yaw, float pitch, String phase, UUID targetEntityId) {
+        if (!exposures.containsKey(exposureId)) throw new IllegalArgumentException("Unknown exposure");
+        captureMetadata.put(exposureId, new CaptureMetadata(dimension, x, y, z, yaw, pitch, phase, targetEntityId));
     }
 
     public UUID finishExposure(UUID playerId, UUID exposureId, byte[] image, long tick) throws IOException {
@@ -182,7 +218,7 @@ public final class PhotographyService {
             throw new IllegalStateException("Exposure is no longer active");
         }
         if (record.status() == ExposureStatus.COMMITTED) return record.cassetteId();
-        if (record.status() == ExposureStatus.RESERVED) validateExposureStillCurrent(exposure);
+        boolean recoveringStoredImage = record.status() == ExposureStatus.IMAGE_STORED;
         FilmState film = requireFilm(exposure.filmId());
         UUID photoId = record.photoId();
         String imageHash;
@@ -196,15 +232,21 @@ public final class PhotographyService {
         record = new ExposureRecord(record.exposureId(), record.photographer(), record.cameraId(), record.filmId(),
             record.photoId(), record.cassetteId(), ExposureStatus.IMAGE_STORED, imageHash);
         exposureRecords.put(exposureId, record);
+        CaptureMetadata metadata = captureMetadata.getOrDefault(exposureId, CaptureMetadata.EMPTY);
         PhotoRecord photo = new PhotoRecord(photoId, matchId, exposure.playerId(), exposure.requestTick(),
-            film.type(), exposure.cameraId(), exposure.lensId(), exposure.focalLengthMm(), imageHash, false);
+            film.type(), exposure.cameraId(), exposure.lensId(), exposure.focalLengthMm(), imageHash, false,
+            metadata.dimension(), metadata.x(), metadata.y(), metadata.z(), metadata.yaw(), metadata.pitch(),
+            metadata.phase(), metadata.targetEntityId());
         UUID cassetteId = record.cassetteId();
         FilmState consumed = film.consumeExposure();
-        var itemMutations = new java.util.ArrayList<net.methanium.veiled.game.item.ItemMutation>(1);
+        var itemMutations = new java.util.ArrayList<net.methanium.veiled.game.item.ItemMutation>(2);
+        MatchItem filmItem = items.require(film.filmId());
         if (consumed.remainingExposures() == 0) {
-            var filmItem = items.require(film.filmId());
             itemMutations.add(new net.methanium.veiled.game.item.ItemMutation.Move(filmItem.id(),
                 new ItemLocation.Consumed(), filmItem.revision()));
+        } else {
+            itemMutations.add(new net.methanium.veiled.game.item.ItemMutation.SetUses(filmItem.id(),
+                consumed.remainingExposures()));
         }
         ExposureRecord committedRecord = new ExposureRecord(record.exposureId(), record.photographer(),
             record.cameraId(), record.filmId(), record.photoId(), record.cassetteId(), ExposureStatus.COMMITTED,
@@ -219,10 +261,17 @@ public final class PhotographyService {
                     cassetteByExposure.put(exposureId, cassetteId);
                     cassettePhotos.put(cassetteId, photoId);
                     completed.put(exposureId, cassetteId);
-                    exposureRecords.put(exposureId, committedRecord);
-                    exposures.remove(exposureId);
-                    pendingByCamera.remove(exposure.cameraId());
-                });
+                     exposureRecords.put(exposureId, committedRecord);
+                     exposures.remove(exposureId);
+                     captureMetadata.remove(exposureId);
+                     recoveryAttemptedAt.remove(exposureId);
+                     pendingByCamera.remove(exposure.cameraId());
+                 });
+        if (recoveringStoredImage) {
+            exposureCompletions.put(exposureId,
+                new ExposureCompletion(playerId, exposureId, cassetteId));
+        }
+        developIfEligible(cassetteId, tick);
         return cassetteId;
     }
 
@@ -240,6 +289,7 @@ public final class PhotographyService {
         }
         if (record != null) exposureRecords.put(exposureId, new ExposureRecord(record.exposureId(), record.photographer(),
             record.cameraId(), record.filmId(), record.photoId(), record.cassetteId(), ExposureStatus.CANCELLED));
+        captureMetadata.remove(exposureId);
         pendingByCamera.remove(pending.cameraId());
     }
 
@@ -250,6 +300,21 @@ public final class PhotographyService {
     }
 
     public void expireExposures(long tick) {
+        retryPendingDevelopments(tick);
+        exposures.values().stream()
+            .filter(exposure -> exposureRecords.get(exposure.exposureId()).status() == ExposureStatus.IMAGE_STORED)
+            .filter(exposure -> tick - exposure.requestTick() >= EXPOSURE_TIMEOUT_TICKS)
+            .filter(exposure -> tick - recoveryAttemptedAt.getOrDefault(exposure.exposureId(), tick - 20) >= 20)
+            .toList().forEach(exposure -> {
+                recoveryAttemptedAt.put(exposure.exposureId(), tick);
+                try {
+                    finishExposure(exposure.playerId(), exposure.exposureId(), new byte[0], tick);
+                } catch (IOException | RuntimeException failedRecovery) {
+                    System.getLogger(PhotographyService.class.getName()).log(System.Logger.Level.ERROR,
+                        "Photograph recovery failed for match " + matchId + ", camera " + exposure.cameraId()
+                            + ", exposure " + exposure.exposureId(), failedRecovery);
+                }
+            });
         exposures.values().stream().filter(exposure -> exposureRecords.get(exposure.exposureId()).status() == ExposureStatus.RESERVED)
             .filter(exposure -> tick - exposure.requestTick() >= EXPOSURE_TIMEOUT_TICKS)
             .map(PendingExposure::exposureId).toList().forEach(this::removeExposure);
@@ -258,18 +323,11 @@ public final class PhotographyService {
     private void removeExposure(UUID exposureId) {
         PendingExposure pending = exposures.remove(exposureId);
         if (pending != null) pendingByCamera.remove(pending.cameraId(), exposureId);
+        captureMetadata.remove(exposureId);
         ExposureRecord record = exposureRecords.get(exposureId);
         if (record != null && record.status() == ExposureStatus.RESERVED) {
             exposureRecords.put(exposureId, new ExposureRecord(record.exposureId(), record.photographer(), record.cameraId(),
                 record.filmId(), record.photoId(), record.cassetteId(), ExposureStatus.CANCELLED));
-        }
-    }
-
-    private void validateExposureStillCurrent(PendingExposure exposure) {
-        requireHeld(exposure.cameraId(), exposure.playerId(), ItemKind.CAMERA);
-        if (!exposure.filmId().equals(items.containers().itemAt(items, exposure.cameraId(), 1))
-                || !exposure.lensId().equals(items.containers().itemAt(items, exposure.cameraId(), 0))) {
-            throw new IllegalStateException("Camera attachments changed during exposure");
         }
     }
 
@@ -280,21 +338,125 @@ public final class PhotographyService {
     }
 
     public FilmState filmState(UUID filmId) { return requireFilm(filmId); }
+    public double focalLengthMm(UUID cameraId) { return requireCamera(cameraId).focalLengthMm(); }
 
-    public PhotoRecord develop(UUID player, UUID cassetteId, MatchPhase phase) {
-        if (phase != MatchPhase.NIGHT_SELECTION) throw new IllegalStateException("Cassettes can only be developed at night");
-        requireHeld(cassetteId, player, ItemKind.CASSETTE);
+    public void onNightStarted(long tick) {
+        lastDevelopmentCutoffTick = Math.max(lastDevelopmentCutoffTick, tick);
+        developEligiblePhotographs(tick);
+    }
+
+    public void developEligiblePhotographs(long tick) {
+        if (lastDevelopmentCutoffTick == Long.MIN_VALUE) return;
+        for (UUID cassetteId : List.copyOf(cassettePhotos.keySet())) {
+            UUID photoId = cassettePhotos.get(cassetteId);
+            PhotoRecord photo = photos.get(photoId);
+            if (photo == null) {
+                reportMissingPhotograph(cassetteId, photoId);
+                continue;
+            }
+            if (photo.captureTick() <= lastDevelopmentCutoffTick) {
+                tryDevelop(cassetteId, photo, tick);
+            }
+        }
+    }
+
+    private void developIfEligible(UUID cassetteId, long tick) {
         UUID photoId = cassettePhotos.get(cassetteId);
         PhotoRecord photo = photos.get(photoId);
-        if (photo == null || photo.developed()) throw new IllegalStateException("Photograph is missing or already developed");
-        items.changeKind(player, cassetteId, ItemKind.PHOTOGRAPH);
-        PhotoRecord developed = new PhotoRecord(photo.photoId(), photo.matchId(), photo.photographer(), photo.captureTick(),
-            photo.filmType(), photo.cameraId(), photo.lensId(), photo.focalLengthMm(), photo.contentHash(), true);
-        photos.put(photoId, developed);
-        return developed;
+        if (photo != null && photo.captureTick() <= lastDevelopmentCutoffTick) {
+            tryDevelop(cassetteId, photo, tick);
+        }
+    }
+
+    private void tryDevelop(UUID cassetteId, PhotoRecord photo, long tick) {
+        try {
+            developCassette(cassetteId, photo, tick);
+        } catch (RuntimeException failure) {
+            pendingDevelopmentRetries.add(cassetteId);
+            developmentRetryAttemptedAt.put(cassetteId, tick);
+            String reason = failure.getClass().getName() + ": " + failure.getMessage();
+            if (!reason.equals(developmentFailureReasons.put(cassetteId, reason))) {
+                System.getLogger(PhotographyService.class.getName()).log(System.Logger.Level.ERROR,
+                    "Could not develop cassette " + cassetteId + " for photograph " + photo.photoId(), failure);
+            }
+        }
+    }
+
+    private void developCassette(UUID cassetteId, PhotoRecord photo, long tick) {
+        MatchItem cassette = items.require(cassetteId);
+        if (cassette.kind() != ItemKind.CASSETTE && cassette.kind() != ItemKind.PHOTOGRAPH) {
+            throw new IllegalStateException("Undeveloped photograph has invalid item kind "
+                + cassette.kind() + " for cassette " + cassetteId + " and photo " + photo.photoId());
+        }
+        boolean changeKind = cassette.kind() == ItemKind.CASSETTE;
+        boolean updateRecord = !photo.developed();
+        if (!changeKind && !updateRecord) {
+            completeDevelopmentRetry(cassetteId);
+            return;
+        }
+        PhotoRecord developed = new PhotoRecord(photo.photoId(), photo.matchId(), photo.photographer(),
+            photo.captureTick(), photo.filmType(), photo.cameraId(), photo.lensId(), photo.focalLengthMm(),
+            photo.contentHash(), true, photo.dimension(), photo.x(), photo.y(), photo.z(), photo.yaw(), photo.pitch(),
+            photo.phase(), photo.targetEntityId());
+        List<net.methanium.veiled.game.item.ItemMutation> mutations = changeKind
+            ? List.of(new net.methanium.veiled.game.item.ItemMutation.ChangeKind(cassetteId, ItemKind.PHOTOGRAPH))
+            : List.of();
+        items.applyAndCreate(mutations, List.of(), tick, () -> {
+            if (updateRecord) photos.put(photo.photoId(), developed);
+        });
+        changedPhotographItems.add(cassetteId);
+        completeDevelopmentRetry(cassetteId);
+    }
+
+    private void completeDevelopmentRetry(UUID cassetteId) {
+        pendingDevelopmentRetries.remove(cassetteId);
+        developmentRetryAttemptedAt.remove(cassetteId);
+        developmentFailureReasons.remove(cassetteId);
+    }
+
+    private void reportMissingPhotograph(UUID cassetteId, UUID photoId) {
+        String reason = "missing photograph " + photoId;
+        if (!reason.equals(developmentFailureReasons.put(cassetteId, reason))) {
+            System.getLogger(PhotographyService.class.getName()).log(System.Logger.Level.ERROR,
+                "Cassette {0} refers to missing photograph {1}", cassetteId, photoId);
+        }
+    }
+
+    private void retryPendingDevelopments(long tick) {
+        for (UUID cassetteId : List.copyOf(pendingDevelopmentRetries)) {
+            if (tick - developmentRetryAttemptedAt.getOrDefault(cassetteId, tick - 20) < 20) continue;
+            developmentRetryAttemptedAt.put(cassetteId, tick);
+            UUID photoId = cassettePhotos.get(cassetteId);
+            PhotoRecord photo = photos.get(photoId);
+            if (photo == null) {
+                pendingDevelopmentRetries.remove(cassetteId);
+                continue;
+            }
+            tryDevelop(cassetteId, photo, tick);
+        }
+    }
+
+    public Set<UUID> changedPhotographItems() { return Set.copyOf(changedPhotographItems); }
+
+    public void acknowledgeChangedPhotographItems(Set<UUID> itemIds) {
+        changedPhotographItems.removeAll(itemIds);
+    }
+
+    public Map<UUID, ExposureCompletion> pendingExposureCompletions() {
+        return Map.copyOf(exposureCompletions);
+    }
+
+    public void acknowledgeExposureCompletions(Set<UUID> exposureIds) {
+        exposureCompletions.keySet().removeAll(exposureIds);
     }
 
     public byte[] readDevelopedPhoto(UUID player, UUID photographItemId) throws IOException {
+        PhotoRecord photo = developedPhoto(player, photographItemId);
+        UUID photoId = photo.photoId();
+        return store.read(photoId);
+    }
+
+    public PhotoRecord developedPhoto(UUID player, UUID photographItemId) {
         var item = items.require(photographItemId);
         if (item.kind() != ItemKind.PHOTOGRAPH || !items.controls(player, photographItemId)) {
             throw new IllegalArgumentException("Photograph is not controlled by this player");
@@ -302,7 +464,7 @@ public final class PhotographyService {
         UUID photoId = cassettePhotos.get(photographItemId);
         PhotoRecord photo = photos.get(photoId);
         if (photo == null || !photo.developed()) throw new IllegalStateException("Photograph is missing or undeveloped");
-        return store.read(photoId);
+        return photo;
     }
 
     public void cleanup() throws IOException {
@@ -316,6 +478,7 @@ public final class PhotographyService {
 
     public void cancelAllExposures() {
         exposures.clear();
+        captureMetadata.clear();
         pendingByCamera.clear();
         exposureRecords.replaceAll((id, record) -> record.status() == ExposureStatus.COMMITTED
             ? record : new ExposureRecord(record.exposureId(), record.photographer(), record.cameraId(), record.filmId(),
@@ -365,5 +528,10 @@ public final class PhotographyService {
         var item = items.require(itemId);
         if (item.kind() != kind || !(item.location() instanceof ItemLocation.Held held)
                 || !held.playerId().equals(player)) throw new IllegalArgumentException("Item is not held");
+    }
+
+    private record CaptureMetadata(String dimension, double x, double y, double z,
+            float yaw, float pitch, String phase, UUID targetEntityId) {
+        private static final CaptureMetadata EMPTY = new CaptureMetadata("", 0, 0, 0, 0, 0, "", null);
     }
 }

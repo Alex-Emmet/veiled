@@ -70,13 +70,31 @@ Ordinary observers cannot transmit through any packet source. Proximity packets 
 
 ## Voice installation
 
-Install Simple Voice Chat Fabric `2.6.24+26.3` on the server and clients. Veiled requires `voicechat_api` version 2.6.24 or newer. Install Sound Physics Remastered Fabric `1.5.1+26.3` on clients for acoustic rendering. Veiled only decides who receives proximity packets.
+Install Simple Voice Chat Fabric `2.6.24+26.3` on the server and clients. Veiled requires `voicechat_api` version 2.6.24 or newer. Simple Voice Chat handles voice capture, transport, decoding, player volume and playback. Veiled independently renders authorized entity voice on the client using collision geometry, speaker direction and listener attention. Server room filtering remains unchanged. Client settings never grant hearing permissions or reconstruct blocked streams.
+
+Use SVC's `NORMAL` audio mode for virtual-source localization. Other modes retain ordinary SVC playback and administrative gain without custom spatial processing. Sound Physics Remastered is optional and no longer a development dependency. If installed for Minecraft sound effects, disable its `simple_voice_chat_integration`. Other sound-physics mods must likewise leave these voice streams unprocessed. Do not combine physical-source filtering from another mod with Veiled's doorway positioning.
 
 Normal Simple Voice Chat proximity speech is filtered per sender/receiver through `EntitySoundPacketEvent`. Locational proximity packets are filtered through the same policy. Veiled cancels group and spectator packet paths involving match participants so they cannot bypass room acoustics. Unrelated players' proximity chat remains untouched. Plugin-produced audio remains untouched, with unknown sources recorded when they involve a match participant.
 
-`VoiceDistanceEvent` limits initial proximity candidates to Veiled's maximum acoustic range. The immutable `AcousticVoiceSnapshot` then provides the authoritative per-listener allow/deny decision. Sound Physics Remastered only renders packets Veiled permits. Match startup claims the participant roster with no audible pairs before starting the session, so voice stays blocked until the first acoustic tick.
+`VoiceDistanceEvent` limits initial proximity candidates to Veiled's maximum acoustic range. The immutable `AcousticVoiceSnapshot` then provides the authoritative per-listener allow/deny decision. The client renderer only receives permitted packets. Match startup claims the participant roster with no audible pairs before starting the session, so voice stays blocked until the first acoustic tick.
 
-Deploy `config/voicechat/voicechat-server.properties` with `enable_groups=false`. Preserve other server-specific voice settings. Keep groups disabled even though Veiled also rejects group packets involving match participants in code. Gradle development runs enforce this setting in their own run directories. Development dependencies include Simple Voice Chat, its Fabric API stub and client-side Sound Physics Remastered.
+Deploy `config/voicechat/voicechat-server.properties` with `enable_groups=false`. Preserve other server-specific voice settings. Keep groups disabled even though Veiled also rejects group packets involving match participants in code. Gradle development runs enforce this setting in their own run directories. Development dependencies include Simple Voice Chat and its Fabric API stub.
+
+### Client acoustic presentation
+
+The client creates `config/veiled/voice-spatial.json` on first startup. Restart the client after changing it. `enabled` disables custom spatial processing without disabling administrative gains. The default directional gains are speaker rear `0.55`, speaker front `1`, listener rear `0.8`, and listener front `1`. These are listening-test starting values, not measured speech coefficients.
+
+Collision shapes are captured on the client thread in batches capped by `captureCellsPerTick`, then detached snapshots go to one acoustic worker. `capturePadding` and `maximumSpan` bound each scene. Six-neighbor A* searches free-space samples, including partial-block openings, up to `maximumExpandedNodes`. String pulling preserves open-door crossings. Open doors localize on the listener side of the opening. Doorless openings and corridors use the last visible bend. Closed solids never become free-space edges. There is no material filtering or reverberation.
+
+`movementThreshold` controls route refresh distance. Rotation updates directional gains every tick without capturing geometry or searching. Movement within a captured scene reuses its geometry. Block changes, chunk availability, world changes, voice reconnection and audio-device closure invalidate affected state. `channelIdleSeconds` expires channel identities independently of OpenAL source handles.
+
+Unknown geometry, paths extending beyond the bounded scene, and exhausted search budgets retain ordinary positional playback. A verified enclosed scene with no route uses the physical speaker position and `obstructedGain`, default `0.3`. Until the first result arrives, playback is ordinary SVC. During a route refresh the last accepted route remains in use until a replacement is accepted. Results from old world generations or geometry revisions are rejected.
+
+OpenAL panning uses the apparent source, but attenuation uses the full geometric route and SVC's current source reference and maximum distances. `attenuationFloor`, default `0`, optionally prevents distance attenuation alone from silencing an authorized stream. Administrative zero always stays silent. `maximumGain`, default `4`, caps the composed source gain. This avoids PCM integer saturation but cannot guarantee an unclipped output mix with several boosted speakers.
+
+`smoothingSeconds` controls perceptual gain and same-route position smoothing. `routeSwitchSeconds` controls fading down, switching position, and fading back up when the dominant route changes. `routeHysteresis` retains a still-valid route unless a competitor is shorter by that many blocks. Mutes do not wait for smoothing.
+
+Set `debug` to `true` and restart for a client-only acoustic HUD and path particles. The HUD reports speaker and channel UUIDs, route status, path length, apparent position, revision, expanded nodes, solve and capture times, cache counts, alignments, playback gain, and OpenAL error status. End-rod particles trace accepted paths and a flame marks the apparent source. This view is independent of `/veiled debug voice` and does not read server room assignments.
 
 ## Live voice verification
 
@@ -92,5 +110,7 @@ Use two voice-enabled clients in a match to check these cases:
 | Manual room border | Allowed only within weighted range, with border penalty | Blocked | Blocked |
 
 During wall and closed-door checks, run both debug commands. Expect `cost: blocked`, `audible: no`, increasing `entity proximity events`, and increasing `proximity cancelled`. Automated client GameTests disable voice and do not replace this live audio check.
+
+For authorized pairs, also compare facing toward and away from each other, speaking toward an offset doorway, looking toward the apparent doorway rather than the physical speaker, corridor bends, multiple openings, and vertical passages. Check that doorway localization does not increase volume just because the virtual source is closer. Move and turn while opening or closing doors, switch worlds, reconnect SVC, reload the output device, and try unsupported audio modes. Test administrative boosts with high-level speech and multiple simultaneous speakers on real output hardware. Unit tests use a null OpenAL device to check numeric source state, not perceived direction, intelligibility, or clipping.
 
 Run verification inside the Nix development shell with `nix develop -c bash ./gradlew verifyVeiled`. This includes compilation, unit tests, server GameTests and client GameTests.

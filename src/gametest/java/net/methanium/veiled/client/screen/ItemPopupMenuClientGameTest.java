@@ -20,6 +20,7 @@ public final class ItemPopupMenuClientGameTest implements FabricClientGameTest {
                 var inventory = client.player.getInventory();
                 inventory.setItem(0, new ItemStack(VeiledItems.CAMERA));
                 inventory.setItem(1, new ItemStack(VeiledItems.DOCUMENT_FOLDER));
+                inventory.setItem(2, new ItemStack(VeiledItems.CAMERA_CASE));
                 var menu = new VeiledInventoryMenu(client.player.containerMenu.containerId, inventory);
 
                 menu.setPopupState(new PopupStatePayload(menu.containerId, true, UUID.randomUUID(),
@@ -38,17 +39,25 @@ public final class ItemPopupMenuClientGameTest implements FabricClientGameTest {
                             .anyMatch(index -> !menu.popupSlot(index).isActive())) {
                     throw new AssertionError("Folder popup did not activate its six visible page slots");
                 }
+                menu.setPopupState(new PopupStatePayload(menu.containerId, true, UUID.randomUUID(),
+                    UUID.randomUUID(), 2, 0, 3));
+                if (!menu.isPopupOpen() || java.util.stream.IntStream.range(0, 4)
+                        .anyMatch(index -> !menu.popupSlot(index).isActive()) || menu.popupSlot(4).isActive()) {
+                    throw new AssertionError("Camera case did not activate exactly its four camera slots");
+                }
 
                 var screen = new VeiledScreen(menu, client.player,
                     Component.translatable("screen.veiled.main"));
                 client.gui.setScreen(screen);
                 if (ItemPopupDefinition.forKind(ItemKind.CAMERA) == null
-                        || ItemPopupDefinition.forKind(ItemKind.DOCUMENT_FOLDER) == null) {
+                        || ItemPopupDefinition.forKind(ItemKind.DOCUMENT_FOLDER) == null
+                        || ItemPopupDefinition.forKind(ItemKind.CAMERA_CASE) == null) {
                     throw new AssertionError("Supported inventory items have no inline popup definition");
                 }
                 client.gui.setScreen(null);
                 inventory.setItem(0, ItemStack.EMPTY);
                 inventory.setItem(1, ItemStack.EMPTY);
+                inventory.setItem(2, ItemStack.EMPTY);
             });
         }
     }

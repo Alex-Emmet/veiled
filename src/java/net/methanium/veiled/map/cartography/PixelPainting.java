@@ -39,6 +39,16 @@ public final class PixelPainting {
 
     public static List<PixelSpan> fill(PixelLayer layer, int width, int height, int x, int y, int color,
             int processingBudget, java.util.function.BooleanSupplier cancelled) {
+        return fill(layer, width, height, x, y, color, processingBudget, cancelled, true);
+    }
+
+    public static List<PixelSpan> fillSelection(PixelLayer layer, int width, int height, int x, int y,
+            int processingBudget, java.util.function.BooleanSupplier cancelled) {
+        return fill(layer, width, height, x, y, 0xFFFFFFFF, processingBudget, cancelled, false);
+    }
+
+    private static List<PixelSpan> fill(PixelLayer layer, int width, int height, int x, int y, int color,
+            int processingBudget, java.util.function.BooleanSupplier cancelled, boolean skipNoop) {
         if (x < 0 || y < 0 || x >= width || y >= height) return List.of();
         if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException();
         var encoded = new HashMap<Integer, PixelTile>();
@@ -54,7 +64,7 @@ public final class PixelPainting {
             return tile == null ? 0 : tile[row % 32 * 32 + column % 32];
         };
         int original = sample.applyAsInt(x, y);
-        if (original == color) return List.of();
+        if (skipNoop && original == color) return List.of();
         var visited = new BitSet(width * height);
         var pending = new ArrayDeque<Integer>(); pending.add(y * width + x);
         var result = new ArrayList<PixelSpan>();

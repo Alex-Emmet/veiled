@@ -5,6 +5,7 @@ public final class CartographyLimits {
     public static final int ELEMENTS = 2048;
     public static final int ACTION_BYTES = 24576;
     public static final int PIXEL_SPANS = 262144;
+    public static final int TERRAIN_CELLS_PER_ACTION = 4096;
     public static final int HOTSPOTS = 256;
     public static final int POLYGON_VERTICES = 64;
     public static final int WORLD_REGIONS = 128;

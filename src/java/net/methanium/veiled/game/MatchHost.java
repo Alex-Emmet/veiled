@@ -18,8 +18,16 @@ public interface MatchHost {
     void freezeAtMidnight();
     void beginMorning();
     default void deliverMatchItems(GameSession session, java.util.List<MatchItem> items) {}
+    default void publishShopEvents(GameSession session) {}
     default void restoreMatchInventory(GameSession session, UUID playerId) {}
     default void reconcileMatchInventory(GameSession session, UUID playerId) {}
+    default java.util.Set<UUID> synchronizeTransformedItems(GameSession session, java.util.Set<UUID> itemIds) {
+        return java.util.Set.of();
+    }
+    default java.util.Set<UUID> deliverExposureCompletions(GameSession session,
+            java.util.Map<UUID, net.methanium.veiled.game.photography.PhotographyService.ExposureCompletion> completions) {
+        return java.util.Set.of();
+    }
     void initializeParticipant(UUID playerId, PositionRegion house);
     void prepareReconnectedParticipant(UUID playerId);
     void enforceRestrictedInventory(UUID playerId);

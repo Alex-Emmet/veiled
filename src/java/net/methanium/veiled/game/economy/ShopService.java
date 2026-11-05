@@ -5,136 +5,224 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.SplittableRandom;
 import java.util.UUID;
-import net.methanium.veiled.game.item.ItemKind;
-import net.methanium.veiled.game.GameRandom;
 import net.methanium.veiled.game.RandomDomain;
 
-/** Server-thread-confined shop state. Stock is reserved when the order is accepted. */
+/** Server-thread-confined shop state. Stock and wallet changes are authoritative. */
 public final class ShopService {
     public record Settlement(List<ShopOrder> deliveries, List<ShopOrder> refunds) {
         public Settlement { deliveries = List.copyOf(deliveries); refunds = List.copyOf(refunds); }
     }
+    private record RequestKey(UUID player, UUID requestId) {}
 
     private final EconomyConfig config;
     private final WalletService wallets;
     private final ShopCatalog catalog;
     private final int participants;
-    private final GameRandom restockRandom;
+    private final long matchSeed;
     private final Map<String, Integer> stock = new HashMap<>();
-    private final Map<UUID, List<ShopOrder>> orders = new HashMap<>();
-    private final Map<RequestKey, ShopOrder> requestHistory = new HashMap<>();
+    private final Map<UUID, ShopOrder> ordersById = new HashMap<>();
+    private final Map<UUID, List<UUID>> ordersByBuyer = new HashMap<>();
+    private final Map<RequestKey, UUID> requestHistory = new HashMap<>();
     private final Map<Integer, Settlement> settlements = new HashMap<>();
+    private final List<ShopOrderEvent> events = new ArrayList<>();
     private long nextSequence;
-
-    public ShopService(EconomyConfig config, WalletService wallets, int participants) {
-        this(config, wallets, participants, 0L);
-    }
+    private boolean terminated;
 
     public ShopService(EconomyConfig config, WalletService wallets, int participants, long matchSeed) {
         this.config = config;
         this.wallets = wallets;
-        this.catalog = new ShopCatalog(matchSeed, config.products(), true);
+        this.catalog = new ShopCatalog(matchSeed, config.products(), config.catalog());
         this.participants = Math.max(1, participants);
-        this.restockRandom = new GameRandom(RandomDomain.ECONOMY.seed(matchSeed ^ 0x5A17C0DEL));
-        config.products().values().forEach(product -> stock.put(product.id(),
-            Math.multiplyExact(product.stockPolicy().initialStock(), this.participants)));
+        this.matchSeed = matchSeed;
+        config.products().values().forEach(product -> stock.put(product.id(), product.stockPolicy().initialFor(this.participants)));
+    }
+    public ShopService(EconomyConfig config, WalletService wallets, int participants) {
+        this(config, wallets, participants, 0L);
     }
 
-    public ShopReceipt placeOrder(UUID player, UUID requestId, ItemKind kind, int day, boolean shopOpen) {
-        ShopOffer offer = catalog.offers(player, day).stream().filter(candidate -> candidate.kind() == kind)
-            .findFirst().orElseThrow(() -> new IllegalArgumentException("Item is not offered"));
-        return placeOrder(player, requestId, offer.productId(), day, shopOpen);
-    }
-
-    public ShopReceipt placeOrder(UUID player, UUID requestId, String productId, int day, boolean shopOpen) {
-        if (player == null || requestId == null || day < 1) throw new IllegalArgumentException("Invalid order request");
-        ShopProduct product = config.products().get(productId);
-        if (product == null) throw new IllegalArgumentException("Unknown shop product");
+    public ShopReceipt placeOrder(UUID player, UUID requestId, String productId, int day,
+            boolean shopOpen, int expectedPrice) {
+        if (player == null || requestId == null) throw new IllegalArgumentException("Invalid order request");
         RequestKey key = new RequestKey(player, requestId);
-        ShopOrder previous = requestHistory.get(key);
-        if (previous != null) {
-            if (!previous.productId().equals(productId) || previous.placedDay() != day || !shopOpen) {
-                throw new IllegalArgumentException("Conflicting request ID");
-            }
+        UUID previousId = requestHistory.get(key);
+        if (previousId != null) {
+            ShopOrder previous = ordersById.get(previousId);
+            if (!previous.productId().equals(productId)) throw failure(ShopFailureCode.CONFLICTING_REQUEST);
             return receipt(previous);
         }
-        if (!shopOpen) throw new IllegalStateException("Shop is closed");
-        int pending = orders.getOrDefault(player, List.of()).stream().filter(order -> !order.settled()).toList().size();
-        if (pending >= config.maximumPendingOrders()) throw new IllegalStateException("Too many pending orders");
-        Integer price = catalog.offers(player, day).stream().filter(offer -> offer.productId().equals(productId))
-            .map(ShopOffer::displayedPrice).findFirst().orElse(null);
-        if (price == null) throw new IllegalArgumentException("Product is not offered");
-        if (!wallets.debit(player, price)) throw new IllegalStateException("Insufficient coins");
-
+        if (terminated || !shopOpen) throw failure(ShopFailureCode.SHOP_UNAVAILABLE);
+        if (day < 1) throw new IllegalArgumentException("Invalid day");
+        ShopProduct product = config.products().get(productId);
+        if (product == null) throw failure(ShopFailureCode.NOT_OFFERED);
+        int serverPrice = catalog.offers(player, day).stream().filter(offer -> offer.productId().equals(productId))
+            .mapToInt(ShopOffer::displayedPrice).findFirst().orElseThrow(() -> failure(ShopFailureCode.NOT_OFFERED));
+        if (expectedPrice != serverPrice) throw failure(ShopFailureCode.PRICE_CHANGED);
+        long boughtToday = ordersByBuyer.getOrDefault(player, List.of()).stream().map(ordersById::get)
+            .filter(order -> order.productId().equals(productId) && order.placedDay() == day)
+            .filter(order -> order.status() != ShopOrderStatus.CANCELLED && order.status() != ShopOrderStatus.REFUNDED).count();
+        if (boughtToday >= product.maxPerBuyerPerDay()) throw failure(ShopFailureCode.PURCHASE_LIMIT);
+        long pending = ordersByBuyer.getOrDefault(player, List.of()).stream().map(ordersById::get)
+            .filter(order -> order.status() == ShopOrderStatus.PENDING).count();
+        if (pending >= config.maximumPendingOrders()) throw failure(ShopFailureCode.TOO_MANY_PENDING);
+        if (!wallets.debit(player, serverPrice)) throw failure(ShopFailureCode.INSUFFICIENT_COINS);
         boolean reserved = stock.getOrDefault(productId, 0) > 0;
         if (reserved) stock.put(productId, stock.get(productId) - 1);
-        ShopOrder order = new ShopOrder(UUID.randomUUID(), player, productId, product.definitionId(), product.kind(), price, day,
-            nextSequence++, reserved, false);
-        orders.computeIfAbsent(player, ignored -> new ArrayList<>()).add(order);
-        requestHistory.put(key, order);
+        ShopOrder order = new ShopOrder(UUID.randomUUID(), requestId, player, productId,
+            product.definitionId(), product.kind(), serverPrice, day, nextSequence++, reserved, ShopOrderStatus.PENDING);
+        storeOrder(order);
+        requestHistory.put(key, order.id());
+        events.add(event(order));
         return receipt(order);
+    }
+
+    public ShopReceipt cancelOrder(UUID buyer, UUID orderId) {
+        ShopOrder order = ordersById.get(orderId);
+        if (order == null || !order.buyer().equals(buyer)) throw failure(ShopFailureCode.ORDER_NOT_FOUND);
+        if (order.status() == ShopOrderStatus.CANCELLED) return receipt(order);
+        if (!order.cancellable()) throw failure(ShopFailureCode.TOO_LATE_TO_CANCEL);
+        int restored = stock.getOrDefault(order.productId(), 0);
+        if (order.stockReserved()) restored = Math.addExact(restored, 1);
+        Math.addExact(wallets.balance(buyer), order.price());
+        wallets.credit(buyer, order.price());
+        if (order.stockReserved()) stock.put(order.productId(), restored);
+        ShopOrder cancelled = order.withStatus(ShopOrderStatus.CANCELLED);
+        ordersById.put(order.id(), cancelled);
+        events.add(event(cancelled));
+        return receipt(cancelled);
     }
 
     public Settlement settleMorning(int day) {
         if (day < 1) throw new IllegalArgumentException("Day must be positive");
         Settlement previous = settlements.get(day);
         if (previous != null) return previous;
-        List<ShopOrder> due = orders.values().stream().flatMap(List::stream)
-            .filter(order -> !order.settled() && order.placedDay() < day)
-            .sorted(Comparator.comparingLong(ShopOrder::sequence)).toList();
+        List<ShopOrder> due = ordersById.values().stream().filter(order -> order.status() == ShopOrderStatus.PENDING)
+            .filter(order -> order.placedDay() < day).sorted(Comparator.comparingLong(ShopOrder::sequence)).toList();
+        validateRefundCredits(due.stream().filter(order -> !order.stockReserved()).toList());
         List<ShopOrder> deliveries = new ArrayList<>();
         List<ShopOrder> refunds = new ArrayList<>();
         for (ShopOrder order : due) {
-            ShopOrder settled = order.markSettled();
-            List<ShopOrder> playerOrders = orders.get(order.buyer());
-            playerOrders.set(playerOrders.indexOf(order), settled);
-            if (order.stockReserved()) deliveries.add(settled);
-            else {
+            if (order.stockReserved()) {
+                ShopOrder ready = order.withStatus(ShopOrderStatus.READY_FOR_FULFILLMENT);
+                ordersById.put(order.id(), ready);
+                deliveries.add(ready);
+            } else {
                 wallets.credit(order.buyer(), order.price());
-                refunds.add(settled);
+                ShopOrder refunded = order.withStatus(ShopOrderStatus.REFUNDED);
+                ordersById.put(order.id(), refunded);
+                refunds.add(refunded);
+                events.add(event(refunded));
             }
         }
-        config.products().values().forEach(this::restock);
+        restockForDay(day);
         Settlement result = new Settlement(deliveries, refunds);
         settlements.put(day, result);
         return result;
     }
 
     public Settlement settleMorning(int day, IncomeService income) {
-        Settlement settlement = settleMorning(day);
-        for (ShopOrder refund : settlement.refunds()) {
-            income.scheduleCompensation(refund.buyer(), day + 1);
+        Settlement result = settleMorning(day);
+        result.refunds().forEach(order -> income.scheduleCompensation(order.buyer(), day + 1));
+        return result;
+    }
+
+    public List<ShopOrder> awaitingPreparation() {
+        return ordersById.values().stream().filter(order -> order.status() == ShopOrderStatus.READY_FOR_FULFILLMENT)
+            .sorted(Comparator.comparingLong(ShopOrder::sequence)).toList();
+    }
+
+    public void markPrepared(UUID orderId) { transition(orderId, ShopOrderStatus.READY_FOR_FULFILLMENT, ShopOrderStatus.PREPARED); }
+    public void markDelivered(UUID orderId) {
+        ShopOrder order = requireOrder(orderId);
+        if (order.status() == ShopOrderStatus.DELIVERED) return;
+        if (order.status() != ShopOrderStatus.PREPARED) throw new IllegalStateException("Order is not prepared");
+        ShopOrder delivered = order.withStatus(ShopOrderStatus.DELIVERED);
+        ordersById.put(orderId, delivered);
+        events.add(event(delivered));
+    }
+
+    public List<ShopOrder> terminate() {
+        if (terminated) return List.of();
+        terminated = true;
+        List<ShopOrder> cancelled = new ArrayList<>();
+        List<ShopOrder> outstanding = ordersById.values().stream().filter(value -> value.status() == ShopOrderStatus.PENDING)
+            .sorted(Comparator.comparingLong(ShopOrder::sequence)).toList();
+        validateRefundCredits(outstanding);
+        for (ShopOrder order : outstanding) {
+            int restored = stock.getOrDefault(order.productId(), 0);
+            if (order.stockReserved()) restored = Math.addExact(restored, 1);
+            wallets.credit(order.buyer(), order.price());
+            if (order.stockReserved()) stock.put(order.productId(), restored);
+            ShopOrder updated = order.withStatus(ShopOrderStatus.CANCELLED);
+            ordersById.put(order.id(), updated);
+            cancelled.add(updated);
+            events.add(event(updated));
         }
-        return settlement;
+        return List.copyOf(cancelled);
     }
 
     public int balance(UUID player) { return wallets.balance(player); }
-
-    public List<ShopReceipt> pendingOrders(UUID player) {
-        return orders.getOrDefault(player, List.of()).stream().filter(order -> !order.settled())
-            .map(ShopService::receipt).toList();
+    public List<ShopOrder> pendingOrders(UUID player) {
+        return ordersByBuyer.getOrDefault(player, List.of()).stream().map(ordersById::get)
+            .filter(order -> order.status() == ShopOrderStatus.PENDING
+                || order.status() == ShopOrderStatus.READY_FOR_FULFILLMENT
+                || order.status() == ShopOrderStatus.PREPARED)
+            .toList();
     }
-
     public List<ShopOffer> offers(UUID player, int day) { return catalog.offers(player, day); }
     public ShopProduct product(String productId) {
         ShopProduct product = config.products().get(productId);
         if (product == null) throw new IllegalArgumentException("Unknown shop product");
         return product;
     }
+    public ShopOrder order(UUID orderId) { return requireOrder(orderId); }
+    public int availableStock(String productId) { return stock.getOrDefault(productId, 0); }
+    public List<ShopOrderEvent> events() { return List.copyOf(events); }
+    public void acknowledgeEvents(List<ShopOrderEvent> delivered) { events.removeAll(delivered); }
 
-    private void restock(ShopProduct product) {
+    private void restockForDay(int day) {
+        config.products().values().stream().sorted(Comparator.comparing(ShopProduct::id))
+            .filter(product -> product.stockPolicy().shouldRestock(day)).forEach(product -> restock(product, day));
+    }
+    private void restock(ShopProduct product, int day) {
         StockPolicy policy = product.stockPolicy();
-        int current = stock.getOrDefault(product.id(), 0);
-        int amount = restockRandom.betweenInclusive(Math.multiplyExact(policy.minimumRestock(), participants),
-            Math.multiplyExact(policy.maximumRestock(), participants));
-        stock.put(product.id(), Math.min(Math.multiplyExact(policy.maximumStock(), participants),
-            Math.addExact(current, amount)));
+        int available = stock.getOrDefault(product.id(), 0);
+        long reserved = ordersById.values().stream().filter(order -> order.productId().equals(product.id()))
+            .filter(order -> order.status() == ShopOrderStatus.PENDING && order.stockReserved()).count();
+        int capacity = Math.max(0, Math.toIntExact((long) policy.maximumStock() - available - reserved));
+        long seed = RandomDomain.ECONOMY.seed(matchSeed ^ Long.rotateLeft(product.id().hashCode(), 19)
+            ^ (0xD1B54A32D192ED03L * day));
+        int amount = Math.toIntExact(new SplittableRandom(seed).nextLong(
+            policy.minimumRestock(), (long) policy.maximumRestock() + 1));
+        stock.put(product.id(), Math.addExact(available, Math.min(capacity, amount)));
     }
-
-    private static ShopReceipt receipt(ShopOrder order) {
-        return new ShopReceipt(order.id(), order.productId(), order.item(), order.price(), order.placedDay() + 1);
+    private void storeOrder(ShopOrder order) {
+        ordersById.put(order.id(), order);
+        ordersByBuyer.computeIfAbsent(order.buyer(), ignored -> new ArrayList<>()).add(order.id());
     }
-
-    private record RequestKey(UUID player, UUID requestId) {}
+    private void validateRefundCredits(List<ShopOrder> refunds) {
+        Map<UUID, Integer> totals = new HashMap<>();
+        for (ShopOrder order : refunds) totals.merge(order.buyer(), order.price(), Math::addExact);
+        totals.forEach((buyer, amount) -> Math.addExact(wallets.balance(buyer), amount));
+    }
+    private void transition(UUID id, ShopOrderStatus expected, ShopOrderStatus next) {
+        ShopOrder order = requireOrder(id);
+        if (order.status() == next) return;
+        if (order.status() != expected) throw new IllegalStateException("Invalid order transition");
+        ordersById.put(id, order.withStatus(next));
+    }
+    private ShopOrder requireOrder(UUID id) {
+        ShopOrder order = ordersById.get(id);
+        if (order == null) throw new IllegalArgumentException("Unknown shop order");
+        return order;
+    }
+    private ShopReceipt receipt(ShopOrder order) {
+        return new ShopReceipt(order.id(), order.productId(), order.definitionId(), order.item(), order.price(),
+            order.placedDay() + 1, wallets.balance(order.buyer()), order.status());
+    }
+    private static ShopOrderEvent event(ShopOrder order) {
+        return new ShopOrderEvent(order.buyer(), order.id(), order.definitionId(), order.status(), order.price());
+    }
+    private static ShopPurchaseException failure(ShopFailureCode code) { return new ShopPurchaseException(code); }
 }

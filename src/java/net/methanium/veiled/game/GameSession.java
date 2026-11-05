@@ -381,10 +381,14 @@ public final class GameSession {
     public void tick(long currentTick) {
         if (participants.awaitingActivation()) return;
         photography().expireExposures(currentTick);
+        photography().acknowledgeExposureCompletions(
+            host.deliverExposureCompletions(this, photography().pendingExposureCompletions()));
         views.mutate(() -> {
             lifecycle.tick(currentTick);
             host.tickNavigation(this);
         });
+        photography().acknowledgeChangedPhotographItems(
+            host.synchronizeTransformedItems(this, photography().changedPhotographItems()));
     }
 
     public MeetingController meeting() {

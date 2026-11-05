@@ -1,0 +1,278 @@
+package net.methanium.veiled.client;
+
+import java.util.UUID;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.methanium.veiled.Veiled;
+import net.methanium.veiled.client.item.CameraController;
+import net.methanium.veiled.client.item.CameraProjection;
+import net.methanium.veiled.network.payload.photography.CameraCapturePayload;
+import net.methanium.veiled.network.payload.photography.OpenCameraPayload;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
+
+public final class CameraViewfinderState {
+    private static CameraController controller;
+    private static int flashUses;
+    private static boolean flashEnabled;
+    private static int filmExposures;
+    private static boolean aiming;
+    private static net.minecraft.world.InteractionHand activeHand = net.minecraft.world.InteractionHand.MAIN_HAND;
+    private static UUID pendingRequestId;
+    private static boolean pendingFlash;
+    private static int pendingTicks;
+    private static int flashOverlayTicks;
+    private static final java.util.LinkedHashMap<UUID, Double> focalPreferences = new java.util.LinkedHashMap<>();
+    private static final java.util.LinkedHashMap<UUID, Boolean> flashPreferences = new java.util.LinkedHashMap<>();
+
+    private CameraViewfinderState() {}
+
+    public static void register() {
+        net.methanium.veiled.client.photography.ClientCaptureOperations.register();
+        ClientTickEvents.END_CLIENT_TICK.register(CameraViewfinderState::tick);
+        HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, Veiled.id("camera_viewfinder"),
+            (graphics, delta) -> render(Minecraft.getInstance(), graphics));
+    }
+
+    public static void configure(OpenCameraPayload payload) {
+        activeHand = payload.mainHand() ? net.minecraft.world.InteractionHand.MAIN_HAND
+            : net.minecraft.world.InteractionHand.OFF_HAND;
+        if (controller == null || !controller.cameraId().equals(payload.cameraId())
+                || !controller.matchId().equals(payload.matchId())) {
+            rememberFocalLength();
+            double initialFocalLength = focalPreferences.getOrDefault(payload.cameraId(), payload.focalLengthMm());
+            controller = new CameraController(payload.matchId(), payload.cameraId(),
+                payload.minFocalLength(), payload.maxFocalLength(), initialFocalLength);
+        }
+        flashUses = payload.flashUses();
+        filmExposures = payload.filmExposures();
+        flashEnabled = flashUses > 0 && flashPreferences.getOrDefault(payload.cameraId(), false);
+    }
+
+    public static boolean isAiming() { return aiming && controller != null; }
+    public static boolean isPending(UUID requestId) {
+        return requestId != null && requestId.equals(pendingRequestId);
+    }
+
+    public static boolean toggleFlash() {
+        if (!isAiming() || flashUses < 1 || controller.exposurePending()) return false;
+        flashEnabled = !flashEnabled;
+        flashPreferences.put(controller.cameraId(), flashEnabled);
+        while (flashPreferences.size() > 64) flashPreferences.remove(flashPreferences.keySet().iterator().next());
+        return true;
+    }
+
+    public static boolean shutter(Minecraft client) {
+        if (!isAiming() || controller.exposurePending()) return false;
+        if (filmExposures < 1) {
+            client.player.sendSystemMessage(Component.translatable("screen.veiled.camera.no_film"));
+            return true;
+        }
+        UUID requestId = UUID.randomUUID();
+        pendingRequestId = requestId;
+        pendingFlash = flashEnabled;
+        pendingTicks = 0;
+        controller.reserveExposure();
+        ClientPhotographCapture.captureAtShutter(new CameraCapturePayload(controller.matchId(), requestId,
+            controller.cameraId(), controller.focalLengthMm(), flashEnabled));
+        return true;
+    }
+
+    public static void exposureGranted(net.methanium.veiled.network.payload.photography.CameraExposurePayload payload) {
+        if (!matches(payload.matchId(), payload.cameraId()) || !payload.requestId().equals(pendingRequestId)) {
+            ClientPhotographCapture.exposureGranted(payload);
+            return;
+        }
+        controller.exposureGranted(payload.exposureId());
+        pendingTicks = 0;
+        if (pendingFlash) flashOverlayTicks = 2;
+        if (pendingFlash) {
+            flashUses = Math.max(0, flashUses - 1);
+            if (flashUses == 0) flashEnabled = false;
+        }
+        ClientPhotographCapture.exposureGranted(payload);
+    }
+
+    public static void captureRejected(net.methanium.veiled.network.payload.photography.CameraCaptureRejectedPayload payload) {
+        if (!matches(payload.matchId(), payload.cameraId()) || !payload.requestId().equals(pendingRequestId)) return;
+        controller.requestFailed();
+        if (payload.message().equals("screen.veiled.camera.flash_unavailable")) {
+            flashUses = 0;
+            flashEnabled = false;
+        }
+        pendingFlash = false;
+        pendingRequestId = null;
+        pendingTicks = 0;
+        ClientPhotographCapture.captureRejected(payload.requestId());
+        ClientPhotographCapture.viewClientMessage(payload.message());
+    }
+
+    public static void photographResult(net.methanium.veiled.network.payload.photography.PhotographResultPayload payload) {
+        if (controller == null || !controller.matchId().equals(payload.matchId())) return;
+        if (payload.outcome() == net.methanium.veiled.network.payload.photography.PhotographOutcome.PROCESSING
+                || payload.outcome() == net.methanium.veiled.network.payload.photography.PhotographOutcome.UPLOAD_REQUIRED) {
+            return;
+        }
+        boolean matchingExposure = payload.exposureId().equals(controller.pendingExposureId());
+        controller.exposureFinished(payload.exposureId());
+        if (!matchingExposure) return;
+        pendingRequestId = null;
+        pendingTicks = 0;
+        pendingFlash = false;
+        if (payload.outcome() == net.methanium.veiled.network.payload.photography.PhotographOutcome.SAVED)
+            filmExposures = Math.max(0, filmExposures - 1);
+    }
+
+    public static void exposureFailed(net.methanium.veiled.network.payload.photography.CameraExposurePayload payload) {
+        if (controller == null || !controller.matchId().equals(payload.matchId())
+                || !payload.exposureId().equals(controller.pendingExposureId())) return;
+        controller.requestFailed();
+        pendingRequestId = null;
+        pendingTicks = 0;
+        pendingFlash = false;
+    }
+
+    public static void exposureFailed(UUID exposureId) {
+        if (controller == null || exposureId == null
+                || !exposureId.equals(controller.pendingExposureId())) return;
+        controller.requestFailed();
+        pendingRequestId = null;
+        pendingTicks = 0;
+        pendingFlash = false;
+    }
+
+    public static void scroll(double amount) {
+        if (isAiming() && amount != 0) {
+            double steps = Math.copySign(Math.max(1.0, controller.focalLengthMm() * 0.05), amount);
+            controller.scroll(steps);
+            rememberFocalLength();
+        }
+    }
+
+    public static float adjustFov(float vanillaFov) {
+        if (!isAiming()) return vanillaFov;
+        return (float) net.methanium.veiled.client.item.CameraCaptureRenderer.verticalFovDegrees(
+            controller.focalLengthMm(), 16, 9);
+    }
+
+    public static void clear() {
+        rememberFocalLength();
+        controller = null;
+        flashUses = 0;
+        flashEnabled = false;
+        filmExposures = 0;
+        aiming = false;
+        pendingRequestId = null;
+        pendingTicks = 0;
+        pendingFlash = false;
+    }
+
+    public static void matchEnded(UUID matchId) {
+        if (controller != null && controller.matchId().equals(matchId)) clear();
+        flashPreferences.clear();
+    }
+
+    private static void rememberFocalLength() {
+        if (controller == null) return;
+        focalPreferences.put(controller.cameraId(), controller.focalLengthMm());
+        while (focalPreferences.size() > 64) focalPreferences.remove(focalPreferences.keySet().iterator().next());
+    }
+
+    private static void tick(Minecraft client) {
+        if (flashOverlayTicks > 0) flashOverlayTicks--;
+        if (controller == null) { aiming = false; return; }
+        if (client.player == null || client.level == null || client.gui.screen() != null
+                || !ClientGameState.inGame() || !ClientGameState.view().matchId().equals(controller.matchId())
+                || !holdsCamera(client, controller.cameraId())) {
+            clear();
+            return;
+        }
+        if (controller.awaitingExposureId() && ++pendingTicks > 100) {
+            UUID timedOutRequest = pendingRequestId;
+            if (timedOutRequest != null && client.getConnection() != null
+                    && ClientPlayNetworking.canSend(
+                        net.methanium.veiled.network.payload.photography.CancelCameraCaptureRequestPayload.TYPE)) {
+                ClientPlayNetworking.send(new net.methanium.veiled.network.payload.photography
+                    .CancelCameraCaptureRequestPayload(controller.matchId(), timedOutRequest));
+            }
+            ClientPhotographCapture.captureRejected(timedOutRequest);
+            localCaptureFailed(timedOutRequest);
+            ClientPhotographCapture.viewClientMessage("screen.veiled.camera.capture_failed");
+        }
+        aiming = client.options.getCameraType().isFirstPerson() && client.options.keyUse.isDown();
+    }
+
+    private static boolean holdsCamera(Minecraft client, UUID cameraId) {
+        return matchesStack(activeHand == net.minecraft.world.InteractionHand.MAIN_HAND
+            ? client.player.getMainHandItem() : client.player.getOffhandItem(), cameraId);
+    }
+
+    private static boolean matchesStack(net.minecraft.world.item.ItemStack stack, UUID cameraId) {
+        if (stack.isEmpty() || net.methanium.veiled.item.VeiledItems.kind(stack.getItem())
+                != net.methanium.veiled.game.item.ItemKind.CAMERA) return false;
+        String identity = stack.get(net.methanium.veiled.item.VeiledItems.ITEM_INSTANCE);
+        return identity != null && cameraId.toString().equals(identity);
+    }
+
+    private static boolean matches(UUID matchId, UUID cameraId) {
+        return controller != null && controller.matchId().equals(matchId) && controller.cameraId().equals(cameraId);
+    }
+
+    public static void localCaptureFailed(UUID requestId) {
+        if (requestId != null && requestId.equals(pendingRequestId) && controller != null) {
+            controller.requestFailed();
+            pendingRequestId = null;
+            pendingFlash = false;
+            pendingTicks = 0;
+        }
+    }
+
+    private static void render(Minecraft client, net.minecraft.client.gui.GuiGraphicsExtractor graphics) {
+        if (!isAiming() || client.player == null) return;
+        int width = graphics.guiWidth();
+        int height = graphics.guiHeight();
+        if (flashOverlayTicks > 0) graphics.fill(0, 0, width, height, 0x48FFFFFF);
+        int color = 0xE6F0E8DA;
+        var frame = CameraProjection.centeredFrame(width, height, 16, 9);
+        int left = frame.x();
+        int top = frame.y();
+        int right = left + frame.width();
+        int bottom = top + frame.height();
+        graphics.fill(0, 0, left, height, 0x54000000);
+        graphics.fill(right, 0, width, height, 0x54000000);
+        graphics.fill(left, 0, right, top, 0x54000000);
+        graphics.fill(left, bottom, right, height, 0x54000000);
+        int marker = Math.max(8, Math.min(frame.width(), frame.height()) / 10);
+        graphics.fill(left, top, left + marker, top + 2, color);
+        graphics.fill(left, top, left + 2, top + marker, color);
+        graphics.fill(right - marker, top, right, top + 2, color);
+        graphics.fill(right - 2, top, right, top + marker, color);
+        graphics.fill(left, bottom - 2, left + marker, bottom, color);
+        graphics.fill(left, bottom - marker, left + 2, bottom, color);
+        graphics.fill(right - marker, bottom - 2, right, bottom, color);
+        graphics.fill(right - 2, bottom - marker, right, bottom, color);
+        int y = height - 52;
+        Component focal = Component.translatable("screen.veiled.camera.focal",
+            String.format(java.util.Locale.ROOT, "%.0f", controller.focalLengthMm()));
+        Component film = Component.translatable("screen.veiled.camera.film_count", filmExposures);
+        graphics.text(client.font, focal, width - client.font.width(focal) - 10, y, color, true);
+        graphics.text(client.font, film, 10, y, color, true);
+        if (flashUses > 0) {
+            Component flash = Component.translatable(flashEnabled
+                ? "screen.veiled.camera.flash_on" : "screen.veiled.camera.flash_off");
+            graphics.text(client.font, flash, 10, y - 13, color, true);
+            if (!controller.exposurePending()) {
+                Component hint = Component.translatable("screen.veiled.camera.flash_hint",
+                    client.options.keySwapOffhand.getTranslatedKeyMessage());
+                graphics.text(client.font, hint, 10, y - 26, color, true);
+            }
+        }
+        Component shoot = Component.translatable(controller.exposurePending()
+            ? "screen.veiled.camera.pending" : "screen.veiled.camera.shoot_hint");
+        Component title = Component.translatable("screen.veiled.camera.viewfinder");
+        graphics.text(client.font, title, width / 2 - client.font.width(title) / 2, 12, color, true);
+        graphics.text(client.font, shoot, width / 2 - client.font.width(shoot) / 2, height - 19, color, true);
+    }
+}

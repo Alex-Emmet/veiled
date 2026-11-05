@@ -57,7 +57,7 @@ public final class MatchItemSystems {
         wallets = new WalletService();
         for (UUID playerId : participants) wallets.initialize(playerId, economy.startingCoins());
         shop = new ShopService(economy, wallets, participantCount, seed);
-        income = new IncomeService(economy.minimumDailyIncome(), economyRandom, wallets);
+        income = new IncomeService(economy.income(), seed, wallets);
     }
 
     public ItemCustodyService custody() { return custody; }
@@ -80,10 +80,19 @@ public final class MatchItemSystems {
         if (closed) throw new IllegalStateException("Match item systems are closed");
         MorningItemResult previous = mornings.get(day);
         if (previous != null) return previous;
-        incomeBonuses.forEach((playerId, bonus) -> income.payForDay(playerId, day, bonus));
         ShopService.Settlement settlement = shop.settleMorning(day, income);
         List<MatchItem> deliveries = new ArrayList<>();
-        for (var order : settlement.deliveries()) deliveries.add(fulfillment.prepare(order, tick));
+        for (var order : settlement.deliveries()) {
+            try {
+                MatchItem item = fulfillment.prepare(order, tick);
+                shop.markPrepared(order.id());
+                deliveries.add(item);
+            } catch (RuntimeException failure) {
+                net.methanium.veiled.Veiled.LOGGER.error("Could not prepare shop order {}", order.id(), failure);
+            }
+        }
+        incomeBonuses.entrySet().stream().sorted(Map.Entry.comparingByKey())
+            .forEach(entry -> income.payForDay(entry.getKey(), day, entry.getValue()));
         deliveries.addAll(mail.deliverMorning(day, tick));
         MorningItemResult result = new MorningItemResult(day, deliveries, settlement.refunds());
         mornings.put(day, result);
@@ -93,8 +102,26 @@ public final class MatchItemSystems {
     public void close() {
         if (closed) return;
         closed = true;
+        shop.terminate();
         operations.close();
         photography.cancelAllExposures();
         mornings.clear();
+    }
+
+    public List<MatchItem> retryShopPreparation(long tick) {
+        if (closed) return List.of();
+        List<MatchItem> prepared = new ArrayList<>();
+        for (var order : shop.awaitingPreparation()) {
+            MatchItem item = fulfillment.prepare(order, tick);
+            shop.markPrepared(order.id());
+            prepared.add(item);
+        }
+        return List.copyOf(prepared);
+    }
+
+    public void onItemMaterialized(UUID itemId) {
+        UUID orderId = fulfillment.orderIdForPrimaryItem(itemId);
+        fulfillment.markItemMaterialized(itemId);
+        if (orderId != null) shop.markDelivered(orderId);
     }
 }

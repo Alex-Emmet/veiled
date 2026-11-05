@@ -2,30 +2,24 @@ package net.methanium.veiled.game.economy;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.SplittableRandom;
 import java.util.UUID;
-import net.methanium.veiled.game.GameRandom;
+import net.methanium.veiled.game.RandomDomain;
 
 public final class IncomeService {
-    private static final int[] SUPPLEMENTS = {0, 5, 10, 15, 20};
-    private static final int[] NORMAL_WEIGHTS = {6, 5, 4, 3, 2};
-    private static final int[] BONUS_WEIGHTS = {2, 3, 4, 5, 6};
-
-    private final int minimumPayment;
-    private final GameRandom random;
+    private final IncomePolicy policy;
+    private final long matchSeed;
     private final WalletService wallets;
     private final Map<UUID, Integer> compensationDay = new HashMap<>();
     private final Map<UUID, Integer> lastPaidDay = new HashMap<>();
 
-    public IncomeService(int minimumPayment, GameRandom random, WalletService wallets) {
-        if (minimumPayment < 0) throw new IllegalArgumentException("Negative minimum payment");
-        this.minimumPayment = minimumPayment;
-        this.random = random;
+    public IncomeService(IncomePolicy policy, long matchSeed, WalletService wallets) {
+        this.policy = policy;
+        this.matchSeed = matchSeed;
         this.wallets = wallets;
     }
 
-    public int payForDay(UUID player, int day) {
-        return payForDay(player, day, false);
-    }
+    public int payForDay(UUID player, int day) { return payForDay(player, day, false); }
 
     public int payForDay(UUID player, int day, boolean roleBonus) {
         if (day < 1) throw new IllegalArgumentException("Day must be positive");
@@ -35,27 +29,26 @@ public final class IncomeService {
             if (previous > day) throw new IllegalStateException("Income day moved backwards");
             lastPaidDay.put(player, day);
         }
-        boolean compensation = roleBonus || compensationDay.getOrDefault(player, 0) <= day
-            && compensationDay.containsKey(player);
-        int[] weights = compensation ? BONUS_WEIGHTS : NORMAL_WEIGHTS;
-        int totalWeight = 0;
-        for (int weight : weights) totalWeight += weight;
-        int draw = random.betweenInclusive(0, totalWeight - 1);
-        int supplement = 0;
-        for (int index = 0; index < weights.length; index++) {
-            draw -= weights[index];
-            if (draw < 0) {
-                supplement = SUPPLEMENTS[index];
-                break;
-            }
-        }
-        if (compensationDay.getOrDefault(player, Integer.MAX_VALUE) <= day) compensationDay.remove(player);
-        int payment = Math.addExact(minimumPayment, supplement);
+        boolean compensation = roleBonus || compensationDay.getOrDefault(player, Integer.MAX_VALUE) <= day;
+        int supplement = selectSupplement(player, day, compensation);
+        if (compensation) compensationDay.remove(player);
+        int payment = Math.addExact(policy.minimumDailyIncome(), supplement);
         wallets.credit(player, payment);
         return payment;
     }
 
-    public void scheduleCompensation(UUID player, int day) {
-        compensationDay.merge(player, day, Math::min);
+    public void scheduleCompensation(UUID player, int day) { compensationDay.merge(player, day, Math::min); }
+
+    private int selectSupplement(UUID player, int day, boolean bonus) {
+        var weights = bonus ? policy.bonusWeights() : policy.normalWeights();
+        int total = Math.toIntExact(weights.stream().mapToLong(Integer::longValue).sum());
+        long key = matchSeed ^ player.getMostSignificantBits()
+            ^ Long.rotateLeft(player.getLeastSignificantBits(), 17) ^ (0x9E3779B97F4A7C15L * day);
+        int draw = new SplittableRandom(RandomDomain.ECONOMY.seed(key)).nextInt(total);
+        for (int index = 0; index < weights.size(); index++) {
+            draw -= weights.get(index);
+            if (draw < 0) return policy.supplements().get(index);
+        }
+        throw new IllegalStateException("Invalid income weights");
     }
 }

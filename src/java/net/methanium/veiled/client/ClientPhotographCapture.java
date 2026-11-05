@@ -3,6 +3,8 @@ package net.methanium.veiled.client;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -10,74 +12,171 @@ import javax.imageio.ImageIO;
 import net.minecraft.client.Minecraft;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.network.payload.photography.CameraExposurePayload;
+import net.methanium.veiled.network.payload.photography.CameraCaptureRejectedPayload;
 import net.methanium.veiled.network.payload.photography.CancelCameraExposurePayload;
 import net.methanium.veiled.network.payload.photography.UploadPhotographPayload;
 
 public final class ClientPhotographCapture {
     private static final int WIDTH = 640;
     private static final int HEIGHT = 360;
-    private static final int MAX_SOURCE_PIXELS = 8_000_000;
     private static final ThreadPoolExecutor ENCODER = new ThreadPoolExecutor(1, 1, 0L,
         TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(2), task -> {
             Thread thread = new Thread(task, "Veiled photograph encoder");
             thread.setDaemon(true);
             return thread;
         }, new ThreadPoolExecutor.AbortPolicy());
+    private static final java.util.Map<java.util.UUID, CapturedFrame> FRAMES = new java.util.HashMap<>();
+    private static final java.util.Map<java.util.UUID, CameraExposurePayload> GRANTS = new java.util.HashMap<>();
+    private static final java.util.Map<java.util.UUID,
+        net.methanium.veiled.network.payload.photography.CameraCapturePayload> WAITING_FOR_FRAME = new java.util.LinkedHashMap<>();
 
     private ClientPhotographCapture() {}
 
-    public static void capture(CameraExposurePayload payload) {
-        var client = net.minecraft.client.Minecraft.getInstance();
+    public static void captureAtShutter(net.methanium.veiled.network.payload.photography.CameraCapturePayload request) {
         var view = ClientGameState.view();
-        if (view == null || !view.matchId().equals(payload.matchId())) return;
+        if (view == null || !view.matchId().equals(request.matchId())) return;
+        synchronized (WAITING_FOR_FRAME) {
+            if (WAITING_FOR_FRAME.size() >= 4) {
+                failShutter(request.requestId());
+                return;
+            }
+            WAITING_FOR_FRAME.put(request.requestId(), request);
+        }
+    }
+
+    public static void capturePendingFrame() {
+        net.methanium.veiled.network.payload.photography.CameraCapturePayload request;
+        synchronized (WAITING_FOR_FRAME) {
+            if (WAITING_FOR_FRAME.isEmpty()) return;
+            var first = WAITING_FOR_FRAME.entrySet().iterator().next();
+            request = first.getValue();
+            WAITING_FOR_FRAME.remove(first.getKey());
+        }
+        var client = Minecraft.getInstance();
         try {
             net.minecraft.client.Screenshot.takeScreenshot(client.gameRenderer.mainRenderTarget(), image -> {
                 try (image) {
                     int width = image.getWidth();
                     int height = image.getHeight();
-                    if (width <= 0 || height <= 0 || (long) width * height > MAX_SOURCE_PIXELS) {
-                        cancel(payload, "screen.veiled.camera.capture_failed");
+                    if (width <= 0 || height <= 0) {
+                        failShutter(request.requestId());
                         return;
                     }
-                    int[] pixels = new int[width * height];
+                    var crop = net.methanium.veiled.client.item.CameraProjection.centeredCrop(
+                        width, height, WIDTH, HEIGHT);
+                    double cropFactor = net.methanium.veiled.client.item.CameraCaptureRenderer
+                        .cropFactor(request.focalLengthMm());
+                    double cropWidth = crop.width() / cropFactor;
+                    double cropHeight = crop.height() / cropFactor;
+                    double cropLeft = crop.x() + (crop.width() - cropWidth) / 2.0;
+                    double cropTop = crop.y() + (crop.height() - cropHeight) / 2.0;
+                    BufferedImage source = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
                     for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) {
-                        int pixel = image.getPixel(x, y);
-                        pixels[y * width + x] = ((pixel & 255) << 16) | (((pixel >>> 8) & 255) << 8)
-                            | ((pixel >>> 16) & 255);
+                        source.setRGB(x, y, image.getPixel(x, y) & 0x00FFFFFF);
                     }
-                    ENCODER.execute(() -> encodeAndUpload(payload, width, height, pixels));
+                    BufferedImage resized = new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB);
+                    Graphics2D resizeGraphics = resized.createGraphics();
+                    resizeGraphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
+                        RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+                    resizeGraphics.drawImage(source, 0, 0, WIDTH, HEIGHT,
+                        (int) Math.floor(cropLeft), (int) Math.floor(cropTop),
+                        (int) Math.ceil(cropLeft + cropWidth), (int) Math.ceil(cropTop + cropHeight), null);
+                    resizeGraphics.dispose();
+                    int[] pixels = resized.getRGB(0, 0, WIDTH, HEIGHT, null, 0, WIDTH);
+                    if (request.flash()) net.methanium.veiled.client.item.CameraFlashEffect.illuminateInPlace(pixels);
+                    synchronized (FRAMES) {
+                        if (FRAMES.size() >= 4) FRAMES.remove(FRAMES.keySet().iterator().next());
+                        FRAMES.put(request.requestId(), new CapturedFrame(WIDTH, HEIGHT, pixels));
+                    }
+                    Minecraft.getInstance().execute(() -> {
+                        if (CameraViewfinderState.isPending(request.requestId())
+                                && Minecraft.getInstance().getConnection() != null) ClientPlayNetworking.send(request);
+                        else captureRejected(request.requestId());
+                    });
+                    encodeGranted(request.requestId());
                 } catch (Exception failure) {
-                    cancel(payload, "screen.veiled.camera.capture_failed");
+                    failShutter(request.requestId());
                 }
             });
         } catch (RuntimeException failure) {
-            cancel(payload, "screen.veiled.camera.capture_failed");
+            failShutter(request.requestId());
         }
     }
 
-    private static void encodeAndUpload(CameraExposurePayload payload, int sourceWidth, int sourceHeight, int[] pixels) {
+    public static void exposureGranted(CameraExposurePayload payload) {
+        synchronized (GRANTS) {
+            if (GRANTS.size() >= 4) GRANTS.remove(GRANTS.keySet().iterator().next());
+            GRANTS.put(payload.requestId(), payload);
+        }
+        encodeGranted(payload.requestId());
+    }
+
+    public static void captureRejected(java.util.UUID requestId) {
+        synchronized (WAITING_FOR_FRAME) { WAITING_FOR_FRAME.remove(requestId); }
+        synchronized (FRAMES) { FRAMES.remove(requestId); }
+        synchronized (GRANTS) { GRANTS.remove(requestId); }
+    }
+
+    public static void clearPending() {
+        synchronized (WAITING_FOR_FRAME) { WAITING_FOR_FRAME.clear(); }
+        synchronized (FRAMES) { FRAMES.clear(); }
+        synchronized (GRANTS) { GRANTS.clear(); }
+    }
+
+    private static void encodeGranted(java.util.UUID requestId) {
+        CapturedFrame frame;
+        CameraExposurePayload grant;
+        synchronized (FRAMES) { frame = FRAMES.get(requestId); }
+        synchronized (GRANTS) { grant = GRANTS.get(requestId); }
+        if (frame == null || grant == null) return;
+        synchronized (FRAMES) { FRAMES.remove(requestId); }
+        synchronized (GRANTS) { GRANTS.remove(requestId); }
+        try {
+            ENCODER.execute(() -> encodeAndUpload(grant, frame.pixels()));
+        } catch (RuntimeException rejected) {
+            cancel(grant, "screen.veiled.camera.capture_failed");
+        }
+    }
+
+    private static void failShutter(java.util.UUID requestId) {
+        captureRejected(requestId);
+        Minecraft.getInstance().execute(() -> {
+            CameraViewfinderState.localCaptureFailed(requestId);
+            viewClientMessage("screen.veiled.camera.capture_failed");
+        });
+    }
+
+    private record CapturedFrame(int width, int height, int[] pixels) {}
+
+    private static void encodeAndUpload(CameraExposurePayload payload, int[] pixels) {
         try {
             BufferedImage frame = new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB);
-            double cropFactor = net.methanium.veiled.client.item.CameraCaptureRenderer.cropFactor(payload.focalLengthMm());
-            double cropWidth = Math.min(sourceWidth, sourceHeight * (WIDTH / (double) HEIGHT)) / cropFactor;
-            double cropHeight = cropWidth * HEIGHT / WIDTH;
-            double cropLeft = (sourceWidth - cropWidth) / 2.0;
-            double cropTop = (sourceHeight - cropHeight) / 2.0;
-            for (int y = 0; y < HEIGHT; y++) for (int x = 0; x < WIDTH; x++) {
-                int sourceX = Math.min(sourceWidth - 1, (int) (cropLeft + (x + 0.5) * cropWidth / WIDTH));
-                int sourceY = Math.min(sourceHeight - 1, (int) (cropTop + (y + 0.5) * cropHeight / HEIGHT));
-                frame.setRGB(x, y, pixels[sourceY * sourceWidth + sourceX]);
-            }
+            frame.setRGB(0, 0, WIDTH, HEIGHT, pixels, 0, WIDTH);
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-            ImageIO.write(frame, "jpg", bytes);
+            var writers = ImageIO.getImageWritersByFormatName("jpg");
+            if (!writers.hasNext()) throw new IOException("JPEG writer unavailable");
+            var writer = writers.next();
+            try (var output = ImageIO.createImageOutputStream(bytes)) {
+                writer.setOutput(output);
+                var parameters = writer.getDefaultWriteParam();
+                if (parameters.canWriteCompressed()) {
+                    parameters.setCompressionMode(javax.imageio.ImageWriteParam.MODE_EXPLICIT);
+                    parameters.setCompressionQuality(0.92f);
+                }
+                writer.write(null, new javax.imageio.IIOImage(frame, null, null), parameters);
+            } finally {
+                writer.dispose();
+            }
             if (bytes.size() > UploadPhotographPayload.MAX_BYTES) {
                 cancel(payload, "screen.veiled.camera.image_too_large");
                 return;
             }
+            var upload = new UploadPhotographPayload(payload.matchId(), payload.exposureId(), bytes.toByteArray());
             Minecraft.getInstance().execute(() -> {
-                if (Minecraft.getInstance().getConnection() != null) {
-                    ClientPlayNetworking.send(new UploadPhotographPayload(payload.matchId(), payload.exposureId(),
-                        bytes.toByteArray()));
+                var view = ClientGameState.view();
+                if (Minecraft.getInstance().getConnection() != null && view != null
+                        && view.matchId().equals(payload.matchId())) {
+                    net.methanium.veiled.client.photography.ClientCaptureOperations.submitted(upload);
                 }
             });
         } catch (IOException | RuntimeException failure) {
@@ -90,6 +189,7 @@ public final class ClientPhotographCapture {
             if (Minecraft.getInstance().getConnection() != null) {
                 ClientPlayNetworking.send(new CancelCameraExposurePayload(payload.matchId(), payload.exposureId()));
             }
+            CameraViewfinderState.exposureFailed(payload);
             viewClientMessage(message);
         });
     }

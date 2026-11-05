@@ -16,11 +16,23 @@ public final class ItemStackAdapter {
         stack.set(VeiledItems.ITEM_INSTANCE, item.id().toString());
         stack.set(VeiledItems.ITEM_DEFINITION, item.definitionId());
         stack.set(VeiledItems.ITEM_REVISION, item.revision());
+        if (item.kind() == ItemKind.FILM_BW || item.kind() == ItemKind.FILM_COLOR) {
+            stack.setCount(item.remainingUses());
+        }
+        int maximumUses = switch (item.kind()) {
+            case CROWBAR -> 5;
+            case LOCKPICK -> 10;
+            default -> 0;
+        };
+        if (maximumUses > 0) {
+            stack.set(net.minecraft.core.component.DataComponents.DAMAGE,
+                maximumUses - item.remainingUses());
+        }
         return stack;
     }
 
     public MatchItem validate(ItemStack stack, UUID matchId, ItemService items) {
-        IdentityResult result = inspect(stack, matchId, items);
+        IdentityResult result = inspectCurrent(stack, matchId, items);
         return result.identity() == StackIdentity.MATCH_ITEM ? result.item() : null;
     }
 

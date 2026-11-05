@@ -31,6 +31,9 @@
     "PrepareSpawnTaskTraceMixin"
   ],
   "client": [
+    "client.VoiceGeometryMixin",
+    "client.VoiceAudioDeviceMixin",
+    "client.VoiceSourceMixin",
     "client.LocatorBarMixin",
     "client.ObserverAvatarRenderMixin",
     "client.ObserverTeleportMixin",
@@ -42,7 +45,10 @@
     "client.VeiledTitleBackgroundMixin",
     "client.SlotPositionMixin",
     "client.SpyglassScrollMixin",
-    "client.SpyglassCameraMixin",
+      "client.SpyglassCameraMixin",
+    "client.CameraFlashKeyMixin",
+    "client.CameraCaptureMixin",
+    "client.GroundItemDropKeyMixin",
     "client.PointingNominationMixin",
     "client.PointingGlowColorMixin",
     "client.PlayerNameVisibilityMixin",

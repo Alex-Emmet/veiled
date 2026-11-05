@@ -1,92 +1,74 @@
 package net.methanium.veiled.game.economy;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.List;
-import net.methanium.veiled.game.item.ItemKind;
+import java.util.Objects;
 import net.methanium.veiled.game.item.ItemDefinitionRegistry;
+import net.methanium.veiled.game.item.ItemKind;
 
-public record EconomyConfig(int startingCoins, int minimumDailyIncome, int initialShopStockMultiplier,
-        int maximumPendingOrders, Map<ItemKind, Integer> prices, Map<ItemKind, StockPolicy> stockPolicies,
-        Map<String, ShopProduct> products) {
-    public EconomyConfig(int startingCoins, int minimumDailyIncome, int initialShopStockMultiplier,
-            int maximumPendingOrders, Map<ItemKind, Integer> prices) {
-        this(startingCoins, minimumDailyIncome, initialShopStockMultiplier, maximumPendingOrders, prices,
-            defaultStockPolicies(prices.keySet(), initialShopStockMultiplier), null);
-    }
-
-    public EconomyConfig(int startingCoins, int minimumDailyIncome, int initialShopStockMultiplier,
-            int maximumPendingOrders, Map<ItemKind, Integer> prices, Map<ItemKind, StockPolicy> stockPolicies) {
-        this(startingCoins, minimumDailyIncome, initialShopStockMultiplier, maximumPendingOrders, prices,
-            stockPolicies, null);
-    }
-
+public record EconomyConfig(int startingCoins, IncomePolicy income, ShopCatalogPolicy catalog,
+        int maximumPendingOrders, Map<String, ShopProduct> products) {
     public EconomyConfig {
-        if (startingCoins < 0 || minimumDailyIncome < 0 || initialShopStockMultiplier < 1
-                || maximumPendingOrders < 1) throw new IllegalArgumentException("Invalid economy configuration");
-        prices = Map.copyOf(prices);
-        stockPolicies = Map.copyOf(stockPolicies);
-        products = products == null ? productsFromLegacy(prices, stockPolicies) : Map.copyOf(products);
-        if (!stockPolicies.keySet().containsAll(prices.keySet())) {
-            throw new IllegalArgumentException("Every product needs a stock policy");
-        }
-        if (prices.values().stream().anyMatch(price -> price == null || price < 0)) {
-            throw new IllegalArgumentException("Item prices must be non-negative");
-        }
-        if (products.entrySet().stream().anyMatch(entry -> !entry.getKey().equals(entry.getValue().id())
-                || !entry.getValue().definitionId().startsWith("veiled:")
-                || entry.getValue().stockPolicy() == null || entry.getValue().offerPolicy() == null)) {
-            throw new IllegalArgumentException("Invalid shop product catalog");
-        }
-        Integer camera = prices.get(ItemKind.CAMERA);
-        Integer colorFilm = prices.get(ItemKind.FILM_COLOR);
-        if (camera == null || colorFilm == null) {
-            throw new IllegalArgumentException("Camera and color film prices are required");
-        }
-        if ((long) startingCoins + 5L * minimumDailyIncome < (long) camera + colorFilm) {
-            throw new IllegalArgumentException("Day-five camera affordability violated");
-        }
-    }
-
-    private static Map<ItemKind, StockPolicy> defaultStockPolicies(java.util.Set<ItemKind> kinds, int initial) {
-        java.util.EnumMap<ItemKind, StockPolicy> policies = new java.util.EnumMap<>(ItemKind.class);
-        for (ItemKind kind : kinds) policies.put(kind, new StockPolicy(initial, initial * 4, 1, 2));
-        return policies;
-    }
-
-    private static Map<String, ShopProduct> productsFromLegacy(Map<ItemKind, Integer> prices,
-            Map<ItemKind, StockPolicy> policies) {
+        if (startingCoins < 0 || maximumPendingOrders < 1) throw new IllegalArgumentException("Invalid economy configuration");
+        Objects.requireNonNull(income);
+        Objects.requireNonNull(catalog);
+        products = Map.copyOf(products);
+        if (products.isEmpty()) throw new IllegalArgumentException("Shop catalog cannot be empty");
         ItemDefinitionRegistry definitions = new ItemDefinitionRegistry();
-        var products = new java.util.LinkedHashMap<String, ShopProduct>();
-        for (var entry : prices.entrySet()) {
-            var definition = definitions.require(entry.getKey());
-            String id = definition.shopProductId();
-            if (id == null) continue;
-            products.put(id, new ShopProduct(id, definition.id(), definition.kind(), entry.getValue(),
-                policies.get(entry.getKey()), OfferPolicy.standard()));
+        for (var entry : products.entrySet()) {
+            ShopProduct product = entry.getValue();
+            if (!entry.getKey().equals(product.id())) throw new IllegalArgumentException("Shop product ID mismatch");
+            definitions.require(product.definitionId());
+            if (!product.alwaysOffered() && !catalog.groupWeights().containsKey(product.offerGroup())) {
+                throw new IllegalArgumentException("Missing offer group weight: " + product.offerGroup());
+            }
         }
-        return Map.copyOf(products);
     }
 
     public static EconomyConfig defaults() {
-        var prices = Map.<ItemKind, Integer>ofEntries(
-            Map.entry(ItemKind.NOTEBOOK, 25), Map.entry(ItemKind.SEAL, 10),
-            Map.entry(ItemKind.DOCUMENT_FOLDER, 45), Map.entry(ItemKind.CAMERA, 350),
-            Map.entry(ItemKind.FILM_BW, 30), Map.entry(ItemKind.FILM_COLOR, 40),
-            Map.entry(ItemKind.LENS, 65),
-            Map.entry(ItemKind.FLASHBULB, 15),
-            Map.entry(ItemKind.CROWBAR, 140), Map.entry(ItemKind.LOCKPICK, 75),
-            Map.entry(ItemKind.FINGERPRINT_POWDER, 35), Map.entry(ItemKind.LANTERN, 80));
-        var policies = defaultStockPolicies(prices.keySet(), 2);
-        var products = new java.util.LinkedHashMap<>(productsFromLegacy(prices, policies));
-        var lensStock = new StockPolicy(4, 8, 1, 2);
-        var lensDefinitions = new ItemDefinitionRegistry();
-        for (String definitionId : List.of("veiled:lens_telephoto", "veiled:lens_long")) {
-            var definition = lensDefinitions.require(definitionId);
-            int price = definitionId.endsWith("telephoto") ? 65 : 100;
-            String productId = definitionId;
-            products.put(productId, new ShopProduct(productId, definitionId, ItemKind.LENS, price,
-                lensStock, OfferPolicy.standard()));
+        var definitions = new ItemDefinitionRegistry();
+        var products = new LinkedHashMap<String, ShopProduct>();
+        var prices = Map.ofEntries(
+            Map.entry("notebook", 25), Map.entry("seal", 10), Map.entry("document_folder", 45),
+            Map.entry("camera", 350), Map.entry("camera_case", 120), Map.entry("film_bw", 30),
+            Map.entry("film_color", 40), Map.entry("flashbulb", 15), Map.entry("crowbar", 140),
+            Map.entry("lockpick", 75), Map.entry("fingerprint_powder", 35), Map.entry("lantern", 80),
+            Map.entry("telephoto", 65), Map.entry("long", 100));
+        var common = new StockPolicy(2, 0, 5, 8, 1, 3, 1);
+        var consumable = new StockPolicy(3, 1, 5, 12, 2, 5, 1);
+        var limited = new StockPolicy(1, 1, 5, 4, 0, 1, 3);
+        var rare = new StockPolicy(1, 0, 5, 2, 0, 1, 4);
+        for (var entry : prices.entrySet()) {
+            String id = entry.getKey();
+            String definitionId = switch (id) {
+                case "telephoto" -> "veiled:lens_telephoto";
+                case "long" -> "veiled:lens_long";
+                default -> "veiled:" + id;
+            };
+            ItemKind kind = definitions.require(definitionId).kind();
+            String group = switch (id) {
+                case "notebook", "seal", "document_folder" -> "documents";
+                case "camera", "film_bw", "film_color" -> "photography";
+                case "telephoto", "long" -> "lenses";
+                case "camera_case" -> "camera_accessories";
+                case "crowbar", "lockpick" -> "tools";
+                case "lantern" -> "lighting";
+                default -> "investigation";
+            };
+            boolean always = group.equals("documents") || group.equals("photography");
+            StockPolicy stock = switch (id) {
+                case "camera", "camera_case", "lantern" -> limited;
+                case "telephoto", "long", "crowbar", "lockpick" -> rare;
+                case "film_bw", "film_color", "flashbulb", "fingerprint_powder" -> consumable;
+                default -> common;
+            };
+            ShopPricePolicy price = id.equals("camera")
+                ? new ShopPricePolicy.DailyRange(350, -40, 40, 10)
+                : new ShopPricePolicy.Fixed(entry.getValue());
+            products.put(id, new ShopProduct(id, definitionId, kind, price, stock, group, always, 1, 1));
         }
-        return new EconomyConfig(20, 75, 2, 8, prices, policies, products);
+        return new EconomyConfig(500, IncomePolicy.standard(10), new ShopCatalogPolicy(3, Map.of(
+            "lenses", 1, "camera_accessories", 1, "tools", 1, "investigation", 1, "lighting", 1)),
+            8, products);
     }
 }

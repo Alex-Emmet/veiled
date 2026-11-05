@@ -11,10 +11,15 @@ final class HotbarLayout {
     static final int SLOT_Y = 3;
     static final int OFFHAND_FRAME_WIDTH = 29;
     static final int OFFHAND_FRAME_HEIGHT = 24;
+    static final int ARMOR_FRAME_WIDTH = 82;
+    static final int ARMOR_FRAME_HEIGHT = 22;
+    static final int ARMOR_SLOT_COUNT = 4;
+    // Visible space between the hotbar and each side inventory.
+    static final int SIDE_GAP = 8;
 
-    private static final int OFFHAND_FRAME_LEFT_X = -29;
+    private static final int OFFHAND_FRAME_LEFT_X = -30;
     private static final int OFFHAND_FRAME_RIGHT_X = WIDTH;
-    private static final int OFFHAND_SLOT_LEFT_X = -26;
+    private static final int OFFHAND_SLOT_LEFT_X = -27;
     private static final int OFFHAND_SLOT_RIGHT_X = WIDTH + 10;
 
     private HotbarLayout() {}
@@ -62,6 +67,36 @@ final class HotbarLayout {
         return -1;
     }
 
+    static int armorFrameX(HumanoidArm mainArm) {
+        return offhandOnLeft(mainArm) ? WIDTH + SIDE_GAP : -ARMOR_FRAME_WIDTH - SIDE_GAP;
+    }
+
+    static int armorFrameY() {
+        return 0;
+    }
+
+    static int armorSlotX(HumanoidArm mainArm, int equipmentIndex) {
+        if (equipmentIndex < 0 || equipmentIndex >= ARMOR_SLOT_COUNT) {
+            throw new IllegalArgumentException("Invalid armor equipment index: " + equipmentIndex);
+        }
+        // Boots are always nearest the hotbar.
+        int visualIndex = offhandOnLeft(mainArm) ? equipmentIndex : ARMOR_SLOT_COUNT - 1 - equipmentIndex;
+        return armorFrameX(mainArm) + SLOT_X + visualIndex * SLOT_SIZE;
+    }
+
+    static int armorSlotY() {
+        return SLOT_Y;
+    }
+
+    static int chromeLeft(HumanoidArm mainArm) {
+        return offhandOnLeft(mainArm) ? offhandFrameX(mainArm) : armorFrameX(mainArm);
+    }
+
+    static int chromeRight(HumanoidArm mainArm) {
+        return offhandOnLeft(mainArm) ? armorFrameX(mainArm) + ARMOR_FRAME_WIDTH
+            : offhandFrameX(mainArm) + OFFHAND_FRAME_WIDTH;
+    }
+
     static boolean containsInventoryChrome(
         double mouseX,
         double mouseY,
@@ -69,14 +104,19 @@ final class HotbarLayout {
         int hotbarY,
         HumanoidArm mainArm
     ) {
-        if (mouseX >= hotbarX - 1 && mouseX < hotbarX + WIDTH + 1
-                && mouseY >= hotbarY - 1 && mouseY < hotbarY + HEIGHT + 1) {
+        if (inside(mouseX, mouseY, hotbarX - 1, hotbarY - 1, WIDTH + 2, HEIGHT + 2)) {
             return true;
         }
 
-        int offhandX = hotbarX + offhandFrameX(mainArm);
-        int offhandY = hotbarY + offhandFrameY();
-        return mouseX >= offhandX && mouseX < offhandX + OFFHAND_FRAME_WIDTH
-            && mouseY >= offhandY && mouseY < offhandY + OFFHAND_FRAME_HEIGHT;
+        if (inside(mouseX, mouseY, hotbarX + offhandFrameX(mainArm), hotbarY + offhandFrameY(),
+                OFFHAND_FRAME_WIDTH, OFFHAND_FRAME_HEIGHT)) {
+            return true;
+        }
+        return inside(mouseX, mouseY, hotbarX + armorFrameX(mainArm), hotbarY + armorFrameY(),
+            ARMOR_FRAME_WIDTH, ARMOR_FRAME_HEIGHT);
+    }
+
+    private static boolean inside(double mouseX, double mouseY, int x, int y, int width, int height) {
+        return mouseX >= x && mouseX < x + width && mouseY >= y && mouseY < y + height;
     }
 }

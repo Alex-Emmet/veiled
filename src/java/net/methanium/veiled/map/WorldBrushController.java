@@ -12,25 +12,28 @@ import net.minecraft.server.level.ServerPlayer;
 
 /** Temporary traces never mutate the document until an explicitly authorized finish. */
 final class WorldBrushController {
+    private record BrushSample(double worldX, double feetY, double worldZ, MapPoint mapPoint) {}
     private static final class Trace {
         final UUID session;
         final MapPage page;
         final MapEditorAction.StartWorldBrush settings;
-        final PixelStroke stroke;
+        final ColoredPixelStroke stroke;
+        final CartographyBlockColorSampler sampler = new CartographyBlockColorSampler();
         final long revision;
-        MapPoint first, last;
+        BrushSample first, last;
         boolean recording = true;
         int samples;
         Trace(MapEditorSession session, MapPage page, MapEditorAction.StartWorldBrush settings) {
             this.session = session.sessionId(); this.page = page; this.settings = settings;
             revision = session.document().draftRevision();
-            stroke = new PixelStroke(page.width(), page.height(), settings.diameter(), settings.color());
+            stroke = new ColoredPixelStroke(page.width(), page.height(), settings.diameter());
         }
     }
     private final Map<UUID, Trace> traces = new HashMap<>();
     void start(ServerPlayer player, MapEditorSession session, MapEditorAction.StartWorldBrush settings) {
         if (traces.containsKey(player.getUUID())) throw new IllegalArgumentException("Finish or discard the active world brush first");
-        if (settings.color() >>> 24 != 255 || settings.minY() > settings.maxY()) throw new IllegalArgumentException("Invalid world brush settings");
+        if (settings.source() == CartographyPaintSource.MANUAL && settings.color() >>> 24 != 255 || settings.minY() > settings.maxY())
+            throw new IllegalArgumentException("Invalid world brush settings");
         var book = session.document().draft().cartography();
         if (book == null) throw CartographyValidator.invalid("pages");
         var page = CartographyEdits.requirePage(book, settings.pageId());
@@ -55,7 +58,8 @@ final class WorldBrushController {
                 requireUnchanged(session, trace);
                 if (command == MapEditorAction.ControlWorldBrush.Command.CLOSE && !trace.settings.outline())
                     throw new IllegalArgumentException("Only outline recordings can be closed");
-                if (command == MapEditorAction.ControlWorldBrush.Command.CLOSE && trace.first != null && trace.last != null) trace.stroke.segment(trace.last, trace.first);
+                 if (command == MapEditorAction.ControlWorldBrush.Command.CLOSE && trace.first != null && trace.last != null)
+                     addSegment(player, trace, trace.last, trace.first);
                 var spans = trace.stroke.spans(CartographyLimits.PIXEL_SPANS);
                 if (!spans.isEmpty()) commit.accept(new MapEditorAction.PaintMapPixels(trace.page.id(), spans));
                 traces.remove(player.getUUID()); publishEmpty(player, session.sessionId()); return;
@@ -77,9 +81,10 @@ final class WorldBrushController {
         if (session.document().draftRevision() != trace.revision) trace.recording = false;
         if (trace.recording) {
             try { sample(player, trace); }
-            catch (IllegalArgumentException failure) {
+            catch (RuntimeException failure) {
                 trace.recording = false;
-                player.sendSystemMessage(Component.literal(failure.getMessage()));
+                player.sendSystemMessage(failure instanceof net.methanium.veiled.server.VeiledOperationException operation
+                    ? operation.messages().getFirst() : Component.literal(failure.getMessage()));
             }
         }
         if (player.level().getServer().getTickCount() % 10 == 0) {
@@ -90,12 +95,26 @@ final class WorldBrushController {
     }
     private void sample(ServerPlayer player, Trace trace) {
         if (trace.settings.restrictY() && (player.getY() < trace.settings.minY() || player.getY() > trace.settings.maxY())) { trace.last = null; return; }
-        var point = trace.page.projection().project(player.getX(), player.getZ());
-        if (trace.last != null && Math.floor(trace.last.x()) == Math.floor(point.x()) && Math.floor(trace.last.y()) == Math.floor(point.y())) return;
+        var sample = new BrushSample(player.getX(), player.getBoundingBox().minY, player.getZ(), trace.page.projection().project(player.getX(), player.getZ()));
+        if (trace.last != null && Math.floor(trace.last.mapPoint().x()) == Math.floor(sample.mapPoint().x())
+                && Math.floor(trace.last.mapPoint().y()) == Math.floor(sample.mapPoint().y())) return;
         if (++trace.samples > 12000) throw new IllegalArgumentException("World brush sample limit reached. Finish or discard the trace.");
-        trace.stroke.segment(trace.last == null ? point : trace.last, point);
-        if (trace.first == null) trace.first = point;
-        trace.last = point;
+        BrushSample from = trace.last == null ? sample : trace.last;
+        addSegment(player, trace, from, sample);
+        if (trace.first == null) trace.first = sample;
+        trace.last = sample;
+    }
+    private void addSegment(ServerPlayer player, Trace trace, BrushSample from, BrushSample to) {
+        trace.stroke.segment(from.mapPoint(), to.mapPoint(), (cellX, cellY, t) -> {
+            var world = trace.page.projection().unproject(new MapPoint(cellX + 0.5, cellY + 0.5));
+            return switch (trace.settings.source()) {
+                case MANUAL -> trace.settings.color();
+                case SURFACE -> trace.sampler.sampleSurface((net.minecraft.server.level.ServerLevel) player.level(),
+                    net.minecraft.util.Mth.floor(world.x()), net.minecraft.util.Mth.floor(world.z()));
+                case BELOW_PLAYER -> trace.sampler.sampleBelow((net.minecraft.server.level.ServerLevel) player.level(), world.x(),
+                    from.feetY() + (to.feetY() - from.feetY()) * t, world.z());
+            };
+        });
     }
     private void publish(ServerPlayer player, Trace trace) {
         ServerPlayNetworking.send(player, new WorldBrushStatePayload(trace.session, trace.page.id(), trace.recording,

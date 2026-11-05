@@ -29,7 +29,10 @@ public final class MatchItemCoordinator {
             if (stack.isEmpty()) continue;
             var identity = stacks.inspect(stack, session.matchId().value(), session.items());
             if (identity.identity() == ItemStackAdapter.StackIdentity.OTHER_ITEM) {
-                if (!VeiledInventoryPolicy.allowedSlot(slot)) inventory.setItem(slot, ItemStack.EMPTY);
+                if (!VeiledInventoryPolicy.allowedSlot(slot)
+                        && !VeiledInventoryPolicy.compatibleArmor(player, slot, stack)) {
+                    inventory.setItem(slot, ItemStack.EMPTY);
+                }
                 continue;
             }
             if (identity.identity() == ItemStackAdapter.StackIdentity.INVALID_MATCH_ITEM) {
@@ -37,7 +40,8 @@ public final class MatchItemCoordinator {
                 continue;
             }
             MatchItem item = identity.item();
-            if (!(item.location() instanceof ItemLocation.Held held) || !held.playerId().equals(playerId)
+            if (!VeiledInventoryPolicy.allowedSlot(slot)
+                    || !(item.location() instanceof ItemLocation.Held held) || !held.playerId().equals(playerId)
                     || held.slot() != slot || !seenItems.add(item.id())) {
                 inventory.setItem(slot, ItemStack.EMPTY);
                 continue;
@@ -55,5 +59,48 @@ public final class MatchItemCoordinator {
             }
         }
         inventory.setChanged();
+        player.containerMenu.broadcastChanges();
+    }
+
+    public boolean refreshTransformedItem(GameSession session, MatchItem item) {
+        return switch (item.location()) {
+            case ItemLocation.Held held -> {
+                ServerPlayer player = host.player(held.playerId());
+                if (player == null) yield false;
+                reconcilePlayer(session, held.playerId());
+                ItemStack physical = player.getInventory().getItem(held.slot());
+                var represented = stacks.inspectCurrent(physical, session.matchId().value(), session.items());
+                yield represented.identity() == ItemStackAdapter.StackIdentity.MATCH_ITEM
+                    && represented.item().id().equals(item.id());
+            }
+            case ItemLocation.Cursor cursor -> refreshCursor(session, cursor, item);
+            case ItemLocation.Ground ground -> refreshGround(session, ground, item);
+            case ItemLocation.Delivery ignored -> true;
+            case ItemLocation.Contained ignored -> true;
+            default -> true;
+        };
+    }
+
+    private boolean refreshCursor(GameSession session, ItemLocation.Cursor cursor, MatchItem item) {
+        ServerPlayer player = host.player(cursor.playerId());
+        if (player == null || player.containerMenu.containerId != cursor.containerId()) return false;
+        ItemStack carried = player.containerMenu.getCarried();
+        if (!item.id().toString().equals(carried.get(net.methanium.veiled.item.VeiledItems.ITEM_INSTANCE))) {
+            return false;
+        }
+        player.containerMenu.setCarried(stacks.create(item));
+        player.containerMenu.broadcastChanges();
+        return true;
+    }
+
+    private boolean refreshGround(GameSession session, ItemLocation.Ground ground, MatchItem item) {
+        var entity = host.runtimeLevel().getEntity(ground.entityId());
+        if (!(entity instanceof net.minecraft.world.entity.item.ItemEntity itemEntity)) return false;
+        ItemStack current = itemEntity.getItem();
+        if (!item.id().toString().equals(current.get(net.methanium.veiled.item.VeiledItems.ITEM_INSTANCE))) {
+            return false;
+        }
+        itemEntity.setItem(stacks.create(item));
+        return true;
     }
 }
