@@ -13,7 +13,6 @@ public final class NominationPolicy {
     public enum Rejection {
         NOMINATOR_LIMIT_REACHED,
         NOMINEE_LIMIT_REACHED,
-        CONSECUTIVE_NOMINEE,
         PAIR_ALREADY_USED
     }
 
@@ -24,9 +23,6 @@ public final class NominationPolicy {
 
         long received = history.stream().filter(record -> record.nominee().equals(nominee)).count();
         if (received >= config.maxNominationsOfPlayer()) return Optional.of(Rejection.NOMINEE_LIMIT_REACHED);
-        if (!history.isEmpty() && history.getLast().nominee().equals(nominee)) {
-            return Optional.of(Rejection.CONSECUTIVE_NOMINEE);
-        }
         if (history.stream().anyMatch(record -> record.nominator().equals(nominator)
                 && record.nominee().equals(nominee))) {
             return Optional.of(Rejection.PAIR_ALREADY_USED);

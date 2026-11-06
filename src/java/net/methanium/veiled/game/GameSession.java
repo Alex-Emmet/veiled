@@ -341,8 +341,9 @@ public final class GameSession {
     public net.methanium.veiled.game.item.MorningItemResult beginMorningItems(int day) {
         Map<UUID, Boolean> incomeBonuses = new java.util.HashMap<>();
         for (GamePlayer player : players()) {
-            String roleId = player.role().startingDefinition().id();
-            incomeBonuses.put(player.id(), roleId.equals("burdener") || roleId.equals("instigator"));
+            var archetype = player.role().startingDefinition().archetype();
+            incomeBonuses.put(player.id(), archetype == net.methanium.veiled.game.role.RoleArchetype.BURDENER
+                || archetype == net.methanium.veiled.game.role.RoleArchetype.INSTIGATOR);
         }
         return itemSystems.beginMorning(day, currentTick(), incomeBonuses);
     }

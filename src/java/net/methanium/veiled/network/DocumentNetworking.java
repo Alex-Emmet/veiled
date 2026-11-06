@@ -27,7 +27,7 @@ public final class DocumentNetworking {
         ServerPlayNetworking.registerGlobalReceiver(RequestDocumentPayload.TYPE, (payload, context) -> {
             var player = context.player();
             try {
-                GameSession session = requireSession(context.server(), payload.matchId(), player.getUUID());
+                GameSession session = requirePhysicalSession(player, payload.matchId());
                 sendPage(player, session, payload.notebookId(), payload.page());
             } catch (RuntimeException failure) {
                 reportFailure(player, "request_document", failure);
@@ -36,7 +36,7 @@ public final class DocumentNetworking {
         ServerPlayNetworking.registerGlobalReceiver(EditDocumentPayload.TYPE, (payload, context) -> {
             var player = context.player();
             try {
-                GameSession session = requireSession(context.server(), payload.matchId(), player.getUUID());
+                GameSession session = requirePhysicalSession(player, payload.matchId());
                 session.itemOperations().editNotebookPage(player.getUUID(), payload.requestId(), payload.notebookId(),
                     payload.page(), payload.revision(), payload.text());
                 sendPage(player, session, payload.notebookId(), payload.page());
@@ -47,7 +47,7 @@ public final class DocumentNetworking {
         ServerPlayNetworking.registerGlobalReceiver(TearOutPagePayload.TYPE, (payload, context) -> {
             var player = context.player();
             try {
-                GameSession session = requireSession(context.server(), payload.matchId(), player.getUUID());
+                GameSession session = requirePhysicalSession(player, payload.matchId());
                 if (payload.destinationSlot() < 0 || payload.destinationSlot() >= 9
                         || !player.getInventory().getItem(payload.destinationSlot()).isEmpty()) {
                     throw new IllegalArgumentException("Tear-out destination is unavailable");
@@ -68,14 +68,23 @@ public final class DocumentNetworking {
 
     private static GameSession requireSession(net.minecraft.server.MinecraftServer server, UUID matchId, UUID playerId) {
         GameSession session = ServerRuntime.get(server).session();
-        if (session == null || !session.matchId().value().equals(matchId)
-                || !session.requireParticipant(playerId).alive()) throw new IllegalStateException("Match is not active");
+        if (session == null || !session.matchId().value().equals(matchId)) throw new IllegalStateException("Match is not active");
+        session.requireParticipant(playerId);
+        return session;
+    }
+
+    private static GameSession requirePhysicalSession(net.minecraft.server.level.ServerPlayer player, UUID matchId) {
+        var manager = ServerRuntime.get(player.level().getServer());
+        GameSession session = requireSession(player.level().getServer(), matchId, player.getUUID());
+        if (!net.methanium.veiled.server.item.MatchPhysicalAccess.participant(manager, session, player)) {
+            throw new IllegalStateException("Item interaction unavailable");
+        }
         return session;
     }
 
     public static void openNotebookPage(net.minecraft.server.level.ServerPlayer player,
             GameSession session, UUID notebookId, int page) {
-        requireSession(player.level().getServer(), session.matchId().value(), player.getUUID());
+        requirePhysicalSession(player, session.matchId().value());
         sendPage(player, session, notebookId, page);
     }
 

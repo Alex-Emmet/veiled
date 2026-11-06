@@ -52,6 +52,11 @@ public final class CameraViewfinderState {
     }
 
     public static boolean isAiming() { return aiming && controller != null; }
+    public static boolean isCameraUseActive(Minecraft client) {
+        return client.player != null && client.player.isUsingItem()
+            && net.methanium.veiled.item.VeiledItems.kind(client.player.getUseItem().getItem())
+                == net.methanium.veiled.game.item.ItemKind.CAMERA;
+    }
     public static boolean isPending(UUID requestId) {
         return requestId != null && requestId.equals(pendingRequestId);
     }
@@ -65,7 +70,7 @@ public final class CameraViewfinderState {
     }
 
     public static boolean shutter(Minecraft client) {
-        if (!isAiming() || controller.exposurePending()) return false;
+        if (controller == null || !isAiming(client) || controller.exposurePending()) return false;
         if (filmExposures < 1) {
             client.player.sendSystemMessage(Component.translatable("screen.veiled.camera.no_film"));
             return true;
@@ -201,7 +206,15 @@ public final class CameraViewfinderState {
             localCaptureFailed(timedOutRequest);
             ClientPhotographCapture.viewClientMessage("screen.veiled.camera.capture_failed");
         }
-        aiming = client.options.getCameraType().isFirstPerson() && client.options.keyUse.isDown();
+        aiming = isAiming(client);
+    }
+
+    private static boolean isAiming(Minecraft client) {
+        return client.player != null && client.options.getCameraType().isFirstPerson()
+            && client.getCameraEntity() == client.player
+            && client.player.isUsingItem()
+            && client.player.getUsedItemHand() == activeHand
+            && matchesStack(client.player.getUseItem(), controller.cameraId());
     }
 
     private static boolean holdsCamera(Minecraft client, UUID cameraId) {

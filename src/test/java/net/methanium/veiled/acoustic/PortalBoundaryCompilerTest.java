@@ -50,14 +50,21 @@ class PortalBoundaryCompilerTest {
             var topology = AcousticTopologyCompiler.compile(map(false), bounds, Map.of(), cells(facing));
             assertTrue(new AcousticMapValidator().validate(map(false), topology).valid());
             var room = topology.nightRooms().roomAt(BlockPos.ZERO);
+            var sides = net.methanium.veiled.acoustic.access.DoorRoomSides.resolve(topology, door);
             for (var pos : List.of(door, door.above())) {
                 assertEquals(Direction.EAST, topology.portalAt(pos).referenceFace());
-                assertEquals(room, topology.nightRooms().roomAt(pos));
-                assertFalse(topology.publishedGeometry().canCross(bounds.index(pos), bounds.index(pos.east()), Direction.EAST));
-                assertFalse(topology.publishedGeometry().canCross(bounds.index(pos.east()), bounds.index(pos), Direction.WEST));
+                var expected = topology.portalAt(pos).closedPanelFace() == Direction.EAST
+                    ? sides.interior() : sides.exterior();
+                assertEquals(expected, topology.nightRooms().roomAt(pos));
+                boolean blockedTowardEast = topology.portalAt(pos).closedPanelFace() == Direction.EAST;
+                assertEquals(!blockedTowardEast,
+                    topology.publishedGeometry().canCross(bounds.index(pos), bounds.index(pos.east()), Direction.EAST));
+                assertEquals(!blockedTowardEast,
+                    topology.publishedGeometry().canCross(bounds.index(pos.east()), bounds.index(pos), Direction.WEST));
             }
-            assertEquals(room, new PlayerRoomResolver().occupiedRoom(door, door.above(), topology));
-            assertTrue(NightMovementBoundary.segmentStaysInRoom(topology, Vec3.atCenterOf(BlockPos.ZERO), Vec3.atCenterOf(door), room));
+            assertEquals(topology.nightRooms().roomAt(door), new PlayerRoomResolver().occupiedRoom(door, door.above(), topology));
+            assertEquals(topology.nightRooms().roomAt(door).equals(room),
+                NightMovementBoundary.segmentStaysInRoom(topology, Vec3.atCenterOf(BlockPos.ZERO), Vec3.atCenterOf(door), room));
             assertFalse(NightMovementBoundary.segmentStaysInRoom(topology, Vec3.atCenterOf(door), Vec3.atCenterOf(door.east()), room));
             var bytes = new java.io.ByteArrayOutputStream();
             AcousticTopologyCodec.write(bytes, topology);
@@ -132,10 +139,13 @@ class PortalBoundaryCompilerTest {
             var topology = AcousticTopologyCompiler.compile(map, area, Map.of(), cells);
             assertTrue(new AcousticMapValidator().validate(map, topology).valid());
             var inside = topology.nightRooms().roomAt(BlockPos.ZERO.south());
+            var sides = net.methanium.veiled.acoustic.access.DoorRoomSides.resolve(topology, BlockPos.ZERO);
             for (var pos : List.of(BlockPos.ZERO, BlockPos.ZERO.above())) {
                 assertFalse(topology.portalAt(pos).decorative());
                 assertEquals(Direction.NORTH, topology.portalAt(pos).referenceFace());
-                assertEquals(inside, topology.nightRooms().roomAt(pos));
+                var expected = topology.portalAt(pos).closedPanelFace() == topology.portalAt(pos).referenceFace()
+                    ? sides.interior() : sides.exterior();
+                assertEquals(expected, topology.nightRooms().roomAt(pos));
                 assertNotEquals(inside, topology.nightRooms().roomAt(pos.east()));
                 assertFalse(topology.publishedGeometry().canCross(area.index(pos), area.index(pos.east()), Direction.EAST));
             }
@@ -165,12 +175,16 @@ class PortalBoundaryCompilerTest {
             var topology = AcousticTopologyCompiler.compile(map, bounds, Map.of(), cells(facing));
             assertTrue(new AcousticMapValidator().validate(map, topology).valid());
             var left = topology.nightRooms().roomAt(BlockPos.ZERO);
+            var sides = net.methanium.veiled.acoustic.access.DoorRoomSides.resolve(topology, door);
             var right = topology.nightRooms().roomAt(new BlockPos(2, 0, 0));
             assertNotEquals(left, right);
             for (var pos : List.of(door, door.above())) {
                 assertEquals(Direction.EAST, topology.portalAt(pos).referenceFace());
-                assertEquals(left, topology.nightRooms().roomAt(pos));
-                assertFalse(topology.publishedGeometry().canCross(
+                var expected = topology.portalAt(pos).closedPanelFace() == topology.portalAt(pos).referenceFace()
+                    ? sides.interior() : sides.exterior();
+                assertEquals(expected, topology.nightRooms().roomAt(pos));
+                boolean blockedTowardEast = topology.portalAt(pos).closedPanelFace() == Direction.EAST;
+                assertEquals(!blockedTowardEast, topology.publishedGeometry().canCross(
                     bounds.index(pos), bounds.index(pos.east()), Direction.EAST));
             }
         }
@@ -209,12 +223,15 @@ class PortalBoundaryCompilerTest {
             assertTrue(new AcousticMapValidator().validate(map, topology).valid(), facing.toString());
             var inside = topology.nightRooms().roomAt(BlockPos.ZERO.west());
             var outside = topology.nightRooms().roomAt(BlockPos.ZERO.east());
+            var sides = net.methanium.veiled.acoustic.access.DoorRoomSides.resolve(topology, BlockPos.ZERO);
             assertNotNull(inside);
             assertNotNull(outside);
             assertNotEquals(inside, outside);
             for (var pos : List.of(BlockPos.ZERO, BlockPos.ZERO.above())) {
                 assertEquals(Direction.EAST, topology.portalAt(pos).referenceFace());
-                assertEquals(inside, topology.nightRooms().roomAt(pos));
+                var expected = topology.portalAt(pos).closedPanelFace() == topology.portalAt(pos).referenceFace()
+                    ? sides.interior() : sides.exterior();
+                assertEquals(expected, topology.nightRooms().roomAt(pos));
             }
             for (int y = 0; y <= 1; y++) for (int z : new int[]{-1, 1}) {
                 var pos = new BlockPos(0, y, z);

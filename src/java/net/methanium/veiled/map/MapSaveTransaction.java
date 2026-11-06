@@ -1,7 +1,12 @@
 package net.methanium.veiled.map;
 
 public record MapSaveTransaction(String mapId, String templateId, long targetRevision,
-        MapDefinition targetDefinition, SaveKind kind, Stage stage, boolean navigationRequired, PublicationRequirements requirements) {
+        MapDefinition targetDefinition, SaveKind kind, Stage stage, boolean navigationRequired,
+        PublicationRequirements requirements, String recoveryId) {
+    public MapSaveTransaction(String mapId, String templateId, long targetRevision, MapDefinition targetDefinition,
+            SaveKind kind, Stage stage, boolean navigationRequired, PublicationRequirements requirements) {
+        this(mapId, templateId, targetRevision, targetDefinition, kind, stage, navigationRequired, requirements, null);
+    }
     public MapSaveTransaction(String mapId, String templateId, long targetRevision, MapDefinition definition,
             SaveKind kind, Stage stage, boolean navigationRequired) {
         this(mapId, templateId, targetRevision, definition, kind, stage, navigationRequired, null);
@@ -25,6 +30,12 @@ public record MapSaveTransaction(String mapId, String templateId, long targetRev
     }
 
     public MapSaveTransaction withStage(Stage value) {
-        return new MapSaveTransaction(mapId, templateId, targetRevision, targetDefinition, kind, value, navigationRequired, requirements);
+        return new MapSaveTransaction(mapId, templateId, targetRevision, targetDefinition, kind, value,
+            navigationRequired, requirements, recoveryId);
+    }
+
+    public MapSaveTransaction withRecoveryId(String value) {
+        return new MapSaveTransaction(mapId, templateId, targetRevision, targetDefinition, kind, stage,
+            navigationRequired, requirements, value);
     }
 }

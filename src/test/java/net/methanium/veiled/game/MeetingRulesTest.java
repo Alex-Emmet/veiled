@@ -62,9 +62,9 @@ class MeetingRulesTest {
     }
 
     @Test
-    void sameNomineeCannotBeNominatedConsecutively() {
+    void sameNomineeCanBeNominatedConsecutively() {
         nominateAndFinishVote(0, 1);
-        assertRejectedNomination(2, 1, "NOMINATION_CONSECUTIVE_NOMINEE");
+        session.nominate(id(2), id(1));
     }
 
     @Test
@@ -151,11 +151,11 @@ class MeetingRulesTest {
     }
 
     @Test
-    void rejectedHistoricalNominationDoesNotCancelEarlyEnd() {
+    void consecutiveNominationCancelsEarlyEnd() {
         nominateAndFinishVote(0, 1);
         session.callEarlyEnd(id(2));
-        assertRejectedNomination(2, 1, "NOMINATION_CONSECUTIVE_NOMINEE");
-        assertTrue(session.meeting().earlyEndVoteActive());
+        session.nominate(id(2), id(1));
+        assertFalse(session.meeting().earlyEndVoteActive());
     }
 
     @Test

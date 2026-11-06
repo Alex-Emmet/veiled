@@ -19,10 +19,17 @@ public final class WorldTemplateStore {
     }
     public WorldTemplateStore matchVariants() { return new WorldTemplateStore(root.resolveSibling("match-templates")); }
 
+    public Path recoveryDirectory(String recoveryId) {
+        if (recoveryId == null || !recoveryId.matches("[a-f0-9-]+")) throw new IllegalArgumentException("Invalid recovery ID");
+        return root.resolve("recovery").resolve("abandoned").resolve(recoveryId);
+    }
+
     public boolean exists(String id, long revision) {
         Path path = revisionPath(id, revision);
         return Files.isDirectory(path.resolve("dimension")) && Files.isRegularFile(path.resolve("stem"));
     }
+
+    public boolean hasRevisionDirectory(String id) { return Files.isDirectory(revisionsRoot(id)); }
 
     public boolean hasManifest(String id, long revision) {
         return Files.exists(revisionPath(id, revision).resolve("manifest.json"), java.nio.file.LinkOption.NOFOLLOW_LINKS);
@@ -65,6 +72,7 @@ public final class WorldTemplateStore {
             if (!Files.isDirectory(sourceDimension.resolve("region"))) {
                 throw new IllegalArgumentException("Runtime contains no region data");
             }
+            requireRegionData(sourceDimension);
             DurableFiles.createDirectories(staging);
             FileTreeOps.copyTree(sourceDimension, staging.resolve("dimension"), cancelled);
             Files.writeString(staging.resolve("stem"), stemSourceId);
@@ -90,20 +98,119 @@ public final class WorldTemplateStore {
         }
     }
 
+    private static void requireRegionData(Path dimension) throws IOException {
+        Path region = dimension.resolve("region");
+        if (!Files.isDirectory(region)) throw new IOException("Template has no region directory");
+        try (var files = Files.list(region)) {
+            boolean found;
+            try {
+                found = files.anyMatch(path -> {
+                    try {
+                        return Files.isRegularFile(path) && path.getFileName().toString().endsWith(".mca")
+                            && Files.size(path) > 0;
+                    } catch (IOException failure) {
+                        throw new java.io.UncheckedIOException(failure);
+                    }
+                });
+            } catch (java.io.UncheckedIOException failure) {
+                throw failure.getCause();
+            }
+            if (!found) throw new IOException("Template contains no nonempty region files");
+        }
+    }
+
     public void cleanupOrphanedStaging() {
         if (!Files.isDirectory(root)) return;
         try (var entries = Files.walk(root, 3)) {
             for (var path : entries.filter(path -> path.getFileName().toString().matches("[0-9]+\\.staging-.*")).toList()) {
-                if (!activeStaging.contains(path)) deleteTree(path);
+                if (activeStaging.contains(path)) continue;
+                try { quarantineStaging(path); }
+                catch (IOException failure) {
+                    net.methanium.veiled.Veiled.LOGGER.error(
+                        "Could not quarantine interrupted template staging directory {}; it was retained", path, failure);
+                }
             }
         } catch (IOException failure) {
-            throw new IllegalStateException("Could not clean abandoned template staging directories", failure);
+            net.methanium.veiled.Veiled.LOGGER.error(
+                "Could not inspect interrupted template staging directories under {}; they were retained", root, failure);
         }
+    }
+
+    private void quarantineStaging(Path staging) throws IOException {
+        Path revisions = staging.getParent();
+        Path encodedTemplate = revisions == null ? null : revisions.getParent();
+        if (encodedTemplate == null || !encodedTemplate.getParent().equals(root)) return;
+        String templateId;
+        try {
+            templateId = new String(java.util.Base64.getUrlDecoder().decode(encodedTemplate.getFileName().toString()),
+                java.nio.charset.StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException malformedId) {
+            templateId = encodedTemplate.getFileName().toString();
+        }
+        String name = staging.getFileName().toString();
+        String revision = name.substring(0, name.indexOf(".staging-"));
+        Path recovery = root.resolve("recovery").resolve("staging")
+            .resolve(encodedTemplate.getFileName().toString()).resolve(name);
+        if (Files.exists(recovery)) return;
+        var reason = new com.google.gson.JsonObject();
+        reason.addProperty("templateId", templateId);
+        reason.addProperty("revision", revision);
+        reason.addProperty("originalPath", staging.toString());
+        reason.addProperty("reason", "Interrupted template publication");
+        Path marker = staging.resolve("recovery.json");
+        Files.writeString(marker, new com.google.gson.Gson().toJson(reason),
+            java.nio.charset.StandardCharsets.UTF_8);
+        DurableFiles.forceFile(marker);
+        DurableFiles.forceDirectory(staging);
+        DurableFiles.createDirectories(recovery.getParent());
+        try {
+            Files.move(staging, recovery, StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.nio.file.AtomicMoveNotSupportedException unsupported) {
+            Files.move(staging, recovery);
+        }
+        DurableFiles.forceDirectory(recovery.getParent());
+        DurableFiles.forceDirectory(revisions);
     }
 
     public void delete(String id, long revision) {
         try { deleteTree(revisionPath(id, revision)); }
         catch (IOException exception) { throw new IllegalStateException("Could not delete template revision " + id + "@" + revision, exception); }
+    }
+
+    public void quarantine(String id, long revision, Path destination) {
+        moveToRecovery(revisionPath(id, revision), destination);
+    }
+
+    private static void moveToRecovery(Path source, Path destination) {
+        try {
+            if (!Files.exists(source)) {
+                if (Files.exists(destination)) {
+                    DurableFiles.forceDirectory(destination.getParent());
+                    DurableFiles.forceDirectory(source.getParent());
+                    removeEmptyRevisionDirectory(source.getParent());
+                }
+                return;
+            }
+            if (Files.exists(destination)) throw new IOException("Recovery destination already exists: " + destination);
+            DurableFiles.createDirectories(destination.getParent());
+            try {
+                Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE);
+            } catch (java.nio.file.AtomicMoveNotSupportedException ignored) {
+                Files.move(source, destination);
+            }
+            DurableFiles.forceDirectory(destination.getParent());
+            DurableFiles.forceDirectory(source.getParent());
+            removeEmptyRevisionDirectory(source.getParent());
+        } catch (IOException failure) {
+            throw new IllegalStateException("Could not quarantine template artifact " + source, failure);
+        }
+    }
+
+    private static void removeEmptyRevisionDirectory(Path directory) throws IOException {
+        try {
+            if (Files.deleteIfExists(directory)) DurableFiles.forceDirectory(directory.getParent());
+        }
+        catch (java.nio.file.DirectoryNotEmptyException ignored) { }
     }
 
     public Set<Long> revisions(String id) {

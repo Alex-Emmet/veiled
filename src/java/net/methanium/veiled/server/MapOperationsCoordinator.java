@@ -21,7 +21,10 @@ final class MapOperationsCoordinator {
     }
 
     boolean canOpenMapEditor(MapDefinition map) {
-        return hasUsableMapWorld(map);
+        return map != null
+            && !net.methanium.veiled.map.MapDefinitionMigration.isLegacyWorldReference(map)
+            && manager.worldHost.templateState(map, net.methanium.veiled.world.WorldPurpose.EDIT)
+                == net.methanium.veiled.world.WorldState.AVAILABLE;
     }
 
     boolean hasDeferredMapCleanup() {
@@ -78,6 +81,7 @@ final class MapOperationsCoordinator {
 
     void createMapEditor(ServerPlayer editor, String mapId, double radius) {
         requireNoMapPreview(editor);
+        requireUnusedMapId(mapId);
         manager.editorWorlds.create(editor, mapId, radius);
     }
 
@@ -87,18 +91,35 @@ final class MapOperationsCoordinator {
         if (path.isAbsolute() || path.normalize().startsWith("..")) {
             throw new IllegalArgumentException("Use a world directory inside the server folder");
         }
+        requireUnusedMapId(mapId);
         manager.editorWorlds.create(editor, mapId, radius,
             new net.methanium.veiled.world.WorldSource.Directory(path, "minecraft:overworld"));
     }
 
     void cloneMapEditor(ServerPlayer editor, String mapId, String dimension, double radius) {
         requireNoMapPreview(editor);
+        requireUnusedMapId(mapId);
         manager.editorWorlds.create(editor, mapId, radius, new net.methanium.veiled.world.WorldSource.ExistingLevel(dimension));
     }
 
     void forkMap(ServerPlayer editor, String sourceId, String targetId) {
         requireNoMapPreview(editor);
+        requireUnusedMapId(targetId);
         manager.editorWorlds.cloneMap(editor, sourceId, targetId);
+    }
+
+    private void requireUnusedMapId(String id) {
+        boolean deletionPending = manager.deletionTransactions.loadAll().stream()
+            .anyMatch(transaction -> transaction.mapId().equals(id) || transaction.templateId().equals(id));
+        boolean savePending = manager.mapSaveTransactions.hasTransactionForTemplate(id);
+        if (manager.templateStore.hasRevisionDirectory(id)
+                || manager.templateStore.matchVariants().hasRevisionDirectory(id)
+                || manager.acousticArtifacts.hasRevisions(id)
+                || manager.acousticArtifacts.navigationArtifacts().hasRevisions(id)
+                || manager.mapSaveTransactions.hasAbandonedTemplate(id)
+                || deletionPending || savePending) {
+            throw VeiledOperationException.translated("error.veiled.map.duplicate_id", id);
+        }
     }
 
     java.util.concurrent.CompletableFuture<Void> saveMapEditor(ServerPlayer editor) {
@@ -153,10 +174,20 @@ final class MapOperationsCoordinator {
             throw VeiledOperationException.translated("error.veiled.map.reload_blocked_while_editing");
         }
         manager.maps.reload();
-        if (manager.configuration.waitingConfig.mapId() != null) {
-            manager.configuration.resolveGameConfig(manager.maps.require(manager.configuration.waitingConfig.mapId()), manager.configuration.waitingConfig.gameOverrides());
-            manager.configuration.gameSettingsChanged();
+        String selectedId = manager.configuration.waitingConfig.mapId();
+        if (selectedId != null) {
+            MapDefinition selected = manager.maps.get(selectedId);
+            if (selected == null) {
+                net.methanium.veiled.Veiled.LOGGER.warn("Map '{}' remains selected but unavailable", selectedId);
+            } else {
+                try {
+                    manager.configuration.resolveGameConfig(selected, manager.configuration.waitingConfig.gameOverrides());
+                } catch (RuntimeException failure) {
+                    net.methanium.veiled.Veiled.LOGGER.warn("Selected map '{}' has invalid settings", selectedId, failure);
+                }
+            }
         }
+        manager.configuration.gameSettingsChanged();
     }
 
     boolean canReloadMaps() {
@@ -182,12 +213,46 @@ final class MapOperationsCoordinator {
             throw VeiledOperationException.translated("error.veiled.map.close_editors_before_delete");
         }
         if (manager.maps.templateUsedByOtherMap(map.worldTemplateId(), id)) throw VeiledOperationException.translated("error.veiled.map.template_shared");
-        for (long revision : manager.templateStore.revisions(map.worldTemplateId())) {
-            manager.templateStore.delete(map.worldTemplateId(), revision);
-            manager.acousticArtifacts.delete(map.worldTemplateId(), revision);
-            manager.worldHost.invalidatePublishedAcoustics(map.worldTemplateId(), revision);
+        if (!manager.maps.loadProblems().isEmpty()) {
+            throw new IllegalStateException("Resolve map-loading problems before deleting artifacts");
         }
-        manager.maps.delete(id);
+        String templateId = map.worldTemplateId();
+        if (manager.mapSaveTransactions.hasTransactionForTemplate(templateId)) {
+            throw new IllegalStateException("Resolve map-save transactions before deleting artifacts");
+        }
+        var revisionSet = new java.util.TreeSet<Long>(manager.templateStore.revisions(templateId));
+        revisionSet.addAll(manager.templateStore.matchVariants().revisions(templateId));
+        revisionSet.addAll(manager.acousticArtifacts.revisions(templateId));
+        revisionSet.addAll(manager.acousticArtifacts.navigationArtifacts().revisions(templateId));
+        var revisions = java.util.Set.copyOf(revisionSet);
+        String quarantineId = java.util.UUID.randomUUID().toString();
+        var deletion = new net.methanium.veiled.map.MapDeletionTransaction(id, templateId,
+            revisions.stream().sorted().toList(), net.methanium.veiled.map.MapDeletionTransaction.Stage.PREPARED,
+            quarantineId);
+        manager.deletionTransactions.save(deletion);
+        manager.maps.delete(id, quarantineId);
+        deletion = new net.methanium.veiled.map.MapDeletionTransaction(id, templateId,
+            revisions.stream().sorted().toList(), net.methanium.veiled.map.MapDeletionTransaction.Stage.METADATA_REMOVED,
+            quarantineId);
+        manager.deletionTransactions.save(deletion);
+        boolean cleanupFailed = false;
+        for (long revision : revisions) {
+            try {
+                manager.templateStore.delete(templateId, revision);
+                manager.templateStore.matchVariants().delete(templateId, revision);
+                manager.acousticArtifacts.delete(templateId, revision);
+                manager.acousticArtifacts.navigationArtifacts().delete(templateId, revision);
+                manager.worldHost.invalidatePublishedAcoustics(templateId, revision);
+            } catch (RuntimeException failure) {
+                cleanupFailed = true;
+                net.methanium.veiled.Veiled.LOGGER.error(
+                    "Map {} was deleted, but artifact cleanup failed for {}@{}", id, templateId, revision, failure);
+            }
+        }
+        if (!cleanupFailed) {
+            manager.maps.removeDeletionQuarantine(id, quarantineId);
+            manager.deletionTransactions.delete(id);
+        }
     }
 
     boolean canMigrateMapWorldNow() {

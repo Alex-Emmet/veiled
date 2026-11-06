@@ -92,7 +92,7 @@ public class AcousticClassifierTest {
             for (var state : block.getStateDefinition().getPossibleStates()) {
                 assertEquals(AcousticCellType.AIR, classifier.classify(state));
                 assertNull(AcousticClassifier.portalKind(state));
-                assertFalse(net.methanium.veiled.server.PlayerRestrictionHooks.requiresPortalAuthorization(state));
+                assertTrue(net.methanium.veiled.server.PlayerRestrictionHooks.requiresPortalAuthorization(state));
             }
         }
     }

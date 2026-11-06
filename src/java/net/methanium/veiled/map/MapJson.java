@@ -37,6 +37,15 @@ public final class MapJson {
             })
             .registerTypeAdapter(ShopPricePolicy.class, (JsonDeserializer<ShopPricePolicy>) (json, type, context) -> {
                 var value = json.getAsJsonObject();
+                if (!value.has("type") && value.has("amount")) {
+                    return context.deserialize(value, ShopPricePolicy.Fixed.class);
+                }
+                if (!value.has("type") && value.has("base")) {
+                    return context.deserialize(value, ShopPricePolicy.DailyRange.class);
+                }
+                if (!value.has("type") || !value.get("type").isJsonPrimitive()) {
+                    throw new JsonParseException("Missing shop price policy type");
+                }
                 return switch (value.get("type").getAsString()) {
                     case "fixed" -> context.deserialize(value, ShopPricePolicy.Fixed.class);
                     case "daily_range" -> context.deserialize(value, ShopPricePolicy.DailyRange.class);

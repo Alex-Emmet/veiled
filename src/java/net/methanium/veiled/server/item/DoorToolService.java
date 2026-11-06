@@ -20,7 +20,9 @@ public final class DoorToolService {
         var stack = player.getItemInHand(hand);
         ItemKind kind = net.methanium.veiled.item.VeiledItems.kind(stack.getItem());
         if (kind != ItemKind.CROWBAR && kind != ItemKind.LOCKPICK) return InteractionResult.PASS;
-        if (session == null || session.finished() || matchLevel != level || player.level() != level
+        var manager = net.methanium.veiled.server.ServerRuntime.get(level.getServer());
+        if (!MatchPhysicalAccess.participant(manager, session, player)
+                || matchLevel != level || player.level() != level
                 || portalStates == null || portalAccess == null) return InteractionResult.PASS;
         if (session.phase() != MatchPhase.FREE_DAY) return InteractionResult.FAIL;
 

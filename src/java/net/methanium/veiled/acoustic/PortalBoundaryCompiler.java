@@ -50,7 +50,7 @@ final class PortalBoundaryCompiler {
                 boolean boundary = frontRoom != null && backRoom != null && !frontRoom.equals(backRoom);
                 portals.set(i, new PortalDescriptor(pos, portal.kind(), portal.referenceFace(), portal.medium(),
                     portal.doorHalf(), boundary ? PortalDescriptor.Classification.BOUNDARY
-                        : PortalDescriptor.Classification.DECORATIVE));
+                        : PortalDescriptor.Classification.DECORATIVE, portal.closedPanelFace()));
                 continue;
             }
             BlockPos reference = portal.kind() == PortalKind.DOOR
@@ -71,7 +71,8 @@ final class PortalBoundaryCompiler {
                 boundary = isBoundary(pos, face, separated);
             }
             portals.set(i, new PortalDescriptor(pos, portal.kind(), face, portal.medium(), portal.doorHalf(),
-                    boundary ? PortalDescriptor.Classification.BOUNDARY : PortalDescriptor.Classification.DECORATIVE));
+                    boundary ? PortalDescriptor.Classification.BOUNDARY : PortalDescriptor.Classification.DECORATIVE,
+                    portal.closedPanelFace()));
         }
     }
 
@@ -86,20 +87,26 @@ final class PortalBoundaryCompiler {
         for (int i = 0; i < portals.size(); i++) {
             var portal = portals.get(i);
             if (portal.decorative()) continue;
-            var inside = rooms.roomAt(portal.position());
-            var outside = rooms.roomAt(portal.position().relative(portal.referenceFace()));
-            if (inside == null || !inside.equals(outside)) continue;
             if (portal.kind() == PortalKind.DOOR) {
-                var otherPos = portal.doorHalf() == DoubleBlockHalf.UPPER ? portal.position().below() : portal.position().above();
-                var otherInside = rooms.roomAt(otherPos);
-                var otherOutside = rooms.roomAt(otherPos.relative(portal.referenceFace()));
-                if (otherInside == null || !otherInside.equals(otherOutside)) continue;
+                BlockPos lower = portal.doorHalf() == DoubleBlockHalf.UPPER ? portal.position().below() : portal.position();
+                BlockPos upper = lower.above();
+                if (!sameRoomAcrossBoundary(portal, rooms, lower) || !sameRoomAcrossBoundary(portal, rooms, upper)) continue;
+            } else {
+                var inside = rooms.roomAt(portal.position());
+                var outside = rooms.roomAt(portal.position().relative(portal.referenceFace()));
+                if (inside == null || !inside.equals(outside)) continue;
             }
             portals.set(i, new PortalDescriptor(portal.position(), portal.kind(), portal.referenceFace(),
-                portal.medium(), portal.doorHalf(), PortalDescriptor.Classification.DECORATIVE));
+                portal.medium(), portal.doorHalf(), PortalDescriptor.Classification.DECORATIVE, portal.closedPanelFace()));
             changed = true;
         }
         return changed;
+    }
+
+    private static boolean sameRoomAcrossBoundary(PortalDescriptor portal, NightRoomIndex rooms, BlockPos pos) {
+        var interior = rooms.roomAt(pos.relative(portal.referenceFace().getOpposite()));
+        var outside = rooms.roomAt(pos.relative(portal.referenceFace()));
+        return interior != null && interior.equals(outside);
     }
 
     private static List<BoundaryCandidate> candidates(BlockPos reference, NightRoomIndex separated,

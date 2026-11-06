@@ -18,14 +18,14 @@ public final class LanternNetworking {
             InteractionHand hand, net.minecraft.world.phys.BlockHitResult hit) {
         var manager = ServerRuntime.get(level.getServer());
         var session = manager.session();
-        if (session == null || session.findPlayer(player.getUUID()) == null) return InteractionResult.PASS;
+        if (session == null || !net.methanium.veiled.server.item.MatchPhysicalAccess.participant(manager, session, player)) return InteractionResult.PASS;
         var clicked = hit.getBlockPos();
         if (level.getBlockState(clicked).is(net.methanium.veiled.block.VeiledBlocks.LANTERN)) {
             return pickUp(player, level, clicked, session);
         }
         ItemStack stack = player.getItemInHand(hand);
         if (net.methanium.veiled.item.VeiledItems.kind(stack.getItem()) != ItemKind.LANTERN) return InteractionResult.PASS;
-        if (!session.requireParticipant(player.getUUID()).alive() || session.phase() != MatchPhase.FREE_DAY) {
+        if (!net.methanium.veiled.server.item.MatchPhysicalAccess.duringFreeDay(manager, session, player)) {
             return InteractionResult.FAIL;
         }
         int slot = hand == InteractionHand.MAIN_HAND
@@ -59,7 +59,8 @@ public final class LanternNetworking {
 
     private static InteractionResult pickUp(ServerPlayer player, net.minecraft.server.level.ServerLevel level,
             net.minecraft.core.BlockPos position, net.methanium.veiled.game.GameSession session) {
-        if (!session.requireParticipant(player.getUUID()).alive() || session.phase() != MatchPhase.FREE_DAY) {
+        if (!net.methanium.veiled.server.item.MatchPhysicalAccess.duringFreeDay(
+                ServerRuntime.get(level.getServer()), session, player)) {
             return InteractionResult.FAIL;
         }
         var location = placed(level, position);

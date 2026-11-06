@@ -42,8 +42,12 @@ public final class ShopNetworking {
         ServerPlayNetworking.registerGlobalReceiver(RequestShopViewPayload.TYPE, (payload, context) -> {
             var player = context.player();
             try {
-                GameSession session = ServerRuntime.get(context.server()).session();
-                requireLivingParticipant(session, payload.matchId(), player.getUUID());
+                var manager = ServerRuntime.get(context.server());
+                GameSession session = manager.session();
+                requireParticipant(session, payload.matchId(), player.getUUID());
+                if (!net.methanium.veiled.server.item.MatchPhysicalAccess.canShop(manager, session, player)) {
+                    throw new ShopPurchaseException(ShopFailureCode.SHOP_UNAVAILABLE);
+                }
                 requireActiveShop(session);
                 ServerPlayNetworking.send(player, view(session, player.getUUID(), payload.openRequestId()));
             } catch (RuntimeException failure) { reportFailure(player, "request_shop_view", failure); }
@@ -51,9 +55,11 @@ public final class ShopNetworking {
         ServerPlayNetworking.registerGlobalReceiver(PlaceShopOrderPayload.TYPE, (payload, context) -> {
             var player = context.player();
             try {
-                GameSession session = ServerRuntime.get(context.server()).session();
+                var manager = ServerRuntime.get(context.server());
+                GameSession session = manager.session();
                 requireParticipant(session, payload.matchId(), player.getUUID());
-                boolean eligibleToBuy = activeShop(session) && session.requireParticipant(player.getUUID()).alive();
+                boolean eligibleToBuy = net.methanium.veiled.server.item.MatchPhysicalAccess.canShop(manager, session, player)
+                    && activeShop(session);
                 ShopReceipt receipt = session.shop().placeOrder(player.getUUID(), payload.requestId(), payload.productId(),
                     session.round(), eligibleToBuy, payload.expectedPrice());
                 ShopResultCode outcome = switch (receipt.status()) {
@@ -89,10 +95,6 @@ public final class ShopNetworking {
     private static void requireParticipant(GameSession session, UUID matchId, UUID playerId) {
         if (session == null || !session.matchId().value().equals(matchId)) throw new IllegalStateException("Match is not active");
         session.requireParticipant(playerId);
-    }
-    private static void requireLivingParticipant(GameSession session, UUID matchId, UUID playerId) {
-        requireParticipant(session, matchId, playerId);
-        if (!session.requireParticipant(playerId).alive()) throw new ShopPurchaseException(ShopFailureCode.SHOP_UNAVAILABLE);
     }
     private static void requireActiveShop(GameSession session) {
         if (!activeShop(session)) throw new ShopPurchaseException(ShopFailureCode.SHOP_UNAVAILABLE);

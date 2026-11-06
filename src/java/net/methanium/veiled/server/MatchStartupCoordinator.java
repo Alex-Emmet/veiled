@@ -266,7 +266,7 @@ final class MatchStartupCoordinator {
             try {
                 try (var ignored = PerformanceTimer.start(PerformanceStage.MATCH_ACTIVATE)) { pending.session().activate(); }
                 states.synchronize(pending.session().phase());
-                access.synchronize();
+                access.synchronize(states, pending.session().phase());
                 activeMatch = new ActiveMatch(pending.session(), pending.prepared, access, states);
             } catch (RuntimeException failure) {
                 states.release();

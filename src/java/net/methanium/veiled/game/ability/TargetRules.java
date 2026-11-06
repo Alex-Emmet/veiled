@@ -49,15 +49,30 @@ public final class TargetRules {
         };
 
     public static TargetRule exactlyLivingPlayers(int amount, boolean allowSelf) {
-        return (context, target) -> {
-            if (!(target instanceof AbilityTarget.PlayerListTarget list)
-                    || list.players().size() != amount
-                    || new HashSet<>(list.players()).size() != amount) return false;
-            for (var id : list.players()) {
-                var selected = context.session().findPlayer(id);
-                if (selected == null || !context.alive(id) || (!allowSelf && id.equals(context.actor().id()))) return false;
+        return new PlayerListAvailabilityRule() {
+            @Override
+            public boolean valid(TargetValidationContext context, AbilityTarget target) {
+                if (!(target instanceof AbilityTarget.PlayerListTarget list)
+                        || list.players().size() != amount
+                        || new HashSet<>(list.players()).size() != amount) return false;
+                for (var id : list.players()) {
+                    var selected = context.session().findPlayer(id);
+                    if (selected == null || !context.alive(id)
+                            || (!allowSelf && id.equals(context.actor().id()))) return false;
+                }
+                return true;
             }
-            return true;
+
+            @Override
+            public boolean hasLegalTargetList(net.methanium.veiled.game.GameSession session,
+                    net.methanium.veiled.game.player.GamePlayer actor, AbilityInstance ability, TargetSpec spec) {
+                var context = new TargetValidationContext(session, actor, ability, spec.lifeView());
+                var candidates = session.playersBySeat().stream().filter(player ->
+                    (allowSelf || !player.id().equals(actor.id())) && !spec.excludedPlayers().contains(player.id())
+                    && spec.life().allows(context.alive(player.id()))).map(net.methanium.veiled.game.player.GamePlayer::id).toList();
+                return spec.minimumPlayers() <= amount && spec.maximumPlayers() >= amount
+                    && candidates.size() >= amount;
+            }
         };
     }
 

@@ -18,6 +18,7 @@ final class MatchShutdownCoordinator {
     final Map<MatchId, PendingDetachedCleanup> pendingDetachedCleanups = new java.util.LinkedHashMap<>();
     int finishRetryFailures;
     long finishRetryNotBeforeTick;
+    private boolean waitingPublicationPending;
     static final class PendingDetachedCleanup {
         private final DetachedMatchCleanup cleanup;
         private final long queuedAtTick;
@@ -75,6 +76,8 @@ final class MatchShutdownCoordinator {
     void finishSession(GameSession finished) {
         MatchStartupCoordinator.ActiveMatch active = manager.startup.activeMatch;
         if (active == null || active.session() != finished) return;
+        MatchShutdownStage stage = MatchShutdownStage.SESSION_RELEASE;
+        try {
         ShutdownProgress progress = finished.attemptShutdown();
         if (!progress.worldReleaseReady()) {
             RuntimeException failure = progress.worldFailure();
@@ -83,23 +86,46 @@ final class MatchShutdownCoordinator {
             throw failure;
         }
         DetachedMatchCleanup detached = finished.detachedShutdownCleanup();
+        stage = MatchShutdownStage.OBSERVER_EVACUATION;
         manager.observerCoordinator.evacuateMatch(finished.matchId());
+        stage = MatchShutdownStage.PORTAL_RELEASE;
         if (active.portalStates() != null) active.portalStates().release();
         if (active.portalAccess() != null) active.portalAccess().release();
+        stage = MatchShutdownStage.LOCATOR_RESTORE;
         manager.locatorPolicy.restore(active.runtimeMap().level());
+        stage = MatchShutdownStage.WORLD_RELEASE;
         manager.worldHost.release(active.runtimeMap());
-            manager.startup.activeMatch = null;
-            manager.tabs.publish(true);
-            manager.configuration.publishBookReference();
-            manager.configuration.publishLobbyPresence();
-        try {
-            manager.connections.resetHands();
-        } catch (RuntimeException exception) {
-            net.methanium.veiled.Veiled.LOGGER.error("Match {} ended, but hand-state cleanup failed",
-                finished.matchId(), exception);
-        }
+        manager.startup.activeMatch = null;
+        waitingPublicationPending = true;
+        stage = MatchShutdownStage.LOBBY_PUBLICATION;
+        publishWaitingState();
+        stage = MatchShutdownStage.COMPLETE;
         queueOrCompleteDetachedCleanup(detached, manager.server.getTickCount());
         manager.verifyWaitingOwnership("match-finished");
+        } catch (RuntimeException failure) {
+            net.methanium.veiled.Veiled.LOGGER.error("Match {} shutdown failed at stage {}",
+                finished.matchId(), stage, failure);
+            throw failure;
+        }
+    }
+
+    private void publishWaitingState() {
+        manager.tabs.publish(true);
+        manager.configuration.publishBookReference();
+        manager.configuration.publishLobbyPresence();
+        manager.connections.resetHands();
+        manager.publishLifecycle(net.methanium.veiled.network.payload.match.MatchClientLifecycle.WAITING,
+            manager.lifecycleMatchId());
+        waitingPublicationPending = false;
+    }
+
+    void retryWaitingPublication() {
+        if (!waitingPublicationPending) return;
+        try {
+            publishWaitingState();
+        } catch (RuntimeException failure) {
+            net.methanium.veiled.Veiled.LOGGER.error("Waiting-state publication remains pending", failure);
+        }
     }
 
     private void queueOrCompleteDetachedCleanup(DetachedMatchCleanup cleanup, long tick) {

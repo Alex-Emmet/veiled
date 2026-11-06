@@ -29,6 +29,7 @@ public final class NightResolver {
     private int stepIndex;
     private boolean started;
     private boolean complete;
+    private boolean terminalInformationResolved;
     private NightResolutionState state = NightResolutionState.IDLE;
 
     private static final List<ResolutionStep> STEPS = List.of(
@@ -147,9 +148,25 @@ public final class NightResolver {
 
     private boolean finishIfTerminal() {
         if (session.outcome() == null && !session.checkWinConditions()) return false;
+        resolveTerminalInformation();
         complete = true;
         state = NightResolutionState.COMPLETE;
         return true;
+    }
+
+    private void resolveTerminalInformation() {
+        if (terminalInformationResolved) return;
+        terminalInformationResolved = true;
+        var results = new ArrayList<AbilityResolution>();
+        for (int selectedRound : resolutionRounds) {
+            results.addAll(resolveStepSnapshot(ResolutionStep.INFORMATION, selectedRound));
+        }
+        var safe = results.stream().filter(result -> result.successful()
+            && result.effects().hasOnlyObservations()).toList();
+        if (!safe.isEmpty()) {
+            session.applyAbilityResolutions(safe, DeathCause.ABILITY);
+        }
+        session.schedule().deliverTerminalObservations(session.round());
     }
 
     private NightResolutionState stateFor(ResolutionStep step) {
@@ -176,6 +193,7 @@ public final class NightResolver {
         resolutionRounds = List.of();
         roundGroupIndex = 0;
         mergedNight = false;
+        terminalInformationResolved = false;
         stepIndex = 0;
     }
 

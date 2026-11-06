@@ -35,19 +35,20 @@ public final class PlayerRestrictionHooks {
             InteractionResult toolResult = manager.useMatchDoorTool(serverPlayer, serverLevel, hand, hit);
             if (toolResult != InteractionResult.PASS) return toolResult;
             if (!requiresPortalAuthorization(state)) return InteractionResult.PASS;
-            if (manager.mayUseMatchPortal(serverPlayer, serverLevel, pos))
+            var decision = manager.portalInteractionDecision(serverPlayer, serverLevel, pos);
+            if (decision == net.methanium.veiled.acoustic.access.PortalInteractionDecision.ALLOW
+                    || decision == net.methanium.veiled.acoustic.access.PortalInteractionDecision.UNRESTRICTED)
                 return manager.operateMatchPortal(serverPlayer, serverLevel, hit);
-            boolean night = net.methanium.veiled.acoustic.access.MatchPortalStateController.isNightLocked(serverLevel, pos);
             ServerPlayNetworking.send(serverPlayer, new InteractionFeedbackPayload(
-                manager.session() == null ? null : manager.session().matchId().value(), night
+                manager.session() == null ? null : manager.session().matchId().value(),
+                decision == net.methanium.veiled.acoustic.access.PortalInteractionDecision.NIGHT_LOCKED
                 ? "message.veiled.portal.night_locked" : "message.veiled.portal.access_denied", VeiledTicks.seconds(3)));
             return InteractionResult.FAIL;
         });
         net.fabricmc.fabric.api.event.player.UseItemCallback.EVENT.register((player, level, hand) -> {
             if (!(player instanceof ServerPlayer serverPlayer)) return InteractionResult.PASS;
             if (interactionBlocked(serverPlayer)) return InteractionResult.FAIL;
-            return net.methanium.veiled.network.PhotographyNetworking.openCamera(serverPlayer, hand)
-                ? InteractionResult.SUCCESS : InteractionResult.PASS;
+            return InteractionResult.PASS;
         });
         net.fabricmc.fabric.api.event.player.UseEntityCallback.EVENT.register((player, level, hand, entity, hit) ->
             player instanceof ServerPlayer serverPlayer
@@ -86,7 +87,8 @@ public final class PlayerRestrictionHooks {
     }
 
     public static boolean requiresPortalAuthorization(BlockState state) {
-        return state.getBlock() instanceof DoorBlock || state.getBlock() instanceof TrapDoorBlock;
+        return state.getBlock() instanceof DoorBlock || state.getBlock() instanceof TrapDoorBlock
+            || state.getBlock() instanceof net.minecraft.world.level.block.FenceGateBlock;
     }
 
 }

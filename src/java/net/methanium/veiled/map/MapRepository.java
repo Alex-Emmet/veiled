@@ -16,6 +16,8 @@ public final class MapRepository {
     private final Map<String, MapDefinition> maps = new LinkedHashMap<>();
     private final Map<String, MapDefinition> legacyMaps = new LinkedHashMap<>();
     private final Map<String, MapDefinition> drafts = new LinkedHashMap<>();
+    private final Map<String, MapDefinition> repairableMaps = new LinkedHashMap<>();
+    private List<MapStore.MapLoadProblem> loadProblems = List.of();
 
     public MapRepository(MapStore store, MapValidationService validation) {
         this.store = store;
@@ -41,8 +43,12 @@ public final class MapRepository {
     public MapDefinition getDraft(String id) { return drafts.get(id); }
 
     public MapDefinition getEditable(String id) {
-        MapDefinition map = maps.get(id), draft = drafts.get(id);
-        return draft != null && (map == null || draft.revision() > map.revision()) ? draft : map;
+        MapDefinition selected = maps.get(id);
+        MapDefinition draft = drafts.get(id);
+        if (draft != null && (selected == null || draft.revision() > selected.revision())) selected = draft;
+        MapDefinition repairable = repairableMaps.get(id);
+        if (repairable != null && (selected == null || repairable.revision() > selected.revision())) selected = repairable;
+        return selected;
     }
 
     public MapDefinition requireEditable(String id) {
@@ -52,9 +58,28 @@ public final class MapRepository {
     }
 
     public Collection<MapDefinition> editableMaps() {
-        Map<String, MapDefinition> editable = new LinkedHashMap<>(maps);
-        drafts.keySet().forEach(id -> editable.put(id, getEditable(id)));
-        return List.copyOf(editable.values());
+        var ids = new java.util.LinkedHashSet<String>();
+        ids.addAll(maps.keySet());
+        ids.addAll(drafts.keySet());
+        ids.addAll(repairableMaps.keySet());
+        return ids.stream().map(this::getEditable).toList();
+    }
+
+    public List<MapStore.MapLoadProblem> loadProblems() { return loadProblems; }
+
+    public long validDraftCount() { return drafts.size(); }
+
+    public boolean hasKnownId(String id) {
+        return maps.containsKey(id) || drafts.containsKey(id) || legacyMaps.containsKey(id)
+            || loadProblems.stream().anyMatch(problem -> problem.id().equals(id));
+    }
+
+    private static boolean structurallyEditable(MapDefinition map) {
+        return map != null && map.id() != null && map.id().matches("[a-z0-9_-]+")
+            && map.displayName() != null && map.worldTemplateId() != null
+            && map.worldTemplateId().matches("[a-z0-9_-]+") && map.playArea() != null
+            && map.verticalBounds() != null && map.gameDefaults() != null && map.revision() >= 1
+            && !MapDefinitionMigration.isLegacyWorldReference(map);
     }
 
     public MapDefinition require(String id) {
@@ -68,6 +93,10 @@ public final class MapRepository {
     public List<MapDefinition> persistedDefinitions(String id) {
         try { return store.persistedDefinitions(id); }
         catch (IOException failure) { throw new IllegalStateException("Cannot inspect committed map " + id, failure); }
+    }
+    public List<MapStore.PersistedMapIdentity> persistedIdentities(String id) {
+        try { return store.persistedIdentities(id); }
+        catch (IOException failure) { throw new IllegalStateException("Cannot inspect map identity " + id, failure); }
     }
     public MapDefinition getLegacy(String id) { return legacyMaps.get(id); }
     public MapDefinition requireLegacy(String id) {
@@ -87,8 +116,15 @@ public final class MapRepository {
     }
 
     public boolean templateUsedByOtherMap(String templateId, String mapId) {
-        return java.util.stream.Stream.concat(maps.values().stream(), drafts.values().stream()).anyMatch(map -> !map.id().equals(mapId)
-            && map.worldTemplateId().equals(templateId));
+        return java.util.stream.Stream.of(maps.values(), drafts.values(), repairableMaps.values(), legacyMaps.values())
+            .flatMap(Collection::stream)
+            .anyMatch(map -> !map.id().equals(mapId) && java.util.Objects.equals(map.worldTemplateId(), templateId));
+    }
+
+    public boolean referencesTemplate(String templateId) {
+        return java.util.stream.Stream.of(maps.values(), drafts.values(), repairableMaps.values(), legacyMaps.values())
+            .flatMap(Collection::stream)
+            .anyMatch(map -> java.util.Objects.equals(map.worldTemplateId(), templateId));
     }
 
     public void reload() {
@@ -100,6 +136,13 @@ public final class MapRepository {
         }
         Map<String, MapDefinition> nextMaps = new LinkedHashMap<>();
         Map<String, MapDefinition> nextLegacy = new LinkedHashMap<>();
+        Map<String, MapDefinition> nextRepairable = new LinkedHashMap<>();
+        for (var problem : loaded.problems()) {
+            MapDefinition map = problem.parsed();
+            if (!structurallyEditable(map)) continue;
+            MapDefinition previous = nextRepairable.get(map.id());
+            if (previous == null || map.revision() > previous.revision()) nextRepairable.put(map.id(), map);
+        }
         for (MapDefinition map : loaded.current()) {
             if (nextMaps.putIfAbsent(map.id(), map) != null) {
                 throw new IllegalStateException("Duplicate loaded map ID: " + map.id());
@@ -119,6 +162,9 @@ public final class MapRepository {
             MapDefinition published = maps.get(draft.id());
             if (published == null || draft.revision() > published.revision()) drafts.put(draft.id(), draft);
         }
+        repairableMaps.clear();
+        repairableMaps.putAll(nextRepairable);
+        loadProblems = List.copyOf(loaded.problems());
     }
 
     public void save(MapDefinition map) {
@@ -127,26 +173,57 @@ public final class MapRepository {
             maps.put(map.id(), map);
             legacyMaps.remove(map.id());
             drafts.remove(map.id());
+            repairableMaps.remove(map.id());
+            clearProblemsFor(map.id(), "map.json");
+            clearProblemsFor(map.id(), "draft.json");
         } catch (IOException exception) {
             throw new IllegalStateException("Unable to save map " + map.id(), exception);
         }
     }
 
     public void delete(String id) {
+        delete(id, null);
+    }
+
+    public void delete(String id, String quarantineId) {
         requireEditable(id);
-        try { store.delete(id); }
+        try {
+            if (quarantineId == null) store.delete(id);
+            else store.quarantineDelete(id, quarantineId);
+        }
         catch (IOException failure) { throw new IllegalStateException("Unable to delete map " + id, failure); }
         maps.remove(id);
         drafts.remove(id);
+        legacyMaps.remove(id);
+        repairableMaps.remove(id);
+        loadProblems = loadProblems.stream().filter(problem -> !problem.id().equals(id)).toList();
+    }
+
+    public boolean metadataDirectoryExists(String id) { return store.metadataDirectoryExists(id); }
+
+    public boolean deletionQuarantineExists(String id, String quarantineId) {
+        return store.deletionQuarantineExists(id, quarantineId);
+    }
+
+    public void removeDeletionQuarantine(String id, String quarantineId) {
+        try { store.removeDeletionQuarantine(id, quarantineId); }
+        catch (IOException failure) { throw new IllegalStateException("Unable to remove deleted metadata for " + id, failure); }
     }
 
     public void saveDraft(MapDefinition map) {
         try {
             store.saveDraft(map);
             drafts.put(map.id(), map);
+            repairableMaps.compute(map.id(), (id, previous) -> previous == null || map.revision() >= previous.revision() ? map : previous);
+            clearProblemsFor(map.id(), "draft.json");
         } catch (IOException exception) {
             throw new IllegalStateException("Unable to save draft " + map.id(), exception);
         }
+    }
+
+    private void clearProblemsFor(String id, String filename) {
+        loadProblems = loadProblems.stream().filter(problem ->
+            !problem.id().equals(id) || !problem.filename().equals(filename)).toList();
     }
 
 }

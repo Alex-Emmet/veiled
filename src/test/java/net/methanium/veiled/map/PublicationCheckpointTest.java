@@ -25,11 +25,13 @@ class PublicationCheckpointTest {
                 var transactions = new MapSaveTransactionStore(directory.resolve("transactions"));
                 Path source = Files.createDirectories(directory.resolve("source/region")).getParent();
                 Files.writeString(source.resolve("region/data"), "previous revision");
+                Files.writeString(source.resolve("region/r.0.0.mca"), "previous revision");
                 templates.publish("village", 1, source, "minecraft:overworld");
                 var topology = AcousticTestGrid.topology(new AcousticGrid(0, 0, 0, 0, 0, 0));
                 acoustics.save("village", 1, topology);
                 maps.save(MapStoreTest.map("village", 1));
                 Files.writeString(source.resolve("region/data"), "new revision");
+                Files.writeString(source.resolve("region/r.0.0.mca"), "new revision");
                 var worlds = (WorldHost) Proxy.newProxyInstance(WorldHost.class.getClassLoader(), new Class<?>[]{WorldHost.class},
                     (proxy, method, arguments) -> {
                         switch (method.getName()) {

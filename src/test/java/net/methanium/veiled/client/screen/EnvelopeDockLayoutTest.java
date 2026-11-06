@@ -17,9 +17,7 @@ class EnvelopeDockLayoutTest {
         for (var arm : HumanoidArm.values()) {
             var layout = EnvelopeDockLayout.calculate(models(3), 800, 360, arm, 0);
             assertFalse(layout.aboveHotbar());
-            int hotbarRight = HotbarLayout.x(800) + HotbarLayout.WIDTH;
-            int offhandWidth = HotbarLayout.offhandOnLeft(arm) ? 0 : HotbarLayout.OFFHAND_FRAME_WIDTH;
-            assertEquals(hotbarRight + offhandWidth + EnvelopeDockLayout.HOTBAR_GAP,
+            assertEquals(HotbarLayout.x(800) + HotbarLayout.chromeRight(arm) + EnvelopeDockLayout.HOTBAR_GAP,
                 layout.placements().getFirst().restingBounds().left());
             assertEquals(EnvelopeDockLayout.PREFERRED_STEP, layout.horizontalStep());
             assertTrue(layout.placements().get(1).restingBounds().left() < layout.placements().getFirst().restingBounds().right());
@@ -28,9 +26,10 @@ class EnvelopeDockLayoutTest {
 
     @Test
     void usesLeftWhenOffhandMakesRightTooSmall() {
-        var layout = EnvelopeDockLayout.calculate(models(1), 386, 240, HumanoidArm.LEFT, 0);
+        var layout = EnvelopeDockLayout.calculate(models(1), 420, 240, HumanoidArm.RIGHT, 0);
         assertFalse(layout.aboveHotbar());
-        assertTrue(layout.placements().getFirst().restingBounds().right() < HotbarLayout.x(386));
+        assertTrue(layout.placements().getFirst().restingBounds().right()
+            <= HotbarLayout.x(420) + HotbarLayout.chromeLeft(HumanoidArm.RIGHT) - EnvelopeDockLayout.HOTBAR_GAP);
     }
 
     @Test

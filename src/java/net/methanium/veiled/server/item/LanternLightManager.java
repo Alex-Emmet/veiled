@@ -31,7 +31,7 @@ public final class LanternLightManager {
         for (var participant : session.players()) {
             UUID playerId = participant.id();
             ServerPlayer player = players.apply(playerId);
-            UUID lanternId = player == null || !participant.alive() || player.level() != level
+            UUID lanternId = player == null || player.level() != level || player.isSpectator()
                 ? null : heldLantern(session, playerId);
             if (lanternId == null) {
                 remove(playerId, level);

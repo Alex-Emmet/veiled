@@ -24,8 +24,9 @@ public final class PortalRoomIndex {
             var rooms = new HashSet<>(connectedRooms(topology, portal));
             var upper = topology.portalAt(pos.above());
             boolean doubleHeight = portal.kind() == PortalKind.DOOR && upper != null
-                && portal.doorHalf() != net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER
-                && upper.kind() == PortalKind.DOOR && upper.referenceFace() == portal.referenceFace();
+                && portal.doorHalf() == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER
+                && upper.kind() == PortalKind.DOOR && upper.doorHalf() == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER
+                && upper.referenceFace() == portal.referenceFace() && upper.closedPanelFace() == portal.closedPanelFace();
             if (doubleHeight) rooms.addAll(connectedRooms(topology, upper));
             var result = Set.copyOf(rooms);
             lookup.put(pos, result);
@@ -40,8 +41,13 @@ public final class PortalRoomIndex {
         var rooms = new HashSet<AcousticRoomId>();
         var pos = portal.position();
         var face = portal.referenceFace();
-        add(rooms, topology.nightRooms().roomAt(pos.relative(face)));
-        add(rooms, topology.nightRooms().roomAt(pos));
+        if (portal.kind() == PortalKind.DOOR) {
+            add(rooms, topology.nightRooms().roomAt(pos.relative(face.getOpposite())));
+            add(rooms, topology.nightRooms().roomAt(pos.relative(face)));
+        } else {
+            add(rooms, topology.nightRooms().roomAt(pos.relative(face)));
+            add(rooms, topology.nightRooms().roomAt(pos));
+        }
         return rooms;
     }
 

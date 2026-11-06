@@ -9,12 +9,19 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 
 public record PortalDescriptor(BlockPos position, PortalKind kind, Direction referenceFace, AcousticMedium medium,
-        DoubleBlockHalf doorHalf, Classification classification) {
+        DoubleBlockHalf doorHalf, Classification classification, Direction closedPanelFace) {
     public enum Classification { BOUNDARY, DECORATIVE }
 
     public PortalDescriptor(BlockPos position, PortalKind kind, Direction referenceFace, AcousticMedium medium,
             DoubleBlockHalf doorHalf) {
-        this(position, kind, referenceFace, medium, doorHalf, Classification.BOUNDARY);
+        this(position, kind, referenceFace, medium, doorHalf, Classification.BOUNDARY,
+            kind == PortalKind.DOOR ? referenceFace : null);
+    }
+
+    public PortalDescriptor(BlockPos position, PortalKind kind, Direction referenceFace, AcousticMedium medium,
+            DoubleBlockHalf doorHalf, Classification classification) {
+        this(position, kind, referenceFace, medium, doorHalf, classification,
+            kind == PortalKind.DOOR ? referenceFace : null);
     }
 
     public PortalDescriptor(BlockPos position, PortalKind kind, Direction referenceFace, AcousticMedium medium) {
@@ -26,6 +33,10 @@ public record PortalDescriptor(BlockPos position, PortalKind kind, Direction ref
         Objects.requireNonNull(referenceFace);
         Objects.requireNonNull(medium);
         Objects.requireNonNull(classification);
+        if (kind == PortalKind.DOOR) {
+            Objects.requireNonNull(closedPanelFace, "Door requires a closed panel face");
+            if (!closedPanelFace.getAxis().isHorizontal()) throw new IllegalArgumentException("Door panel must be horizontal");
+        } else if (closedPanelFace != null) throw new IllegalArgumentException("Only doors have a closed panel face");
         if (doorHalf != null && kind != PortalKind.DOOR) throw new IllegalArgumentException("Only doors have halves");
         if (kind != PortalKind.TRAPDOOR && (!referenceFace.getAxis().isHorizontal() || medium != AcousticMedium.AIR))
             throw new IllegalArgumentException("Doors and gates require a horizontal face and air medium");
@@ -38,7 +49,7 @@ public record PortalDescriptor(BlockPos position, PortalKind kind, Direction ref
         if (kind == null) throw new IllegalArgumentException("Not an acoustic portal");
         return switch (kind) {
             case DOOR -> new PortalDescriptor(pos, kind, state.getValue(DoorBlock.FACING), AcousticMedium.AIR,
-                state.getValue(DoorBlock.HALF));
+                state.getValue(DoorBlock.HALF), Classification.BOUNDARY, DoorGeometry.closedPanelFace(state));
             case FENCE_GATE -> new PortalDescriptor(pos, kind, state.getValue(FenceGateBlock.FACING), AcousticMedium.AIR);
             case TRAPDOOR -> new PortalDescriptor(pos, kind, TrapdoorGeometry.blockedFace(state), TrapdoorGeometry.medium(state));
         };

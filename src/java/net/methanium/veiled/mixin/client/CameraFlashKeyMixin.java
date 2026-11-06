@@ -15,6 +15,7 @@ public abstract class CameraFlashKeyMixin {
         Minecraft client = Minecraft.getInstance();
         if (client.options == null || !client.options.keySwapOffhand.matches(key)
                 || !net.methanium.veiled.client.CameraViewfinderState.isAiming()) return;
-        if (net.methanium.veiled.client.CameraViewfinderState.toggleFlash()) callback.cancel();
+        net.methanium.veiled.client.CameraViewfinderState.toggleFlash();
+        callback.cancel();
     }
 }

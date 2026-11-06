@@ -1,0 +1,16 @@
+{
+  "required": true,
+  "package": "net.methanium.veiled.mixin",
+  "plugin": "net.methanium.veiled.mixin.compat.ItemPhysicMixinPlugin",
+  "mixins": [
+    "compat.ItemPhysicDropPacketMixin",
+    "compat.ItemPhysicPickupPacketMixin",
+    "compat.ItemPhysicServerPickupMixin"
+  ],
+  "client": [
+    "client.ItemPhysicClientCompatMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

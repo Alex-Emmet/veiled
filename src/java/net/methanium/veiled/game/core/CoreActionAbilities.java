@@ -135,7 +135,9 @@ final class CoreActionAbilities {
             });
         AbilityBuilders.requiredNightAction("fortune_teller_info", TargetRules.exactlyLivingPlayers(2, false),
             TargetSpec.exactlyPlayers(2, true, false),
-            AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.INFORMATION,
+            AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT,
+            ActionPolicy.information().withTargetValidation(
+                net.methanium.veiled.game.ability.TargetValidationPolicy.SELECTION_ONLY),
             DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
                 var targets = ((AbilityTarget.PlayerListTarget) intent.target()).players();
                 UUID redHerring = context.player(intent.actorId()).role().memory()
@@ -160,7 +162,10 @@ final class CoreActionAbilities {
             });
         AbilityBuilders.requiredNightAction("gambler_guess", TargetRules.playerRoleGuess(false),
             new TargetSpec(net.methanium.veiled.game.ability.TargetInputKind.PLAYER_ROLE_GUESS, 1, 1, true, false),
-            AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.PROTECTION_AND_LETHAL,
+            AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT,
+            ActionPolicy.deferred(ResolutionStep.PROTECTION_AND_LETHAL).withTargetValidation(
+                net.methanium.veiled.game.ability.TargetValidationPolicy.SELECTION_ONLY),
+            DysfunctionPolicy.NO_EFFECT,
             (context, intent, effects) -> {
                 var guess = (AbilityTarget.PlayerRoleGuessTarget) intent.target();
                 if (!context.registration().resolve(guess.player()).roleId().equals(guess.roleId())) {
@@ -222,9 +227,13 @@ final class CoreActionAbilities {
             });
         AbilityBuilders.requiredNightAction("shabaloth_kill", TargetRules.exactlyLivingPlayers(2, true),
             TargetSpec.exactlyPlayers(2, true, true),
-            AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.PROTECTION_AND_LETHAL,
+            AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT,
+            ActionPolicy.deferred(ResolutionStep.PROTECTION_AND_LETHAL).withTargetValidation(
+                net.methanium.veiled.game.ability.TargetValidationPolicy.SELECTION_ONLY),
+            DysfunctionPolicy.NO_EFFECT,
             (context, intent, effects) -> {
                 for (UUID target : ((AbilityTarget.PlayerListTarget) intent.target()).players()) {
+                    if (!context.session().player(target).alive()) continue;
                     effects.lethal(new LethalAttempt(intent.actorId(), target, "shabaloth_kill", AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
                 }
                 return true;
@@ -240,7 +249,9 @@ final class CoreActionAbilities {
             TargetSpec.playerList(0, 1, true, true),
             context -> isPoChargedForRound(context.ability(), context.session().round())
                 ? TargetSpec.exactlyPlayers(3, true, true) : TargetSpec.playerList(0, 1, true, true),
-            AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.PROTECTION_AND_LETHAL,
+            AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT,
+            ActionPolicy.deferred(ResolutionStep.PROTECTION_AND_LETHAL).withTargetValidation(
+                net.methanium.veiled.game.ability.TargetValidationPolicy.SELECTION_ONLY),
             (context, intent, effects) -> {
                 var ability = context.ability();
                 boolean charged = isPoChargedForRound(context.ability(), context.selectedRound());
@@ -249,28 +260,39 @@ final class CoreActionAbilities {
                     effects.abilityMemory(new net.methanium.veiled.game.action.AbilityMemoryEffect.Set<>(intent.actorId(),
                         ability.instanceId(), CoreMemoryKeys.PO_CHARGE_ROUND, context.session().round()));
                 } else if (charged) {
-                    for (UUID target : targets) effects.lethal(new LethalAttempt(intent.actorId(), target, "po_kill",
-                        AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
+                    for (UUID target : targets) {
+                        if (!context.session().player(target).alive()) continue;
+                        effects.lethal(new LethalAttempt(intent.actorId(), target, "po_kill",
+                            AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
+                    }
                     effects.abilityMemory(new net.methanium.veiled.game.action.AbilityMemoryEffect.Remove(intent.actorId(),
                         ability.instanceId(), CoreMemoryKeys.PO_CHARGE_ROUND));
                 } else {
                     effects.abilityMemory(new net.methanium.veiled.game.action.AbilityMemoryEffect.Remove(intent.actorId(),
                         ability.instanceId(), CoreMemoryKeys.PO_CHARGE_ROUND));
-                    effects.lethal(new LethalAttempt(intent.actorId(), targets.getFirst(), "po_kill",
-                        AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
+                    if (context.session().player(targets.getFirst()).alive()) {
+                        effects.lethal(new LethalAttempt(intent.actorId(), targets.getFirst(), "po_kill",
+                            AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
+                    }
                 }
                 return true;
             });
         AbilityBuilders.requiredNightAction("greater_imp_kill", TargetRules.exactlyLivingPlayers(2, true),
             TargetSpec.exactlyPlayers(2, true, true),
-            AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.PROTECTION_AND_LETHAL,
+            AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT,
+            ActionPolicy.deferred(ResolutionStep.PROTECTION_AND_LETHAL).withTargetValidation(
+                net.methanium.veiled.game.ability.TargetValidationPolicy.SELECTION_ONLY),
+            DysfunctionPolicy.NO_EFFECT,
             (context, intent, effects) -> {
                 var targets = ((AbilityTarget.PlayerListTarget) intent.target()).players();
                 if (targets.contains(intent.actorId())) {
                     effects.lethal(new LethalAttempt(intent.actorId(), intent.actorId(), "greater_imp_kill",
                         AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
-                } else for (UUID target : targets) effects.lethal(new LethalAttempt(intent.actorId(), target,
-                    "greater_imp_kill", AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
+                } else for (UUID target : targets) {
+                    if (!context.session().player(target).alive()) continue;
+                    effects.lethal(new LethalAttempt(intent.actorId(), target,
+                        "greater_imp_kill", AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
+                }
                 return true;
             });
         AbilityBuilders.requiredNightAction("dreamer_info", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),

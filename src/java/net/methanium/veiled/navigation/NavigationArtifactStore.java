@@ -8,7 +8,24 @@ import java.nio.charset.StandardCharsets;
 public final class NavigationArtifactStore {
     private final Path root;
     public NavigationArtifactStore(Path root) { this.root = root; }
+    public Path recoveryDirectory(String recoveryId) {
+        if (recoveryId == null || !recoveryId.matches("[a-f0-9-]+")) throw new IllegalArgumentException("Invalid recovery ID");
+        return root.resolve("recovery").resolve("abandoned").resolve(recoveryId);
+    }
     public boolean exists(String template, long revision) { return Files.isRegularFile(path(template, revision)); }
+    public java.util.Set<Long> revisions(String template) {
+        Path revisions = path(template, 0).getParent();
+        if (!Files.isDirectory(revisions)) return java.util.Set.of();
+        try (var paths = Files.list(revisions)) {
+            return paths.filter(Files::isRegularFile).map(path -> path.getFileName().toString())
+                .filter(name -> name.endsWith(".bin")).map(name -> name.substring(0, name.length() - 4))
+                .map(name -> { try { return Long.parseLong(name); } catch (NumberFormatException ignored) { return null; } })
+                .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        } catch (IOException failure) {
+            throw new IllegalStateException("Could not enumerate navigation for " + template, failure);
+        }
+    }
+    public boolean hasRevisions(String template) { return !revisions(template).isEmpty(); }
     public NavigationGraph load(String template, long revision) {
         return loadArtifact(template, revision).graph();
     }
@@ -39,6 +56,26 @@ public final class NavigationArtifactStore {
     public void delete(String template, long revision) {
         try { Files.deleteIfExists(path(template, revision)); }
         catch (IOException failure) { throw new IllegalStateException("Could not delete navigation", failure); }
+    }
+    public void quarantine(String template, long revision, Path destination) {
+        Path source = path(template, revision);
+        try {
+            if (!Files.exists(source)) {
+                if (Files.exists(destination)) {
+                    net.methanium.veiled.world.DurableFiles.forceDirectory(destination.getParent());
+                    net.methanium.veiled.world.DurableFiles.forceDirectory(source.getParent());
+                }
+                return;
+            }
+            if (Files.exists(destination)) throw new IOException("Recovery destination already exists: " + destination);
+            net.methanium.veiled.world.DurableFiles.createDirectories(destination.getParent());
+            try { Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE); }
+            catch (AtomicMoveNotSupportedException ignored) { Files.move(source, destination); }
+            net.methanium.veiled.world.DurableFiles.forceDirectory(destination.getParent());
+            net.methanium.veiled.world.DurableFiles.forceDirectory(source.getParent());
+        } catch (IOException failure) {
+            throw new IllegalStateException("Could not quarantine navigation artifact", failure);
+        }
     }
     private Path path(String template, long revision) {
         String encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(template.getBytes(StandardCharsets.UTF_8));

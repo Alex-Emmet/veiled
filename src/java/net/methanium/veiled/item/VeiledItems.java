@@ -73,6 +73,7 @@ public final class VeiledItems {
             case LANTERN -> new net.minecraft.world.item.BlockItem(
                 net.methanium.veiled.block.VeiledBlocks.LANTERN, properties.useBlockDescriptionPrefix());
             case PHOTOGRAPH -> new PhotographItem(properties);
+            case CAMERA -> new CameraItem(properties);
             default -> new Item(properties);
         };
         item = Registry.register(BuiltInRegistries.ITEM, key, item);

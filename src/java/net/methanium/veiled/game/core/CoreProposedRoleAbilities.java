@@ -21,6 +21,8 @@ import net.methanium.veiled.game.information.InformationValue;
 import net.methanium.veiled.game.information.ObservationType;
 
 public final class CoreProposedRoleAbilities {
+    private record SentinelNoAttributableAttacker(UUID victim) {}
+
     private CoreProposedRoleAbilities() {}
 
     public static void initialize() {
@@ -129,12 +131,18 @@ public final class CoreProposedRoleAbilities {
             TargetSpec.player(true, false), AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT,
             ActionPolicy.lockedInformation(), DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, out) -> {
                 var target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
-                var sources = context.session().ledger().deathsTonight(context.session().round()).stream()
-                    .filter(death -> death.victim().equals(target) && death.cause() != net.methanium.veiled.game.DeathCause.EXECUTION)
+                var deaths = context.session().ledger().deathsTonight(context.session().round()).stream()
+                    .filter(death -> death.victim().equals(target)
+                        && death.cause() != net.methanium.veiled.game.DeathCause.EXECUTION).toList();
+                if (deaths.isEmpty()) return true;
+                var sources = deaths.stream()
                     .flatMap(death -> death.sources().stream()).filter(source -> source.actor() != null)
                     .sorted(java.util.Comparator.comparingInt(source -> context.session().player(source.actor()).seatIndex()))
                     .toList();
-                if (sources.isEmpty()) return true;
+                if (sources.isEmpty()) {
+                    out.causalFact(new SentinelNoAttributableAttacker(target));
+                    return true;
+                }
                 UUID responsible = sources.getFirst().actor();
                 var others = context.session().playersBySeat().stream().map(player -> player.id())
                     .filter(id -> !id.equals(responsible)).toList();

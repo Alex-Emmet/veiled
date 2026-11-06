@@ -35,6 +35,7 @@ final class DiagramInteractionController {
     private AbilityTargetData confirmedTarget;
     private boolean poAttack;
     private PendingOperation pendingOperation;
+    private int autoConfirmTicks;
 
     DiagramInteractionController() { this(NetworkClientActionSink.INSTANCE); }
     DiagramInteractionController(ClientActionSink actions) { this.actions = java.util.Objects.requireNonNull(actions); }
@@ -124,10 +125,12 @@ final class DiagramInteractionController {
     }
     void clickPlayer(UUID playerId) {
         if (!active() || targetSpec == null || pendingSubmission()) return;
+        autoConfirmTicks = 0;
         switch (targetSpec.kind()) {
             case PLAYER -> submit(new AbilityTarget.PlayerTarget(playerId));
             case PLAYER_LIST -> {
                 if (!selectedPlayers.remove(playerId) && selectedPlayers.size() < targetSpec.maximumPlayers()) selectedPlayers.add(playerId);
+                startAutoConfirmIfComplete();
             }
             case PLAYER_ROLE_GUESS -> { rolePlayer = playerId; rolePickerOpen = true; }
             case PLAYER_DIRECTION -> {
@@ -158,6 +161,15 @@ final class DiagramInteractionController {
         guesses.removeIf(guess -> guess.player().equals(rolePlayer));
         guesses.add(new PlayerRoleGuess(rolePlayer, roleId));
         rolePlayer = null; rolePickerOpen = false;
+        startAutoConfirmIfComplete();
+    }
+
+    void tick() {
+        if (autoConfirmTicks > 0 && --autoConfirmTicks == 0) submitDraft();
+    }
+
+    private void startAutoConfirmIfComplete() {
+        if (targetSpec != null && targetSpec.maximumPlayers() == 2 && selectedCount() == 2) autoConfirmTicks = 100;
     }
     void chooseDirection(net.methanium.veiled.game.ability.SeatDirection direction) {
         if (!directionPickerOpen || selectedPlayers.size() != 1 || pendingSubmission()) return;
@@ -271,6 +283,7 @@ final class DiagramInteractionController {
     }
     private void submit(AbilityTarget target) {
         if (pendingSubmission()) return;
+        autoConfirmTicks = 0;
         switch (source) {
             case InteractionSource.Ability ability -> actions.selectAbility(ability.abilityInstance(), target);
             case InteractionSource.Prompt prompt -> actions.answerPrompt(prompt.promptId(), target);
@@ -292,6 +305,7 @@ final class DiagramInteractionController {
     private void reset() {
         source = null; targetSpec = null; presentationId = null; abilityId = null; selectedPlayers.clear(); guesses.clear(); rolePlayer = null;
         rolePickerOpen = false; directionPickerOpen = false; existingDecision = false; passed = false; confirmedTarget = null; pendingOperation = null; poAttack = false;
+        autoConfirmTicks = 0;
     }
 
     private AbilityTarget pendingTarget() {

@@ -16,7 +16,8 @@ public final class FingerprintNetworking {
                 != ItemKind.FINGERPRINT_POWDER || !(target instanceof net.minecraft.world.entity.item.ItemEntity entity)) return false;
         var manager = net.methanium.veiled.server.ServerRuntime.get(player.level().getServer());
         GameSession session = manager.session();
-        if (session == null || session.findPlayer(player.getUUID()) == null || !session.requireParticipant(player.getUUID()).alive()
+        if (session == null || !net.methanium.veiled.server.item.MatchPhysicalAccess.participant(
+                manager, session, player)
                 || entity.level() != player.level() || entity.distanceToSqr(player) > 64) return true;
         int slot = hand == net.minecraft.world.InteractionHand.MAIN_HAND
             ? player.getInventory().getSelectedSlot() : net.minecraft.world.entity.player.Inventory.SLOT_OFFHAND;

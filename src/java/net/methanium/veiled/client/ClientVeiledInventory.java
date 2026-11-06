@@ -11,16 +11,16 @@ public final class ClientVeiledInventory {
 
     private ClientVeiledInventory() {}
 
-    public static void request(Minecraft client) {
+    public static boolean request(Minecraft client) {
         var view = ClientGameState.view();
-        if (view == null || client.player == null || requestTicks > 0) return;
+        if (view == null || client.player == null || requestTicks > 0) return false;
         requestTicks = 40;
         ClientPlayNetworking.send(new RequestVeiledInventoryPayload(view.matchId()));
+        return true;
     }
 
     public static void requestForBook(Minecraft client) {
-        openBookWhenReady = true;
-        request(client);
+        if (request(client)) openBookWhenReady = true;
     }
 
     public static void tick(Minecraft client) {
@@ -32,6 +32,7 @@ public final class ClientVeiledInventory {
             }
         } else if (requestTicks > 0) {
             requestTicks--;
+            if (requestTicks == 0) openBookWhenReady = false;
         }
     }
 

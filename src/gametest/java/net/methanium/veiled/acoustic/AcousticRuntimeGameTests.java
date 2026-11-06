@@ -250,8 +250,13 @@ public final class AcousticRuntimeGameTests {
             helper.assertTrue(runtime.voiceSnapshot().canHear(speaker.getUUID(), listener.getUUID()), "Same registered room must retain night speech");
             speaker.setPos(door.getX() + 0.5, door.getY(), door.getZ() + 0.5);
             runtime.tick(List.of(speaker, listener), AcousticMode.NIGHT);
-            helper.assertTrue(runtime.voiceSnapshot().canHear(speaker.getUUID(), listener.getUUID()), "Doorway voxel must retain house speech");
-            helper.assertTrue(runtime.cost(speaker.getUUID(), listener.getUUID()) != AcousticConstants.IMPASSABLE, "Doorway diagnostics must agree with speech");
+            boolean doorwayBelongsToHouse = topology.nightRooms().roomAt(door)
+                .equals(topology.nightRooms().roomAt(source));
+            helper.assertTrue(doorwayBelongsToHouse == runtime.voiceSnapshot().canHear(speaker.getUUID(), listener.getUUID()),
+                "Doorway speech follows the room on the closed panel's free side");
+            helper.assertTrue(doorwayBelongsToHouse
+                == (runtime.cost(speaker.getUUID(), listener.getUUID()) != AcousticConstants.IMPASSABLE),
+                "Doorway diagnostics agree with published room ownership");
             speaker.setPos(source.getX() + 0.5, source.getY(), source.getZ() + 0.5);
             listener.setPos(target.getX() + 0.5, target.getY(), target.getZ() + 0.5);
             runtime.tick(List.of(speaker, listener), AcousticMode.DAY);

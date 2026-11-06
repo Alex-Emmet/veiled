@@ -108,6 +108,14 @@ public final class VeiledHandAnimations {
     }
 
     private static HandState desiredState(Minecraft client, UUID playerId) {
+        if (client.level != null) {
+            var player = client.level.getPlayerByUUID(playerId);
+            if (player != null && player.isUsingItem()
+                    && net.methanium.veiled.item.VeiledItems.kind(player.getUseItem().getItem())
+                        == net.methanium.veiled.game.item.ItemKind.CAMERA) {
+                return HandState.DOWN;
+            }
+        }
         if (client.player != null && client.player.getUUID().equals(playerId)
                 && net.methanium.veiled.client.ClientMapEditorState.view() != null
                 && net.methanium.veiled.client.ClientMapEditorState.pointing()) {

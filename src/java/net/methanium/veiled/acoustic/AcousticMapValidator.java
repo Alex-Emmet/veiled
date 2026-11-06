@@ -55,6 +55,17 @@ public final class AcousticMapValidator {
             if (connected.isEmpty()) issues.add(error("orphan_portal", "acoustics.portals", portal.position()));
             var inside = topology.nightRooms().roomAt(portal.position());
             var outside = topology.nightRooms().roomAt(portal.position().relative(portal.referenceFace()));
+            if (portal.kind() == PortalKind.DOOR && portal.doorHalf() != null) {
+                try {
+                    var sides = net.methanium.veiled.acoustic.access.DoorRoomSides.resolve(topology,
+                        portal.doorHalf() == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER
+                            ? portal.position().below() : portal.position());
+                    inside = sides.interior();
+                    outside = sides.exterior();
+                } catch (IllegalArgumentException | IllegalStateException invalidDoorRooms) {
+                    issues.add(error("malformed_door", "acoustics.portals", portal.position()));
+                }
+            }
             if (!portal.decorative() && connected.stream().anyMatch(houses::containsKey)) {
                 // Door halves share one logical entrance. One half can face solid blocks.
                 if (connected.size() != 2 || inside == null || outside == null || inside.equals(outside)
@@ -72,8 +83,10 @@ public final class AcousticMapValidator {
                     ? topology.portalAt(portal.position().below()) : topology.portalAt(portal.position().above());
                 if (half == null || other == null || other.kind() != PortalKind.DOOR || other.doorHalf() == half
                         || other.referenceFace() != portal.referenceFace()
+                        || other.closedPanelFace() != portal.closedPanelFace()
                         || other.classification() != portal.classification()
-                        || inside == null || !inside.equals(topology.nightRooms().roomAt(other.position())))
+                        || portal.closedPanelFace() == null
+                        || !DoorRoomSidesCellMatches(topology, portal) || !DoorRoomSidesCellMatches(topology, other))
                     issues.add(error("malformed_door", "acoustics.portals", portal.position(),
                         Integer.toString(portal.position().getX()), Integer.toString(portal.position().getY()),
                         Integer.toString(portal.position().getZ())));
@@ -105,12 +118,22 @@ public final class AcousticMapValidator {
         if (other == null || other.kind() != PortalKind.DOOR || other.doorHalf() == portal.doorHalf()
                 || other.referenceFace() != portal.referenceFace()) return false;
         var rooms = topology.nightRooms();
-        var inside = rooms.roomAt(portal.position());
-        var otherInside = rooms.roomAt(otherPos);
-        var outside = rooms.roomAt(portal.position().relative(portal.referenceFace()));
-        var otherOutside = rooms.roomAt(otherPos.relative(portal.referenceFace()));
-        return inside != null && inside.equals(otherInside) && outside != null
-            && outside.equals(otherOutside) && !inside.equals(outside);
+        try {
+            var sides = net.methanium.veiled.acoustic.access.DoorRoomSides.resolve(topology,
+                portal.doorHalf() == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER
+                    ? portal.position().below() : portal.position());
+            return sides.interior() != null && sides.exterior() != null;
+        } catch (IllegalArgumentException | IllegalStateException malformed) { return false; }
+    }
+
+    private static boolean DoorRoomSidesCellMatches(AcousticTopology topology, PortalDescriptor portal) {
+        try {
+            var sides = net.methanium.veiled.acoustic.access.DoorRoomSides.resolve(topology,
+                portal.doorHalf() == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER
+                    ? portal.position().below() : portal.position());
+            var expected = portal.closedPanelFace() == portal.referenceFace() ? sides.interior() : sides.exterior();
+            return expected.equals(topology.nightRooms().roomAt(portal.position()));
+        } catch (IllegalArgumentException | IllegalStateException malformed) { return false; }
     }
 
     private static Set<Integer> boundaryRooms(MapDefinition map, AcousticTopology topology) {

@@ -64,8 +64,8 @@ public final class MapRevisionCommitter {
             MapDefinition definition, net.methanium.veiled.acoustic.AcousticTopology topology, Runnable mapCommit) {
         long publicationStarted = System.nanoTime();
         boolean metadataOnly = definition.artifactRevision() != definition.revision();
-        if (transactions.loadAll().stream().anyMatch(value -> value.mapId().equals(definition.id()))) recover.accept(definition.id());
-        if (transactions.loadAll().stream().anyMatch(value -> value.mapId().equals(definition.id())))
+        if (transactions.hasTransactionForMap(definition.id())) recover.accept(definition.id());
+        if (transactions.hasTransactionForMap(definition.id()))
             throw new IllegalStateException("Map has an unresolved save transaction: " + definition.id());
         var tx = new MapSaveTransaction(definition.id(), definition.worldTemplateId(), definition.revision(), definition, kind,
             MapSaveTransaction.Stage.PREPARED, topology != null && topology.navigation() != null,
@@ -142,7 +142,7 @@ public final class MapRevisionCommitter {
     }
 
     public void commitDraft(RuntimeMap runtime, MapDefinition definition, Runnable mapCommit) {
-        if (transactions.loadAll().stream().anyMatch(value -> value.mapId().equals(definition.id()))) {
+        if (transactions.hasTransactionForMap(definition.id())) {
             throw new IllegalStateException("Map has an unresolved save transaction: " + definition.id());
         }
         MapSaveTransaction transaction = new MapSaveTransaction(definition.id(), definition.worldTemplateId(),

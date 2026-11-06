@@ -7,7 +7,7 @@ import net.minecraft.core.Direction;
 
 public final class AcousticTopologyCodec {
     private static final String MAGIC = "VEILED_ACOUSTICS";
-    private static final int FORMAT_VERSION = 9;
+    private static final int FORMAT_VERSION = 10;
     private static final int MAX_CELLS = 64 * 1024 * 1024;
 
     private AcousticTopologyCodec() {}
@@ -39,6 +39,7 @@ public final class AcousticTopologyCodec {
             data.writeUTF(portal.medium().name());
             data.writeUTF(portal.doorHalf() == null ? "" : portal.doorHalf().name());
             data.writeUTF(portal.classification().name());
+            data.writeUTF(portal.closedPanelFace() == null ? "" : portal.closedPanelFace().name());
         }
         data.flush();
     }
@@ -81,9 +82,11 @@ public final class AcousticTopologyCodec {
                 var medium = AcousticMedium.valueOf(data.readUTF());
                 var half = data.readUTF();
                 var classification = PortalDescriptor.Classification.valueOf(data.readUTF());
+                String physicalFaceName = data.readUTF();
+                Direction physicalFace = physicalFaceName.isEmpty() ? null : Direction.valueOf(physicalFaceName);
                 if (grid.typeAt(pos) != AcousticCellType.PORTAL) throw new IOException("Invalid acoustic portal");
                 portals.add(new PortalDescriptor(pos, kind, face, medium, half.isEmpty() ? null
-                    : net.minecraft.world.level.block.state.properties.DoubleBlockHalf.valueOf(half), classification));
+                    : net.minecraft.world.level.block.state.properties.DoubleBlockHalf.valueOf(half), classification, physicalFace));
             }
             var topology = new AcousticTopology(grid, NightRoomIndex.fromOwnedValidated(grid, rooms), borders, portals);
             for (int i = 0; i < count; i++) {

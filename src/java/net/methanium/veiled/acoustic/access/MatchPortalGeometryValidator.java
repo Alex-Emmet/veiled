@@ -28,13 +28,17 @@ public final class MatchPortalGeometryValidator {
         BlockPos upperPos = lowerPos.above();
         var upperPortal = topology.portalAt(upperPos);
         if (upperPortal == null || upperPortal.kind() != PortalKind.DOOR
-                || upperPortal.doorHalf() != DoubleBlockHalf.UPPER || upperPortal.referenceFace() != face || upperPortal.decorative())
+                || upperPortal.doorHalf() != DoubleBlockHalf.UPPER || upperPortal.referenceFace() != face
+                || upperPortal.closedPanelFace() != topology.portalAt(lowerPos).closedPanelFace() || upperPortal.decorative())
             throw new IllegalStateException("Invalid published door assembly at " + lowerPos);
         requireChunk(level, lowerPos);
         BlockState lower = level.getBlockState(lowerPos), upper = level.getBlockState(upperPos);
         validatePhysicalPair(lower, upper, lowerPos);
         if (!DoorGeometry.closesBoundaryAxis(lower, face) || !DoorGeometry.closesBoundaryAxis(upper, face))
             throw new IllegalStateException("Runtime door collision axis disagrees with published boundary at " + lowerPos);
+        var publishedFace = topology.portalAt(lowerPos).closedPanelFace();
+        if (DoorGeometry.closedPanelFace(lower) != publishedFace || DoorGeometry.closedPanelFace(upper) != publishedFace)
+            throw new IllegalStateException("Runtime door panel face disagrees with published geometry at " + lowerPos);
     }
 
     private static void requireChunk(ServerLevel level, BlockPos pos) {

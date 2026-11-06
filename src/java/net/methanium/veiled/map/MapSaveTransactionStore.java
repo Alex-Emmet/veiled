@@ -13,6 +13,14 @@ public final class MapSaveTransactionStore {
     private static final Gson GSON = MapJson.create();
     private final Path root;
 
+    public record LoadProblem(Path path, String mapId, String reason) {}
+    public record LoadReport(List<MapSaveTransaction> transactions, List<LoadProblem> problems) {
+        public LoadReport {
+            transactions = List.copyOf(transactions);
+            problems = List.copyOf(problems);
+        }
+    }
+
     public MapSaveTransactionStore(Path root) {
         this.root = root;
     }
@@ -37,27 +45,93 @@ public final class MapSaveTransactionStore {
         }
     }
 
+    public void retainAbandoned(MapSaveTransaction transaction) {
+        Path recovery = root.resolve("recovery").resolve("abandoned");
+        if (transaction.recoveryId() == null) throw new IllegalArgumentException("Missing recovery ID");
+        String filename = transaction.recoveryId() + ".json";
+        try {
+            net.methanium.veiled.world.DurableFiles.createDirectories(recovery);
+            Path target = recovery.resolve(filename);
+            Path temporary = target.resolveSibling(filename + ".tmp");
+            Files.writeString(temporary, GSON.toJson(transaction), StandardCharsets.UTF_8);
+            net.methanium.veiled.world.DurableFiles.replace(temporary, target);
+        } catch (IOException failure) {
+            throw new IllegalStateException("Could not retain abandoned map artifacts for " + transaction.mapId(), failure);
+        }
+    }
+
+    public boolean hasAbandonedTemplate(String templateId) {
+        Path abandoned = root.resolve("recovery").resolve("abandoned");
+        if (!Files.isDirectory(abandoned)) return false;
+        try (var paths = Files.list(abandoned)) {
+            for (Path path : paths.filter(value -> value.getFileName().toString().endsWith(".json")).toList()) {
+                try {
+                    var transaction = GSON.fromJson(Files.readString(path, StandardCharsets.UTF_8), MapSaveTransaction.class);
+                    if (transaction == null || transaction.templateId() == null) return true;
+                    if (transaction.templateId().equals(templateId)) return true;
+                } catch (IOException | RuntimeException failure) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (IOException failure) {
+            throw new IllegalStateException("Could not inspect abandoned map artifacts", failure);
+        }
+    }
+
+    public boolean hasTransactionForMap(String mapId) {
+        LoadReport report = loadReport();
+        if (report.problems().stream().anyMatch(problem -> problem.mapId() == null || problem.mapId().equals(mapId))) {
+            throw new IllegalStateException("Map save journal is unreadable for " + mapId);
+        }
+        return report.transactions().stream().anyMatch(transaction -> transaction.mapId().equals(mapId));
+    }
+
+    public boolean hasTransactionForTemplate(String templateId) {
+        LoadReport report = loadReport();
+        if (!report.problems().isEmpty()) return true;
+        return report.transactions().stream().anyMatch(transaction -> transaction.templateId().equals(templateId));
+    }
+
     public List<MapSaveTransaction> loadAll() {
-        if (!Files.isDirectory(root)) return List.of();
+        var report = loadReport();
+        if (!report.problems().isEmpty()) {
+            var first = report.problems().getFirst();
+            throw new IllegalStateException("Could not inspect map save transaction " + first.path() + ": " + first.reason());
+        }
+        return report.transactions();
+    }
+
+    public LoadReport loadReport() {
+        if (!Files.isDirectory(root)) return new LoadReport(List.of(), List.of());
         try (var paths = Files.list(root)) {
             List<MapSaveTransaction> result = new ArrayList<>();
+            List<LoadProblem> problems = new ArrayList<>();
             for (Path path : paths.filter(value -> value.getFileName().toString().endsWith(".json"))
                     .sorted().toList()) {
-                var json = com.google.gson.JsonParser.parseString(Files.readString(path, StandardCharsets.UTF_8)).getAsJsonObject();
-                if (json.has("targetDefinition") && json.get("targetDefinition").isJsonObject()) {
-                    json.add("targetDefinition", GSON.toJsonTree(MapStore.migrate(json.getAsJsonObject("targetDefinition"))));
+                try {
+                    var json = com.google.gson.JsonParser.parseString(Files.readString(path, StandardCharsets.UTF_8)).getAsJsonObject();
+                    if (json.has("targetDefinition") && json.get("targetDefinition").isJsonObject()) {
+                        json.add("targetDefinition", GSON.toJsonTree(MapStore.migrate(json.getAsJsonObject("targetDefinition"))));
+                    }
+                    MapSaveTransaction transaction = GSON.fromJson(json, MapSaveTransaction.class);
+                    if (transaction == null || transaction.targetDefinition() == null || transaction.stage() == null
+                            || !path.equals(path(transaction.mapId()))
+                            || !transaction.mapId().equals(transaction.targetDefinition().id())
+                            || !transaction.templateId().equals(transaction.targetDefinition().worldTemplateId())
+                            || transaction.targetRevision() != transaction.targetDefinition().revision()) {
+                        throw new IllegalStateException("Invalid map save transaction");
+                    }
+                    result.add(transaction);
+                } catch (IOException | RuntimeException failure) {
+                    String filename = path.getFileName().toString();
+                    String id = filename.substring(0, filename.length() - ".json".length());
+                    if (!id.matches("[a-z0-9_-]+")) id = null;
+                    problems.add(new LoadProblem(path, id, failure.toString()));
+                    net.methanium.veiled.Veiled.LOGGER.error("Map save transaction cannot be read and was retained: {}", path, failure);
                 }
-                MapSaveTransaction transaction = GSON.fromJson(json, MapSaveTransaction.class);
-                if (transaction == null || transaction.targetDefinition() == null || transaction.stage() == null
-                        || !path.equals(path(transaction.mapId()))
-                        || !transaction.mapId().equals(transaction.targetDefinition().id())
-                        || !transaction.templateId().equals(transaction.targetDefinition().worldTemplateId())
-                        || transaction.targetRevision() != transaction.targetDefinition().revision()) {
-                    throw new IllegalStateException("Invalid map save transaction: " + path);
-                }
-                result.add(transaction);
             }
-            return List.copyOf(result);
+            return new LoadReport(result, problems);
         } catch (IOException failure) {
             throw new IllegalStateException("Could not load map save transactions", failure);
         }

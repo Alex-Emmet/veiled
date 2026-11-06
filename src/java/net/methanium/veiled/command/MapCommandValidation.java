@@ -33,6 +33,58 @@ final class MapCommandValidation {
         return 0;
     }
 
+    static int diagnose(CommandSourceStack source, String id) {
+        var manager = CommandManagers.require(source);
+        var repository = manager.maps();
+        var problems = repository.loadProblems().stream().filter(problem -> problem.id().equals(id)).toList();
+        boolean found = !problems.isEmpty();
+        String recoveryProblem = manager.mapRecoveryProblem(id);
+        if (recoveryProblem != null) {
+            found = true;
+            source.sendSystemMessage(Component.literal("Save recovery is blocked for " + id + ": " + recoveryProblem));
+        }
+        var published = repository.get(id);
+        if (published != null) {
+            found = true;
+            var matchState = manager.mapWorldState(published, net.methanium.veiled.world.WorldPurpose.MATCH);
+            var editState = manager.mapWorldState(published, net.methanium.veiled.world.WorldPurpose.EDIT);
+            source.sendSystemMessage(Component.literal("Published map " + id + ", metadata revision "
+                + published.revision() + ", artifact revision " + published.artifactRevision()
+                + ", match world " + matchState + ", editor world " + editState));
+            if (matchState != net.methanium.veiled.world.WorldState.AVAILABLE
+                    || editState != net.methanium.veiled.world.WorldState.AVAILABLE) {
+                source.sendSystemMessage(Component.literal(manager.validateMapTemplate(published).reason()));
+            }
+        }
+        var draft = repository.getDraft(id);
+        if (draft != null) {
+            found = true;
+            source.sendSystemMessage(Component.literal("Saved draft " + id + ", revision " + draft.revision()));
+        }
+        var legacy = repository.getLegacy(id);
+        if (legacy != null) {
+            found = true;
+            source.sendSystemMessage(Component.literal("Legacy map " + id + " requires world migration, revision "
+                + legacy.revision()));
+        }
+        if (!found) {
+            CommandOutput.sendTranslated(source, "command.veiled.maps.no_load_problems", id);
+            return 1;
+        }
+        for (var problem : problems) {
+            String details = problem.reason();
+            if (problem.parsed() != null) {
+                details += " (metadata revision " + problem.parsed().revision()
+                    + ", artifact revision " + problem.parsed().artifactRevision() + ")";
+            }
+            source.sendSystemMessage(Component.literal(problem.path() + ": " + details));
+            for (var issue : problem.issues()) {
+                source.sendSystemMessage(Component.translatable(issue.translationKey(), issue.arguments().toArray()));
+            }
+        }
+        return 1;
+    }
+
     static void validateDraft(CommandSourceStack source, ServerPlayer player) {
         var status = CommandManagers.require(source).mapAdmin().status(player.getUUID());
         if (status == null) throw VeiledOperationException.translated("error.veiled.map.no_edit_in_progress");

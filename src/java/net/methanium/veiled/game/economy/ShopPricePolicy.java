@@ -21,7 +21,7 @@ public sealed interface ShopPricePolicy permits ShopPricePolicy.Fixed, ShopPrice
             }
         }
         @Override public int price(long matchSeed, String productId, int day) {
-            if (day < 1) throw new IllegalArgumentException("Invalid day");
+            if (day < 0) throw new IllegalArgumentException("Invalid day");
             long seed = RandomDomain.ECONOMY.seed(matchSeed ^ Long.rotateLeft(productId.hashCode(), 23)
                 ^ (0x9E3779B97F4A7C15L * day));
             int choices = Math.toIntExact(((long) maximumOffset - minimumOffset) / step + 1);

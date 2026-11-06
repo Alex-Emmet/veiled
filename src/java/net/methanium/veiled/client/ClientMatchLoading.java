@@ -15,8 +15,14 @@ public final class ClientMatchLoading {
     }
     public static void register() {
         ClientPlayNetworking.registerGlobalReceiver(MatchClientLoadingPayload.TYPE,
-            (payload, context) -> context.client().execute(() -> pending = payload));
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> pending = null);
+            (payload, context) -> context.client().execute(() -> {
+                pending = payload;
+                ClientPortalPolicyState.matchLoading(payload.matchId(), net.minecraft.resources.Identifier.parse(payload.dimension()));
+            }));
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            pending = null;
+            ClientPortalPolicyState.clear();
+        });
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             var request = pending;
             if (request == null || client.level == null || client.player == null

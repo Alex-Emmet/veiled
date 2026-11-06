@@ -32,8 +32,16 @@ final class MapCommands {
                     CommandOutput.sendTranslated(context.getSource(), "command.veiled.maps.legacy", maps.legacyMaps().stream()
                         .map(map -> map.id() + " -> " + map.worldTemplateId()).sorted().toList());
                 }
+                if (!maps.loadProblems().isEmpty()) {
+                    CommandOutput.sendTranslated(context.getSource(), "command.veiled.maps.load_problems",
+                        maps.loadProblems().stream().map(problem -> problem.id() + "/" + problem.filename()).sorted().toList());
+                }
                 return 1;
             }))
+            .then(Commands.literal("diagnose")
+                .then(Commands.argument("id", StringArgumentType.word()).suggests(MapCommandSuggestions::suggestDiagnosticMapIds)
+                    .executes(context -> MapCommandValidation.diagnose(context.getSource(),
+                        StringArgumentType.getString(context, "id")))))
             .then(Commands.literal("show")
                 .executes(context -> CommandRunner.run(context, "Show map", () ->
                     MapCommandFormatting.showMapInfo(context.getSource(), selectedMap(context.getSource()))))

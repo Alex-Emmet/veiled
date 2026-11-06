@@ -65,6 +65,11 @@ public final class ClientAudienceState {
         var level = Minecraft.getInstance().level;
         return match != null && localMode != null && level != null && level.dimension().identifier().equals(dimension);
     }
+    public static boolean inMatchDimension() {
+        var level = Minecraft.getInstance().level;
+        return match != null && dimension != null && level != null
+            && level.dimension().identifier().equals(dimension);
+    }
     public static boolean ended(UUID id) {
         if (!Objects.equals(match, id)) return false;
         boolean observing = localMode != null;

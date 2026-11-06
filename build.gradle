@@ -76,6 +76,12 @@ processGametestResources {
 }
 
 dependencies {
+	if (providers.gradleProperty("withItemPhysic").isPresent()) {
+		runtimeOnly files(
+			"mods/CreativeCore_FABRIC_v2.14.24_mc26.3.jar",
+			"mods/ItemPhysic_FABRIC_v1.8.18_mc26.3.jar"
+		)
+	}
 	// To change the versions see the gradle.properties file
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
 	implementation "net.fabricmc:fabric-loader:${project.loader_version}"

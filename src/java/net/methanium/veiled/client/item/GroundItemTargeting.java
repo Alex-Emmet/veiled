@@ -45,8 +45,6 @@ public final class GroundItemTargeting {
         if (client.player == null || client.level == null || client.gui.screen() != null || view == null
                 || view.phase() != MatchPhase.FREE_DAY || ClientAudienceState.observing()
                 || CameraViewfinderState.isAiming()) return null;
-        boolean alive = view.players().stream().anyMatch(player -> player.id().equals(view.selfId()) && player.alive());
-        if (!alive) return null;
         var player = client.player;
         double reach = player.getAttributeValue(Attributes.ENTITY_INTERACTION_RANGE);
         Vec3 start = player.getEyePosition();

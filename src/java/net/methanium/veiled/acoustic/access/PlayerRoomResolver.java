@@ -6,6 +6,8 @@ import net.methanium.veiled.acoustic.AcousticRuntime;
 import net.methanium.veiled.acoustic.AcousticTopology;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 
 public final class PlayerRoomResolver {
     public AcousticRoomId occupiedRoom(ServerPlayer player, AcousticTopology topology) {
@@ -20,5 +22,20 @@ public final class PlayerRoomResolver {
         if (feetRoom != null && upperRoom == null && topology.typeAt(upper) == AcousticCellType.PORTAL) return feetRoom;
         if (upperRoom != null && feetRoom == null && topology.typeAt(feet) == AcousticCellType.PORTAL) return upperRoom;
         return null;
+    }
+
+    public AcousticRoomId occupiedRoom(ServerPlayer player, Vec3 openingPosition, AABB playerBox,
+            AcousticTopology topology, DoorSpaceResolver doors) {
+        var feet = roomAtPosition(new Vec3(openingPosition.x, playerBox.minY, openingPosition.z), topology, doors);
+        var upper = roomAtPosition(openingPosition.add(0, AcousticRuntime.nightBodyOffset(player), 0), topology, doors);
+        return feet != null && feet.equals(upper) ? feet : null;
+    }
+
+    public AcousticRoomId roomAtPosition(Vec3 position, AcousticTopology topology, DoorSpaceResolver doors) {
+        BlockPos cell = BlockPos.containing(position);
+        var portal = topology.portalAt(cell);
+        if (portal == null || portal.kind() != net.methanium.veiled.acoustic.PortalKind.DOOR || portal.decorative())
+            return topology.nightRooms().roomAt(cell);
+        return doors.roomAt(portal, position);
     }
 }

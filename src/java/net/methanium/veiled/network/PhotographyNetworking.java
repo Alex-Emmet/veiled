@@ -45,7 +45,7 @@ public final class PhotographyNetworking {
             net.methanium.veiled.network.payload.photography.PhotographStatusRequestPayload.TYPE, (payload, context) -> {
                 var player = context.player();
                 try {
-                    GameSession session = requireSession(context.server(), payload.matchId(), player.getUUID());
+                    GameSession session = requirePhysicalSession(player, payload.matchId());
                     var exposure = session.photography().exposure(payload.exposureId());
                     if (!exposure.photographer().equals(player.getUUID())) {
                         throw new IllegalArgumentException("Exposure belongs to another player");
@@ -74,7 +74,7 @@ public final class PhotographyNetworking {
         ServerPlayNetworking.registerGlobalReceiver(CancelCameraExposurePayload.TYPE, (payload, context) -> {
             var player = context.player();
             try {
-                GameSession session = requireSession(context.server(), payload.matchId(), player.getUUID());
+                GameSession session = requirePhysicalSession(player, payload.matchId());
                 session.itemOperations().cancelExposure(player.getUUID(), payload.exposureId());
             } catch (RuntimeException failure) {
                 reportFailure(player, "cancel_camera_exposure", failure);
@@ -83,7 +83,7 @@ public final class PhotographyNetworking {
         ServerPlayNetworking.registerGlobalReceiver(CancelCameraCaptureRequestPayload.TYPE, (payload, context) -> {
             var player = context.player();
             try {
-                GameSession session = requireSession(context.server(), payload.matchId(), player.getUUID());
+                GameSession session = requirePhysicalSession(player, payload.matchId());
                 session.itemOperations().cancelExposureRequest(player.getUUID(), payload.requestId());
             } catch (RuntimeException failure) {
                 reportFailure(player, "cancel_camera_capture", failure);
@@ -92,8 +92,9 @@ public final class PhotographyNetworking {
         ServerPlayNetworking.registerGlobalReceiver(CameraCapturePayload.TYPE, (payload, context) -> {
             var player = context.player();
             try {
-                GameSession session = requireSession(context.server(), payload.matchId(), player.getUUID());
+                GameSession session = requirePhysicalSession(player, payload.matchId());
                 requireEquippedCamera(player, session, payload.cameraId());
+                requireAimingCamera(player, payload.cameraId());
                 var exposure = session.itemOperations().beginExposure(player.getUUID(), payload.requestId(),
                     payload.cameraId(), payload.focalLengthMm(), payload.flash(), session.phase(),
                     context.server().getTickCount());
@@ -170,8 +171,19 @@ public final class PhotographyNetworking {
         var offhand = new net.methanium.veiled.server.item.ItemStackAdapter()
             .validate(player.getOffhandItem(), session.matchId().value(), session.items());
         boolean equipped = java.util.stream.Stream.of(mainHand, offhand)
-            .anyMatch(item -> item != null && item.kind() == ItemKind.CAMERA && item.id().equals(cameraId));
+            .anyMatch(item -> item != null && item.kind() == ItemKind.CAMERA && item.id().equals(cameraId)
+                && session.items().controls(player.getUUID(), cameraId)
+                && item.location() instanceof ItemLocation.Held held && held.playerId().equals(player.getUUID()));
         if (!equipped) throw new IllegalArgumentException("Camera is not equipped");
+    }
+
+    private static void requireAimingCamera(net.minecraft.server.level.ServerPlayer player, java.util.UUID cameraId) {
+        if (!player.isUsingItem()
+                || net.methanium.veiled.item.VeiledItems.kind(player.getUseItem().getItem()) != ItemKind.CAMERA
+                || !cameraId.toString().equals(player.getUseItem().get(
+                    net.methanium.veiled.item.VeiledItems.ITEM_INSTANCE))) {
+            throw new IllegalStateException("Camera is not being aimed");
+        }
     }
 
     private static String captureFailureMessage(RuntimeException failure) {
@@ -190,14 +202,16 @@ public final class PhotographyNetworking {
         var stack = player.getItemInHand(hand);
         if (net.methanium.veiled.item.VeiledItems.kind(stack.getItem()) != ItemKind.CAMERA) return false;
         GameSession session = ServerRuntime.get(player.level().getServer()).session();
-        if (session == null) return true;
+        var manager = ServerRuntime.get(player.level().getServer());
+        if (!net.methanium.veiled.server.item.MatchPhysicalAccess.participant(manager, session, player)) return false;
         try {
             var item = new net.methanium.veiled.server.item.ItemStackAdapter()
                 .validate(stack, session.matchId().value(), session.items());
             int slot = hand == net.minecraft.world.InteractionHand.MAIN_HAND
                 ? player.getInventory().getSelectedSlot() : net.minecraft.world.entity.player.Inventory.SLOT_OFFHAND;
             if (item == null || item.kind() != ItemKind.CAMERA
-                    || !item.location().equals(new ItemLocation.Held(player.getUUID(), slot))) return true;
+                    || !item.location().equals(new ItemLocation.Held(player.getUUID(), slot))
+                    || !session.items().controls(player.getUUID(), item.id())) return false;
             var lens = session.photography().lensForCamera(item.id());
             var filmId = session.items().containers().itemAt(session.items(), item.id(), 1);
             int exposures = filmId == null ? 0 : session.photography().filmState(filmId).remainingExposures();
@@ -206,11 +220,12 @@ public final class PhotographyNetworking {
             ServerPlayNetworking.send(player, new OpenCameraPayload(session.matchId().value(), item.id(),
                 lens.minimumMm(), lens.maximumMm(), session.photography().focalLengthMm(item.id()), flashUses, exposures,
                 hand == net.minecraft.world.InteractionHand.MAIN_HAND));
+            return true;
         } catch (RuntimeException failure) {
             player.sendSystemMessage(net.minecraft.network.chat.Component.translatable(captureFailureMessage(failure)));
-            reportFailure(player, "camera_capture", failure);
+            reportFailure(player, "camera_open", failure);
+            return false;
         }
-        return true;
     }
 
     public static boolean openHeldPhotograph(net.minecraft.server.level.ServerPlayer player,
@@ -228,7 +243,10 @@ public final class PhotographyNetworking {
         try {
             var participant = session.findPlayer(player.getUUID());
             if (participant == null) throw new PhotographOpenException(PhotographOpenFailure.NOT_PARTICIPANT);
-            if (!participant.alive()) throw new PhotographOpenException(PhotographOpenFailure.NOT_ALIVE);
+            if (!net.methanium.veiled.server.item.MatchPhysicalAccess.participant(
+                    ServerRuntime.get(player.level().getServer()), session, player)) {
+                throw new PhotographOpenException(PhotographOpenFailure.NOT_PARTICIPANT);
+            }
             var item = requireEquippedPhotograph(player, session, hand);
             var photo = session.photography().developedPhoto(player.getUUID(), item.id());
             byte[] image = session.photography().readDevelopedPhoto(player.getUUID(), item.id());
@@ -300,8 +318,17 @@ public final class PhotographyNetworking {
     private static GameSession requireSession(net.minecraft.server.MinecraftServer server,
             java.util.UUID matchId, java.util.UUID playerId) {
         GameSession session = ServerRuntime.get(server).session();
-        if (session == null || !session.matchId().value().equals(matchId)
-                || !session.requireParticipant(playerId).alive()) throw new IllegalStateException("Match is not active");
+        if (session == null || !session.matchId().value().equals(matchId)) throw new IllegalStateException("Match is not active");
+        session.requireParticipant(playerId);
+        return session;
+    }
+
+    private static GameSession requirePhysicalSession(net.minecraft.server.level.ServerPlayer player, java.util.UUID matchId) {
+        var manager = ServerRuntime.get(player.level().getServer());
+        GameSession session = requireSession(player.level().getServer(), matchId, player.getUUID());
+        if (!net.methanium.veiled.server.item.MatchPhysicalAccess.participant(manager, session, player)) {
+            throw new IllegalStateException("Item interaction unavailable");
+        }
         return session;
     }
 

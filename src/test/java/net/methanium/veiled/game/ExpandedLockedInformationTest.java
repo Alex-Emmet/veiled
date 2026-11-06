@@ -11,6 +11,54 @@ import net.methanium.veiled.game.information.InformationSubject;
 
 class ExpandedLockedInformationTest {
     @Test
+    void shabalothAndChargedPoKeepLivingAttacksWhenAnotherTargetDies() {
+        var shabaloth = ExpandedRoleTestSupport.session("shabaloth", "monk", "chef", "soldier");
+        shabaloth.beginLaterNightForTesting(0);
+        var shabalothTargets = pair(shabaloth, 1, 2);
+        shabaloth.players().get(1).markDead();
+        var shabalothResult = resolve(shabaloth, 0, "shabaloth_kill", shabalothTargets);
+        assertTrue(shabalothResult.successful());
+        assertEquals(List.of(shabaloth.players().get(2).id()),
+            shabalothResult.effects().lethalAttempts().stream().map(LethalAttempt::target).toList());
+
+        var po = ExpandedRoleTestSupport.session("po", "monk", "chef", "soldier", "poisoner");
+        po.beginLaterNightForTesting(0);
+        var poAbility = ability(po.players().getFirst(), "po_kill");
+        poAbility.memory().set(net.methanium.veiled.game.core.CoreMemoryKeys.PO_CHARGE_ROUND, po.round() - 1);
+        var poTargets = new AbilityTarget.PlayerListTarget(List.of(po.players().get(1).id(), po.players().get(2).id(),
+            po.players().get(3).id()));
+        po.players().get(1).markDead();
+        var poIntent = new AbilityIntent(po.players().getFirst().id(), poAbility.instanceId(), poTargets);
+        var poEffects = new ResolutionAccumulator();
+        assertTrue(poAbility.definition().effect().resolve(
+            new ResolutionContext(po, poAbility, null), poIntent, poEffects));
+        assertEquals(2, poEffects.lethalAttempts().size());
+        for (var effect : poEffects.abilityMemoryEffects()) {
+            if (effect instanceof AbilityMemoryEffect.Remove remove) poAbility.memory().remove(remove.key());
+        }
+        assertTrue(poAbility.memory().get(net.methanium.veiled.game.core.CoreMemoryKeys.PO_CHARGE_ROUND).isEmpty());
+    }
+
+    @Test
+    void fortuneTellerKeepsSelectedPairAfterEitherOrBothTargetsDie() {
+        for (List<Integer> deaths : List.of(List.of(1), List.of(2), List.of(1, 2))) {
+            var session = session("fortune_teller", "monk", "imp", "soldier", "poisoner");
+            var actor = session.players().getFirst();
+            session.beginInitialNightForTesting(0);
+            var selected = pair(session, 1, 2);
+            var ability = ability(actor, "fortune_teller_info");
+            session.actions().select(actor.id(), ability.instanceId(), selected);
+            session.actions().forceResolveNightDecisions();
+            session.actions().lockAllAndSnapshot();
+            deaths.forEach(index -> session.players().get(index).markDead());
+
+            var result = resolve(session, 0, "fortune_teller_info", selected);
+            assertTrue(result.successful());
+            assertEquals(1, result.effects().observations().size());
+        }
+    }
+
+    @Test
     void seamstressReportsTeamsAndRetainsPairAfterAnyParticipantsDie() {
         for (int dead : List.of(-1, 0, 1, 2)) {
             for (boolean same : List.of(true, false)) {

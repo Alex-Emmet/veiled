@@ -55,6 +55,18 @@ class WorldTemplateStoreTest {
     }
 
     @Test
+    void rejectsMissingOrEmptyRegionFiles() throws Exception {
+        WorldTemplateStore store = new WorldTemplateStore(temp.resolve("templates"));
+        Path source = Files.createDirectories(temp.resolve("empty/region")).getParent();
+        assertThrows(IllegalStateException.class,
+            () -> store.publish("empty", 1, source, "minecraft:overworld"));
+        Files.writeString(source.resolve("region/region.txt"), "not a region file");
+        assertThrows(IllegalStateException.class,
+            () -> store.publish("empty", 1, source, "minecraft:overworld"));
+        assertFalse(store.exists("empty", 1));
+    }
+
+    @Test
     void enumeratesOnlyNumericRevisionDirectories(@TempDir Path directory) throws Exception {
         WorldTemplateStore store = new WorldTemplateStore(directory.resolve("templates"));
         Path source = createDimension(directory.resolve("source"), "content");
@@ -67,7 +79,7 @@ class WorldTemplateStoreTest {
         assertEquals(java.util.Set.of(), store.revisions("missing"));
     }
 
-    @Test void recoveryDeletesPartialStagingButPreservesCommittedRevisions() throws Exception {
+    @Test void recoveryQuarantinesPartialStagingButPreservesCommittedRevisions() throws Exception {
         var root = temp.resolve("templates");
         var store = new WorldTemplateStore(root);
         store.publish("village", 1, createDimension(temp.resolve("source"), "committed"), "minecraft:overworld");
@@ -76,6 +88,11 @@ class WorldTemplateStoreTest {
         Files.writeString(abandoned.resolve("partial.mca"), "partial");
         store.cleanupOrphanedStaging();
         assertFalse(Files.exists(revisions.resolve("2.staging-abandoned")));
+        assertFalse(store.exists("village", 2));
+        try (var paths = Files.walk(root.resolve("recovery/staging"))) {
+            Path quarantined = paths.filter(path -> path.getFileName().toString().equals("partial.mca")).findFirst().orElseThrow();
+            assertTrue(Files.exists(quarantined.getParent().getParent().getParent().resolve("recovery.json")));
+        }
         assertTrue(store.exists("village", 1));
         assertEquals("committed", Files.readString(store.require("village", 1).dimension().resolve("region/region.txt")));
     }
@@ -98,6 +115,7 @@ class WorldTemplateStoreTest {
         Files.createDirectories(root);
         Files.createDirectories(root.resolve("region"));
         Files.writeString(root.resolve("region/region.txt"), contents);
+        Files.writeString(root.resolve("region/r.0.0.mca"), contents);
         return root;
     }
 

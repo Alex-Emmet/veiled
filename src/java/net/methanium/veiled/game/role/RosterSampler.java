@@ -15,6 +15,7 @@ import net.methanium.veiled.game.ContentCatalog;
 /** Samples complete rosters independently of the planner's first-witness search. */
 public final class RosterSampler {
     private static final int PROPOSAL_BUDGET = 10_000;
+    private static final int EXACT_SEARCH_BUDGET = 50_000;
     private final ContentCatalog content;
     private final RosterPlanner planner;
     private final RosterRoleWeights weights = new RosterRoleWeights();
@@ -160,6 +161,7 @@ public final class RosterSampler {
             List<RoleDefinition> forcedRoles, Set<String> requiredFamilies, RosterSamplingRules rules,
             List<Scenario> scenarios, Random random) {
         Map<String, Map<String, CanonicalPlan>> canonical = new LinkedHashMap<>();
+        int[] visited = {0};
         for (Scenario scenario : scenarios) {
             List<RoleDefinition> initial = new ArrayList<>(scenario.modifiers());
             Set<String> selectedIds = new HashSet<>();
@@ -177,7 +179,7 @@ public final class RosterSampler {
                 pools.add(pool);
             }
             if (!impossible) enumerateArchetype(configuration, rules, requiredFamilies,
-                pools, 0, scenario.actual(), initial, canonical);
+                pools, 0, scenario.actual(), initial, canonical, visited);
         }
         if (canonical.isEmpty()) {
             if (planner.findWithForcedRoles(configuration, configuration.publicCounts().total(), forcedRoles).isEmpty())
@@ -199,7 +201,10 @@ public final class RosterSampler {
     private void enumerateArchetype(RosterConfiguration configuration, RosterSamplingRules rules,
             Set<String> requiredFamilies,
             List<List<RoleDefinition>> pools, int archetypeIndex, RosterCounts actual,
-            List<RoleDefinition> selected, Map<String, Map<String, CanonicalPlan>> output) {
+            List<RoleDefinition> selected, Map<String, Map<String, CanonicalPlan>> output, int[] visited) {
+        if (++visited[0] > EXACT_SEARCH_BUDGET)
+            throw new IllegalStateException("Roster exact search exceeded its work budget.");
+        if (!canStillMeetRequiredFamilies(requiredFamilies, pools, archetypeIndex, 0, selected)) return;
         if (archetypeIndex == pools.size()) {
             RoleRoster roster = new RoleRoster(java.util.Map.of(), selected, actual);
             if (!hasRequiredFamilies(roster, requiredFamilies)
@@ -217,26 +222,46 @@ public final class RosterSampler {
         int occupied = (int) selected.stream().filter(role -> role.rosterArchetype() == archetype).count();
         int slots = actual.get(archetype) - occupied;
         enumerateCombination(configuration, rules, requiredFamilies, pools, archetypeIndex,
-            actual, selected, 0, slots, output);
+            actual, selected, 0, slots, output, visited);
     }
 
     private void enumerateCombination(RosterConfiguration configuration, RosterSamplingRules rules,
             Set<String> requiredFamilies, List<List<RoleDefinition>> pools, int archetypeIndex, RosterCounts actual,
             List<RoleDefinition> selected, int index, int remaining,
-            Map<String, Map<String, CanonicalPlan>> output) {
+            Map<String, Map<String, CanonicalPlan>> output, int[] visited) {
+        if (++visited[0] > EXACT_SEARCH_BUDGET)
+            throw new IllegalStateException("Roster exact search exceeded its work budget.");
+        if (!canStillMeetRequiredFamilies(requiredFamilies, pools, archetypeIndex, index, selected)) return;
         List<RoleDefinition> pool = pools.get(archetypeIndex);
         if (remaining == 0) {
             enumerateArchetype(configuration, rules, requiredFamilies, pools, archetypeIndex + 1,
-                actual, selected, output);
+                actual, selected, output, visited);
             return;
         }
         for (int i = index; i <= pool.size() - remaining; i++) {
             RoleDefinition role = pool.get(i);
             selected.add(role);
             enumerateCombination(configuration, rules, requiredFamilies, pools, archetypeIndex, actual,
-                selected, i + 1, remaining - 1, output);
+                selected, i + 1, remaining - 1, output, visited);
             selected.removeLast();
         }
+    }
+
+    private static boolean canStillMeetRequiredFamilies(Set<String> requiredFamilies,
+            List<List<RoleDefinition>> pools, int archetypeIndex, int candidateIndex, List<RoleDefinition> selected) {
+        Set<String> present = selected.stream().map(role -> RoleSamplingIdentity.of(role.id()))
+            .collect(java.util.stream.Collectors.toSet());
+        for (String family : requiredFamilies) {
+            if (present.contains(family)) continue;
+            boolean available = false;
+            for (int poolIndex = archetypeIndex; poolIndex < pools.size() && !available; poolIndex++) {
+                int start = poolIndex == archetypeIndex ? candidateIndex : 0;
+                available = pools.get(poolIndex).subList(start, pools.get(poolIndex).size()).stream()
+                    .anyMatch(role -> RoleSamplingIdentity.of(role.id()).equals(family));
+            }
+            if (!available) return false;
+        }
+        return true;
     }
 
     private void collectScenarios(RosterConfiguration configuration, int playerCount, List<RoleDefinition> roles,

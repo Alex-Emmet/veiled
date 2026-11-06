@@ -125,6 +125,12 @@ final class MapCommandSuggestions {
         return builder.buildFuture();
     }
 
+    static CompletableFuture<Suggestions> suggestDiagnosticMapIds(CommandContext<CommandSourceStack> context,
+            SuggestionsBuilder builder) {
+        return CommandSuggestions.suggest(builder, CommandManagers.require(context.getSource()).maps().loadProblems()
+            .stream().map(net.methanium.veiled.map.MapStore.MapLoadProblem::id).distinct());
+    }
+
     static CompletableFuture<Suggestions> suggestCloneSourceIds(CommandContext<CommandSourceStack> context,
             SuggestionsBuilder builder) {
         GameManager manager = CommandManagers.require(context.getSource());

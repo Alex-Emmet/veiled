@@ -50,8 +50,17 @@ public final class MatchPortalStateController {
             if (portal.decorative()) continue;
             var connected = rooms.rooms(portal.position());
             if (connected.stream().noneMatch(publishedHouseRooms::contains)) continue;
-            var inside = topology.nightRooms().roomAt(portal.position());
-            var outside = topology.nightRooms().roomAt(portal.position().relative(portal.referenceFace()));
+            AcousticRoomId inside;
+            AcousticRoomId outside;
+            if (portal.kind() == net.methanium.veiled.acoustic.PortalKind.DOOR) {
+                var sides = DoorRoomSides.resolve(topology, portal.doorHalf() == DoubleBlockHalf.UPPER
+                    ? portal.position().below() : portal.position());
+                inside = sides.interior();
+                outside = sides.exterior();
+            } else {
+                inside = topology.nightRooms().roomAt(portal.position());
+                outside = topology.nightRooms().roomAt(portal.position().relative(portal.referenceFace()));
+            }
             if (connected.size() != 2 || inside == null || outside == null || inside.equals(outside)
                     || portal.kind() != net.methanium.veiled.acoustic.PortalKind.TRAPDOOR && !publishedHouseRooms.contains(inside)) {
                 net.methanium.veiled.Veiled.LOGGER.warn(
@@ -81,7 +90,8 @@ public final class MatchPortalStateController {
             for (var portal : entrances.values()) {
                 var state = level.getBlockState(portal.position());
                 if (maintained.contains(portal.position()) && (AcousticClassifier.portalKind(state) != portal.kind()
-                        || state.getBlock() instanceof DoorBlock && (!DoorGeometry.closesBoundaryAxis(state, portal.referenceFace())
+                    || state.getBlock() instanceof DoorBlock && (!DoorGeometry.closesBoundaryAxis(state, portal.referenceFace())
+                            || DoorGeometry.closedPanelFace(state) != portal.closedPanelFace()
                             || state.getValue(DoorBlock.HALF) != portal.doorHalf()))) {
                     // Maintenance is temporary. Restore the published physical boundary rather than changing night topology.
                     state = initialStates.get(portal.position());
@@ -112,6 +122,8 @@ public final class MatchPortalStateController {
         var closed = state.setValue(DoorBlock.OPEN, false);
         if (!DoorGeometry.closesBoundaryAxis(closed, portal.referenceFace()))
             throw new IllegalStateException("Runtime door collision axis does not match published boundary at " + portal.position());
+        if (DoorGeometry.closedPanelFace(closed) != portal.closedPanelFace())
+            throw new IllegalStateException("Runtime door panel face does not match published boundary at " + portal.position());
         return closed;
     }
 
@@ -131,11 +143,16 @@ public final class MatchPortalStateController {
     }
 
     public boolean mayOperate(ServerPlayer player, BlockPos position, MatchPortalAccessService access) {
+        return mayOperate(player, position, player.position(), access);
+    }
+
+    public boolean mayOperate(ServerPlayer player, BlockPos position, net.minecraft.world.phys.Vec3 openingPosition,
+            MatchPortalAccessService access) {
         if (locked || phase != MatchPhase.FREE_DAY) return false;
         if (isBreached(position)) return true;
         if (player == temporaryBypassPlayer && level.getBlockState(position).getBlock() instanceof DoorBlock
                 && normalizeDoor(position).equals(temporaryBypassDoor)) return true;
-        return access.mayOperate(player, position);
+        return access.mayOperate(player, position, openingPosition);
     }
 
     public boolean openOnceWithBypass(ServerPlayer player, BlockPos position, MatchPortalAccessService access) {
@@ -187,6 +204,12 @@ public final class MatchPortalStateController {
         if (player.level() != level || player.isSpectator() || !player.isWithinBlockInteractionRange(pos, 0.0)
                 || !mayOperate(player, pos, access)) return InteractionResult.FAIL;
         var state = level.getBlockState(pos);
+        if (state.getBlock() instanceof DoorBlock) {
+            PortalDescriptor descriptor = entrances.get(pos);
+            if (descriptor == null || !DoorGeometry.closesBoundaryAxis(state, descriptor.referenceFace())
+                    || DoorGeometry.closedPanelFace(state) != descriptor.closedPanelFace())
+                return InteractionResult.FAIL;
+        }
         var target = state.cycle(BlockStateProperties.OPEN);
         if (state.getBlock() instanceof FenceGateBlock && target.getValue(BlockStateProperties.OPEN)
                 && state.getValue(FenceGateBlock.FACING) == player.getDirection().getOpposite())

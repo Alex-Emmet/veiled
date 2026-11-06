@@ -45,7 +45,7 @@ public final class MapEditorService {
     public synchronized void requireCanCreate(ServerPlayer admin, String id) {
         requireValidId(id);
         if (sessions.containsKey(admin.getUUID())) throw VeiledOperationException.translated("error.veiled.map.already_editing");
-        if (maps.getEditable(id) != null || maps.getLegacy(id) != null) {
+        if (maps.hasKnownId(id)) {
             throw VeiledOperationException.translated("error.veiled.map.duplicate_id", id);
         }
         if (workspaces.containsKey(id)) throw VeiledOperationException.translated("error.veiled.map.duplicate_id", id);

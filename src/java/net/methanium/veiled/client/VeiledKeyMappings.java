@@ -144,15 +144,15 @@ public final class VeiledKeyMappings {
                     if (client.gui.screen() == null) toggleHand(client);
                 }
                 while (OPEN_BOOK_AND_LETTER.consumeClick()) {
-                    // Only open from gameplay so another GUI is never replaced.
-                    if (client.player != null && client.gui.screen() == null) {
-                        if (ClientAudienceState.observing()) {
-                            client.gui.setScreen(new net.methanium.veiled.client.screen.ObserverScreen());
-                        } else if (ClientInventoryPolicyState.restricted()) {
-                            ClientVeiledInventory.requestForBook(client);
-                        } else {
-                            client.gui.setScreen(new BookAndLetterScreen(client.player));
-                        }
+                    if (client.player == null || client.gui.screen() != null) continue;
+                    if (ClientAudienceState.observing()) {
+                        client.gui.setScreen(new net.methanium.veiled.client.screen.ObserverScreen());
+                    } else if (!ClientGameState.inGame()) {
+                        client.gui.setScreen(new BookAndLetterScreen(client.player));
+                    } else if (ClientInventoryPolicyState.restricted()) {
+                        ClientVeiledInventory.requestForBook(client);
+                    } else {
+                        client.gui.setScreen(new BookAndLetterScreen(client.player));
                     }
                 }
                 while (NOMINATE.consumeClick()) {

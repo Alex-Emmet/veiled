@@ -22,6 +22,9 @@ public final class VeiledClientNetworking {
 
     public static void register() {
         ClientPlayNetworking.registerGlobalReceiver(
+            net.methanium.veiled.network.payload.gameplay.PortalInteractionSnapshotPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> ClientPortalPolicyState.receive(payload)));
+        ClientPlayNetworking.registerGlobalReceiver(
             net.methanium.veiled.network.payload.inventory.CameraAttachmentInfoPayload.TYPE,
             (payload, context) -> context.client().execute(() ->
                 net.methanium.veiled.client.screen.ItemPopupRenderer.updateCameraInfo(payload)));
@@ -250,6 +253,28 @@ public final class VeiledClientNetworking {
                 ClientGameState.clearLiveSession();
                 VeiledDiscordPresence.onSessionEnded(payload.matchId());
                 ClientVictoryOpening.request(payload.matchId(), context.client());
+            })
+        );
+        ClientPlayNetworking.registerGlobalReceiver(
+            net.methanium.veiled.network.payload.match.MatchLifecyclePayload.TYPE,
+            (payload, context) -> context.client().execute(() -> {
+                if (!ClientMatchLifecycleState.update(payload)) return;
+                if (payload.lifecycle() != net.methanium.veiled.network.payload.match.MatchClientLifecycle.WAITING) return;
+                java.util.UUID matchId = payload.matchId();
+                if (matchId.equals(new java.util.UUID(0, 0))) return;
+                ClientUiState.matchEnded(matchId, context.client());
+                ClientShopState.clear();
+                net.methanium.veiled.client.photography.ClientCaptureOperations.clear();
+                ClientPhotographCapture.clearPending();
+                CameraViewfinderState.matchEnded(matchId);
+                ClientAudienceState.ended(matchId);
+                net.methanium.veiled.client.locator.ClientLocatorBarState.ended(matchId);
+                ClientMatchLoading.clear(matchId);
+                net.methanium.veiled.client.navigation.NavigationGraphReceiver.ended(matchId);
+                ClientCartographyState.ended(matchId);
+                var current = ClientGameState.view();
+                if (current != null && current.matchId().equals(matchId)) ClientGameState.clearLiveSession();
+                ClientPortalPolicyState.clear();
             })
         );
         ClientPlayNetworking.registerGlobalReceiver(

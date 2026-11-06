@@ -57,6 +57,7 @@ public final class ClientGameState {
     }
 
     public static void clear() {
+        net.methanium.veiled.client.item.VeiledItemInputController.reset();
         ClientCartographyState.clear();
         snapshots.clear();
         NavigationPathRenderer.clear();
@@ -65,6 +66,8 @@ public final class ClientGameState {
     }
 
     public static void clearLiveSession() {
+        ClientPortalPolicyState.clear();
+        net.methanium.veiled.client.item.VeiledItemInputController.reset();
         ClientCartographyState.clearActive();
         if (view != null) snapshots.end(view.matchId());
         view = null;

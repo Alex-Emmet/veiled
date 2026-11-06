@@ -53,7 +53,7 @@ public final class ShopService {
             return receipt(previous);
         }
         if (terminated || !shopOpen) throw failure(ShopFailureCode.SHOP_UNAVAILABLE);
-        if (day < 1) throw new IllegalArgumentException("Invalid day");
+        if (day < 0) throw new IllegalArgumentException("Invalid day");
         ShopProduct product = config.products().get(productId);
         if (product == null) throw failure(ShopFailureCode.NOT_OFFERED);
         int serverPrice = catalog.offers(player, day).stream().filter(offer -> offer.productId().equals(productId))

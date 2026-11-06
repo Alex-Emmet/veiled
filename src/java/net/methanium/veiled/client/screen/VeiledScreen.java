@@ -180,6 +180,12 @@ public final class VeiledScreen
         }
     }
 
+    @Override
+    protected void containerTick() {
+        super.containerTick();
+        interaction.tick();
+    }
+
     private void addBookAndLettersButton(VeiledScreenLayout layout) {
         UiRect bounds = layout.bookAndLettersButton();
         Component tooltip = Component.translatable("screen.veiled.open_book_and_letters")

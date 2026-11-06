@@ -95,4 +95,18 @@ class RosterSamplerTest {
                 role + " probability was " + result.probabilities().get(role));
         }
     }
+
+    @Test
+    void nearImpossibleConstraintsStopAtTheExactSearchBudget() {
+        var content = ContentCatalog.fromRegistries();
+        var configuration = new RosterConfiguration(new RosterCounts(5, 0, 0, 1),
+            TestSessionFactory.allRoleIds());
+        var sampler = new RosterSampler(content, new net.methanium.veiled.game.role.RosterPlanner(content));
+
+        var failure = org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> sampler.sample(configuration, 6, List.of(),
+                new net.methanium.veiled.game.role.RosterSamplingRules(roster -> false, "reject-all"), new Random(7)));
+
+        assertTrue(failure.getMessage().contains("work budget"));
+    }
 }

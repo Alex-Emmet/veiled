@@ -37,6 +37,7 @@ public final class RuntimeWorldGameTests {
         String id = "legacy-upgrade-" + UUID.randomUUID();
         Path root = FabricLoader.getInstance().getGameDir().resolve("veiled-worlds/gametest/" + id);
         Path source = Files.createDirectories(root.resolve("source/region")).getParent();
+        Files.write(source.resolve("region/r.0.0.mca"), new byte[8192]);
         var templates = new WorldTemplateStore(root.resolve("templates"));
         templates.publish(id, 1, source, "minecraft:overworld");
         Files.delete(templates.require(id, 1).dimension().getParent().resolve("manifest.json"));

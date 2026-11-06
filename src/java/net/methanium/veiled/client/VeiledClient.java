@@ -24,9 +24,11 @@ public final class VeiledClient
         ClientTickEvents.END_CLIENT_TICK.register(VeiledDiscordPresence::onClientTick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> VeiledDiscordPresence.close());
         VeiledClientNetworking.register();
+        ClientPortalInteraction.register();
         CameraViewfinderState.register();
         net.methanium.veiled.client.item.GroundItemTargeting.register();
         net.methanium.veiled.client.item.GroundItemPromptRenderer.register();
+        net.methanium.veiled.client.item.VeiledItemInputController.register();
         VeiledMenuScreens.register();
         ClientMatchLoading.register();
         net.methanium.veiled.client.navigation.NavigationGraphReceiver.register();
@@ -58,12 +60,15 @@ public final class VeiledClient
             ClientVeiledInventory.clear();
             ClientUiState.clear(client);
             ClientGameState.clear();
+            ClientPortalPolicyState.clear();
+            ClientMatchLifecycleState.clear();
             ClientShopState.clear();
             ClientAudienceState.clear();
             ClientVictoryOpening.clear();
             SpyglassZoomState.reset();
             CameraViewfinderState.clear();
             net.methanium.veiled.client.item.GroundItemTargeting.clear();
+            net.methanium.veiled.client.item.VeiledItemInputController.reset();
             net.methanium.veiled.client.screen.ClientLetterPresentationStore.get().clear();
             ClientRosterSetupState.clear();
             ClientBookReferenceState.clear();

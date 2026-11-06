@@ -22,8 +22,14 @@ final class SettingsCommands {
         settings.then(Commands.literal("edit").requires(CommandAccess::canConfigureWaitingPlayer)
             .executes(context -> CommandRunner.run(context, "Open game settings", () -> {
                 var source = context.getSource();
-                ServerPlayNetworking.send(source.getPlayerOrException(),
-                    new GameSettingsPayload(manager(source).gameSettingsView(), true));
+                var manager = manager(source);
+                String id = manager.waitingConfig().mapId();
+                if (id == null || manager.maps().get(id) == null) {
+                    CommandOutput.sendTranslated(source, "command.veiled.maps.selected_unavailable", id == null ? "none" : id);
+                } else {
+                    ServerPlayNetworking.send(source.getPlayerOrException(),
+                        new GameSettingsPayload(manager.gameSettingsView(), true));
+                }
             })));
         settings.then(Commands.literal("show").executes(context -> CommandRunner.run(context, "Show game settings", () -> {
             var manager = manager(context.getSource());

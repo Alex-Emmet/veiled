@@ -31,6 +31,9 @@ final class DoorBoundaryValidator {
                 if (!DoorGeometry.closesBoundaryAxis(lower, portal.referenceFace())
                         || !DoorGeometry.closesBoundaryAxis(upper, portal.referenceFace()))
                     throw PortalBoundaryCompiler.failure("door_collision_axis", lowerPos);
+                if (DoorGeometry.closedPanelFace(lower) != portal.closedPanelFace()
+                        || DoorGeometry.closedPanelFace(upper) != portal.closedPanelFace())
+                    throw PortalBoundaryCompiler.failure("door_panel_mismatch", lowerPos);
             } catch (IllegalArgumentException invalidShape) {
                 throw PortalBoundaryCompiler.failure("door_collision_axis", lowerPos);
             }

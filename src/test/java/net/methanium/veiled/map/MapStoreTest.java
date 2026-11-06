@@ -1,6 +1,8 @@
 package net.methanium.veiled.map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -105,7 +107,7 @@ class MapStoreTest {
 
     @Test void schemaFourDerivesBoundsFromMarkersAndSchemaFivePersistsOverrides() throws Exception {
         var original = map("vertical", 1);
-        var json = new com.google.gson.Gson().toJsonTree(original).getAsJsonObject();
+        var json = MapJson.create().toJsonTree(original).getAsJsonObject();
         json.addProperty("schemaVersion", 4);
         json.remove("verticalBounds");
         json.getAsJsonObject("meetingArea").addProperty("y", 90.5);
@@ -119,6 +121,70 @@ class MapStoreTest {
         draft.setVerticalBounds(new VerticalPlayBounds(40, 120));
         store.save(draft.build(2));
         assertEquals(draft.build(2), store.loadAll().current().getFirst());
+    }
+
+    @Test
+    void missingSettingsMigrateWithoutDiscardingMap() throws Exception {
+        MapStore store = new MapStore(root);
+        MapDefinition original = map("village", 1);
+        store.save(original);
+        Path path = root.resolve("village/map.json");
+        var json = com.google.gson.JsonParser.parseString(Files.readString(path)).getAsJsonObject();
+        var defaults = json.getAsJsonObject("gameDefaults");
+        defaults.remove("voterTurnStepTicks");
+        defaults.remove("nominationReturnToSeatsTicks");
+        Files.writeString(path, json.toString());
+
+        var loaded = store.loadAll();
+        assertEquals(1, loaded.current().size());
+        assertEquals(original.gameDefaults().voterTurnStepTicks(), loaded.current().getFirst()
+            .gameDefaults().voterTurnStepTicks());
+        assertTrue(loaded.problems().isEmpty());
+    }
+
+    @Test
+    void invalidSavedSettingIsNotReplacedByDefault() throws Exception {
+        MapStore store = new MapStore(root);
+        store.save(map("invalid", 1));
+        Path path = root.resolve("invalid/map.json");
+        var json = com.google.gson.JsonParser.parseString(Files.readString(path)).getAsJsonObject();
+        json.getAsJsonObject("gameDefaults").addProperty("voterTurnStepTicks", 0);
+        Files.writeString(path, json.toString());
+
+        var result = store.loadAll();
+        assertTrue(result.current().isEmpty());
+        assertEquals(0, result.problems().getFirst().parsed().gameDefaults().voterTurnStepTicks());
+    }
+
+    @Test
+    void malformedMetadataRemainsDiscoverable() throws Exception {
+        Path directory = root.resolve("broken");
+        Files.createDirectories(directory);
+        Path file = directory.resolve("map.json");
+        Files.writeString(file, "{ invalid json");
+
+        var result = new MapStore(root).loadAll();
+        assertTrue(result.current().isEmpty());
+        assertEquals(1, result.problems().size());
+        assertEquals("broken", result.problems().getFirst().id());
+        assertNull(result.problems().getFirst().parsed());
+        assertTrue(Files.exists(file));
+    }
+
+    @Test
+    void deletionQuarantinesPublishedAndDraftMetadataTogether() throws Exception {
+        MapStore store = new MapStore(root.resolve("maps"));
+        store.save(map("village", 1));
+        store.saveDraft(map("village", 2));
+        String quarantineId = "a1b2c3d4-e5f6-7890-abcd-ef0123456789";
+
+        store.quarantineDelete("village", quarantineId);
+
+        assertTrue(Files.notExists(root.resolve("maps/village")));
+        assertTrue(Files.isRegularFile(root.resolve("map-recovery/deletions")
+            .resolve(quarantineId).resolve("village/map.json")));
+        assertTrue(Files.isRegularFile(root.resolve("map-recovery/deletions")
+            .resolve(quarantineId).resolve("village/draft.json")));
     }
 
     private static MapDefinition withDefaults(MapDefinition map, GameConfig defaults) {

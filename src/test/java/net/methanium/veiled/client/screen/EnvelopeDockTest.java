@@ -116,7 +116,8 @@ class EnvelopeDockTest {
         assertTrue(dock.scroll(x, y, -1));
         assertTrue(presentation.state("letter_0").pinned);
         assertTrue(dock.scrollBlocked());
-        assertEquals("letter_0", dock.clickableAt(x, y));
+        var pinned = layout.placements().getFirst().restingBounds();
+        assertEquals("letter_0", dock.clickableAt(pinned.left() + 8, pinned.top() + 8));
         dock.togglePin("letter_0");
         for (int i = 0; i < 40; i++) assertTrue(dock.scroll(x, y, -1));
         assertEquals("letter_29", dock.clickableAt(x, y));

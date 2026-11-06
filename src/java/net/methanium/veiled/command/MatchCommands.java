@@ -58,6 +58,12 @@ final class MatchCommands {
                 boolean stopped = manager(context.getSource()).stopGame();
                 CommandOutput.sendTranslated(context.getSource(), stopped ? "command.veiled.match.stopped" : "error.veiled.no_active_game");
             })));
+        match.then(admin("terminate").requires(CommandAccess::canStopMatch)
+            .executes(context -> CommandRunner.run(context, "Terminate failed match", () -> {
+                boolean terminated = manager(context.getSource()).terminateFailedResolution();
+                CommandOutput.sendTranslated(context.getSource(), terminated
+                    ? "command.veiled.match.failed_resolution_terminated" : "error.veiled.match.no_failed_resolution");
+            })));
         match.then(admin("phase").then(Commands.literal("skip")
             .executes(context -> CommandRunner.run(context, "Skip phase", () -> {
                 manager(context.getSource()).skipPhase();

@@ -38,6 +38,12 @@ public final class VeiledNetworking {
         ShopNetworking.registerTypes();
         DocumentNetworking.registerTypes();
         PayloadTypeRegistry.serverboundPlay().register(
+            net.methanium.veiled.network.payload.inventory.BeginItemThrowPayload.TYPE,
+            net.methanium.veiled.network.payload.inventory.BeginItemThrowPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(
+            net.methanium.veiled.network.payload.inventory.FinishItemThrowPayload.TYPE,
+            net.methanium.veiled.network.payload.inventory.FinishItemThrowPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(
             net.methanium.veiled.network.payload.inventory.InteractGroundItemPayload.TYPE,
             net.methanium.veiled.network.payload.inventory.InteractGroundItemPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(
@@ -74,6 +80,9 @@ public final class VeiledNetworking {
             net.methanium.veiled.network.payload.gameplay.KnockDoorPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.gameplay.KnockAvailabilityPayload.TYPE,
             net.methanium.veiled.network.payload.gameplay.KnockAvailabilityPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(
+            net.methanium.veiled.network.payload.gameplay.PortalInteractionSnapshotPayload.TYPE,
+            net.methanium.veiled.network.payload.gameplay.PortalInteractionSnapshotPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.gameplay.NavigationManifestPayload.TYPE,
             net.methanium.veiled.network.payload.gameplay.NavigationManifestPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.gameplay.NavigationGraphFragmentPayload.TYPE,
@@ -167,6 +176,9 @@ public final class VeiledNetworking {
                 SessionEndedPayload.TYPE,
                 SessionEndedPayload.CODEC
             );
+        PayloadTypeRegistry.clientboundPlay().register(
+            net.methanium.veiled.network.payload.match.MatchLifecyclePayload.TYPE,
+            net.methanium.veiled.network.payload.match.MatchLifecyclePayload.CODEC);
         PayloadTypeRegistry
             .clientboundPlay()
             .register(
@@ -197,6 +209,18 @@ public final class VeiledNetworking {
         CartographyNetworking.registerServer();
         ShopNetworking.registerServer();
         DocumentNetworking.registerServer();
+        ServerPlayNetworking.registerGlobalReceiver(
+            net.methanium.veiled.network.payload.inventory.BeginItemThrowPayload.TYPE,
+            (payload, context) -> {
+                var manager = ServerRuntime.find(context.server());
+                if (manager != null) manager.itemThrows().begin(context.player(), payload);
+            });
+        ServerPlayNetworking.registerGlobalReceiver(
+            net.methanium.veiled.network.payload.inventory.FinishItemThrowPayload.TYPE,
+            (payload, context) -> {
+                var manager = ServerRuntime.find(context.server());
+                if (manager != null) manager.itemThrows().finish(context.player(), payload);
+            });
         ServerPlayNetworking.registerGlobalReceiver(
             net.methanium.veiled.network.payload.inventory.InteractGroundItemPayload.TYPE,
             (payload, context) -> {
@@ -280,8 +304,10 @@ public final class VeiledNetworking {
                         || !(player.containerMenu instanceof net.methanium.veiled.server.item.VeiledInventoryMenu menu)
                         || !menu.matchesPopup(payload.popupSessionId(), payload.generation())) return;
                 try {
-                    var session = ServerRuntime.get(context.server()).session();
-                    if (session == null || !session.requireParticipant(player.getUUID()).alive()) {
+                    var manager = ServerRuntime.get(context.server());
+                    var session = manager.session();
+                    if (!net.methanium.veiled.server.item.MatchPhysicalAccess.participant(
+                            manager, session, player)) {
                         throw new IllegalStateException("Match is not active");
                     }
                     var source = menu.validatedPopupSource(player);

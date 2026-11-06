@@ -27,7 +27,9 @@ public final class VeiledHud {
 
     private static void render(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker) {
         PlayerGameView view = ClientGameState.view();
-        if (view != null) renderTimer(graphics, view);
+        if (net.methanium.veiled.client.ClientMatchLifecycleState.returningToLobby()) {
+            renderLabel(graphics, Component.translatable("hud.veiled.returning_to_lobby"));
+        } else if (view != null) renderTimer(graphics, view);
         if (view != null && view.phase() == MatchPhase.NIGHT_SELECTION) {
             long remaining = net.methanium.veiled.client.ClientNightInput.from(view).total();
             if (remaining > 0) {
@@ -48,6 +50,25 @@ public final class VeiledHud {
                 net.methanium.veiled.client.VeiledKeyMappings.OPEN_BOOK_AND_LETTER.getTranslatedKeyMessage()), 8, 26, 0xFFBFC3CA, true);
         }
         if (Minecraft.getInstance().gui.screen() == null) VeiledNotificationRenderer.render(graphics);
+        renderThrowCharge(graphics);
+    }
+
+    private static void renderThrowCharge(GuiGraphicsExtractor graphics) {
+        if (!net.methanium.veiled.client.item.VeiledItemInputController.charging()) return;
+        Minecraft client = Minecraft.getInstance();
+        if (client.gui.screen() != null) return;
+        int stage = net.methanium.veiled.item.ItemThrowTuning.stageForTicks(
+            net.methanium.veiled.client.item.VeiledItemInputController.chargeTicks());
+        int width = 100, height = 6;
+        int x = (graphics.guiWidth() - width) / 2;
+        int y = graphics.guiHeight() - 65;
+        int filled = width * stage / net.methanium.veiled.item.ItemThrowTuning.MAX_STAGES;
+        graphics.fill(x, y, x + width, y + height, 0x99000000);
+        graphics.fill(x, y, x + filled, y + height, 0xFFE0E0E0);
+        Component label = Component.translatable("hud.veiled.item.charge",
+            stage + "/" + net.methanium.veiled.item.ItemThrowTuning.MAX_STAGES);
+        graphics.text(client.font, label,
+            (graphics.guiWidth() - client.font.width(label)) / 2, y - 12, 0xFFFFFFFF, true);
     }
 
     private static void renderTimer(GuiGraphicsExtractor graphics, PlayerGameView view) {

@@ -9,6 +9,31 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 
 class PortalRoomIndexTest {
+    @Test void doorCellRoomFollowsThePhysicalFreeSideWithoutChangingLogicalSides() {
+        for (Direction panel : List.of(Direction.EAST, Direction.WEST)) {
+            var grid = new AcousticGrid(-1, 1, 0, 1, 0, 0);
+            var lower = BlockPos.ZERO;
+            for (int y = 0; y <= 1; y++) {
+                AcousticTestGrid.set(grid, new BlockPos(-1, y, 0), AcousticCellType.AIR);
+                AcousticTestGrid.set(grid, new BlockPos(0, y, 0), AcousticCellType.PORTAL);
+                AcousticTestGrid.set(grid, new BlockPos(1, y, 0), AcousticCellType.AIR);
+            }
+            var portals = List.of(
+                new PortalDescriptor(lower, PortalKind.DOOR, Direction.EAST, AcousticMedium.AIR,
+                    net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER,
+                    PortalDescriptor.Classification.BOUNDARY, panel),
+                new PortalDescriptor(lower.above(), PortalKind.DOOR, Direction.EAST, AcousticMedium.AIR,
+                    net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER,
+                    PortalDescriptor.Classification.BOUNDARY, panel));
+            var topology = AcousticTestGrid.topology(grid, portals);
+            var sides = DoorRoomSides.resolve(topology, lower);
+            var expected = panel == Direction.EAST ? sides.interior() : sides.exterior();
+            assertEquals(topology.nightRooms().roomAt(lower), expected);
+            assertEquals(expected, topology.nightRooms().roomAt(lower.above()));
+            assertEquals(Set.of(sides.interior(), sides.exterior()), new PortalRoomIndex(topology).rooms(lower));
+        }
+    }
+
     @Test void bothDoorHalvesUseTheUnionOfTheirEntranceAxes() {
         var grid = new AcousticGrid(-1, 1, 0, 1, -1, 1);
         var lower = BlockPos.ZERO;

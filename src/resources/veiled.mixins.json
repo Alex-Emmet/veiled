@@ -48,6 +48,7 @@
       "client.SpyglassCameraMixin",
     "client.CameraFlashKeyMixin",
     "client.CameraCaptureMixin",
+    "client.CameraInteractionMixin",
     "client.GroundItemDropKeyMixin",
     "client.PointingNominationMixin",
     "client.PointingGlowColorMixin",

@@ -12,9 +12,19 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.map.validation.IssueSeverity;
+import net.methanium.veiled.map.validation.ValidationIssue;
 
 public final class MapStore {
-    public record LoadedMaps(List<MapDefinition> current, List<MapDefinition> legacy, List<MapDefinition> drafts) {}
+    public record MapLoadProblem(String id, String filename, Path path, MapDefinition parsed,
+            List<ValidationIssue> issues, String reason) {
+        public MapLoadProblem { issues = List.copyOf(issues); }
+        public boolean hasParsedDefinition() { return parsed != null; }
+    }
+    public record LoadedMaps(List<MapDefinition> current, List<MapDefinition> legacy,
+            List<MapDefinition> drafts, List<MapLoadProblem> problems) {}
+    public record PersistedMapIdentity(String mapId, String templateId, long revision,
+            long artifactRevision, String filename) {}
     private static final Gson GSON = MapJson.create();
     private final MapValidationService validation;
     private final Path directory;
@@ -36,7 +46,13 @@ public final class MapStore {
             long nightResolutionPromptTicks, long eventSplashTicks) {}
 
     static MapDefinition migrate(JsonObject json) {
+        if (!json.has("schemaVersion") || !json.get("schemaVersion").isJsonPrimitive()) {
+            throw new com.google.gson.JsonParseException("Missing map schema version");
+        }
         int schema = json.get("schemaVersion").getAsInt();
+        if (schema < 2 || schema > MapDefinition.CURRENT_SCHEMA) {
+            throw new com.google.gson.JsonParseException("Unsupported map schema: " + schema);
+        }
         if (schema == 3) {
             GameConfigV3 old = GSON.fromJson(json.get("gameDefaults"), GameConfigV3.class);
             var b = net.methanium.veiled.config.GameConfigBuilder.from(
@@ -67,15 +83,6 @@ public final class MapStore {
             json.addProperty("schemaVersion", MapDefinition.CURRENT_SCHEMA);
             json.add("gameDefaults", GSON.toJsonTree(net.methanium.veiled.config.GameConfigs.standard()));
         }
-        if (json.has("gameDefaults") && json.get("gameDefaults").isJsonObject()) {
-            JsonObject defaults = json.getAsJsonObject("gameDefaults");
-            JsonObject standard = GSON.toJsonTree(net.methanium.veiled.config.GameConfigs.standard()).getAsJsonObject();
-            for (String key : List.of("maxNominationsByPlayer", "maxNominationsOfPlayer",
-                    "maxEarlyEndCallsByPlayer", "earlyEndVoteTicks", "defenderVoiceGain", "locatorBarMode",
-                    "nominationReturnToSeatsTicks")) {
-                if (!defaults.has(key)) defaults.add(key, standard.get(key));
-            }
-        }
         if (schema >= 2 && schema <= 4) {
             MapDefinition old = GSON.fromJson(json, MapDefinition.class);
             json.add("verticalBounds", GSON.toJsonTree(VerticalPlayBounds.aroundPositions(
@@ -83,7 +90,117 @@ public final class MapStore {
             json.addProperty("schemaVersion", MapDefinition.CURRENT_SCHEMA);
         }
         if (schema >= 5 && schema <= 7) json.addProperty("schemaVersion", MapDefinition.CURRENT_SCHEMA);
+        JsonObject standard = GSON.toJsonTree(net.methanium.veiled.config.GameConfigs.standard()).getAsJsonObject();
+        JsonObject economyDefaults = standard.getAsJsonObject("economy").deepCopy();
+        economyDefaults.remove("products");
+        standard.remove("economy");
+        if (json.has("gameDefaults") && json.get("gameDefaults").isJsonObject()) {
+            JsonObject saved = json.getAsJsonObject("gameDefaults");
+            migrateLegacyEconomyProducts(saved);
+            fillMissing(saved, standard);
+            if (!saved.has("economy")) {
+                saved.add("economy", GSON.toJsonTree(net.methanium.veiled.game.economy.EconomyConfig.defaults()));
+            } else if (saved.get("economy").isJsonObject()) {
+                fillMissing(saved.getAsJsonObject("economy"), economyDefaults);
+            }
+            if (schema <= 4) migrateHistoricalPrices(saved);
+        }
         return GSON.fromJson(json, MapDefinition.class);
+    }
+
+    private static void migrateLegacyEconomyProducts(JsonObject gameDefaults) {
+        if (!gameDefaults.has("economy") || !gameDefaults.get("economy").isJsonObject()) return;
+        JsonObject economy = gameDefaults.getAsJsonObject("economy");
+        if (!economy.has("products") || !economy.get("products").isJsonObject()) return;
+        JsonObject products = economy.getAsJsonObject("products");
+        if (products.entrySet().stream().noneMatch(entry -> entry.getValue().isJsonObject()
+                && entry.getValue().getAsJsonObject().has("price"))) return;
+
+        for (var entry : new ArrayList<>(products.entrySet())) {
+            if (!entry.getValue().isJsonObject()) continue;
+            JsonObject product = entry.getValue().getAsJsonObject();
+            if (!product.has("price") || !product.has("stockPolicy")) continue;
+            JsonObject migrated = new JsonObject();
+            String id = product.has("id") ? product.get("id").getAsString() : entry.getKey();
+            migrated.addProperty("id", id);
+            migrated.add("definitionId", product.get("definitionId"));
+            migrated.add("kind", product.get("kind"));
+            JsonObject price = new JsonObject();
+            if (product.get("price").isJsonPrimitive()) {
+                price.addProperty("amount", product.get("price").getAsInt());
+            } else {
+                price = product.getAsJsonObject("price").deepCopy();
+            }
+            migrated.add("pricePolicy", price);
+
+            JsonObject oldStock = product.getAsJsonObject("stockPolicy");
+            JsonObject stock = new JsonObject();
+            stock.addProperty("baseInitial", oldStock.get("initialStock").getAsInt());
+            stock.addProperty("extraPerPlayerBlock", 0);
+            stock.addProperty("playersPerBlock", 1);
+            stock.addProperty("maximumStock", oldStock.get("maximumStock").getAsInt());
+            stock.addProperty("minimumRestock", oldStock.get("minimumRestock").getAsInt());
+            stock.addProperty("maximumRestock", oldStock.get("maximumRestock").getAsInt());
+            stock.addProperty("restockEveryDays", 1);
+            migrated.add("stockPolicy", stock);
+
+            String kind = product.get("kind").getAsString().toLowerCase(java.util.Locale.ROOT);
+            String group = switch (kind) {
+                case "notebook", "seal", "document_folder" -> "documents";
+                case "camera", "film_bw", "film_color" -> "photography";
+                case "lens" -> "lenses";
+                case "camera_case" -> "camera_accessories";
+                case "crowbar", "lockpick" -> "tools";
+                case "lantern" -> "lighting";
+                default -> "investigation";
+            };
+            migrated.addProperty("offerGroup", group);
+            boolean alwaysOffered = false;
+            JsonObject offerPolicy = product.has("offerPolicy") && product.get("offerPolicy").isJsonObject()
+                ? product.getAsJsonObject("offerPolicy") : null;
+            if (offerPolicy != null && offerPolicy.has("alwaysOffered")
+                    && offerPolicy.get("alwaysOffered").isJsonArray()) {
+                for (var offered : offerPolicy.getAsJsonArray("alwaysOffered")) {
+                    if (offered.isJsonPrimitive() && offered.getAsString().equals(product.get("kind").getAsString())) {
+                        alwaysOffered = true;
+                        break;
+                    }
+                }
+            }
+            migrated.addProperty("alwaysOffered", alwaysOffered);
+            migrated.addProperty("variantWeight", 1);
+            migrated.addProperty("maxPerBuyerPerDay", 1);
+            products.add(entry.getKey(), migrated);
+        }
+    }
+
+    private static void fillMissing(JsonObject target, JsonObject defaults) {
+        for (var entry : defaults.entrySet()) {
+            String key = entry.getKey();
+            var fallback = entry.getValue();
+            if (!target.has(key)) {
+                target.add(key, fallback.deepCopy());
+                continue;
+            }
+            var existing = target.get(key);
+            if (existing.isJsonObject() && fallback.isJsonObject()) {
+                fillMissing(existing.getAsJsonObject(), fallback.getAsJsonObject());
+            }
+        }
+    }
+
+    private static void migrateHistoricalPrices(JsonObject gameDefaults) {
+        var economy = gameDefaults.getAsJsonObject("economy");
+        if (economy == null || !economy.has("products") || !economy.get("products").isJsonObject()) return;
+        for (var value : economy.getAsJsonObject("products").entrySet()) {
+            if (value.getValue().isJsonObject()) migrateFixedPrice(value.getValue().getAsJsonObject());
+        }
+    }
+
+    private static void migrateFixedPrice(JsonObject product) {
+        if (!product.has("price") || !product.get("price").isJsonObject()) return;
+        JsonObject price = product.getAsJsonObject("price");
+        if (!price.has("type") && price.has("amount")) price.addProperty("type", "fixed");
     }
 
     public void save(
@@ -120,6 +237,29 @@ public final class MapStore {
             definitions.add(definition);
         }
         return List.copyOf(definitions);
+    }
+
+    public List<PersistedMapIdentity> persistedIdentities(String id) throws IOException {
+        if (id == null || !id.matches("[a-z0-9_-]+")) throw new IllegalArgumentException("Invalid map ID");
+        List<PersistedMapIdentity> identities = new ArrayList<>();
+        for (String filename : List.of("map.json", "draft.json")) {
+            Path file = directory.resolve(id).resolve(filename);
+            if (!Files.isRegularFile(file)) continue;
+            JsonObject json;
+            try {
+                json = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
+            } catch (RuntimeException failure) {
+                throw new IOException("Cannot inspect map identity in " + file, failure);
+            }
+            if (!json.has("id") || !json.has("worldTemplateId") || !json.has("revision")
+                    || !json.get("id").getAsString().equals(id)) {
+                throw new IOException("Incomplete or mismatched map identity in " + file);
+            }
+            long revision = json.get("revision").getAsLong();
+            identities.add(new PersistedMapIdentity(id, json.get("worldTemplateId").getAsString(),
+                revision, json.has("artifactRevision") ? json.get("artifactRevision").getAsLong() : revision, filename));
+        }
+        return List.copyOf(identities);
     }
 
     private static void requireDraftStructure(MapDefinition map) {
@@ -160,19 +300,27 @@ public final class MapStore {
             List<MapDefinition> maps = new ArrayList<>();
             List<MapDefinition> legacy = new ArrayList<>();
             List<MapDefinition> drafts = new ArrayList<>();
+            List<MapLoadProblem> problems = new ArrayList<>();
             for (Path path : stream.filter(Files::isDirectory).sorted().toList()) {
-                if (Files.isRegularFile(path.resolve("draft.json"))) {
+                Path draftFile = path.resolve("draft.json");
+                if (Files.isRegularFile(draftFile)) {
+                    MapDefinition parsedDraft = null;
                     try {
-                        MapDefinition draft = readMap(path, "draft.json");
-                        requireDraftStructure(draft);
-                        drafts.add(draft);
+                        parsedDraft = readMap(path, "draft.json");
+                        requireDraftStructure(parsedDraft);
+                        drafts.add(parsedDraft);
                     } catch (IOException | RuntimeException exception) {
-                        Veiled.LOGGER.warn("Rejected draft {}: {}", path, exception.getMessage());
+                        problems.add(new MapLoadProblem(path.getFileName().toString(), "draft.json", draftFile,
+                            parsedDraft, List.of(), exception.toString()));
+                        Veiled.LOGGER.warn("Map draft could not be loaded: {}", draftFile, exception);
                     }
                 }
-                if (!Files.isRegularFile(path.resolve("map.json"))) continue;
+                Path file = path.resolve("map.json");
+                if (!Files.isRegularFile(file)) continue;
+                MapDefinition parsed = null;
                 try {
-                    MapDefinition map = readMap(path, "map.json");
+                    parsed = readMap(path, "map.json");
+                    MapDefinition map = parsed;
                     if (MapDefinitionMigration.isLegacyWorldReference(map)) {
                         legacy.add(map);
                         Veiled.LOGGER.warn("Loaded legacy map {} schema {}; migration required", map.id(), map.schemaVersion());
@@ -181,15 +329,21 @@ public final class MapStore {
                     var report = validation.validateDefinition(map);
                     // Older maps remain editable, but match validation requires an explicit meeting area.
                     boolean editable = report.issues().stream().noneMatch(issue ->
-                        issue.severity() == net.methanium.veiled.map.validation.IssueSeverity.ERROR
+                        issue.severity() == IssueSeverity.ERROR
                             && !issue.code().equals("map.meeting_area.missing"));
-                    if (!editable) Veiled.LOGGER.warn("Rejected map {}: {}", path, report.issues());
-                    else maps.add(map);
+                    if (editable) maps.add(map);
+                    else {
+                        problems.add(new MapLoadProblem(map.id(), "map.json", file, map, report.issues(),
+                            "Definition validation failed"));
+                        Veiled.LOGGER.warn("Map metadata failed validation: {}: {}", file, report.issues());
+                    }
                 } catch (IOException | RuntimeException exception) {
-                    Veiled.LOGGER.warn("Rejected map {}: {}", path, exception.getMessage());
+                    problems.add(new MapLoadProblem(path.getFileName().toString(), "map.json", file,
+                        parsed, List.of(), exception.toString()));
+                    Veiled.LOGGER.warn("Map metadata could not be loaded: {}", file, exception);
                 }
             }
-            return new LoadedMaps(List.copyOf(maps), List.copyOf(legacy), List.copyOf(drafts));
+            return new LoadedMaps(List.copyOf(maps), List.copyOf(legacy), List.copyOf(drafts), List.copyOf(problems));
         }
     }
 
@@ -204,6 +358,44 @@ public final class MapStore {
             try (var entries = Files.list(mapDirectory)) {
                 if (entries.findAny().isEmpty()) Files.delete(mapDirectory);
             }
+        }
+    }
+
+    public void quarantineDelete(String id, String quarantineId) throws IOException {
+        if (id == null || !id.matches("[a-z0-9_-]+") || quarantineId == null
+                || !quarantineId.matches("[a-f0-9-]+")) throw new IllegalArgumentException("Invalid map deletion identity");
+        Path source = directory.resolve(id);
+        Path recovery = directory.resolveSibling("map-recovery").resolve("deletions").resolve(quarantineId);
+        Path target = recovery.resolve(id);
+        if (Files.exists(target) && !Files.exists(source)) return;
+        if (!Files.isDirectory(source)) throw new IOException("Map metadata directory is missing: " + source);
+        if (Files.exists(target)) throw new IOException("Map deletion quarantine already exists: " + target);
+        net.methanium.veiled.world.DurableFiles.createDirectories(recovery);
+        try {
+            Files.move(source, target, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.nio.file.AtomicMoveNotSupportedException unsupported) {
+            Files.move(source, target);
+        }
+        net.methanium.veiled.world.DurableFiles.forceDirectory(directory);
+        net.methanium.veiled.world.DurableFiles.forceDirectory(recovery);
+    }
+
+    public boolean metadataDirectoryExists(String id) {
+        return Files.isDirectory(directory.resolve(id));
+    }
+
+    public boolean deletionQuarantineExists(String id, String quarantineId) {
+        if (quarantineId == null || !quarantineId.matches("[a-f0-9-]+")) return false;
+        return Files.isDirectory(directory.resolveSibling("map-recovery").resolve("deletions")
+            .resolve(quarantineId).resolve(id));
+    }
+
+    public void removeDeletionQuarantine(String id, String quarantineId) throws IOException {
+        if (quarantineId == null || !quarantineId.matches("[a-f0-9-]+")) return;
+        Path target = directory.resolveSibling("map-recovery").resolve("deletions").resolve(quarantineId).resolve(id);
+        if (!Files.exists(target)) return;
+        try (var paths = Files.walk(target)) {
+            for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
         }
     }
 

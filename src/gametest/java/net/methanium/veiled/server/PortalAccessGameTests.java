@@ -164,9 +164,14 @@ public final class PortalAccessGameTests {
                     "Current guest occupancy must not authorize a future outside approach");
                 helper.assertTrue(UseBlockCallback.EVENT.invoker().interact(guest, level, InteractionHand.MAIN_HAND, hit)
                     == InteractionResult.PASS, "Physical guest may leave");
-                guest.setPos(door.getX() + 0.5, door.getY(), door.getZ() + 0.5);
+                guest.setPos(door.getX() + 0.85, door.getY(), door.getZ() + 0.5);
+                helper.assertFalse(access.mayOperate(guest, pos, guest.position()),
+                    "Pushing against the published threshold must not grant room access");
                 helper.assertTrue(UseBlockCallback.EVENT.invoker().interact(guest, level, InteractionHand.MAIN_HAND, hit)
-                    == InteractionResult.PASS, "Guest inside doorway keeps the house room and may leave");
+                    == InteractionResult.FAIL, "Threshold overlap is denied before vanilla interaction");
+                guest.setPos(door.getX() - 0.5, door.getY(), door.getZ() + 0.5);
+                helper.assertTrue(UseBlockCallback.EVENT.invoker().interact(guest, level, InteractionHand.MAIN_HAND, hit)
+                    == InteractionResult.PASS, "Guest fully inside the owned room may leave");
                 guest.setPos(right.getX() + 2.5, right.getY(), right.getZ() + 0.5);
             }
             var hit = new BlockHitResult(Vec3.atCenterOf(door), Direction.EAST, door, false);
@@ -233,9 +238,9 @@ public final class PortalAccessGameTests {
             var beforeRedstone = level.getBlockState(door);
             level.setBlockAndUpdate(door.north(), Blocks.REDSTONE_BLOCK.defaultBlockState());
             helper.assertTrue(level.getBlockState(door).equals(beforeRedstone), "Untrusted daytime redstone cannot operate the entrance");
-            guest.setPos(door.getX() + 0.5, door.getY(), door.getZ() + 0.5);
+            guest.setPos(door.getX() - 0.5, door.getY(), door.getZ() + 0.5);
             guest.gameMode.useItemOn(guest, level, guest.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
-            helper.assertFalse(level.getBlockState(door).getValue(BlockStateProperties.OPEN), "Authorized doorway guest can close the entrance under day protection");
+            helper.assertFalse(level.getBlockState(door).getValue(BlockStateProperties.OPEN), "Guest fully inside the owned room can close the entrance under day protection");
             guest.gameMode.useItemOn(guest, level, guest.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
             helper.assertTrue(level.getBlockState(door).getValue(BlockStateProperties.OPEN), "Authorized doorway guest can reopen under day protection");
             states.synchronize(net.methanium.veiled.game.MatchPhase.NIGHT_SELECTION);

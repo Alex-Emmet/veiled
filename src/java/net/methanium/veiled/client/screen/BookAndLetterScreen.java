@@ -300,6 +300,12 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen<net.minecra
 
     @Override
     protected void extractVeiledBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+        if (ClientBookReferenceState.view() == null) {
+            Component loading = Component.translatable("screen.veiled.book.loading");
+            graphics.text(font, loading, width / 2 - font.width(loading) / 2, height / 2,
+                0xFFFFFFFF, true);
+            return;
+        }
         if (bookLayout == null) return;
         bookRenderer.extract(graphics, bookLayout.book());
         markerRenderer.extract(graphics, bookLayout.book(), chapter, mouseX, mouseY);

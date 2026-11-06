@@ -58,14 +58,22 @@ final class CoreAdditionalRoleAbilities {
 
         AbilityBuilders.requiredNightAction("innkeeper_choose", TargetRules.exactlyLivingPlayers(2, false),
             TargetSpec.exactlyPlayers(2, net.methanium.veiled.game.ability.TargetLifeRequirement.LIVING, false),
-            AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.PROTECTION_AND_LETHAL,
+            AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT,
+            ActionPolicy.deferred(ResolutionStep.PROTECTION_AND_LETHAL).withTargetValidation(
+                net.methanium.veiled.game.ability.TargetValidationPolicy.SELECTION_ONLY),
+            net.methanium.veiled.game.ability.DysfunctionPolicy.NO_EFFECT,
             (context, intent, out) -> {
                 List<UUID> targets = ((AbilityTarget.PlayerListTarget) intent.target()).players();
-                for (UUID target : targets) out.protect(new ProtectionEffect(intent.actorId(), target,
-                    "innkeeper_choose", LethalAttackScope.NIGHT_KILL));
                 UUID poisoned = context.session().random().choose(targets);
-                out.status(new StatusApplication(intent.actorId(), poisoned, CoreStatuses.POISONED, 1,
-                    new StatusLifetime.EndOfDay(context.session().round() + 1)));
+                for (UUID target : targets) {
+                    if (!context.session().player(target).alive()) continue;
+                    out.protect(new ProtectionEffect(intent.actorId(), target,
+                        "innkeeper_choose", LethalAttackScope.NIGHT_KILL));
+                }
+                if (context.session().player(poisoned).alive()) {
+                    out.status(new StatusApplication(intent.actorId(), poisoned, CoreStatuses.POISONED, 1,
+                        new StatusLifetime.EndOfDay(context.session().round() + 1)));
+                }
                 return true;
             });
 

@@ -32,7 +32,7 @@ public final class ShopCatalog {
     }
 
     public List<ShopOffer> offers(UUID player, int day) {
-        if (player == null || day < 1) throw new IllegalArgumentException("Invalid shop catalog request");
+        if (player == null || day < 0) throw new IllegalArgumentException("Invalid shop catalog request");
         return generated.computeIfAbsent(new Key(player, day), key -> generate(key.player(), key.day()));
     }
 

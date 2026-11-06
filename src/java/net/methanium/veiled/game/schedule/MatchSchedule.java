@@ -16,6 +16,7 @@ public final class MatchSchedule {
     private final java.util.Map<String, Integer> occurrences = new java.util.HashMap<>();
     private PhaseOccurrence current;
     private long sequence;
+    private boolean terminalObservationsDelivered;
 
     public MatchSchedule(GameSession session) { this.session = session; }
     private UUID nextId() {
@@ -33,6 +34,16 @@ public final class MatchSchedule {
     public void deliverMorning(int round) {
         var due = commitments.stream().filter(ScheduledObservation.class::isInstance).map(ScheduledObservation.class::cast)
             .filter(item -> item.due().round() <= round).toList();
+        commitments.removeAll(due);
+        due.forEach(item -> session.information().deliverStored(item.observation()));
+    }
+
+    public void deliverTerminalObservations(int finalRound) {
+        if (terminalObservationsDelivered) return;
+        terminalObservationsDelivered = true;
+        var due = commitments.stream().filter(ScheduledObservation.class::isInstance)
+            .map(ScheduledObservation.class::cast)
+            .filter(item -> item.due().round() <= finalRound + 1).toList();
         commitments.removeAll(due);
         due.forEach(item -> session.information().deliverStored(item.observation()));
     }
@@ -100,5 +111,5 @@ public final class MatchSchedule {
     }
 
     public List<MatchCommitment> pending() { return List.copyOf(commitments); }
-    public void clear() { commitments.clear(); occurrences.clear(); current = null; }
+    public void clear() { commitments.clear(); occurrences.clear(); current = null; terminalObservationsDelivered = false; }
 }

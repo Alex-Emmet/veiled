@@ -129,6 +129,17 @@ public final class ResolutionAccumulator {
 
     public boolean hasUnsafeMechanicalEffects() { return hasWorldEffects(); }
 
+    public boolean hasOnlyObservations() {
+        return !observations.isEmpty() && lethalAttempts.isEmpty() && protections.isEmpty()
+            && lethalRedirects.isEmpty() && statusApplications.isEmpty() && knowledgeGrants.isEmpty()
+            && executions.isEmpty() && transformations.isEmpty() && scheduledLethals.isEmpty()
+            && executionWins.isEmpty() && executionRegistrationWins.isEmpty() && executionPardons.isEmpty()
+            && revivals.isEmpty() && statusRemovals.isEmpty() && roleMemoryEffects.isEmpty()
+            && roleMemorySets.isEmpty() && roleMemoryRemovals.isEmpty() && matchMemoryEffects.isEmpty()
+            && abilityMemoryEffects.isEmpty() && nominationPlacementEffects.isEmpty() && suppressions.isEmpty()
+            && notices.isEmpty() && publicNotices.isEmpty() && causalFacts.isEmpty() && explicitTargets.isEmpty();
+    }
+
     /** Everything except private failure feedback and resolution provenance. */
     public boolean hasGameplayEffects() {
         return !lethalAttempts.isEmpty() || !protections.isEmpty() || !lethalRedirects.isEmpty()

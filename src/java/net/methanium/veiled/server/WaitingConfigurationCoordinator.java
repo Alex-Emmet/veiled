@@ -409,10 +409,18 @@ final class WaitingConfigurationCoordinator {
     void gameSettingsChanged() {
         publishRoleSetup();
         gameSettingsRevision++;
-        if (waitingConfig.mapId() != null) {
-            var payload = new net.methanium.veiled.network.payload.setup.GameSettingsPayload(gameSettingsView(), false);
-            for (ServerPlayer player : manager.server.getPlayerList().getPlayers()) {
-                if (VeiledPermissions.canAdminister(player.createCommandSourceStack())) ServerPlayNetworking.send(player, payload);
+        String selectedId = waitingConfig.mapId();
+        if (selectedId != null) {
+            MapDefinition selected = manager.maps.get(selectedId);
+            if (selected != null) {
+                try {
+                    var payload = new net.methanium.veiled.network.payload.setup.GameSettingsPayload(gameSettingsView(), false);
+                    for (ServerPlayer player : manager.server.getPlayerList().getPlayers()) {
+                        if (VeiledPermissions.canAdminister(player.createCommandSourceStack())) ServerPlayNetworking.send(player, payload);
+                    }
+                } catch (RuntimeException failure) {
+                    net.methanium.veiled.Veiled.LOGGER.warn("Cannot publish settings for map '{}'", selectedId, failure);
+                }
             }
         }
         publishBookReference();
@@ -536,6 +544,24 @@ final class WaitingConfigurationCoordinator {
             resolveGameConfig(map, candidate.gameOverrides());
         }
         for (String roleId : candidate.roster().configuration().possibleRoleIds()) manager.content.role(roleId);
+    }
+
+    void validatePersistedWaitingConfiguration(WaitingConfig candidate) {
+        ConfigValidator.validate(candidate);
+        for (String roleId : candidate.roster().configuration().possibleRoleIds()) manager.content.role(roleId);
+        if (candidate.mapId() == null) return;
+        MapDefinition map = manager.maps.get(candidate.mapId());
+        if (map == null) {
+            net.methanium.veiled.Veiled.LOGGER.warn(
+                "Saved map selection '{}' is unavailable. The selection is being retained.", candidate.mapId());
+            return;
+        }
+        try {
+            resolveGameConfig(map, candidate.gameOverrides());
+        } catch (RuntimeException failure) {
+            net.methanium.veiled.Veiled.LOGGER.warn(
+                "Selected map '{}' has invalid settings. The selection is being retained.", candidate.mapId(), failure);
+        }
     }
 
     void setGameOverride(GameSettingKey key, String raw) {

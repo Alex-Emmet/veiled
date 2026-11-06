@@ -40,6 +40,8 @@ public final class PortalKnockingClientGameTest implements FabricClientGameTest 
         var original = new MatchStartupCoordinator.ActiveMatch[1];
         var active = new MatchStartupCoordinator.ActiveMatch[1];
         var occupant = new ServerPlayer[1];
+        var matchId = new UUID[1];
+        var panelFace = new Direction[1];
         var volumes = new double[2];
         net.minecraft.client.sounds.SoundEventListener soundListener = (sound, event, distance) -> {
             if (sound.getIdentifier().equals(net.methanium.veiled.Veiled.id("door_knock"))) heard.incrementAndGet();
@@ -85,6 +87,7 @@ public final class PortalKnockingClientGameTest implements FabricClientGameTest 
                     cells[grid.index(door)] = lower;
                     cells[grid.index(door.above())] = lower.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER);
                     var topology = AcousticTopologyCompiler.compile(map, grid, Map.of(), cells);
+                    panelFace[0] = topology.portalAt(door).closedPanelFace();
                     for (int i = 0; i < cells.length; i++)
                         level.setBlock(new BlockPos(grid.xAt(i), grid.yAt(i), grid.zAt(i)), cells[i], 2);
                     var runtime = new RuntimeMap(map, "client-knock", level, WorldPurpose.MATCH);
@@ -95,6 +98,7 @@ public final class PortalKnockingClientGameTest implements FabricClientGameTest 
                         new RosterConfiguration(counts, Set.of("soldier", "washerwoman")), List.of(occupant[0].getUUID(), player.getUUID()),
                         Set.of(player.getUUID()), Map.of(occupant[0].getUUID(), "HouseOccupant", player.getUUID(), "Knocker"), prepared,
                         new RoleRoster(Map.of(), List.of(), counts), net.methanium.veiled.game.setup.MatchSetupPlan.empty(), 1);
+                    matchId[0] = session.matchId().value();
                     session.player(occupant[0].getUUID()).setSeatIndex(0);
                     session.player(player.getUUID()).setSeatIndex(1);
                     net.methanium.veiled.game.AcousticSessionFixture.phase(session, MatchPhase.FREE_DAY);
@@ -108,6 +112,32 @@ public final class PortalKnockingClientGameTest implements FabricClientGameTest 
                     player.setGameMode(GameType.ADVENTURE);
                     player.connection.teleport(3.5, -60, 0.5, 90, 0);
                     access.synchronize();
+                });
+                context.runOnClient(client -> {
+                    var dimension = client.level.dimension().identifier();
+                    net.methanium.veiled.client.ClientPortalPolicyState.matchLoading(matchId[0], dimension);
+                    var hit = new net.minecraft.world.phys.BlockHitResult(
+                        net.minecraft.world.phys.Vec3.atCenterOf(door), Direction.EAST, door, false);
+                    var denied = new net.methanium.veiled.network.payload.gameplay.PortalInteractionSnapshotPayload(
+                        matchId[0], dimension, 1, MatchPhase.FREE_DAY, false, false, List.of(
+                            new net.methanium.veiled.network.payload.gameplay.PortalInteractionSnapshotPayload.DoorInteractionRule(
+                                door, Direction.EAST, panelFace[0], false, true, false, false)));
+                    net.methanium.veiled.client.ClientPortalPolicyState.receive(denied);
+                    if (net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.invoker()
+                            .interact(client.player, client.level, InteractionHand.MAIN_HAND, hit) != InteractionResult.FAIL
+                            || client.level.getBlockState(door).getValue(
+                                net.minecraft.world.level.block.state.properties.BlockStateProperties.OPEN))
+                        throw new AssertionError("Denied protected-door click must not predict an opening");
+                    var authorized = new net.methanium.veiled.network.payload.gameplay.PortalInteractionSnapshotPayload(
+                        matchId[0], dimension, 2, MatchPhase.FREE_DAY, false, false, List.of(
+                            new net.methanium.veiled.network.payload.gameplay.PortalInteractionSnapshotPayload.DoorInteractionRule(
+                                door, Direction.EAST, panelFace[0], true, true, false, false)));
+                    net.methanium.veiled.client.ClientPortalPolicyState.receive(authorized);
+                    if (net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.invoker()
+                            .interact(client.player, client.level, InteractionHand.MAIN_HAND, hit) != InteractionResult.SUCCESS
+                            || client.level.getBlockState(door).getValue(
+                                net.minecraft.world.level.block.state.properties.BlockStateProperties.OPEN))
+                        throw new AssertionError("Authorized protected-door click must wait for server state");
                 });
                 context.waitFor(client -> client.player != null && !client.player.mayBuild()
                     && client.level.getBlockState(door).getBlock() instanceof DoorBlock
@@ -138,6 +168,7 @@ public final class PortalKnockingClientGameTest implements FabricClientGameTest 
                     throw new AssertionError("Knocker inside the doorway must receive exactly one confirmation per accepted knock");
             } finally {
                 context.runOnClient(client -> {
+                    net.methanium.veiled.client.ClientPortalPolicyState.clear();
                     client.getSoundManager().removeListener(soundListener);
                     client.options.getSoundSourceOptionInstance(net.minecraft.sounds.SoundSource.MASTER).set(volumes[0]);
                     client.options.getSoundSourceOptionInstance(net.minecraft.sounds.SoundSource.BLOCKS).set(volumes[1]);

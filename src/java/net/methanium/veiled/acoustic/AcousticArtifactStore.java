@@ -12,8 +12,25 @@ public final class AcousticArtifactStore {
     public net.methanium.veiled.navigation.NavigationArtifactStore navigationArtifacts() {
         return new net.methanium.veiled.navigation.NavigationArtifactStore(root.resolveSibling("navigation"));
     }
+    public Path recoveryDirectory(String recoveryId) {
+        if (recoveryId == null || !recoveryId.matches("[a-f0-9-]+")) throw new IllegalArgumentException("Invalid recovery ID");
+        return root.resolve("recovery").resolve("abandoned").resolve(recoveryId);
+    }
 
     public boolean exists(String templateId, long revision) { return Files.isRegularFile(path(templateId, revision)); }
+    public java.util.Set<Long> revisions(String templateId) {
+        Path revisions = path(templateId, 0).getParent();
+        if (!Files.isDirectory(revisions)) return java.util.Set.of();
+        try (var paths = Files.list(revisions)) {
+            return paths.filter(Files::isRegularFile).map(path -> path.getFileName().toString())
+                .filter(name -> name.endsWith(".bin")).map(name -> name.substring(0, name.length() - 4))
+                .map(name -> { try { return Long.parseLong(name); } catch (NumberFormatException ignored) { return null; } })
+                .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        } catch (IOException failure) {
+            throw new IllegalStateException("Could not enumerate acoustics for " + templateId, failure);
+        }
+    }
+    public boolean hasRevisions(String templateId) { return !revisions(templateId).isEmpty(); }
 
     public AcousticTopology load(String templateId, long revision) {
         try {
@@ -44,6 +61,33 @@ public final class AcousticArtifactStore {
     public void delete(String templateId, long revision) {
         try { Files.deleteIfExists(path(templateId, revision)); }
         catch (IOException failure) { throw new IllegalStateException("Could not delete acoustic artifact", failure); }
+    }
+
+    public void quarantine(String templateId, long revision, Path destination) {
+        moveToRecovery(path(templateId, revision), destination);
+    }
+
+    private static void moveToRecovery(Path source, Path destination) {
+        try {
+            if (!Files.exists(source)) {
+                if (Files.exists(destination)) {
+                    net.methanium.veiled.world.DurableFiles.forceDirectory(destination.getParent());
+                    net.methanium.veiled.world.DurableFiles.forceDirectory(source.getParent());
+                }
+                return;
+            }
+            if (Files.exists(destination)) throw new IOException("Recovery destination already exists: " + destination);
+            net.methanium.veiled.world.DurableFiles.createDirectories(destination.getParent());
+            try {
+                Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException ignored) {
+                Files.move(source, destination);
+            }
+            net.methanium.veiled.world.DurableFiles.forceDirectory(destination.getParent());
+            net.methanium.veiled.world.DurableFiles.forceDirectory(source.getParent());
+        } catch (IOException failure) {
+            throw new IllegalStateException("Could not quarantine acoustic artifact " + source, failure);
+        }
     }
 
     private Path path(String templateId, long revision) {

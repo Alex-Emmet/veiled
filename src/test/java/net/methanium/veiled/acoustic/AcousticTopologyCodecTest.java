@@ -55,7 +55,7 @@ class AcousticTopologyCodecTest {
         var old = new ByteArrayOutputStream();
         var data = new DataOutputStream(old);
         data.writeUTF(magic);
-        data.writeInt(7);
+        data.writeInt(9);
         data.write(remaining);
         data.flush();
         assertThrows(IOException.class, () -> AcousticTopologyCodec.read(new ByteArrayInputStream(old.toByteArray())));

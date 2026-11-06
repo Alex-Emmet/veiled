@@ -18,6 +18,7 @@ import net.methanium.veiled.server.ServerNextTickQueue;
 import net.methanium.veiled.server.VeiledOperationException;
 
 public final class MapEditorWorldController {
+    private static final long DRAFT_CHECKPOINT_INTERVAL_TICKS = 6_000;
     public record EditorWorldDiagnostics(int pending, int active, int deferred) {}
 
     public EditorWorldDiagnostics diagnostics() {
@@ -33,6 +34,8 @@ public final class MapEditorWorldController {
     private final Map<String, RuntimeMap> deferredCleanup = new HashMap<>();
     private final Map<UUID, PendingEditor> pending = new HashMap<>();
     private final Map<UUID, PendingMapSave> pendingSaves = new HashMap<>();
+    private record CheckpointFingerprint(long documentRevision, long worldRevision) {}
+    private final Map<UUID, CheckpointFingerprint> blockedCheckpoints = new HashMap<>();
 
     private static final class PendingMapSave {
         final MapSaveRequest request;
@@ -270,6 +273,7 @@ public final class MapEditorWorldController {
     }
 
     public void tick() {
+        if (server.getTickCount() % DRAFT_CHECKPOINT_INTERVAL_TICKS == 0) checkpointDirtyWorkspaces();
         for (var save : java.util.List.copyOf(pendingSaves.values())) {
             if (save.compilation != null && !save.compilation.isDone()) {
                 var workspace = maps.workspace(save.request.workspaceId());
@@ -334,6 +338,38 @@ public final class MapEditorWorldController {
                 deferredCleanup.put(work.runtime.runtimeId(), work.runtime);
                 net.methanium.veiled.Veiled.LOGGER.error("Could not discard editor runtime {}",
                     work.runtime.runtimeId(), cleanup);
+            }
+        }
+    }
+
+    private void checkpointDirtyWorkspaces() {
+        var checked = new java.util.HashSet<UUID>();
+        for (RuntimeMap runtime : runtimes.snapshot().values()) {
+            UUID workspaceId = runtimes.workspaceId(runtime);
+            if (!checked.add(workspaceId) || pendingSaves.containsKey(workspaceId)) continue;
+            MapEditorWorkspace workspace;
+            try { workspace = maps.workspace(workspaceId); }
+            catch (RuntimeException missing) { continue; }
+            if (workspace.state() != MapEditorWorkspace.State.READY) continue;
+            var participant = workspace.participants().stream()
+                .map(session -> server.getPlayerList().getPlayer(session.administrator()))
+                .filter(java.util.Objects::nonNull)
+                .filter(player -> player.level() == runtime.level())
+                .findFirst().orElse(null);
+            if (participant == null) continue;
+            var status = maps.status(participant.getUUID());
+            if (status == null || !status.dirty()) continue;
+            try {
+                MapDefinition definition = maps.prepareDraftSave(participant);
+                checkpointDraft(participant, definition).whenComplete((ignored, failure) -> {
+                    if (failure == null) blockedCheckpoints.remove(workspaceId);
+                });
+            } catch (RuntimeException failure) {
+                var fingerprint = new CheckpointFingerprint(status.draftRevision(), runtimes.worldRevision(runtime));
+                if (!fingerprint.equals(blockedCheckpoints.put(workspaceId, fingerprint))) {
+                    net.methanium.veiled.Veiled.LOGGER.warn(
+                        "Automatic draft checkpoint was blocked for map {}", workspace.mapId(), failure);
+                }
             }
         }
     }
@@ -576,6 +612,14 @@ public final class MapEditorWorldController {
     }
 
     public void shutdown() {
+        for (var entry : runtimes.snapshot().entrySet()) {
+            var status = maps.status(entry.getKey());
+            if (status != null && status.dirty()) {
+                net.methanium.veiled.Veiled.LOGGER.warn("Editor {} has unsaved changes in map {}",
+                    entry.getKey(), status.definition().id());
+            }
+        }
+        checkpointDirtyWorkspaces();
         // Publication owns a stable filesystem reader. Drain it before unloading its runtime.
         for (var save : java.util.List.copyOf(pendingSaves.values())) {
             if (save.compilation != null && !save.compilation.isDone()) {

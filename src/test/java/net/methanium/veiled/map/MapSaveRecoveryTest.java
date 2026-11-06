@@ -44,13 +44,35 @@ class MapSaveRecoveryTest {
         fixture.publish(1); fixture.maps.save(map);
         fixture.acoustics.save("village", 1, net.methanium.veiled.acoustic.AcousticTestGrid.topology(
             new net.methanium.veiled.acoustic.AcousticGrid(0, 0, 0, 0, 0, 0)).requiringMatchTemplate());
-        assertThrows(IllegalStateException.class, fixture::recover);
+        assertTrue(fixture.recover().blockedMaps().containsKey("village"));
         assertFalse(fixture.transactions.loadAll().isEmpty());
         assertTrue(fixture.templates.exists("village", 1));
     }
 
     @Test
-    void removesOrphanPublishedRevision() throws Exception {
+    void preservesOrphanPublishedRevisionForRecovery() throws Exception {
+        var fixture = new Fixture(root);
+        fixture.maps.save(MapStoreTest.map("village", 1));
+        fixture.publish(1);
+        fixture.prepare(2);
+        fixture.publish(2);
+
+        fixture.recover();
+
+        assertFalse(fixture.templates.exists("village", 2));
+        assertTrue(fixture.transactions.loadAll().isEmpty());
+        try (var records = Files.list(root.resolve("transactions/recovery/abandoned"))) {
+            var record = records.findFirst().orElseThrow();
+            var recoveryId = record.getFileName().toString().replace(".json", "");
+            assertTrue(Files.exists(fixture.templates.recoveryDirectory(recoveryId).resolve("template/stem")));
+            fixture.templates.delete("village", 1);
+            assertFalse(fixture.templates.exists("village", 1));
+            assertTrue(Files.exists(fixture.templates.recoveryDirectory(recoveryId).resolve("template/stem")));
+        }
+    }
+
+    @Test
+    void quarantinedRevisionCanBePublishedAgainAfterRecovery() throws Exception {
         var fixture = new Fixture(root);
         fixture.maps.save(MapStoreTest.map("village", 1));
         fixture.prepare(2);
@@ -59,7 +81,8 @@ class MapSaveRecoveryTest {
         fixture.recover();
 
         assertFalse(fixture.templates.exists("village", 2));
-        assertTrue(fixture.transactions.loadAll().isEmpty());
+        fixture.publish(2);
+        assertTrue(fixture.templates.exists("village", 2));
     }
 
     @Test
@@ -86,7 +109,7 @@ class MapSaveRecoveryTest {
         var fixture = new Fixture(root);
         fixture.prepare(1);
         fixture.maps.save(MapStoreTest.map("village", 1));
-        assertThrows(IllegalStateException.class, fixture::recover);
+        assertTrue(fixture.recover().blockedMaps().containsKey("village"));
         assertFalse(fixture.transactions.loadAll().isEmpty());
     }
 
@@ -117,7 +140,7 @@ class MapSaveRecoveryTest {
             templates.publish("village", revision, dimension.getParent(), "minecraft:overworld");
         }
 
-        void recover() { new MapSaveRecovery(maps, templates, acoustics, transactions).recover(); }
+        RecoveryReport recover() { return new MapSaveRecovery(maps, templates, acoustics, transactions).recover(); }
     }
 
     @Test void publishedMapMissingAcousticsStopsRecovery() throws Exception {
@@ -127,11 +150,11 @@ class MapSaveRecoveryTest {
             MapSaveTransaction.SaveKind.PUBLISHED, MapSaveTransaction.Stage.TEMPLATE_PUBLISHED));
         fixture.publish(1);
         fixture.maps.save(map);
-        assertThrows(IllegalStateException.class, fixture::recover);
+        assertTrue(fixture.recover().blockedMaps().containsKey("village"));
         assertFalse(fixture.transactions.loadAll().isEmpty());
     }
 
-    @Test void publishedRecoveryKeepsCommittedArtifactsAndDeletesOrphans() throws Exception {
+    @Test void publishedRecoveryKeepsCommittedAndAbandonedArtifacts() throws Exception {
         for (boolean committed : new boolean[]{false, true}) {
             var fixture = new Fixture(root.resolve(Boolean.toString(committed)));
             var map = MapStoreTest.map("village", 1);
@@ -176,8 +199,47 @@ class MapSaveRecoveryTest {
         fixture.publish(2);
         Files.createDirectories(root.resolve("maps/village"));
         Files.writeString(root.resolve("maps/village/map.json"), "{");
-        assertThrows(RuntimeException.class, fixture::recover);
+        assertTrue(fixture.recover().blockedMaps().containsKey("village"));
         assertTrue(fixture.templates.exists("village", 2));
         assertFalse(fixture.transactions.loadAll().isEmpty());
+    }
+
+    @Test
+    void committedIdentitySurvivesInvalidGameplaySettings() throws Exception {
+        var fixture = new Fixture(root);
+        var map = MapStoreTest.map("village", 1);
+        fixture.prepare(1);
+        fixture.publish(1);
+        fixture.acoustics.save("village", 1, net.methanium.veiled.acoustic.AcousticTestGrid.topology(
+            new net.methanium.veiled.acoustic.AcousticGrid(0, 0, 0, 0, 0, 0)));
+        fixture.maps.save(map);
+        Path metadata = root.resolve("maps/village/map.json");
+        var json = com.google.gson.JsonParser.parseString(Files.readString(metadata)).getAsJsonObject();
+        json.getAsJsonObject("gameDefaults").addProperty("voterTurnStepTicks", 0);
+        Files.writeString(metadata, json.toString());
+
+        fixture.recover();
+
+        assertTrue(fixture.templates.exists("village", 1));
+        assertTrue(fixture.transactions.loadAll().isEmpty());
+        assertFalse(fixture.maps.loadProblems().isEmpty());
+    }
+
+    @Test
+    void unreadableTransactionDoesNotStopIndependentRecovery() throws Exception {
+        var fixture = new Fixture(root);
+        fixture.prepare(1);
+        fixture.publish(1);
+        fixture.maps.saveDraft(MapStoreTest.map("village", 1));
+        Path malformed = root.resolve("transactions/broken.json");
+        Files.writeString(malformed, "{ invalid transaction");
+
+        var report = fixture.recover();
+
+        assertTrue(report.recoveredMaps().contains("village"));
+        assertTrue(report.blockedMaps().containsKey("broken"));
+        assertTrue(Files.exists(malformed));
+        assertTrue(fixture.templates.exists("village", 1));
+        assertTrue(fixture.transactions.loadReport().problems().size() == 1);
     }
 }

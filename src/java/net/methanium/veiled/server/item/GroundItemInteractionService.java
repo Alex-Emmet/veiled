@@ -111,12 +111,20 @@ public final class GroundItemInteractionService {
     }
 
     public Outcome dropSelected(ServerPlayer player, boolean entireStack) {
-        Outcome outcome = dropSlot(player, player.getInventory().getSelectedSlot(), entireStack);
+        return dropSelected(player, entireStack, ItemLaunch.ordinary(player));
+    }
+
+    public Outcome dropSelected(ServerPlayer player, boolean entireStack, ItemLaunch launch) {
+        Outcome outcome = dropSlot(player, player.getInventory().getSelectedSlot(), entireStack, launch);
         if (outcome != Outcome.APPLIED) resynchronizeInventory(player);
         return outcome;
     }
 
     public Outcome dropSlot(ServerPlayer player, int slot, boolean entireStack) {
+        return dropSlot(player, slot, entireStack, ItemLaunch.ordinary(player));
+    }
+
+    public Outcome dropSlot(ServerPlayer player, int slot, boolean entireStack, ItemLaunch launch) {
         GameManager manager = net.methanium.veiled.server.ServerRuntime.find(player.level().getServer());
         GameSession session = manager == null ? null : manager.session();
         if (!GroundItemInteractionPolicy.canInteract(manager, session, player)) return Outcome.REJECTED;
@@ -141,7 +149,7 @@ public final class GroundItemInteractionService {
         remaining.shrink(count);
         UUID entityId = UUID.randomUUID();
         ItemEntity entity = materializer.create((net.minecraft.server.level.ServerLevel) player.level(), entityId, materializer.dropPosition(player), dropped);
-        entity.setDeltaMovement(player.getViewVector(1.0F).scale(0.2).add(0, 0.1, 0));
+        entity.setDeltaMovement(launch.velocity());
         if (!materializer.spawn((net.minecraft.server.level.ServerLevel) player.level(), entity)) return Outcome.NO_CHANGE;
         if (item != null) {
             try {

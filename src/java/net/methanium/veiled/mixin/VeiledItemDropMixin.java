@@ -16,8 +16,7 @@ public abstract class VeiledItemDropMixin {
     private void veiled$dropSelectedMatchItem(boolean entireStack, org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
         ServerPlayer player = (ServerPlayer) (Object) this;
         var manager = ServerRuntime.find(player.level().getServer());
-        if (manager == null || !manager.isActiveMatchLevel(player.level()) || manager.session() == null
-                || manager.session().findPlayer(player.getUUID()) == null) return;
+        if (manager == null || !manager.isActiveMatchLevel(player.level())) return;
         new GroundItemInteractionService().dropSelected(player, entireStack);
         ci.cancel();
     }
