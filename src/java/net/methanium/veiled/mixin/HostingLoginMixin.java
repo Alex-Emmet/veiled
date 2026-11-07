@@ -1,5 +1,6 @@
 package net.methanium.veiled.mixin;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.mojang.authlib.GameProfile;
 import net.methanium.veiled.server.hosting.*;
 import net.minecraft.network.Connection;
@@ -29,9 +30,9 @@ public abstract class HostingLoginMixin {
         return HostedServerContexts.get(server) != null && !connection.isMemoryConnection() ? null : server.getSingleplayerProfile();
     }
 
-    @Redirect(method = "handleHello", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/MinecraftServer;usesAuthentication()Z"))
-    private boolean veiled$requireAuthentication(MinecraftServer server) {
-        return HostedServerContexts.get(server) != null || server.usesAuthentication();
+    @ModifyExpressionValue(method = "handleHello", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/MinecraftServer;usesAuthentication()Z"))
+    private boolean veiled$requireAuthentication(boolean original) {
+        return HostedServerContexts.get(server) != null || original;
     }
 
     @Inject(method = "verifyLoginAndFinishConnectionSetup", at = @At("HEAD"), cancellable = true)
