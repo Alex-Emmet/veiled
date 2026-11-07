@@ -8,6 +8,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
+import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
+import net.methanium.veiled.debug.client.DiagnosticStage;
 import net.methanium.veiled.voice.ClientVoiceEventBridge;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -36,24 +38,31 @@ public final class VeiledSpatialVoice implements ClientVoiceEventBridge.Listener
 
     public static void tick(Minecraft client) {
         if (instance == null) return;
-        var renderer = instance;
-        boolean normal = VoicechatClient.CLIENT_CONFIG.audioType.get() == AudioType.NORMAL;
-        if (renderer.resetRequested.getAndSet(false) || renderer.level != client.level || renderer.normalMode != normal) {
-            reset();
-            renderer.level = client.level;
-            renderer.normalMode = normal;
+        long started = ClientDiagnostics.start();
+        long activeSpeakers = 0;
+        try {
+            var renderer = instance;
+            boolean normal = VoicechatClient.CLIENT_CONFIG.audioType.get() == AudioType.NORMAL;
+            if (renderer.resetRequested.getAndSet(false) || renderer.level != client.level || renderer.normalMode != normal) {
+                reset();
+                renderer.level = client.level;
+                renderer.normalMode = normal;
+            }
+            long timeout = (long) (renderer.settings.channelIdleSeconds() * 1.0e9);
+            renderer.channels.prune(timeout);
+            renderer.openAL.prune(timeout);
+            Set<UUID> active = renderer.channels.activeSpeakers();
+            if (client.level != null) {
+                active = active.stream().filter(id -> client.level.getPlayerByUUID(id) != null)
+                    .collect(java.util.stream.Collectors.toUnmodifiableSet());
+                // Buffered audio still needs policy attribution after its player entity disappears.
+                // Only route state is dropped now; channel mappings expire with the idle timeout.
+            }
+            activeSpeakers = active.size();
+            renderer.coordinator.tick(client, active, renderer.settings.enabled() && normal);
+        } finally {
+            ClientDiagnostics.finish(DiagnosticStage.VOICE_TICK, started, activeSpeakers);
         }
-        long timeout = (long) (renderer.settings.channelIdleSeconds() * 1.0e9);
-        renderer.channels.prune(timeout);
-        renderer.openAL.prune(timeout);
-        Set<UUID> active = renderer.channels.activeSpeakers();
-        if (client.level != null) {
-            active = active.stream().filter(id -> client.level.getPlayerByUUID(id) != null)
-                .collect(java.util.stream.Collectors.toUnmodifiableSet());
-            // Buffered audio still needs policy attribution after its player entity disappears.
-            // Only route state is dropped now; channel mappings expire with the idle timeout.
-        }
-        renderer.coordinator.tick(client, active, renderer.settings.enabled() && normal);
     }
 
     @Override public void onEntitySound(ClientReceiveSoundEvent.EntitySound event) { channels.observe(event); }

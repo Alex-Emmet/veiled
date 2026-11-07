@@ -165,7 +165,7 @@ public final class PublicWorldQuery {
         var expanded = new java.util.LinkedHashSet<>(values);
         if (net.methanium.veiled.game.role.RoleFamilies.GOON.contains(role.id())) {
             for (var team : net.methanium.veiled.game.role.Team.values())
-                expanded.add(new RegistrationIdentity("goon", team, net.methanium.veiled.game.role.RoleArchetype.VILLAGER));
+                expanded.add(new RegistrationIdentity("goon", team, net.methanium.veiled.game.role.RoleArchetype.NEUTRAL));
             expanded.removeIf(identity -> identity.roleId().equals("goon_burdener"));
         }
         if (role.id().equals("mummer")) {

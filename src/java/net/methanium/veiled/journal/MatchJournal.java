@@ -118,7 +118,7 @@ public final class MatchJournal implements AutoCloseable {
         var counts = session.publicRosterCounts();
         line("All players knew the public base roster: "
             + counts.villagers() + " Villager, " + counts.burdeners() + " Burdener, "
-            + counts.accomplices() + " Accomplice, and " + counts.instigators() + " Instigator slots.");
+            + counts.accomplices() + " Accomplice, " + counts.instigators() + " Instigator, and " + counts.neutrals() + " Neutral slots.");
         line("All players knew every role under Possible Roles could appear. They did not know which roles were selected.");
         line("This post-game journal may reveal the actual roster.");
     }

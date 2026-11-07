@@ -59,6 +59,8 @@ public final class VoiceSceneCapture {
     public int width() { return width; }
     public int height() { return height; }
     public int depth() { return depth; }
+    /** Visited cells, including unloaded cells recorded as unknown. */
+    public int capturedCells() { return cells.size(); }
 
     public void changed(BlockPos pos) { if (contains(pos)) dirty = true; }
     public boolean dirty() { return dirty; }

@@ -173,6 +173,6 @@ public final class RosterSetupScreen extends SetupScreen {
         counts[target.ordinal()] += delta;
         if (java.util.Arrays.stream(counts).anyMatch(count -> count < 0)) return;
         ClientPlayNetworking.send(new SetRosterCountsPayload(counts[RoleArchetype.VILLAGER.ordinal()], counts[RoleArchetype.BURDENER.ordinal()],
-            counts[RoleArchetype.ACCOMPLICE.ordinal()], counts[RoleArchetype.INSTIGATOR.ordinal()]));
+            counts[RoleArchetype.ACCOMPLICE.ordinal()], counts[RoleArchetype.INSTIGATOR.ordinal()], counts[RoleArchetype.NEUTRAL.ordinal()]));
     }
 }

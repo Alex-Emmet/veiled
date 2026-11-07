@@ -16,6 +16,7 @@ public final class RoleSynergyRules {
         var kills = RoleCapabilities.INSTIGATOR_NIGHT_KILL;
         return List.of(
             new RoleSynergyRule("sage", "no_instigator_night_kill", RoleSynergyKind.UNUSABLE, kills),
+            new RoleSynergyRule("trap_maker", "no_instigator_night_kill", RoleSynergyKind.UNUSABLE, kills),
             new RoleSynergyRule("monk", "no_instigator_night_kill", RoleSynergyKind.UNUSABLE, kills),
             new RoleSynergyRule("soldier", "no_instigator_night_kill", RoleSynergyKind.UNUSABLE, kills),
             new RoleSynergyRule("bodyguard", "no_instigator_night_kill", RoleSynergyKind.UNUSABLE, kills),

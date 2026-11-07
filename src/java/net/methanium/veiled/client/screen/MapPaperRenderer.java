@@ -15,7 +15,7 @@ import net.minecraft.server.packs.resources.ResourceManager;
 final class MapPaperRenderer {
     private static final Identifier AREA = Identifier.fromNamespaceAndPath("veiled", "textures/gui/sprites/ui/spritesheets/map-area.png");
     private final LetterPaperRenderer paper = new LetterPaperRenderer(
-        Identifier.fromNamespaceAndPath("veiled", "textures/gui/sprites/ui/spritesheets/map.png"));
+        Identifier.fromNamespaceAndPath("veiled", "textures/gui/sprites/ui/spritesheets/map.png"), true);
     private ResourceManager resources;
     private final BitSet white = new BitSet(64 * 64);
     private UiRect bounds;
@@ -36,7 +36,7 @@ final class MapPaperRenderer {
         if (reload || !bounds.equals(this.bounds) || seed != this.seed) {
             this.bounds = bounds; this.seed = seed;
             var rectangles = new ArrayList<UiRect>();
-            LetterPaperRenderer.patches(bounds, seed, false, (patch, x, y, turns, width, height) -> {
+            LetterPaperRenderer.patches(bounds, seed, false, true, (patch, x, y, turns, width, height) -> {
                 int firstRow = 0;
                 List<UiRect> previous = List.of();
                 for (int row = 0; row < height; row++) {

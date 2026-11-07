@@ -46,7 +46,7 @@ final class RosterCommands {
                 ? net.minecraft.network.chat.Component.translatable("screen.veiled.roster_setup.custom") : rosterConfig.sourcePresetId());
             CommandOutput.sendTranslated(source, "command.veiled.roster.players", gameManager.waitingParticipants().size(), configuration.publicCounts().total());
             var counts = configuration.publicCounts();
-            CommandOutput.sendTranslated(source, "command.veiled.roster.counts", counts.villagers(), counts.burdeners(), counts.accomplices(), counts.instigators());
+            CommandOutput.sendTranslated(source, "command.veiled.roster.counts", counts.villagers(), counts.burdeners(), counts.accomplices(), counts.instigators(), counts.neutrals());
             CommandOutput.sendTranslated(source, "command.veiled.roster.possible", configuration.possibleRoleIds().stream().sorted().toList());
             return 1;
         }));
@@ -55,14 +55,16 @@ final class RosterCommands {
                 .then(Commands.argument("burdeners", IntegerArgumentType.integer(0))
                     .then(Commands.argument("accomplices", IntegerArgumentType.integer(0))
                         .then(Commands.argument("instigators", IntegerArgumentType.integer(0))
+                            .then(Commands.argument("neutrals", IntegerArgumentType.integer(0))
                             .executes(context -> CommandRunner.run(context, "Set roster counts", () -> {
                                 manager(context.getSource()).setRosterCounts(new RosterCounts(
                                     IntegerArgumentType.getInteger(context, "villagers"),
                                     IntegerArgumentType.getInteger(context, "burdeners"),
                                     IntegerArgumentType.getInteger(context, "accomplices"),
-                                    IntegerArgumentType.getInteger(context, "instigators")));
+                                    IntegerArgumentType.getInteger(context, "instigators"),
+                                    IntegerArgumentType.getInteger(context, "neutrals")));
                                 CommandOutput.sendTranslated(context.getSource(), "command.veiled.roster.counts_updated");
-                            })))))));
+                            }))))))));
         var roles = Commands.literal("roles");
         roles.executes(context -> {
             var manager = manager(context.getSource());

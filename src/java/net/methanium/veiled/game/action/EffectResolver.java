@@ -164,11 +164,20 @@ public final class EffectResolver {
     }
 
     private void applyStatuses(List<AbilityResolution> results) {
+        // Protection must apply before poison, including effects from the same night step.
+        for (AbilityResolution result : results) {
+            var provenance = new EffectProvenance(result.intent().actorId(),
+                result.ability().instanceId(), result.ability().definition().id());
+            for (StatusApplication status : result.effects().statusApplications()) {
+                if (status.status().flags().contains(StatusFlag.POISON_IMMUNE)) session.statuses().apply(status, provenance);
+            }
+        }
         for (AbilityResolution result : results) {
             EffectProvenance provenance = new EffectProvenance(result.intent().actorId(),
                 result.ability().instanceId(), result.ability().definition().id());
             for (StatusApplication status : result.effects().statusApplications()) {
-                session.statuses().apply(status, provenance);
+                if (!status.status().flags().contains(StatusFlag.POISON_IMMUNE)
+                        && !session.statuses().apply(status, provenance)) continue;
                 if (session.phase() == MatchPhase.NIGHT_RESOLUTION) {
                     session.ledger().statusApplication(session.factContext(), new NightStatusApplicationRecord(
                         session.round(), session.currentTick(), result.intent().actorId(),

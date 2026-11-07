@@ -185,10 +185,11 @@ public final class PlayerGameViewCodec {
         buffer.writeVarInt(value.burdeners());
         buffer.writeVarInt(value.accomplices());
         buffer.writeVarInt(value.instigators());
+        buffer.writeVarInt(value.neutrals());
     }
 
     private static RosterConfigurationView roster(RegistryFriendlyByteBuf buffer) {
-        return new RosterConfigurationView(buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt());
+        return new RosterConfigurationView(buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt());
     }
 
     private static void publicParameters(RegistryFriendlyByteBuf buffer, PublicMatchParametersView value) {

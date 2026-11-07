@@ -552,7 +552,7 @@ public final class VeiledNetworking {
             }
             try {
                 ServerRuntime.get(context.server()).setRosterCounts(new net.methanium.veiled.game.role.RosterCounts(
-                    payload.villagers(), payload.burdeners(), payload.accomplices(), payload.instigators()));
+                    payload.villagers(), payload.burdeners(), payload.accomplices(), payload.instigators(), payload.neutrals()));
             } catch (RuntimeException exception) { sendFailure(context.player(), "set_roster_counts", exception); }
         });
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.ApplyRosterPresetPayload.TYPE, (payload, context) -> {

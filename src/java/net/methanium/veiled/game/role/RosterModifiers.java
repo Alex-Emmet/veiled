@@ -30,7 +30,7 @@ public final class RosterModifiers {
         return new RosterModifier() {
             @Override public RosterCounts modify(RosterCounts counts) {
                 return new RosterCounts(counts.villagers() + villagers, counts.burdeners() + burdeners,
-                    counts.accomplices() + accomplices, counts.instigators() + instigators);
+                    counts.accomplices() + accomplices, counts.instigators() + instigators, counts.neutrals());
             }
             @Override public java.util.Optional<RosterCounts> countDelta() { return knownDelta; }
         };

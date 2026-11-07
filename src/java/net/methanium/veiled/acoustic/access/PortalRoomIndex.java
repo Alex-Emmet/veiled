@@ -41,7 +41,10 @@ public final class PortalRoomIndex {
         var rooms = new HashSet<AcousticRoomId>();
         var pos = portal.position();
         var face = portal.referenceFace();
-        if (portal.kind() == PortalKind.DOOR) {
+        if (portal.decorative()) {
+            // Decorative portals join their room through any face, regardless of facing.
+            add(rooms, topology.nightRooms().roomAt(pos));
+        } else if (portal.kind() == PortalKind.DOOR) {
             add(rooms, topology.nightRooms().roomAt(pos.relative(face.getOpposite())));
             add(rooms, topology.nightRooms().roomAt(pos.relative(face)));
         } else {

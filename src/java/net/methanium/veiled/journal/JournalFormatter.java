@@ -51,6 +51,7 @@ public final class JournalFormatter {
             case BURDENER -> "Burdener";
             case ACCOMPLICE -> "Accomplice";
             case INSTIGATOR -> "Instigator";
+            case NEUTRAL -> "Neutral";
         };
     }
 

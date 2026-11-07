@@ -10,9 +10,10 @@ final class LetterPaperRenderer {
     private static final Identifier TEXTURE = Identifier.fromNamespaceAndPath("veiled", "textures/gui/sprites/ui/spritesheets/letter.png");
     private static final Identifier CLOSE_CORNER = Identifier.fromNamespaceAndPath("veiled", "textures/gui/sprites/ui/spritesheets/letter_close_corner.png");
     private final Identifier texture;
+    private final boolean rotateFill;
 
-    LetterPaperRenderer() { this(TEXTURE); }
-    LetterPaperRenderer(Identifier texture) { this.texture = texture; }
+    LetterPaperRenderer() { this(TEXTURE, false); }
+    LetterPaperRenderer(Identifier texture, boolean rotateFill) { this.texture = texture; this.rotateFill = rotateFill; }
 
     @FunctionalInterface
     interface PatchConsumer {
@@ -20,7 +21,7 @@ final class LetterPaperRenderer {
     }
 
     void extract(GuiGraphicsExtractor graphics, UiRect paper, long seed, boolean closeCorner, boolean hoveredClose) {
-        patches(paper, seed, closeCorner, (patch, x, y, turns, width, height) -> {
+        patches(paper, seed, closeCorner, rotateFill, (patch, x, y, turns, width, height) -> {
             if (closeCorner && x == paper.right() - LetterPatches.SIZE && y == paper.top() && turns == 1) {
                 graphics.blit(RenderPipelines.GUI_TEXTURED, CLOSE_CORNER, x, y, 0, hoveredClose ? 16 : 0,
                     16, 16, 16, 16, 16, 32, 0xFFFFFFFF);
@@ -28,12 +29,13 @@ final class LetterPaperRenderer {
         });
     }
 
-    static void patches(UiRect paper, long seed, boolean closeCorner, PatchConsumer consumer) {
+    static void patches(UiRect paper, long seed, boolean closeCorner, boolean rotateFill, PatchConsumer consumer) {
         int size = LetterPatches.SIZE;
         if (paper.width() < size * 2 || paper.height() < size * 2) return;
+        var rotations = new Random(seed);
         for (int y = paper.top() + size; y < paper.bottom() - size; y += size) {
             for (int x = paper.left() + size; x < paper.right() - size; x += size) {
-                consumer.accept(LetterPatches.FILL, x, y, 0,
+                consumer.accept(LetterPatches.FILL, x, y, rotateFill ? rotations.nextInt(4) : 0,
                     Math.min(size, paper.right() - size - x), Math.min(size, paper.bottom() - size - y));
             }
         }

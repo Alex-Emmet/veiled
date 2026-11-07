@@ -96,8 +96,12 @@ dependencies {
 	// Minecraft supplies jDRPC's Gson, SLF4J API, and Commons Lang runtime dependencies.
 	clientImplementation("com.github.CrashSystemZ:jDRPC:v1.0.0") { transitive = false }
 	include("com.github.CrashSystemZ:jDRPC:v1.0.0") { transitive = false }
+	// Explicit, opt-in diagnostic events only; no Sentry agent or logging integrations.
+	clientImplementation("io.sentry:sentry:${project.sentry_version}") { transitive = false }
+	include("io.sentry:sentry:${project.sentry_version}") { transitive = false }
 
 	testImplementation "net.fabricmc:fabric-loader-junit:${project.loader_version}"
+	testImplementation("io.sentry:sentry:${project.sentry_version}") { transitive = false }
 }
 
 test {
@@ -169,10 +173,15 @@ tasks.register("verifyVeiled") {
 
 processResources {
 	def version = project.version
+	def diagnosticsBuildId = providers.gradleProperty("diagnosticsBuildId").orElse("development").get()
 	inputs.property "version", version
+	inputs.property "diagnosticsBuildId", diagnosticsBuildId
 
 	filesMatching("fabric.mod.json") {
 		expand "version": version
+	}
+	filesMatching("veiled-diagnostics-build.properties") {
+		expand version: version, diagnosticsBuildId: diagnosticsBuildId
 	}
 }
 

@@ -46,7 +46,7 @@ public final class BookReferenceProjector {
                 guaranteed.add(id);
             }
             return new BookReferenceView(revision,
-                new RosterConfigurationView(counts.villagers(), counts.burdeners(), counts.accomplices(), counts.instigators()),
+                new RosterConfigurationView(counts.villagers(), counts.burdeners(), counts.accomplices(), counts.instigators(), counts.neutrals()),
                 configuration.possibleRoleIds().stream().sorted().toList(),
                 List.copyOf(guaranteed),
                 publicRoleRules.stream().sorted(Comparator.comparing(PublicRoleRuleView::ownerRoleId)

@@ -62,9 +62,9 @@ class RosterSamplerTest {
     }
 
     @Test
-    void forcingGoonRequiresItsIdentityButAllowsEitherSlotVariant() {
+    void forcingGoonRequiresItsIdentityInANeutralSlot() {
         var content = ContentCatalog.fromRegistries();
-        var configuration = new RosterConfiguration(new RosterCounts(1, 1, 0, 0),
+        var configuration = new RosterConfiguration(new RosterCounts(1, 0, 0, 0, 1),
             Set.of("goon", "soldier", "saint"));
         var sampler = new RosterSampler(content, new net.methanium.veiled.game.role.RosterPlanner(content));
         var slots = new java.util.HashSet<net.methanium.veiled.game.role.RoleArchetype>();
@@ -75,8 +75,7 @@ class RosterSamplerTest {
                 .findFirst().orElseThrow();
             slots.add(goon.rosterArchetype());
         }
-        assertEquals(Set.of(net.methanium.veiled.game.role.RoleArchetype.VILLAGER,
-            net.methanium.veiled.game.role.RoleArchetype.BURDENER), slots);
+        assertEquals(Set.of(net.methanium.veiled.game.role.RoleArchetype.NEUTRAL), slots);
     }
 
     @Test

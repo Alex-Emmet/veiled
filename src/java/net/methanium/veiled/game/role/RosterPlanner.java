@@ -352,7 +352,7 @@ public final class RosterPlanner {
             if (role.rosterModifier().changesRoster()) actual = role.rosterModifier().modify(actual);
         }
         if (actual.villagers() < 0 || actual.burdeners() < 0 || actual.accomplices() < 0
-                || actual.instigators() < 0 || actual.total() != playerCount || modifiersSelected.stream()
+                || actual.instigators() < 0 || actual.neutrals() < 0 || actual.total() != playerCount || modifiersSelected.stream()
                 .anyMatch(role -> excludedRoleIds.contains(role.id()))) return null;
         if (requiredRoleId != null && content.role(requiredRoleId).rosterModifier().changesRoster()
                 && modifiersSelected.stream().noneMatch(role -> role.id().equals(requiredRoleId))) return null;

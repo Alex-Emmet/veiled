@@ -27,7 +27,7 @@ class ClientSetupSnapshotStateTest {
 
     private static SetupSnapshotPayload snapshot(long revision) {
         return new SetupSnapshotPayload(UUID.randomUUID(), revision,
-            new MatchSetupView(1, new MatchSetupRosterView(null, 0, 0, 0, 0, 0, 0, true), null,
+            new MatchSetupView(1, new MatchSetupRosterView(null, 0, 0, 0, 0, 0, 0, 0, true), null,
                 0, 0, 0, 0, 0, List.of(), List.of(), List.of(), LocatorBarMode.DOTS, LocatorBarMode.DOTS, false),
             new RosterSetupView(1, null, 0, List.of(), List.of(), List.of(), List.of()), null, List.of());
     }

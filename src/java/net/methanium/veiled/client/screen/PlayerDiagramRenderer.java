@@ -276,7 +276,7 @@ final class PlayerDiagramRenderer {
             case INSTIGATOR -> THRONE_TEXTURE;
             case ACCOMPLICE -> BAD_SEAT_TEXTURE;
             case BURDENER -> BURDENER_TEXTURE;
-            case VILLAGER -> null;
+            case VILLAGER, NEUTRAL -> null;
         };
     }
 

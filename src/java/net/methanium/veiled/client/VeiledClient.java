@@ -17,6 +17,7 @@ public final class VeiledClient
 
     @Override
     public void onInitializeClient() {
+        net.methanium.veiled.client.diagnostics.ClientDiagnostics.initialize();
         VeiledSpatialVoice.initialize();
         ClientTickEvents.END_CLIENT_TICK.register(VeiledSpatialVoice::tick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> VeiledSpatialVoice.shutdown());
@@ -84,5 +85,6 @@ public final class VeiledClient
             PointingNomination.clear();
             net.methanium.veiled.debug.MemoryDiagnostics.logJvm("client-disconnect");
         });
+        net.methanium.veiled.client.diagnostics.ClientDiagnostics.registerTickEnd();
     }
 }

@@ -171,6 +171,7 @@ public final class CoreRoles {
             .withSetupConstraints(CoreAdditionalRoleRules.lookoutRolePool()));
         CoreNextRoleRules.initialize();
         CoreProposedRoles.initialize();
+        CoreSupplementalRoles.roles();
     }
 
     private static RoleScores scores(int complexity, int stability, int mimicry) {

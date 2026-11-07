@@ -17,7 +17,7 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 public final class MatchSetupViewCodecGameTests {
     @GameTest public void roundTripsAtomicSetupWithAndWithoutAMap(GameTestHelper helper) {
         for (String mapId : new String[] {null, "village"}) {
-            var match = new MatchSetupView(4, new MatchSetupRosterView(null, 3, 2, 0, 0, 1, 4, true), mapId,
+            var match = new MatchSetupView(4, new MatchSetupRosterView(null, 3, 2, 0, 0, 1, 0, 4, true), mapId,
                 0, 0, 0, 0, 0, List.of(), List.of(), List.of(),
                 net.methanium.veiled.config.LocatorBarMode.DOTS, net.methanium.veiled.config.LocatorBarMode.DOTS, false);
             var roster = new net.methanium.veiled.network.view.RosterSetupView(7, null, 3, List.of(), List.of(), List.of(), List.of());
@@ -59,7 +59,7 @@ public final class MatchSetupViewCodecGameTests {
             new MatchSetupMapView("monastery", "Monastery", 12, 3, true, List.of()));
         for (String selection : new String[] { null, "village" }) {
             var original = new MatchSetupView(42, new MatchSetupRosterView(selection == null ? null : "standard",
-                10, 6, 2, 1, 1, 18, true), selection, 5, 1, 2, 1, 1, participants, maps, List.of(warning, synergy, error),
+                10, 6, 2, 1, 1, 0, 18, true), selection, 5, 1, 2, 1, 1, participants, maps, List.of(warning, synergy, error),
                 net.methanium.veiled.config.LocatorBarMode.HEADS, net.methanium.veiled.config.LocatorBarMode.DOTS, true);
             var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), helper.getLevel().registryAccess());
             try {
@@ -71,7 +71,7 @@ public final class MatchSetupViewCodecGameTests {
                     "Selected map lookup must handle null selections");
             } finally { buffer.release(); }
         }
-        var ready = new MatchSetupView(43, new MatchSetupRosterView(null, 10, 6, 2, 1, 1, 18, true),
+        var ready = new MatchSetupView(43, new MatchSetupRosterView(null, 10, 6, 2, 1, 1, 0, 18, true),
             null, 0, 0, 0, 0, 0, participants, List.of(), List.of(warning, synergy),
             net.methanium.veiled.config.LocatorBarMode.DOTS, net.methanium.veiled.config.LocatorBarMode.DOTS, false);
         helper.assertTrue(ready.ready(), "Warnings alone must not block start");

@@ -191,7 +191,7 @@ public final class MatchSetupScreen extends Screen implements MatchSetupViewCons
         y += 8;
         var counts = view.roster();
         label(Component.translatable("screen.veiled.match_setup.roster_summary", counts.villagers(), counts.burdeners(),
-            counts.accomplices(), counts.instigators(), counts.possibleRoleCount()), 0xFFAAAAAA);
+            counts.accomplices(), counts.instigators(), counts.neutrals(), counts.possibleRoleCount()), 0xFFAAAAAA);
         action(Component.translatable("screen.veiled.setup.edit_roles"), () -> minecraft.gui.setScreen(new RosterSetupScreen(this)));
         y += 8;
         sectionHeader(SetupSection.SETTINGS);

@@ -13,7 +13,7 @@ public record RosterConfiguration(
         Objects.requireNonNull(publicCounts, "publicCounts");
         Objects.requireNonNull(possibleRoleIds, "possibleRoleIds");
         if (publicCounts.villagers() < 0 || publicCounts.burdeners() < 0
-                || publicCounts.accomplices() < 0 || publicCounts.instigators() < 0) {
+                || publicCounts.accomplices() < 0 || publicCounts.instigators() < 0 || publicCounts.neutrals() < 0) {
             throw new IllegalArgumentException("Public archetype counts cannot be negative");
         }
         LinkedHashSet<String> normalized = RoleFamilies.expand(possibleRoleIds).stream().peek(id -> {

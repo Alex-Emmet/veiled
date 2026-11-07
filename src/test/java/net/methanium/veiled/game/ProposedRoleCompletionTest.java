@@ -82,7 +82,7 @@ class ProposedRoleCompletionTest {
     @Test void goonSlotDoesNotAppearInAnyRoleValuedInformationOrPublicRoleDescription() {
         var session = session("goon_burdener", "spy", "imp", "soldier");
         var goon = session.players().getFirst();
-        assertEquals(RoleArchetype.BURDENER, goon.role().definition().rosterArchetype());
+        assertEquals(RoleArchetype.NEUTRAL, goon.role().definition().rosterArchetype());
         assertEquals(InformationValue.role("goon"), InformationValue.role("goon_burdener"));
         assertEquals(InformationValue.roles(List.of("goon")), InformationValue.roles(List.of("goon_burdener")));
         assertEquals(new PlayerRoleValue(goon.id(), "goon"), new PlayerRoleValue(goon.id(), "goon_burdener"));
@@ -93,8 +93,7 @@ class ProposedRoleCompletionTest {
         assertEquals(net.methanium.veiled.network.RoleViewProjector.project(session.content().role("goon")),
             net.methanium.veiled.network.RoleViewProjector.project(goon.role().definition()));
         assertEquals("goon", session.registration().beginQuery(session.players().get(1).id()).resolve(goon.id()).roleId());
-        var own = resolve(session, 0, "goon_slot", new AbilityTarget.NoTarget());
-        assertEquals("BURDENER", own.effects().knowledgeGrants().getFirst().entry().value().roleId());
+        assertTrue(goon.role().definition().abilityIds().isEmpty());
     }
 
     @Test void dreamerCanReportGoonBeforeAndAfterRecruitmentWithoutRevealingItsSlot() {

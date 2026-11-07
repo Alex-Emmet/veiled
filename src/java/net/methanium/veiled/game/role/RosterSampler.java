@@ -283,7 +283,7 @@ public final class RosterSampler {
             for (RoleDefinition modifier : selected) actual = modifier.rosterModifier().modify(actual);
         } catch (RuntimeException invalid) { return; }
         if (actual.total() != playerCount || actual.villagers() < 0 || actual.burdeners() < 0
-                || actual.accomplices() < 0 || actual.instigators() < 0) return;
+                || actual.accomplices() < 0 || actual.instigators() < 0 || actual.neutrals() < 0) return;
         Set<String> chosenIds = selected.stream().map(RoleDefinition::id).collect(java.util.stream.Collectors.toSet());
         if (forcedRoles.stream().filter(role -> role.rosterModifier().changesRoster())
                 .anyMatch(role -> !chosenIds.contains(role.id()))) return;

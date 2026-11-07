@@ -22,6 +22,7 @@ public final class BookReferenceViewCodec {
         buffer.writeVarInt(roster.burdeners());
         buffer.writeVarInt(roster.accomplices());
         buffer.writeVarInt(roster.instigators());
+        buffer.writeVarInt(roster.neutrals());
         buffer.writeVarInt(view.availableRoleIds().size());
         for (String id : view.availableRoleIds()) buffer.writeUtf(id);
         buffer.writeVarInt(view.guaranteedRoleIds().size());
@@ -33,7 +34,7 @@ public final class BookReferenceViewCodec {
 
     private static BookReferenceView read(RegistryFriendlyByteBuf buffer) {
         long revision = buffer.readVarLong();
-        var roster = new RosterConfigurationView(buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt());
+        var roster = new RosterConfigurationView(buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt());
         int availableCount = readSize(buffer, "available role");
         List<String> available = new ArrayList<>(availableCount);
         for (int i = 0; i < availableCount; i++) available.add(buffer.readUtf());

@@ -41,6 +41,7 @@
     "client.ObserverPortalCollisionMixin",
     "client.PlayerTabColorMixin",
     "client.VeiledClientDefaultsMixin",
+    "client.ClientDiagnosticsMixin",
     "client.VeiledDisconnectMixin",
     "client.VeiledTitleBackgroundMixin",
     "client.SlotPositionMixin",

@@ -299,7 +299,7 @@ public final class PlayerViewService {
     private RosterConfigurationView rosterConfiguration(GameSession session) {
         var counts = session.publicRosterCounts();
         return new RosterConfigurationView(
-            counts.villagers(), counts.burdeners(), counts.accomplices(), counts.instigators()
+            counts.villagers(), counts.burdeners(), counts.accomplices(), counts.instigators(), counts.neutrals()
         );
     }
 

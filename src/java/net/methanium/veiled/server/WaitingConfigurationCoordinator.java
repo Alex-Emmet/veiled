@@ -202,7 +202,8 @@ final class WaitingConfigurationCoordinator {
         List<net.methanium.veiled.network.view.RoleSetupArchetypeView> summaries = new ArrayList<>();
         for (var archetype : net.methanium.veiled.game.role.RoleArchetype.values()) {
             int candidates = (int) selectedRoles.stream().map(manager.content.roles()::get)
-                .filter(role -> role != null && role.archetype() == archetype).count();
+                .filter(role -> role != null && role.archetype() == archetype)
+                .map(role -> net.methanium.veiled.game.role.RoleFamilies.publicRoleId(role.id())).distinct().count();
             summaries.add(new net.methanium.veiled.network.view.RoleSetupArchetypeView(
                 archetype.name(), configuration.publicCounts().get(archetype), candidates));
         }
@@ -654,7 +655,7 @@ final class WaitingConfigurationCoordinator {
         var roster = waitingConfig.roster().configuration();
         var counts = roster.publicCounts();
         var summary = new MatchSetupRosterView(waitingConfig.roster().sourcePresetId(), playerCount,
-            counts.villagers(), counts.burdeners(), counts.accomplices(), counts.instigators(),
+            counts.villagers(), counts.burdeners(), counts.accomplices(), counts.instigators(), counts.neutrals(),
             roster.possibleRoleIds().size(), validateRosterConfiguration(roster, playerCount).issues().isEmpty());
         var maps = manager.maps.all().stream()
             .sorted(java.util.Comparator.comparing(MapDefinition::displayName, String.CASE_INSENSITIVE_ORDER))

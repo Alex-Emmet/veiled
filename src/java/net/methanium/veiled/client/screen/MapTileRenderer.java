@@ -2,6 +2,8 @@ package net.methanium.veiled.client.screen;
 
 import java.util.*;
 import com.mojang.blaze3d.platform.NativeImage;
+import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
+import net.methanium.veiled.debug.client.DiagnosticStage;
 import net.methanium.veiled.map.cartography.*;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
@@ -68,13 +70,20 @@ final class MapTileRenderer {
     }
 
     void trim() {
-        long cutoff = System.nanoTime() - 120_000_000_000L;
-        var entries = new ArrayList<>(textures.entrySet());
-        entries.sort(Comparator.comparingLong(entry -> entry.getValue().lastUsed));
-        long bytes = (long) textures.size() * TILE_BYTES;
-        for (var entry : entries) {
-            if (bytes <= RETAINED_BYTES && entry.getValue().lastUsed >= cutoff) break;
-            entry.getValue().texture.close(); textures.remove(entry.getKey()); bytes -= TILE_BYTES; evictions++;
+        long started = ClientDiagnostics.start();
+        long cachedEntries = 0;
+        try {
+            long cutoff = System.nanoTime() - 120_000_000_000L;
+            var entries = new ArrayList<>(textures.entrySet());
+            cachedEntries = entries.size();
+            entries.sort(Comparator.comparingLong(entry -> entry.getValue().lastUsed));
+            long bytes = (long) textures.size() * TILE_BYTES;
+            for (var entry : entries) {
+                if (bytes <= RETAINED_BYTES && entry.getValue().lastUsed >= cutoff) break;
+                entry.getValue().texture.close(); textures.remove(entry.getKey()); bytes -= TILE_BYTES; evictions++;
+            }
+        } finally {
+            ClientDiagnostics.finish(DiagnosticStage.MAP_TEXTURE_MAINTENANCE, started, cachedEntries);
         }
     }
     void clear() { textures.values().forEach(cached -> cached.texture.close()); textures.clear(); }

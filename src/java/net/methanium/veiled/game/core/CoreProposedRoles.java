@@ -30,8 +30,8 @@ public final class CoreProposedRoles {
         register("ice_witch", Team.BAD, RoleArchetype.ACCOMPLICE, "ice_witch_defer");
         register("hostage", Team.GOOD, RoleArchetype.BURDENER, "hostage_identity");
         register("overeager", Team.GOOD, RoleArchetype.BURDENER);
-        register("goon", Team.NEUTRAL, RoleArchetype.VILLAGER, "goon_slot");
-        register("goon_burdener", Team.NEUTRAL, RoleArchetype.BURDENER, "goon_slot");
+        register("goon", Team.NEUTRAL, RoleArchetype.NEUTRAL);
+        register("goon_burdener", Team.NEUTRAL, RoleArchetype.NEUTRAL);
         RoleRegistry.register(new RoleDefinition("good_twin", RoleTextKeys.veiled("good_twin", "role.veiled.good_twin.timing"),
             Team.GOOD, RoleArchetype.VILLAGER, List.of("twin_pair", "good_twin_execution"), RosterModifiers.NONE,
             List.of(), List.of(), List.of(), List.of(), RoleScores.UNSCORED, RoleSetupHooks.NONE, List.of(), List.of())

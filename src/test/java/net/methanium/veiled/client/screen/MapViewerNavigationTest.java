@@ -6,13 +6,13 @@ import net.methanium.veiled.map.cartography.*;
 import org.junit.jupiter.api.Test;
 
 class MapViewerNavigationTest {
-    @Test void compactAndExpandedLayoutsKeepTheirControlsInsideTheViewer() {
-        var compact = CartographyViewerLayout.compute(1280, 720, false, true);
-        var expanded = CartographyViewerLayout.compute(1280, 720, true, false);
-        assertTrue(compact.window().width() <= 520); assertTrue(compact.window().height() <= 410);
-        assertTrue(compact.window().contains(compact.viewport().left(), compact.viewport().top()));
-        assertNull(expanded.pages()); assertTrue(expanded.window().contains(expanded.viewport().right() - 1, expanded.viewport().bottom() - 1));
-        assertTrue(expanded.window().width() > compact.window().width());
+    @Test void pageControlsStayInsideTheViewerWithoutChangingItsSize() {
+        var pages = CartographyViewerLayout.compute(1280, 720, 512, 512, true);
+        var map = CartographyViewerLayout.compute(1280, 720, 512, 512, false);
+        assertTrue(pages.window().width() <= 1264); assertTrue(pages.window().height() <= 704);
+        assertTrue(pages.window().contains(pages.viewport().left(), pages.viewport().top()));
+        assertNull(map.pages()); assertTrue(map.window().contains(map.viewport().right() - 1, map.viewport().bottom() - 1));
+        assertEquals(map.window(), pages.window());
     }
     @Test void linksToTheSamePageKeepDifferentArrivalPoints() {
         var polygon = List.of(new MapPoint(0, 0), new MapPoint(4, 0), new MapPoint(4, 4), new MapPoint(0, 4));

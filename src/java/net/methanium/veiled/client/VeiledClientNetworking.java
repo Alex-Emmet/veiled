@@ -1,6 +1,8 @@
 package net.methanium.veiled.client;
 
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
+import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
 import net.methanium.veiled.client.hud.ClientUiState;
 import net.methanium.veiled.client.discord.VeiledDiscordPresence;
 import net.methanium.veiled.client.screen.LiveVeiledScreen;
@@ -95,6 +97,7 @@ public final class VeiledClientNetworking {
                 } catch (java.io.IOException | RuntimeException failure) {
                     net.methanium.veiled.Veiled.LOGGER.error("Photograph viewer failed: item={}, bytes={}",
                         payload.photoId(), payload.jpeg().length, failure);
+                    ClientDiagnostics.error(DiagnosticFailurePoint.PHOTO_VIEWER, failure);
                     net.methanium.veiled.client.ClientPhotographCapture.viewClientMessage("message.veiled.photograph.view_failed");
                 }
             }));

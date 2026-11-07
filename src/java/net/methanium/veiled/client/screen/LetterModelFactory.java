@@ -138,7 +138,7 @@ final class LetterModelFactory {
             String key = switch (archetype) {
                 case INSTIGATOR -> "letter.veiled.role.bad_team.instigator";
                 case ACCOMPLICE -> "letter.veiled.role.bad_team.accomplice";
-                case VILLAGER, BURDENER -> throw new IllegalStateException(
+                case VILLAGER, BURDENER, NEUTRAL -> throw new IllegalStateException(
                     "Bad-team member projected with non-Evil archetype " + archetype);
             };
             var players = teammates.stream().filter(member -> member.archetype() == archetype)
@@ -230,10 +230,11 @@ final class LetterModelFactory {
         var counts = reference.baseRoster();
         paragraphs.add(LetterTextTemplate.translated("letter.veiled.roster.summary", Map.of(
             "villagers", LetterText.rosterCount("villager", counts.villagers()), "burdeners", LetterText.rosterCount("burdener", counts.burdeners()),
-            "accomplices", LetterText.rosterCount("accomplice", counts.accomplices()), "instigators", LetterText.rosterCount("instigator", counts.instigators()))));
+            "accomplices", LetterText.rosterCount("accomplice", counts.accomplices()), "instigators", LetterText.rosterCount("instigator", counts.instigators()),
+            "neutrals", LetterText.rosterCount("neutral", counts.neutrals()))));
         Set<String> available = Set.copyOf(reference.availableRoleIds());
         Set<String> guaranteed = Set.copyOf(reference.guaranteedRoleIds());
-        for (String archetype : List.of("villager", "burdener", "accomplice", "instigator")) {
+        for (String archetype : List.of("villager", "burdener", "accomplice", "instigator", "neutral")) {
             var archetypeRoles = reference.roles().stream().filter(role -> available.contains(role.id())
                 && role.archetype().equalsIgnoreCase(archetype)).toList();
             var required = archetypeRoles.stream().filter(role -> guaranteed.contains(role.id())).toList();

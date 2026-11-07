@@ -9,6 +9,10 @@ import net.methanium.veiled.game.status.StatusFlag;
 public final class CoreStatuses {
     private CoreStatuses() {}
 
+    public static final StatusDefinition POISON_PROTECTION = new StatusDefinition(
+        "poison_protection", "status.veiled.poison_protection", StatusExpiry.START_OF_MORNING,
+        Set.of(StatusFlag.POISON_IMMUNE));
+
     public static final StatusDefinition POISONED = new StatusDefinition(
         "poisoned", "status.veiled.poisoned", StatusExpiry.END_OF_DAY,
         Set.of(StatusFlag.POISONED), true);
