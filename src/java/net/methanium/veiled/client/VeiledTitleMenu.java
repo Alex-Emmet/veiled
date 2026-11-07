@@ -1,59 +1,89 @@
 package net.methanium.veiled.client;
 
 import java.util.Set;
-
-import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
-import net.fabricmc.fabric.api.client.screen.v1.Screens;
-import net.minecraft.client.gui.components.AbstractWidget;
-import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.FriendsButton;
-import net.minecraft.client.gui.components.Tooltip;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.*;
+import net.fabricmc.fabric.api.client.screen.v1.*;
+import net.methanium.veiled.client.hosting.*;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.*;
 import net.minecraft.client.gui.screens.TitleScreen;
-import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
 
 public final class VeiledTitleMenu {
-    private static final Set<String> REMOVED_BUTTONS = Set.of(
-        "menu.singleplayer", "menu.multiplayer", "menu.online",
-        "menu.playdemo", "menu.resetdemo", "options.accessibility"
-    );
-
+    private static final Set<String> REMOVED=Set.of("menu.singleplayer","menu.multiplayer","menu.online","menu.playdemo","menu.resetdemo","options.accessibility");
+    private static Binding active;
+    private static String draft="";
     private VeiledTitleMenu() {}
-
     public static void register() {
-        ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
-            if (!(screen instanceof TitleScreen)) return;
-
-            var widgets = Screens.getWidgets(screen);
-            int joinY = height / 4 + 48;
-            widgets.removeIf(widget -> widget instanceof FriendsButton || REMOVED_BUTTONS.contains(key(widget)));
-            for (var widget : widgets) {
-                switch (key(widget)) {
-                    case "menu.options" -> widget.setPosition(width / 2 - 100, joinY + 24);
-                    case "menu.quit" -> widget.setPosition(width / 2 + 2, joinY + 24);
-                    case "options.language" -> widget.setPosition(width / 2 - 124, joinY + 24);
-                }
-            }
-
-            Button join = Button.builder(Component.translatable("menu.veiled.join"),
-                button -> {
-                    if (client.hasControlDown() && client.hasShiftDown()) {
-                        client.gui.setScreen(new JoinMultiplayerScreen(screen));
-                    } else {
-                        VeiledServerConnection.join(screen);
-                    }
-                })
-                .bounds(width / 2 - 100, joinY, 200, 20).build();
-            join.active = client.allowsMultiplayer();
-            if (!join.active) {
-                join.setTooltip(Tooltip.create(Component.translatable("menu.veiled.multiplayer_unavailable")));
-            }
-            widgets.addFirst(join);
+        ScreenEvents.AFTER_INIT.register((client,screen,width,height) -> {
+            if (!(screen instanceof TitleScreen title)) return;
+            if (active==null || active.screen!=title) { detach(); active=new Binding(title,draft); }
+            active.widgets();
         });
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            if (active==null) return;
+            if (client.gui.screen()!=active.screen) detach(); else active.controller.tick();
+        });
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> detach());
     }
-
-    private static String key(AbstractWidget widget) {
-        return widget.getMessage().getContents() instanceof TranslatableContents contents ? contents.getKey() : "";
+    private static void detach() { if (active!=null) { draft=active.controller.raw(); active.controller.close(); active=null; } }
+    private static String key(AbstractWidget widget) { return widget.getMessage().getContents() instanceof TranslatableContents text?text.getKey():""; }
+    private static final class Binding {
+        final TitleScreen screen;
+        final TitleJoinController controller;
+        EditBox code;
+        Button join,host,local;
+        Binding(TitleScreen screen,String draft) { this.screen=screen; controller=new TitleJoinController(screen,draft); }
+        void widgets() {
+            var client=Minecraft.getInstance(); var widgets=Screens.getWidgets(screen);
+            widgets.removeIf(widget -> widget instanceof FriendsButton || REMOVED.contains(key(widget)));
+            code=new EditBox(client.font,0,0,1,20,Component.translatable("menu.veiled.code")); code.setMaxLength(64);
+            code.setValue(controller.raw()); code.setResponder(controller::input);
+            join=Button.builder(Component.translatable("menu.veiled.join"),ignored -> controller.join()).bounds(0,0,1,20).build();
+            host=Button.builder(Component.translatable("menu.veiled.host"),ignored -> client.gui.setScreen(new HostCatalogueScreen(screen))).bounds(0,0,1,20).build();
+            local=Button.builder(Component.translatable("menu.veiled.join_local"),ignored -> controller.local()).bounds(0,0,1,20).build();
+            widgets.add(code); widgets.add(join); widgets.add(host); widgets.add(local);
+            controller.renderer(this::refresh); layout();
+        }
+        void refresh() {
+            if (join==null) return;
+            var state=controller.state(); boolean allowed=Minecraft.getInstance().allowsMultiplayer() && !PrivateHosting.busy();
+            join.setMessage(Component.translatable(state==TitleJoinController.State.PUBLIC?"menu.veiled.join":"menu.veiled.join_friend"));
+            join.active=allowed && (state==TitleJoinController.State.PUBLIC || state==TitleJoinController.State.FRIEND); host.active=allowed;
+            String status=switch(state) {
+                case CHECKING,JOINING -> "menu.veiled.code_checking";
+                case INVALID,INCOMPLETE -> "menu.veiled.code_invalid";
+                case UNAVAILABLE -> "menu.veiled.code_unavailable";
+                default -> "menu.veiled.code";
+            };
+            code.setTooltip(Tooltip.create(Component.translatable(status))); join.setTooltip(Tooltip.create(Component.translatable(status)));
+            boolean visible=!controller.locals().isEmpty(); local.active=allowed && visible;
+            if (local.visible!=visible) { local.visible=visible; layout(); }
+        }
+        void place(AbstractWidget widget,int x,int y,int width) { widget.setPosition(x,y); widget.setWidth(Math.max(1,width)); }
+        void layout() {
+            int width=screen.width,margin=8,gap=6;
+            int side=Math.max(84,Minecraft.getInstance().font.width(host.getMessage())+16);
+            int center=Math.min(200,width-2*(margin+gap+side));
+            int rows=center>=100?3:5;
+            if (!local.visible) rows--;
+            int row=Math.min(24,Math.max(20,screen.height/rows));
+            int y=Math.max(0,Math.min(screen.height/4+48,screen.height-(rows-1)*row-24));
+            if (center>=100) {
+                int x=(width-center)/2; place(code,x-gap-side,y,side); place(join,x,y,center); place(host,x+center+gap,y,side); y+=row;
+                place(local,x,y,center);
+            } else {
+                int w=Math.min(200,width-2*margin),x=(width-w)/2;
+                place(code,x,y,w); y+=row; place(join,x,y,w); y+=row; place(host,x,y,w); y+=row; place(local,x,y,w);
+            }
+            if (local.visible) y+=row;
+            int w=Math.min(200,width-2*(margin+24)),left=(width-w)/2,half=(w-4)/2;
+            for (var widget : Screens.getWidgets(screen)) switch(key(widget)) {
+                case "menu.options" -> place(widget,left,y,half);
+                case "menu.quit" -> place(widget,left+half+4,y,half);
+                case "options.language" -> widget.setPosition(left-24,y);
+            }
+        }
     }
 }

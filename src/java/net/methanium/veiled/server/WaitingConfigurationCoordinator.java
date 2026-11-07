@@ -12,7 +12,6 @@ import net.methanium.veiled.network.view.GameSettingsView;
 
 import net.methanium.veiled.config.RosterPreset;
 import net.methanium.veiled.config.WaitingRosterConfig;
-import net.methanium.veiled.config.ConfigStore;
 import net.methanium.veiled.config.ConfigValidator;
 import net.methanium.veiled.config.GameConfig;
 import net.methanium.veiled.config.GameConfigOverrides;
@@ -132,7 +131,7 @@ final class WaitingConfigurationCoordinator {
         manager.requireWaiting();
         if (candidate.equals(waitingConfig)) return;
         validateWaitingConfiguration(candidate);
-        ConfigStore.saveWaitingConfig(candidate);
+        manager.configStore.saveWaiting(candidate);
         waitingConfig = candidate;
         waitingConfigRevision++;
         gameSettingsChanged();
@@ -375,7 +374,7 @@ final class WaitingConfigurationCoordinator {
 
     void reloadConfig() {
         manager.requireWaiting();
-        WaitingConfig loaded = ConfigStore.loadWaitingConfig();
+        WaitingConfig loaded = manager.configStore.loadWaiting();
         validateWaitingConfiguration(loaded);
         manager.matchPresets.reload();
         if (loaded.equals(waitingConfig)) return;
@@ -387,7 +386,7 @@ final class WaitingConfigurationCoordinator {
     void saveConfig() {
         manager.requireWaiting();
         validateWaitingConfiguration(waitingConfig);
-        ConfigStore.saveWaitingConfig(waitingConfig);
+        manager.configStore.saveWaiting(waitingConfig);
     }
 
     boolean hasRolesToEnable() {

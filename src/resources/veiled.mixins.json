@@ -2,6 +2,10 @@
   "required": true,
   "package": "net.methanium.veiled.mixin",
   "mixins": [
+    "HostingLoginAccess",
+    "HostingCommonConnectionAccess",
+    "HostingLoginMixin",
+    "HostingAuthenticatorMixin",
     "ObserverTrackingMixin",
     "ObserverTeleportMixin",
     "ObserverMaintenanceMixin",
@@ -31,6 +35,8 @@
     "PrepareSpawnTaskTraceMixin"
   ],
   "client": [
+    "client.PrivateConnectionLifecycleMixin",
+    "client.ManagedIntegratedServerMixin",
     "client.VoiceGeometryMixin",
     "client.VoiceAudioDeviceMixin",
     "client.VoiceSourceMixin",

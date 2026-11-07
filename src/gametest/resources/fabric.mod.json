@@ -6,6 +6,7 @@
 	"environment": "*",
 	"entrypoints": {
 		"fabric-gametest": [
+            "net.methanium.veiled.server.hosting.HostingAdapterGameTests",
             "net.methanium.veiled.map.CartographyEditorGameTests",
             "net.methanium.veiled.server.LocatorBarGameTests",
             "net.methanium.veiled.server.CameraInventoryGameTests",
@@ -38,6 +39,7 @@
 			"net.methanium.veiled.network.BookReferenceViewCodecGameTests"
 		],
 		"fabric-client-gametest": [
+            "net.methanium.veiled.client.hosting.HostingMenuClientGameTest",
             "net.methanium.veiled.client.screen.CartographyRasterAccuracyGameTest",
             "net.methanium.veiled.client.screen.CartographyRenderPerformanceGameTest",
             "net.methanium.veiled.server.CartographyClientGameTest",

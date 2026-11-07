@@ -21,7 +21,7 @@ final class MapOperationsCoordinator {
     }
 
     boolean canOpenMapEditor(MapDefinition map) {
-        return map != null
+        return !manager.installedSources() && map != null
             && !net.methanium.veiled.map.MapDefinitionMigration.isLegacyWorldReference(map)
             && manager.worldHost.templateState(map, net.methanium.veiled.world.WorldPurpose.EDIT)
                 == net.methanium.veiled.world.WorldState.AVAILABLE;
@@ -57,6 +57,7 @@ final class MapOperationsCoordinator {
     }
 
     void openMapEditor(ServerPlayer editor, String mapId) {
+        manager.requireEditableSources();
         requireNoMapPreview(editor);
         manager.editorWorlds.open(editor, mapId);
     }
@@ -67,6 +68,7 @@ final class MapOperationsCoordinator {
     }
 
     void requireMapMigrationAvailable() {
+        manager.requireEditableSources();
         manager.requireWaiting();
         if (manager.mapAdmin.hasActiveSessions() || manager.editorWorlds.hasPendingPreparation()
                 || manager.editorWorlds.hasRegisteredRuntimes() || !manager.previews.mapPreviews.isEmpty() || !manager.previews.pendingPreviews.isEmpty()
@@ -109,6 +111,7 @@ final class MapOperationsCoordinator {
     }
 
     private void requireUnusedMapId(String id) {
+        manager.requireEditableSources();
         boolean deletionPending = manager.deletionTransactions.loadAll().stream()
             .anyMatch(transaction -> transaction.mapId().equals(id) || transaction.templateId().equals(id));
         boolean savePending = manager.mapSaveTransactions.hasTransactionForTemplate(id);
@@ -206,6 +209,7 @@ final class MapOperationsCoordinator {
     }
 
     void deleteMap(String id) {
+        manager.requireEditableSources();
         manager.requireWaiting();
         MapDefinition map = manager.maps.requireEditable(id);
         if (id.equals(manager.configuration.waitingConfig.mapId())) throw VeiledOperationException.translated("error.veiled.map.select_other_before_delete");

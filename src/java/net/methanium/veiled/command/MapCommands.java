@@ -11,6 +11,19 @@ final class MapCommands {
 
     static void register(com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> root) {
         root.then(Commands.literal("map").requires(VeiledPermissions::canAdminister)
+            .then(Commands.literal("export-package")
+                .then(Commands.argument("id", StringArgumentType.word()).suggests(MapCommandSuggestions::suggestMapIds)
+                    .executes(context -> CommandRunner.run(context, "Export map package", () -> {
+                        var source = context.getSource();
+                        CommandManagers.require(source).exportMapPackage(StringArgumentType.getString(context, "id"))
+                            .whenComplete((directory, failure) -> source.getServer().execute(() -> {
+                                if (failure == null) source.sendSuccess(() -> net.minecraft.network.chat.Component.translatable("command.veiled.maps.exported", directory.toString()), false);
+                                else {
+                                    net.methanium.veiled.Veiled.LOGGER.error("Map package export failed",failure);
+                                    source.sendFailure(net.minecraft.network.chat.Component.translatable("command.veiled.maps.export_failed"));
+                                }
+                            }));
+                    }))))
             .then(Commands.literal("reload").requires(CommandAccess::canReloadMaps)
                 .executes(context -> CommandRunner.run(context, "Reload maps", () -> {
                     CommandManagers.require(context.getSource()).reloadMaps();

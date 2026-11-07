@@ -7,7 +7,13 @@ import java.nio.charset.StandardCharsets;
 
 public final class NavigationArtifactStore {
     private final Path root;
-    public NavigationArtifactStore(Path root) { this.root = root; }
+    private final boolean readOnly;
+    public NavigationArtifactStore(Path root) { this(root, false); }
+    private NavigationArtifactStore(Path root, boolean readOnly) { this.root = root; this.readOnly = readOnly; }
+    public static NavigationArtifactStore readOnly(Path root) { return new NavigationArtifactStore(root, true); }
+    private void requireWritable() {
+        if (readOnly) throw new IllegalStateException("Installed navigation sources are read-only");
+    }
     public Path recoveryDirectory(String recoveryId) {
         if (recoveryId == null || !recoveryId.matches("[a-f0-9-]+")) throw new IllegalArgumentException("Invalid recovery ID");
         return root.resolve("recovery").resolve("abandoned").resolve(recoveryId);
@@ -40,6 +46,7 @@ public final class NavigationArtifactStore {
         } catch (IOException failure) { throw new IllegalStateException("Could not load navigation " + template + "@" + revision, failure); }
     }
     public long save(String template, long revision, NavigationGraph graph) {
+        requireWritable();
         if (graph.revision() != revision) throw new IllegalArgumentException("Navigation revision mismatch");
         Path target = path(template, revision), staging = target.resolveSibling(target.getFileName() + ".tmp");
         try {
@@ -54,10 +61,12 @@ public final class NavigationArtifactStore {
         }
     }
     public void delete(String template, long revision) {
+        requireWritable();
         try { Files.deleteIfExists(path(template, revision)); }
         catch (IOException failure) { throw new IllegalStateException("Could not delete navigation", failure); }
     }
     public void quarantine(String template, long revision, Path destination) {
+        requireWritable();
         Path source = path(template, revision);
         try {
             if (!Files.exists(source)) {

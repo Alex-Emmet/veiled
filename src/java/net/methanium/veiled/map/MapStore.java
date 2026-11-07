@@ -28,14 +28,28 @@ public final class MapStore {
     private static final Gson GSON = MapJson.create();
     private final MapValidationService validation;
     private final Path directory;
+    private final boolean readOnly;
 
     public MapStore(Path directory) {
         this(directory, new MapValidationService());
     }
 
     public MapStore(Path directory, MapValidationService validation) {
+        this(directory, validation, false);
+    }
+
+    private MapStore(Path directory, MapValidationService validation, boolean readOnly) {
         this.directory = java.util.Objects.requireNonNull(directory);
         this.validation = validation;
+        this.readOnly = readOnly;
+    }
+
+    public static MapStore readOnly(Path directory, MapValidationService validation) {
+        return new MapStore(directory, validation, true);
+    }
+
+    private void requireWritable() {
+        if (readOnly) throw new IllegalStateException("Installed map sources are read-only");
     }
 
     private record GameConfigV3(long morningTicks, long freeDayTicks, long meetingPositioningTicks,
@@ -206,6 +220,7 @@ public final class MapStore {
     public void save(
         MapDefinition map
     ) throws IOException {
+        requireWritable();
         var report = validation.validateDefinition(map);
         if (!report.valid()) throw net.methanium.veiled.server.VeiledOperationException.validation("error.veiled.map.publish_blocked", report.issues());
         write(map, "map.json");
@@ -217,6 +232,7 @@ public final class MapStore {
     }
 
     public void saveDraft(MapDefinition map) throws IOException {
+        requireWritable();
         requireDraftStructure(map);
         write(map, "draft.json");
     }
@@ -294,7 +310,8 @@ public final class MapStore {
     }
 
     public LoadedMaps loadAll() throws IOException {
-        Files.createDirectories(directory);
+        if (!readOnly) Files.createDirectories(directory);
+        else if (!Files.isDirectory(directory)) throw new IOException("Missing installed map directory");
 
         try (var stream = Files.list(directory)) {
             List<MapDefinition> maps = new ArrayList<>();
@@ -348,6 +365,7 @@ public final class MapStore {
     }
 
     public void delete(String id) throws IOException {
+        requireWritable();
         if (!id.matches("[a-z0-9_-]+")) throw new IllegalArgumentException("Invalid map ID");
         Path mapDirectory = directory.resolve(id);
         Files.deleteIfExists(mapDirectory.resolve("map.json"));
@@ -362,6 +380,7 @@ public final class MapStore {
     }
 
     public void quarantineDelete(String id, String quarantineId) throws IOException {
+        requireWritable();
         if (id == null || !id.matches("[a-z0-9_-]+") || quarantineId == null
                 || !quarantineId.matches("[a-f0-9-]+")) throw new IllegalArgumentException("Invalid map deletion identity");
         Path source = directory.resolve(id);
@@ -391,6 +410,7 @@ public final class MapStore {
     }
 
     public void removeDeletionQuarantine(String id, String quarantineId) throws IOException {
+        requireWritable();
         if (quarantineId == null || !quarantineId.matches("[a-f0-9-]+")) return;
         Path target = directory.resolveSibling("map-recovery").resolve("deletions").resolve(quarantineId).resolve(id);
         if (!Files.exists(target)) return;
@@ -402,8 +422,13 @@ public final class MapStore {
     private MapDefinition readMap(Path mapDirectory, String filename) throws IOException {
         Path mapFile = mapDirectory.resolve(filename);
         if (!Files.isRegularFile(mapFile)) throw new IllegalArgumentException("Missing map.json");
-        MapDefinition map = migrate(JsonParser.parseString(
-            Files.readString(mapFile, StandardCharsets.UTF_8)).getAsJsonObject());
+        JsonObject json = readOnly ? net.methanium.veiled.hosting.catalogue.StrictJson.read(mapFile, 32 * 1024 * 1024)
+            : JsonParser.parseString(Files.readString(mapFile, StandardCharsets.UTF_8)).getAsJsonObject();
+        if (readOnly && (net.methanium.veiled.hosting.catalogue.StrictJson.integer(json, "schemaVersion") != MapDefinition.CURRENT_SCHEMA
+                || net.methanium.veiled.hosting.catalogue.StrictJson.integer(json, "artifactRevision") <= 0)) {
+            throw new IOException("Installed metadata requires migration");
+        }
+        MapDefinition map = readOnly ? GSON.fromJson(json, MapDefinition.class) : migrate(json);
         String directoryId = mapDirectory.getFileName().toString();
         if (!directoryId.equals(map.id())) throw new IllegalArgumentException(
             "Map ID '" + map.id() + "' does not match directory '" + directoryId + "'");

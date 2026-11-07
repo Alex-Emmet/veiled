@@ -1,0 +1,78 @@
+package net.methanium.veiled.relay;
+
+import java.io.IOException;
+import java.net.*;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.BooleanSupplier;
+import net.methanium.veiled.hosting.protocol.*;
+
+final class RelayVoiceRouter implements AutoCloseable {
+    private static final class Leg {
+        final VoiceGrant grant;
+        final VoiceCipher cipher;
+        final BooleanSupplier entitled;
+        final BooleanSupplier live;
+        Leg other;
+        SocketAddress endpoint, candidate;
+        byte[] challenge;
+        long challengeAt, window;
+        int packets;
+        Leg(VoiceGrant grant, BooleanSupplier live,BooleanSupplier entitled) { this.grant=grant; this.cipher=new VoiceCipher(grant,true); this.live=live; this.entitled=entitled; }
+    }
+    private final DatagramSocket socket;
+    private final Map<UUID,Leg> legs = new ConcurrentHashMap<>();
+    private final ExecutorService receiver = Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon().name("Relay-Voice").factory());
+    private final SecureRandom random = new SecureRandom();
+    private final RelayTransportPolicy policy;
+    private volatile boolean closed;
+    RelayVoiceRouter(RelayConfiguration config) throws SocketException {
+        policy=config.transportPolicy();
+        socket = new DatagramSocket(new InetSocketAddress(config.bindAddress(),config.voicePort()));
+        receiver.execute(this::receive);
+    }
+    void add(VoiceGrant guest, VoiceGrant host, BooleanSupplier live,BooleanSupplier entitled) {
+        var first = new Leg(guest,live,entitled); var second = new Leg(host,live,entitled);
+        first.other=second; second.other=first;
+        legs.put(guest.association(),first); legs.put(host.association(),second);
+    }
+    void remove(VoiceGrant guest, VoiceGrant host) { legs.remove(guest.association()); legs.remove(host.association()); }
+    private void receive() {
+        byte[] buffer = new byte[VoiceCipher.MAX_DATAGRAM+1];
+        long globalAt=System.nanoTime(); int globalPackets=0;
+        while (!closed) {
+            try {
+                var packet = new DatagramPacket(buffer,buffer.length); socket.receive(packet);
+                long now = System.nanoTime();
+                if (now-globalAt >= Duration.ofSeconds(1).toNanos()) { globalAt=now; globalPackets=0; }
+                if (++globalPackets > policy.globalVoicePacketsPerSecond() || packet.getLength() > VoiceCipher.MAX_DATAGRAM) continue;
+                byte[] bytes = Arrays.copyOfRange(packet.getData(),packet.getOffset(),packet.getOffset()+packet.getLength());
+                Leg leg = legs.get(VoiceCipher.association(bytes));
+                if (leg == null || !leg.live.getAsBoolean()) continue;
+                if (now-leg.window >= Duration.ofSeconds(1).toNanos()) { leg.window=now; leg.packets=0; }
+                if (++leg.packets > policy.voicePacketsPerSecond()) continue;
+                byte[] data = leg.cipher.open(bytes);
+                SocketAddress sender = packet.getSocketAddress();
+                if (data.length == 33 && data[0] == 0 && now-leg.challengeAt >= Duration.ofSeconds(1).toNanos()) {
+                    byte[] challenge = new byte[33]; random.nextBytes(challenge); challenge[0]=1;
+                    System.arraycopy(data,1,challenge,1,16);
+                    leg.challenge=challenge; leg.candidate=sender; leg.challengeAt=now;
+                    send(leg,challenge,sender);
+                } else if (data.length == 33 && data[0] == 2 && leg.challenge != null && sender.equals(leg.candidate)
+                        && now-leg.challengeAt < Duration.ofSeconds(5).toNanos()) {
+                    data[0]=1;
+                    if (java.security.MessageDigest.isEqual(data,leg.challenge)) {
+                        leg.endpoint=sender; leg.challenge=null; leg.candidate=null; send(leg,new byte[]{3},sender);
+                    }
+                } else if (data.length > 1 && data[0] == 4 && sender.equals(leg.endpoint) && leg.entitled.getAsBoolean()
+                        && leg.other.endpoint != null) send(leg.other,data,leg.other.endpoint);
+            } catch (IOException | IllegalArgumentException invalid) { /* Unauthenticated and stale datagrams are dropped without replies. */ }
+        }
+    }
+    private void send(Leg leg, byte[] payload, SocketAddress target) throws IOException {
+        byte[] bytes=leg.cipher.seal(payload); socket.send(new DatagramPacket(bytes,bytes.length,target));
+    }
+    @Override public void close() { closed=true; socket.close(); legs.clear(); receiver.shutdownNow(); }
+}

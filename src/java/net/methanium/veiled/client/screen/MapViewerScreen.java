@@ -38,6 +38,19 @@ public final class MapViewerScreen extends HotbarInventoryScreen<net.minecraft.w
     }
 
     public MapViewerScreen() { this(new GameplaySource(), null); }
+    public static MapViewerScreen catalogue(CartographyDefinition document, String previewDigest, Screen returnScreen) {
+        CartographyValidator.requireValid(Objects.requireNonNull(document));
+        net.methanium.veiled.hosting.catalogue.PackagePaths.requireHash(previewDigest);
+        return new MapViewerScreen(new CatalogueSource(document, previewDigest), returnScreen);
+    }
+
+    private record CatalogueSource(CartographyDefinition document, String identity) implements CartographyViewSource {
+        @Override public String initialPageId() { return document.basePageId(); }
+        @Override public WorldPosition worldPosition() { return null; }
+        @Override public boolean allowAnnotations() { return false; }
+        @Override public boolean available() { return true; }
+        @Override public void rememberPage(String pageId) {}
+    }
     public MapViewerScreen(CartographyDefinition document, String initialPageId, CartographyViewSource.WorldPosition position) {
         this(document, initialPageId, position, null);
     }

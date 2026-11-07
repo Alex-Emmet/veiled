@@ -17,6 +17,13 @@ public final class ConfigStore {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Path DIRECTORY = FabricLoader.getInstance().getConfigDir().resolve("veiled");
     private static final Path WAITING = DIRECTORY.resolve("waiting.json");
+    private final Path waiting;
+
+    public ConfigStore(Path waiting) { this.waiting = java.util.Objects.requireNonNull(waiting); }
+    public static ConfigStore defaultStore() { return new ConfigStore(WAITING); }
+    public boolean waitingExists() { return Files.isRegularFile(waiting); }
+    public WaitingConfig loadWaiting() { return loadWaitingConfig(waiting); }
+    public void saveWaiting(WaitingConfig config) { saveWaitingConfig(waiting, config); }
 
     private record LegacyGameConfig(long morningTicks, long freeDayTicks, long meetingPositioningTicks,
             long meetingTicks, long postNominationMinimumTicks, long voterTurnMinTicks, long voterTurnMaxTicks,
@@ -24,8 +31,6 @@ public final class ConfigStore {
             int configuredExecutionSlots, int deadYesVoteLimit, long gameEndTicks,
             long nominationDelayTicks, long executionPositioningTicks, long executionIntervalTicks,
             long nightResolutionPromptTicks, long eventSplashTicks) {}
-
-    private ConfigStore() {}
 
     public static net.methanium.veiled.navigation.NavigationSettings loadNavigationSettings() {
         Path path = DIRECTORY.resolve("navigation.json");
@@ -46,13 +51,17 @@ public final class ConfigStore {
     public static boolean waitingConfigExists() { return Files.isRegularFile(WAITING); }
 
     public static WaitingConfig loadWaitingConfig() {
+        return loadWaitingConfig(WAITING);
+    }
+
+    private static WaitingConfig loadWaitingConfig(Path waiting) {
         try {
-            Files.createDirectories(DIRECTORY);
-            if (!Files.exists(WAITING)) {
+            Files.createDirectories(waiting.getParent());
+            if (!Files.exists(waiting)) {
                 return createDefaults();
             }
             var json = JsonParser.parseString(
-                Files.readString(WAITING, StandardCharsets.UTF_8)
+                Files.readString(waiting, StandardCharsets.UTF_8)
             ).getAsJsonObject();
             if (json.has("gameOverrides") && json.get("gameOverrides").isJsonObject()) {
                 var overrides = json.getAsJsonObject("gameOverrides");
@@ -75,7 +84,7 @@ public final class ConfigStore {
                     WaitingRosterConfig.empty(),
                     GameConfigOverrides.all(old));
                 ConfigValidator.validate(migrated);
-                saveWaitingConfig(migrated);
+                saveWaitingConfig(waiting, migrated);
                 return migrated;
             }
             WaitingConfig config = GSON.fromJson(json, WaitingConfig.class);
@@ -122,15 +131,19 @@ public final class ConfigStore {
     }
 
     public static void saveWaitingConfig(WaitingConfig config) {
+        saveWaitingConfig(WAITING, config);
+    }
+
+    private static void saveWaitingConfig(Path waiting, WaitingConfig config) {
         ConfigValidator.validate(config);
         try {
-            Files.createDirectories(DIRECTORY);
-            Path temporary = WAITING.resolveSibling("waiting.json.tmp");
+            Files.createDirectories(waiting.getParent());
+            Path temporary = waiting.resolveSibling(waiting.getFileName() + ".tmp");
             Files.writeString(temporary, GSON.toJson(config), StandardCharsets.UTF_8);
             try {
-                Files.move(temporary, WAITING, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                Files.move(temporary, waiting, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             } catch (AtomicMoveNotSupportedException ignored) {
-                Files.move(temporary, WAITING, StandardCopyOption.REPLACE_EXISTING);
+                Files.move(temporary, waiting, StandardCopyOption.REPLACE_EXISTING);
             }
         } catch (IOException exception) {
             throw new IllegalStateException("Unable to save Veiled configuration", exception);
