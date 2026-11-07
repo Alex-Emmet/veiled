@@ -76,6 +76,8 @@ processGametestResources {
 }
 
 dependencies {
+	implementation project(':shared-hosting')
+	include project(':shared-hosting')
 	if (providers.gradleProperty("withItemPhysic").isPresent()) {
 		runtimeOnly files(
 			"mods/CreativeCore_FABRIC_v2.14.24_mc26.3.jar",
@@ -173,6 +175,23 @@ processResources {
 
 	filesMatching("fabric.mod.json") {
 		expand "version": version
+	}
+	def hostingSources = project.files(fileTree('src/java') {
+		include '**/*.java'
+		exclude 'net/methanium/veiled/client/**', 'net/methanium/veiled/mixin/client/**'
+	}, fileTree('shared-hosting/src/main/java') { include '**/*.java' },
+		fileTree('src/resources') { include 'data/**', 'fabric.mod.json', 'veiled*.mixins.json' },
+		file('gradle.properties'), file('shared-hosting/gradle.lockfile'))
+	inputs.files(hostingSources)
+	doLast {
+		def digest = java.security.MessageDigest.getInstance('SHA-256')
+		hostingSources.files.sort { project.relativePath(it).replace('\\', '/') }.each { file ->
+			digest.update(project.relativePath(file).replace('\\', '/').getBytes('UTF-8'))
+			digest.update((byte) 0)
+			digest.update(file.bytes)
+		}
+		new File(destinationDir, 'veiled-host-build.properties').text =
+			'fingerprint=' + java.util.HexFormat.of().formatHex(digest.digest()) + '\n'
 	}
 }
 

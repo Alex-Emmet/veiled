@@ -17,6 +17,7 @@ public final class VeiledClient
 
     @Override
     public void onInitializeClient() {
+        net.methanium.veiled.client.hosting.PrivateHosting.register();
         VeiledSpatialVoice.initialize();
         ClientTickEvents.END_CLIENT_TICK.register(VeiledSpatialVoice::tick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> VeiledSpatialVoice.shutdown());

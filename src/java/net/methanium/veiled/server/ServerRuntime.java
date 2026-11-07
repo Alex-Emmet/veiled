@@ -11,12 +11,13 @@ import net.minecraft.server.MinecraftServer;
 
 public final class ServerRuntime {
     private static final Map<MinecraftServer, GameManager> MANAGERS =
-        new IdentityHashMap<>();
+        java.util.Collections.synchronizedMap(new IdentityHashMap<>());
     private static final Map<MinecraftServer, Long> tickStarted = new IdentityHashMap<>();
 
     private ServerRuntime() {}
 
     public static void register() {
+        net.methanium.veiled.server.hosting.HostedAdmissions.register();
         ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resources, success) -> {
             var manager = MANAGERS.get(server);
             if (manager != null) manager.worldHost.invalidateEditorGeometry();
@@ -47,10 +48,23 @@ public final class ServerRuntime {
         });
 
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
-            MANAGERS.put(server, new GameManager(server));
+            try {
+                var context = net.methanium.veiled.server.hosting.HostedServerContexts.get(server);
+                if (context != null) net.methanium.veiled.server.hosting.ManagedHostBootstrap.prepare(server, context);
+                var manager = new GameManager(server, context);
+                MANAGERS.put(server, manager);
+                if (context != null && !context.selectedMap().mapId().equals(manager.waitingConfig().mapId())) {
+                    manager.selectMap(context.selectedMap().mapId(), !manager.configStore.waitingExists());
+                }
+            } catch (RuntimeException failure) {
+                if (net.methanium.veiled.server.hosting.HostedServerContexts.get(server)==null) throw failure;
+                net.methanium.veiled.server.hosting.HostedServerContexts.failed(server,failure);
+                net.methanium.veiled.server.hosting.HostedAdmissions.locked(server,true);
+            }
         });
 
         ServerTickEvents.END_SERVER_TICK.register(server -> {
+            net.methanium.veiled.server.hosting.HostedAdmissions.tick(server);
             var manager = MANAGERS.get(server);
 
             if (manager != null) {
@@ -85,6 +99,8 @@ public final class ServerRuntime {
         );
 
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            net.methanium.veiled.server.hosting.HostedAdmissions.release(server);
+            net.methanium.veiled.server.hosting.HostedServerContexts.release(server);
             net.methanium.veiled.voice.VeiledVoiceRouting.clear();
             GameManager removed = MANAGERS.remove(server);
             tickStarted.remove(server);
@@ -99,6 +115,9 @@ public final class ServerRuntime {
         });
 
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            var hosted=net.methanium.veiled.server.hosting.HostedServerContexts.get(server);
+            if (hosted!=null) net.methanium.veiled.voice.hosting.HostedVoiceEndpoints.close(hosted.session());
+            net.methanium.veiled.server.hosting.HostedAdmissions.stop(server);
             GameManager manager = MANAGERS.get(server);
             if (manager == null) return;
             try {

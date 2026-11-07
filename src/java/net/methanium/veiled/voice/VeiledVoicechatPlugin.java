@@ -20,6 +20,18 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
 
     @Override
     public void registerEvents(EventRegistration registration) {
+        registration.registerEvent(de.maxhenkel.voicechat.api.events.JoinGroupEvent.class,event -> {
+            if (hosted(event.getConnection())) event.cancel();
+        });
+        registration.registerEvent(de.maxhenkel.voicechat.api.events.PlayerConnectedEvent.class,event -> {
+            if (hosted(event.getConnection()) && event.getConnection().isInGroup()) event.getConnection().setGroup(null);
+        });
+        registration.registerEvent(de.maxhenkel.voicechat.api.events.VoicechatServerStartingEvent.class,
+            net.methanium.veiled.voice.hosting.HostedVoiceEndpoints::starting);
+        registration.registerEvent(de.maxhenkel.voicechat.api.events.VoicechatServerStoppedEvent.class,
+            net.methanium.veiled.voice.hosting.HostedVoiceEndpoints::stopped);
+        registration.registerEvent(de.maxhenkel.voicechat.api.events.ClientVoicechatInitializationEvent.class,
+            net.methanium.veiled.voice.hosting.ClientHostedVoiceBridge::initializing);
         VeiledVoiceRouting.markPluginRegistered();
         registration.registerEvent(VoiceDistanceEvent.class, this::onVoiceDistance);
         registration.registerEvent(MicrophonePacketEvent.class, this::onMicrophonePacket);
@@ -37,6 +49,11 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
         registration.registerEvent(OpenALSoundEvent.Post.class, ClientVoiceEventBridge::openALSound);
         registration.registerEvent(ClientVoicechatConnectionEvent.class,
             event -> ClientVoiceEventBridge.connectionChanged(event.isConnected()));
+    }
+
+    private static boolean hosted(de.maxhenkel.voicechat.api.VoicechatConnection connection) {
+        return connection!=null && connection.getPlayer().getPlayer() instanceof net.minecraft.server.level.ServerPlayer player
+            && net.methanium.veiled.server.hosting.HostedServerContexts.get(player.level().getServer())!=null;
     }
 
     private void onMicrophonePacket(MicrophonePacketEvent event) {

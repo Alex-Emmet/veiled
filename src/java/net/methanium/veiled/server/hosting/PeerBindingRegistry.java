@@ -1,0 +1,28 @@
+package net.methanium.veiled.server.hosting;
+
+import java.net.SocketAddress;
+import java.time.Duration;
+import java.util.*;
+import java.util.function.Consumer;
+import net.methanium.veiled.hosting.protocol.*;
+import net.minecraft.server.MinecraftServer;
+
+public final class PeerBindingRegistry {
+    public record Binding(SessionKey session, PeerId peer, Consumer<PeerStage> changed, long createdAt) {}
+    private static final Map<MinecraftServer, Map<SocketAddress, Binding>> PENDING = new IdentityHashMap<>();
+    private PeerBindingRegistry() {}
+    public static synchronized AutoCloseable register(MinecraftServer server, SocketAddress source, PeerId peer, Consumer<PeerStage> changed) {
+        var context = Objects.requireNonNull(HostedServerContexts.get(server));
+        var bindings = PENDING.computeIfAbsent(server, ignored -> new HashMap<>());
+        bindings.values().removeIf(value -> System.nanoTime() - value.createdAt() >= Duration.ofSeconds(30).toNanos());
+        var binding = new Binding(context.session(), peer, changed, System.nanoTime());
+        if (bindings.size() >= 32 || bindings.putIfAbsent(source, binding) != null) throw new IllegalStateException("Backend binding capacity reached");
+        return () -> { synchronized (PeerBindingRegistry.class) { bindings.remove(source, binding); } };
+    }
+    static synchronized Binding consume(MinecraftServer server, SocketAddress source) {
+        var bindings = PENDING.get(server);
+        var binding = bindings == null ? null : bindings.remove(source);
+        return binding != null && System.nanoTime() - binding.createdAt() < Duration.ofSeconds(30).toNanos() ? binding : null;
+    }
+    static synchronized void clear(MinecraftServer server) { PENDING.remove(server); }
+}

@@ -1,0 +1,91 @@
+package net.methanium.veiled.hosting.relay;
+
+import java.io.*;
+import java.net.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import net.methanium.veiled.hosting.HostingConfiguration;
+import net.methanium.veiled.hosting.protocol.*;
+import net.methanium.veiled.hosting.transport.*;
+import net.methanium.veiled.server.hosting.*;
+import net.minecraft.server.MinecraftServer;
+import static net.methanium.veiled.hosting.protocol.RelayMessages.*;
+
+public final class RelayHostAgent implements AutoCloseable {
+    private final HostedServerContext context;
+    private final MinecraftServer server;
+    private final HostingConfiguration config;
+    private final InetSocketAddress game,svc,relayVoice;
+    private final RelayControl control;
+    private final RelayReservation reservation;
+    private final ExecutorService workers=Executors.newVirtualThreadPerTaskExecutor();
+    private final Map<PeerId,Resources> peers=new ConcurrentHashMap<>();
+    private final AtomicBoolean closed=new AtomicBoolean();
+    private volatile JoinCode code;
+    private final class Resources implements AutoCloseable {
+        volatile java.net.Socket backend,data;
+        volatile AutoCloseable binding;
+        volatile PeerVoiceEndpoint voice;
+        volatile SocketPipe pipe;
+        final OwnedResources resources=new OwnedResources();
+        final AtomicBoolean ended=new AtomicBoolean();
+        @Override public void close() {
+            if (!ended.compareAndSet(false,true)) return;
+            try { resources.close(); }
+            catch (RuntimeException failure) { net.methanium.veiled.Veiled.LOGGER.warn("Private peer cleanup failed",failure); }
+        }
+    }
+    public RelayHostAgent(HostedServerContext context,MinecraftServer server,HostingConfiguration config,InetSocketAddress game,
+            InetSocketAddress svc,RelayReservation reservation) throws IOException,InterruptedException {
+        this.context=context; this.server=server; this.config=config; this.game=game; this.svc=svc;
+        this.reservation=reservation;
+        relayVoice=new InetSocketAddress(config.relayHost(),config.relayVoicePort());
+        control=reservation.control();
+        reservation.handlers(frame -> workers.execute(() -> open(frame)),this::close);
+        try {
+            if (!reservation.session().equals(context.session()) || reservation.closed()) throw new IOException("Relay reservation expired");
+            var response=control.request(CREATE,CREATED,out -> HostingProtocol.session(out,context.session()));
+            var in=response.input(); if (!HostingProtocol.session(in).equals(context.session())) throw new IOException("Relay session mismatch");
+            code=JoinCode.parse(HostingProtocol.text(in,4)); HostingProtocol.end(in);
+        } catch (IOException | InterruptedException | RuntimeException failure) { close(); throw failure; }
+    }
+    public JoinCode code() { return code; }
+    public boolean available() { return !closed.get() && !control.isClosed(); }
+    public JoinCode regenerate() throws IOException,InterruptedException {
+        var reply=control.request(REGENERATE,CODE,out -> HostingProtocol.session(out,context.session()));
+        var in=reply.input(); var next=JoinCode.parse(HostingProtocol.text(in,4)); HostingProtocol.end(in); code=next; return next;
+    }
+    public void accepting(boolean accepting) throws IOException { control.send(LOCK,out -> { HostingProtocol.session(out,context.session()); out.writeBoolean(accepting); }); }
+    private void state(PeerId peer,PeerStage stage) {
+        try { control.send(PEER_STATE,out -> { HostingProtocol.session(out,context.session()); HostingProtocol.uuid(out,peer.value()); out.writeByte(stage.ordinal()); }); }
+        catch (IOException failure) { close(); }
+        if (stage==PeerStage.CLOSED) { Resources owned=peers.remove(peer); if (owned!=null) owned.close(); }
+    }
+    private void open(RelayFrame frame) {
+        Resources owned=new Resources(); PeerId peer=null;
+        try {
+            var in=frame.input(); if (!HostingProtocol.session(in).equals(context.session())) throw new IOException("Relay generation mismatch");
+            peer=new PeerId(HostingProtocol.uuid(in)); SecretToken ticket=new SecretToken(HostingProtocol.text(in,43)); var grant=VoiceGrant.read(in); HostingProtocol.end(in);
+            if (!grant.session().equals(context.session()) || !grant.peer().equals(peer) || closed.get() || peers.size()>=16 || peers.putIfAbsent(peer,owned)!=null) throw new IOException("Host peer capacity reached");
+            PeerId boundPeer=peer;
+            owned.backend=owned.resources.own(new java.net.Socket()); owned.backend.connect(game,10_000);
+            owned.binding=owned.resources.own(PeerBindingRegistry.register(server,owned.backend.getLocalSocketAddress(),peer,stage -> state(boundPeer,stage)));
+            owned.voice=owned.resources.own(new PeerVoiceEndpoint(grant,relayVoice,svc)); owned.voice.ready().get(10,TimeUnit.SECONDS);
+            owned.data=owned.resources.own(TlsClient.connect(config.relayHost(),config.relayDataPort()));
+            HostingProtocol.writeFrame(owned.data.getOutputStream(),ATTACH,HostingProtocol.encode(out -> {
+                out.writeByte(TicketPurpose.HOST_GAME_ATTACH.ordinal()); HostingProtocol.text(out,ticket.wireValue(),43);
+            }));
+            var ready=HostingProtocol.readFrame(owned.data.getInputStream());
+            if (ready.kind()!=STREAM_READY) throw new IOException("Relay data pairing failed"); HostingProtocol.end(ready.input());
+            if (closed.get() || owned.ended.get() || HostedServerContexts.get(server)!=context) throw new IOException("Obsolete host attachment");
+            owned.pipe=owned.resources.own(new SocketPipe(owned.backend,owned.data,() -> state(boundPeer,PeerStage.CLOSED))); owned.pipe.start();
+        } catch (Exception failure) {
+            owned.close(); if (peer!=null) { peers.remove(peer,owned); state(peer,PeerStage.CLOSED); }
+        }
+    }
+    @Override public void close() {
+        if (!closed.compareAndSet(false,true)) return;
+        if (reservation!=null) reservation.close(); peers.values().forEach(Resources::close); peers.clear(); workers.shutdownNow();
+    }
+}

@@ -9,7 +9,6 @@ import java.util.Set;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.config.RosterPreset;
 import net.methanium.veiled.config.WaitingRosterConfig;
-import net.methanium.veiled.config.ConfigStore;
 import net.methanium.veiled.config.ConfigValidator;
 import net.methanium.veiled.config.GameConfig;
 import net.methanium.veiled.config.GameConfigOverrides;
@@ -106,7 +105,7 @@ final class WaitingConfigurationCoordinator {
     void commitRoster(WaitingRosterConfig roster) {
         if (roster.equals(waitingConfig.roster())) return;
         WaitingConfig candidate = waitingConfig.withRoster(roster);
-        ConfigStore.saveWaitingConfig(candidate);
+        manager.configStore.saveWaiting(candidate);
         waitingConfig = candidate;
         gameSettingsChanged();
     }
@@ -291,7 +290,7 @@ final class WaitingConfigurationCoordinator {
         resolveGameConfig(map, next);
         WaitingConfig candidate = new WaitingConfig(id, waitingConfig.roster(), next);
         if (candidate.equals(waitingConfig)) return;
-        ConfigStore.saveWaitingConfig(candidate);
+        manager.configStore.saveWaiting(candidate);
         waitingConfig = candidate;
         gameSettingsChanged();
     }
@@ -318,7 +317,7 @@ final class WaitingConfigurationCoordinator {
 
     void reloadConfig() {
         manager.requireWaiting();
-        WaitingConfig loaded = ConfigStore.loadWaitingConfig();
+        WaitingConfig loaded = manager.configStore.loadWaiting();
         validateWaitingConfiguration(loaded);
         waitingConfig = loaded;
         gameSettingsChanged();
@@ -327,7 +326,7 @@ final class WaitingConfigurationCoordinator {
     void saveConfig() {
         manager.requireWaiting();
         validateWaitingConfiguration(waitingConfig);
-        ConfigStore.saveWaitingConfig(waitingConfig);
+        manager.configStore.saveWaiting(waitingConfig);
     }
 
     boolean hasRolesToEnable() {
@@ -604,7 +603,7 @@ final class WaitingConfigurationCoordinator {
         resolveGameConfig(manager.maps.require(waitingConfig.mapId()), next);
         WaitingConfig candidate = waitingConfig.withGameOverrides(next);
         if (candidate.equals(waitingConfig)) return;
-        ConfigStore.saveWaitingConfig(candidate);
+        manager.configStore.saveWaiting(candidate);
         waitingConfig = candidate;
         gameSettingsChanged();
     }
@@ -616,7 +615,7 @@ final class WaitingConfigurationCoordinator {
         resolveGameConfig(manager.maps.require(waitingConfig.mapId()), next);
         WaitingConfig candidate = waitingConfig.withGameOverrides(next);
         if (candidate.equals(waitingConfig)) return;
-        ConfigStore.saveWaitingConfig(candidate);
+        manager.configStore.saveWaiting(candidate);
         waitingConfig = candidate;
         gameSettingsChanged();
     }

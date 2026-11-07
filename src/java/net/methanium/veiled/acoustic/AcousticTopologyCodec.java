@@ -7,7 +7,7 @@ import net.minecraft.core.Direction;
 
 public final class AcousticTopologyCodec {
     private static final String MAGIC = "VEILED_ACOUSTICS";
-    private static final int FORMAT_VERSION = 10;
+    public static final int FORMAT_VERSION = 10;
     private static final int MAX_CELLS = 64 * 1024 * 1024;
 
     private AcousticTopologyCodec() {}
@@ -96,6 +96,7 @@ public final class AcousticTopologyCodec {
             }
             topology.publishedGeometry().validateRooms(topology.nightRooms());
             if (navigationRequired) topology = topology.requiringNavigation();
+            if (data.read() != -1) throw new IOException("Trailing acoustic data");
             return matchTemplateRequired ? topology.requiringMatchTemplate() : topology;
         } catch (IllegalArgumentException | ArithmeticException failure) {
             throw new IOException("Invalid acoustic topology", failure);

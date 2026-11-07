@@ -57,6 +57,11 @@ class VeiledVoicechatPluginTest {
 
     @Test void registersEveryRequiredVoiceEvent() {
         var handlers = events();
+        assertTrue(handlers.containsKey(VoicechatServerStartingEvent.class));
+        assertTrue(handlers.containsKey(VoicechatServerStoppedEvent.class));
+        assertTrue(handlers.containsKey(ClientVoicechatInitializationEvent.class));
+        assertTrue(handlers.containsKey(JoinGroupEvent.class));
+        assertTrue(handlers.containsKey(PlayerConnectedEvent.class));
         assertTrue(handlers.containsKey(VoiceDistanceEvent.class));
         assertTrue(handlers.containsKey(MicrophonePacketEvent.class));
         assertTrue(handlers.containsKey(ClientReceiveSoundEvent.EntitySound.class));

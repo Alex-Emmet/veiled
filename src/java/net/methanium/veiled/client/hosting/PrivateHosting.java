@@ -1,0 +1,103 @@
+package net.methanium.veiled.client.hosting;
+
+import java.io.*;
+import java.net.InetSocketAddress;
+import java.nio.file.Path;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.*;
+import net.fabricmc.fabric.api.client.networking.v1.*;
+import net.methanium.veiled.client.VeiledServerConnection;
+import net.methanium.veiled.hosting.HostingConfiguration;
+import net.methanium.veiled.hosting.protocol.*;
+import net.methanium.veiled.map.packageio.InstalledPackageRegistry;
+import net.methanium.veiled.network.payload.hosting.*;
+import net.methanium.veiled.voice.hosting.ClientHostedVoiceBridge;
+import net.methanium.veiled.world.WorldIoExecutor;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.*;
+import net.minecraft.network.Connection;
+import net.minecraft.network.chat.Component;
+
+public final class PrivateHosting {
+    private static final WorldIoExecutor CONTENT=new WorldIoExecutor("Veiled-Content",4);
+    private static final WorldIoExecutor NETWORK=new WorldIoExecutor("Veiled-Private-Network",16);
+    private static final Path STORAGE=net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("veiled-hosting").toAbsolutePath().normalize();
+    private static final InstalledPackageRegistry PACKAGES=new InstalledPackageRegistry(STORAGE.resolve("packages"));
+    private static HostingConfiguration configuration;
+    private static volatile GuestAttempt guest;
+    private static HostController host;
+    private PrivateHosting() {}
+    public static void register() {
+        configuration=HostingConfiguration.load();
+        net.methanium.veiled.hosting.HostCompatibility.current(java.util.List.of("minecraft:overworld"));
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(
+            net.methanium.veiled.client.hosting.minecraft.Minecraft263HostingAdapter::stopped);
+        net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.AFTER_INIT.register((client,screen,width,height) -> {
+            HostController active=host;
+            if (active==null || active.state()!=HostController.State.RUNNING || client.getSingleplayerServer()!=active.server()) return;
+            if (screen instanceof net.minecraft.client.gui.screens.WorldOptionsScreen) {
+                client.gui.setScreen(new HostControlsScreen(new PauseScreen(true),active)); return;
+            }
+            if (!(screen instanceof PauseScreen)) return;
+            var widgets=net.fabricmc.fabric.api.client.screen.v1.Screens.getWidgets(screen);
+            var replace=widgets.stream().filter(widget -> widget.getMessage().getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents text
+                && text.getKey().equals("options.worldOptions.button")).findFirst().orElse(null);
+            if (replace!=null) {
+                widgets.remove(replace);
+                widgets.add(net.minecraft.client.gui.components.Button.builder(Component.translatable("hosting.veiled.controls"),ignored -> client.gui.setScreen(new HostControlsScreen(screen,active)))
+                    .bounds(replace.getX(),replace.getY(),replace.getWidth(),replace.getHeight()).build());
+            }
+        });
+        ClientConfigurationNetworking.registerGlobalReceiver(HostingChallengePayload.TYPE,(payload,network) -> {
+            GuestAttempt attempt=guest;
+            try (var in=new DataInputStream(new ByteArrayInputStream(payload.data()))) {
+                SessionKey key=HostingProtocol.session(in); String digest=HostingProtocol.text(in,64); var offered=HostingProtocol.compatibility(in); HostingProtocol.end(in);
+                if (attempt==null || attempt.closed() || !attempt.expected().key().equals(key) || !attempt.expected().archiveSha256().equals(digest)
+                        || !HostingProtocol.compatibility(net.minecraft.SharedConstants.getCurrentVersion().name()).accepts(offered,attempt.route())) throw new IOException("Private host identity changed");
+                network.responseSender().sendPacket(new HostingResponsePayload(payload.data()));
+            } catch (IOException | RuntimeException failure) { network.responseSender().disconnect(Component.translatable("hosting.veiled.incompatible")); if (attempt!=null) attempt.close(); }
+        });
+        ClientHostedVoiceBridge.install(event -> { GuestAttempt active=guest; if (active!=null) active.initializing(event); });
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            if (host!=null) host.tick();
+            GuestAttempt active=guest;
+            if (active!=null && active.handedOff() && !active.bound() && !(client.gui.screen() instanceof ConnectScreen) && client.player==null) active.close();
+        });
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
+            if (host!=null) host.close(); if (guest!=null) guest.close(); ClientHostedVoiceBridge.install(event -> {});
+            CONTENT.terminate(); NETWORK.terminate();
+        });
+    }
+    public static HostingConfiguration configuration() { if (configuration==null) configuration=HostingConfiguration.load(); return configuration; }
+    public static Path storageRoot() { return STORAGE; }
+    public static Path packageRoot() { return STORAGE.resolve("packages"); }
+    public static InstalledPackageRegistry packages() { return PACKAGES; }
+    public static WorldIoExecutor content() { return CONTENT; }
+    public static WorldIoExecutor network() { return NETWORK; }
+    public static HostController host() { return host; }
+    public static boolean busy() { return guest!=null && !guest.closed() || host!=null && host.state()!=HostController.State.CLOSED && host.state()!=HostController.State.FAILED; }
+    public static void startHost(net.methanium.veiled.hosting.catalogue.MapRelease release,SharingMode mode,AdmissionPolicy policy,Screen parent) {
+        if (busy() || !Minecraft.getInstance().allowsMultiplayer()) return;
+        host=new HostController(release,mode,policy,parent); host.start();
+    }
+    public static CompletableFuture<Optional<SessionDescriptor>> lookup(JoinCode code) {
+        return NETWORK.supply(() -> RelayDirectoryClient.lookup(configuration(),code));
+    }
+    public static void join(Screen parent,JoinCode code,SessionDescriptor expected,InetSocketAddress direct,BooleanSupplier current) {
+        if (busy() || !Minecraft.getInstance().allowsMultiplayer()) return;
+        var attempt=new GuestAttempt(expected,direct==null?JoinRoute.RELAY:JoinRoute.DIRECT_LAN); guest=attempt;
+        NETWORK.run(() -> { if (direct==null) attempt.openRelay(configuration(),code); else attempt.direct(direct); })
+            .whenComplete((ignored,failure) -> Minecraft.getInstance().execute(() -> {
+                if (failure!=null || !current.getAsBoolean() || attempt.closed() || guest!=attempt) {
+                    attempt.close();
+                    if (failure!=null && current.getAsBoolean()) Minecraft.getInstance().gui.setScreen(new DisconnectedScreen(parent,Component.translatable("connect.failed"),Component.translatable("hosting.veiled.join_failed")));
+                    return;
+                }
+                attempt.handOff(); VeiledServerConnection.joinEndpoint(parent,expected.hostDisplayName(),attempt.endpoint());
+            }));
+    }
+    public static void bind(Connection connection) { GuestAttempt attempt=guest; if (attempt!=null) attempt.bind(connection); }
+    public static void disconnected(Connection connection) { GuestAttempt attempt=guest; if (attempt!=null && attempt.owns(connection)) attempt.disconnected(connection); }
+}

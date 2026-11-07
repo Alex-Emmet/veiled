@@ -12,12 +12,21 @@ public final class WorldTemplateStore {
     public record TemplateValidation(boolean valid, String reason) {}
 
     private final Path root;
+    private final boolean readOnly;
     private final Set<Path> activeStaging = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     public WorldTemplateStore(Path root) {
-        this.root = root;
+        this(root, false);
     }
-    public WorldTemplateStore matchVariants() { return new WorldTemplateStore(root.resolveSibling("match-templates")); }
+    private WorldTemplateStore(Path root, boolean readOnly) {
+        this.root = root;
+        this.readOnly = readOnly;
+    }
+    public static WorldTemplateStore readOnly(Path root) { return new WorldTemplateStore(root, true); }
+    public WorldTemplateStore matchVariants() { return new WorldTemplateStore(root.resolveSibling("match-templates"), readOnly); }
+    private void requireWritable() {
+        if (readOnly) throw new IllegalStateException("Installed world sources are read-only");
+    }
 
     public Path recoveryDirectory(String recoveryId) {
         if (recoveryId == null || !recoveryId.matches("[a-f0-9-]+")) throw new IllegalArgumentException("Invalid recovery ID");
@@ -64,6 +73,7 @@ public final class WorldTemplateStore {
     }
 
     public void publish(String id, long revision, Path sourceDimension, String stemSourceId, java.util.function.BooleanSupplier cancelled) {
+        requireWritable();
         Path target = revisionPath(id, revision);
         Path staging = target.resolveSibling(target.getFileName() + ".staging-" + java.util.UUID.randomUUID());
         if (Files.exists(target)) throw new IllegalStateException("Template revision already exists: " + id + "@" + revision);
@@ -120,6 +130,7 @@ public final class WorldTemplateStore {
     }
 
     public void cleanupOrphanedStaging() {
+        requireWritable();
         if (!Files.isDirectory(root)) return;
         try (var entries = Files.walk(root, 3)) {
             for (var path : entries.filter(path -> path.getFileName().toString().matches("[0-9]+\\.staging-.*")).toList()) {
@@ -173,11 +184,13 @@ public final class WorldTemplateStore {
     }
 
     public void delete(String id, long revision) {
+        requireWritable();
         try { deleteTree(revisionPath(id, revision)); }
         catch (IOException exception) { throw new IllegalStateException("Could not delete template revision " + id + "@" + revision, exception); }
     }
 
     public void quarantine(String id, long revision, Path destination) {
+        requireWritable();
         moveToRecovery(revisionPath(id, revision), destination);
     }
 

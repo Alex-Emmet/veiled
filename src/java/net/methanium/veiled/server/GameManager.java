@@ -68,6 +68,13 @@ public final class GameManager {
         new net.methanium.veiled.server.item.MatchThrowService();
     final VoicePolicyService voice;
     final WaitingRosterStore waitingRosterStore;
+    final ConfigStore configStore;
+    private final net.methanium.veiled.server.hosting.HostedServerContext hostedContext;
+    private final java.nio.file.Path sourceMaps;
+    private final java.nio.file.Path sourceWorlds;
+    private final net.methanium.veiled.world.WorldIoExecutor packageExports = new net.methanium.veiled.world.WorldIoExecutor("Veiled-Package-Export", 1);
+    private boolean exportInProgress;
+    private volatile boolean stopping;
     final WaitingRoster waitingRoster;
     final MapRepository maps;
     final MapAdministrationService mapAdmin;
@@ -107,12 +114,42 @@ public final class GameManager {
     final MapSaveTransactionStore mapSaveTransactions;
 
     public GameManager(MinecraftServer server) {
+        this(server, null);
+    }
+
+    public boolean installedSources() { return hostedContext != null; }
+
+    void requireEditableSources() {
+        if (installedSources()) throw new IllegalStateException("Installed packages cannot be edited or deleted");
+        if (exportInProgress) throw new IllegalStateException("Map publication is leased for export");
+    }
+
+    public java.util.concurrent.CompletableFuture<java.nio.file.Path> exportMapPackage(String id) {
+        requireEditableSources();
+        if (server.getPackRepository().getSelectedIds().stream().anyMatch(pack -> pack.startsWith("file/"))) {
+            throw new IllegalStateException("Publish with the managed host's built-in datapacks, not world-local datapacks");
+        }
+        if (stopping || !mapOperations.canReloadMaps()) throw new IllegalStateException("Close map editors and previews before exporting");
+        MapDefinition definition = maps.require(id);
+        exportInProgress = true;
+        var configPath = net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve("veiled/package-export.properties");
+        String minecraftVersion = net.minecraft.SharedConstants.getCurrentVersion().name();
+        return packageExports.supply(() -> net.methanium.veiled.map.packageio.MapPackageExporter.export(definition,
+            sourceMaps, sourceWorlds, mapSaveTransactions,
+            net.methanium.veiled.map.packageio.PackageExportConfiguration.load(configPath), minecraftVersion,
+            () -> stopping || Thread.currentThread().isInterrupted())).whenComplete((result, failure) -> server.execute(() -> exportInProgress = false));
+    }
+
+    public GameManager(MinecraftServer server, net.methanium.veiled.server.hosting.HostedServerContext context) {
         this.server = server;
-        waitingRosterStore = WaitingRosterStore.defaultStore();
+        hostedContext = context;
+        configStore = context == null ? ConfigStore.defaultStore() : new ConfigStore(context.storage().profileRoot().resolve("waiting.json"));
+        waitingRosterStore = context == null ? WaitingRosterStore.defaultStore()
+            : new WaitingRosterStore(context.storage().profileRoot().resolve("roster.json"));
         waitingRoster = waitingRosterStore.load();
         MinecraftPresentation.clearStaleMatchTeam(server);
-        boolean hasPersistedWaitingConfig = ConfigStore.waitingConfigExists();
-        WaitingConfig loadedWaiting = ConfigStore.loadWaitingConfig();
+        boolean hasPersistedWaitingConfig = configStore.waitingExists();
+        WaitingConfig loadedWaiting = configStore.loadWaiting();
         MapValidationService validation = new MapValidationService();
         content = ContentCatalog.fromRegistries();
         rosterEditor = new WaitingRosterConfigurationEditor(content);
@@ -132,22 +169,31 @@ public final class GameManager {
         java.nio.file.Path transactionsDir = storageRoot == null
             ? configDir.resolve("veiled").resolve("map-transactions") : storageRoot.resolve("map-transactions");
         java.nio.file.Path worldRoot = storageRoot == null ? gameDir.resolve("veiled-worlds") : storageRoot.resolve("worlds");
+        if (context != null) {
+            mapsDir = context.source().root().resolve("payload/maps");
+            worldRoot = context.source().root().resolve("payload/worlds");
+            transactionsDir = context.storage().transactions();
+        }
+        sourceMaps = mapsDir;
+        sourceWorlds = worldRoot;
         net.methanium.veiled.Veiled.LOGGER.info("Veiled game directory: {}", gameDir);
         if (storageRoot != null) net.methanium.veiled.Veiled.LOGGER.info("Veiled persistent storage override: {}", storageRoot);
         net.methanium.veiled.Veiled.LOGGER.info("Veiled map metadata: {}", mapsDir);
         net.methanium.veiled.Veiled.LOGGER.info("Veiled world templates: {}", worldRoot.resolve("templates"));
         net.methanium.veiled.Veiled.LOGGER.info("Veiled transaction directory: {}", transactionsDir);
-        maps = new MapRepository(new MapStore(mapsDir, validation), validation);
+        maps = new MapRepository(context == null ? new MapStore(mapsDir, validation) : MapStore.readOnly(mapsDir, validation), validation);
         if (hasPersistedWaitingConfig) configuration.validatePersistedWaitingConfiguration(loadedWaiting);
         configuration.waitingConfig = loadedWaiting;
-        var worldConfig = WorldConfigStore.load(net.fabricmc.loader.api.FabricLoader.getInstance()
-            .getConfigDir().resolve("veiled").resolve("world.properties"), server.overworld());
-        templateStore = new WorldTemplateStore(worldRoot.resolve("templates"));
-        acousticArtifacts = new net.methanium.veiled.acoustic.AcousticArtifactStore(worldRoot.resolve("acoustics"));
+        var worldConfig = WorldConfigStore.load(context == null ? configDir.resolve("veiled/world.properties")
+            : context.storage().profileRoot().resolve("world.properties"), server.overworld());
+        templateStore = context == null ? new WorldTemplateStore(worldRoot.resolve("templates"))
+            : WorldTemplateStore.readOnly(worldRoot.resolve("templates"));
+        acousticArtifacts = context == null ? new net.methanium.veiled.acoustic.AcousticArtifactStore(worldRoot.resolve("acoustics"))
+            : net.methanium.veiled.acoustic.AcousticArtifactStore.readOnly(worldRoot.resolve("acoustics"));
         mapSaveTransactions = new MapSaveTransactionStore(transactionsDir);
         deletionTransactions = new net.methanium.veiled.map.MapDeletionTransactionStore(transactionsDir.resolve("deletions"));
         recovery = new MapSaveRecovery(maps, templateStore, acousticArtifacts, mapSaveTransactions);
-        recovery.recover();
+        if (context == null) recovery.recover();
         net.methanium.veiled.Veiled.LOGGER.info(
             "Map discovery: published={}, drafts={}, legacy={}, problems={}",
             maps.all().size(), maps.validDraftCount(), maps.legacyMaps().size(), maps.loadProblems().size());
@@ -155,9 +201,9 @@ public final class GameManager {
         worldHost = new MinecraftWorldHost(server,
             new MinecraftDynamicDimensionBackend(server, levelLifecycle,
                 templateStore,
-                worldRoot.resolve("runtime")), worldConfig, acousticArtifacts);
+                context == null ? worldRoot.resolve("runtime") : context.storage().runtimeWorlds()), worldConfig, acousticArtifacts);
         worldHost.lobby();
-        recoverMapDeletions(mapSaveTransactions);
+        if (context == null) recoverMapDeletions(mapSaveTransactions);
         var playerStorage = ((net.methanium.veiled.mixin.PlayerListDataAccess) server.getPlayerList())
             .veiled$playerDataStorage();
         java.nio.file.Path playerDirectory = ((net.methanium.veiled.mixin.PlayerDataStorageAccess)
@@ -168,11 +214,12 @@ public final class GameManager {
                 "Repaired {} player data file(s) that referenced disposable Veiled runtime dimensions", repaired);
         }
         voice = new VoicePolicyService(server, observers);
-        sessions = new GameSessionFactory(server, hands, worldHost, MatchAuditStore.defaultStore(), voice, content, rosterAnalysis);
+        sessions = new GameSessionFactory(server, hands, worldHost, context == null ? MatchAuditStore.defaultStore()
+            : new MatchAuditStore(context.storage().auditLogs()), voice, content, rosterAnalysis);
         editorRuntimes = new EditorRuntimeRegistry();
         var editorPublisher = new net.methanium.veiled.network.MapEditorViewPublisher(server, editorRuntimes);
         mapAdmin = new MapAdministrationService(new MapEditorService(maps, editorRuntimes, editorPublisher),
-            this::isWaitingOperational);
+            () -> context == null && !exportInProgress && isWaitingOperational());
         editorWorlds = new MapEditorWorldController(server, nextTick, mapAdmin, maps, worldHost,
              new MapRevisionCommitter(worldHost, acousticArtifacts, mapSaveTransactions, server,
                 recovery::recover,
@@ -946,19 +993,29 @@ public final class GameManager {
     int queuedNextTickTasks() { return nextTick.size(); }
 
     public void shutdown() {
-        try {
-            shutdown.shutdown();
-        } finally {
-            locatorPolicy.restore();
-            voice.shutdown();
-            worldHost.shutdown();
-            net.methanium.veiled.voice.VeiledVoiceRouting.clear();
-            int discarded = nextTick.clear(server);
-            if (discarded != 0) {
-                net.methanium.veiled.Veiled.LOGGER.warn(
-                    "Discarded {} Veiled next-tick task(s) during server shutdown", discarded);
+        stopping = true;
+        RuntimeException aggregate = null;
+        for (Runnable step : List.<Runnable>of(
+            packageExports::terminate,
+            shutdown::shutdown,
+            locatorPolicy::restore,
+            voice::shutdown,
+            worldHost::shutdown,
+            net.methanium.veiled.voice.VeiledVoiceRouting::clear,
+            () -> {
+                int discarded = nextTick.clear(server);
+                if (discarded != 0) {
+                    net.methanium.veiled.Veiled.LOGGER.warn(
+                        "Discarded {} Veiled next-tick task(s) during server shutdown", discarded);
+                }
+            })) {
+            try { step.run(); }
+            catch (RuntimeException failure) {
+                if (aggregate == null) aggregate = new RuntimeException("Veiled cleanup failed");
+                aggregate.addSuppressed(failure);
             }
         }
+        if (aggregate != null) throw aggregate;
     }
 
     public net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> lobbyDimension() {
