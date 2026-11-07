@@ -10,11 +10,14 @@ import net.methanium.veiled.game.history.ExecutionRecord;
 import net.methanium.veiled.game.event.GameEvent;
 
 public final class ExecutionService {
+    private boolean discarded;
+    public void discardForGameEnd() { discarded = true; pending.clear(); }
     private final GameSession session;
     private final java.util.Deque<ExecutionRecord> pending = new java.util.ArrayDeque<>();
     public ExecutionService(GameSession session) { this.session = session; }
 
     public ExecutionResolution execute(ExecutionEffect effect) {
+        if (discarded) return new ExecutionResolution(null, List.of());
         var target = session.player(effect.victim());
         if (!target.alive()) return new ExecutionResolution(null, List.of());
         var registrationMatches = session.committedEffects().prepareExecutionRegistrationMatches(target.id());

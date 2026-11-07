@@ -56,9 +56,8 @@ public final class ItemPopupRenderer {
                         case FILM -> info.remainingExposures() >= 0
                             ? Component.translatable("screen.veiled.camera.popup.film_state", info.filmType(),
                                 info.remainingExposures()) : Component.empty();
-                        case FLASHBULB -> info.flashUses() >= 0
-                            ? Component.translatable("screen.veiled.camera.popup.flash_uses", info.flashUses())
-                            : Component.empty();
+                        case FLASHBULB -> info.flashInstalled()
+                            ? Component.translatable("screen.veiled.camera.popup.flash_installed") : Component.empty();
                         default -> Component.empty();
                     };
                     if (!state.getString().isEmpty()) tooltip = tooltip.copy().append("\n").append(state);

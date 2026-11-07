@@ -18,12 +18,9 @@ public final class GroundItemPromptRenderer {
         if (target == null || client.player == null || client.gui.screen() != null) return;
         var camera = context.levelState().cameraRenderState;
         if (camera == null || camera.pos == null) return;
-        boolean emptySlot = client.player.getMainHandItem().isEmpty();
-        Component action = Component.translatable(emptySlot
-            ? "hud.veiled.item.pickup" : "hud.veiled.item.exchange");
         Component prompt = Component.literal("[")
             .append(client.options.keyDrop.getTranslatedKeyMessage())
-            .append("] ").append(action);
+            .append("]");
         var pose = context.poseStack();
         pose.pushPose();
         try {

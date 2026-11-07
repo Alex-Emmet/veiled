@@ -15,6 +15,27 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 
 public final class MatchSetupViewCodecGameTests {
+    @GameTest public void roundTripsAtomicSetupWithAndWithoutAMap(GameTestHelper helper) {
+        for (String mapId : new String[] {null, "village"}) {
+            var match = new MatchSetupView(4, new MatchSetupRosterView(null, 3, 2, 0, 0, 1, 4, true), mapId,
+                0, 0, 0, 0, 0, List.of(), List.of(), List.of(),
+                net.methanium.veiled.config.LocatorBarMode.DOTS, net.methanium.veiled.config.LocatorBarMode.DOTS, false);
+            var roster = new net.methanium.veiled.network.view.RosterSetupView(7, null, 3, List.of(), List.of(), List.of(), List.of());
+            var settings = mapId == null ? null : new net.methanium.veiled.network.view.GameSettingsView(9, mapId, List.of(), List.of());
+            var original = new net.methanium.veiled.network.payload.setup.SetupSnapshotPayload(java.util.UUID.randomUUID(), 12,
+                match, roster, settings, List.of(new net.methanium.veiled.network.view.MatchPresetOptionView("quick", "auto_standard", null, true)));
+            var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), helper.getLevel().registryAccess());
+            try {
+                net.methanium.veiled.network.payload.setup.SetupSnapshotPayload.CODEC.encode(buffer, original);
+                var decoded = net.methanium.veiled.network.payload.setup.SetupSnapshotPayload.CODEC.decode(buffer);
+                helper.assertTrue(original.equals(decoded), "Atomic snapshot must preserve all views and request identity");
+                helper.assertTrue(decoded.rosterSetup().playerCount() == decoded.matchSetup().roster().playerCount(), "Roster projections disagree");
+                helper.assertTrue(decoded.gameSettings() == null || decoded.gameSettings().mapId().equals(decoded.matchSetup().selectedMapId()), "Map projections disagree");
+                helper.assertTrue(buffer.readableBytes() == 0, "Codec must consume the entire snapshot");
+            } finally { buffer.release(); }
+        }
+        helper.succeed();
+    }
     @GameTest public void settingsCodecPreservesEditableMapDefaults(GameTestHelper helper) {
         var original = new net.methanium.veiled.network.view.GameSettingsView(7, "village",
             List.of(new net.methanium.veiled.network.view.GameSettingEntryView("freeDayTicks", "390s (7800 ticks)",

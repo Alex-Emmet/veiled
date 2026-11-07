@@ -53,6 +53,17 @@ final class MaintenanceCommands {
 
     private static void showCleanupStatus(CommandSourceStack source) {
         GameManager manager = manager(source);
+        manager.terminationStatus().ifPresent(status -> source.sendSuccess(() -> net.minecraft.network.chat.Component.literal(
+            "Match " + status.matchId() + " termination stage=" + status.stage() + ", failures=" + status.retryFailures()
+                + ", retry in " + status.nextRetryTicks() + " ticks, last failure=" + status.lastFailure()), false));
+        if (manager.session() != null) source.sendSuccess(() -> net.minecraft.network.chat.Component.literal(
+            "Match phase=" + manager.session().phase() + ", remaining ticks=" + manager.session().phaseTicksRemaining()
+                + ", finished=" + manager.session().finished()), false);
+        if (manager.waitingPublicationPending()) source.sendSuccess(() -> net.minecraft.network.chat.Component.literal(
+            "Runtime released; waiting-state publication pending"), false);
+        for (var evacuation : manager.pendingEvacuations()) source.sendSuccess(() -> net.minecraft.network.chat.Component.literal(
+            "Observer evacuation match=" + evacuation.matchId() + ", player=" + evacuation.playerId()
+                + ", dimension=" + evacuation.dimension() + ", online=" + evacuation.online()), false);
         var failedStart = manager.failedStartCleanupStatus();
         if (failedStart.isPresent()) {
             var status = failedStart.get();

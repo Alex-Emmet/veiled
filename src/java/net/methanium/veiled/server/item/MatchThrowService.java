@@ -28,8 +28,7 @@ public final class MatchThrowService {
         var manager = ServerRuntime.find(player.level().getServer());
         GameSession session = manager == null ? null : manager.session();
         if (!GroundItemInteractionPolicy.canInteract(manager, session, player)
-                || !session.matchId().value().equals(payload.matchId())
-                || !livingParticipant(session, player)) return;
+                || !session.matchId().value().equals(payload.matchId())) return;
         int slot = player.getInventory().getSelectedSlot();
         if (slot != payload.selectedSlot() || slot < 0 || slot >= 9) return;
         ItemStack current = player.getInventory().getItem(slot);
@@ -53,7 +52,6 @@ public final class MatchThrowService {
         GameSession session = manager == null ? null : manager.session();
         if (!GroundItemInteractionPolicy.canInteract(manager, session, player)
                 || !session.matchId().value().equals(charge.matchId())
-                || !livingParticipant(session, player)
                 || player.getInventory().getSelectedSlot() != charge.slot()) return;
         ItemStack current = player.getInventory().getItem(charge.slot());
         if (!sameStack(charge.snapshot(), current)) return;
@@ -76,8 +74,4 @@ public final class MatchThrowService {
             && expected.getCount() == current.getCount() && expected.getComponents().equals(current.getComponents());
     }
 
-    private static boolean livingParticipant(GameSession session, ServerPlayer player) {
-        var participant = session.findPlayer(player.getUUID());
-        return participant != null && participant.alive();
-    }
 }

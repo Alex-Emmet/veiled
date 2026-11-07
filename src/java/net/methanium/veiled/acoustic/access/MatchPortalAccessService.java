@@ -54,6 +54,8 @@ public final class MatchPortalAccessService {
     /** Navigation evaluates occupancy at the future opening position, not the player's current room. */
     public boolean mayOperate(ServerPlayer player, BlockPos pos, Vec3 openingPosition) {
         if (!isProtectedBoundary(pos)) return true;
+        if (session.phase() == net.methanium.veiled.game.MatchPhase.RETURN_HOME)
+            return !session.home(player.getUUID());
         var box = player.getBoundingBox().move(openingPosition.subtract(player.position()));
         var portal = topology.portalAt(pos);
         var occupied = resolver.occupiedRoom(player, openingPosition, box, topology, doorSpaces);
@@ -168,26 +170,47 @@ public final class MatchPortalAccessService {
                 states != null && states.isBreached(portal.position())));
         }
         boolean locked = phase == net.methanium.veiled.game.MatchPhase.NIGHT_SELECTION
-            || phase == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION;
+            || phase == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION || session.home(player.getUUID());
         return new net.methanium.veiled.network.payload.gameplay.PortalInteractionSnapshotPayload(
             session.matchId().value(), level.dimension().identifier(), revision, phase, locked, adminBypass, doors);
     }
 
     public void release() {
-        for (var entry : portalDeliveries.entrySet()) {
-            ServerPlayer player = entry.getValue().player();
-            if (player.connection.isAcceptingMessages()) ServerPlayNetworking.send(player,
-                new net.methanium.veiled.network.payload.gameplay.PortalInteractionSnapshotPayload(
-                    session.matchId().value(), level.dimension().identifier(), entry.getValue().revision() + 1,
-                    session.phase(), false, false, java.util.List.of()));
-        }
+        var pendingPortalNotifications = java.util.List.copyOf(portalDeliveries.values());
+        var pendingKnockNotifications = java.util.List.copyOf(notified.values());
+
         portalDeliveries.clear();
-        for (var player : notified.values()) {
-            ServerPlayNetworking.send(player, new KnockAvailabilityPayload(level.dimension().identifier(), false));
-        }
         notified.clear();
         nextKnockTick.clear();
         targetsEnabled = false;
+
+        for (var delivery : pendingPortalNotifications) {
+            ServerPlayer player = delivery.player();
+            if (!player.connection.isAcceptingMessages()) continue;
+            try {
+                ServerPlayNetworking.send(player,
+                    new net.methanium.veiled.network.payload.gameplay.PortalInteractionSnapshotPayload(
+                        session.matchId().value(), level.dimension().identifier(), delivery.revision() + 1,
+                        session.phase(), false, false, java.util.List.of()));
+            } catch (RuntimeException failure) {
+                logReleaseNotificationFailure(player, "portal-policy", failure);
+            }
+        }
+
+        for (ServerPlayer player : pendingKnockNotifications) {
+            if (!player.connection.isAcceptingMessages()) continue;
+            try {
+                ServerPlayNetworking.send(player,
+                    new KnockAvailabilityPayload(level.dimension().identifier(), false));
+            } catch (RuntimeException failure) {
+                logReleaseNotificationFailure(player, "knock-availability", failure);
+            }
+        }
+    }
+
+    private void logReleaseNotificationFailure(ServerPlayer player, String operation, RuntimeException failure) {
+        net.methanium.veiled.Veiled.LOGGER.warn("Could not send {} cleanup for match {} to {}",
+            operation, session.matchId(), player.getUUID(), failure);
     }
 
     public RoomOwnership ownership() { return ownership; }

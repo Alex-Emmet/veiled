@@ -68,12 +68,17 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen<net.minecra
         }
     }
 
+    private net.methanium.veiled.network.view.BookReferenceView reference() {
+        var game = ClientGameState.view();
+        return ClientBookReferenceState.viewForMatch(game == null ? null : game.matchId());
+    }
+
     @Override
     protected void initVeiledWidgets() {
         bookLayout = RoleBookLayout.calculate(width, height);
         detailPages = null;
         rolePages = List.of();
-        var view = ClientBookReferenceState.view();
+        var view = reference();
         if (view == null) return;
         ensureSelection(view);
         rolePages = RoleBookRoleList.paginate(view, chapter.entries(view), bookLayout.leftBody(), font);
@@ -96,7 +101,9 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen<net.minecra
         var result = game != null ? game.result() : ClientGameState.lastResult();
         if (game != null) presentation.setMatch(game.matchId());
         else if (result == null) presentation.setMatch(null);
-        letterModels = LetterModelFactory.build(view, game, result);
+        var resultReference = game != null ? view : ClientBookReferenceState.viewForMatch(ClientGameState.lastResultMatchId());
+        letterModels = LetterModelFactory.build(view, game, result, resultReference,
+            game == null ? null : ClientBookReferenceState.settingsForMatch(game.matchId()));
         List<String> newlyAdded = presentation.reconcile(letterModels);
         String requestedId = newlyAdded.isEmpty() ? null : newlyAdded.getLast();
         if (initialLetter != null) {
@@ -207,7 +214,7 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen<net.minecra
     }
 
     private void openRole(String roleId) {
-        var reference = ClientBookReferenceState.view();
+        var reference = reference();
         if (reference == null) return;
         var role = reference.roles().stream().filter(candidate -> candidate.id().equals(roleId)).findFirst().orElse(null);
         if (role == null && !roleId.startsWith("term:")) return;
@@ -245,7 +252,7 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen<net.minecra
         if (bounds.width() == 0 || bounds.height() == 0) return;
         int y = bounds.top();
         for (var role : rolePages.get(roleListPage)) {
-            Component label = RoleBookRoleList.label(ClientBookReferenceState.view(), role, role.id().equals(selectedRoleId), font, bounds);
+            Component label = RoleBookRoleList.label(reference(), role, role.id().equals(selectedRoleId), font, bounds);
             int inset = role.sectionHeader() ? Math.min(4, bounds.width() - 1) : 0;
             int textHeight = font.split(label, Math.max(1, bounds.width() - inset)).size() * font.lineHeight;
             var button = addRenderableWidget(new PlainTextButton(bounds.left() + inset, y, bounds.width() - inset, textHeight,
@@ -264,12 +271,12 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen<net.minecra
             });
             if (role.sectionHeader()) button.active = false;
             if (role.role() != null) {
-                var eligibility = RoleBookEligibility.of(ClientBookReferenceState.view(), role.id());
+                var eligibility = RoleBookEligibility.of(reference(), role.id());
                 button.setTooltip(Tooltip.create(role.title().copy()
                     .append(eligibility.suffix(false)).append("\n").append(eligibility.tooltip())
                     .append("\n").append(Component.translatable("tooltip.veiled.role.open"))));
             }
-            y += RoleBookRoleList.height(ClientBookReferenceState.view(), role, font, bounds);
+            y += RoleBookRoleList.height(reference(), role, font, bounds);
         }
     }
 
@@ -300,7 +307,7 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen<net.minecra
 
     @Override
     protected void extractVeiledBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        if (ClientBookReferenceState.view() == null) {
+        if (reference() == null) {
             Component loading = Component.translatable("screen.veiled.book.loading");
             graphics.text(font, loading, width / 2 - font.width(loading) / 2, height / 2,
                 0xFFFFFFFF, true);

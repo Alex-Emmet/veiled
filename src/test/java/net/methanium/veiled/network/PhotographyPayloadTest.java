@@ -11,11 +11,35 @@ class PhotographyPayloadTest {
     @Test
     void cameraConfigurationCarriesEquipmentState() {
         var payload = new net.methanium.veiled.network.payload.photography.OpenCameraPayload(
-            UUID.randomUUID(), UUID.randomUUID(), 35, 100, 70, 3, 12);
+            UUID.randomUUID(), UUID.randomUUID(), 35, 100, 70, true, 0, false, true);
         var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
         try {
             net.methanium.veiled.network.payload.photography.OpenCameraPayload.CODEC.encode(buffer, payload);
             assertEquals(payload, net.methanium.veiled.network.payload.photography.OpenCameraPayload.CODEC.decode(buffer));
+            assertEquals(0, buffer.readableBytes());
+        } finally { buffer.release(); }
+    }
+
+    @Test
+    void popupFeedbackKeepsSessionAndGeneration() {
+        var payload = new net.methanium.veiled.network.payload.inventory.ItemPopupFeedbackPayload(
+            7, UUID.randomUUID(), 123, "screen.veiled.camera.attachment_rejected");
+        var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
+        try {
+            net.methanium.veiled.network.payload.inventory.ItemPopupFeedbackPayload.CODEC.encode(buffer, payload);
+            assertEquals(payload, net.methanium.veiled.network.payload.inventory.ItemPopupFeedbackPayload.CODEC.decode(buffer));
+            assertEquals(0, buffer.readableBytes());
+        } finally { buffer.release(); }
+    }
+
+    @Test
+    void captureCancellationKeepsCameraAndRequestIdentity() {
+        var payload = new net.methanium.veiled.network.payload.photography.CancelCameraCaptureRequestPayload(
+            UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+        var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
+        try {
+            net.methanium.veiled.network.payload.photography.CancelCameraCaptureRequestPayload.CODEC.encode(buffer, payload);
+            assertEquals(payload, net.methanium.veiled.network.payload.photography.CancelCameraCaptureRequestPayload.CODEC.decode(buffer));
             assertEquals(0, buffer.readableBytes());
         } finally { buffer.release(); }
     }

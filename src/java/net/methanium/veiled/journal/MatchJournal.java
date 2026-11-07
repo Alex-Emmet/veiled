@@ -26,6 +26,8 @@ import net.methanium.veiled.game.meeting.BoardEntry;
 import net.methanium.veiled.game.meeting.BoardUpdate;
 
 public final class MatchJournal implements AutoCloseable {
+    private final java.util.Set<java.util.UUID> deliveredObservationIds = new java.util.HashSet<>();
+    private final java.util.Set<Integer> morningDeathRounds = new java.util.HashSet<>();
     private final Path path;
     private final BufferedWriter writer;
     private final StringWriter memory;
@@ -182,6 +184,11 @@ public final class MatchJournal implements AutoCloseable {
         }
     }
 
+    public void informationDeliveredOnce(java.util.UUID deliveryId, Observation observation) {
+        if (!deliveredObservationIds.add(deliveryId)) return;
+        informationDelivered(observation);
+    }
+
     public void nomination(UUID nominator, UUID nominee) {
         line(format.player(nominator) + " nominates " + format.player(nominee) + ".");
     }
@@ -232,6 +239,11 @@ public final class MatchJournal implements AutoCloseable {
         line(deaths.isEmpty() ? "No player died during the preceding night."
             : "Players dead after the night: "
                 + format.players(deaths.stream().map(DeathRecord::victim).toList()) + ".");
+    }
+
+    public void morningDeaths(int round, java.util.List<DeathRecord> deaths) {
+        if (!morningDeathRounds.add(round)) return;
+        morningDeaths(deaths);
     }
 
     public void nightResolutionFacts(MatchLedger ledger, int round) {

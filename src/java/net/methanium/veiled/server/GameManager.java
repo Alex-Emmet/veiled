@@ -84,6 +84,7 @@ public final class GameManager {
     final RosterAnalysisService rosterAnalysis;
     final RoleSynergyValidator roleSynergyValidator;
     final WaitingRosterConfigurationEditor rosterEditor;
+    final net.methanium.veiled.config.MatchPresetRepository matchPresets;
 
     public record FailedStartCleanupStatus(MatchId matchId, String runtimeId, int failures,
             long queuedTicks, long nextRetryTicks, String lastFailure) {}
@@ -91,11 +92,23 @@ public final class GameManager {
             long nextRetryTicks, List<String> pendingSteps, String lastFailure) {}
 
     private static final int INVENTORY_SWEEP_INTERVAL = 20;
-    private record ClientAccess(boolean setupAllowed, boolean inventoryRestricted) {}
-    private final Map<UUID, ClientAccess> lobbySetupAccess = new java.util.HashMap<>();
+    private static final long ACCESS_REFRESH_TICKS = 100L;
+    private static final long ACCESS_RETRY_TICKS = 20L;
+    record ClientAccess(boolean setupAllowed, boolean inventoryRestricted) {}
+    private record ClientAccessDelivery(ClientAccess state, long sentTick) {}
+    private final Map<UUID, ClientAccessDelivery> lobbySetupAccess = new java.util.HashMap<>();
+    private final Map<UUID, Long> lobbyAccessRetryAfter = new java.util.HashMap<>();
+    private String operationalSubsystem = "idle";
+    private final Map<String, Integer> operationalFailures = new java.util.LinkedHashMap<>();
+    private String lastOperationalFailure;
+    private UUID faultedMatchId;
+    private String faultedMatchReason;
     private final CommandVisibilitySynchronizer commandVisibility = new CommandVisibilitySynchronizer();
     private int startCheckTick = Integer.MIN_VALUE;
     private long lifecycleRevision;
+    private long lastLifecycleBroadcastTick = Long.MIN_VALUE;
+    private static final long LIFECYCLE_REFRESH_TICKS = 100L;
+    MatchPacketSender packetSender = net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking::send;
     private net.methanium.veiled.network.payload.match.MatchClientLifecycle publishedLifecycle =
         net.methanium.veiled.network.payload.match.MatchClientLifecycle.WAITING;
     private UUID lifecycleMatchId;
@@ -124,6 +137,7 @@ public final class GameManager {
         var fabric = net.fabricmc.loader.api.FabricLoader.getInstance();
         java.nio.file.Path gameDir = fabric.getGameDir().toAbsolutePath().normalize();
         java.nio.file.Path configDir = fabric.getConfigDir().toAbsolutePath().normalize();
+        matchPresets = new net.methanium.veiled.config.MatchPresetRepository(configDir.resolve("veiled/match-presets.json"));
         String configuredStorage = System.getProperty("veiled.storageRoot");
         java.nio.file.Path storageRoot = configuredStorage == null || configuredStorage.isBlank()
             ? null : java.nio.file.Path.of(configuredStorage).toAbsolutePath().normalize();
@@ -275,54 +289,143 @@ public final class GameManager {
 
     public void tick() {
         long tick = server.getTickCount();
-        itemThrows.cleanup(session(), tick);
-        lobbyCartography.tick();
-        worldHost.tick();
-        mapAdmin.tickWorldBrush();
-            editorWorlds.tick();
-            if (tick % 40 == 0) mapAdmin.refreshWorldValidation();
-            startup.finishPendingMatchStart(tick);
-            previews.finishPendingPreviews();
-            connections.processPendingHandCleanup();
-            previews.releaseEmptyDeferredPreviews();
-            editorWorlds.releaseEmptyDeferredCleanup();
-             connections.processPendingConnections(tick);
-             observerCoordinator.tick();
-            publishChangedLobbySetupAccess();
-            if (tick % INVENTORY_SWEEP_INTERVAL == 0) connections.enforceInventories();
-            shutdown.retryFailedStartCleanup(tick);
-            shutdown.retryDetachedCleanups(tick);
-            shutdown.retryWaitingPublication();
-            GameSession active = session();
-            if (active == null) {
-                publishLifecycle(net.methanium.veiled.network.payload.match.MatchClientLifecycle.WAITING, lifecycleMatchId);
-                if (tick % 200 == 0) verifyWaitingOwnership("waiting");
-                configuration.flushRoleSetupChanges();
-                if (isWaitingOperational() && tick % 20 == 0) configuration.publishMatchSetup();
-                commandVisibility.synchronize(server);
-                return;
-            }
-            if (!active.finished()) active.tick(tick);
-            var lifecycle = active.finished()
+        try {
+            tickOperational(tick);
+        } catch (RuntimeException failure) {
+            operationalFailures.merge(operationalSubsystem, 1, Integer::sum);
+            lastOperationalFailure = MatchShutdownCoordinator.summarizeFailure(failure);
+            net.methanium.veiled.Veiled.LOGGER.error("Veiled operational tick failed in {} at tick {}",
+                operationalSubsystem, tick, failure);
+        } finally {
+            runRecoveryStep("match-termination", () -> shutdown.tickTermination(tick));
+            runRecoveryStep("failed-start-cleanup", () -> shutdown.retryFailedStartCleanup(tick));
+            runRecoveryStep("detached-cleanup", () -> shutdown.retryDetachedCleanups(tick));
+            runRecoveryStep("client-state-reconciliation", () -> reconcileClientState(tick));
+        }
+    }
+
+    private void runRecoveryStep(String operation, Runnable action) {
+        try {
+            action.run();
+        } catch (RuntimeException failure) {
+            net.methanium.veiled.Veiled.LOGGER.error("Veiled recovery step '{}' failed", operation, failure);
+        }
+    }
+
+    private void reconcileClientState(long tick) {
+        var active = session();
+        var lifecycle = active == null
+            ? shutdown.pendingFailedStartCleanup != null
+                ? net.methanium.veiled.network.payload.match.MatchClientLifecycle.RETURNING_TO_LOBBY
+                : net.methanium.veiled.network.payload.match.MatchClientLifecycle.WAITING
+            : active.finished() || shutdown.terminationRequested(active)
                 ? net.methanium.veiled.network.payload.match.MatchClientLifecycle.RETURNING_TO_LOBBY
                 : active.phase() == net.methanium.veiled.game.MatchPhase.GAME_END
                     ? net.methanium.veiled.network.payload.match.MatchClientLifecycle.GAME_END
                     : net.methanium.veiled.network.payload.match.MatchClientLifecycle.ACTIVE;
-            publishLifecycle(lifecycle, active.matchId().value());
-            if (startup.activeMatch.portalStates() != null) {
-                startup.activeMatch.portalStates().synchronize(active.phase());
-                startup.activeMatch.portalStates().reconcilePhysicalStates();
+        publishLifecycle(lifecycle, active == null ? lifecycleMatchId : active.matchId().value());
+        if (active != null) {
+            if (configuration.bookReferencePublicationDue(tick)) {
+                runRecoveryStep("active-book-reference", configuration::publishBookReference);
             }
-            if (startup.activeMatch.portalAccess() != null)
-                startup.activeMatch.portalAccess().synchronize(startup.activeMatch.portalStates(), active.phase());
-            if (!active.finished() && startup.activeMatch != null) MapBoundaryController.enforce(server, active, startup.activeMatch.runtimeMap());
-            AcousticMode acousticMode = switch (active.phase()) {
-                case NIGHT_SELECTION, NIGHT_RESOLUTION -> AcousticMode.NIGHT;
-                default -> AcousticMode.DAY;
-            };
-            tickAcoustics(acousticMode);
-        if (active.finished()) shutdown.tryFinishAutomatically(active, tick);
-        commandVisibility.synchronize(server);
+        } else {
+            configuration.publishPendingConfiguration(tick);
+        }
+    }
+
+    private void tickOperational(long tick) {
+        tickSubsystem("item-throws", () -> itemThrows.cleanup(session(), tick));
+        tickSubsystem("lobby-cartography", lobbyCartography::tick);
+        tickSubsystem("world-host", worldHost::tick);
+        tickSubsystem("map-services", () -> tickMapServices(tick));
+        tickSubsystem("match-startup", () -> startup.finishPendingMatchStart(tick));
+        tickSubsystem("previews", this::tickPreviewServices);
+        tickSubsystem("connections", () -> connections.processPendingConnections(tick));
+        tickSubsystem("observer-coordination", observerCoordinator::tick);
+        tickSubsystem("lobby-access-publication", this::publishChangedLobbySetupAccess);
+        if (tick % INVENTORY_SWEEP_INTERVAL == 0)
+            tickSubsystem("inventory-enforcement", connections::enforceInventories);
+        GameSession active = session();
+        if (active == null) {
+            tickSubsystem("waiting-configuration", () -> tickWaitingServices(tick));
+            return;
+        }
+        tickActiveMatch(active, tick);
+        if (active.finished() || shutdown.terminationRequested(active) || session() != active) return;
+        tickSubsystem("portals", () -> tickPortalServices(active));
+        tickSubsystem("map-boundary", () -> MapBoundaryController.enforce(server, active,
+            startup.activeMatch.runtimeMap()));
+        tickSubsystem("acoustics", () -> tickAcousticsFor(active));
+        tickSubsystem("command-visibility", () -> commandVisibility.synchronize(server));
+    }
+
+    private boolean tickSubsystem(String subsystem, Runnable operation) {
+        try {
+            operation.run();
+            return true;
+        } catch (RuntimeException failure) {
+            int failures = operationalFailures.merge(subsystem, 1, Integer::sum);
+            lastOperationalFailure = MatchShutdownCoordinator.summarizeFailure(failure);
+            if (failures == 1 || failures % 100 == 0) {
+                net.methanium.veiled.Veiled.LOGGER.error("Veiled subsystem '{}' failed at tick {} (failure {})",
+                    subsystem, server.getTickCount(), failures, failure);
+            }
+            return false;
+        }
+    }
+
+    private void tickActiveMatch(GameSession active, long tick) {
+        if (active.finished() || shutdown.terminationRequested(active)
+                || active.matchId().value().equals(faultedMatchId)) return;
+        var owned = startup.activeMatch;
+        if (owned == null || owned.session() != active) {
+            net.methanium.veiled.Veiled.LOGGER.error("Refusing to tick match without its runtime: {}", active.matchId());
+            return;
+        }
+        try {
+            active.tick(tick);
+        } catch (RuntimeException failure) {
+            faultedMatchId = active.matchId().value();
+            faultedMatchReason = MatchShutdownCoordinator.summarizeFailure(failure);
+            net.methanium.veiled.Veiled.LOGGER.error("Match {} entered a faulted state during authoritative rule progression",
+                active.matchId(), failure);
+        }
+    }
+
+    private void tickMapServices(long tick) {
+        mapAdmin.tickWorldBrush();
+        editorWorlds.tick();
+        if (tick % 40 == 0) mapAdmin.refreshWorldValidation();
+    }
+
+    private void tickPreviewServices() {
+        previews.finishPendingPreviews();
+        connections.processPendingHandCleanup();
+        previews.releaseEmptyDeferredPreviews();
+        editorWorlds.releaseEmptyDeferredCleanup();
+    }
+
+    private void tickWaitingServices(long tick) {
+        if (tick % 200 == 0) verifyWaitingOwnership("waiting");
+        configuration.flushRoleSetupChanges();
+        tickSubsystem("waiting-command-visibility", () -> commandVisibility.synchronize(server));
+    }
+
+    private void tickPortalServices(GameSession active) {
+        if (startup.activeMatch.portalStates() != null) {
+            startup.activeMatch.portalStates().synchronize(active.phase());
+            startup.activeMatch.portalStates().reconcilePhysicalStates();
+        }
+        if (startup.activeMatch.portalAccess() != null)
+            startup.activeMatch.portalAccess().synchronize(startup.activeMatch.portalStates(), active.phase());
+    }
+
+    private void tickAcousticsFor(GameSession active) {
+        AcousticMode acousticMode = switch (active.phase()) {
+            case NIGHT_SELECTION, NIGHT_RESOLUTION -> AcousticMode.NIGHT;
+            default -> AcousticMode.DAY;
+        };
+        tickAcoustics(acousticMode);
     }
 
     public void startGame() { startup.startGame(); }
@@ -372,6 +475,12 @@ public final class GameManager {
             () -> net.methanium.veiled.debug.performance.PerformanceReportWriter.write(directory, snapshot));
     }
     public void startGame(UUID initiatedBy) { startup.startGame(initiatedBy); }
+    public void startGame(UUID initiatedBy, long expectedSetupRevision) {
+        requireWaiting();
+        long actual = configuration.setupSnapshot(net.methanium.veiled.network.payload.setup.SetupSnapshotPayload.PUSH).revision();
+        if (actual != expectedSetupRevision) throw new GameRuleException("CONFIGURATION_STALE");
+        startup.startGame(initiatedBy);
+    }
 
     public boolean mayUseMatchPortal(ServerPlayer player, net.minecraft.server.level.ServerLevel level,
             net.minecraft.core.BlockPos pos) {
@@ -394,12 +503,14 @@ public final class GameManager {
             ServerPlayer player, net.minecraft.server.level.ServerLevel level, net.minecraft.core.BlockPos pos,
             net.minecraft.world.phys.Vec3 openingPosition) {
         var active = startup.activeMatch;
-        if (active == null || active.session().finished()
-                || active.runtime().world().level() != level || active.portalAccess() == null)
+        if (active == null || active.runtime().world().level() != level || active.portalAccess() == null)
             return net.methanium.veiled.acoustic.access.PortalInteractionDecision.UNRESTRICTED;
+        if (!matchMutationsAllowed(active.session()))
+            return net.methanium.veiled.acoustic.access.PortalInteractionDecision.ACCESS_DENIED;
         if (active.portalStates() != null && active.portalStates().isNightLocked(pos))
             return net.methanium.veiled.acoustic.access.PortalInteractionDecision.NIGHT_LOCKED;
-        if (active.session().phase() != net.methanium.veiled.game.MatchPhase.FREE_DAY)
+        if (active.session().phase() != net.methanium.veiled.game.MatchPhase.FREE_DAY
+                && active.session().phase() != net.methanium.veiled.game.MatchPhase.RETURN_HOME)
             return net.methanium.veiled.acoustic.access.PortalInteractionDecision.UNRESTRICTED;
         if (!active.portalAccess().isProtectedBoundary(pos))
             return net.methanium.veiled.acoustic.access.PortalInteractionDecision.UNRESTRICTED;
@@ -413,7 +524,7 @@ public final class GameManager {
     public boolean knockOnMatchDoor(ServerPlayer player, net.minecraft.core.BlockPos pos) {
         if (observers.observing(player.getUUID())) return false;
         var active = startup.activeMatch;
-        if (active == null || active.session().finished() || active.portalAccess() == null
+        if (active == null || !matchMutationsAllowed(active.session()) || active.portalAccess() == null
                 || active.runtime().world().level() != player.level()
                 || !player.isWithinBlockInteractionRange(pos, 0.0)) return false;
         return active.portalAccess().knock(player, pos);
@@ -422,7 +533,7 @@ public final class GameManager {
     public net.minecraft.world.InteractionResult operateMatchPortal(ServerPlayer player,
             net.minecraft.server.level.ServerLevel level, net.minecraft.world.phys.BlockHitResult hit) {
         var active = startup.activeMatch;
-        if (active == null || active.session().finished() || active.runtimeMap().level() != level
+        if (active == null || !matchMutationsAllowed(active.session()) || active.runtimeMap().level() != level
                 || active.portalStates() == null || active.portalAccess() == null)
             return net.minecraft.world.InteractionResult.PASS;
         return active.portalStates().operate(player, hit, active.portalAccess());
@@ -432,6 +543,8 @@ public final class GameManager {
             net.minecraft.server.level.ServerLevel level, net.minecraft.world.InteractionHand hand,
             net.minecraft.world.phys.BlockHitResult hit) {
         var active = startup.activeMatch;
+        if (active != null && active.runtimeMap().level() == level && !matchMutationsAllowed(active.session()))
+            return net.minecraft.world.InteractionResult.FAIL;
         return net.methanium.veiled.server.item.DoorToolService.use(player, level, hand, hit,
             active == null ? null : active.session(), active == null ? null : active.portalStates(),
             active == null ? null : active.portalAccess(), active == null ? null : active.runtimeMap().level());
@@ -451,6 +564,8 @@ public final class GameManager {
         lines.add("match active=" + (session() != null) + ", pending-start=" + (startup.pendingMatchStart != null)
             + ", failed-start-cleanup=" + (shutdown.pendingFailedStartCleanup != null));
         lines.add("shutdown detached-cleanups=" + shutdown.pendingDetachedCleanupCount());
+        lines.add("operational tick failures=" + operationalFailures + ", last failure=" + lastOperationalFailure);
+        if (faultedMatchId != null) lines.add("faulted match=" + faultedMatchId + ", reason=" + faultedMatchReason);
         matchPreparationProgress().ifPresent(progress -> lines.add("match preparation stage=" + progress.stage()
             + ", progress=" + progress.completed() + "/" + progress.total() + ", detail=" + progress.detail()));
         lines.add("world-host leases=" + worlds.leases() + ", match=" + worlds.matchLeases()
@@ -500,6 +615,7 @@ public final class GameManager {
     }
 
     public void setRoleEnabled(String roleId, boolean enabled) { configuration.setRoleEnabled(roleId, enabled); }
+    public void applyMatchPreset(String id) { configuration.applyMatchPreset(matchPresets.require(id)); }
 
     public void setRosterCounts(RosterCounts counts) { configuration.setRosterCounts(counts); }
 
@@ -509,13 +625,19 @@ public final class GameManager {
 
     public java.util.Set<String> configuredRoleIds() { return configuration.configuredRoleIds(); }
 
-    public void toggleHand(UUID playerId, HandState gesture) { connections.toggleHand(playerId, gesture); }
+    public void toggleHand(UUID playerId, HandState gesture) {
+        if (session() != null) requireSession();
+        connections.toggleHand(playerId, gesture);
+    }
 
     public HandStateService hands() { return hands; }
     public net.methanium.veiled.server.item.MatchThrowService itemThrows() { return itemThrows; }
     public VoicePolicyService voice() { return voice; }
     public GameState state() { return session() == null ? GameState.WAITING : GameState.PLAYING; }
     public GameSession session() { return startup.activeMatch == null ? null : startup.activeMatch.session(); }
+    public boolean matchMutationsAllowed(GameSession active) {
+        return active != null && active == session() && !active.finished() && !shutdown.terminationRequested(active);
+    }
     public List<net.methanium.veiled.debug.AuditEntry> auditEntries() {
         return session() == null ? List.of() : session().auditEntries();
     }
@@ -535,29 +657,43 @@ public final class GameManager {
     }
 
     private void publishChangedLobbySetupAccess() {
+        long tick = server.getTickCount();
         var online = new java.util.HashSet<UUID>();
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             UUID id = player.getUUID();
             online.add(id);
             ClientAccess current = new ClientAccess(canOpenLobbySetup(player), inventoryRestricted(player));
-            ClientAccess previous = lobbySetupAccess.put(id, current);
-            if (!current.equals(previous)) net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(
-                player, new net.methanium.veiled.network.payload.setup.LobbySetupAccessPayload(
+            ClientAccessDelivery delivered = lobbySetupAccess.get(id);
+            boolean changed = delivered == null || !current.equals(delivered.state());
+            boolean refreshDue = delivered == null || tick - delivered.sentTick() >= ACCESS_REFRESH_TICKS;
+            if (!changed && !refreshDue) continue;
+            if (tick < lobbyAccessRetryAfter.getOrDefault(id, Long.MIN_VALUE)) continue;
+            try {
+                packetSender.send(player, new net.methanium.veiled.network.payload.setup.LobbySetupAccessPayload(
                     current.setupAllowed(), current.inventoryRestricted()));
+                lobbySetupAccess.put(id, new ClientAccessDelivery(current, tick));
+                lobbyAccessRetryAfter.remove(id);
+            } catch (RuntimeException failure) {
+                lobbyAccessRetryAfter.put(id, tick + ACCESS_RETRY_TICKS);
+                net.methanium.veiled.Veiled.LOGGER.warn("Could not publish lobby setup access to player {}", id, failure);
+            }
         }
         lobbySetupAccess.keySet().retainAll(online);
+        lobbyAccessRetryAfter.keySet().retainAll(online);
     }
 
-    public void sendSetupSnapshot(ServerPlayer player) {
+    boolean hasDeliveredLobbyAccess(UUID playerId) {
+        return lobbySetupAccess.containsKey(playerId);
+    }
+
+    ClientAccess deliveredLobbyAccess(UUID playerId) {
+        var delivery = lobbySetupAccess.get(playerId);
+        return delivery == null ? null : delivery.state();
+    }
+
+    public void sendSetupSnapshot(ServerPlayer player, UUID requestId) {
         if (!canOpenLobbySetup(player)) throw new IllegalStateException("Match setup is not available");
-        net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
-            new net.methanium.veiled.network.payload.setup.RosterSetupPayload(rosterSetupView(), false));
-        if (waitingConfig().mapId() != null && maps.get(waitingConfig().mapId()) != null) {
-            net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
-                new net.methanium.veiled.network.payload.setup.GameSettingsPayload(gameSettingsView(), false));
-        }
-        net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
-            new net.methanium.veiled.network.payload.setup.MatchSetupPayload(matchSetupView(), false));
+        packetSender.send(player, configuration.setupSnapshot(requestId));
     }
 
     public AdministrationAvailability administrationAvailability(UUID administrator) {
@@ -866,6 +1002,7 @@ public final class GameManager {
     GameSession requireSession() {
         GameSession active = session();
         if (active == null) throw new GameRuleException("NO_ACTIVE_GAME");
+        if (active.finished() || shutdown.terminationRequested(active)) throw new GameRuleException("MATCH_TERMINATING");
         return active;
     }
 
@@ -879,6 +1016,7 @@ public final class GameManager {
         ServerPlayer player = server.getPlayerList().getPlayer(playerId);
         if (player != null) voice.synchronize(player);
         if (player != null) sendLifecycle(player);
+        if (player != null) configuration.publishBookReference(player);
         if (player != null && observers.observing(playerId)) {
             observerCoordinator.resynchronize(player);
             return;
@@ -891,23 +1029,46 @@ public final class GameManager {
     }
 
     public void publishLifecycle(net.methanium.veiled.network.payload.match.MatchClientLifecycle lifecycle, UUID matchId) {
-        if (publishedLifecycle == lifecycle && java.util.Objects.equals(lifecycleMatchId, matchId)) return;
-        publishedLifecycle = lifecycle;
-        lifecycleMatchId = matchId;
-        lifecycleRevision++;
+        boolean changed = publishedLifecycle != lifecycle || !java.util.Objects.equals(lifecycleMatchId, matchId);
+        if (changed) {
+            publishedLifecycle = lifecycle;
+            lifecycleMatchId = matchId;
+            lifecycleRevision++;
+        }
+        long tick = server.getTickCount();
+        boolean refreshDue = lastLifecycleBroadcastTick == Long.MIN_VALUE
+            || tick - lastLifecycleBroadcastTick >= LIFECYCLE_REFRESH_TICKS;
+        if (!changed && !refreshDue) return;
         var payload = new net.methanium.veiled.network.payload.match.MatchLifecyclePayload(
             matchId, lifecycleRevision, lifecycle);
-        server.getPlayerList().getPlayers().forEach(player ->
-            net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player, payload));
+        for (var player : server.getPlayerList().getPlayers()) {
+            try { packetSender.send(player, payload); }
+            catch (RuntimeException failure) {
+                net.methanium.veiled.Veiled.LOGGER.warn("Lifecycle revision {} could not be sent to {}",
+                    lifecycleRevision, player.getUUID(), failure);
+            }
+        }
+        lastLifecycleBroadcastTick = tick;
     }
 
-    private void sendLifecycle(ServerPlayer player) {
+    void sendLifecycle(ServerPlayer player) {
         net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
             new net.methanium.veiled.network.payload.match.MatchLifecyclePayload(
                 lifecycleMatchId, lifecycleRevision, publishedLifecycle));
     }
 
     UUID lifecycleMatchId() { return lifecycleMatchId; }
+    void recordEndedMatch(UUID matchId) {
+        if (!java.util.Objects.equals(lifecycleMatchId, matchId)) {
+            lifecycleMatchId = matchId;
+            lifecycleRevision++;
+        }
+        lastLifecycleBroadcastTick = Long.MIN_VALUE;
+    }
+    public java.util.Optional<MatchTerminationStatus> terminationStatus() { return shutdown.terminationStatus(); }
+    public record EvacuationStatus(UUID playerId, MatchId matchId, String dimension, boolean online) {}
+    public List<EvacuationStatus> pendingEvacuations() { return observerCoordinator.pendingEvacuations(); }
+    public boolean waitingPublicationPending() { return shutdown.waitingPublicationPending(); }
 
     public void finishSession(GameSession finished) { shutdown.finishSession(finished); }
 
@@ -972,8 +1133,10 @@ public final class GameManager {
     public void queuePlayerInitialization(ServerPlayer player) { connections.queuePlayerInitialization(player); }
 
     public void onDisconnectEvent(ServerPlayer player) {
-        lobbySetupAccess.remove(player.getUUID());
-        itemThrows.discard(player.getUUID());
+        UUID id = player.getUUID();
+        lobbySetupAccess.remove(id);
+        lobbyAccessRetryAfter.remove(id);
+        itemThrows.discard(id);
         observerCoordinator.disconnected(player);
         connections.onDisconnectEvent(player);
     }

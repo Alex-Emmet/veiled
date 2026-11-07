@@ -7,7 +7,6 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.CameraViewfinderState;
 import net.methanium.veiled.client.ClientAudienceState;
 import net.methanium.veiled.client.ClientGameState;
-import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.network.payload.inventory.BeginItemThrowPayload;
 import net.methanium.veiled.network.payload.inventory.FinishItemThrowPayload;
 import net.minecraft.client.Minecraft;
@@ -31,8 +30,7 @@ public final class VeiledItemInputController {
         if (!ClientMatchItemControls.active() || client.gui.screen() != null) return false;
         if (action != Action.NONE) return true;
         var view = ClientGameState.view();
-        if (CameraViewfinderState.isAiming() || view == null || view.phase() != MatchPhase.FREE_DAY
-                || ClientAudienceState.observing() || !localPlayerAlive()) {
+        if (CameraViewfinderState.isAiming() || view == null || ClientAudienceState.observing()) {
             action = Action.CONSUMED;
             return true;
         }
@@ -74,7 +72,7 @@ public final class VeiledItemInputController {
         var view = ClientGameState.view();
         if (client.player == null || client.level == null || client.gui.screen() != null
                 || CameraViewfinderState.isAiming() || ClientAudienceState.observing() || view == null
-                || view.phase() != MatchPhase.FREE_DAY || !view.matchId().equals(matchId) || !localPlayerAlive()) return false;
+                || !view.matchId().equals(matchId)) return false;
         if (client.player.getInventory().getSelectedSlot() != selectedSlot) return false;
         return sameStack(original, client.player.getMainHandItem());
     }
@@ -82,12 +80,6 @@ public final class VeiledItemInputController {
     private static boolean sameStack(ItemStack expected, ItemStack current) {
         return !expected.isEmpty() && !current.isEmpty() && expected.getItem() == current.getItem()
             && expected.getCount() == current.getCount() && expected.getComponents().equals(current.getComponents());
-    }
-
-    private static boolean localPlayerAlive() {
-        var view = ClientGameState.view();
-        return view != null && view.players().stream().anyMatch(player ->
-            player.id().equals(view.selfId()) && player.alive());
     }
 
     private static void finish(Minecraft client, boolean commit, boolean entireStack) {

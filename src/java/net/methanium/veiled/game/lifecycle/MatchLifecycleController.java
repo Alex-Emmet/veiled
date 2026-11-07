@@ -17,6 +17,12 @@ import net.methanium.veiled.position.PositionTiming;
 import net.methanium.veiled.server.VeiledOperationException;
 
 public final class MatchLifecycleController {
+    private enum MorningStep {
+        JOURNAL, WORLD, ABILITIES, ITEMS, SHOP_EVENTS, DELIVERIES, DECLARATIONS,
+        LIFE_STATES, OBSERVATIONS, STATUSES, EVENT, PRESENTATION, DEATHS,
+        WIN_CHECK, VIEWS, COMPLETE
+    }
+
     private final GameSession session;
     private final NightResolver nightResolver;
     private final PhaseController phases;
@@ -32,6 +38,10 @@ public final class MatchLifecycleController {
     private boolean meetingPending;
     private boolean meetingEndPending;
     private long pendingCarriedDayTicks;
+    private boolean pendingImmediateMeeting;
+    private MorningStep morningStep;
+    private net.methanium.veiled.game.item.MorningItemResult morningItems;
+    private boolean morningEventSubmitted;
 
     public MatchLifecycleController(GameSession session, NightResolver nightResolver) {
         this.session = session;
@@ -75,6 +85,7 @@ public final class MatchLifecycleController {
     public void beginFreeDayForTesting(long tick) {
         initializeTick(tick);
         phases.begin(MatchPhase.FREE_DAY, tick, session.config().freeDayTicks());
+        session.meeting().beginFreeDay();
     }
 
     public void beginMeetingForTesting(long tick) {
@@ -84,10 +95,25 @@ public final class MatchLifecycleController {
 
     public void tick(long tick) {
         currentTick = tick;
+        if (phase() == MatchPhase.GAME_END) {
+            tickGameEnd(tick);
+            return;
+        }
         session.positionController().tick(tick);
-        if (session.prompts().tick(tick)) session.views().publishAll();
+        if (session.prompts().tick(tick) && morningStep == null) session.views().publishAll();
         session.resolution().pumpForTick(tick);
+        if (phase() == MatchPhase.GAME_END) {
+            tickGameEnd(tick);
+            return;
+        }
+        if (morningStep != null
+                && session.resolution().status() == net.methanium.veiled.game.resolution.ResolutionStatus.FAILED)
+            throw new IllegalStateException("Morning rule resolution failed");
         if (!session.resolution().stable()) return;
+        if (morningStep != null) {
+            continueMorning();
+            return;
+        }
         session.schedule().occurrence();
         if (initialNightPending) {
             initialNightPending = false;
@@ -101,7 +127,7 @@ public final class MatchLifecycleController {
         }
         if (meetingEndPending) { meetingEndPending = false; onMeetingFinished(); return; }
         if (freeDayPending) { freeDayPending = false; startFreeDay(tick); return; }
-        if (meetingPending) { meetingPending = false; startMeetingPositioning(tick, pendingCarriedDayTicks); return; }
+        if (meetingPending) { meetingPending = false; startMeetingPositioning(tick, pendingCarriedDayTicks, pendingImmediateMeeting); return; }
         switch (phase()) {
             case MORNING -> tickMorning(tick);
             case FREE_DAY -> tickFreeDay(tick);
@@ -157,6 +183,7 @@ public final class MatchLifecycleController {
     }
 
     public void skipPhase() {
+        if (morningStep != null) throw new IllegalStateException("Morning initialization is pending");
         if (session.resolution().status() == net.methanium.veiled.game.resolution.ResolutionStatus.DEFERRED
                 || session.resolution().status() == net.methanium.veiled.game.resolution.ResolutionStatus.FAILED) {
             throw new IllegalStateException("Cannot skip unsettled rule resolution");
@@ -218,25 +245,101 @@ public final class MatchLifecycleController {
     }
 
     private void startMorning() {
-        session.journal().beginMorning();
-        session.journal().morningDeaths(session.ledger().deathsTonight(round - 1));
-        session.host().beginMorning();
-        session.resetAbilityUses(UseResetPolicy.EACH_DAY);
-        phases.begin(MatchPhase.MORNING, currentTick, session.config().morningTicks());
-        var itemResult = session.beginMorningItems(round);
-        session.host().publishShopEvents(session);
-        session.host().deliverMatchItems(session, itemResult.deliveries());
-        net.methanium.veiled.game.core.CoreProposedCommitments.announceMorning(session);
-        session.presentation().revealAllLifeStates();
-        session.schedule().deliverMorning(round);
-        session.statuses().expire(StatusExpiry.START_OF_MORNING);
-        session.statuses().advanceRound();
-        session.resolveEvent(new GameEvent.MorningStarted(round));
-        session.presentation().splashAll("time.veiled.day", "splash.veiled.day.subtitle", Integer.toString(round),
-            net.methanium.veiled.network.notice.UiNoticePriority.PHASE, "phase");
-        session.announceDeaths();
-        if (session.checkWinConditions()) beginGameEnd();
-        session.views().publishAll();
+        if (morningStep != null) {
+            continueMorning();
+            return;
+        }
+        phases.beginOpenEnded(MatchPhase.MORNING, currentTick);
+        morningStep = MorningStep.JOURNAL;
+        morningEventSubmitted = false;
+        continueMorning();
+    }
+
+    private void continueMorning() {
+        while (morningStep != null) {
+            switch (morningStep) {
+                case JOURNAL -> {
+                    session.journal().beginMorning();
+                    morningStep = MorningStep.WORLD;
+                }
+                case WORLD -> {
+                    session.host().beginMorning();
+                    morningStep = MorningStep.ABILITIES;
+                }
+                case ABILITIES -> {
+                    session.resetAbilityUses(UseResetPolicy.EACH_DAY);
+                    morningStep = MorningStep.ITEMS;
+                }
+                case ITEMS -> {
+                    morningItems = session.beginMorningItems(round);
+                    morningStep = MorningStep.SHOP_EVENTS;
+                }
+                case SHOP_EVENTS -> {
+                    session.host().publishShopEvents(session);
+                    morningStep = MorningStep.DELIVERIES;
+                }
+                case DELIVERIES -> {
+                    session.host().deliverMatchItems(session, morningItems.deliveries());
+                    morningStep = MorningStep.DECLARATIONS;
+                }
+                case DECLARATIONS -> {
+                    net.methanium.veiled.game.core.CoreProposedCommitments.announceMorning(session);
+                    morningStep = MorningStep.LIFE_STATES;
+                }
+                case LIFE_STATES -> {
+                    session.presentation().revealAllLifeStates();
+                    morningStep = MorningStep.OBSERVATIONS;
+                }
+                case OBSERVATIONS -> {
+                    session.schedule().deliverMorning(round);
+                    morningStep = MorningStep.STATUSES;
+                }
+                case STATUSES -> {
+                    session.statuses().expire(StatusExpiry.START_OF_MORNING);
+                    session.statuses().advanceRound();
+                    morningStep = MorningStep.EVENT;
+                }
+                case EVENT -> {
+                    if (session.resolution().status() == net.methanium.veiled.game.resolution.ResolutionStatus.FAILED)
+                        throw new IllegalStateException("Morning rule resolution failed");
+                    if (!morningEventSubmitted) {
+                        morningEventSubmitted = true;
+                        session.resolveEvent(new GameEvent.MorningStarted(round));
+                    }
+                    if (!session.resolution().stable()) return;
+                    morningStep = MorningStep.PRESENTATION;
+                }
+                case PRESENTATION -> {
+                    session.presentation().splashAll("time.veiled.day", "splash.veiled.day.subtitle", Integer.toString(round),
+                        net.methanium.veiled.network.notice.UiNoticePriority.PHASE, "phase");
+                    morningStep = MorningStep.DEATHS;
+                }
+                case DEATHS -> {
+                    session.journal().morningDeaths(round, session.ledger().deathsTonight(round - 1));
+                    session.announceDeaths();
+                    morningStep = MorningStep.WIN_CHECK;
+                }
+                case WIN_CHECK -> {
+                    if (session.checkWinConditions()) {
+                        morningStep = null;
+                        morningItems = null;
+                        beginGameEnd();
+                        return;
+                    }
+                    morningStep = MorningStep.VIEWS;
+                }
+                case VIEWS -> {
+                    session.views().publishAll();
+                    morningStep = MorningStep.COMPLETE;
+                }
+                case COMPLETE -> {
+                    phases.setDeadline(currentTick, session.config().morningTicks());
+                    morningItems = null;
+                    morningStep = null;
+                    return;
+                }
+            }
+        }
     }
 
     private void tickMorning(long tick) {
@@ -248,6 +351,7 @@ public final class MatchLifecycleController {
         if (!settleLeavingPhase()) { freeDayPending = session.outcome() == null; return; }
         session.journal().beginDay();
         phases.begin(MatchPhase.FREE_DAY, tick, session.config().freeDayTicks());
+        session.meeting().beginFreeDay();
         for (GamePlayer player : session.players()) {
             session.positionController().assign(player.id(),
                 PositionAssignments.free(PositionKind.FREE, session.map().daySpawn()));
@@ -257,6 +361,10 @@ public final class MatchLifecycleController {
     }
 
     private void tickFreeDay(long tick) {
+        if (session.meeting().tickFreeDayEarlyEnd(tick)) {
+            startMeetingPositioning(tick, phases.remaining(tick), true);
+            return;
+        }
         if (session.positionController().allConnectedPlayersInsideTargets(
                 session.players(), player -> session.slot(player).meetingSeat()) || phases.expired(tick)) {
             startMeetingPositioning(tick, phases.remaining(tick));
@@ -264,18 +372,23 @@ public final class MatchLifecycleController {
     }
 
     private void startMeetingPositioning(long tick, long carriedDayTicks) {
+        startMeetingPositioning(tick, carriedDayTicks, false);
+    }
+
+    private void startMeetingPositioning(long tick, long carriedDayTicks, boolean immediate) {
         if (phase() != MatchPhase.FREE_DAY) {
             throw new IllegalStateException("Meeting positioning can only start during free day");
         }
         if (!settleLeavingPhase()) {
             meetingPending = session.outcome() == null;
             pendingCarriedDayTicks = carriedDayTicks;
+            pendingImmediateMeeting = immediate;
             return;
         }
         session.journal().beginMeeting();
         phases.beginOpenEnded(MatchPhase.MEETING, tick);
         session.resetAbilityUses(UseResetPolicy.EACH_MEETING);
-        session.meeting().begin(tick, carriedDayTicks);
+        session.meeting().begin(tick, carriedDayTicks, immediate);
         session.resolveEvent(new GameEvent.MeetingStarted(round));
         if (session.phase() != MatchPhase.MEETING) return;
         session.presentation().splashAll("phase.veiled.meeting", "splash.veiled.meeting.subtitle", "",
@@ -329,7 +442,18 @@ public final class MatchLifecycleController {
     }
 
     private void tickReturnHome(long tick) {
-        if (session.positionController().allConnectedPlayersInside(session.players())) {
+        boolean changed = false;
+        for (GamePlayer player : session.players()) {
+            if (session.home(player.id())) continue;
+            var room = session.runtimePositions().houseRoom(player.seatIndex());
+            if (!session.positionController().inside(player.id(), new net.methanium.veiled.position.PositionConstraint.Room(room))) continue;
+            session.positionController().assign(player.id(), PositionAssignments.hardRoom(
+                PositionKind.HOUSE, session.slot(player).house(), room));
+            changed = true;
+        }
+        if (changed) session.views().publishAll();
+        if (session.players().stream().filter(GamePlayer::connected).allMatch(player -> session.home(player.id()))
+                && session.players().stream().anyMatch(GamePlayer::connected)) {
             lockPlayersInHouses();
             startNight(tick);
         } else if (tick >= returnHomeForceDeadline) {
@@ -347,12 +471,24 @@ public final class MatchLifecycleController {
     }
 
     public void beginGameEnd() {
-        session.resolution().cancelPendingResolutions();
+        if (phase() == MatchPhase.GAME_END) return;
+        if (session.resolution().failure() != null)
+            session.audit("terminal_resolution_discarded", session.resolution().failure());
+        session.prompts().discardForGameEnd();
+        session.execution().discardForGameEnd();
+        session.resolution().abandonForGameEnd();
+        morningStep = null;
+        morningItems = null;
+        initialNightPending = false;
+        eveningPending = false;
+        freeDayPending = false;
+        meetingPending = false;
+        meetingEndPending = false;
         session.schedule().clear();
         session.nightDeferrals().clear();
+        phases.begin(MatchPhase.GAME_END, currentTick, session.config().gameEndTicks());
         session.announceDeaths();
         session.presentation().revealAllLifeStates();
-        phases.begin(MatchPhase.GAME_END, currentTick, session.config().gameEndTicks());
         session.positionController().clearLocks();
         session.views().publishAll();
     }

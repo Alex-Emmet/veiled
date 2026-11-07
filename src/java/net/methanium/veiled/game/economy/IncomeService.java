@@ -23,17 +23,16 @@ public final class IncomeService {
 
     public int payForDay(UUID player, int day, boolean roleBonus) {
         if (day < 1) throw new IllegalArgumentException("Day must be positive");
-        Integer previous = lastPaidDay.putIfAbsent(player, day);
+        Integer previous = lastPaidDay.get(player);
         if (previous != null) {
             if (previous == day) return 0;
             if (previous > day) throw new IllegalStateException("Income day moved backwards");
-            lastPaidDay.put(player, day);
         }
         boolean compensation = roleBonus || compensationDay.getOrDefault(player, Integer.MAX_VALUE) <= day;
-        int supplement = selectSupplement(player, day, compensation);
-        if (compensation) compensationDay.remove(player);
-        int payment = Math.addExact(policy.minimumDailyIncome(), supplement);
+        int payment = Math.addExact(policy.minimumDailyIncome(), selectSupplement(player, day, compensation));
         wallets.credit(player, payment);
+        lastPaidDay.put(player, day);
+        if (compensation) compensationDay.remove(player);
         return payment;
     }
 

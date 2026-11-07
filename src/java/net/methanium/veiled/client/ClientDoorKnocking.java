@@ -19,6 +19,10 @@ public final class ClientDoorKnocking {
 
     private ClientDoorKnocking() {}
 
+    public static void clearAvailability() {
+        availability = null;
+    }
+
     public static void register() {
         ClientPlayNetworking.registerGlobalReceiver(KnockAvailabilityPayload.TYPE,
             (payload, context) -> context.client().execute(() -> availability = payload));

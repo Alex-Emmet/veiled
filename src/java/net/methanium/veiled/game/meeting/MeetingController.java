@@ -62,6 +62,10 @@ public final class MeetingController {
     }
 
     public void begin(long tick, long carriedDayTicks) {
+        begin(tick, carriedDayTicks, false);
+    }
+
+    public void begin(long tick, long carriedDayTicks, boolean immediate) {
         session.presentation().clearDefendingSpeaker();
         clearPendingNomineePresentation();
         state = MeetingState.POSITIONING;
@@ -81,9 +85,30 @@ public final class MeetingController {
         executionBoard.clear();
         carriedDiscussionTicks = Math.max(0, carriedDayTicks);
         assignInitialPositions(tick);
-        if (session.positionController().allConnectedPlayersInside(session.players())) {
+        if (immediate) {
+            for (GamePlayer player : session.players()) {
+                if (!session.positionController().inside(player.id(),
+                        new net.methanium.veiled.position.PositionConstraint.Region(session.map().meetingArea())))
+                    session.positionController().teleportToAssignment(player.id());
+            }
+        }
+        if (immediate || session.positionController().allConnectedPlayersInside(session.players())) {
             beginDiscussion(tick);
         }
+    }
+
+    public void beginFreeDay() {
+        earlyEnd.earlyEndVote = null;
+        earlyEnd.earlyEndCalls.clear();
+    }
+
+    public boolean tickFreeDayEarlyEnd(long tick) {
+        if (earlyEnd.earlyEndVote == null || tick < earlyEnd.earlyEndVote.endTick()) return false;
+        boolean passed = earlyEnd.earlyEndConsensusReached();
+        session.audit(passed ? "early_end_passed" : "early_end_expired", earlyEnd.earlyEndVote.caller().toString());
+        earlyEnd.earlyEndVote = null;
+        session.views().publishAll();
+        return passed;
     }
 
     public void removeDeadExecutionBoardOccupants() {

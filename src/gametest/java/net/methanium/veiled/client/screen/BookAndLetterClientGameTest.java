@@ -227,8 +227,13 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
         var view = new net.methanium.veiled.network.view.PlayerGameView(java.util.UUID.randomUUID(), client.player.getUUID(),
             net.methanium.veiled.game.MatchPhase.GAME_END, 1, 0, reference.roles().getFirst(), List.of(), true, false, 0,
             List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), reference.baseRoster(), null, null, null, null, null, result);
+        ClientBookReferenceState.update(new net.methanium.veiled.network.payload.documents.BookReferencePayload(view.matchId(), reference, null));
         ClientGameState.update(view);
         ClientGameState.clearLiveSession();
+        ClientBookReferenceState.update(new net.methanium.veiled.network.payload.documents.BookReferencePayload(
+            net.methanium.veiled.network.payload.documents.BookReferencePayload.WAITING, reference, null));
+        if (ClientBookReferenceState.viewForMatch(view.matchId()) != reference)
+            throw new AssertionError("Waiting publication discarded the historical match reference");
         var screen = new BookAndLetterScreen(client.player, null, LetterKind.SUMMARY);
         client.gui.setScreen(screen);
         if (client.gui.screen() != screen) throw new AssertionError("Victory did not open the book");

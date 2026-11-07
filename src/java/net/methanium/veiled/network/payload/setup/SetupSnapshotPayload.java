@@ -1,0 +1,84 @@
+package net.methanium.veiled.network.payload.setup;
+
+import java.util.UUID;
+import net.methanium.veiled.Veiled;
+import net.methanium.veiled.network.MatchSetupViewCodec;
+import net.methanium.veiled.network.RosterSetupViewCodec;
+import net.methanium.veiled.network.GameSettingsViewCodec;
+import net.methanium.veiled.network.view.MatchSetupView;
+import net.methanium.veiled.network.view.RosterSetupView;
+import net.methanium.veiled.network.view.GameSettingsView;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+
+public record SetupSnapshotPayload(UUID requestId, long revision, MatchSetupView matchSetup,
+        RosterSetupView rosterSetup, GameSettingsView gameSettings,
+        java.util.List<net.methanium.veiled.network.view.MatchPresetOptionView> matchPresets,
+        boolean matchPresetLoadFailed) implements CustomPacketPayload {
+    public SetupSnapshotPayload { matchPresets = java.util.List.copyOf(matchPresets); }
+    public SetupSnapshotPayload(UUID requestId, long revision, MatchSetupView matchSetup,
+            RosterSetupView rosterSetup, GameSettingsView gameSettings,
+            java.util.List<net.methanium.veiled.network.view.MatchPresetOptionView> matchPresets) {
+        this(requestId, revision, matchSetup, rosterSetup, gameSettings, matchPresets, false);
+    }
+    public static final UUID PUSH = new UUID(0L, 0L);
+    public static final Type<SetupSnapshotPayload> TYPE = new Type<>(Veiled.id("setup_snapshot"));
+    public static final StreamCodec<RegistryFriendlyByteBuf, SetupSnapshotPayload> CODEC = StreamCodec.of(
+        (buf, payload) -> {
+            buf.writeUUID(payload.requestId());
+            buf.writeVarLong(payload.revision());
+            MatchSetupViewCodec.CODEC.encode(buf, payload.matchSetup());
+            RosterSetupViewCodec.CODEC.encode(buf, payload.rosterSetup());
+            buf.writeBoolean(payload.gameSettings() != null);
+            if (payload.gameSettings() != null) GameSettingsViewCodec.CODEC.encode(buf, payload.gameSettings());
+            buf.writeVarInt(payload.matchPresets().size());
+            for (var preset : payload.matchPresets()) {
+                buf.writeUtf(preset.id());
+                buf.writeUtf(preset.rosterPresetId());
+                buf.writeBoolean(preset.mapId() != null);
+                if (preset.mapId() != null) buf.writeUtf(preset.mapId());
+                buf.writeBoolean(preset.supportsCurrentPlayerCount());
+                buf.writeBoolean(preset.applicable());
+                buf.writeUtf(preset.errorKey());
+                buf.writeVarInt(preset.changes().size());
+                for (var change : preset.changes()) {
+                    buf.writeUtf(change.settingId());
+                    buf.writeUtf(change.currentValue());
+                    buf.writeUtf(change.proposedValue());
+                }
+            }
+            buf.writeBoolean(payload.matchPresetLoadFailed());
+        },
+        buf -> {
+            UUID request = buf.readUUID();
+            long revision = buf.readVarLong();
+            var match = MatchSetupViewCodec.CODEC.decode(buf);
+            var roster = RosterSetupViewCodec.CODEC.decode(buf);
+            var settings = buf.readBoolean() ? GameSettingsViewCodec.CODEC.decode(buf) : null;
+            int count = buf.readVarInt();
+            if (count < 0 || count > 4096) throw new IllegalArgumentException("Invalid match preset count");
+            var presets = new java.util.ArrayList<net.methanium.veiled.network.view.MatchPresetOptionView>(count);
+            for (int i = 0; i < count; i++) {
+                String id = buf.readUtf();
+                String rosterId = buf.readUtf();
+                String map = buf.readBoolean() ? buf.readUtf() : null;
+                boolean supports = buf.readBoolean();
+                boolean applicable = buf.readBoolean();
+                String errorKey = buf.readUtf();
+                int changeCount = buf.readVarInt();
+                if (changeCount < 0 || changeCount > 256)
+                    throw new IllegalArgumentException("Invalid match preset setting difference count");
+                var changes = new java.util.ArrayList<net.methanium.veiled.network.view.MatchPresetSettingDifferenceView>(changeCount);
+                for (int j = 0; j < changeCount; j++) changes.add(
+                    new net.methanium.veiled.network.view.MatchPresetSettingDifferenceView(
+                        buf.readUtf(), buf.readUtf(), buf.readUtf()));
+                presets.add(new net.methanium.veiled.network.view.MatchPresetOptionView(
+                    id, rosterId, map, supports, applicable, errorKey, changes));
+            }
+            boolean presetLoadFailed = buf.readBoolean();
+            return new SetupSnapshotPayload(request, revision, match, roster, settings, presets, presetLoadFailed);
+        });
+
+    @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+}

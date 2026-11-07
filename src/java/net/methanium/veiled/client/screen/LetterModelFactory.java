@@ -23,9 +23,22 @@ final class LetterModelFactory {
     }
 
     static List<LetterModel> build(BookReferenceView reference, PlayerGameView game, GameResultView matchResult) {
+        return build(reference, game, matchResult, reference, null);
+    }
+
+    static List<LetterModel> build(BookReferenceView reference, PlayerGameView game, GameResultView matchResult,
+            BookReferenceView resultReference, net.methanium.veiled.network.view.PublicMatchSettingsView settings) {
         List<LetterModel> result = new ArrayList<>();
         if (game != null) result.add(roleLetter(reference, game));
-        result.add(rosterLetter(reference, game));
+        var roster = rosterLetter(reference, game);
+        if (game != null && settings != null && settings.matchId().equals(game.matchId())) {
+            var paragraphs = new ArrayList<>(roster.paragraphs());
+            for (var entry : settings.entries()) paragraphs.add(new LetterParagraph(List.of(LetterSpan.text(
+                Component.translatable("setting.veiled." + GameSettingText.snakeCase(entry.settingId()))
+                    .append(": ").append(entry.effectiveValue())))));
+            roster = new LetterModel(roster.id(), roster.kind(), paragraphs);
+        }
+        result.add(roster);
         if (game != null && !game.publicDeclarations().isEmpty()) {
             var announcements = game.publicDeclarations().stream()
                 .filter(declaration -> !declaration.titleTranslationKey().equals("splash.veiled.hydra_revealed.title")).toList();
@@ -85,7 +98,7 @@ final class LetterModelFactory {
                     Component.translatable("ability.veiled.hydra_consensus.name")));
             }
         }
-        if (matchResult != null) result.add(summaryLetter(reference, matchResult));
+        if (matchResult != null && resultReference != null) result.add(summaryLetter(resultReference, matchResult));
         return List.copyOf(result);
     }
 

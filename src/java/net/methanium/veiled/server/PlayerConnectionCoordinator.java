@@ -127,7 +127,7 @@ final class PlayerConnectionCoordinator {
         for (ServerPlayer player : manager.server.getPlayerList().getPlayers()) {
             if (!manager.inventoryRestricted(player)) continue;
             GameSession session = manager.session();
-            if (session != null && session.findPlayer(player.getUUID()) != null) {
+            if (manager.matchMutationsAllowed(session) && session.findPlayer(player.getUUID()) != null) {
                 session.host().reconcileMatchInventory(session, player.getUUID());
                 continue;
             }
@@ -189,10 +189,11 @@ final class PlayerConnectionCoordinator {
         synchronizeHands(player);
         manager.voice.synchronize(player);
         manager.tabs.send(player);
+        manager.sendLifecycle(player);
         manager.configuration.publishBookReference(player);
         ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.match.LobbyPresencePayload(manager.waitingPlayerCount()));
         GameSession active = manager.session();
-        if (active == null) {
+        if (!manager.matchMutationsAllowed(active)) {
             prepareLobbyPlayer(player);
             manager.startup.participantConnected(playerId);
             logPlayerInitialized(player);

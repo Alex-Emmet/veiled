@@ -13,7 +13,6 @@ import net.minecraft.client.Minecraft;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.network.payload.photography.CameraExposurePayload;
 import net.methanium.veiled.network.payload.photography.CameraCaptureRejectedPayload;
-import net.methanium.veiled.network.payload.photography.CancelCameraExposurePayload;
 import net.methanium.veiled.network.payload.photography.UploadPhotographPayload;
 
 public final class ClientPhotographCapture {
@@ -186,16 +185,18 @@ public final class ClientPhotographCapture {
 
     private static void cancel(CameraExposurePayload payload, String message) {
         Minecraft.getInstance().execute(() -> {
-            if (Minecraft.getInstance().getConnection() != null) {
-                ClientPlayNetworking.send(new CancelCameraExposurePayload(payload.matchId(), payload.exposureId()));
+            var view = ClientGameState.view();
+            if (Minecraft.getInstance().getConnection() != null && view != null
+                    && view.matchId().equals(payload.matchId())) {
+                net.methanium.veiled.client.photography.ClientCaptureOperations.cancel(payload.matchId(), payload.exposureId());
+                viewClientMessage(message);
             }
-            CameraViewfinderState.exposureFailed(payload);
-            viewClientMessage(message);
         });
     }
 
     public static void viewClientMessage(String translationKey) {
-        var client = net.minecraft.client.Minecraft.getInstance();
-        if (client.player != null) client.player.sendSystemMessage(net.minecraft.network.chat.Component.translatable(translationKey));
+        net.methanium.veiled.client.hud.ClientUiState.showInteractionFeedback(
+            net.minecraft.network.chat.Component.translatable(translationKey),
+            net.methanium.veiled.config.VeiledTicks.seconds(3));
     }
 }

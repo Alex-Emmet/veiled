@@ -39,8 +39,20 @@ public final class VeiledScreen
     private boolean followActiveAction;
     private String rolePickerSearch = "";
     private String selectedPopupAction;
+    private Component popupFeedback;
+    private int popupFeedbackTicks;
 
-    public void popupStateChanged() { selectedPopupAction = null; }
+    public void popupStateChanged() {
+        selectedPopupAction = null;
+        popupFeedback = null;
+        popupFeedbackTicks = 0;
+    }
+
+    public void popupRejected(UUID sessionId, long generation, String translationKey) {
+        if (!menu.matchesPopup(sessionId, generation)) return;
+        popupFeedback = Component.translatable(translationKey);
+        popupFeedbackTicks = Math.toIntExact(net.methanium.veiled.config.VeiledTicks.seconds(3));
+    }
     public VeiledScreen(net.methanium.veiled.server.item.VeiledInventoryMenu menu, Player player, Component title) {
         super(
             menu,
@@ -78,6 +90,20 @@ public final class VeiledScreen
             graphics.text(font, page, layout.x() + (layout.width() - font.width(page)) / 2,
                 layout.y() - font.lineHeight - 1, 0xFFE4D7BA, true);
         }
+        if (popupFeedback != null && popupFeedbackTicks > 0) {
+            int availableWidth = Math.max(1, Math.min(200, width - 16));
+            var lines = font.split(popupFeedback, availableWidth);
+            int textX = Math.max(8, Math.min(layout.x(), width - availableWidth - 8));
+            int textY = layout.y() - lines.size() * font.lineHeight - 4;
+            if (definition.itemKind() == net.methanium.veiled.game.item.ItemKind.DOCUMENT_FOLDER) {
+                textY -= font.lineHeight + 2;
+            }
+            if (textY < 4) textY = layout.y() + 26;
+            for (var line : lines) {
+                graphics.text(font, line, textX, textY, 0xFFFFAA66, true);
+                textY += font.lineHeight;
+            }
+        }
     }
 
     @Override
@@ -86,7 +112,8 @@ public final class VeiledScreen
         actionBarSlots.clear();
 
         VeiledScreenLayout layout = screenLayout();
-        if (net.methanium.veiled.client.ClientBookReferenceState.view() != null) {
+        UUID referenceMatchId = view == null ? null : view.matchId();
+        if (net.methanium.veiled.client.ClientBookReferenceState.viewForMatch(referenceMatchId) != null) {
             addBookAndLettersButton(layout);
         }
 
@@ -113,9 +140,9 @@ public final class VeiledScreen
         if (interaction.rolePickerOpen()) {
             boolean hereticSelection = view.abilities().stream().anyMatch(ability ->
                 ability.instanceId().equals(interaction.activeAbilityId()) && ability.id().equals("heretic_name_role"));
-            var reference = net.methanium.veiled.client.ClientBookReferenceState.view();
+            var reference = net.methanium.veiled.client.ClientBookReferenceState.viewForMatch(view.matchId());
             var availableRoles = (reference == null ? java.util.stream.Stream.<String>empty() : reference.availableRoleIds().stream())
-                .map(net.methanium.veiled.client.ClientBookReferenceState::role)
+                .map(roleId -> net.methanium.veiled.client.ClientBookReferenceState.role(view.matchId(), roleId))
                 .flatMap(java.util.Optional::stream)
                 .filter(role -> !hereticSelection || !role.team().equals("BAD"))
                 .toList();
@@ -184,6 +211,7 @@ public final class VeiledScreen
     protected void containerTick() {
         super.containerTick();
         interaction.tick();
+        if (popupFeedbackTicks > 0 && --popupFeedbackTicks == 0) popupFeedback = null;
     }
 
     private void addBookAndLettersButton(VeiledScreenLayout layout) {
@@ -456,16 +484,13 @@ public final class VeiledScreen
                     if (instanceId != null) {
                         try {
                             sendPopupAction("inspect_item", null, UUID.fromString(instanceId));
+                            return true;
                         } catch (IllegalArgumentException malformed) {
-                            selectedPopupAction = null;
+                            // Cancel inspection and allow ordinary inventory input.
                         }
-                    } else {
-                        selectedPopupAction = null;
                     }
-                } else if (!containsPopup(layout, event.x(), event.y())) {
-                    selectedPopupAction = null;
                 }
-                return true;
+                selectedPopupAction = null;
             }
             if (selectedPopupAction != null && popupRecipientsContain(layout, event.x(), event.y())) {
                 UUID recipient = popupRecipientAt(layout, event.x(), event.y());
@@ -494,39 +519,16 @@ public final class VeiledScreen
                     }
                     return true;
                 }
-                if (selectedPopupAction != null) {
-                    UUID recipient = popupRecipientAt(layout, event.x(), event.y());
-                    if (recipient != null) sendPopupAction(selectedPopupAction, recipient);
-                    else selectedPopupAction = null;
-                    return true;
-                }
+                selectedPopupAction = null;
                 return super.mouseClicked(event, doubleClick);
             }
-            closePopup();
-            return true;
+            selectedPopupAction = null;
         }
         if (screenLayout().actionRail().contains(event.x(), event.y())) {
             return super.mouseClicked(event, doubleClick);
         }
         if (handleDiagramClick(event)) return true;
         return super.mouseClicked(event, doubleClick);
-    }
-
-    @Override
-    public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
-        if (event.key() == com.mojang.blaze3d.platform.InputConstants.KEY_ESCAPE && menu.isPopupOpen()) {
-            closePopup();
-            return true;
-        }
-        return super.keyPressed(event);
-    }
-
-    private void closePopup() {
-        if (menu.popupSessionId() == null) return;
-        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
-            new net.methanium.veiled.network.payload.inventory.CloseItemPopupPayload(
-                menu.containerId, menu.popupSessionId(), menu.popupGeneration()));
-        selectedPopupAction = null;
     }
 
     @Override

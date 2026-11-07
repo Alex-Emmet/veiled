@@ -32,6 +32,7 @@ class PositionControllerTest {
             public void rememberValidPosition(UUID player) {}
             public void clearValidPosition(UUID player) {}
             public void restoreLastValidPosition(UUID player, PositionRegion fallback) { throw new AssertionError(); }
+            public void pullTowardPosition(UUID player, PositionRegion fallback) {}
             public void teleport(UUID player, PositionRegion region) { inside[0] = true; }
         };
         var positions = new PositionController(net.methanium.veiled.config.GameConfigs.standard(), movement,
@@ -74,6 +75,7 @@ class PositionControllerTest {
             public void rememberValidPosition(UUID player) {}
             public void clearValidPosition(UUID player) {}
             public void restoreLastValidPosition(UUID player, PositionRegion fallback) { throw new AssertionError(); }
+            public void pullTowardPosition(UUID player, PositionRegion fallback) {}
             public void teleport(UUID player, PositionRegion region) { teleports[0]++; }
         };
         var positions = new PositionController(net.methanium.veiled.config.GameConfigs.standard(), movement, player -> publications[0]++);
@@ -101,6 +103,7 @@ class PositionControllerTest {
             public void rememberValidPosition(UUID id) {}
             public void clearValidPosition(UUID id) {}
             public void restoreLastValidPosition(UUID id, PositionRegion fallback) { throw new AssertionError("Unexpected hard correction"); }
+            public void pullTowardPosition(UUID id, PositionRegion fallback) {}
             public void teleport(UUID id, PositionRegion target) { teleports[0]++; }
         };
         PositionController positions = new PositionController(session.config(), movement, ignored -> {});
@@ -133,6 +136,7 @@ class PositionControllerTest {
             public void rememberValidPosition(UUID id) {}
             public void clearValidPosition(UUID id) {}
             public void restoreLastValidPosition(UUID id, PositionRegion fallback) { throw new AssertionError("Unexpected hard correction"); }
+            public void pullTowardPosition(UUID id, PositionRegion fallback) {}
             public void teleport(UUID id, PositionRegion target) { inside.add(id); }
         };
         PositionController positions = new PositionController(session.config(), movement, ignored -> publications[0]++);
@@ -168,6 +172,7 @@ class PositionControllerTest {
             public void rememberValidPosition(UUID id) {}
             public void clearValidPosition(UUID id) {}
             public void restoreLastValidPosition(UUID id, PositionRegion fallback) { throw new AssertionError("Unexpected hard correction"); }
+            public void pullTowardPosition(UUID id, PositionRegion fallback) {}
             public void teleport(UUID id, PositionRegion target) { teleported[0] = true; }
         };
         PositionController positions = new PositionController(config, movement, ignored -> {});

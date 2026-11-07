@@ -124,6 +124,9 @@ public final class PhotographyService {
     }
 
     public LensState lensForCamera(UUID cameraId) {
+        if (items.containers().itemAt(items, cameraId, 0) == null) {
+            throw new CameraRejectedException(CameraRejectionReason.NO_LENS);
+        }
         UUID lensId = requireAttachment(cameraId, 0, ItemKind.LENS);
         return requireLens(lensId);
     }
@@ -171,11 +174,17 @@ public final class PhotographyService {
 
     public PendingExposure beginExposure(UUID player, UUID cameraId, double focalLengthMm,
             boolean flash, MatchPhase phase, long tick) {
-        if (phase != MatchPhase.FREE_DAY) throw new IllegalStateException("Photography is unavailable now");
+        if (phase != MatchPhase.FREE_DAY) throw new CameraRejectedException(CameraRejectionReason.PHASE_UNAVAILABLE);
         if (!Double.isFinite(focalLengthMm)) throw new IllegalArgumentException("Invalid focal length");
         CameraState camera = requireCamera(cameraId);
         requireHeld(cameraId, player, ItemKind.CAMERA);
-        if (pendingByCamera.containsKey(cameraId)) throw new IllegalStateException("Camera already has a pending exposure");
+        if (pendingByCamera.containsKey(cameraId)) throw new CameraRejectedException(CameraRejectionReason.EXPOSURE_PENDING);
+        if (items.containers().itemAt(items, cameraId, 0) == null) {
+            throw new CameraRejectedException(CameraRejectionReason.NO_LENS);
+        }
+        if (items.containers().itemAt(items, cameraId, 1) == null) {
+            throw new CameraRejectedException(CameraRejectionReason.NO_FILM);
+        }
         UUID lensId = requireAttachment(cameraId, 0, ItemKind.LENS);
         UUID filmId = requireAttachment(cameraId, 1, null);
         UUID flashbulbId = items.containers().itemAt(items, cameraId, 2);
@@ -183,12 +192,10 @@ public final class PhotographyService {
         FilmState film = requireFilm(filmId);
         requireContained(cameraId, filmId, 1, film.type() == FilmState.Type.BLACK_AND_WHITE
             ? ItemKind.FILM_BW : ItemKind.FILM_COLOR);
-        if (film.remainingExposures() == 0) throw new IllegalStateException("Film is exhausted");
-        if (flash && flashbulbId == null) throw new IllegalStateException("No flashbulb is installed");
+        if (film.remainingExposures() == 0) throw new CameraRejectedException(CameraRejectionReason.FILM_EXHAUSTED);
+        if (flash && flashbulbId == null) throw new CameraRejectedException(CameraRejectionReason.NO_FLASH);
         if (flash) {
             requireContained(cameraId, flashbulbId, 2, ItemKind.FLASHBULB);
-            var bulb = items.require(flashbulbId);
-            if (bulb.remainingUses() == 0) throw new IllegalStateException("Flashbulb is exhausted");
         }
         double focal = lens.clamp(focalLengthMm);
         cameras.put(cameraId, new CameraState(cameraId, focal));

@@ -2,9 +2,9 @@ package net.methanium.veiled.client.screen;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
+import net.methanium.veiled.client.ClientSetupSnapshotState;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.methanium.veiled.client.ClientMatchSetupState;
-import net.methanium.veiled.client.ClientRosterSetupState;
 import net.methanium.veiled.network.payload.cartography.*;
 import net.methanium.veiled.network.payload.documents.*;
 import net.methanium.veiled.network.payload.gameplay.*;
@@ -24,10 +24,17 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
 
 public final class MatchSetupScreen extends Screen implements MatchSetupViewConsumer, MatchSetupOwnedScreen {
-    private boolean requestedInitialSnapshot;
+    private static final int SNAPSHOT_TIMEOUT_TICKS = 100;
+    private static final int MAX_SNAPSHOT_ATTEMPTS = 3;
+    private UUID pendingSnapshotRequest;
+    private int snapshotWaitTicks;
+    private int snapshotAttempts;
+    private boolean snapshotLoaded;
+    private Component snapshotError;
     private boolean awaitingSnapshot = true;
     private boolean starting;
     private boolean selectingMap, selectingPreset, managingParticipants;
+    private boolean selectingMatchPreset;
     private String pendingMapId;
     private final VerticalScrollState scroll = new VerticalScrollState();
     private final List<Label> labels = new ArrayList<>();
@@ -44,16 +51,48 @@ public final class MatchSetupScreen extends Screen implements MatchSetupViewCons
     }
     @Override public void tick() {
         super.tick();
-        if (!requestedInitialSnapshot) {
-            requestedInitialSnapshot = true;
-            ClientPlayNetworking.send(new RequestMatchSetupPayload());
+        if (!awaitingSnapshot) return;
+        if (pendingSnapshotRequest == null) {
+            requestSnapshot();
+            return;
         }
+        if (++snapshotWaitTicks < SNAPSHOT_TIMEOUT_TICKS) return;
+        if (snapshotAttempts < MAX_SNAPSHOT_ATTEMPTS) requestSnapshot();
+        else snapshotFailed(pendingSnapshotRequest, Component.translatable("error.veiled.setup.timeout"));
     }
-    public void snapshotReceived(boolean changed) {
-        if (!requestedInitialSnapshot) return;
+
+    private void requestSnapshot() {
+        pendingSnapshotRequest = UUID.randomUUID();
+        snapshotWaitTicks = 0;
+        snapshotAttempts++;
+        ClientPlayNetworking.send(new RequestMatchSetupPayload(pendingSnapshotRequest));
+    }
+
+    public void snapshotReceived(UUID requestId, boolean changed) {
+        boolean directResponse = requestId.equals(pendingSnapshotRequest);
+        if (!directResponse && !requestId.equals(SetupSnapshotPayload.PUSH)) return;
         boolean wasWaiting = awaitingSnapshot;
+        if (directResponse || awaitingSnapshot) {
+            pendingSnapshotRequest = null;
+            awaitingSnapshot = false;
+            snapshotLoaded = true;
+            snapshotError = null;
+        }
+        if (snapshotLoaded && (directResponse || changed || wasWaiting)) refreshFromMatchSetup();
+    }
+
+    public void snapshotFailed(UUID requestId, Component error) {
+        if (!requestId.equals(pendingSnapshotRequest)) return;
+        pendingSnapshotRequest = null;
         awaitingSnapshot = false;
-        if (wasWaiting || changed) refreshFromMatchSetup();
+        snapshotLoaded = false;
+        snapshotError = error;
+        refreshFromMatchSetup();
+    }
+
+    private net.methanium.veiled.network.view.MatchSetupView setupView() {
+        var snapshot = ClientSetupSnapshotState.current();
+        return snapshot == null ? null : snapshot.matchSetup();
     }
     public void startRejected() { starting = false; refreshFromMatchSetup(); }
     @Override public void refreshFromMatchSetup() { clearWidgets(); init(); }
@@ -62,16 +101,26 @@ public final class MatchSetupScreen extends Screen implements MatchSetupViewCons
     @Override protected void init() {
         labels.clear();
         int x = SetupLayout.left(width), w = SetupLayout.contentWidth(width), footer = SetupLayout.footerY(height);
-        var view = ClientMatchSetupState.view();
+        var view = setupView();
         Button start = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.match_setup.start"), ignored -> {
-            var current = ClientMatchSetupState.view();
-            if (awaitingSnapshot || starting || current == null || !current.ready()) return;
-            starting = true; refreshFromMatchSetup(); ClientPlayNetworking.send(new StartMatchPayload());
+            var current = setupView();
+            if (!snapshotLoaded || awaitingSnapshot || starting || current == null || !current.ready()) return;
+            starting = true; refreshFromMatchSetup();
+            ClientPlayNetworking.send(new StartMatchPayload(ClientSetupSnapshotState.current().revision()));
         }).bounds(x, footer, (w - 6) * 2 / 3, 20).build());
-        start.active = !awaitingSnapshot && !starting && view != null && view.ready();
+        start.active = snapshotLoaded && !awaitingSnapshot && !starting && view != null && view.ready();
         addRenderableWidget(Button.builder(Component.translatable("gui.close"), ignored -> onClose())
             .bounds(x + (w - 6) * 2 / 3 + 6, footer, w - (w - 6) * 2 / 3 - 6, 20).build());
-        if (view == null || awaitingSnapshot) return;
+        if (snapshotError != null) addRenderableWidget(Button.builder(Component.translatable("screen.veiled.setup.retry"), ignored -> {
+            snapshotError = null;
+            snapshotAttempts = 0;
+            snapshotWaitTicks = 0;
+            pendingSnapshotRequest = null;
+            awaitingSnapshot = true;
+            snapshotLoaded = false;
+            refreshFromMatchSetup();
+        }).bounds(x, Math.min(footer - 26, 46 + font.split(snapshotError, w).size() * (font.lineHeight + 2)), w, 20).build());
+        if (!snapshotLoaded || view == null || awaitingSnapshot) return;
         y = 30 - scroll.offset();
         sectionHeader(SetupSection.PARTICIPANTS);
         label(Component.translatable("screen.veiled.setup.players_summary", view.roster().playerCount(),
@@ -128,7 +177,10 @@ public final class MatchSetupScreen extends Screen implements MatchSetupViewCons
         action(Component.translatable("screen.veiled.setup.choose_preset"), () -> {
             selectingPreset = !selectingPreset; refreshFromMatchSetup();
         });
-        var roster = ClientRosterSetupState.view();
+        var roster = ClientSetupSnapshotState.current().rosterSetup();
+        if (preset != null && roster.presets().stream().anyMatch(option -> option.id().equals(preset)
+                && !option.supportsCurrentPlayerCount()))
+            label(Component.translatable("error.veiled.roster.preset_player_count_unsupported", preset, roster.playerCount()), 0xFFFF5555);
         if (selectingPreset && roster != null) for (var option : roster.presets()) {
             Button choice = action(presetName(option.id()), () -> ClientPlayNetworking.send(new ApplyRosterPresetPayload(option.id())));
             choice.active = option.supportsCurrentPlayerCount();
@@ -143,6 +195,30 @@ public final class MatchSetupScreen extends Screen implements MatchSetupViewCons
         action(Component.translatable("screen.veiled.setup.edit_roles"), () -> minecraft.gui.setScreen(new RosterSetupScreen(this)));
         y += 8;
         sectionHeader(SetupSection.SETTINGS);
+        action(Component.translatable("screen.veiled.setup.match_preset"), () -> {
+            selectingMatchPreset = !selectingMatchPreset;
+            refreshFromMatchSetup();
+        });
+        if (selectingMatchPreset) {
+            label(Component.translatable("screen.veiled.setup.match_preset_help"), 0xFFAAAAAA);
+            if (ClientSetupSnapshotState.current().matchPresetLoadFailed())
+                label(Component.translatable("screen.veiled.setup.match_presets_unavailable"), 0xFFFF6666);
+            if (ClientSetupSnapshotState.current().matchPresets().isEmpty())
+                label(Component.translatable("screen.veiled.setup.no_match_presets"), 0xFFAAAAAA);
+            for (var option : ClientSetupSnapshotState.current().matchPresets()) {
+                var choice = action(Component.literal(option.id()), () -> ClientPlayNetworking.send(new ApplyMatchPresetPayload(option.id())));
+                choice.active = option.applicable();
+                Component tooltip = Component.translatable("screen.veiled.setup.match_preset_details", option.rosterPresetId(),
+                    option.mapId() == null ? Component.translatable("screen.veiled.setup.preserve_map") : Component.literal(option.mapId()));
+                for (var change : option.changes()) {
+                    tooltip = tooltip.copy().append("\n").append(Component.translatable("setting.veiled." + change.settingId()))
+                        .append(": ").append(change.currentValue()).append(" → ").append(change.proposedValue());
+                }
+                if (!option.applicable()) tooltip = tooltip.copy().append("\n")
+                    .append(Component.translatable(option.errorKey()));
+                choice.setTooltip(Tooltip.create(tooltip));
+            }
+        }
         label(Component.translatable("setting.veiled.locator_bar_mode").append(": ")
             .append(locatorLabel(view.locatorBarMode())), 0xFFFFFFFF);
         label(Component.translatable("screen.veiled.locator_bar.map_default", locatorLabel(view.defaultLocatorBarMode())), 0xFFAAAAAA);
@@ -182,13 +258,13 @@ public final class MatchSetupScreen extends Screen implements MatchSetupViewCons
 
     public void showMaps() {
         selectingMap = true;
-        pendingMapId = ClientMatchSetupState.view() == null ? null : ClientMatchSetupState.view().selectedMapId();
+        pendingMapId = setupView() == null ? null : setupView().selectedMapId();
         scroll.clamp(0, 0); refreshFromMatchSetup();
     }
     public void showParticipants() { managingParticipants = true; scroll.clamp(0, 0); refreshFromMatchSetup(); }
     public void showPresets() { selectingPreset = true; scroll.clamp(0, 0); refreshFromMatchSetup(); }
     private void chooseMap(String id) {
-        var view = ClientMatchSetupState.view();
+        var view = setupView();
         if (view == null || id == null) return;
         MatchSetupMapView chosen = view.maps().stream().filter(map -> map.id().equals(id)).findFirst().orElse(null);
         if (chosen == null) return;
@@ -214,7 +290,7 @@ public final class MatchSetupScreen extends Screen implements MatchSetupViewCons
                 net.methanium.veiled.network.view.SetupIssueDestination.PRESET_SELECTION);
             case SETTINGS -> List.of(net.methanium.veiled.network.view.SetupIssueDestination.GAME_SETTING);
         };
-        var issues = ClientMatchSetupState.view().issues().stream().filter(issue -> destinations.contains(issue.destination())).toList();
+        var issues = setupView().issues().stream().filter(issue -> destinations.contains(issue.destination())).toList();
         label(Component.translatable("screen.veiled.setup.section_title." + section.name().toLowerCase(java.util.Locale.ROOT))
             .withStyle(net.minecraft.ChatFormatting.GOLD), 0xFFFFFFFF);
         if (!issues.isEmpty()) label(Component.translatable("screen.veiled.setup.issue_summary",
@@ -229,7 +305,7 @@ public final class MatchSetupScreen extends Screen implements MatchSetupViewCons
         return button;
     }
     private MatchSetupIssueView firstIssue() {
-        var view = ClientMatchSetupState.view();
+        var view = setupView();
         return view == null ? null : view.issues().stream().sorted(java.util.Comparator.comparing(
             (MatchSetupIssueView issue) -> issue.severity() != IssueSeverity.ERROR)
             .thenComparing(issue -> !SetupIssueNavigation.canOpen(issue))).findFirst().orElse(null);
@@ -244,8 +320,13 @@ public final class MatchSetupScreen extends Screen implements MatchSetupViewCons
         super.extractRenderState(graphics, mouseX, mouseY, delta);
         VeiledScreenText.title(graphics, font, title, width);
         int x = SetupLayout.left(width), w = SetupLayout.contentWidth(width);
-        if (awaitingSnapshot || ClientMatchSetupState.view() == null) {
-            graphics.text(font, Component.translatable("screen.veiled.setup.loading"), x, 40, 0xFFAAAAAA, false); return;
+        if (!snapshotLoaded || awaitingSnapshot || setupView() == null) {
+            int lineY = 40;
+            for (var line : font.split(snapshotError == null ? Component.translatable("screen.veiled.setup.loading") : snapshotError, w)) {
+                graphics.text(font, line, x, lineY, snapshotError == null ? 0xFFAAAAAA : 0xFFFF5555, false);
+                lineY += font.lineHeight + 2;
+            }
+            return;
         }
         if (bottom() > 30) {
             graphics.enableScissor(x, 30, x + w, bottom());
@@ -261,7 +342,7 @@ public final class MatchSetupScreen extends Screen implements MatchSetupViewCons
             }
             graphics.disableScissor();
         }
-        var view = ClientMatchSetupState.view();
+        var view = setupView();
         boolean ready = view.ready();
         boolean warnings = view.issues().stream().anyMatch(issue -> issue.severity() == IssueSeverity.WARNING);
         String statusKey = !ready ? "screen.veiled.setup.cannot_start"

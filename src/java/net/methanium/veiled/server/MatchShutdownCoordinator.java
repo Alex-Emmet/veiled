@@ -19,6 +19,52 @@ final class MatchShutdownCoordinator {
     int finishRetryFailures;
     long finishRetryNotBeforeTick;
     private boolean waitingPublicationPending;
+    private PendingTermination pendingTermination;
+    ShutdownFaultInjector faultInjector = stage -> {};
+
+    @FunctionalInterface
+    interface ShutdownFaultInjector { void before(MatchShutdownStage stage); }
+
+    private static final class PendingTermination {
+        final GameSession session;
+        MatchShutdownStage stage = MatchShutdownStage.SESSION_RELEASE;
+        DetachedMatchCleanup detachedCleanup;
+        String lastFailure;
+
+        PendingTermination(GameSession session) { this.session = session; }
+    }
+
+    void requestTermination(GameSession session) {
+        if (manager.session() != session) return;
+        if (pendingTermination != null && pendingTermination.session != session)
+            throw new IllegalStateException("Another match already owns termination state");
+        if (pendingTermination == null) pendingTermination = new PendingTermination(session);
+    }
+
+    boolean terminationRequested(GameSession session) {
+        return pendingTermination != null && pendingTermination.session.matchId().equals(session.matchId());
+    }
+
+    void requireNoTermination() {
+        if (pendingTermination != null) throw new IllegalStateException("Match termination remains pending");
+    }
+
+    void tickTermination(long tick) {
+        var active = manager.session();
+        if (active != null && active.phase() == net.methanium.veiled.game.MatchPhase.GAME_END
+                && !active.finished() && !terminationRequested(active)) {
+            active.tick(tick);
+        }
+        if (active != null && (active.finished() || terminationRequested(active))) tryFinishAutomatically(active, tick);
+        retryWaitingPublication();
+    }
+
+    java.util.Optional<MatchTerminationStatus> terminationStatus() {
+        if (pendingTermination == null) return java.util.Optional.empty();
+        return java.util.Optional.of(new MatchTerminationStatus(pendingTermination.session.matchId(),
+            pendingTermination.stage, finishRetryFailures,
+            Math.max(0, finishRetryNotBeforeTick - manager.server.getTickCount()), pendingTermination.lastFailure));
+    }
     static final class PendingDetachedCleanup {
         private final DetachedMatchCleanup cleanup;
         private final long queuedAtTick;
@@ -37,6 +83,7 @@ final class MatchShutdownCoordinator {
         private final MatchId matchId;
         private final GameSession session;
         private final RuntimeMap runtimeMap;
+        private final MatchStartupCoordinator.ActiveMatch activated;
         private final long queuedAtTick;
         private int failures;
         private long nextAttemptTick;
@@ -44,10 +91,11 @@ final class MatchShutdownCoordinator {
         private String lastFailure;
 
         private PendingFailedStartCleanup(MatchId matchId, GameSession session, RuntimeMap runtimeMap,
-                long queuedAtTick) {
+                long queuedAtTick, MatchStartupCoordinator.ActiveMatch activated) {
             this.matchId = matchId;
             this.session = session;
             this.runtimeMap = runtimeMap;
+            this.activated = activated;
             this.queuedAtTick = queuedAtTick;
             this.nextAttemptTick = queuedAtTick + RetryPolicy.FAILED_START_INITIAL_TICKS;
         }
@@ -56,10 +104,13 @@ final class MatchShutdownCoordinator {
 
     MatchShutdownCoordinator(GameManager manager) { this.manager = manager; }
 
-    RuntimeException cleanupFailedStart(MatchId matchId, GameSession session, RuntimeMap runtime, long tick) {
+    RuntimeException cleanupFailedStart(MatchId matchId, GameSession session, RuntimeMap runtime, long tick,
+            MatchStartupCoordinator.ActiveMatch activated) {
         if (runtime == null) return null;
-        PendingFailedStartCleanup pending = new PendingFailedStartCleanup(matchId, session, runtime, tick);
+        PendingFailedStartCleanup pending = new PendingFailedStartCleanup(matchId, session, runtime, tick, activated);
+        pendingFailedStartCleanup = pending;
         FailedStartCleanupAttempt attempt = attemptFailedStartCleanup(pending);
+        if (attempt.complete()) pendingFailedStartCleanup = null;
         if (!attempt.complete()) {
             pending.failures = 1;
             pending.nextAttemptTick = tick + RetryPolicy.failedStartDelay(pending.failures);
@@ -76,35 +127,58 @@ final class MatchShutdownCoordinator {
     void finishSession(GameSession finished) {
         MatchStartupCoordinator.ActiveMatch active = manager.startup.activeMatch;
         if (active == null || active.session() != finished) return;
-        MatchShutdownStage stage = MatchShutdownStage.SESSION_RELEASE;
+        requestTermination(finished);
+        PendingTermination pending = pendingTermination;
         try {
-        ShutdownProgress progress = finished.attemptShutdown();
-        if (!progress.worldReleaseReady()) {
-            RuntimeException failure = progress.worldFailure();
-            if (failure == null) failure = new IllegalStateException("Match is not ready for world release");
-            if (progress.ancillaryFailure() != null) failure.addSuppressed(progress.ancillaryFailure());
-            throw failure;
-        }
-        DetachedMatchCleanup detached = finished.detachedShutdownCleanup();
-        stage = MatchShutdownStage.OBSERVER_EVACUATION;
-        manager.observerCoordinator.evacuateMatch(finished.matchId());
-        stage = MatchShutdownStage.PORTAL_RELEASE;
-        if (active.portalStates() != null) active.portalStates().release();
-        if (active.portalAccess() != null) active.portalAccess().release();
-        stage = MatchShutdownStage.LOCATOR_RESTORE;
-        manager.locatorPolicy.restore(active.runtimeMap().level());
-        stage = MatchShutdownStage.WORLD_RELEASE;
-        manager.worldHost.release(active.runtimeMap());
-        manager.startup.activeMatch = null;
-        waitingPublicationPending = true;
-        stage = MatchShutdownStage.LOBBY_PUBLICATION;
-        publishWaitingState();
-        stage = MatchShutdownStage.COMPLETE;
-        queueOrCompleteDetachedCleanup(detached, manager.server.getTickCount());
-        manager.verifyWaitingOwnership("match-finished");
+            while (pending.stage != MatchShutdownStage.COMPLETE) {
+                faultInjector.before(pending.stage);
+                switch (pending.stage) {
+                    case SESSION_RELEASE -> {
+                        ShutdownProgress progress = finished.attemptShutdown();
+                        if (!progress.worldReleaseReady()) {
+                            RuntimeException failure = progress.worldFailure();
+                            if (failure == null) failure = new IllegalStateException("Match is not ready for world release");
+                            if (progress.ancillaryFailure() != null) failure.addSuppressed(progress.ancillaryFailure());
+                            throw failure;
+                        }
+                        pending.detachedCleanup = finished.detachedShutdownCleanup();
+                        pending.stage = MatchShutdownStage.OBSERVER_EVACUATION;
+                    }
+                    case OBSERVER_EVACUATION -> {
+                        manager.observerCoordinator.evacuateMatch(finished.matchId());
+                        pending.stage = MatchShutdownStage.PORTAL_RELEASE;
+                    }
+                    case PORTAL_RELEASE -> {
+                        if (active.portalStates() != null) active.portalStates().release();
+                        if (active.portalAccess() != null) active.portalAccess().release();
+                        pending.stage = MatchShutdownStage.LOCATOR_RESTORE;
+                    }
+                    case LOCATOR_RESTORE -> {
+                        manager.locatorPolicy.restore(active.runtimeMap().level());
+                        pending.stage = MatchShutdownStage.WORLD_RELEASE;
+                    }
+                    case WORLD_RELEASE -> {
+                        manager.worldHost.release(active.runtimeMap());
+                        pending.stage = MatchShutdownStage.LOBBY_PUBLICATION;
+                    }
+                    case LOBBY_PUBLICATION -> {
+                        // Retain the session until detached cleanup has an owner.
+                        queueOrCompleteDetachedCleanup(pending.detachedCleanup, manager.server.getTickCount());
+                        manager.startup.activeMatch = null;
+                        manager.recordEndedMatch(finished.matchId().value());
+                        waitingPublicationPending = true;
+                        pending.stage = MatchShutdownStage.COMPLETE;
+                        pendingTermination = null;
+                        publishWaitingState();
+                        manager.verifyWaitingOwnership("match-finished");
+                    }
+                    case COMPLETE -> { }
+                }
+            }
         } catch (RuntimeException failure) {
+            pending.lastFailure = summarizeFailure(failure);
             net.methanium.veiled.Veiled.LOGGER.error("Match {} shutdown failed at stage {}",
-                finished.matchId(), stage, failure);
+                finished.matchId(), pending.stage, failure);
             throw failure;
         }
     }
@@ -121,6 +195,11 @@ final class MatchShutdownCoordinator {
 
     void retryWaitingPublication() {
         if (!waitingPublicationPending) return;
+        if (pendingFailedStartCleanup != null) return;
+        if (manager.session() != null || manager.startup.pendingMatchStart != null) {
+            waitingPublicationPending = false;
+            return;
+        }
         try {
             publishWaitingState();
         } catch (RuntimeException failure) {
@@ -144,27 +223,30 @@ final class MatchShutdownCoordinator {
 
     FailedStartCleanupAttempt attemptFailedStartCleanup(PendingFailedStartCleanup pending) {
         RuntimeException failure = null;
-        ShutdownProgress shutdown = null;
-        if (pending.session != null) {
-            shutdown = pending.session.attemptShutdown();
-            failure = appendFailure(failure, shutdown.worldFailure());
-            if (!shutdown.worldReleaseReady()) {
-                failure = appendFailure(failure, shutdown.ancillaryFailure());
-                if (failure == null) failure = new IllegalStateException(
-                    "Failed-start session is not ready for world release");
-                return new FailedStartCleanupAttempt(false, failure);
-            }
-        }
-        DetachedMatchCleanup detached = pending.session == null ? null : pending.session.detachedShutdownCleanup();
         try {
+            if (pending.session != null) {
+                ShutdownProgress shutdown = pending.session.attemptShutdown();
+                failure = appendFailure(failure, shutdown.worldFailure());
+                if (!shutdown.worldReleaseReady()) {
+                    failure = appendFailure(failure, shutdown.ancillaryFailure());
+                    if (failure == null) failure = new IllegalStateException(
+                        "Failed-start session is not ready for world release");
+                    return new FailedStartCleanupAttempt(false, failure);
+                }
+            }
+            DetachedMatchCleanup detached = pending.session == null ? null : pending.session.detachedShutdownCleanup();
             manager.observerCoordinator.evacuateMatch(pending.matchId);
+            if (pending.activated != null) {
+                if (pending.activated.portalStates() != null) pending.activated.portalStates().release();
+                if (pending.activated.portalAccess() != null) pending.activated.portalAccess().release();
+            }
             manager.locatorPolicy.restore(pending.runtimeMap.level());
             manager.worldHost.release(pending.runtimeMap);
+            if (detached != null) queueOrCompleteDetachedCleanup(detached, manager.server.getTickCount());
+            return new FailedStartCleanupAttempt(true, failure);
         } catch (RuntimeException exception) {
             return new FailedStartCleanupAttempt(false, appendFailure(failure, exception));
         }
-        if (detached != null) queueOrCompleteDetachedCleanup(detached, manager.server.getTickCount());
-        return new FailedStartCleanupAttempt(true, failure);
     }
 
     void retryFailedStartCleanup(long tick) {
@@ -276,6 +358,11 @@ final class MatchShutdownCoordinator {
     int retryCleanupNow() {
         int attempted = 0;
         long tick = manager.server.getTickCount();
+        if (pendingTermination != null) {
+            finishRetryNotBeforeTick = tick;
+            tickTermination(tick);
+            attempted++;
+        }
         if (pendingFailedStartCleanup != null) {
             pendingFailedStartCleanup.nextAttemptTick = tick;
             retryFailedStartCleanup(tick);
@@ -307,16 +394,19 @@ final class MatchShutdownCoordinator {
         }
         GameSession active = manager.session();
         if (active == null) return false;
-        finishSession(active);
+        requestTermination(active);
+        tryFinishAutomatically(active, manager.server.getTickCount());
         return true;
     }
 
     int pendingDetachedCleanupCount() { return pendingDetachedCleanups.size(); }
+    boolean waitingPublicationPending() { return waitingPublicationPending; }
 
     void shutdown() {
         RuntimeException failure = null;
         try {
             stopGame();
+            if (manager.session() != null) finishSession(manager.session());
             if (manager.startup.pendingMatchStart != null) {
                 manager.startup.finishPendingMatchStart(manager.server.getTickCount());
             }

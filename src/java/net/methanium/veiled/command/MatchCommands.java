@@ -24,7 +24,6 @@ final class MatchCommands {
                 var source = context.getSource();
                 var player = source.getPlayerOrException();
                 var manager = manager(source);
-                manager.sendSetupSnapshot(player);
                 net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
                     new net.methanium.veiled.network.payload.setup.MatchSetupPayload(manager.matchSetupView(), true));
             })));

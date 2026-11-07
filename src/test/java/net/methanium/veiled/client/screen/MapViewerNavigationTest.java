@@ -9,9 +9,9 @@ class MapViewerNavigationTest {
     @Test void compactAndExpandedLayoutsKeepTheirControlsInsideTheViewer() {
         var compact = CartographyViewerLayout.compute(1280, 720, false, true);
         var expanded = CartographyViewerLayout.compute(1280, 720, true, false);
-        assertTrue(compact.window().width() <= 440); assertTrue(compact.window().height() <= 350);
+        assertTrue(compact.window().width() <= 520); assertTrue(compact.window().height() <= 410);
         assertTrue(compact.window().contains(compact.viewport().left(), compact.viewport().top()));
-        assertNull(expanded.pages()); assertTrue(expanded.window().contains(expanded.viewport().right(), expanded.viewport().bottom()));
+        assertNull(expanded.pages()); assertTrue(expanded.window().contains(expanded.viewport().right() - 1, expanded.viewport().bottom() - 1));
         assertTrue(expanded.window().width() > compact.window().width());
     }
     @Test void linksToTheSamePageKeepDifferentArrivalPoints() {

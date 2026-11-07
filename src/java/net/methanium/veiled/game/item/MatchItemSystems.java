@@ -38,6 +38,7 @@ public final class MatchItemSystems {
     private final PhotographyService photography;
     private final ShopFulfillmentService fulfillment;
     private final Map<Integer, MorningItemResult> mornings = new HashMap<>();
+    private final Map<Integer, Map<UUID, MatchItem>> preparedMornings = new HashMap<>();
     private boolean closed;
 
     public MatchItemSystems(UUID matchId, EconomyConfig economy, int participantCount, Set<UUID> participants,
@@ -81,18 +82,17 @@ public final class MatchItemSystems {
         MorningItemResult previous = mornings.get(day);
         if (previous != null) return previous;
         ShopService.Settlement settlement = shop.settleMorning(day, income);
-        List<MatchItem> deliveries = new ArrayList<>();
+        Map<UUID, MatchItem> prepared = preparedMornings.computeIfAbsent(day, ignored -> new HashMap<>());
         for (var order : settlement.deliveries()) {
-            try {
-                MatchItem item = fulfillment.prepare(order, tick);
-                shop.markPrepared(order.id());
-                deliveries.add(item);
-            } catch (RuntimeException failure) {
-                net.methanium.veiled.Veiled.LOGGER.error("Could not prepare shop order {}", order.id(), failure);
-            }
+            MatchItem item = fulfillment.prepare(order, tick);
+            shop.markPrepared(order.id());
+            prepared.put(order.id(), item);
         }
         incomeBonuses.entrySet().stream().sorted(Map.Entry.comparingByKey())
             .forEach(entry -> income.payForDay(entry.getKey(), day, entry.getValue()));
+        List<MatchItem> deliveries = settlement.deliveries().stream()
+            .map(order -> prepared.get(order.id())).filter(java.util.Objects::nonNull)
+            .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
         deliveries.addAll(mail.deliverMorning(day, tick));
         MorningItemResult result = new MorningItemResult(day, deliveries, settlement.refunds());
         mornings.put(day, result);
@@ -106,6 +106,7 @@ public final class MatchItemSystems {
         operations.close();
         photography.cancelAllExposures();
         mornings.clear();
+        preparedMornings.clear();
     }
 
     public List<MatchItem> retryShopPreparation(long tick) {

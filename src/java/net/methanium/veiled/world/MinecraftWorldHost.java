@@ -663,10 +663,11 @@ public final class MinecraftWorldHost implements WorldHost {
         cancelPreparation(runtimeMap);
         net.methanium.veiled.acoustic.AcousticRuntime.release(runtimeMap.level());
         backend.deleteWorld(lease.id());
-        leases.remove(lease.id(), lease);
         net.methanium.veiled.map.EditorWorldMutationTracker.runtimeReleased(runtimeMap);
         if (lease.purpose() == WorldPurpose.MATCH) net.methanium.veiled.voice.VeiledVoiceRouting.clear();
         if (lease.purpose() == WorldPurpose.EDIT) templateEditors.remove(lease.templateId(), lease.owner());
+        // Keep the lease until all release bookkeeping succeeds. Backend deletion is retryable.
+        leases.remove(lease.id(), lease);
     }
 
     @Override

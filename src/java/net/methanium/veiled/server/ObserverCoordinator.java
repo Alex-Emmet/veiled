@@ -25,6 +25,7 @@ final class ObserverCoordinator {
     ObserverCoordinator(GameManager manager) { this.manager = manager; }
 
     void observe(ServerPlayer player, ObserverMode mode) {
+        manager.requireSession();
         ObserverAccessPolicy.validate(manager.session(), player.getUUID(), mode,
             VeiledPermissions.canAdminister(player.createCommandSourceStack()));
         var active = manager.startup.activeMatch;
@@ -127,11 +128,23 @@ final class ObserverCoordinator {
             var player = manager.server.getPlayerList().getPlayer(entry.getKey());
             if (player == null) { evacuating.remove(entry.getKey()); manager.visibility().prepared(entry.getKey()); continue; }
             try { evacuate(player); }
-            catch (RuntimeException exception) { failure = MatchShutdownCoordinator.appendFailure(failure, exception); }
+            catch (RuntimeException exception) {
+                net.methanium.veiled.Veiled.LOGGER.warn("Observer evacuation failed for match {}, player {}, dimension {}",
+                    match, player.getUUID(), player.level().dimension().identifier(), exception);
+                failure = MatchShutdownCoordinator.appendFailure(failure, exception);
+            }
         }
         changed();
         if (failure != null) throw failure;
         if (evacuating.containsValue(match)) throw new IllegalStateException("Observer evacuation remains pending");
+    }
+
+    List<GameManager.EvacuationStatus> pendingEvacuations() {
+        return evacuating.entrySet().stream().map(entry -> {
+            var player = manager.server.getPlayerList().getPlayer(entry.getKey());
+            return new GameManager.EvacuationStatus(entry.getKey(), entry.getValue(),
+                player == null ? "" : player.level().dimension().identifier().toString(), player != null);
+        }).toList();
     }
 
     List<ServerPlayer> players(ObserverMode mode) {

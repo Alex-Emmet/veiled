@@ -12,7 +12,7 @@ import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 
 public final class MapViewerScreen extends Screen {
-    private final LetterPaperRenderer paper = new LetterPaperRenderer();
+    private final MapPaperRenderer paper = new MapPaperRenderer();
     private final Map<String, MapCanvasTransform> transforms = new HashMap<>();
     private final Deque<String> history = new ArrayDeque<>();
     private final CartographyViewSource source;
@@ -63,8 +63,13 @@ public final class MapViewerScreen extends Screen {
     }
 
     @Override protected void init() {
-        layout = CartographyViewerLayout.compute(width, height, expanded, showPages);
         if (!source.available()) { onClose(); return; }
+        if (pageId == null) {
+            pageId = source.initialPageId();
+            if (pageId == null || book().page(pageId) == null) pageId = book().basePageId();
+            if (worldPosition() != null) locate(false);
+        }
+        layout = CartographyViewerLayout.compute(width, height, expanded, showPages).fitPage(page().width(), page().height());
         var nextViewport = viewport();
         if (previousViewport != null) {
             double dx = (nextViewport.left() + nextViewport.right() - previousViewport.left() - previousViewport.right()) / 2.0;
@@ -72,16 +77,12 @@ public final class MapViewerScreen extends Screen {
             transforms.replaceAll((id, saved) -> saved.pan(dx, dy));
         }
         previousViewport = nextViewport;
-        if (pageId == null) {
-            pageId = source.initialPageId();
-            if (pageId == null || book().page(pageId) == null) pageId = book().basePageId();
-            if (worldPosition() != null) locate(false);
-        }
         var window = layout.window();
-        int footerWidth = Math.min(56, (window.width() - 28) / 4), locateWidth = Math.min(104, (window.width() - 28) / 3), fitWidth = locateWidth;
+        int footerWidth = Math.min(56, (window.width() - 28) / 6);
+        int locateWidth = Math.min(104, (window.width() - 28 - footerWidth * 2) / 2), fitWidth = locateWidth;
         backButton = button("screen.veiled.map.back", window.left() + 8, window.bottom() - 26, footerWidth, () -> { if (!history.isEmpty()) openPage(history.pop(), null, false); });
         backButton.active = !history.isEmpty();
-        button("screen.veiled.map.locate", window.left() + (window.width() - locateWidth) / 2, window.bottom() - 26, locateWidth, () -> locate(true)).active = showPlayerMarker();
+        button("screen.veiled.map.locate", window.left() + 16 + footerWidth * 2, window.bottom() - 26, locateWidth, () -> locate(true)).active = showPlayerMarker();
         button("screen.veiled.map.fit", window.right() - 8 - fitWidth, window.bottom() - 26, fitWidth, () -> transforms.put(pageId, fit()));
         button("gui.veiled.back", window.right() - 80, window.top() + 6, 72, this::onClose);
         button("screen.veiled.map.pages", window.left() + 8, window.top() + 6, Math.max(40, Math.min(120, window.width() - 194)), () -> { showPages = !showPages; rebuildWidgets(); });
@@ -113,11 +114,13 @@ public final class MapViewerScreen extends Screen {
     }
     private void toggleExpanded() {
         var old = viewport();
+        double oldFitScale = fit().scale();
         var center = transform().toCanvas((old.left() + old.right()) / 2.0, (old.top() + old.bottom()) / 2.0);
         expanded = !expanded;
         rebuildWidgets();
         var next = viewport();
-        transforms.put(pageId, transform().center(center, (next.left() + next.right()) / 2.0, (next.top() + next.bottom()) / 2.0));
+        double centerX = (next.left() + next.right()) / 2.0, centerY = (next.top() + next.bottom()) / 2.0;
+        transforms.put(pageId, transform().zoom(centerX, centerY, fit().scale() / oldFitScale).center(center, centerX, centerY));
     }
     private Button button(String key, int x, int y, int w, Runnable action) {
         return addRenderableWidget(Button.builder(Component.translatable(key), ignored -> action.run()).bounds(x, y, w, 20).build());
@@ -156,6 +159,7 @@ public final class MapViewerScreen extends Screen {
     }
     @Override public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         if (layout != null && !layout.window().contains(event.x(), event.y())) { onClose(); return true; }
+        if (super.mouseClicked(event, doubleClick)) return true;
         if (page() != null && viewport().contains(event.x(), event.y())) {
             setFocused(null);
             if (event.button() == InputConstants.MOUSE_BUTTON_RIGHT && source.allowAnnotations()) {
@@ -180,7 +184,7 @@ public final class MapViewerScreen extends Screen {
                 panning = true; followPlayer = false; return true;
             }
         }
-        return super.mouseClicked(event, doubleClick);
+        return false;
     }
     @Override public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
         if (panning) { transforms.put(pageId, transform().pan(dx, dy)); return true; }
@@ -196,14 +200,13 @@ public final class MapViewerScreen extends Screen {
     @Override public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
         MapCanvasRenderer.beginFrame();
         var page = page(); if (page == null) { super.extractRenderState(graphics, mouseX, mouseY, delta); return; }
-        graphics.fill(layout.window().left(), layout.window().top(), layout.window().right(), layout.window().bottom(), 0xF0181D19);
-        paper.extract(graphics, paperBounds(), (identity + pageId).hashCode(), false, false);
+        var paintMask = paper.extract(graphics, paperBounds(), (identity + pageId).hashCode());
         var bounds = viewport(); graphics.enableScissor(bounds.left(), bounds.top(), bounds.right(), bounds.bottom());
         var hovered = bounds.contains(mouseX, mouseY) ? MapPolygons.hit(page.hotspots(), transform().toCanvas(mouseX, mouseY)) : null;
         var position = worldPosition();
         var marker = position == null ? null : MapPlayerMarker.of(page, position.x(), position.y(), position.z(), position.yaw());
-        MapCanvasRenderer.render(graphics, page, transform(), new MapRenderOptions(showHotspots, true,
-            hovered == null ? null : hovered.id(), null, List.of(), null, List.of(), 48, true, marker), bounds);
+        MapCanvasRenderer.render(graphics, page, transform(), new MapRenderOptions(showHotspots, false,
+            hovered == null ? null : hovered.id(), null, List.of(), null, List.of(), 48, true, marker), bounds, paintMask);
         if (source.allowAnnotations()) {
             graphics.enableScissor(bounds.left(), bounds.top(), bounds.right(), bounds.bottom());
             for (var note : ClientMapAnnotations.page(pageId)) {
@@ -250,7 +253,7 @@ public final class MapViewerScreen extends Screen {
         }
         if (history.isEmpty() && !showHotspots) graphics.text(font,
             font.plainSubstrByWidth(Component.translatable(showPlayerMarker() ? "screen.veiled.map.navigation_hint" : "screen.veiled.map.preview_hint").getString(), Math.max(1, bounds.width())),
-            bounds.left(), bounds.bottom() + 3, 0xFF4C3627, false);
+            bounds.left() + 12, bounds.bottom() - 40, 0xFF4C3627, false);
     }
     @Override public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
         if (!(getFocused() instanceof net.minecraft.client.gui.components.EditBox) && VeiledKeyMappings.OPEN_MAP.matches(event)) { onClose(); return true; }

@@ -31,7 +31,7 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
                 ClientLobbySetupAccessState.update(false);
                 client.gui.setScreen(new InventoryScreen(client.player));
             });
-            context.waitFor(client -> client.gui.screen() instanceof VeiledScreen);
+            context.waitFor(client -> client.gui.screen() == null);
             world.getServer().runOnServer(server -> server.getPlayerList().getPlayers().getFirst()
                 .setGameMode(net.minecraft.world.level.GameType.CREATIVE));
             context.waitFor(client -> client.player.isCreative() && client.player.hasInfiniteMaterials());
@@ -76,6 +76,8 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
                     key.format(key.configuredValue(defaults)), null, key.format(key.configuredValue(defaults)), key.type().name(),
                     key.inputValue(key.configuredValue(defaults)), key.inputValue(key.configuredValue(defaults)))).toList();
                 ClientGameSettingsState.update(new GameSettingsView(Long.MAX_VALUE, "map_0", settings, List.of()));
+                atomicFixture(ClientMatchSetupState.view());
+                checkLoadingRecovery(client);
                 var previousLanguage = net.minecraft.locale.Language.getInstance();
                 try {
                     for (String locale : List.of("en_us", "de_de")) {
@@ -107,7 +109,7 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
         client.gui.setScreen(root); root.resize(width, height);
         Button start = button(root, Component.translatable("screen.veiled.match_setup.start").getString());
         if (start.active) throw new AssertionError("Cached configuration enabled Start before the initial snapshot");
-        root.tick(); root.snapshotReceived(true);
+        root.tick(); root.snapshotReceived(net.methanium.veiled.network.payload.setup.SetupSnapshotPayload.PUSH, true);
         if (!button(root, Component.translatable("screen.veiled.match_setup.start").getString()).active)
             throw new AssertionError("Compatibility warnings disabled Start");
         var readyView = ClientMatchSetupState.view();
@@ -117,10 +119,11 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
             readyView.overrideCount(), readyView.timingOverrideCount(), readyView.ruleOverrideCount(), readyView.advancedOverrideCount(),
             readyView.roleOverrideCount(), readyView.participants(), readyView.maps(), List.of(failure),
             readyView.locatorBarMode(), readyView.defaultLocatorBarMode(), readyView.locatorBarOverridden()));
+        atomicFixture(ClientMatchSetupState.view());
         root.refreshFromMatchSetup();
         if (button(root, Component.translatable("screen.veiled.match_setup.start").getString()).active)
             throw new AssertionError("A server runtime error did not disable Start");
-        ClientMatchSetupState.update(readyView); root.refreshFromMatchSetup();
+        ClientMatchSetupState.update(readyView); atomicFixture(readyView); root.refreshFromMatchSetup();
         root.showMaps();
         for (int step = 0; step < 24; step++) {
             assertBounds(root);
@@ -154,6 +157,54 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
         if (client.gui.screen() != null) throw new AssertionError("Inventory did not close the setup root");
         client.gui.setScreen(root); root.keyPressed(escape());
         if (client.gui.screen() != null) throw new AssertionError("Escape did not close the setup root");
+    }
+
+    private static void atomicFixture(MatchSetupView view) {
+        var current = ClientSetupSnapshotState.current();
+        ClientSetupSnapshotState.update(new net.methanium.veiled.network.payload.setup.SetupSnapshotPayload(
+            net.methanium.veiled.network.payload.setup.SetupSnapshotPayload.PUSH, current == null ? 1 : current.revision() + 1,
+            view, ClientRosterSetupState.view(), ClientGameSettingsState.view(), List.of()));
+    }
+
+    private static java.util.UUID pendingRequest(MatchSetupScreen screen) {
+        try {
+            var field = MatchSetupScreen.class.getDeclaredField("pendingSnapshotRequest");
+            field.setAccessible(true);
+            return (java.util.UUID) field.get(screen);
+        } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+    }
+
+    private static void checkLoadingRecovery(Minecraft client) {
+        var screen = new MatchSetupScreen();
+        client.gui.setScreen(screen);
+        screen.tick();
+        var first = pendingRequest(screen);
+        for (int tick = 0; tick < 300; tick++) screen.tick();
+        var retry = button(screen, Component.translatable("screen.veiled.setup.retry").getString());
+        if (button(screen, Component.translatable("screen.veiled.match_setup.start").getString()).active)
+            throw new AssertionError("Timed out screen enabled Start from cached data");
+        button(screen, Component.translatable("gui.close").getString());
+        click(screen, retry);
+        screen.tick();
+        var current = pendingRequest(screen);
+        if (first.equals(current)) throw new AssertionError("Retry reused an old request ID");
+        screen.snapshotFailed(first, Component.literal("Stale rejection"));
+        if (!current.equals(pendingRequest(screen))) throw new AssertionError("Stale failure cancelled the current request");
+        screen.snapshotReceived(first, false);
+        if (!current.equals(pendingRequest(screen))) throw new AssertionError("Old response released loading");
+        screen.snapshotReceived(current, false);
+        if (!button(screen, Component.translatable("screen.veiled.match_setup.start").getString()).active)
+            throw new AssertionError("Equal-revision response did not release loading");
+        screen.snapshotFailed(current, Component.literal("Late rejection"));
+        if (!button(screen, Component.translatable("screen.veiled.match_setup.start").getString()).active)
+            throw new AssertionError("Late failure replaced a successful snapshot");
+        var rejected = new MatchSetupScreen();
+        client.gui.setScreen(rejected);
+        rejected.tick();
+        rejected.snapshotFailed(pendingRequest(rejected), Component.translatable("error.veiled.setup.unavailable"));
+        button(rejected, Component.translatable("screen.veiled.setup.retry").getString());
+        rejected.keyPressed(escape());
+        if (client.gui.screen() != null) throw new AssertionError("Error screen could not close");
     }
 
     private static void checkSettingsDraft(Minecraft client, Screen back, int width, int height) {

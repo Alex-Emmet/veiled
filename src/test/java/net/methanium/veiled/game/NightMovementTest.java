@@ -34,6 +34,7 @@ class NightMovementTest {
                     public void rememberValidPosition(UUID player) { valid[0] = position[0]; }
                     public void clearValidPosition(UUID player) { valid[0] = null; }
                     public void restoreLastValidPosition(UUID player, PositionRegion fallback) { restores[0]++; position[0] = valid[0]; }
+                    public void pullTowardPosition(UUID player, PositionRegion fallback) {}
                     public void teleport(UUID player, PositionRegion target) { fail("A valid previous position should be restored"); }
                 };
                 var controller = new PositionController(net.methanium.veiled.config.GameConfigs.standard(), movement, ignored -> {});

@@ -9,6 +9,11 @@ import net.methanium.veiled.network.payload.inventory.PopupStatePayload;
 import net.methanium.veiled.server.item.VeiledInventoryMenu;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.input.MouseButtonInfo;
+import net.minecraft.client.input.KeyEvent;
+import com.mojang.blaze3d.platform.InputConstants;
 
 @SuppressWarnings("UnstableApiUsage")
 public final class ItemPopupMenuClientGameTest implements FabricClientGameTest {
@@ -48,17 +53,68 @@ public final class ItemPopupMenuClientGameTest implements FabricClientGameTest {
 
                 var screen = new VeiledScreen(menu, client.player,
                     Component.translatable("screen.veiled.main"));
+                var previousMenu = client.player.containerMenu;
+                client.player.containerMenu = menu;
                 client.gui.setScreen(screen);
                 if (ItemPopupDefinition.forKind(ItemKind.CAMERA) == null
                         || ItemPopupDefinition.forKind(ItemKind.DOCUMENT_FOLDER) == null
                         || ItemPopupDefinition.forKind(ItemKind.CAMERA_CASE) == null) {
                     throw new AssertionError("Supported inventory items have no inline popup definition");
                 }
+                inventory.setItem(3, new ItemStack(net.minecraft.world.item.Items.STONE));
+                var slot = menu.getSlot(3);
+                screen.mouseClicked(new MouseButtonEvent(HotbarLayout.x(screen.width) + slot.x + 8,
+                    HotbarLayout.y(screen.height) + slot.y + 8,
+                    new MouseButtonInfo(InputConstants.MOUSE_BUTTON_LEFT, 0)), false);
+                if (!menu.isPopupOpen() || menu.getCarried().isEmpty() || !inventory.getItem(3).isEmpty()) {
+                    throw new AssertionError("Outside-popup click did not reach the inventory while preserving the popup");
+                }
+                screen.slotClicked(menu.getSlot(4), 4, 0, ContainerInput.PICKUP);
+                if (!menu.isPopupOpen() || !menu.getCarried().isEmpty() || inventory.getItem(4).isEmpty()) {
+                    throw new AssertionError("Placing the carried item closed the popup or failed to move it");
+                }
+                screen.slotClicked(menu.getSlot(4), 4, 5, ContainerInput.SWAP);
+                if (!inventory.getItem(4).isEmpty() || inventory.getItem(5).isEmpty() || !menu.isPopupOpen()) {
+                    throw new AssertionError("Ordinary hotbar swap was blocked by an unrelated popup");
+                }
+                screen.slotClicked(menu.getSlot(5), 5, 2, ContainerInput.SWAP);
+                if (inventory.getItem(5).isEmpty() || inventory.getItem(2).getItem() != VeiledItems.CAMERA_CASE) {
+                    throw new AssertionError("Swap moved the locked popup source");
+                }
+                UUID popup = menu.popupSessionId();
+                screen.popupRejected(UUID.randomUUID(), menu.popupGeneration(), "screen.veiled.popup.item_rejected");
+                screen.popupRejected(popup, menu.popupGeneration() - 1, "screen.veiled.popup.item_rejected");
+                if (feedback(screen) != null) throw new AssertionError("Stale popup feedback was accepted");
+                screen.popupRejected(popup, menu.popupGeneration(), "screen.veiled.popup.item_rejected");
+                if (feedback(screen) == null) throw new AssertionError("Current popup feedback was ignored");
+                for (int tick = 0; tick < 60; tick++) screen.containerTick();
+                if (feedback(screen) != null) throw new AssertionError("Popup feedback did not expire");
+                screen.popupRejected(popup, menu.popupGeneration(), "screen.veiled.popup.item_rejected");
+                menu.setPopupState(new PopupStatePayload(menu.containerId, false, null, null, -1, 0, 4));
+                screen.popupStateChanged();
+                if (feedback(screen) != null) throw new AssertionError("Popup change retained old feedback");
+                screen.popupRejected(popup, 3, "screen.veiled.popup.item_rejected");
+                if (feedback(screen) != null) throw new AssertionError("Closed popup accepted feedback");
+                menu.setPopupState(new PopupStatePayload(menu.containerId, true, UUID.randomUUID(), UUID.randomUUID(), 0, 0, 5));
+                screen.keyPressed(new KeyEvent(InputConstants.KEY_ESCAPE, 0, 0));
+                if (client.gui.screen() == screen) throw new AssertionError("Escape only dismissed the popup");
                 client.gui.setScreen(null);
+                client.player.containerMenu = previousMenu;
                 inventory.setItem(0, ItemStack.EMPTY);
                 inventory.setItem(1, ItemStack.EMPTY);
                 inventory.setItem(2, ItemStack.EMPTY);
+                inventory.setItem(3, ItemStack.EMPTY);
+                inventory.setItem(4, ItemStack.EMPTY);
+                inventory.setItem(5, ItemStack.EMPTY);
             });
         }
+    }
+
+    private static Component feedback(VeiledScreen screen) {
+        try {
+            var field = VeiledScreen.class.getDeclaredField("popupFeedback");
+            field.setAccessible(true);
+            return (Component) field.get(screen);
+        } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
     }
 }

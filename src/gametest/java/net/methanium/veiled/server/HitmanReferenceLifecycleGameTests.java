@@ -40,9 +40,10 @@ public final class HitmanReferenceLifecycleGameTests {
             String id, net.methanium.veiled.map.RuntimeMap editor) {
         try {
             var spawn = manager.worldHost.finishNewEditorWorld(editor);
+            var participants = List.of(player.getUUID(), UUID.randomUUID(), UUID.randomUUID());
             var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id,
                 new CircularPlayArea(spawn.x(), spawn.z(), 3), spawn,
-                List.of(new net.methanium.veiled.map.PlayerSlot(spawn, spawn)), List.of(spawn),
+                participants.stream().map(idValue -> new net.methanium.veiled.map.PlayerSlot(spawn, spawn)).toList(), List.of(spawn),
                 net.methanium.veiled.config.GameConfigs.standard(), 1);
             var grid = new net.methanium.veiled.acoustic.AcousticGrid(0, 0, 0, 0, 0, 0);
             var rooms = new net.methanium.veiled.acoustic.NightRoomIndexBuilder(grid);
@@ -54,10 +55,10 @@ public final class HitmanReferenceLifecycleGameTests {
                 new net.methanium.veiled.acoustic.AcousticRuntime(editor.level(), topology),
                 new net.methanium.veiled.position.RuntimePositionPlan(Map.of(0, new net.methanium.veiled.acoustic.AcousticRoomId(0))));
             // Monk is possible but never mathematically guaranteed in this roster.
-            var roster = new RosterConfiguration(new RosterCounts(1, 0, 1, 1), Set.of("chef", "monk", "baron", "imp"));
+            var roster = new RosterConfiguration(new RosterCounts(1, 0, 1, 1), Set.of("chef", "monk", "soldier", "poisoner", "imp"));
             var setupPlan = new MatchSetupPlan(List.of("monk"));
             var session = manager.sessions.create(MatchId.create(), map.gameDefaults(), roster,
-                List.of(player.getUUID()), Set.of(player.getUUID()), Map.of(player.getUUID(), "HitmanProbe"),
+                participants, Set.of(player.getUUID()), Map.of(player.getUUID(), "HitmanProbe"),
                 prepared, new RoleRoster(Map.of(), List.of(), roster.publicCounts()), setupPlan, 1);
             try {
                 var before = manager.configuration.bookReferenceView();

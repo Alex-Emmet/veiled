@@ -23,12 +23,19 @@ public final class PromptService {
     private final GameSession session;
     private final Map<UUID, PendingAbilityPrompt> prompts = new LinkedHashMap<>();
     private final Map<UUID, PromptAnswer> answers = new HashMap<>();
+    private boolean discarded;
 
     public PromptService(GameSession session) { this.session = session; }
     public boolean hasPending() { return !prompts.isEmpty(); }
+    public void discardForGameEnd() {
+        discarded = true;
+        prompts.clear();
+        answers.clear();
+    }
     public Collection<PendingAbilityPrompt> pending() { return List.copyOf(prompts.values()); }
     public boolean hasAnswer(UUID promptId) { return answers.containsKey(promptId); }
     public void openBatch(Collection<PendingAbilityPrompt> batch) {
+        if (discarded) return;
         for (PendingAbilityPrompt prompt : batch) validatePromptRecovery(prompt);
         for (PendingAbilityPrompt prompt : batch) prompts.put(prompt.promptId(), prompt);
     }

@@ -108,10 +108,11 @@ final class PlayerDiagramRenderer {
             lastFrame = new PlayerDiagramFrame(layout, model);
         DiagramPlayer hovered = playerAt(mouseX, mouseY);
         hoveredPlayer = hovered == null ? null : hovered.player().id();
-        if (cachedKnowledgeView != view || cachedBook != ClientBookReferenceState.view()) {
-            cachedArchetypes = knownSeatArchetypes(view);
+        var reference = ClientBookReferenceState.viewForMatch(view.matchId());
+        if (cachedKnowledgeView != view || cachedBook != reference) {
+            cachedArchetypes = knownSeatArchetypes(view, reference);
             cachedKnowledgeView = view;
-            cachedBook = ClientBookReferenceState.view();
+            cachedBook = reference;
         }
         Map<UUID, RoleArchetype> knownArchetypes = cachedArchetypes;
         extractNodes(graphics, minecraft, view, layout, layout.seats(), model.seats(), false, interaction, knownArchetypes);
@@ -229,7 +230,8 @@ final class PlayerDiagramRenderer {
             markerSize, markerSize, MARKER_TEXTURE_SIZE, MARKER_TEXTURE_SIZE, color);
     }
 
-    private static Map<UUID, RoleArchetype> knownSeatArchetypes(PlayerGameView view) {
+    private static Map<UUID, RoleArchetype> knownSeatArchetypes(PlayerGameView view,
+            net.methanium.veiled.network.view.BookReferenceView reference) {
         Map<UUID, RoleArchetype> archetypes = new HashMap<>();
         // Use explicit reports only. Candidate lists do not identify a particular player.
         for (var knowledge : view.knowledge()) {
@@ -243,8 +245,13 @@ final class PlayerDiagramRenderer {
                 default -> List.of();
             };
             for (var role : roles) {
-                ClientBookReferenceState.role(role.roleId()).ifPresent(definition ->
-                    archetypes.put(role.player(), RoleArchetype.valueOf(definition.archetype())));
+                if (reference != null) {
+                    reference.roles().stream()
+                        .filter(definition -> definition.id().equals(role.roleId()))
+                        .findFirst()
+                        .ifPresent(definition -> archetypes.put(role.player(),
+                            RoleArchetype.valueOf(definition.archetype())));
+                }
             }
             if (value.type() == InformationValueType.ARCHETYPE
                     && knowledge.subject().players().size() == 1) {

@@ -7,9 +7,6 @@
     "compat.ItemPhysicPickupPacketMixin",
     "compat.ItemPhysicServerPickupMixin"
   ],
-  "client": [
-    "client.ItemPhysicClientCompatMixin"
-  ],
   "injectors": {
     "defaultRequire": 1
   }

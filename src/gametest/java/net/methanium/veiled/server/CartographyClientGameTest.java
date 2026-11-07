@@ -73,12 +73,12 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
                     lobbyMap[0] = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id, new CircularPlayArea(0, 0, 3), new VerticalPlayBounds(70, 90),
                         origin, List.of(new PlayerSlot(origin, origin)), List.of(origin), net.methanium.veiled.config.GameConfigs.standard(), 1, origin, lobbyMap[0].cartography());
                     manager.maps().save(lobbyMap[0]);
-                    manager.configuration.waitingConfig = new net.methanium.veiled.config.WaitingConfig(lobbyMap[0].id(), waiting[0].roster(), waiting[0].gameOverrides());
+                    manager.configuration.replaceWaitingConfigForTest(new net.methanium.veiled.config.WaitingConfig(lobbyMap[0].id(), waiting[0].roster(), waiting[0].gameOverrides()));
                 });
                 context.waitFor(client -> !ClientGameState.inGame() && ClientCartographyState.preview() && ClientCartographyState.state() == ClientCartographyState.CartographyState.READY);
                 context.runOnClient(client -> { pressG(client); if (!(client.gui.screen() instanceof MapViewerScreen)) throw new AssertionError("G did not open the selected waiting-map preview"); });
                 context.waitTick(); context.takeScreenshot("cartography-lobby-preview");
-                world.runOnServer(server -> { var manager = ServerRuntime.get(server); manager.configuration.waitingConfig = waiting[0]; manager.maps().delete(lobbyMap[0].id()); });
+                world.runOnServer(server -> { var manager = ServerRuntime.get(server); manager.configuration.replaceWaitingConfigForTest(waiting[0]); manager.maps().delete(lobbyMap[0].id()); });
                 context.waitFor(client -> ClientCartographyState.book() == null && !(client.gui.screen() instanceof MapViewerScreen));
                 context.runOnClient(client -> {
                     var other = new net.minecraft.client.gui.screens.PauseScreen(true); client.gui.setScreen(other); pressG(client);

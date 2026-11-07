@@ -8,6 +8,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.client.item.CameraController;
 import net.methanium.veiled.client.item.CameraProjection;
+import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.network.payload.photography.CameraCapturePayload;
 import net.methanium.veiled.network.payload.photography.OpenCameraPayload;
 import net.minecraft.client.Minecraft;
@@ -15,9 +16,10 @@ import net.minecraft.network.chat.Component;
 
 public final class CameraViewfinderState {
     private static CameraController controller;
-    private static int flashUses;
+    private static boolean flashInstalled;
     private static boolean flashEnabled;
     private static int filmExposures;
+    private static boolean filmInstalled;
     private static boolean aiming;
     private static net.minecraft.world.InteractionHand activeHand = net.minecraft.world.InteractionHand.MAIN_HAND;
     private static UUID pendingRequestId;
@@ -46,9 +48,10 @@ public final class CameraViewfinderState {
             controller = new CameraController(payload.matchId(), payload.cameraId(),
                 payload.minFocalLength(), payload.maxFocalLength(), initialFocalLength);
         }
-        flashUses = payload.flashUses();
+        flashInstalled = payload.flashInstalled();
         filmExposures = payload.filmExposures();
-        flashEnabled = flashUses > 0 && flashPreferences.getOrDefault(payload.cameraId(), false);
+        filmInstalled = payload.filmInstalled();
+        flashEnabled = flashInstalled && flashPreferences.getOrDefault(payload.cameraId(), false);
     }
 
     public static boolean isAiming() { return aiming && controller != null; }
@@ -62,7 +65,7 @@ public final class CameraViewfinderState {
     }
 
     public static boolean toggleFlash() {
-        if (!isAiming() || flashUses < 1 || controller.exposurePending()) return false;
+        if (!isAiming() || !flashInstalled || controller.exposurePending()) return false;
         flashEnabled = !flashEnabled;
         flashPreferences.put(controller.cameraId(), flashEnabled);
         while (flashPreferences.size() > 64) flashPreferences.remove(flashPreferences.keySet().iterator().next());
@@ -71,8 +74,14 @@ public final class CameraViewfinderState {
 
     public static boolean shutter(Minecraft client) {
         if (controller == null || !isAiming(client) || controller.exposurePending()) return false;
+        var view = ClientGameState.view();
+        if (view == null || view.phase() != MatchPhase.FREE_DAY) {
+            ClientPhotographCapture.viewClientMessage("screen.veiled.camera.unavailable");
+            return true;
+        }
         if (filmExposures < 1) {
-            client.player.sendSystemMessage(Component.translatable("screen.veiled.camera.no_film"));
+            ClientPhotographCapture.viewClientMessage(filmInstalled
+                ? "screen.veiled.camera.film_exhausted" : "screen.veiled.camera.no_film");
             return true;
         }
         UUID requestId = UUID.randomUUID();
@@ -90,22 +99,20 @@ public final class CameraViewfinderState {
             ClientPhotographCapture.exposureGranted(payload);
             return;
         }
+        if (payload.exposureId().equals(controller.pendingExposureId())) return;
         controller.exposureGranted(payload.exposureId());
         pendingTicks = 0;
         if (pendingFlash) flashOverlayTicks = 2;
-        if (pendingFlash) {
-            flashUses = Math.max(0, flashUses - 1);
-            if (flashUses == 0) flashEnabled = false;
-        }
         ClientPhotographCapture.exposureGranted(payload);
     }
 
     public static void captureRejected(net.methanium.veiled.network.payload.photography.CameraCaptureRejectedPayload payload) {
         if (!matches(payload.matchId(), payload.cameraId()) || !payload.requestId().equals(pendingRequestId)) return;
         controller.requestFailed();
-        if (payload.message().equals("screen.veiled.camera.flash_unavailable")) {
-            flashUses = 0;
+        if ("screen.veiled.camera.no_flash".equals(payload.message())) {
+            flashInstalled = false;
             flashEnabled = false;
+            flashPreferences.put(controller.cameraId(), false);
         }
         pendingFlash = false;
         pendingRequestId = null;
@@ -130,24 +137,6 @@ public final class CameraViewfinderState {
             filmExposures = Math.max(0, filmExposures - 1);
     }
 
-    public static void exposureFailed(net.methanium.veiled.network.payload.photography.CameraExposurePayload payload) {
-        if (controller == null || !controller.matchId().equals(payload.matchId())
-                || !payload.exposureId().equals(controller.pendingExposureId())) return;
-        controller.requestFailed();
-        pendingRequestId = null;
-        pendingTicks = 0;
-        pendingFlash = false;
-    }
-
-    public static void exposureFailed(UUID exposureId) {
-        if (controller == null || exposureId == null
-                || !exposureId.equals(controller.pendingExposureId())) return;
-        controller.requestFailed();
-        pendingRequestId = null;
-        pendingTicks = 0;
-        pendingFlash = false;
-    }
-
     public static void scroll(double amount) {
         if (isAiming() && amount != 0) {
             double steps = Math.copySign(Math.max(1.0, controller.focalLengthMm() * 0.05), amount);
@@ -165,9 +154,10 @@ public final class CameraViewfinderState {
     public static void clear() {
         rememberFocalLength();
         controller = null;
-        flashUses = 0;
+        flashInstalled = false;
         flashEnabled = false;
         filmExposures = 0;
+        filmInstalled = false;
         aiming = false;
         pendingRequestId = null;
         pendingTicks = 0;
@@ -200,11 +190,9 @@ public final class CameraViewfinderState {
                     && ClientPlayNetworking.canSend(
                         net.methanium.veiled.network.payload.photography.CancelCameraCaptureRequestPayload.TYPE)) {
                 ClientPlayNetworking.send(new net.methanium.veiled.network.payload.photography
-                    .CancelCameraCaptureRequestPayload(controller.matchId(), timedOutRequest));
+                    .CancelCameraCaptureRequestPayload(controller.matchId(), timedOutRequest, controller.cameraId()));
             }
-            ClientPhotographCapture.captureRejected(timedOutRequest);
-            localCaptureFailed(timedOutRequest);
-            ClientPhotographCapture.viewClientMessage("screen.veiled.camera.capture_failed");
+            pendingTicks = 0;
         }
         aiming = isAiming(client);
     }
@@ -272,7 +260,7 @@ public final class CameraViewfinderState {
         Component film = Component.translatable("screen.veiled.camera.film_count", filmExposures);
         graphics.text(client.font, focal, width - client.font.width(focal) - 10, y, color, true);
         graphics.text(client.font, film, 10, y, color, true);
-        if (flashUses > 0) {
+        if (flashInstalled) {
             Component flash = Component.translatable(flashEnabled
                 ? "screen.veiled.camera.flash_on" : "screen.veiled.camera.flash_off");
             graphics.text(client.font, flash, 10, y - 13, color, true);

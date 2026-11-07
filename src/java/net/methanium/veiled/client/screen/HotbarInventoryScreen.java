@@ -38,8 +38,8 @@ abstract class HotbarInventoryScreen<M extends AbstractContainerMenu> extends Ab
     @Override
     public final void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         super.extractBackground(graphics, mouseX, mouseY, partialTick);
-        extractVeiledBackground(graphics, mouseX, mouseY, partialTick);
         HotbarRenderer.extract(graphics, player, leftPos, topPos);
+        extractVeiledBackground(graphics, mouseX, mouseY, partialTick);
     }
 
     protected void extractVeiledBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {}
@@ -64,9 +64,19 @@ abstract class HotbarInventoryScreen<M extends AbstractContainerMenu> extends Ab
             super.slotClicked(slot, slotId, buttonNum, input);
             return;
         }
-        if (menu instanceof VeiledInventoryMenu veiledMenu && veiledMenu.isPopupOpen()
-                && (input == ContainerInput.SWAP || input == ContainerInput.PICKUP_ALL
-                    || input == ContainerInput.QUICK_CRAFT || input == ContainerInput.QUICK_MOVE)) return;
+        if (menu instanceof VeiledInventoryMenu veiledMenu && veiledMenu.isPopupOpen()) {
+            if (input == ContainerInput.PICKUP_ALL || input == ContainerInput.QUICK_CRAFT
+                    || input == ContainerInput.QUICK_MOVE) return;
+            if (input == ContainerInput.SWAP) {
+                if (!veiledMenu.isPlayerInventorySlot(slotId)) return;
+                int swappedMenuSlot = buttonNum == net.minecraft.world.entity.player.Inventory.SLOT_OFFHAND
+                    ? VeiledInventoryMenu.OFFHAND_INDEX
+                    : buttonNum >= 0 && buttonNum < 9 ? VeiledInventoryMenu.HOTBAR_START + buttonNum : -1;
+                if (swappedMenuSlot < 0) return;
+                int source = veiledMenu.popupSourceMenuSlot();
+                if (slotId == source || swappedMenuSlot == source) return;
+            }
+        }
         if (menu instanceof VeiledInventoryMenu veiledMenu && veiledMenu.isPopupOpen()
                 && slotId == veiledMenu.popupSourceMenuSlot()) return;
         int hotbarStart = menu instanceof VeiledInventoryMenu ? VeiledInventoryMenu.HOTBAR_START

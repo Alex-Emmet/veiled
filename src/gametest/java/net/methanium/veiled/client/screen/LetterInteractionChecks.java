@@ -27,6 +27,7 @@ final class LetterInteractionChecks {
         var view = new PlayerGameView(UUID.randomUUID(), client.player.getUUID(), MatchPhase.NIGHT_SELECTION, 1, 0,
             chef, List.of(), true, false, 0, List.of(), List.of(), knowledge, List.of(), List.of(), List.of(),
             reference.baseRoster(), null, null, null, null, null, null);
+        ClientBookReferenceState.update(new net.methanium.veiled.network.payload.documents.BookReferencePayload(view.matchId(), reference, null));
         ClientGameState.update(view);
         var screen = new BookAndLetterScreen(client.player);
         client.gui.setScreen(screen);
@@ -56,6 +57,8 @@ final class LetterInteractionChecks {
         checkFallback(screen, claims.id());
         checkPinnedScrolling(screen);
         ClientGameState.clear();
+        ClientBookReferenceState.update(new net.methanium.veiled.network.payload.documents.BookReferencePayload(
+            net.methanium.veiled.network.payload.documents.BookReferencePayload.WAITING, reference, null));
         client.gui.setScreen(new BookAndLetterScreen(client.player));
         @SuppressWarnings("unchecked")
         var publicModels = (List<LetterModel>) field(client.gui.screen(), "letterModels");
@@ -135,8 +138,9 @@ final class LetterInteractionChecks {
         screen.mouseClicked(click(button.getX() + 1, button.getY() + 1), false);
         if (!(client.gui.screen() instanceof ClosedLetterSelectorScreen)) throw new AssertionError("Letters control did not open selector");
         var selector = client.gui.screen();
+        var title = model(screen, LetterKind.SAFE_CLAIMS).title().getString();
         var selection = selector.children().stream().filter(widget -> widget instanceof Button entry
-            && entry.getMessage().getString().equals(net.minecraft.network.chat.Component.translatable("letter.veiled.envelope.safe_claims").getString()))
+            && entry.getMessage().getString().equals(title))
             .map(widget -> (Button) widget).findFirst().orElseThrow();
         selector.mouseClicked(click(selection.getX() + 1, selection.getY() + 1), false);
         // Returning to the parent restores its actual window size. Force the no-paper geometry for the reader path.

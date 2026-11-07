@@ -6,7 +6,6 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.methanium.veiled.client.CameraViewfinderState;
 import net.methanium.veiled.client.ClientAudienceState;
 import net.methanium.veiled.client.ClientGameState;
-import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.item.VeiledItems;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.Entity;
@@ -43,7 +42,7 @@ public final class GroundItemTargeting {
     public static GroundItemTarget findNow(Minecraft client) {
         var view = ClientGameState.view();
         if (client.player == null || client.level == null || client.gui.screen() != null || view == null
-                || view.phase() != MatchPhase.FREE_DAY || ClientAudienceState.observing()
+                || ClientAudienceState.observing()
                 || CameraViewfinderState.isAiming()) return null;
         var player = client.player;
         double reach = player.getAttributeValue(Attributes.ENTITY_INTERACTION_RANGE);
