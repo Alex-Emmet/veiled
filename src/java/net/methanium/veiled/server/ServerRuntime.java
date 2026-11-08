@@ -53,6 +53,8 @@ public final class ServerRuntime {
                 if (context != null) net.methanium.veiled.server.hosting.ManagedHostBootstrap.prepare(server, context);
                 var manager = new GameManager(server, context);
                 MANAGERS.put(server, manager);
+                manager.waitingVoice.refresh();
+                manager.bindWaitingVoice(net.methanium.veiled.voice.WaitingVoiceBindings.take(server));
                 if (context != null && !context.selectedMap().mapId().equals(manager.waitingConfig().mapId())) {
                     manager.selectMap(context.selectedMap().mapId(), !manager.configStore.waitingExists());
                 }
@@ -100,9 +102,11 @@ public final class ServerRuntime {
 
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             net.methanium.veiled.server.hosting.HostedAdmissions.release(server);
+            net.methanium.veiled.voice.WaitingVoiceBindings.stopped(server);
             net.methanium.veiled.server.hosting.HostedServerContexts.release(server);
             net.methanium.veiled.voice.VeiledVoiceRouting.clear();
             GameManager removed = MANAGERS.remove(server);
+            if (removed != null) net.methanium.veiled.voice.VeiledVoiceRouting.clearRoom(removed.roomEpoch());
             tickStarted.remove(server);
             if (removed != null && removed.startup.activeMatch != null
                     && removed.startup.activeMatch.portalStates() != null)

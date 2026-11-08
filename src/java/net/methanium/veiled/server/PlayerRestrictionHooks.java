@@ -26,6 +26,7 @@ public final class PlayerRestrictionHooks {
             if (net.methanium.veiled.map.EditorWorldMutationTracker.protectedForSave(serverLevel)) return InteractionResult.FAIL;
             if (!(player instanceof ServerPlayer serverPlayer)) return InteractionResult.PASS;
             var manager = ServerRuntime.get(serverLevel.getServer());
+            if (manager.privateWaitingRestricted(serverPlayer)) return InteractionResult.FAIL;
             if (!ObserverInteractionPolicy.mayInteract(serverPlayer, manager)) return InteractionResult.FAIL;
             if (ObserverInteractionPolicy.administrator(serverPlayer, manager)) return InteractionResult.PASS;
             BlockPos pos = hit.getBlockPos();
@@ -83,6 +84,7 @@ public final class PlayerRestrictionHooks {
 
     private static boolean interactionBlocked(ServerPlayer player) {
         return net.methanium.veiled.map.EditorWorldMutationTracker.protectedForSave(player.level())
+            || ServerRuntime.get(player.level().getServer()).privateWaitingRestricted(player)
             || !ObserverInteractionPolicy.mayInteract(player, ServerRuntime.get(player.level().getServer()));
     }
 

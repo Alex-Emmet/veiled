@@ -13,20 +13,26 @@ import net.minecraft.network.chat.contents.TranslatableContents;
 public final class VeiledTitleMenu {
     private static final Set<String> REMOVED=Set.of("menu.singleplayer","menu.multiplayer","menu.online","menu.playdemo","menu.resetdemo","options.accessibility");
     private static Binding active;
+    private static LocalSessionDiscovery discovery;
     private static String draft="";
     private VeiledTitleMenu() {}
     public static void register() {
         ScreenEvents.AFTER_INIT.register((client,screen,width,height) -> {
             if (!(screen instanceof TitleScreen title)) return;
+            if (discovery==null) discovery=new LocalSessionDiscovery();
+            else discovery.start();
             if (active==null || active.screen!=title) { detach(); active=new Binding(title,draft); }
             active.widgets();
         });
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            if (active==null) return;
-            if (client.gui.screen()!=active.screen) detach(); else active.controller.tick();
+            if (active!=null) {
+                if (client.gui.screen()!=active.screen) detach(); else active.controller.tick();
+            }
+            if (!(client.gui.screen() instanceof TitleScreen) && !(client.gui.screen() instanceof LocalSessionsScreen)) closeDiscovery();
         });
-        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> detach());
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> { detach(); closeDiscovery(); });
     }
+    private static void closeDiscovery() { if (discovery!=null) discovery.close(); }
     private static void detach() { if (active!=null) { draft=active.controller.raw(); active.controller.close(); active=null; } }
     private static String key(AbstractWidget widget) { return widget.getMessage().getContents() instanceof TranslatableContents text?text.getKey():""; }
     private static final class Binding {
@@ -34,7 +40,7 @@ public final class VeiledTitleMenu {
         final TitleJoinController controller;
         EditBox code;
         Button join,host,local;
-        Binding(TitleScreen screen,String draft) { this.screen=screen; controller=new TitleJoinController(screen,draft); }
+        Binding(TitleScreen screen,String draft) { this.screen=screen; controller=new TitleJoinController(screen,draft,discovery); }
         void widgets() {
             var client=Minecraft.getInstance(); var widgets=Screens.getWidgets(screen);
             widgets.removeIf(widget -> widget instanceof FriendsButton || REMOVED.contains(key(widget)));
@@ -58,8 +64,7 @@ public final class VeiledTitleMenu {
                 default -> "menu.veiled.code";
             };
             code.setTooltip(Tooltip.create(Component.translatable(status))); join.setTooltip(Tooltip.create(Component.translatable(status)));
-            boolean visible=!controller.locals().isEmpty(); local.active=allowed && visible;
-            if (local.visible!=visible) { local.visible=visible; layout(); }
+            local.active=allowed;
         }
         void place(AbstractWidget widget,int x,int y,int width) { widget.setPosition(x,y); widget.setWidth(Math.max(1,width)); }
         void layout() {

@@ -8,14 +8,17 @@ import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 
 final class LetterReaderScreen extends VeiledSubScreen {
-    private final BookAndLetterScreen parent;
+    private final net.minecraft.client.gui.screens.Screen parent;
+    private final BookAndLettersPanel panel;
     private final ClientLetterPresentationStore presentation;
     private LetterModel model;
     private LetterTextLayout.Layout text;
 
-    LetterReaderScreen(BookAndLetterScreen parent, LetterModel model, ClientLetterPresentationStore presentation) {
+    LetterReaderScreen(net.minecraft.client.gui.screens.Screen parent, BookAndLettersPanel panel, LetterModel model, ClientLetterPresentationStore presentation) {
         super(parent, model.title());
         this.parent = parent;
+        this.panel = panel;
+        RoomNavigation.child(this);
         this.model = model;
         this.presentation = presentation;
     }
@@ -64,7 +67,7 @@ final class LetterReaderScreen extends VeiledSubScreen {
                         ClientBookReferenceState.role(role.roleId()).ifPresent(view -> minecraft.gui.setScreen(new RoleInfoScreen(this, view)));
                     } else if (span.action() instanceof LetterAction.OpenTerm term) {
                         minecraft.gui.setScreen(parent);
-                        parent.openTerm(term.termId());
+                        panel.openTerm(term.termId());
                     } else if (span.action() instanceof LetterAction.OpenGrimoire grimoire) {
                         minecraft.gui.setScreen(new GrimoireScreen(this, grimoire.entries()));
                     }
@@ -84,8 +87,8 @@ final class LetterReaderScreen extends VeiledSubScreen {
 
     @Override
     public void refreshFromView() {
-        parent.refreshFromView();
-        var updated = parent.letter(model.id());
+        panel.refreshFromView();
+        var updated = panel.letter(model.id());
         if (updated == null) { goBack(); return; }
         model = updated;
         rebuildWidgets();

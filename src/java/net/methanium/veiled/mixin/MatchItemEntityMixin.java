@@ -15,6 +15,6 @@ public abstract class MatchItemEntityMixin {
     private void veiled$disableAutomaticPickup(Player player, CallbackInfo callback) {
         if (!(player instanceof ServerPlayer serverPlayer)) return;
         var manager = ServerRuntime.find(serverPlayer.level().getServer());
-        if (manager != null && manager.isActiveMatchLevel(serverPlayer.level())) callback.cancel();
+        if (manager != null && (manager.privateWaitingRestricted(serverPlayer) || manager.isActiveMatchLevel(serverPlayer.level()))) callback.cancel();
     }
 }

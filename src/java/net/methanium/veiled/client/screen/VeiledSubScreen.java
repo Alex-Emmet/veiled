@@ -14,6 +14,7 @@ public abstract class VeiledSubScreen extends Screen implements LiveVeiledScreen
 
     @Override
     public boolean keyPressed(KeyEvent event) {
+        if (RoomNavigation.shortcut(event)) return true;
         if (minecraft != null && minecraft.options.keyInventory.matches(event)) {
             goBack();
             return true;
@@ -31,6 +32,7 @@ public abstract class VeiledSubScreen extends Screen implements LiveVeiledScreen
 
     @Override
     public void onClose() { goBack(); }
+    @Override public boolean isPauseScreen() { return !RoomNavigation.required() && super.isPauseScreen(); }
 
     @Override
     public void extractRenderState(net.minecraft.client.gui.GuiGraphicsExtractor graphics,

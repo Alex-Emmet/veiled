@@ -17,6 +17,7 @@ public final class VeiledScreenHooks {
                 width,
                 height
             ) -> {
+                if (net.methanium.veiled.client.screen.RoomNavigation.required()) return;
                 if (!(screen instanceof InventoryScreen) && !(screen instanceof CreativeModeInventoryScreen)) {
                     return;
                 }
@@ -32,7 +33,7 @@ public final class VeiledScreenHooks {
                 if (ClientAudienceState.observing()) {
                     replacement = new net.methanium.veiled.client.screen.ObserverScreen();
                 } else if (ClientLobbySetupAccessState.canOpen() && !ClientGameState.inGame()) {
-                    replacement = new net.methanium.veiled.client.screen.MatchSetupScreen();
+                    replacement = new net.methanium.veiled.client.screen.SetupDashboardScreen();
                 } else if (ClientInventoryPolicyState.restricted()) {
                     ClientVeiledInventory.request(client);
                     replacement = null;

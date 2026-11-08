@@ -1,11 +1,8 @@
 package net.methanium.veiled.client.screen;
 
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.ClientGameSettingsState;
 import net.methanium.veiled.config.GameSettingDefinition;
 import net.methanium.veiled.config.GameSettingSection;
-import net.methanium.veiled.network.payload.setup.ApplyGameSettingOverridesPayload;
-import net.methanium.veiled.network.payload.setup.ClearAllGameSettingOverridesPayload;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -37,17 +34,18 @@ public final class SetupGameSettingsScreen extends GameSettingListScreen {
         int x = SetupLayout.left(width), w = SetupLayout.contentWidth(width);
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.setup.reset_category"), ignored ->
             minecraft.gui.setScreen(new SetupConfirmScreen(this, Component.translatable("screen.veiled.setup.reset_category_confirm"), () -> {
-                var changes = entries().stream().filter(entry -> entry.overridden() || draft.changing(entry.id()))
-                    .map(entry -> new ApplyGameSettingOverridesPayload.Change(entry.id(), true, "")).toList();
-                draft.discard(entries());
-                if (!changes.isEmpty()) ClientPlayNetworking.send(new ApplyGameSettingOverridesPayload(changes));
+                for (var entry : categoryEntries()) {
+                    if (entry.overridden() || draft.changing(entry.id())) draft.reset(entry.id());
+                }
                 refresh();
             }))).bounds(x, height - 54, (w - 6) / 2, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.setup.reset_all"), ignored ->
             minecraft.gui.setScreen(new SetupConfirmScreen(this, Component.translatable("screen.veiled.setup.reset_all_confirm"), () -> {
-                var view = ClientGameSettingsState.view();
-                if (view != null) draft.discard(view.settings());
-                ClientPlayNetworking.send(new ClearAllGameSettingOverridesPayload()); refresh();
+                var view = SetupDashboardModel.get().settingsView();
+                if (view != null) for (var entry : view.settings()) {
+                    if (entry.overridden() || draft.changing(entry.id())) draft.reset(entry.id());
+                }
+                refresh();
             }))).bounds(x + (w + 6) / 2, height - 54, (w - 6) / 2, 20).build());
     }
 }

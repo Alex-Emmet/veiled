@@ -11,6 +11,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.block.Blocks;
 
 public final class ManagedHostBootstrap {
+    public static final net.methanium.veiled.map.PositionRegion ANCHOR = new net.methanium.veiled.map.PositionRegion(.5, 100, .5, 0, 0, 1);
     private ManagedHostBootstrap() {}
     public static void prepare(MinecraftServer server, HostedServerContext context) {
         try {
@@ -31,10 +32,9 @@ public final class ManagedHostBootstrap {
                 try (var writer = Files.newBufferedWriter(config, StandardOpenOption.CREATE_NEW)) { values.store(writer, "Managed Veiled waiting area"); }
             }
             var level = server.overworld();
-            for (int x = -8; x <= 8; x++) for (int z = -8; z <= 8; z++) {
+            for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++) {
                 level.setBlockAndUpdate(new BlockPos(x, 99, z), Blocks.SMOOTH_STONE.defaultBlockState());
-                for (int y = 100; y <= 104; y++) level.setBlockAndUpdate(new BlockPos(x,y,z),
-                    (Math.abs(x) == 8 || Math.abs(z) == 8) && y <= 101 ? Blocks.GLASS.defaultBlockState() : Blocks.AIR.defaultBlockState());
+                for (int y = 100; y <= 102; y++) level.setBlockAndUpdate(new BlockPos(x,y,z), Blocks.AIR.defaultBlockState());
             }
         } catch (IOException failure) { throw new IllegalStateException("Managed lobby could not be prepared", failure); }
     }

@@ -115,12 +115,9 @@ public final class PlayerViewService {
                 earlyEndActive,
                 session.meeting().canCallEarlyEnd(viewerId),
                 earlyEndActive ? session.meeting().earlyEndVoteRemainingTicks(session.currentTick()) : 0),
-            yourVoteTurn
-                ? new PrivateVoteView(
-                    true,
-                        session.meeting().remainingTicks(session.currentTick())
-                )
-                : PrivateVoteView.inactive(),
+            new PrivateVoteView(yourVoteTurn,
+                yourVoteTurn ? session.meeting().remainingTicks(session.currentTick()) : 0,
+                session.meeting().lockedVoteIntent(viewerId)),
             privateHitmanContract(session, viewer),
             privateHitmanCompleted(session, viewer),
             viewer.role().definition().id().equals("hunter")

@@ -270,10 +270,12 @@ public final class PlayerGameViewCodec {
     private static void vote(RegistryFriendlyByteBuf buffer, PrivateVoteView value) {
         buffer.writeBoolean(value.yourTurn());
         buffer.writeLong(value.ticksRemaining());
+        optional(buffer, value.lockedIntent(), (buf, intent) -> buf.writeEnum(intent));
     }
 
     private static PrivateVoteView vote(RegistryFriendlyByteBuf buffer) {
-        return new PrivateVoteView(buffer.readBoolean(), buffer.readLong());
+        return new PrivateVoteView(buffer.readBoolean(), buffer.readLong(),
+            optional(buffer, buf -> buf.readEnum(net.methanium.veiled.game.meeting.VoteIntent.class)));
     }
 
     private static void finalPlayer(RegistryFriendlyByteBuf buffer, FinalPlayerView value) {

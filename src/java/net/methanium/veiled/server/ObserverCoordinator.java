@@ -40,6 +40,7 @@ final class ObserverCoordinator {
         var spawn = active.runtimeMap().definition().daySpawn();
         if (spawn == null) throw new IllegalStateException("Observer destination is unavailable");
         manager.visibility().prepare(id);
+        manager.roomPresence.beginWaitingPlacement(id);
         ObserverPortalCollisionPolicy.clear(player);
         try {
             applyState(player, mode);
@@ -49,6 +50,7 @@ final class ObserverCoordinator {
                 if (player.level() != destination) throw new IllegalStateException("Observer teleport failed");
             }
             manager.observers().register(new ObserverEntry(id, active.session().matchId(), mode));
+            manager.roomPresence.observerActivated(player);
             endedViews.remove(id);
             if (active.session().host() instanceof MinecraftMatchHost host)
                 host.viewPublisher().forgetObserver(id);
@@ -94,8 +96,8 @@ final class ObserverCoordinator {
     }
 
     private void evacuate(ServerPlayer player) {
-        manager.connections.prepareLobbyPlayer(player);
-        if (player.level() != manager.worldHost.lobby().level()) throw new IllegalStateException("Observer evacuation failed");
+        manager.connections.prepareWaitingPlayer(player);
+        if (player.level() != manager.worldHost.waitingAnchor().level()) throw new IllegalStateException("Observer evacuation failed");
         evacuating.remove(player.getUUID());
         manager.visibility().prepared(player.getUUID());
     }

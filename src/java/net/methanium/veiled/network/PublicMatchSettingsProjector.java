@@ -23,7 +23,11 @@ public final class PublicMatchSettingsProjector {
 
     private PublicMatchSettingsProjector() {}
     public static PublicMatchSettingsView project(GameSession session) {
-        return new PublicMatchSettingsView(session.matchId().value(), PUBLIC_SETTINGS.stream()
-            .map(key -> new PublicMatchSettingsView.Entry(key.id(), key.format(key.value(session.config())))).toList());
+        return project(session.matchId().value(), session.config());
+    }
+
+    public static PublicMatchSettingsView project(java.util.UUID scopeId, net.methanium.veiled.config.GameConfig config) {
+        return new PublicMatchSettingsView(scopeId, PUBLIC_SETTINGS.stream()
+            .map(key -> new PublicMatchSettingsView.Entry(key.id(), key.format(key.value(config)))).toList());
     }
 }

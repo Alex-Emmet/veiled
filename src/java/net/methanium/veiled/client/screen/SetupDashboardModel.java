@@ -1,0 +1,153 @@
+package net.methanium.veiled.client.screen;
+
+import java.util.*;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.methanium.veiled.client.*;
+import net.methanium.veiled.network.payload.setup.*;
+import net.methanium.veiled.network.view.*;
+import net.minecraft.client.Minecraft;
+
+public final class SetupDashboardModel {
+    private static SetupDashboardModel instance;
+    private final UUID epoch;
+    final GameSettingDraft settings = new GameSettingDraft(this::edited, () -> !busy());
+    private SetupSnapshotPayload base;
+    private long rosterRevision = -1;
+    private SetupPatch.MapSelection map;
+    private String matchPreset, rosterPreset;
+    private net.methanium.veiled.game.role.RosterCounts counts;
+    private RolePoolOperation pool;
+    private final Map<String, Boolean> roles = new LinkedHashMap<>();
+    private boolean resetAll;
+    private long generation, sentGeneration = -1, previewAt;
+    private UUID previewRequest;
+    private SetupPreviewProtocol.Result preview;
+    private String error;
+    private net.methanium.veiled.network.payload.match.StartMatchPayload pendingStart;
+    private SetupDashboardModel(UUID epoch) { this.epoch = epoch; }
+    public static SetupDashboardModel get() {
+        var room = ClientRoomState.view(); UUID epoch = room == null ? null : room.roomEpoch();
+        if (instance == null || !Objects.equals(instance.epoch, epoch)) instance = new SetupDashboardModel(epoch);
+        return instance;
+    }
+    public static void clear() { instance = null; }
+    public static void tick() { if (instance != null) instance.previewIfDue(); }
+    public boolean busy() { return pendingStart != null || ClientSetupOperations.pending(); }
+    public boolean startPending() { return pendingStart != null; }
+    public void start() {
+        if (pendingStart != null) { ClientPlayNetworking.send(pendingStart); return; }
+        var snapshot = ClientSetupSnapshotState.current();
+        if (dirty() || busy() || snapshot == null || !snapshot.matchSetup().ready()) return;
+        pendingStart = new net.methanium.veiled.network.payload.match.StartMatchPayload(epoch, UUID.randomUUID(), snapshot.revision());
+        ClientPlayNetworking.send(pendingStart); generation++;
+    }
+    public static void startResult(SetupApplyResultPayload result) {
+        if (instance == null || instance.pendingStart == null || !instance.pendingStart.roomEpoch().equals(result.roomEpoch())
+                || !instance.pendingStart.operationId().equals(result.operationId())) return;
+        instance.pendingStart = null;
+        if (result.status() != SetupApplyResultPayload.Status.APPLIED) instance.error = result.errorKey();
+        instance.generation++; refreshScreen();
+    }
+    public long revision() { return generation; }
+    public boolean dirty() { return map != null || matchPreset != null || rosterPreset != null || counts != null || pool != null || !roles.isEmpty() || resetAll || !settings.empty(); }
+    public String error() { return error; }
+    public SetupPreviewProtocol.Result preview() { return preview != null && preview.editGeneration() == generation ? preview : null; }
+    public GameSettingsView settingsView() {
+        var projected = preview();
+        return projected != null && projected.settings() != null ? projected.settings()
+            : ClientSetupSnapshotState.current() == null ? null : ClientSetupSnapshotState.current().gameSettings();
+    }
+    public RosterSetupView rosterView() {
+        var projected = preview();
+        return projected != null && projected.roster() != null ? projected.roster() : ClientRosterSetupState.view();
+    }
+    public boolean enabled(RoleSetupEntryView entry) {
+        if (roles.containsKey(entry.role().id())) return roles.get(entry.role().id());
+        if (pool != null) return pool == RolePoolOperation.ENABLE_ALL;
+        return entry.enabled();
+    }
+    public int count(net.methanium.veiled.game.role.RoleArchetype archetype) {
+        if (counts != null) return counts.get(archetype);
+        var view = rosterView();
+        return view == null ? 0 : view.archetypes().stream().filter(a -> a.archetype().equals(archetype.name())).mapToInt(RoleSetupArchetypeView::configuredCount).findFirst().orElse(0);
+    }
+    public String mapId() {
+        if (map != null) return map.id();
+        var projected = preview();
+        if (projected != null && projected.settings() != null) return projected.settings().mapId();
+        var snapshot = ClientSetupSnapshotState.current(); return snapshot == null ? null : snapshot.matchSetup().selectedMapId();
+    }
+    public void stage(SetupPatch patch) {
+        if (busy()) return;
+        if (patch.matchPresetId() != null) { resetEdits(); matchPreset = patch.matchPresetId(); }
+        if (patch.rosterPresetId() != null) { rosterPreset = patch.rosterPresetId(); counts = null; pool = null; roles.clear(); }
+        if (patch.map() != null) { map = patch.map(); if (map.clearOverrides()) settings.clear(); }
+        if (patch.counts() != null) counts = patch.counts();
+        if (patch.rolePool() != null) { pool = patch.rolePool(); roles.clear(); }
+        for (var role : patch.roles()) roles.put(role.id(), role.enabled());
+        if (patch.resetAllOverrides()) { resetAll = true; settings.clear(); }
+        for (var change : patch.settings()) { if (change.clear()) settings.reset(change.setting()); else settings.edit(change.setting(), change.value()); }
+        edited(); refreshScreen();
+    }
+    private void edited() {
+        if (base == null) base = ClientSetupSnapshotState.current();
+        if (base != null && rosterRevision < 0) rosterRevision = base.rosterRevision();
+        generation++; previewAt = System.nanoTime() + 250_000_000L; preview = null; error = null;
+    }
+    public static void observe(SetupSnapshotPayload snapshot) {
+        if (instance == null || !Objects.equals(instance.epoch, snapshot.roomEpoch())) return;
+        if (instance.dirty() && snapshot.rosterRevision() != instance.rosterRevision) {
+            instance.rosterRevision = snapshot.rosterRevision();
+            instance.generation++; instance.preview = null;
+            instance.previewAt = System.nanoTime() + 250_000_000L;
+        }
+        if (instance.dirty() && instance.base != null && (snapshot.configRevision() != instance.base.configRevision()
+                || snapshot.editorContextRevision() != instance.base.editorContextRevision())) {
+            instance.error = "error.veiled.setup.conflict";
+            instance.generation++; instance.preview = null;
+        }
+    }
+    private SetupPatch patch() {
+        return new SetupPatch(map, matchPreset, rosterPreset, counts, pool,
+            roles.entrySet().stream().map(e -> new SetupPatch.RoleChange(e.getKey(), e.getValue())).toList(), resetAll, settings.changes());
+    }
+    private void previewIfDue() {
+        if (!dirty() || busy() || base == null || sentGeneration == generation || System.nanoTime() < previewAt || !settings.valid()) return;
+        previewRequest = UUID.randomUUID(); sentGeneration = generation;
+        var current = ClientSetupSnapshotState.current();
+        ClientPlayNetworking.send(new SetupPreviewProtocol.Request(new ApplySetupPayload(epoch, previewRequest, base.configRevision(),
+            base.editorContextRevision(), current == null ? base.rosterRevision() : current.rosterRevision(), patch()), generation));
+    }
+    public static void receive(SetupPreviewProtocol.Result result) {
+        if (instance == null || !Objects.equals(instance.epoch, result.epoch()) || !Objects.equals(instance.previewRequest, result.requestId())
+                || instance.generation != result.editGeneration()) return;
+        var room = ClientRoomState.view();
+        if (room == null || room.rosterRevision() != result.rosterRevision()) { instance.sentGeneration = -1; return; }
+        instance.preview = result; instance.error = result.errorKey().isEmpty() ? null : result.errorKey(); refreshScreen();
+    }
+    public boolean canApply() { return dirty() && !busy() && settings.valid() && error == null && preview() != null && base != null; }
+    public void apply() {
+        if (!canApply()) return;
+        var current = ClientSetupSnapshotState.current();
+        if (current == null || current.rosterRevision() != preview().rosterRevision()) return;
+        ClientSetupOperations.apply(patch(), current, base.configRevision(), result -> {
+            if (result.status() == SetupApplyResultPayload.Status.APPLIED) {
+                resetEdits(); base = null; preview = null; error = null; generation++; refreshScreen();
+            }
+            else { error = result.errorKey(); refreshScreen(); }
+        });
+        refreshScreen();
+    }
+    public void discard() {
+        if (busy()) return;
+        resetEdits(); base = null; preview = null; error = null; generation++; refreshScreen();
+    }
+    private void resetEdits() { map = null; matchPreset = null; rosterPreset = null; counts = null; pool = null; roles.clear(); resetAll = false; settings.clear(); rosterRevision = -1; }
+    private static void refreshScreen() {
+        var screen = Minecraft.getInstance().gui.screen();
+        if (screen instanceof GameSettingListScreen settings) settings.refresh();
+        else if (screen instanceof RoleInfoScreen role) role.refreshFromView();
+        else if (screen instanceof RosterSetupScreen roster) roster.refresh();
+        else if (screen instanceof MatchSetupViewConsumer consumer) consumer.refreshFromMatchSetup();
+    }
+}

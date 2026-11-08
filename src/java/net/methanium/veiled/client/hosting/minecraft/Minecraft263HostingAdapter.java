@@ -68,7 +68,9 @@ public final class Minecraft263HostingAdapter {
             return;
         }
         if (!ready.isDone() && server != null && client.getSingleplayerServer() == server && client.player != null
-                && ClientLobbySetupAccessState.canOpen() && ServerRuntime.find(server) != null
+                && net.methanium.veiled.client.ClientRoomState.view() != null && ServerRuntime.find(server) != null
+                && net.methanium.veiled.client.ClientRoomState.view().roomEpoch().equals(ServerRuntime.get(server).roomEpoch())
+                && net.methanium.veiled.client.ClientRoomState.view().capabilities().manageSharing()
                 && HostedServerContexts.get(server) == context && client.player.getUUID().equals(context.owner())) {
             ready.complete(server);
         }

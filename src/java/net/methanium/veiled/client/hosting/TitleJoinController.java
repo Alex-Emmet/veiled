@@ -1,10 +1,8 @@
 package net.methanium.veiled.client.hosting;
 
 import java.time.Instant;
-import java.util.*;
 import java.util.concurrent.*;
 import net.methanium.veiled.client.VeiledServerConnection;
-import net.methanium.veiled.hosting.lan.*;
 import net.methanium.veiled.hosting.protocol.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.TitleScreen;
@@ -20,22 +18,13 @@ public final class TitleJoinController implements AutoCloseable {
     private String raw="";
     private State state=State.PUBLIC;
     private SessionDescriptor resolved;
-    private final net.methanium.veiled.hosting.transport.OwnedResources discovery=new net.methanium.veiled.hosting.transport.OwnedResources();
-    private List<LocalSession> locals=List.of();
+    private final LocalSessionDiscovery discovery;
     private Runnable render=() -> {};
-    public TitleJoinController(TitleScreen screen,String draft) {
-        this.screen=screen; input(draft);
-        var compatibility=HostingProtocol.compatibility(net.minecraft.SharedConstants.getCurrentVersion().name());
-        PrivateHosting.network().supply(() -> discovery.own(new LanDiscovery(compatibility,snapshot -> Minecraft.getInstance().execute(() -> {
-            if (current()) { locals=snapshot; render.run(); }
-        })))).exceptionally(failure -> {
-            if (!closed) net.methanium.veiled.Veiled.LOGGER.debug("LAN discovery is unavailable",failure);
-            return null;
-        });
+    public TitleJoinController(TitleScreen screen,String draft,LocalSessionDiscovery discovery) {
+        this.screen=screen; this.discovery=discovery; input(draft);
     }
     public String raw() { return raw; }
     public State state() { return state; }
-    public List<LocalSession> locals() { return locals; }
     public void renderer(Runnable render) { this.render=render; render.run(); }
     public void input(String text) {
         raw=text; long request=++generation; resolved=null;
@@ -85,15 +74,11 @@ public final class TitleJoinController implements AutoCloseable {
         PrivateHosting.join(screen,code,expected,null,() -> current(request,code) && expected==resolved);
     }
     public void local() {
-        if (PrivateHosting.busy() || locals.isEmpty()) return;
-        var fresh=locals.stream().filter(value -> System.nanoTime()-value.receivedAt()<6_000_000_000L).toList();
-        if (fresh.size()==1 && fresh.getFirst().endpoints().size()==1) {
-            var selected=fresh.getFirst(); PrivateHosting.join(screen,null,selected.descriptor(),selected.endpoints().getFirst(),
-                () -> current() && System.nanoTime()-selected.receivedAt()<6_000_000_000L);
-        } else if (!fresh.isEmpty()) Minecraft.getInstance().gui.setScreen(new LocalSessionsScreen(screen,fresh));
+        if (PrivateHosting.busy()) return;
+        Minecraft.getInstance().gui.setScreen(new LocalSessionsScreen(screen,discovery));
     }
     @Override public void close() {
         if (closed) return; closed=true; generation++; scheduler.shutdownNow(); if (lookup!=null) lookup.cancel(false);
-        discovery.close(); render=() -> {};
+        render=() -> {};
     }
 }

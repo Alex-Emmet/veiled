@@ -26,7 +26,10 @@ public final class BookReferenceViewCodecGameTests {
                     net.methanium.veiled.network.payload.documents.BookReferencePayload.WAITING)) {
                 var settings = new net.methanium.veiled.network.view.PublicMatchSettingsView(match, java.util.List.of(
                     new net.methanium.veiled.network.view.PublicMatchSettingsView.Entry("freeDayTicks", "7m")));
-                var payload = new net.methanium.veiled.network.payload.documents.BookReferencePayload(match, original, settings);
+                var payload = new net.methanium.veiled.network.payload.documents.BookReferencePayload(
+                    new net.methanium.veiled.network.view.PublicReferenceDocument(
+                        new net.methanium.veiled.network.view.ReferenceKey(java.util.UUID.randomUUID(), match), 7,
+                        new net.methanium.veiled.network.view.PublicReferenceContent(original, settings, java.util.List.of())));
                 net.methanium.veiled.network.payload.documents.BookReferencePayload.CODEC.encode(buffer, payload);
                 helper.assertTrue(payload.equals(net.methanium.veiled.network.payload.documents.BookReferencePayload.CODEC.decode(buffer)),
                     "Book payload must preserve match identity and effective public settings");

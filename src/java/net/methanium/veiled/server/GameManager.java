@@ -53,6 +53,24 @@ public final class GameManager {
     final MatchStartupCoordinator startup = new MatchStartupCoordinator(this);
     final MatchShutdownCoordinator shutdown = new MatchShutdownCoordinator(this);
     final WaitingConfigurationCoordinator configuration = new WaitingConfigurationCoordinator(this);
+    final WaitingRoomCoordinator roomPresence = new WaitingRoomCoordinator(this);
+    final WaitingVoiceService waitingVoice = new WaitingVoiceService(this);
+    private final PublishedCartographyService publishedCartography = new PublishedCartographyService(this);
+    net.methanium.veiled.hosting.catalogue.InstalledMapSelection hostedSelection() { return hostedContext.selectedMap(); }
+    public void requestPublishedCartography(ServerPlayer player, net.methanium.veiled.network.payload.cartography.PublishedCartographyProtocol.Request request) { publishedCartography.request(player, request); }
+    public void cancelPublishedCartography(ServerPlayer player, net.methanium.veiled.network.payload.cartography.PublishedCartographyProtocol.Cancel request) {
+        if (roomEpoch().equals(request.epoch())) publishedCartography.cancel(player.getUUID(), request.requestId());
+    }
+    public void bindWaitingVoice(de.maxhenkel.voicechat.api.VoicechatServerApi api) { if (api != null) waitingVoice.bind(api); }
+    private final SetupApplicationService setupApplications = new SetupApplicationService(this);
+    public net.methanium.veiled.network.payload.setup.SetupApplyResultPayload requestStart(ServerPlayer actor,
+            net.methanium.veiled.network.payload.match.StartMatchPayload request) { return setupApplications.start(actor, request); }
+    public net.methanium.veiled.network.payload.setup.SetupPreviewProtocol.Result previewSetup(ServerPlayer actor,
+            net.methanium.veiled.network.payload.setup.SetupPreviewProtocol.Request request) { return setupApplications.preview(actor, request); }
+    public net.methanium.veiled.network.payload.setup.SetupApplyResultPayload applySetup(ServerPlayer actor,
+            net.methanium.veiled.network.payload.setup.ApplySetupPayload command) {
+        return setupApplications.apply(actor, command);
+    }
     final PlayerConnectionCoordinator connections = new PlayerConnectionCoordinator(this);
     final MapPreviewCoordinator previews = new MapPreviewCoordinator(this);
     final MapOperationsCoordinator mapOperations = new MapOperationsCoordinator(this);
@@ -131,6 +149,17 @@ public final class GameManager {
     }
 
     public boolean installedSources() { return hostedContext != null; }
+    public boolean privateWaitingRestricted(ServerPlayer player) {
+        return installedSources() && !roomPresence.active(player.getUUID());
+    }
+    String hostedMapId() { return hostedContext.selectedMap().mapId(); }
+    UUID hostedOwner() { return hostedContext.owner(); }
+    boolean stopping() { return stopping; }
+    public UUID roomEpoch() { return roomPresence.epoch(); }
+    public void setRoomReady(ServerPlayer actor, net.methanium.veiled.network.payload.setup.SetRoomReadyPayload request) { roomPresence.setReady(actor, request); }
+    public void requestPublicReferences(ServerPlayer player, UUID epoch) { configuration.requestReferences(player, epoch); }
+    void setupDisconnected(UUID player) { setupApplications.disconnected(player); configuration.disconnected(player); }
+    UUID lastReferenceMatchId() { return configuration.lastReferenceMatchId(); }
 
     void requireEditableSources() {
         if (installedSources()) throw new IllegalStateException("Installed packages cannot be edited or deleted");
@@ -216,13 +245,13 @@ public final class GameManager {
             new MinecraftDynamicDimensionBackend(server, levelLifecycle,
                 templateStore,
                 context == null ? worldRoot.resolve("runtime") : context.storage().runtimeWorlds()), worldConfig, acousticArtifacts);
-        worldHost.lobby();
+        worldHost.waitingAnchor();
         if (context == null) recoverMapDeletions(mapSaveTransactions);
         var playerStorage = ((net.methanium.veiled.mixin.PlayerListDataAccess) server.getPlayerList())
             .veiled$playerDataStorage();
         java.nio.file.Path playerDirectory = ((net.methanium.veiled.mixin.PlayerDataStorageAccess)
             playerStorage).veiled$playerDirectory().toPath();
-        int repaired = PlayerDataSafety.repairDirectory(playerDirectory, PlayerPersistenceAnchor.from(worldHost.lobby()));
+        int repaired = PlayerDataSafety.repairDirectory(playerDirectory, PlayerPersistenceAnchor.from(worldHost.waitingAnchor()));
         if (repaired > 0) {
             net.methanium.veiled.Veiled.LOGGER.warn(
                 "Repaired {} player data file(s) that referenced disposable Veiled runtime dimensions", repaired);
@@ -381,6 +410,8 @@ public final class GameManager {
     }
 
     private void tickOperational(long tick) {
+        tickSubsystem("waiting-confinement", roomPresence::enforceWaiting);
+        tickSubsystem("waiting-voice", waitingVoice::refresh);
         tickSubsystem("item-throws", () -> itemThrows.cleanup(session(), tick));
         tickSubsystem("lobby-cartography", lobbyCartography::tick);
         tickSubsystem("world-host", worldHost::tick);
@@ -390,6 +421,7 @@ public final class GameManager {
         tickSubsystem("connections", () -> connections.processPendingConnections(tick));
         tickSubsystem("observer-coordination", observerCoordinator::tick);
         tickSubsystem("lobby-access-publication", this::publishChangedLobbySetupAccess);
+        tickSubsystem("published-cartography", publishedCartography::tick);
         if (tick % INVENTORY_SWEEP_INTERVAL == 0)
             tickSubsystem("inventory-enforcement", connections::enforceInventories);
         GameSession active = session();
@@ -698,8 +730,8 @@ public final class GameManager {
     }
 
     public boolean canOpenLobbySetup(ServerPlayer player) {
-        return VeiledPermissions.canAdminister(player.createCommandSourceStack())
-            && isWaitingOperational() && player.level() == worldHost.lobby().level()
+        return SetupAuthority.mayEdit(server, player, isWaitingOperational())
+            && player.level() == worldHost.waitingAnchor().level()
             && !mapAdmin.hasActiveSession(player.getUUID());
     }
 
@@ -709,6 +741,8 @@ public final class GameManager {
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             UUID id = player.getUUID();
             online.add(id);
+            try { roomPresence.publish(player); }
+            catch (RuntimeException failure) { continue; }
             ClientAccess current = new ClientAccess(canOpenLobbySetup(player), inventoryRestricted(player));
             ClientAccessDelivery delivered = lobbySetupAccess.get(id);
             boolean changed = delivered == null || !current.equals(delivered.state());
@@ -740,6 +774,7 @@ public final class GameManager {
 
     public void sendSetupSnapshot(ServerPlayer player, UUID requestId) {
         if (!canOpenLobbySetup(player)) throw new IllegalStateException("Match setup is not available");
+        roomPresence.publish(player);
         packetSender.send(player, configuration.setupSnapshot(requestId));
     }
 
@@ -824,12 +859,14 @@ public final class GameManager {
     }
 
     public boolean inventoryRestricted(ServerPlayer player) {
+        if (privateWaitingRestricted(player)) return true;
         if (observers.ordinaryObserver(player.getUUID())) return true;
         if (ObserverInteractionPolicy.administrator(player, this)) return false;
         return !canModifyEditorWorld(player) && connections.inventoryRestricted(player);
     }
 
     public boolean canModifyWorld(ServerPlayer player) {
+        if (privateWaitingRestricted(player)) return false;
         if (net.methanium.veiled.map.EditorWorldMutationTracker.protectedForSave(player.level())) return false;
         if (isActiveMatchLevel(player.level())) return ObserverInteractionPolicy.administrator(player, this);
         return canModifyEditorWorld(player) || !connections.veiledParticipant(player);
@@ -967,7 +1004,7 @@ public final class GameManager {
     public void applyMapGameDefaults(ServerPlayer admin, java.util.Map<GameSettingKey, String> changes) { mapOperations.applyMapGameDefaults(admin, changes); }
 
     public PlayerPersistenceAnchor permanentPersistenceAnchor() {
-        return PlayerPersistenceAnchor.from(worldHost.lobby());
+        return PlayerPersistenceAnchor.from(worldHost.waitingAnchor());
     }
 
     public void openMapEditor(ServerPlayer editor, String mapId) { mapOperations.openMapEditor(editor, mapId); }
@@ -1106,6 +1143,7 @@ public final class GameManager {
 
     UUID lifecycleMatchId() { return lifecycleMatchId; }
     void recordEndedMatch(UUID matchId) {
+        configuration.retainResultReference(matchId);
         if (!java.util.Objects.equals(lifecycleMatchId, matchId)) {
             lifecycleMatchId = matchId;
             lifecycleRevision++;
@@ -1157,6 +1195,8 @@ public final class GameManager {
         stopping = true;
         RuntimeException aggregate = null;
         for (Runnable step : List.<Runnable>of(
+            publishedCartography::close,
+            waitingVoice::close,
             packageExports::terminate,
             shutdown::shutdown,
             locatorPolicy::restore,
@@ -1180,7 +1220,7 @@ public final class GameManager {
     }
 
     public net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> lobbyDimension() {
-        return worldHost.lobby().level().dimension();
+        return worldHost.waitingAnchor().level().dimension();
     }
 
     public boolean hasMapPreview(UUID playerId) { return previews.hasMapPreview(playerId); }

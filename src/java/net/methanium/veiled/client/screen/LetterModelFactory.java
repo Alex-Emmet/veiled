@@ -28,17 +28,20 @@ final class LetterModelFactory {
 
     static List<LetterModel> build(BookReferenceView reference, PlayerGameView game, GameResultView matchResult,
             BookReferenceView resultReference, net.methanium.veiled.network.view.PublicMatchSettingsView settings) {
+        return build(reference, game, matchResult, resultReference, settings, null, null);
+    }
+
+    static List<LetterModel> build(BookReferenceView reference, PlayerGameView game, GameResultView matchResult,
+            BookReferenceView resultReference, net.methanium.veiled.network.view.PublicMatchSettingsView settings,
+            net.methanium.veiled.network.view.ReferenceKey key,
+            net.methanium.veiled.network.view.PublicReferenceDocument resultDocument) {
         List<LetterModel> result = new ArrayList<>();
         if (game != null) result.add(roleLetter(reference, game));
         var roster = rosterLetter(reference, game);
-        if (game != null && settings != null && settings.matchId().equals(game.matchId())) {
-            var paragraphs = new ArrayList<>(roster.paragraphs());
-            for (var entry : settings.entries()) paragraphs.add(new LetterParagraph(List.of(LetterSpan.text(
-                Component.translatable("setting.veiled." + GameSettingText.snakeCase(entry.settingId()))
-                    .append(": ").append(entry.effectiveValue())))));
-            roster = new LetterModel(roster.id(), roster.kind(), paragraphs);
-        }
         result.add(roster);
+        if (key != null) result.add(rulesLetter(key, settings, LetterKind.RULES));
+        if (resultDocument != null && matchResult != null && !resultDocument.key().equals(key))
+            result.add(rulesLetter(resultDocument.key(), resultDocument.content().settings(), LetterKind.RESULT_RULES));
         if (game != null && !game.publicDeclarations().isEmpty()) {
             var announcements = game.publicDeclarations().stream()
                 .filter(declaration -> !declaration.titleTranslationKey().equals("splash.veiled.hydra_revealed.title")).toList();
@@ -100,6 +103,25 @@ final class LetterModelFactory {
         }
         if (matchResult != null && resultReference != null) result.add(summaryLetter(resultReference, matchResult));
         return List.copyOf(result);
+    }
+
+    private static LetterModel rulesLetter(net.methanium.veiled.network.view.ReferenceKey key,
+            net.methanium.veiled.network.view.PublicMatchSettingsView settings, LetterKind kind) {
+        var paragraphs = new ArrayList<LetterParagraph>();
+        if (settings == null) paragraphs.add(new LetterParagraph(List.of(LetterSpan.text(
+            Component.translatable("letter.veiled.rules.unresolved")))));
+        else {
+            net.methanium.veiled.config.GameSettingSection previous = null;
+            for (var entry : settings.entries()) {
+                var section = net.methanium.veiled.config.GameSettingCatalog.require(entry.settingId()).section();
+                if (section != previous) paragraphs.add(new LetterParagraph(List.of(LetterSpan.text(
+                    Component.translatable("screen.veiled.setup.section." + section.name().toLowerCase(java.util.Locale.ROOT))))));
+                previous = section;
+                paragraphs.add(new LetterParagraph(List.of(LetterSpan.text(Component.translatable("setting.veiled."
+                    + GameSettingText.snakeCase(entry.settingId())).append(": ").append(entry.effectiveValue())))));
+            }
+        }
+        return new LetterModel(key.roomEpoch() + ":" + key.matchId() + ":rules", kind, paragraphs);
     }
 
     private static void addKnowledgeLetter(List<LetterModel> output, BookReferenceView reference,

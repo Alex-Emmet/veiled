@@ -13,6 +13,7 @@ public final class ObserverInteractionPolicy {
     }
 
     public static boolean mayInteract(ServerPlayer player, GameManager manager) {
+        if (manager.privateWaitingRestricted(player)) return false;
         if (manager.observerEvacuationPending(player.getUUID())) return false;
         if (manager.observers().ordinaryObserver(player.getUUID())) return false;
         return !manager.observers().adminObserver(player.getUUID()) || administrator(player, manager);

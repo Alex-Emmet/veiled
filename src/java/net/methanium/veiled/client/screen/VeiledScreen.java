@@ -27,8 +27,8 @@ import net.methanium.veiled.network.view.PendingPromptView;
 
 public final class VeiledScreen
         extends HotbarInventoryScreen<net.methanium.veiled.server.item.VeiledInventoryMenu> implements LiveVeiledScreen, net.methanium.veiled.client.VeiledScreenInputPolicy {
-    @Override public boolean allowMovement() { return true; }
-    @Override public boolean allowGameplayHotkeys() { return true; }
+    @Override public boolean allowMovement() { return !pickingRecipient(); }
+    @Override public boolean allowGameplayHotkeys() { return !pickingRecipient(); }
     private static final Identifier BOOK_AND_LETTERS = Identifier.fromNamespaceAndPath("veiled", "ui/book_letters");
     private static final Identifier BOOK_AND_LETTERS_HIGHLIGHTED = Identifier.fromNamespaceAndPath("veiled", "ui/book_letters_highlighted");
     private final PlayerDiagramRenderer diagram = new PlayerDiagramRenderer();
@@ -39,6 +39,11 @@ public final class VeiledScreen
     private boolean followActiveAction;
     private String rolePickerSearch = "";
     private String selectedPopupAction;
+    private UUID selectedRecipient;
+    private String recipientSearch = "";
+    private int recipientPage;
+    private EditBox recipientSearchBox;
+    private java.util.Map<UUID, String> recipientCandidates = java.util.Map.of();
     private Component popupFeedback;
     private int popupFeedbackTicks;
 
@@ -46,6 +51,8 @@ public final class VeiledScreen
         selectedPopupAction = null;
         popupFeedback = null;
         popupFeedbackTicks = 0;
+        selectedRecipient = null;
+        rebuildWidgets();
     }
 
     public void popupRejected(UUID sessionId, long generation, String translationKey) {
@@ -81,7 +88,6 @@ public final class VeiledScreen
         if (menu instanceof net.methanium.veiled.server.item.VeiledInventoryMenu veiledMenu) {
             ItemPopupRenderer.extractCameraTooltip(graphics, layout, definition, veiledMenu, mouseX, mouseY);
         }
-        if (selectedPopupAction != null) extractPopupRecipients(graphics, layout);
         if (definition.itemKind() == net.methanium.veiled.game.item.ItemKind.DOCUMENT_FOLDER) {
             graphics.text(font, Component.literal("‹"), layout.x() - 9, layout.y() + 7, 0xFFFFFFFF, false);
             graphics.text(font, Component.literal("›"), layout.x() + layout.width() + 2,
@@ -104,10 +110,25 @@ public final class VeiledScreen
                 textY += font.lineHeight;
             }
         }
+        if (pickingRecipient()) {
+            int w = Math.min(300, width - 16), x = (width - w) / 2;
+            graphics.fill(x - 4, 6, x + w + 4, recipientBottom() + 4, 0xF0302A22);
+            graphics.centeredText(font, Component.translatable("screen.veiled.recipient." + selectedPopupAction),
+                width / 2, 12, 0xFFF2E8D2);
+            int matches = filteredRecipients().size();
+            graphics.centeredText(font, Component.translatable("screen.veiled.recipient.page", recipientPage + 1,
+                Math.max(1, (matches + recipientRows() - 1) / recipientRows())), width / 2, recipientBottom() - 58, 0xFFF2E8D2);
+            if (matches == 0) graphics.centeredText(font, Component.translatable("screen.veiled.recipient.empty"),
+                width / 2, 56, 0xFFF2E8D2);
+        }
     }
 
     @Override
     protected void initVeiledWidgets() {
+        if (pickingRecipient()) {
+            initRecipientPicker();
+            return;
+        }
         var view = ClientGameState.view();
         actionBarSlots.clear();
 
@@ -458,7 +479,11 @@ public final class VeiledScreen
         var view = ClientGameState.view();
         if (view != null) interaction.reconcile(view);
         followActiveAction = true;
+        if (pickingRecipient() && recipientCandidates.equals(eligibleRecipients().stream().collect(
+                java.util.stream.Collectors.toMap(candidate -> candidate.id(), candidate -> candidate.name())))) return;
+        boolean searching = pickingRecipient() && getFocused() == recipientSearchBox;
         rebuildWidgets();
+        if (searching) setFocused(recipientSearchBox);
     }
 
     @Override public void actionRejected(String action) { interaction.actionRejected(action); rebuildWidgets(); }
@@ -469,6 +494,15 @@ public final class VeiledScreen
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (pickingRecipient()) {
+            for (var child : children()) {
+                if (child.mouseClicked(event, doubleClick)) {
+                    if (children().contains(child)) setFocused(child);
+                    return true;
+                }
+            }
+            return true;
+        }
         var definition = popupDefinition();
         if (definition != null) {
             ItemPopupLayout layout = popupLayout(definition);
@@ -492,11 +526,6 @@ public final class VeiledScreen
                 }
                 selectedPopupAction = null;
             }
-            if (selectedPopupAction != null && popupRecipientsContain(layout, event.x(), event.y())) {
-                UUID recipient = popupRecipientAt(layout, event.x(), event.y());
-                if (recipient != null) sendPopupAction(selectedPopupAction, recipient);
-                return true;
-            }
             if (containsPopup(layout, event.x(), event.y())) {
                 int pageDirection = popupPageDirection(layout, event.x(), event.y());
                 if (pageDirection != 0 && definition.itemKind() == net.methanium.veiled.game.item.ItemKind.DOCUMENT_FOLDER
@@ -514,6 +543,13 @@ public final class VeiledScreen
                     String actionId = ((ItemPopupDefinition.PopupCell.Action) definition.cells().get(cell)).actionId();
                     if (actionNeedsRecipient(actionId) || actionId.equals("inspect_item")) {
                         selectedPopupAction = actionId;
+                        if (actionNeedsRecipient(actionId)) {
+                            selectedRecipient = null;
+                            recipientSearch = "";
+                            recipientPage = 0;
+                            rebuildWidgets();
+                            setFocused(recipientSearchBox);
+                        }
                     } else {
                         sendPopupAction(actionId, null);
                     }
@@ -602,52 +638,96 @@ public final class VeiledScreen
         return index >= 0 && index < layout.cellCount() ? index : -1;
     }
 
-    private void extractPopupRecipients(GuiGraphicsExtractor graphics, ItemPopupLayout layout) {
-        var view = ClientGameState.view();
-        if (view == null) return;
-        var candidates = view.players().stream().filter(candidate -> candidate.alive()
-            && !candidate.id().equals(view.selfId())).toList();
-        int x = recipientPickerX(layout);
-        int y = layout.y();
-        for (var candidate : candidates) {
-            graphics.fill(x, y, x + 88, y + 18, 0xE0302A22);
-            graphics.text(font, Component.literal(candidate.name()), x + 4, y + 5, 0xFFF2E8D2, false);
-            y += 20;
-        }
+    private boolean pickingRecipient() {
+        return selectedPopupAction != null && actionNeedsRecipient(selectedPopupAction);
     }
 
-    private UUID popupRecipientAt(ItemPopupLayout layout, double mouseX, double mouseY) {
+    private List<net.methanium.veiled.network.view.PlayerPublicView> eligibleRecipients() {
         var view = ClientGameState.view();
-        if (view == null) return null;
-        var candidates = view.players().stream().filter(candidate -> candidate.alive()
-            && !candidate.id().equals(view.selfId())).toList();
-        int x = recipientPickerX(layout);
-        int y = layout.y();
-        for (var candidate : candidates) {
-            if (mouseX >= x && mouseX < x + 88 && mouseY >= y && mouseY < y + 18) return candidate.id();
-            y += 20;
-        }
-        return null;
+        return view == null ? List.of() : view.players().stream()
+            .filter(candidate -> candidate.alive() && !candidate.id().equals(view.selfId())).toList();
     }
 
-    private boolean popupRecipientsContain(ItemPopupLayout layout, double mouseX, double mouseY) {
-        var view = ClientGameState.view();
-        if (view == null) return false;
-        long count = view.players().stream().filter(candidate -> candidate.alive()
-            && !candidate.id().equals(view.selfId())).count();
-        int left = recipientPickerX(layout);
-        return mouseX >= left && mouseX < left + 88
-            && mouseY >= layout.y() && mouseY < layout.y() + count * 20;
+    private int recipientBottom() { return Math.min(height - 8, HotbarLayout.y(height) - 30); }
+    private int recipientRows() { return Math.max(1, (recipientBottom() - 112) / 22); }
+
+    private List<net.methanium.veiled.network.view.PlayerPublicView> filteredRecipients() {
+        return eligibleRecipients().stream().filter(candidate -> candidate.name().toLowerCase(java.util.Locale.ROOT)
+            .contains(recipientSearch.toLowerCase(java.util.Locale.ROOT))).toList();
+    }
+
+    private void initRecipientPicker() {
+        actionBarSlots.clear();
+        int w = Math.min(300, width - 16), x = (width - w) / 2, bottom = recipientBottom();
+        var candidates = eligibleRecipients();
+        recipientCandidates = candidates.stream().collect(java.util.stream.Collectors.toMap(candidate -> candidate.id(), candidate -> candidate.name()));
+        var selected = candidates.stream().filter(candidate -> candidate.id().equals(selectedRecipient)).findFirst().orElse(null);
+        if (selected == null) selectedRecipient = null;
+        var filtered = filteredRecipients();
+        int count = recipientRows();
+        recipientPage = Math.clamp(recipientPage, 0, Math.max(0, (filtered.size() - 1) / count));
+        recipientSearchBox = addRenderableWidget(new EditBox(font, x, 26, w, 20,
+            Component.translatable("screen.veiled.recipient.search")));
+        recipientSearchBox.setHint(Component.translatable("screen.veiled.recipient.search"));
+        recipientSearchBox.setValue(recipientSearch);
+        recipientSearchBox.setResponder(value -> {
+            recipientSearch = value;
+            recipientPage = 0;
+            rebuildWidgets();
+            setFocused(recipientSearchBox);
+        });
+        int start = recipientPage * count;
+        for (int i = start; i < Math.min(filtered.size(), start + count); i++) {
+            var candidate = filtered.get(i);
+            var name = Component.literal(candidate.name());
+            var row = addRenderableWidget(Button.builder(Component.literal(candidate.id().equals(selectedRecipient) ? "> " : "")
+                .append(name), ignored -> { selectedRecipient = candidate.id(); rebuildWidgets(); })
+                .bounds(x, 50 + (i - start) * 22, w, 20).build());
+            row.setTooltip(Tooltip.create(name));
+            if (candidate.id().equals(selectedRecipient)) setFocused(row);
+        }
+        addRenderableWidget(Button.builder(Component.literal("<"), ignored -> { recipientPage--; rebuildWidgets(); })
+            .bounds(x, bottom - 64, 30, 20).build()).active = recipientPage > 0;
+        addRenderableWidget(Button.builder(Component.literal(">"), ignored -> { recipientPage++; rebuildWidgets(); })
+            .bounds(x + w - 30, bottom - 64, 30, 20).build()).active = start + count < filtered.size();
+        var selection = Component.translatable("screen.veiled.recipient.selected", selected == null
+            ? Component.translatable("screen.veiled.recipient.none") : Component.literal(selected.name()));
+        var confirm = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.recipient.confirm").append(": ")
+            .append(selection), ignored -> {
+            if (eligibleRecipients().stream().noneMatch(candidate -> candidate.id().equals(selectedRecipient))) return;
+            sendPopupAction(selectedPopupAction, selectedRecipient);
+            rebuildWidgets();
+        }).bounds(x, bottom - 42, w, 20).build());
+        confirm.setTooltip(Tooltip.create(selection));
+        confirm.active = selected != null;
+        addRenderableWidget(Button.builder(Component.translatable("gui.cancel"), ignored -> {
+            selectedPopupAction = null;
+            rebuildWidgets();
+        }).bounds(x, bottom - 20, w, 20).build());
+    }
+
+    @Override public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
+        if (!pickingRecipient()) return super.mouseScrolled(x, y, horizontal, vertical);
+        recipientPage += vertical > 0 ? -1 : vertical < 0 ? 1 : 0;
+        rebuildWidgets();
+        return true;
+    }
+
+    @Override public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
+        if (!pickingRecipient()) return super.keyPressed(event);
+        if (event.key() == InputConstants.KEY_ESCAPE) {
+            selectedPopupAction = null;
+            rebuildWidgets();
+            return true;
+        }
+        if (event.key() == InputConstants.KEY_TAB) return super.keyPressed(event);
+        if (getFocused() != null) getFocused().keyPressed(event);
+        return true;
     }
 
     private static boolean actionNeedsRecipient(String actionId) {
         return actionId.equals("make_letter") || actionId.equals("make_contract")
             || actionId.equals("make_will") || actionId.equals("send_letter");
-    }
-
-    private int recipientPickerX(ItemPopupLayout layout) {
-        int right = layout.x() + layout.width() + 14;
-        return right + 88 <= width ? right : Math.max(0, layout.x() - 102);
     }
 
     private void sendPopupAction(String actionId, UUID recipient) {
@@ -745,6 +825,7 @@ public final class VeiledScreen
             mouseY,
             delta
         );
+        if (pickingRecipient()) return;
         renderActionStates(graphics, mouseX, mouseY);
         var view = ClientGameState.view();
         if (view != null && view.phase() == MatchPhase.NIGHT_SELECTION) {

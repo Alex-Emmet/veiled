@@ -1,6 +1,5 @@
 package net.methanium.veiled.client.screen;
 
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.network.payload.setup.RolePoolOperation;
 import net.methanium.veiled.network.payload.setup.RolePoolOperationPayload;
 import net.minecraft.client.gui.components.Button;
@@ -13,11 +12,11 @@ final class RolePoolActionsScreen extends SetupScreen {
     @Override protected void init() {
         int x = SetupLayout.left(width), w = SetupLayout.contentWidth(width);
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.roster_setup.enable_all"), ignored -> {
-            ClientPlayNetworking.send(new RolePoolOperationPayload(RolePoolOperation.ENABLE_ALL)); goBack();
+            net.methanium.veiled.client.ClientSetupOperations.send(new RolePoolOperationPayload(RolePoolOperation.ENABLE_ALL)); goBack();
         }).bounds(x, 54, w, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.roster_setup.disable_all"), ignored ->
             minecraft.gui.setScreen(new SetupConfirmScreen(this, Component.translatable("screen.veiled.setup.disable_all_confirm"), () -> {
-                ClientPlayNetworking.send(new RolePoolOperationPayload(RolePoolOperation.DISABLE_ALL)); goBack();
+                net.methanium.veiled.client.ClientSetupOperations.send(new RolePoolOperationPayload(RolePoolOperation.DISABLE_ALL)); goBack();
             }))).bounds(x, 80, w, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), ignored -> goBack())
             .bounds(x, SetupLayout.footerY(height), w, 20).build());

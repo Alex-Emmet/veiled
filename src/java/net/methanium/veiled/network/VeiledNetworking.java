@@ -18,13 +18,10 @@ import net.methanium.veiled.network.payload.inventory.HandStatePayload;
 import net.methanium.veiled.network.payload.match.SplashPayload;
 import net.methanium.veiled.network.payload.gameplay.AnswerPromptPayload;
 import net.methanium.veiled.network.payload.setup.RosterSetupPayload;
-import net.methanium.veiled.network.payload.setup.SetRoleEnabledPayload;
-import net.methanium.veiled.network.payload.setup.RolePoolOperationPayload;
 import net.methanium.veiled.network.payload.setup.MatchSetupPayload;
 import net.methanium.veiled.network.payload.setup.RequestMatchSetupPayload;
 import net.methanium.veiled.network.payload.setup.SetupSnapshotPayload;
 import net.methanium.veiled.network.payload.setup.SetupSnapshotFailurePayload;
-import net.methanium.veiled.network.payload.setup.SelectMatchMapPayload;
 import net.methanium.veiled.network.payload.match.StartMatchPayload;
 import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.ServerRuntime;
@@ -36,6 +33,23 @@ public final class VeiledNetworking {
     private VeiledNetworking() {}
 
     public static void registerPayloadTypes() {
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.SetRoomReadyPayload.TYPE,
+            net.methanium.veiled.network.payload.setup.SetRoomReadyPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.match.StartMatchResultPayload.TYPE,
+            net.methanium.veiled.network.payload.match.StartMatchResultPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.SetupPreviewProtocol.Request.TYPE,
+            net.methanium.veiled.network.payload.setup.SetupPreviewProtocol.Request.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.setup.SetupPreviewProtocol.Result.TYPE,
+            net.methanium.veiled.network.payload.setup.SetupPreviewProtocol.Result.CODEC);
+        PublishedCartographyNetworking.registerTypes();
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.documents.RequestPublicReferencesPayload.TYPE,
+            net.methanium.veiled.network.payload.documents.RequestPublicReferencesPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.ApplySetupPayload.TYPE,
+            net.methanium.veiled.network.payload.setup.ApplySetupPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.setup.SetupApplyResultPayload.TYPE,
+            net.methanium.veiled.network.payload.setup.SetupApplyResultPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.setup.RoomViewPayload.TYPE,
+            net.methanium.veiled.network.payload.setup.RoomViewPayload.CODEC);
         CartographyNetworking.registerTypes();
         ShopNetworking.registerTypes();
         DocumentNetworking.registerTypes();
@@ -114,11 +128,8 @@ public final class VeiledNetworking {
             net.methanium.veiled.network.payload.setup.SetLobbyParticipantStatePayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(MatchSetupPayload.TYPE, MatchSetupPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(RequestMatchSetupPayload.TYPE, RequestMatchSetupPayload.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.ApplyMatchPresetPayload.TYPE,
-            net.methanium.veiled.network.payload.setup.ApplyMatchPresetPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(SetupSnapshotPayload.TYPE, SetupSnapshotPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(SetupSnapshotFailurePayload.TYPE, SetupSnapshotFailurePayload.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(SelectMatchMapPayload.TYPE, SelectMatchMapPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(StartMatchPayload.TYPE, StartMatchPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.gameplay.VoiceGainSnapshotPayload.TYPE,
             net.methanium.veiled.network.payload.gameplay.VoiceGainSnapshotPayload.CODEC);
@@ -150,20 +161,6 @@ public final class VeiledNetworking {
 
         PayloadTypeRegistry.serverboundPlay().register(PassAbilityPayload.TYPE, PassAbilityPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(CallEarlyEndPayload.TYPE, CallEarlyEndPayload.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(SetRoleEnabledPayload.TYPE, SetRoleEnabledPayload.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(RolePoolOperationPayload.TYPE, RolePoolOperationPayload.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.SetRosterCountsPayload.TYPE,
-            net.methanium.veiled.network.payload.setup.SetRosterCountsPayload.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.ApplyRosterPresetPayload.TYPE,
-            net.methanium.veiled.network.payload.setup.ApplyRosterPresetPayload.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.SetGameSettingOverridePayload.TYPE,
-            net.methanium.veiled.network.payload.setup.SetGameSettingOverridePayload.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.ClearGameSettingOverridePayload.TYPE,
-            net.methanium.veiled.network.payload.setup.ClearGameSettingOverridePayload.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.ClearAllGameSettingOverridesPayload.TYPE,
-            net.methanium.veiled.network.payload.setup.ClearAllGameSettingOverridesPayload.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.ApplyGameSettingOverridesPayload.TYPE,
-            net.methanium.veiled.network.payload.setup.ApplyGameSettingOverridesPayload.CODEC);
 
         PayloadTypeRegistry
             .serverboundPlay()
@@ -215,6 +212,21 @@ public final class VeiledNetworking {
     }
 
     public static void registerServerReceivers() {
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.SetRoomReadyPayload.TYPE,
+            (p, c) -> ServerRuntime.get(c.server()).setRoomReady(c.player(), p));
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.SetupPreviewProtocol.Request.TYPE,
+            (payload, context) -> ServerPlayNetworking.send(context.player(), ServerRuntime.get(context.server()).previewSetup(context.player(), payload)));
+        PublishedCartographyNetworking.registerServer();
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.documents.RequestPublicReferencesPayload.TYPE,
+            (payload, context) -> ServerRuntime.get(context.server()).requestPublicReferences(context.player(), payload.roomEpoch()));
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.ApplySetupPayload.TYPE,
+            (payload, context) -> {
+                var manager = ServerRuntime.get(context.server());
+                var result = manager.applySetup(context.player(), payload);
+                // Publication is outside the commit exception boundary.
+                ServerPlayNetworking.send(context.player(), result);
+                if (manager.canOpenLobbySetup(context.player())) manager.sendSetupSnapshot(context.player(), SetupSnapshotPayload.PUSH);
+            });
         CartographyNetworking.registerServer();
         ShopNetworking.registerServer();
         DocumentNetworking.registerServer();
@@ -412,7 +424,7 @@ public final class VeiledNetworking {
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.SetLobbyParticipantStatePayload.TYPE,
             (payload, context) -> {
                 var player = context.player();
-                if (!VeiledPermissions.canAdminister(player.createCommandSourceStack())) {
+                if (!ServerRuntime.get(context.server()).canOpenLobbySetup(player)) {
                     sendFailure(player, "set_lobby_participant", "PERMISSION_DENIED"); return;
                 }
                 try {
@@ -437,29 +449,10 @@ public final class VeiledNetworking {
                 catch (RuntimeException deliveryFailure) { Veiled.LOGGER.warn("Setup failure response could not be sent to {}", player.getUUID(), deliveryFailure); }
             }
         });
-        ServerPlayNetworking.registerGlobalReceiver(SelectMatchMapPayload.TYPE, (payload, context) -> {
-            var player = context.player();
-            if (!VeiledPermissions.canAdminister(player.createCommandSourceStack())) {
-                sendFailure(player, "select_match_map", "PERMISSION_DENIED"); return;
-            }
-            try { ServerRuntime.get(context.server()).selectMap(payload.mapId(), payload.clearOverrides()); }
-            catch (RuntimeException exception) { sendFailure(player, "select_match_map", exception); return; }
-            acknowledgeCommit(player, "select_match_map");
-        });
         ServerPlayNetworking.registerGlobalReceiver(StartMatchPayload.TYPE, (payload, context) -> {
-            var player = context.player();
-            if (!VeiledPermissions.canAdminister(player.createCommandSourceStack())) {
-                sendFailure(player, "start_match", "PERMISSION_DENIED"); return;
-            }
-            try {
-                ServerRuntime.get(context.server()).startGame(player.getUUID(), payload.expectedSetupRevision());
-            } catch (RuntimeException exception) {
-                sendFailure(player, "start_match", exception);
-                var manager = ServerRuntime.get(context.server());
-                if (manager.canOpenLobbySetup(player)) manager.sendSetupSnapshot(player, SetupSnapshotPayload.PUSH);
-                return;
-            }
-            acknowledgeCommit(player, "start_match");
+            var manager = ServerRuntime.get(context.server());
+            ServerPlayNetworking.send(context.player(), new net.methanium.veiled.network.payload.match.StartMatchResultPayload(manager.requestStart(context.player(), payload)));
+            if (manager.canOpenLobbySetup(context.player())) manager.sendSetupSnapshot(context.player(), SetupSnapshotPayload.PUSH);
         });
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.cartography.MapEditorActionPayload.TYPE,
             (payload, context) -> {
@@ -546,100 +539,6 @@ public final class VeiledNetworking {
                     sendFailure(player, "map_editor_action", operation, exception);
                 }
             });
-        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.SetRosterCountsPayload.TYPE, (payload, context) -> {
-            if (!VeiledPermissions.canAdminister(context.player().createCommandSourceStack())) {
-                sendFailure(context.player(), "set_roster_counts", "PERMISSION_DENIED"); return;
-            }
-            try {
-                ServerRuntime.get(context.server()).setRosterCounts(new net.methanium.veiled.game.role.RosterCounts(
-                    payload.villagers(), payload.burdeners(), payload.accomplices(), payload.instigators(), payload.neutrals()));
-            } catch (RuntimeException exception) { sendFailure(context.player(), "set_roster_counts", exception); }
-        });
-        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.ApplyRosterPresetPayload.TYPE, (payload, context) -> {
-            if (!VeiledPermissions.canAdminister(context.player().createCommandSourceStack())) {
-                sendFailure(context.player(), "apply_roster_preset", "PERMISSION_DENIED"); return;
-            }
-            try { ServerRuntime.get(context.server()).applyPreset(payload.presetId()); }
-            catch (RuntimeException exception) { sendFailure(context.player(), "apply_roster_preset", exception); return; }
-            acknowledgeCommit(context.player(), "apply_roster_preset");
-        });
-        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.ApplyMatchPresetPayload.TYPE, (payload, context) -> {
-            if (!VeiledPermissions.canAdminister(context.player().createCommandSourceStack())) {
-                sendFailure(context.player(), "apply_match_preset", "PERMISSION_DENIED"); return;
-            }
-            try { ServerRuntime.get(context.server()).applyMatchPreset(payload.presetId()); }
-            catch (RuntimeException exception) { sendFailure(context.player(), "apply_match_preset", exception); return; }
-            acknowledgeCommit(context.player(), "apply_match_preset");
-        });
-        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.ApplyGameSettingOverridesPayload.TYPE, (payload, context) -> {
-            if (!VeiledPermissions.canAdminister(context.player().createCommandSourceStack())) {
-                sendFailure(context.player(), "apply_game_settings", "PERMISSION_DENIED"); return;
-            }
-            try {
-                ServerRuntime.get(context.server()).applyGameSettingChanges(payload.changes());
-            } catch (RuntimeException exception) {
-                sendFailure(context.player(), "apply_game_settings", exception);
-                return;
-            }
-            acknowledgeCommit(context.player(), "apply_game_settings");
-        });
-        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.SetGameSettingOverridePayload.TYPE,
-            (payload, context) -> {
-                if (!VeiledPermissions.canAdminister(context.player().createCommandSourceStack())) {
-                    sendFailure(context.player(), "set_game_setting", "PERMISSION_DENIED"); return;
-                }
-                try {
-                    ServerRuntime.get(context.server()).setGameOverride(payload.setting(), payload.value());
-                } catch (RuntimeException exception) {
-                    sendFailure(context.player(), "set_game_setting", new net.methanium.veiled.server.diagnostic.OperationContext(
-                        "error.veiled.operation.set_setting", java.util.List.of(payload.setting())), exception);
-                    return;
-                }
-                acknowledgeCommit(context.player(), "set_game_setting");
-            });
-        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.ClearGameSettingOverridePayload.TYPE,
-            (payload, context) -> {
-                if (!VeiledPermissions.canAdminister(context.player().createCommandSourceStack())) {
-                    sendFailure(context.player(), "clear_game_setting", "PERMISSION_DENIED"); return;
-                }
-                try {
-                    ServerRuntime.get(context.server()).clearGameOverride(payload.setting());
-                } catch (RuntimeException exception) { sendFailure(context.player(), "clear_game_setting", exception); return; }
-                acknowledgeCommit(context.player(), "clear_game_setting");
-            });
-        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.ClearAllGameSettingOverridesPayload.TYPE,
-            (payload, context) -> {
-                if (!VeiledPermissions.canAdminister(context.player().createCommandSourceStack())) {
-                    sendFailure(context.player(), "clear_game_settings", "PERMISSION_DENIED"); return;
-                }
-                try { ServerRuntime.get(context.server()).clearGameOverrides(); }
-                catch (RuntimeException exception) { sendFailure(context.player(), "clear_game_settings", exception); return; }
-                acknowledgeCommit(context.player(), "clear_game_settings");
-            });
-        ServerPlayNetworking.registerGlobalReceiver(RolePoolOperationPayload.TYPE, (payload, context) -> {
-            if (!VeiledPermissions.canAdminister(context.player().createCommandSourceStack())) {
-                sendFailure(context.player(), "role_pool_operation", "PERMISSION_DENIED");
-                return;
-            }
-            try {
-                ServerRuntime.get(context.server()).applyRolePoolOperation(payload.operation());
-            } catch (RuntimeException exception) {
-                sendFailure(context.player(), "role_pool_operation", exception);
-            }
-        });
-        ServerPlayNetworking.registerGlobalReceiver(SetRoleEnabledPayload.TYPE, (payload, context) -> {
-            boolean permitted = VeiledPermissions.canAdminister(context.player().createCommandSourceStack());
-            if (!permitted) {
-                sendFailure(context.player(), "set_role_enabled", "PERMISSION_DENIED");
-                return;
-            }
-            GameManager manager = ServerRuntime.get(context.server());
-            try {
-                manager.setRoleEnabled(payload.roleId(), payload.enabled());
-            } catch (RuntimeException exception) {
-                sendFailure(context.player(), "set_role_enabled", exception);
-            }
-        });
         ServerPlayNetworking
             .registerGlobalReceiver(
                 ToggleHandPayload.TYPE,

@@ -7,6 +7,8 @@ public final class ClientSetupSnapshotState {
     private ClientSetupSnapshotState() {}
     public static SetupSnapshotPayload current() { return current; }
     public static boolean update(SetupSnapshotPayload incoming) {
+        var room = ClientRoomState.view();
+        if (room == null || !room.roomEpoch().equals(incoming.roomEpoch()) || !room.capabilities().editSetup()) return false;
         if (current != null && incoming.revision() <= current.revision()) return false;
         current = incoming;
         return true;

@@ -49,6 +49,8 @@ final class MatchStartupCoordinator {
         private RuntimeMap runtime;
         private PreparedMatchRuntime prepared;
         private CompletableFuture<Void> ready;
+        private List<UUID> participants = List.of();
+        List<UUID> participants() { return participants; }
 
         PendingMatchStart(MatchId matchId) { this(matchId, null, 0); }
         PendingMatchStart(MatchId matchId, UUID initiatedBy, long tick) {
@@ -177,9 +179,12 @@ final class MatchStartupCoordinator {
         manager.performance().record(PerformanceStage.ROSTER_PREPARE, System.nanoTime() - rosterStarted);
         MatchId matchId = MatchId.create();
         PendingMatchStart pending = new PendingMatchStart(matchId, initiatedBy, manager.server.getTickCount());
+        pending.participants = participants;
         pending.trace = new StartupTrace(manager.performance(), matchId.value(), map.revision(), participants.size());
         pending.trace.begin(PerformanceStage.RUNTIME_CREATE);
         cancelPendingMatchStart = false;
+        pendingMatchStart = pending;
+        manager.waitingVoice.refresh();
         try {
             pending.prepare(manager.worldHost, map, () -> cancelPendingMatchStart, manager.server, prepared -> {
                 manager.locatorPolicy.prepare(prepared.world().level(), effectiveConfig.locatorBarMode());
@@ -190,7 +195,6 @@ final class MatchStartupCoordinator {
                 }
                 return session;
             }, () -> manager.server.getTickCount());
-            pendingMatchStart = pending;
         } catch (RuntimeException failure) {
             pending.trace.complete(false);
             pendingMatchStart = null;
@@ -214,6 +218,7 @@ final class MatchStartupCoordinator {
             pending.ready().join();
             if (pending.prepared.phaseChunksReady().isCompletedExceptionally()) pending.prepared.phaseChunksReady().join();
             if (pending.initialization == null) {
+                if (!manager.waitingVoice.handoffReady(pending.participants())) return;
                 // Claim the roster before any teleport. Pending sessions publish no audible pairs.
                 net.methanium.veiled.voice.VeiledVoiceRouting.publish(new net.methanium.veiled.acoustic.AcousticVoiceSnapshot(
                     pending.session().players().stream().map(net.methanium.veiled.game.player.GamePlayer::id)
@@ -270,6 +275,11 @@ final class MatchStartupCoordinator {
             states.synchronize(pending.session().phase());
             access.synchronize(states, pending.session().phase());
             manager.worldHost.activatePreparedRuntime(pending.runtime());
+            for (var id : pending.participants()) {
+                var player = manager.server.getPlayerList().getPlayer(id);
+                if (player != null && pending.initialization.initialized(id) && player.level() == pending.runtime().level())
+                    manager.roomPresence.activated(id, pending.matchId().value());
+            }
             pending.trace.complete();
             pendingMatchStart = null;
             manager.configuration.markBookReferenceDirty();

@@ -75,7 +75,7 @@ public final class HostCatalogueScreen extends Screen {
             for (var release : local) { merged.put(release.selection().archiveSha256(),release); pinned.add(release.selection().archiveSha256()); }
             String warning="hosting.veiled.choose_map";
             if (PrivateHosting.configuration().catalogueBaseUri()!=null) {
-                try (var catalogue=new ClientCatalogue(PrivateHosting.configuration().catalogueBaseUri())) {
+                try (var catalogue=new net.methanium.veiled.hosting.catalogue.PublishedCatalogue(PrivateHosting.configuration().catalogueBaseUri())) {
                     for (var release : catalogue.list()) merged.putIfAbsent(release.selection().archiveSha256(),release);
                 } catch (Exception failure) { warning="hosting.veiled.catalogue_offline"; }
             }
@@ -103,7 +103,7 @@ public final class HostCatalogueScreen extends Screen {
                 }
             }
             if (PrivateHosting.configuration().catalogueBaseUri()==null) throw new java.io.IOException("Catalogue unavailable");
-            try (var catalogue=new ClientCatalogue(PrivateHosting.configuration().catalogueBaseUri())) { return catalogue.preview(release); }
+            try (var catalogue=new net.methanium.veiled.hosting.catalogue.PublishedCatalogue(PrivateHosting.configuration().catalogueBaseUri())) { return catalogue.preview(release); }
         }).whenComplete((document,failure) -> minecraft.execute(() -> {
             if (request!=generation || minecraft.gui.screen()!=this) return;
             busy=false; if (failure!=null) { status="hosting.veiled.preview_failed"; update(); }
@@ -116,7 +116,7 @@ public final class HostCatalogueScreen extends Screen {
         PrivateHosting.content().supply(() -> {
             var expected=HostCompatibility.current(release.compatibility().requiredStemIds());
             if (!release.compatibility().equals(expected)) throw new java.io.IOException("Incompatible map release");
-            try (var catalogue=new ClientCatalogue(PrivateHosting.configuration().catalogueBaseUri())) {
+            try (var catalogue=new net.methanium.veiled.hosting.catalogue.PublishedCatalogue(PrivateHosting.configuration().catalogueBaseUri())) {
                 MapRelease pinned=catalogue.authenticate(release);
                 try (var lease=PrivateHosting.packages().acquire(pinned.selection(),expected)) { return pinned.selection(); }
                 catch (java.io.IOException damaged) {

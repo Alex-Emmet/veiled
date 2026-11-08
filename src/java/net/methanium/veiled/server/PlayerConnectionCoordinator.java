@@ -127,6 +127,11 @@ final class PlayerConnectionCoordinator {
         for (ServerPlayer player : manager.server.getPlayerList().getPlayers()) {
             if (!manager.inventoryRestricted(player)) continue;
             GameSession session = manager.session();
+            var pending = manager.startup.pendingMatchStart;
+            if (manager.privateWaitingRestricted(player) && (session == null || session.findPlayer(player.getUUID()) == null)
+                    && (pending == null || !pending.participants().contains(player.getUUID()))) {
+                InventoryPolicy.clear(player); continue;
+            }
             if (manager.matchMutationsAllowed(session) && session.findPlayer(player.getUUID()) != null) {
                 session.host().reconcileMatchInventory(session, player.getUUID());
                 continue;
@@ -141,11 +146,13 @@ final class PlayerConnectionCoordinator {
     }
 
     boolean restrictedPlayer(ServerPlayer player) {
+        if (manager.privateWaitingRestricted(player)) return true;
         if (player.isCreative() || player.isSpectator()) return false;
         return veiledParticipant(player);
     }
 
     void queuePlayerInitialization(ServerPlayer player) {
+        if (manager.installedSources()) manager.roomPresence.beginWaitingPlacement(player.getUUID());
         net.methanium.veiled.Veiled.LOGGER.debug(
             "[LOGIN] Queuing Veiled initialization player={} uuid={} tick={}",
             player.getGameProfile().name(), player.getUUID(), manager.server.getTickCount());
@@ -187,6 +194,7 @@ final class PlayerConnectionCoordinator {
         net.methanium.veiled.Veiled.LOGGER.debug("[LOGIN] Veiled initialization BEGIN player={} level={}",
             player.getGameProfile().name(), player.level().dimension().identifier());
         synchronizeHands(player);
+        manager.roomPresence.publish(player);
         manager.voice.synchronize(player);
         manager.tabs.send(player);
         manager.sendLifecycle(player);
@@ -194,14 +202,14 @@ final class PlayerConnectionCoordinator {
         ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.match.LobbyPresencePayload(manager.waitingPlayerCount()));
         GameSession active = manager.session();
         if (!manager.matchMutationsAllowed(active)) {
-            prepareLobbyPlayer(player);
+            prepareWaitingPlayer(player);
             manager.startup.participantConnected(playerId);
             logPlayerInitialized(player);
             return;
         }
         GamePlayer gamePlayer = active.findPlayer(player.getUUID());
         if (gamePlayer == null) {
-            prepareLobbyPlayer(player);
+            prepareWaitingPlayer(player);
             player.sendSystemMessage(net.minecraft.network.chat.Component.translatable("command.veiled.observe.available"));
             logPlayerInitialized(player);
             return;
@@ -209,6 +217,7 @@ final class PlayerConnectionCoordinator {
         gamePlayer.setConnected(true);
         try {
             active.restoreMatchState(player.getUUID());
+            manager.roomPresence.activated(playerId, active.matchId().value());
         } catch (RuntimeException failure) {
             gamePlayer.setConnected(false);
             throw failure;
@@ -221,19 +230,25 @@ final class PlayerConnectionCoordinator {
             player.getGameProfile().name(), player.level().dimension().identifier());
     }
 
-    void prepareLobbyPlayer(ServerPlayer player) {
+    void prepareWaitingPlayer(ServerPlayer player) {
+        manager.roomPresence.beginWaitingPlacement(player.getUUID());
+        player.closeContainer();
+        player.stopRiding();
         player.setInvisible(false);
         player.setGlowingTag(false);
         player.setGameMode(GameType.ADVENTURE);
         InventoryPolicy.clear(player);
         PlayerSafetyPolicy.enforce(player);
-        WorldLocation lobby = manager.worldHost.lobby();
+        WorldLocation lobby = manager.worldHost.waitingAnchor();
         MinecraftPlayerAdapter.teleport(player, lobby.level(), lobby.position());
+        player.setDeltaMovement(net.minecraft.world.phys.Vec3.ZERO);
+        if (player.level() != lobby.level()) throw new IllegalStateException("Waiting placement failed");
+        manager.roomPresence.waitingPlacementSucceeded(player.getUUID());
     }
 
     void recoverFailedJoin(ServerPlayer player, RuntimeException originalFailure) {
         try {
-            prepareLobbyPlayer(player);
+            prepareWaitingPlayer(player);
         } catch (RuntimeException recoveryFailure) {
             originalFailure.addSuppressed(recoveryFailure);
             net.methanium.veiled.Veiled.LOGGER.error(
@@ -253,6 +268,8 @@ final class PlayerConnectionCoordinator {
 
     void onDisconnectEvent(ServerPlayer player) {
         UUID playerId = player.getUUID();
+        manager.roomPresence.disconnected(playerId);
+        manager.setupDisconnected(playerId);
         manager.startup.participantDisconnected(playerId);
         pendingConnections.remove(playerId);
         GameSession active = manager.session();

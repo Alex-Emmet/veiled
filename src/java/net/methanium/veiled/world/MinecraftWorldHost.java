@@ -21,6 +21,10 @@ import net.methanium.veiled.acoustic.AcousticTopology;
 import net.methanium.veiled.acoustic.access.MatchPortalGeometryValidator;
 
 public final class MinecraftWorldHost implements WorldHost {
+    @Override public WorldLocation waitingAnchor() {
+        return net.methanium.veiled.server.hosting.HostedServerContexts.get(server) == null ? lobby()
+            : new WorldLocation(server.overworld(), net.methanium.veiled.server.hosting.ManagedHostBootstrap.ANCHOR);
+    }
     private final WorldIoExecutor artifactIo = new WorldIoExecutor("Veiled-Artifact-IO", 64);
     private final MinecraftServer server;
     private final DynamicDimensionBackend backend;

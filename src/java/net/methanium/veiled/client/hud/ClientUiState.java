@@ -261,8 +261,10 @@ public final class ClientUiState {
     private static void updateActionBar(Minecraft minecraft) {
         if (minecraft.player == null) return;
         PlayerGameView view = ClientGameState.view();
-        if (isMyVoteTurn(view) && voteRemainingTicks() > 0) {
-            showOwnedActionBar(minecraft, voteCountdown(view));
+        if (view != null && view.phase() == MatchPhase.MEETING && view.meeting().currentNominee() != null
+                && (view.meeting().state() == net.methanium.veiled.game.meeting.MeetingState.NOMINATION_PENDING
+                    || view.meeting().state() == net.methanium.veiled.game.meeting.MeetingState.VOTING)) {
+            showOwnedActionBar(minecraft, voteMessage(view));
             return;
         }
         if (view != null && view.earlyEndVote().active() && earlyEndRemainingTicks() > 0) {
@@ -320,13 +322,21 @@ public final class ClientUiState {
         return tenths == 0 ? Long.toString(seconds) : seconds + "." + tenths;
     }
 
-    private static Component voteCountdown(PlayerGameView view) {
-        String duration = formatDuration(voteRemainingTicks());
-        if (view.alive()) return Component.translatable("hud.veiled.vote_countdown", duration);
-        if (view.deadYesVotesRemaining() == 0) {
-            return Component.translatable("hud.veiled.vote_countdown.no_ghost_votes", duration);
-        }
-        return Component.translatable("hud.veiled.vote_countdown.ghost_votes", duration, view.deadYesVotesRemaining());
+    private static Component voteMessage(PlayerGameView view) {
+        var nominee = view.players().stream().filter(player -> player.id().equals(view.meeting().currentNominee()))
+            .findFirst().orElseThrow();
+        var self = view.players().stream().filter(player -> player.id().equals(view.selfId())).findFirst().orElseThrow();
+        var locked = view.vote().lockedIntent();
+        boolean yes = locked == null ? self.handState() == net.methanium.veiled.game.meeting.HandState.UP
+            : locked == net.methanium.veiled.game.meeting.VoteIntent.YES;
+        Component intent = Component.translatable(yes ? "hud.veiled.vote.yes" : "hud.veiled.vote.no")
+            .withStyle(yes ? net.minecraft.ChatFormatting.GREEN : net.minecraft.ChatFormatting.RED);
+        if (locked != null) return Component.translatable("hud.veiled.vote.after", intent, nominee.name());
+        Component key = net.methanium.veiled.client.VeiledKeyMappings.TOGGLE_HAND.getTranslatedKeyMessage();
+        Component action = Component.translatable(yes ? "hud.veiled.vote.lower" : "hud.veiled.vote.raise");
+        return isMyVoteTurn(view)
+            ? Component.translatable("hud.veiled.vote.during", formatDuration(voteRemainingTicks()), intent, nominee.name(), key, action)
+            : Component.translatable("hud.veiled.vote.before", intent, nominee.name(), key, action);
     }
 
     private static Component positionMessage(PositionKind kind) {

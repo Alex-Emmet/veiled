@@ -34,9 +34,9 @@ public final class HostControlsScreen extends Screen {
         addRenderableWidget(Button.builder(Component.literal("<"),ignored -> { page--; rebuildWidgets(); }).bounds(x,height-70,30,20).build()).active=page>0;
         addRenderableWidget(Button.builder(Component.literal(">"),ignored -> { page++; rebuildWidgets(); }).bounds(x+w-30,height-70,30,20).build()).active=start+rows<pending.size();
         addRenderableWidget(Button.builder(Component.translatable("gui.back"),ignored -> onClose()).bounds(x,height-44,(w-4)/2,20).build());
-        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.host.stop"),ignored -> minecraft.gui.setScreen(new ConfirmScreen(yes -> {
+        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.host.stop"),ignored -> minecraft.gui.setScreen(net.methanium.veiled.client.screen.RoomNavigation.child(new ConfirmScreen(yes -> {
             if (yes) host.close(); else minecraft.gui.setScreen(this);
-        },Component.translatable("screen.veiled.host.stop"),Component.translatable("hosting.veiled.stop_warning"))))
+        },Component.translatable("screen.veiled.host.stop"),Component.translatable("hosting.veiled.stop_warning")))))
             .bounds(x+(w+4)/2,height-44,(w-4)/2,20).build());
     }
     @Override public void tick() {

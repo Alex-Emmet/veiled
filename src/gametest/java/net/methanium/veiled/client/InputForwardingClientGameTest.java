@@ -161,7 +161,7 @@ public final class InputForwardingClientGameTest implements FabricClientGameTest
             ClientBookReferenceState.view().roles().getFirst(), List.of(), true, false, 1, abilities, List.of(), List.of(),
             List.of(), List.of(), List.of(), new RosterConfigurationView(1, 0, 0, 0), null,
             new NominationView(false, 0, TargetSpec.none(), List.of()), new TableLayoutView(1, 0),
-            new MeetingPublicView(MeetingState.DISCUSSION, null, List.of(), 0, 0), new PrivateVoteView(false, 0), null);
+            new MeetingPublicView(MeetingState.DISCUSSION, null, List.of(), 0, 0), PrivateVoteView.inactive(), null);
     }
 
     private static void checkCameraInput(net.minecraft.client.Minecraft client) {

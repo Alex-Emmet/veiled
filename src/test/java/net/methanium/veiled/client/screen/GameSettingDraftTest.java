@@ -25,21 +25,19 @@ class GameSettingDraftTest {
         draft.reset(entry.id());
         assertEquals("390s", draft.value(entry));
         assertEquals(List.of(new ApplyGameSettingOverridesPayload.Change(entry.id(), true, "")), draft.changes());
-        draft.reconcile(List.of(entry));
-        assertFalse(draft.empty());
-        draft.reconcile(List.of(new GameSettingEntryView(entry.id(), entry.mapDefault(), null, entry.mapDefault(),
-            "TICKS", "390s", "390s")));
+        draft.acknowledge(draft.submittedSequences());
         assertTrue(draft.empty());
     }
 
-    @Test void updatesRetainUnappliedEditsAndOnlyAcknowledgeMatchingValues() {
+    @Test void acknowledgmentRetainsEditsMadeAfterSubmission() {
         var draft = new GameSettingDraft();
         draft.edit(entry.id(), "8m");
-        draft.reconcile(List.of(entry));
-        assertEquals("8m", draft.value(entry));
+        var submitted = draft.submittedSequences();
+        draft.edit(entry.id(), "9m");
+        draft.acknowledge(submitted);
+        assertEquals("9m", draft.value(entry));
         assertFalse(draft.empty());
-        draft.reconcile(List.of(new GameSettingEntryView(entry.id(), entry.mapDefault(), "480s (9600 ticks)",
-            "480s (9600 ticks)", "TICKS", "8m", "390s")));
+        draft.acknowledge(draft.submittedSequences());
         assertTrue(draft.empty());
     }
 
@@ -53,11 +51,12 @@ class GameSettingDraftTest {
         assertEquals(List.of(new ApplyGameSettingOverridesPayload.Change(entry.id(), false, "8m")), draft.changes());
     }
 
-    @Test void serverCanonicalDurationAcknowledgesEquivalentEditedInput() {
+    @Test void matchingAuthoritativeValuesDoNotAcknowledgeAnOperation() {
         var draft = new GameSettingDraft();
         draft.edit(entry.id(), "6m30s");
-        draft.reconcile(List.of(new GameSettingEntryView(entry.id(), entry.mapDefault(), entry.mapDefault(),
-            entry.mapDefault(), "TICKS", "390s", "390s")));
-        assertTrue(draft.empty());
+        var matching = new GameSettingEntryView(entry.id(), entry.mapDefault(), entry.mapDefault(),
+            entry.mapDefault(), "TICKS", "390s", "390s");
+        assertEquals("6m30s", draft.value(matching));
+        assertFalse(draft.empty());
     }
 }

@@ -39,6 +39,7 @@ final class MatchShutdownCoordinator {
         if (pendingTermination != null && pendingTermination.session != session)
             throw new IllegalStateException("Another match already owns termination state");
         if (pendingTermination == null) pendingTermination = new PendingTermination(session);
+        manager.waitingVoice.refresh();
     }
 
     boolean terminationRequested(GameSession session) {
@@ -164,6 +165,7 @@ final class MatchShutdownCoordinator {
                     case LOBBY_PUBLICATION -> {
                         // Retain the session until detached cleanup has an owner.
                         queueOrCompleteDetachedCleanup(pending.detachedCleanup, manager.server.getTickCount());
+                        manager.configuration.captureMatchReference(finished);
                         manager.startup.activeMatch = null;
                         manager.recordEndedMatch(finished.matchId().value());
                         waitingPublicationPending = true;

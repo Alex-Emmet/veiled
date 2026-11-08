@@ -26,7 +26,7 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
                 java.util.Optional.of(net.minecraft.server.permissions.LevelBasedPermissionSet.MODERATOR), java.util.Optional.empty()));
             context.waitFor(client -> ClientLobbySetupAccessState.canOpen());
             context.runOnClient(client -> client.gui.setScreen(new InventoryScreen(client.player)));
-            context.waitFor(client -> client.gui.screen() instanceof MatchSetupScreen && ClientRosterSetupState.view() != null);
+            context.waitFor(client -> client.gui.screen() instanceof SetupDashboardScreen && ClientRosterSetupState.view() != null);
             context.runOnClient(client -> {
                 ClientLobbySetupAccessState.update(false);
                 client.gui.setScreen(new InventoryScreen(client.player));
@@ -99,13 +99,14 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
                             checkLayoutAndNavigation(client, size[0], size[1]);
                     }
                 } finally { net.minecraft.locale.Language.inject(previousLanguage); }
+                checkPrivateRoomNavigation(client);
                 client.gui.setScreen(null);
             });
         }
     }
 
     private static void checkLayoutAndNavigation(Minecraft client, int width, int height) {
-        var root = new MatchSetupScreen();
+        var root = new SetupDashboardScreen();
         client.gui.setScreen(root); root.resize(width, height);
         Button start = button(root, Component.translatable("screen.veiled.match_setup.start").getString());
         if (start.active) throw new AssertionError("Cached configuration enabled Start before the initial snapshot");
@@ -159,31 +160,75 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
         if (client.gui.screen() != null) throw new AssertionError("Escape did not close the setup root");
     }
 
+    private static void checkPrivateRoomNavigation(Minecraft client) {
+        var previous = ClientRoomState.view();
+        try {
+            ClientRoomState.update(new RoomView(previous.roomEpoch(), previous.roomRevision() + 1, WaitingMode.PRIVATE_ROOM,
+                RoomStage.WAITING, PlayerSurface.PRIVATE_ROOM, new SetupCapabilities(true, false, false, false),
+                previous.configRevision(), previous.editorContextRevision(), previous.rosterRevision(), previous.publicRulesRevision(),
+                previous.players(), previous.startStatus(), null, previous.resultMatchId()));
+            RoomNavigation.surfaceChanged();
+            var root = RoomNavigation.root();
+            if (client.gui.screen() != root || client.gui.screen() instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?>)
+                throw new AssertionError("Private room did not use a container-independent root");
+            client.gui.setScreen(null);
+            if (client.gui.screen() != root) throw new AssertionError("Null screen escaped the private room guard");
+            click(root, button(root, Component.translatable("screen.veiled.room.presence").getString()));
+            if (!(client.gui.screen() instanceof RoomPresenceScreen)) throw new AssertionError("Book panel swallowed the room navigation click");
+            client.gui.screen().onClose();
+            click(root, button(root, Component.translatable("screen.veiled.room.maps").getString()));
+            if (root.children().stream().noneMatch(PublishedCartographyBrowser.class::isInstance))
+                throw new AssertionError("Room maps navigation did not select the catalogue");
+            root.keyPressed(escape());
+            if (!(client.gui.screen() instanceof RoomOptionsScreen options)) throw new AssertionError("Escape did not open room options");
+            options.resize(320, 240); assertBounds(options);
+            click(options, button(options, Component.translatable("screen.veiled.room.exit").getString()));
+            if (!(client.gui.screen() instanceof net.minecraft.client.gui.screens.ConfirmScreen))
+                throw new AssertionError("A guest could not open the exit confirmation");
+            client.gui.setScreen(options);
+            options.onClose();
+            if (client.gui.screen() != root) throw new AssertionError("Room options did not return to the room");
+            root.showMaps(); root.keyPressed(inventory());
+            if (client.gui.screen() != root) throw new AssertionError("Inventory escaped the private room");
+            client.gui.setScreen(new InventoryScreen(client.player));
+            if (client.gui.screen() != root) throw new AssertionError("Vanilla inventory escaped the room guard");
+            net.methanium.veiled.client.voice.SvcClientUiAdapter.open(root);
+            if (!net.methanium.veiled.client.voice.SvcClientUiAdapter.permitted(client.gui.screen()))
+                throw new AssertionError("Pinned voice onboarding or controls are unreachable");
+            RoomNavigation.beginDisconnect(); client.gui.setScreen(null);
+            if (client.gui.screen() != null) throw new AssertionError("Disconnect could not escape the room guard");
+        } finally {
+            RoomNavigation.beginDisconnect(); client.gui.setScreen(null); RoomNavigation.clear();
+            ClientRoomState.clear(); ClientRoomState.update(previous);
+        }
+    }
+
     private static void atomicFixture(MatchSetupView view) {
         var current = ClientSetupSnapshotState.current();
         ClientSetupSnapshotState.update(new net.methanium.veiled.network.payload.setup.SetupSnapshotPayload(
+            net.methanium.veiled.client.ClientRoomState.view().roomEpoch(), 0, 0, 0,
             net.methanium.veiled.network.payload.setup.SetupSnapshotPayload.PUSH, current == null ? 1 : current.revision() + 1,
-            view, ClientRosterSetupState.view(), ClientGameSettingsState.view(), List.of()));
+            view, ClientRosterSetupState.view(), ClientGameSettingsState.view(), List.of(), false));
     }
 
-    private static java.util.UUID pendingRequest(MatchSetupScreen screen) {
+    private static java.util.UUID pendingRequest(SetupDashboardScreen screen) {
         try {
-            var field = MatchSetupScreen.class.getDeclaredField("pendingSnapshotRequest");
+            var field = SetupDashboardScreen.class.getDeclaredField("pendingSnapshotRequest");
             field.setAccessible(true);
             return (java.util.UUID) field.get(screen);
         } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
     }
 
     private static void checkLoadingRecovery(Minecraft client) {
-        var screen = new MatchSetupScreen();
+        var screen = new SetupDashboardScreen();
         client.gui.setScreen(screen);
         screen.tick();
         var first = pendingRequest(screen);
-        for (int tick = 0; tick < 300; tick++) screen.tick();
+        for (int tick = 0; tick < 320; tick++) screen.tick();
         var retry = button(screen, Component.translatable("screen.veiled.setup.retry").getString());
         if (button(screen, Component.translatable("screen.veiled.match_setup.start").getString()).active)
             throw new AssertionError("Timed out screen enabled Start from cached data");
-        button(screen, Component.translatable("gui.close").getString());
+        button(screen, Component.translatable("gui.veiled.back").getString());
         click(screen, retry);
         screen.tick();
         var current = pendingRequest(screen);
@@ -198,7 +243,7 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
         screen.snapshotFailed(current, Component.literal("Late rejection"));
         if (!button(screen, Component.translatable("screen.veiled.match_setup.start").getString()).active)
             throw new AssertionError("Late failure replaced a successful snapshot");
-        var rejected = new MatchSetupScreen();
+        var rejected = new SetupDashboardScreen();
         client.gui.setScreen(rejected);
         rejected.tick();
         rejected.snapshotFailed(pendingRequest(rejected), Component.translatable("error.veiled.setup.unavailable"));
@@ -233,12 +278,14 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
         }
         if (!pending.equals(settings.draft.changes())) throw new AssertionError("Category navigation discarded pending edits");
         settings.clearFocus(); settings.keyPressed(inventory());
-        if (!(client.gui.screen() instanceof SetupConfirmScreen)) throw new AssertionError("Unsaved settings did not request confirmation");
-        client.gui.screen().keyPressed(escape());
-        if (client.gui.screen() != settings || settings.draft.empty()) throw new AssertionError("Cancelling discard lost the settings draft");
-        settings.keyPressed(escape());
-        click(client.gui.screen(), button(client.gui.screen(), Component.translatable("gui.yes").getString()));
-        if (client.gui.screen() != back) throw new AssertionError("Discard confirmation did not return to setup");
+        if (client.gui.screen() != back || !pending.equals(SetupDashboardModel.get().settings.changes()))
+            throw new AssertionError("Returning to the dashboard lost the shared draft");
+        var reopened = new SetupGameSettingsScreen(back);
+        client.gui.setScreen(reopened); reopened.resize(width, height);
+        if (!pending.equals(reopened.draft.changes())) throw new AssertionError("Reopening settings lost the shared draft");
+        SetupDashboardModel.get().discard();
+        if (!reopened.draft.empty()) throw new AssertionError("Discard did not clear the shared draft");
+        reopened.onClose();
     }
 
     private static void checkBack(Minecraft client, Screen screen, Screen back, int width, int height) {

@@ -6,7 +6,6 @@ import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import net.methanium.veiled.client.hosting.minecraft.Minecraft263HostingAdapter;
-import net.methanium.veiled.client.screen.MatchSetupScreen;
 import net.methanium.veiled.hosting.*;
 import net.methanium.veiled.hosting.catalogue.*;
 import net.methanium.veiled.hosting.lan.LanPublisher;
@@ -61,7 +60,7 @@ public final class HostController implements AutoCloseable {
             if (!release.compatibility().equals(expected)) throw new IllegalStateException("Incompatible map release");
             if (PrivateHosting.packages().installed().stream().noneMatch(value -> value.selection().equals(release.selection()))) {
                 if (PrivateHosting.configuration().catalogueBaseUri()==null) throw new IllegalStateException("Catalogue is not configured");
-                try (var catalogue=new ClientCatalogue(PrivateHosting.configuration().catalogueBaseUri());
+                try (var catalogue=new net.methanium.veiled.hosting.catalogue.PublishedCatalogue(PrivateHosting.configuration().catalogueBaseUri());
                         var installer=new net.methanium.veiled.map.packageio.MapPackageInstaller(PrivateHosting.configuration().catalogueBaseUri(),PrivateHosting.packageRoot(),PrivateHosting.packages())) {
                     installer.install(catalogue.authenticate(release),expected,cancelled::get,value -> downloaded=value);
                 }
@@ -141,7 +140,7 @@ public final class HostController implements AutoCloseable {
             }
         } catch (Exception failure) { fail("hosting.veiled.publish_failed",failure); }
     }
-    private void running() { state=State.RUNNING; parent=null; Minecraft.getInstance().gui.setScreen(new MatchSetupScreen()); }
+    private void running() { state=State.RUNNING; parent=null; net.methanium.veiled.client.screen.RoomNavigation.openRoot(); }
     public void lock(boolean locked) {
         if (server==null) return;
         HostedAdmissions.locked(server,locked);

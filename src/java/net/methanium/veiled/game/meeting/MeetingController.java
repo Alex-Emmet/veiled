@@ -525,6 +525,9 @@ public final class MeetingController {
 
     public UUID currentNominee() { return voting.currentVote == null ? currentNomination == null ? null : currentNomination.nominee() : voting.currentVote.nominee(); }
     public UUID currentVoter() { return voting.currentVote == null ? null : voting.currentVote.currentVoter(); }
+    public VoteIntent lockedVoteIntent(UUID voter) {
+        return voting.currentVote == null ? null : voting.currentVote.lockedIntents().get(voter);
+    }
     public long discussionRemainingTicks() { return discussionRemainingTicks; }
     public long nominationEndTick() { return state == MeetingState.NOMINATION_PENDING ? nominationEndTick : 0; }
     public List<UUID> boardOccupants() { return executionBoard.executionOrder().stream().map(BoardEntry::nominee).toList(); }

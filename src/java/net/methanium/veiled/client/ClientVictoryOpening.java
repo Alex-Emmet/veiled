@@ -25,6 +25,10 @@ public final class ClientVictoryOpening {
         if (ClientGameState.lastResult() == null || ClientBookReferenceState.viewForMatch(pendingMatch) == null
                 || ClientBookReferenceState.viewForMatch(null) == null || client.player == null) return;
         pendingMatch = null;
+        if (net.methanium.veiled.client.screen.RoomNavigation.required()) {
+            net.methanium.veiled.client.screen.RoomNavigation.openResult();
+            return;
+        }
         client.gui.setScreen(new BookAndLetterScreen(client.player, null, LetterKind.SUMMARY));
     }
 

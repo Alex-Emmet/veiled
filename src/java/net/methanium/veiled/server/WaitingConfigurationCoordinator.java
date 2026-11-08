@@ -49,7 +49,26 @@ final class WaitingConfigurationCoordinator {
     private net.methanium.veiled.network.view.BookReferenceView cachedBookReference;
     private record BookInputs(UUID matchId, RosterConfiguration configuration, Set<String> setupGuaranteed, List<PublicRoleRuleView> rules) {}
     private net.methanium.veiled.network.view.BookReferenceView publishedBookReference;
+    private final PublicReferenceProjector references = new PublicReferenceProjector();
+    private UUID lastReferenceMatchId;
+    private UUID activeReferenceMatchId;
+    private final Map<UUID, Long> referenceRequests = new HashMap<>();
+    UUID lastReferenceMatchId() { return lastReferenceMatchId; }
+    long waitingReferenceRevision() { return referenceDocument(null).revision(); }
+    void retainResultReference(UUID match) {
+        if (references.get(new net.methanium.veiled.network.view.ReferenceKey(manager.roomEpoch(), match)) != null) lastReferenceMatchId = match;
+    }
+    void captureMatchReference(GameSession session) { referenceDocument(session); }
+    void requestReferences(ServerPlayer player, UUID epoch) {
+        if (!manager.roomEpoch().equals(epoch)) return;
+        long tick = manager.server.getTickCount();
+        if (tick - referenceRequests.getOrDefault(player.getUUID(), Long.MIN_VALUE / 2) < 20) return;
+        referenceRequests.put(player.getUUID(), tick);
+        publishBookReference(player);
+    }
+    void disconnected(UUID player) { referenceRequests.remove(player); }
     private long lastBookPublicationTick = Long.MIN_VALUE;
+    private long referenceRetryAfter;
     private long lastRolePublicationTick = Long.MIN_VALUE;
     private long lastMatchPublicationTick = Long.MIN_VALUE;
     private long lastSettingsPublicationTick = Long.MIN_VALUE;
@@ -60,7 +79,8 @@ final class WaitingConfigurationCoordinator {
     private int publishedLobbyPlayerCount = -1;
     private long lastLobbyPresenceTick = Long.MIN_VALUE;
     private long waitingConfigRevision;
-    private record SetupSnapshotInputs(MatchSetupView match, RosterSetupView roster, GameSettingsView settings,
+    private record SetupSnapshotInputs(long configRevision, long editorRevision, long rosterRevision,
+            MatchSetupView match, RosterSetupView roster, GameSettingsView settings,
             List<net.methanium.veiled.network.view.MatchPresetOptionView> presets, boolean presetLoadFailed) {}
     private SetupSnapshotInputs cachedSnapshotInputs;
     private BookInputs cachedBookInputs;
@@ -127,7 +147,7 @@ final class WaitingConfigurationCoordinator {
 
     long waitingConfigRevision() { return waitingConfigRevision; }
 
-    private void commitWaitingConfig(WaitingConfig candidate) {
+    void commitWaitingConfig(WaitingConfig candidate) {
         manager.requireWaiting();
         if (candidate.equals(waitingConfig)) return;
         validateWaitingConfiguration(candidate);
@@ -241,7 +261,10 @@ final class WaitingConfigurationCoordinator {
     }
 
     net.methanium.veiled.network.view.BookReferenceView bookReferenceView() {
-        GameSession active = manager.session();
+        return bookReferenceView(manager.session());
+    }
+
+    private net.methanium.veiled.network.view.BookReferenceView bookReferenceView(GameSession active) {
         var configuration = active == null ? waitingConfig.roster().configuration() : active.rosterConfiguration();
         var setupGuaranteed = active == null ? java.util.Set.<String>of()
             : java.util.Set.copyOf(active.setupPlan().publicHitmanContractRoleIds());
@@ -291,28 +314,58 @@ final class WaitingConfigurationCoordinator {
     }
 
     void publishBookReference() {
-        var reference = bookReferenceView();
         long tick = manager.server.getTickCount();
-        if (reference == publishedBookReference && !refreshDue(tick, lastBookPublicationTick)) return;
-        var payload = new net.methanium.veiled.network.payload.documents.BookReferencePayload(bookSourceMatchId(), reference, publicMatchSettings());
-        if (broadcast(payload, false)) publishedBookReference = reference;
+        if (tick < referenceRetryAfter) { waitingProjectionsDirty = true; return; }
+        referenceDocument(null);
+        if (manager.session() != null) referenceDocument(manager.session());
+        boolean allSent = true;
+        for (var player : manager.server.getPlayerList().getPlayers()) {
+            try { publishBookReference(player); }
+            catch (RuntimeException failure) {
+                allSent = false;
+                net.methanium.veiled.Veiled.LOGGER.warn("Reference delivery failed for {}", player.getUUID(), failure);
+            }
+        }
+        publishedBookReference = allSent ? bookReferenceView() : null;
+        if (!allSent) { referenceRetryAfter = tick + 20; waitingProjectionsDirty = true; }
         lastBookPublicationTick = tick;
     }
 
     void markBookReferenceDirty() { publishedBookReference = null; }
 
-    private UUID bookSourceMatchId() {
-        var active = manager.session();
-        return active == null ? net.methanium.veiled.network.payload.documents.BookReferencePayload.WAITING : active.matchId().value();
-    }
-
     void publishBookReference(ServerPlayer player) {
-        manager.packetSender.send(player, new net.methanium.veiled.network.payload.documents.BookReferencePayload(bookSourceMatchId(), bookReferenceView(), publicMatchSettings()));
+        var active = manager.session();
+        var waiting = referenceDocument(null);
+        var match = active == null ? null : referenceDocument(active);
+        manager.roomPresence.publish(player);
+        manager.packetSender.send(player, new net.methanium.veiled.network.payload.documents.BookReferencePayload(waiting));
+        if (match != null) manager.packetSender.send(player, new net.methanium.veiled.network.payload.documents.BookReferencePayload(match));
+        if (lastReferenceMatchId != null && (active == null || !lastReferenceMatchId.equals(active.matchId().value()))) {
+            var result = references.get(new net.methanium.veiled.network.view.ReferenceKey(manager.roomEpoch(), lastReferenceMatchId));
+            if (result != null) manager.packetSender.send(player, new net.methanium.veiled.network.payload.documents.BookReferencePayload(result));
+        }
     }
 
-    private net.methanium.veiled.network.view.PublicMatchSettingsView publicMatchSettings() {
-        var active = manager.session();
-        return active == null ? null : net.methanium.veiled.network.PublicMatchSettingsProjector.project(active);
+    private net.methanium.veiled.network.view.PublicReferenceDocument referenceDocument(GameSession active) {
+        var scope = active == null ? net.methanium.veiled.network.payload.documents.BookReferencePayload.WAITING : active.matchId().value();
+        net.methanium.veiled.network.view.PublicMatchSettingsView settings = null;
+        var issues = List.<String>of();
+        if (active == null) {
+            try { settings = net.methanium.veiled.network.PublicMatchSettingsProjector.project(scope, effectiveGameConfig()); }
+            catch (IllegalArgumentException | IllegalStateException unresolved) { issues = List.of("letter.veiled.rules.unresolved"); }
+        } else {
+            settings = net.methanium.veiled.network.PublicMatchSettingsProjector.project(active);
+            activeReferenceMatchId = scope;
+        }
+        var key = new net.methanium.veiled.network.view.ReferenceKey(manager.roomEpoch(), scope);
+        var document = references.project(key, bookReferenceView(active), settings, issues);
+        var retained = new java.util.HashSet<net.methanium.veiled.network.view.ReferenceKey>();
+        retained.add(new net.methanium.veiled.network.view.ReferenceKey(manager.roomEpoch(), net.methanium.veiled.network.payload.documents.BookReferencePayload.WAITING));
+        retained.add(key);
+        if (lastReferenceMatchId != null) retained.add(new net.methanium.veiled.network.view.ReferenceKey(manager.roomEpoch(), lastReferenceMatchId));
+        if (activeReferenceMatchId != null) retained.add(new net.methanium.veiled.network.view.ReferenceKey(manager.roomEpoch(), activeReferenceMatchId));
+        references.retain(retained);
+        return document;
     }
 
     void publishLobbyPresence() {
@@ -436,20 +489,23 @@ final class WaitingConfigurationCoordinator {
     }
 
     net.methanium.veiled.network.view.GameSettingsView gameSettingsView() {
-        MapDefinition map = manager.maps.require(waitingConfig.mapId());
+        return gameSettingsView(waitingConfig, manager.connections.waitingRosterSnapshot().participants().size());
+    }
+
+    net.methanium.veiled.network.view.GameSettingsView gameSettingsView(WaitingConfig candidate, int playerCount) {
+        MapDefinition map = manager.maps.require(candidate.mapId());
         GameConfig defaults = map.gameDefaults();
-        GameConfigOverrides overrides = waitingConfig.gameOverrides();
+        GameConfigOverrides overrides = candidate.gameOverrides();
         GameConfig effective = GameConfigResolver.resolve(defaults, overrides);
         List<net.methanium.veiled.config.ConfigValidationIssue> issues = new ArrayList<>();
         var gameConfigIssues = GameConfigValidator.issues(effective);
         issues.addAll(gameConfigIssues);
         issues.addAll(net.methanium.veiled.config.MatchGameConfigValidator.issues(
-            effective, waitingConfig.roster().configuration(),
-            manager.connections.waitingRosterSnapshot().participants().size()));
+            effective, candidate.roster().configuration(), playerCount));
         boolean hasInvalidGameConfig = !gameConfigIssues.isEmpty();
         java.util.Map<String, Object> resolvedRoleValues = hasInvalidGameConfig
             ? java.util.Map.of()
-            : resolvedRoleValues(effective);
+            : net.methanium.veiled.game.MatchParameters.resolveRoleRules(effective, candidate.roster().configuration()).values();
         List<net.methanium.veiled.network.view.GameSettingEntryView> entries =
             net.methanium.veiled.config.GameSettingCatalog.all().stream().map(key -> {
                 Object override = key.overrideValue(overrides);
@@ -474,7 +530,7 @@ final class WaitingConfigurationCoordinator {
     void invalidateSetupProjection() { waitingProjectionsDirty = true; }
 
     boolean bookReferencePublicationDue(long tick) {
-        return publishedBookReference == null || refreshDue(tick, lastBookPublicationTick);
+        return tick >= referenceRetryAfter && (publishedBookReference == null || refreshDue(tick, lastBookPublicationTick));
     }
 
     SetupSnapshotPayload setupSnapshot(UUID requestId) {
@@ -486,12 +542,14 @@ final class WaitingConfigurationCoordinator {
         var presets = manager.matchPresets.all().stream()
             .map(preset -> projectMatchPreset(preset, count)).toList();
         boolean presetLoadFailed = manager.matchPresets.hasLoadError();
-        var inputs = new SetupSnapshotInputs(match, roster, settings, presets, presetLoadFailed);
+        var inputs = new SetupSnapshotInputs(waitingConfigRevision, manager.roomPresence.editorRevision(),
+            manager.roomPresence.rosterRevision(), match, roster, settings, presets, presetLoadFailed);
         if (!inputs.equals(cachedSnapshotInputs)) {
             cachedSnapshotInputs = inputs;
             setupSnapshotRevision++;
         }
-        return new SetupSnapshotPayload(requestId, setupSnapshotRevision, match, roster, settings, presets,
+        return new SetupSnapshotPayload(manager.roomEpoch(), waitingConfigRevision, manager.roomPresence.editorRevision(),
+            manager.roomPresence.rosterRevision(), requestId, setupSnapshotRevision, match, roster, settings, presets,
             presetLoadFailed);
     }
 
@@ -553,7 +611,7 @@ final class WaitingConfigurationCoordinator {
     private boolean broadcast(net.minecraft.network.protocol.common.custom.CustomPacketPayload payload, boolean administratorsOnly) {
         boolean allSent = true;
         for (var player : manager.server.getPlayerList().getPlayers()) {
-            if (administratorsOnly && !VeiledPermissions.canAdminister(player.createCommandSourceStack())) continue;
+            if (administratorsOnly && !manager.canOpenLobbySetup(player)) continue;
             try { manager.packetSender.send(player, payload); }
             catch (RuntimeException failure) {
                 allSent = false;
@@ -712,6 +770,9 @@ final class WaitingConfigurationCoordinator {
 
     void validateWaitingConfiguration(WaitingConfig candidate) {
         ConfigValidator.validate(candidate);
+        if (manager.installedSources() && !manager.hostedMapId().equals(candidate.mapId())) {
+            throw VeiledOperationException.translated("error.veiled.setup.hosted_map_pinned");
+        }
         if (candidate.mapId() != null) {
             MapDefinition map = manager.maps.require(candidate.mapId());
             resolveGameConfig(map, candidate.gameOverrides());
@@ -755,7 +816,9 @@ final class WaitingConfigurationCoordinator {
 
     void applyGameSettingChanges(List<net.methanium.veiled.network.payload.setup.ApplyGameSettingOverridesPayload.Change> changes) {
         GameConfigOverrides next = waitingConfig.gameOverrides();
+        var seen = new java.util.HashSet<String>();
         for (var change : changes) {
+            if (!seen.add(change.setting())) throw new IllegalArgumentException("Duplicate setting change");
             var definition = net.methanium.veiled.config.GameSettingCatalog.require(change.setting());
             next = change.clear() ? definition.clearOverride(next) : definition.setOverride(next, change.value());
         }

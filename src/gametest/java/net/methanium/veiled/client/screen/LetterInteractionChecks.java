@@ -27,7 +27,7 @@ final class LetterInteractionChecks {
         var view = new PlayerGameView(UUID.randomUUID(), client.player.getUUID(), MatchPhase.NIGHT_SELECTION, 1, 0,
             chef, List.of(), true, false, 0, List.of(), List.of(), knowledge, List.of(), List.of(), List.of(),
             reference.baseRoster(), null, null, null, null, null, null);
-        ClientBookReferenceState.update(new net.methanium.veiled.network.payload.documents.BookReferencePayload(view.matchId(), reference, null));
+        ReferenceProtocolFixture.receive(view.matchId(), reference, null, null);
         ClientGameState.update(view);
         var screen = new BookAndLetterScreen(client.player);
         client.gui.setScreen(screen);
@@ -57,8 +57,7 @@ final class LetterInteractionChecks {
         checkFallback(screen, claims.id());
         checkPinnedScrolling(screen);
         ClientGameState.clear();
-        ClientBookReferenceState.update(new net.methanium.veiled.network.payload.documents.BookReferencePayload(
-            net.methanium.veiled.network.payload.documents.BookReferencePayload.WAITING, reference, null));
+        ReferenceProtocolFixture.receive(net.methanium.veiled.network.payload.documents.BookReferencePayload.WAITING, reference, null, view.matchId());
         client.gui.setScreen(new BookAndLetterScreen(client.player));
         @SuppressWarnings("unchecked")
         var publicModels = (List<LetterModel>) field(client.gui.screen(), "letterModels");
@@ -69,9 +68,7 @@ final class LetterInteractionChecks {
     }
 
     private static void checkPinnedScrolling(BookAndLetterScreen screen) {
-        screen.width = 640;
-        screen.height = 360;
-        invoke(screen, "initVeiledWidgets", new Class<?>[0], new Object[0]);
+        screen.resize(854, 360);
         var models = java.util.stream.IntStream.range(0, 30)
             .mapToObj(index -> new LetterModel("dock_" + index, LetterKind.INITIAL_INFORMATION, List.of())).toList();
         ClientLetterPresentationStore.get().reconcile(models);
@@ -128,9 +125,7 @@ final class LetterInteractionChecks {
     private static void checkFallback(BookAndLetterScreen screen, String id) {
         var client = Minecraft.getInstance();
         // Exercise an actual compact dock and the selector's return callback.
-        screen.width = 40;
-        screen.height = 180;
-        invoke(screen, "initVeiledWidgets", new Class<?>[0], new Object[0]);
+        screen.resize(40, 180);
         var dock = (EnvelopeDock) field(screen, "envelopes");
         if (!dock.needsCompactAccess()) throw new AssertionError("No compact access on narrow layout");
         var button = (Button) field(screen, "compactAccess");

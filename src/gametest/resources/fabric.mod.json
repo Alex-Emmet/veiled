@@ -23,6 +23,7 @@
             "net.methanium.veiled.server.CollaborativeEditorGameTests",
             "net.methanium.veiled.network.MatchSetupViewCodecGameTests",
             "net.methanium.veiled.server.MatchSetupGameTests",
+            "net.methanium.veiled.server.SetupApplicationGameTests",
             "net.methanium.veiled.server.MatchTerminationGameTests",
             "net.methanium.veiled.server.HitmanReferenceLifecycleGameTests",
 			"net.methanium.veiled.voice.VoicePolicyGameTests",

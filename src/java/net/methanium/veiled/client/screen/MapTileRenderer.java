@@ -87,6 +87,12 @@ final class MapTileRenderer {
         }
     }
     void clear() { textures.values().forEach(cached -> cached.texture.close()); textures.clear(); }
+    void release(PixelLayer pixels) {
+        for (var tile : pixels.tiles()) {
+            var cached = textures.remove(tile);
+            if (cached != null) { cached.texture.close(); evictions++; }
+        }
+    }
     int cachedTextures() { return textures.size(); }
     long estimatedBytes() { return (long) textures.size() * TILE_BYTES; }
     long[] statistics() { return new long[] {hits, misses, creations, evictions}; }

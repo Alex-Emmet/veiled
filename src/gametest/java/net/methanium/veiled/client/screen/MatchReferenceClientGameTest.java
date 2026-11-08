@@ -34,25 +34,25 @@ public final class MatchReferenceClientGameTest implements FabricClientGameTest 
                     waiting.guaranteedRoleIds(), waiting.publicRoleRules(), waiting.roles());
                 String effectiveTiming = "120s (2400 ticks)";
                 var settings = new PublicMatchSettingsView(matchId, List.of(new PublicMatchSettingsView.Entry("freeDayTicks", effectiveTiming)));
-                ClientBookReferenceState.update(new BookReferencePayload(matchId, active, settings));
+                ReferenceProtocolFixture.receive(matchId, active, settings, null);
                 var book = new BookAndLetterScreen(client.player);
                 client.gui.setScreen(book);
-                var roster = models(book).stream().filter(model -> model.kind() == LetterKind.ROSTER).findFirst().orElseThrow();
+                var roster = models(book).stream().filter(model -> model.kind() == LetterKind.RULES).findFirst().orElseThrow();
                 if (roster.paragraphs().stream().flatMap(paragraph -> paragraph.spans().stream())
                         .noneMatch(span -> span.text().getString().contains(effectiveTiming)))
-                    throw new AssertionError("Roster letter omitted the effective match settings");
+                    throw new AssertionError("Rules letter omitted the effective match settings");
                 if (ClientBookReferenceState.viewForMatch(UUID.randomUUID()) != null)
                     throw new AssertionError("Reference accepted an unrelated match ID");
 
                 ClientGameState.clearLiveSession();
                 var returned = new BookReferenceView(active.revision() + 1, waiting.baseRoster(), waiting.availableRoleIds(),
                     waiting.guaranteedRoleIds(), waiting.publicRoleRules(), waiting.roles());
-                ClientBookReferenceState.update(new BookReferencePayload(BookReferencePayload.WAITING, returned, null));
+                ReferenceProtocolFixture.receive(BookReferencePayload.WAITING, returned, null, matchId);
                 if (ClientBookReferenceState.viewForMatch(matchId) != active)
                     throw new AssertionError("Returning to waiting discarded the historical reference");
                 ClientVictoryOpening.request(matchId, client);
                 if (!(client.gui.screen() instanceof BookAndLetterScreen victory)) throw new AssertionError("Victory book did not open");
-                if (!models(victory).stream().map(LetterModel::kind).toList().equals(List.of(LetterKind.ROSTER, LetterKind.SUMMARY)))
+                if (!models(victory).stream().map(LetterModel::kind).toList().equals(List.of(LetterKind.ROSTER, LetterKind.RULES, LetterKind.RESULT_RULES, LetterKind.SUMMARY)))
                     throw new AssertionError("Victory book lost the summary or retained private live-match letters");
                 client.gui.setScreen(null);
             });
@@ -62,9 +62,9 @@ public final class MatchReferenceClientGameTest implements FabricClientGameTest 
     @SuppressWarnings("unchecked")
     private static List<LetterModel> models(BookAndLetterScreen screen) {
         try {
-            var field = BookAndLetterScreen.class.getDeclaredField("letterModels");
+            var field = BookAndLettersPanel.class.getDeclaredField("letterModels");
             field.setAccessible(true);
-            return (List<LetterModel>) field.get(screen);
+            return (List<LetterModel>) field.get(screen.panel);
         } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
     }
 }

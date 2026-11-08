@@ -25,6 +25,9 @@ public final class MapCanvasRenderer {
     public static void clearTextures() {
         raster.clear(); previewSource = previewPixels = null; previewGesture = List.of(); sortedLabels.clear();
     }
+    public static void releaseDocument(CartographyDefinition document) {
+        for (var page : document.pages()) { raster.release(page.drawing().pixels()); sortedLabels.remove(page.drawing()); }
+    }
     private static PixelLayer previewSource, previewPixels;
     private static List<PixelSpan> previewGesture = List.of();
     private static long previewUsed;

@@ -4,10 +4,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.ClientGameSettingsState;
 import net.methanium.veiled.config.*;
-import net.methanium.veiled.network.payload.setup.ApplyGameSettingOverridesPayload;
 import net.methanium.veiled.network.view.GameSettingEntryView;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
@@ -19,7 +17,7 @@ import net.minecraft.network.chat.Component;
 public class GameSettingListScreen extends SetupScreen implements GameSettingsViewConsumer {
     private int page;
     private Button apply;
-    protected final GameSettingDraft draft = new GameSettingDraft();
+    protected final GameSettingDraft draft = SetupDashboardModel.get().settings;
     private final Predicate<GameSettingDefinition> filter;
     private final Map<String, EditBox> fields = new HashMap<>();
     private String highlightedSettingId;
@@ -39,10 +37,16 @@ public class GameSettingListScreen extends SetupScreen implements GameSettingsVi
     }
     public GameSettingListScreen highlight(String id) { highlightedSettingId = id; positionedHighlight = false; return this; }
     protected boolean includes(GameSettingDefinition key) { return filter.test(key); }
-    protected List<GameSettingEntryView> entries() {
-        var view = ClientGameSettingsState.view();
+    protected List<GameSettingEntryView> categoryEntries() {
+        var view = SetupDashboardModel.get().settingsView();
         return view == null ? List.of() : view.settings().stream()
             .filter(entry -> includes(GameSettingCatalog.require(entry.id())))
+            .toList();
+    }
+    protected List<GameSettingEntryView> entries() {
+        var view = SetupDashboardModel.get().settingsView();
+        return view == null ? List.of() : view.settings().stream()
+            .filter(entry -> !query.isBlank() || includes(GameSettingCatalog.require(entry.id())))
             .filter(entry -> !overriddenOnly || entry.overridden() || draft.changing(entry.id()))
             .filter(entry -> entry.id().toLowerCase(java.util.Locale.ROOT).contains(query.toLowerCase(java.util.Locale.ROOT))
                 || settingName(entry.id()).getString().toLowerCase(java.util.Locale.ROOT).contains(query.toLowerCase(java.util.Locale.ROOT)))
@@ -53,8 +57,6 @@ public class GameSettingListScreen extends SetupScreen implements GameSettingsVi
     protected final void categoryChanged() { page = 0; refresh(); }
     @Override public void refreshFromView() { refresh(); }
     @Override public void refreshFromGameSettings() {
-        var view = ClientGameSettingsState.view();
-        if (view != null) draft.reconcile(view.settings());
         refresh();
     }
     public void refresh() {
@@ -113,10 +115,11 @@ public class GameSettingListScreen extends SetupScreen implements GameSettingsVi
             int resetWidth = 48;
             Button reset = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.settings.reset"),
                 ignored -> { draft.reset(entry.id()); refresh(); }).bounds(x + w - resetWidth, y, resetWidth, 20).build());
-            reset.active = entry.overridden() || draft.changing(entry.id());
+            reset.active = !SetupDashboardModel.get().busy() && (entry.overridden() || draft.changing(entry.id()));
             var editor = GameSettingWidgetFactory.create(definition, draft.value(entry), x, y, w - resetWidth - 6,
                 text -> { draft.edit(entry.id(), text); reset.active = true; updateApply(); });
             addRenderableWidget(editor.widget());
+            editor.widget().active = !SetupDashboardModel.get().busy();
             if (editor.widget() instanceof EditBox value) fields.put(entry.id(), value);
         }
         if (page > 0) addRenderableWidget(Button.builder(Component.literal("<"), ignored -> { page--; refresh(); })
@@ -124,8 +127,15 @@ public class GameSettingListScreen extends SetupScreen implements GameSettingsVi
         if (page + 1 < pages) addRenderableWidget(Button.builder(Component.literal(">"), ignored -> { page++; refresh(); })
             .bounds(x + w - 24, height - 82, 24, 20).build());
         addResetControls();
-        apply = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.game_settings.apply"), ignored -> {
-            if (draft.valid() && !draft.empty()) ClientPlayNetworking.send(new ApplyGameSettingOverridesPayload(draft.changes()));
+        apply = addRenderableWidget(Button.builder(Component.translatable(net.methanium.veiled.client.ClientSetupOperations.awaitingAcknowledgment()
+                ? "screen.veiled.setup.retry_apply" : "screen.veiled.game_settings.apply"), ignored -> {
+            if (net.methanium.veiled.client.ClientSetupOperations.awaitingAcknowledgment()) {
+                net.methanium.veiled.client.ClientSetupOperations.retry();
+                return;
+            }
+            if (!draft.valid()) return;
+            SetupDashboardModel.get().apply();
+            refresh();
         }).bounds(x, SetupLayout.footerY(height), (w - 6) / 2, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), ignored -> onClose())
             .bounds(x + (w + 6) / 2, SetupLayout.footerY(height), (w - 6) / 2, 20).build());
@@ -133,14 +143,14 @@ public class GameSettingListScreen extends SetupScreen implements GameSettingsVi
     }
     private void updateApply() {
         if (apply == null) return;
-        apply.active = !draft.empty() && draft.valid();
+        apply.active = net.methanium.veiled.client.ClientSetupOperations.awaitingAcknowledgment() || SetupDashboardModel.get().canApply();
         apply.setTooltip(draft.valid() ? null : Tooltip.create(Component.translatable("screen.veiled.game_settings.invalid_value")));
     }
     @Override public void onClose() {
-        if (draft.empty()) goBack();
-        else minecraft.gui.setScreen(new SetupConfirmScreen(this, Component.translatable("screen.veiled.setup.discard_changes"), this::goBack));
+        goBack();
     }
     @Override public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
+        if (RoomNavigation.shortcut(event)) return true;
         if (minecraft.options.keyInventory.matches(event)) {
             if (getFocused() instanceof EditBox field) return field.keyPressed(event);
             onClose(); return true;

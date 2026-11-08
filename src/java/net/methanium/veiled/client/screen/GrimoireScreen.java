@@ -22,6 +22,7 @@ public final class GrimoireScreen extends VeiledSubScreen {
     public GrimoireScreen(Screen back, List<GrimoireEntry> entries) {
         super(back, Component.translatable("ui.veiled.grimoire"));
         this.entries = List.copyOf(entries);
+        RoomNavigation.child(this);
     }
 
     private int contentWidth() { return Math.max(1, Math.min(400, width - 40)); }
@@ -85,7 +86,7 @@ public final class GrimoireScreen extends VeiledSubScreen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (event.button() == 0 && event.y() >= 34 && event.y() < height - 44) {
+        if (event.button() == com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT && event.y() >= 34 && event.y() < height - 44) {
             int left = (width - contentWidth()) / 2;
             int y = 34 - scroll.offset();
             for (var entry : entries) {
@@ -99,6 +100,7 @@ public final class GrimoireScreen extends VeiledSubScreen {
                 if (term == null) term = RoleBookText.termAt(font, statuses(entry), contentWidth(),
                     event.x() - left, event.y() - y - font.lineHeight * 2 - 4);
                 if (term != null && minecraft.player != null) {
+                    if (RoomNavigation.required()) { RoomNavigation.openTerm(term); return true; }
                     var book = new BookAndLetterScreen(minecraft.player, this);
                     minecraft.gui.setScreen(book);
                     book.openTerm(term);

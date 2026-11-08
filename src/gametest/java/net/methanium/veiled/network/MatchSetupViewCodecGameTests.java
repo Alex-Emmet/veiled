@@ -13,8 +13,60 @@ import net.methanium.veiled.network.view.LobbyParticipantView;
 import net.methanium.veiled.server.JoinState;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.methanium.veiled.network.payload.cartography.PublishedCartographyProtocol;
 
 public final class MatchSetupViewCodecGameTests {
+    @GameTest public void publishedCartographyPreservesReleaseAndTransferIdentity(GameTestHelper helper) {
+        var epoch = java.util.UUID.randomUUID();
+        var request = java.util.UUID.randomUUID();
+        var key = new net.methanium.veiled.network.view.CartographyDocumentKey("catalogue", "village", "release-2", "a".repeat(64));
+        var row = new net.methanium.veiled.network.view.CartographyCatalogueEntry("release:release-2", "village", "Village", key, false, true, false, false);
+        var metadata = new PublishedCartographyProtocol.Catalogue(epoch, 4, 0, 1, List.of(row));
+        var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), helper.getLevel().registryAccess());
+        try {
+            PublishedCartographyProtocol.Catalogue.CODEC.encode(buffer, metadata);
+            helper.assertTrue(metadata.equals(PublishedCartographyProtocol.Catalogue.CODEC.decode(buffer)),
+                "Metadata lost browse-only release identity or permissions");
+            var manifest = new PublishedCartographyProtocol.Manifest(epoch, request, key, 3, 1);
+            PublishedCartographyProtocol.Manifest.CODEC.encode(buffer, manifest);
+            helper.assertTrue(manifest.equals(PublishedCartographyProtocol.Manifest.CODEC.decode(buffer)), "Manifest lost epoch or request identity");
+            byte[] bytes = {1, 2, 3};
+            var fragment = new PublishedCartographyProtocol.Fragment(epoch, request, key, 0, bytes);
+            bytes[0] = 9;
+            PublishedCartographyProtocol.Fragment.CODEC.encode(buffer, fragment);
+            var decoded = PublishedCartographyProtocol.Fragment.CODEC.decode(buffer);
+            helper.assertTrue(decoded.epoch().equals(epoch) && decoded.requestId().equals(request) && decoded.key().equals(key)
+                && java.util.Arrays.equals(decoded.bytes(), new byte[] {1, 2, 3}), "Fragment did not own its bytes and transfer identity");
+            helper.assertTrue(buffer.readableBytes() == 0, "Catalogue codecs left unread data");
+        } finally { buffer.release(); }
+        boolean rejected = false;
+        try { new PublishedCartographyProtocol.Manifest(epoch, request, key, 3, 2); }
+        catch (IllegalArgumentException expected) { rejected = true; }
+        helper.assertTrue(rejected, "Manifest accepted inconsistent fragment bounds");
+        helper.succeed();
+    }
+
+    @GameTest public void roundTripsOnePatchContainingTheEntireSettingCatalogue(GameTestHelper helper) {
+        var changes = net.methanium.veiled.config.GameSettingCatalog.all().stream()
+            .map(setting -> new net.methanium.veiled.network.payload.setup.ApplyGameSettingOverridesPayload.Change(setting.id(), true, ""))
+            .toList();
+        var patch = new net.methanium.veiled.network.payload.setup.SetupPatch(
+            new net.methanium.veiled.network.payload.setup.SetupPatch.MapSelection("village", true), "quick", "auto_standard",
+            new net.methanium.veiled.game.role.RosterCounts(5, 0, 1, 1),
+            net.methanium.veiled.network.payload.setup.RolePoolOperation.ENABLE_ALL,
+            List.of(new net.methanium.veiled.network.payload.setup.SetupPatch.RoleChange("chef", true)), true, changes);
+        var command = new net.methanium.veiled.network.payload.setup.ApplySetupPayload(
+            java.util.UUID.randomUUID(), java.util.UUID.randomUUID(), 1, 2, 3, patch);
+        var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), helper.getLevel().registryAccess());
+        try {
+            net.methanium.veiled.network.payload.setup.ApplySetupPayload.CODEC.encode(buffer, command);
+            helper.assertTrue(command.equals(net.methanium.veiled.network.payload.setup.ApplySetupPayload.CODEC.decode(buffer)),
+                "Atomic patch must preserve every setting and typed operation");
+            helper.assertTrue(buffer.readableBytes() == 0, "Codec did not consume the complete patch");
+        } finally { buffer.release(); }
+        helper.succeed();
+    }
+
     @GameTest public void roundTripsAtomicSetupWithAndWithoutAMap(GameTestHelper helper) {
         for (String mapId : new String[] {null, "village"}) {
             var match = new MatchSetupView(4, new MatchSetupRosterView(null, 3, 2, 0, 0, 1, 0, 4, true), mapId,
@@ -22,8 +74,8 @@ public final class MatchSetupViewCodecGameTests {
                 net.methanium.veiled.config.LocatorBarMode.DOTS, net.methanium.veiled.config.LocatorBarMode.DOTS, false);
             var roster = new net.methanium.veiled.network.view.RosterSetupView(7, null, 3, List.of(), List.of(), List.of(), List.of());
             var settings = mapId == null ? null : new net.methanium.veiled.network.view.GameSettingsView(9, mapId, List.of(), List.of());
-            var original = new net.methanium.veiled.network.payload.setup.SetupSnapshotPayload(java.util.UUID.randomUUID(), 12,
-                match, roster, settings, List.of(new net.methanium.veiled.network.view.MatchPresetOptionView("quick", "auto_standard", null, true)));
+            var original = new net.methanium.veiled.network.payload.setup.SetupSnapshotPayload(java.util.UUID.randomUUID(), 2, 3, 4, java.util.UUID.randomUUID(), 12,
+                match, roster, settings, List.of(new net.methanium.veiled.network.view.MatchPresetOptionView("quick", "auto_standard", null, true)), false);
             var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), helper.getLevel().registryAccess());
             try {
                 net.methanium.veiled.network.payload.setup.SetupSnapshotPayload.CODEC.encode(buffer, original);

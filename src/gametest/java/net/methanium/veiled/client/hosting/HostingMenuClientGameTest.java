@@ -41,7 +41,7 @@ public final class HostingMenuClientGameTest implements FabricClientGameTest {
             });
             context.waitTicks(5);
             context.runOnClient(client -> {
-                if (client.player!=null || !(client.gui.screen() instanceof MapViewerScreen)) throw new AssertionError("A catalogue preview closed without a player");
+                if (client.player!=null || !(client.gui.screen() instanceof net.methanium.veiled.client.screen.CartographyPanel)) throw new AssertionError("A catalogue preview closed without a player");
                 if (ClientCartographyState.book()!=null) throw new AssertionError("A catalogue preview modified gameplay cartography");
                 client.gui.screen().onClose();
                 if (client.gui.screen()!=title) throw new AssertionError("Preview did not return to its parent");

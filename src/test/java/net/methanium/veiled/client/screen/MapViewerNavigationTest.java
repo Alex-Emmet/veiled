@@ -21,7 +21,7 @@ class MapViewerNavigationTest {
                 new MapHotspot("east", "East door", polygon, 1, new MapHotspotAction.OpenPage("b", new MapPoint(40, 40)))), List.of());
         var b = new MapPage("b", "B", 64, 64, a.projection(), MapDrawing.empty(), List.of(), List.of());
         var book = new CartographyDefinition("a", false, CartographyDefinition.PageFallback.BASE_PAGE, List.of(a, b));
-        var links = MapViewerScreen.connections(book, "a");
+        var links = CartographyPanel.connections(book, "a");
         assertEquals(2, links.size()); assertNotEquals(links.get(0).focus(), links.get(1).focus());
     }
     @Test void overviewUsesExistingOutgoingAndIncomingHotspots() {
@@ -30,9 +30,9 @@ class MapViewerNavigationTest {
             List.of(new MapHotspot("link", "Up", polygon, 0, new MapHotspotAction.OpenPage("b", new MapPoint(20, 20)))), List.of());
         var b = new MapPage("b", "B", 64, 64, a.projection(), MapDrawing.empty(), List.of(), List.of());
         var book = new CartographyDefinition("a", false, CartographyDefinition.PageFallback.BASE_PAGE, List.of(a, b));
-        var outgoing = MapViewerScreen.connections(book, "a").getFirst();
+        var outgoing = CartographyPanel.connections(book, "a").getFirst();
         assertTrue(outgoing.outgoing()); assertEquals("b", outgoing.pageId()); assertEquals(new MapPoint(20, 20), outgoing.focus());
-        var incoming = MapViewerScreen.connections(book, "b").getFirst();
+        var incoming = CartographyPanel.connections(book, "b").getFirst();
         assertFalse(incoming.outgoing()); assertEquals("a", incoming.pageId()); assertTrue(MapPolygons.contains(polygon, incoming.focus()));
     }
 }

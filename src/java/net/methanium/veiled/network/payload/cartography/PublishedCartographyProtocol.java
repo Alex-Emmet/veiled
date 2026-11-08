@@ -1,0 +1,85 @@
+package net.methanium.veiled.network.payload.cartography;
+
+import java.util.*;
+import net.methanium.veiled.Veiled;
+import net.methanium.veiled.map.cartography.CartographyLimits;
+import net.methanium.veiled.network.view.*;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+
+public final class PublishedCartographyProtocol {
+    public static final int PAGE_SIZE = 32, MAX_ENTRIES = 10_000;
+    private PublishedCartographyProtocol() {}
+    public record Catalogue(UUID epoch, long revision, int page, int pages, List<CartographyCatalogueEntry> entries) implements CustomPacketPayload {
+        public Catalogue {
+            entries = List.copyOf(entries);
+            if (revision < 0 || pages < 1 || pages > (MAX_ENTRIES + PAGE_SIZE - 1) / PAGE_SIZE || page < 0 || page >= pages || entries.size() > PAGE_SIZE)
+                throw new IllegalArgumentException("Invalid catalogue page");
+        }
+        public static final Type<Catalogue> TYPE = new Type<>(Veiled.id("published_cartography_catalogue"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Catalogue> CODEC = StreamCodec.of((b, p) -> {
+            b.writeUUID(p.epoch()); b.writeVarLong(p.revision()); b.writeVarInt(p.page()); b.writeVarInt(p.pages()); b.writeVarInt(p.entries().size());
+            for (var e : p.entries()) {
+                b.writeUtf(e.id(), 256); b.writeUtf(e.mapId(), 256); b.writeUtf(e.displayName(), 128);
+                b.writeBoolean(e.document() != null); if (e.document() != null) writeKey(b, e.document());
+                b.writeBoolean(e.packageAvailable()); b.writeBoolean(e.compatible()); b.writeBoolean(e.selected()); b.writeBoolean(e.maySelect());
+            }
+        }, b -> {
+            UUID epoch = b.readUUID(); long revision = b.readVarLong(); int page = b.readVarInt(), pages = b.readVarInt(), count = b.readVarInt();
+            if (count < 0 || count > PAGE_SIZE) throw new IllegalArgumentException("Invalid catalogue row count");
+            var entries = new ArrayList<CartographyCatalogueEntry>(count);
+            for (int i = 0; i < count; i++) entries.add(new CartographyCatalogueEntry(b.readUtf(256), b.readUtf(256), b.readUtf(128),
+                b.readBoolean() ? readKey(b) : null, b.readBoolean(), b.readBoolean(), b.readBoolean(), b.readBoolean()));
+            return new Catalogue(epoch, revision, page, pages, entries);
+        });
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+    public record Request(UUID epoch, UUID requestId, CartographyDocumentKey key) implements CustomPacketPayload {
+        public static final Type<Request> TYPE = new Type<>(Veiled.id("request_published_cartography"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Request> CODEC = StreamCodec.of(
+            (b, p) -> { b.writeUUID(p.epoch()); b.writeUUID(p.requestId()); writeKey(b, p.key()); },
+            b -> new Request(b.readUUID(), b.readUUID(), readKey(b)));
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+    public record Manifest(UUID epoch, UUID requestId, CartographyDocumentKey key, int length, int fragments) implements CustomPacketPayload {
+        public Manifest { CartographyManifestPayload.validate(key.sha256(), length, fragments, 0); }
+        public static final Type<Manifest> TYPE = new Type<>(Veiled.id("published_cartography_manifest"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Manifest> CODEC = StreamCodec.of(
+            (b, p) -> { b.writeUUID(p.epoch()); b.writeUUID(p.requestId()); writeKey(b, p.key()); b.writeVarInt(p.length()); b.writeVarInt(p.fragments()); },
+            b -> new Manifest(b.readUUID(), b.readUUID(), readKey(b), b.readVarInt(), b.readVarInt()));
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+    public record Fragment(UUID epoch, UUID requestId, CartographyDocumentKey key, int index, byte[] bytes) implements CustomPacketPayload {
+        public Fragment {
+            if (index < 0 || index >= CartographyLimits.FRAGMENTS || bytes.length < 1 || bytes.length > CartographyLimits.FRAGMENT_BYTES)
+                throw new IllegalArgumentException("Invalid published fragment");
+            bytes = bytes.clone();
+        }
+        @Override public byte[] bytes() { return bytes.clone(); }
+        public static final Type<Fragment> TYPE = new Type<>(Veiled.id("published_cartography_fragment"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Fragment> CODEC = StreamCodec.of(
+            (b, p) -> { b.writeUUID(p.epoch()); b.writeUUID(p.requestId()); writeKey(b, p.key()); b.writeVarInt(p.index()); b.writeByteArray(p.bytes()); },
+            b -> new Fragment(b.readUUID(), b.readUUID(), readKey(b), b.readVarInt(), b.readByteArray(CartographyLimits.FRAGMENT_BYTES)));
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+    public record Failure(UUID epoch, UUID requestId, String errorKey) implements CustomPacketPayload {
+        public static final Type<Failure> TYPE = new Type<>(Veiled.id("published_cartography_failure"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Failure> CODEC = StreamCodec.of(
+            (b, p) -> { b.writeUUID(p.epoch()); b.writeUUID(p.requestId()); b.writeUtf(p.errorKey(), 256); },
+            b -> new Failure(b.readUUID(), b.readUUID(), b.readUtf(256)));
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+    public record Cancel(UUID epoch, UUID requestId) implements CustomPacketPayload {
+        public static final Type<Cancel> TYPE = new Type<>(Veiled.id("cancel_published_cartography"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Cancel> CODEC = StreamCodec.of(
+            (b, p) -> { b.writeUUID(p.epoch()); b.writeUUID(p.requestId()); }, b -> new Cancel(b.readUUID(), b.readUUID()));
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+    private static void writeKey(RegistryFriendlyByteBuf b, CartographyDocumentKey key) {
+        b.writeUtf(key.sourceId(), 256); b.writeUtf(key.mapId(), 256); b.writeUtf(key.releaseIdentity(), 256); b.writeUtf(key.sha256(), 64);
+    }
+    private static CartographyDocumentKey readKey(RegistryFriendlyByteBuf b) {
+        return new CartographyDocumentKey(b.readUtf(256), b.readUtf(256), b.readUtf(256), b.readUtf(64));
+    }
+}

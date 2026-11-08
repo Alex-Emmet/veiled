@@ -7,7 +7,9 @@ import net.methanium.veiled.acoustic.AcousticVoiceSnapshot;
 import net.methanium.veiled.voice.VeiledVoicechatPlugin.VoicePacketKind;
 
 public final class VeiledVoiceRouting {
-    private static final AtomicReference<MatchVoiceRoutingSnapshot> SNAPSHOT = new AtomicReference<>(MatchVoiceRoutingSnapshot.empty());
+    public record RoutingSnapshot(MatchVoiceRoutingSnapshot match, RoomVoiceRoutingSnapshot room) {}
+    private static final AtomicReference<RoutingSnapshot> SNAPSHOT = new AtomicReference<>(
+        new RoutingSnapshot(MatchVoiceRoutingSnapshot.empty(), RoomVoiceRoutingSnapshot.publicLobby()));
     private static final AtomicBoolean PLUGIN_REGISTERED = new AtomicBoolean();
     private static final AtomicLong ENTITY_PROXIMITY = new AtomicLong();
     private static final AtomicLong LOCATIONAL_PROXIMITY = new AtomicLong();
@@ -22,8 +24,10 @@ public final class VeiledVoiceRouting {
         publish(new MatchVoiceRoutingSnapshot(snapshot.participants(), java.util.Set.of(), java.util.Set.of(),
             snapshot.audible(), snapshot.pendingSources()));
     }
-    public static void publish(MatchVoiceRoutingSnapshot snapshot) { SNAPSHOT.set(snapshot); }
-    public static MatchVoiceRoutingSnapshot snapshot() { return SNAPSHOT.get(); }
+    public static void publish(MatchVoiceRoutingSnapshot snapshot) { SNAPSHOT.updateAndGet(previous -> new RoutingSnapshot(snapshot, previous.room())); }
+    public static void publishRoom(RoomVoiceRoutingSnapshot snapshot) { SNAPSHOT.updateAndGet(previous -> new RoutingSnapshot(previous.match(), snapshot)); }
+    public static RoutingSnapshot routingSnapshot() { return SNAPSHOT.get(); }
+    public static MatchVoiceRoutingSnapshot snapshot() { return SNAPSHOT.get().match(); }
 
     public static void associateObservers(java.util.Collection<net.methanium.veiled.server.audience.ObserverEntry> entries) {
         var normal = new java.util.HashSet<java.util.UUID>();
@@ -58,7 +62,7 @@ public final class VeiledVoiceRouting {
     }
 
     public static void clear() {
-        SNAPSHOT.set(MatchVoiceRoutingSnapshot.empty());
+        SNAPSHOT.updateAndGet(previous -> new RoutingSnapshot(MatchVoiceRoutingSnapshot.empty(), previous.room()));
         ENTITY_PROXIMITY.set(0);
         LOCATIONAL_PROXIMITY.set(0);
         STATIC_PROXIMITY.set(0);
@@ -67,5 +71,9 @@ public final class VeiledVoiceRouting {
         BYPASS_CANCELLED.set(0);
         UNKNOWN_MATCH_SOURCE_CANCELLED.set(0);
         LAST_UNKNOWN_MATCH_SOURCE.set("none");
+    }
+    public static void clearRoom(java.util.UUID epoch) {
+        SNAPSHOT.updateAndGet(previous -> java.util.Objects.equals(previous.room().epoch(), epoch)
+            ? new RoutingSnapshot(previous.match(), RoomVoiceRoutingSnapshot.publicLobby()) : previous);
     }
 }

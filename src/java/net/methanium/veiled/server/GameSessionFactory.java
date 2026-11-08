@@ -61,7 +61,7 @@ public final class GameSessionFactory {
             player.setConnected(connectedParticipants.contains(id));
             players.put(id, player);
         }
-        return new GameSession(matchId, new MinecraftMatchHost(server, runtime, worlds.lobby(), participantNames, voice), config, rosterConfiguration,
+        return new GameSession(matchId, new MinecraftMatchHost(server, runtime, worlds.waitingAnchor(), participantNames, voice), config, rosterConfiguration,
             runtime.world().definition(),
             players, roster, seed, hands, audits, content, setupPlan, rosterAnalysis);
     }

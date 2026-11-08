@@ -46,7 +46,8 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
                     var spawn = new PositionRegion(player.getX(), player.getY(), player.getZ(), 0, 0, 1);
                     var page = new MapPage("village", "Village", 512, 512, new MapProjection(spawn.x(), spawn.z(), 256, 256, 1, 1),
                         new MapDrawing(PixelLayer.empty().paint(PixelPainting.rectangle(100, 100, 200, 200, 0xFF493426, false), 512, 512), List.of()), List.of(), List.of());
-                    var book = new CartographyDefinition("village", false, CartographyDefinition.PageFallback.LAST_OPENED, List.of(page));
+                    var secondPage = new MapPage("interior", "Interior", 512, 512, page.projection(), new MapDrawing(PixelLayer.empty(), List.of()), List.of(), List.of());
+                    var book = new CartographyDefinition("village", false, CartographyDefinition.PageFallback.LAST_OPENED, List.of(page, secondPage));
                     match[0] = new ObserverTestMatch(ServerRuntime.get(server), player.level(), spawn, List.of(self), null, book);
                     match[0].session.views().resynchronize(self);
                 });
@@ -76,8 +77,9 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
                     manager.configuration.replaceWaitingConfigForTest(new net.methanium.veiled.config.WaitingConfig(lobbyMap[0].id(), waiting[0].roster(), waiting[0].gameOverrides()));
                 });
                 context.waitFor(client -> !ClientGameState.inGame() && ClientCartographyState.preview() && ClientCartographyState.state() == ClientCartographyState.CartographyState.READY);
-                context.runOnClient(client -> { pressG(client); if (!(client.gui.screen() instanceof MapViewerScreen)) throw new AssertionError("G did not open the selected waiting-map preview"); });
+                context.runOnClient(client -> { pressG(client); if (!(client.gui.screen() instanceof PublishedCartographyScreen)) throw new AssertionError("G did not open the published waiting-map browser"); });
                 context.waitTick(); context.takeScreenshot("cartography-lobby-preview");
+                context.runOnClient(client -> client.gui.screen().onClose());
                 world.runOnServer(server -> { var manager = ServerRuntime.get(server); manager.configuration.replaceWaitingConfigForTest(waiting[0]); manager.maps().delete(lobbyMap[0].id()); });
                 context.waitFor(client -> ClientCartographyState.book() == null && !(client.gui.screen() instanceof MapViewerScreen));
                 context.runOnClient(client -> {
@@ -339,12 +341,14 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
         ClientTickEvents.END_CLIENT_TICK.invoker().onEndTick(client);
     }
     private static void checkViewerSidebar(Screen screen) throws ReflectiveOperationException {
-        var transformMethod = MapViewerScreen.class.getDeclaredMethod("transform"); transformMethod.setAccessible(true);
-        var viewportMethod = MapViewerScreen.class.getDeclaredMethod("viewport"); viewportMethod.setAccessible(true);
-        var before = (MapCanvasTransform) transformMethod.invoke(screen); var bounds = (UiRect) viewportMethod.invoke(screen);
+        var panelField = MapViewerScreen.class.getDeclaredField("panel"); panelField.setAccessible(true);
+        var panel = panelField.get(screen);
+        var transformMethod = panel.getClass().getDeclaredMethod("transform"); transformMethod.setAccessible(true);
+        var viewportMethod = panel.getClass().getDeclaredMethod("viewport"); viewportMethod.setAccessible(true);
+        var before = (MapCanvasTransform) transformMethod.invoke(panel); var bounds = (UiRect) viewportMethod.invoke(panel);
         var center = before.toCanvas((bounds.left() + bounds.right()) / 2.0, (bounds.top() + bounds.bottom()) / 2.0);
         for (int i = 0; i < 2; i++) {
-            click(screen, "screen.veiled.map.pages"); var after = (MapCanvasTransform) transformMethod.invoke(screen); var resized = (UiRect) viewportMethod.invoke(screen);
+            click((Screen) panel, "screen.veiled.map.pages"); var after = (MapCanvasTransform) transformMethod.invoke(panel); var resized = (UiRect) viewportMethod.invoke(panel);
             var next = after.toCanvas((resized.left() + resized.right()) / 2.0, (resized.top() + resized.bottom()) / 2.0);
             if (after.scale() != before.scale() || Math.hypot(next.x() - center.x(), next.y() - center.y()) > 1e-8) throw new AssertionError("Sidebar toggle changed the viewed map position or zoom");
         }

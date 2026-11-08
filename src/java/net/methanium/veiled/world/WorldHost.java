@@ -8,6 +8,7 @@ import net.methanium.veiled.map.PositionRegion;
 import net.methanium.veiled.game.MatchId;
 
 public interface WorldHost {
+    default WorldLocation waitingAnchor() { return lobby(); }
     default <T> CompletableFuture<T> submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage stage,
             java.util.concurrent.Callable<T> operation) {
         try { return CompletableFuture.completedFuture(operation.call()); }

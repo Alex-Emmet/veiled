@@ -10,9 +10,11 @@ import net.methanium.veiled.network.payload.setup.SetupSnapshotPayload;
 import net.methanium.veiled.network.view.*;
 
 class ClientSetupSnapshotStateTest {
-    @AfterEach void clear() { ClientSetupSnapshotState.clear(); }
+    private static final UUID EPOCH = UUID.randomUUID();
+    @AfterEach void clear() { ClientSetupSnapshotState.clear(); ClientRoomState.clear(); ClientBookReferenceState.clear(); }
 
     @Test void rejectsReorderedResponsesAndKeepsEqualRevisionData() {
+        ClientRoomState.update(ClientBookReferenceStateTest.room(EPOCH, null, null));
         var newer = snapshot(2);
         assertTrue(ClientSetupSnapshotState.update(newer));
         assertFalse(ClientSetupSnapshotState.update(snapshot(1)));
@@ -26,9 +28,9 @@ class ClientSetupSnapshotStateTest {
     }
 
     private static SetupSnapshotPayload snapshot(long revision) {
-        return new SetupSnapshotPayload(UUID.randomUUID(), revision,
+        return new SetupSnapshotPayload(EPOCH, 0, 0, 0, UUID.randomUUID(), revision,
             new MatchSetupView(1, new MatchSetupRosterView(null, 0, 0, 0, 0, 0, 0, 0, true), null,
                 0, 0, 0, 0, 0, List.of(), List.of(), List.of(), LocatorBarMode.DOTS, LocatorBarMode.DOTS, false),
-            new RosterSetupView(1, null, 0, List.of(), List.of(), List.of(), List.of()), null, List.of());
+            new RosterSetupView(1, null, 0, List.of(), List.of(), List.of(), List.of()), null, List.of(), false);
     }
 }

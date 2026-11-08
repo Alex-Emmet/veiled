@@ -21,17 +21,24 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
     @Override
     public void registerEvents(EventRegistration registration) {
         registration.registerEvent(de.maxhenkel.voicechat.api.events.JoinGroupEvent.class,event -> {
-            if (hosted(event.getConnection())) event.cancel();
+            var room = VeiledVoiceRouting.routingSnapshot().room();
+            if (room.epoch() != null && (event.getConnection() == null || event.getGroup() == null
+                    || !event.getGroup().getId().equals(room.groupId()) || !room.waiting().contains(event.getConnection().getPlayer().getUuid()))) event.cancel();
         });
-        registration.registerEvent(de.maxhenkel.voicechat.api.events.PlayerConnectedEvent.class,event -> {
-            if (hosted(event.getConnection()) && event.getConnection().isInGroup()) event.getConnection().setGroup(null);
+        registration.registerEvent(de.maxhenkel.voicechat.api.events.CreateGroupEvent.class,event -> {
+            var room = VeiledVoiceRouting.routingSnapshot().room();
+            if (room.epoch() != null && (event.getConnection() != null || event.getGroup() == null
+                    || !event.getGroup().getId().equals(room.groupId()) || event.getVoicechat() != room.apiIdentity())) event.cancel();
         });
+        registration.registerEvent(de.maxhenkel.voicechat.api.events.PlayerConnectedEvent.class, WaitingVoiceBindings::connected);
         registration.registerEvent(de.maxhenkel.voicechat.api.events.VoicechatServerStartingEvent.class,
             net.methanium.veiled.voice.hosting.HostedVoiceEndpoints::starting);
         registration.registerEvent(de.maxhenkel.voicechat.api.events.VoicechatServerStoppedEvent.class,
             net.methanium.veiled.voice.hosting.HostedVoiceEndpoints::stopped);
         registration.registerEvent(de.maxhenkel.voicechat.api.events.ClientVoicechatInitializationEvent.class,
             net.methanium.veiled.voice.hosting.ClientHostedVoiceBridge::initializing);
+        registration.registerEvent(de.maxhenkel.voicechat.api.events.ClientVoicechatInitializationEvent.class,
+            event -> ClientVoiceStatusBridge.initialize(event.getVoicechat()));
         VeiledVoiceRouting.markPluginRegistered();
         registration.registerEvent(VoiceDistanceEvent.class, this::onVoiceDistance);
         registration.registerEvent(MicrophonePacketEvent.class, this::onMicrophonePacket);
@@ -49,11 +56,6 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
         registration.registerEvent(OpenALSoundEvent.Post.class, ClientVoiceEventBridge::openALSound);
         registration.registerEvent(ClientVoicechatConnectionEvent.class,
             event -> ClientVoiceEventBridge.connectionChanged(event.isConnected()));
-    }
-
-    private static boolean hosted(de.maxhenkel.voicechat.api.VoicechatConnection connection) {
-        return connection!=null && connection.getPlayer().getPlayer() instanceof net.minecraft.server.level.ServerPlayer player
-            && net.methanium.veiled.server.hosting.HostedServerContexts.get(player.level().getServer())!=null;
     }
 
     private void onMicrophonePacket(MicrophonePacketEvent event) {
@@ -85,15 +87,27 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
     private void onStaticSound(StaticSoundPacketEvent event) { filterSound(event, VoicePacketKind.STATIC); }
 
     private void filterSound(SoundPacketEvent<?> event, VoicePacketKind packetKind) {
-        var snapshot = VeiledVoiceRouting.snapshot();
+        var combined = VeiledVoiceRouting.routingSnapshot();
+        var snapshot = combined.match();
         var sender = event.getSenderConnection();
         var receiver = event.getReceiverConnection();
         UUID speaker = sender == null ? null : sender.getPlayer().getUuid();
         UUID listener = receiver == null ? null : receiver.getPlayer().getUuid();
 
+        if (speaker != null && VoiceModerationBridge.snapshot().muted(speaker)) { event.cancel(); return; }
+
         // Ordinary observers never transmit, regardless of packet source.
         if (speaker != null && snapshot.ordinaryObservers().contains(speaker)) {
             event.cancel();
+            return;
+        }
+
+        var roomDecision = combined.room().route(speaker, listener,
+            SoundPacketEvent.SOURCE_GROUP.equals(event.getSource()) ? "group" : "other",
+            sender == null || sender.getGroup() == null ? null : sender.getGroup().getId(),
+            receiver == null || receiver.getGroup() == null ? null : receiver.getGroup().getId());
+        if (roomDecision != RoomVoiceRoutingSnapshot.Decision.DELEGATE) {
+            if (roomDecision == RoomVoiceRoutingSnapshot.Decision.DENY) event.cancel();
             return;
         }
 

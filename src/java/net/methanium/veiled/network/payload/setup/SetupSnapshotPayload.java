@@ -12,20 +12,24 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
-public record SetupSnapshotPayload(UUID requestId, long revision, MatchSetupView matchSetup,
+public record SetupSnapshotPayload(UUID roomEpoch, long configRevision, long editorContextRevision, long rosterRevision,
+        UUID requestId, long revision, MatchSetupView matchSetup,
         RosterSetupView rosterSetup, GameSettingsView gameSettings,
         java.util.List<net.methanium.veiled.network.view.MatchPresetOptionView> matchPresets,
         boolean matchPresetLoadFailed) implements CustomPacketPayload {
-    public SetupSnapshotPayload { matchPresets = java.util.List.copyOf(matchPresets); }
-    public SetupSnapshotPayload(UUID requestId, long revision, MatchSetupView matchSetup,
-            RosterSetupView rosterSetup, GameSettingsView gameSettings,
-            java.util.List<net.methanium.veiled.network.view.MatchPresetOptionView> matchPresets) {
-        this(requestId, revision, matchSetup, rosterSetup, gameSettings, matchPresets, false);
+    public SetupSnapshotPayload {
+        java.util.Objects.requireNonNull(roomEpoch);
+        java.util.Objects.requireNonNull(requestId);
+        if (revision < 0 || configRevision < 0 || editorContextRevision < 0 || rosterRevision < 0)
+            throw new IllegalArgumentException("Negative setup revision");
+        matchPresets = java.util.List.copyOf(matchPresets);
     }
     public static final UUID PUSH = new UUID(0L, 0L);
     public static final Type<SetupSnapshotPayload> TYPE = new Type<>(Veiled.id("setup_snapshot"));
     public static final StreamCodec<RegistryFriendlyByteBuf, SetupSnapshotPayload> CODEC = StreamCodec.of(
         (buf, payload) -> {
+            buf.writeUUID(payload.roomEpoch()); buf.writeVarLong(payload.configRevision());
+            buf.writeVarLong(payload.editorContextRevision()); buf.writeVarLong(payload.rosterRevision());
             buf.writeUUID(payload.requestId());
             buf.writeVarLong(payload.revision());
             MatchSetupViewCodec.CODEC.encode(buf, payload.matchSetup());
@@ -51,6 +55,9 @@ public record SetupSnapshotPayload(UUID requestId, long revision, MatchSetupView
             buf.writeBoolean(payload.matchPresetLoadFailed());
         },
         buf -> {
+            UUID epoch = buf.readUUID(); long configRevision = buf.readVarLong();
+            long editorRevision = buf.readVarLong(), rosterRevision = buf.readVarLong();
+            if (configRevision < 0 || editorRevision < 0 || rosterRevision < 0) throw new IllegalArgumentException("Negative setup revision");
             UUID request = buf.readUUID();
             long revision = buf.readVarLong();
             var match = MatchSetupViewCodec.CODEC.decode(buf);
@@ -77,7 +84,7 @@ public record SetupSnapshotPayload(UUID requestId, long revision, MatchSetupView
                     id, rosterId, map, supports, applicable, errorKey, changes));
             }
             boolean presetLoadFailed = buf.readBoolean();
-            return new SetupSnapshotPayload(request, revision, match, roster, settings, presets, presetLoadFailed);
+            return new SetupSnapshotPayload(epoch, configRevision, editorRevision, rosterRevision, request, revision, match, roster, settings, presets, presetLoadFailed);
         });
 
     @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }

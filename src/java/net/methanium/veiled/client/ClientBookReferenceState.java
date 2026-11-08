@@ -1,64 +1,63 @@
 package net.methanium.veiled.client;
 
-import java.util.Optional;
-import java.util.UUID;
+import java.util.*;
 import net.methanium.veiled.network.payload.documents.BookReferencePayload;
-
-import net.methanium.veiled.network.view.BookReferenceView;
-import net.methanium.veiled.network.view.RolePublicView;
+import net.methanium.veiled.network.view.*;
 
 public final class ClientBookReferenceState {
-    private static BookReferenceView view;
-    private static UUID sourceMatchId;
-    private static UUID previousMatchId;
-    private static BookReferenceView previousMatchView;
-    private static net.methanium.veiled.network.view.PublicMatchSettingsView settings;
+    private static UUID epoch;
+    private static Set<ReferenceKey> permitted = Set.of();
+    private static ReferenceKey current;
+    private static final Map<ReferenceKey, PublicReferenceDocument> documents = new HashMap<>();
     private ClientBookReferenceState() {}
 
-    public static BookReferenceView view() { return view; }
-
-    public static BookReferenceView viewForMatch(UUID matchId) {
-        UUID expected = matchId == null ? BookReferencePayload.WAITING : matchId;
-        if (expected.equals(sourceMatchId)) return view;
-        return expected.equals(previousMatchId) ? previousMatchView : null;
+    public static void authorize(RoomView room) {
+        if (epoch != null && !epoch.equals(room.roomEpoch())) clear();
+        epoch = room.roomEpoch();
+        var keys = new HashSet<ReferenceKey>();
+        keys.add(new ReferenceKey(epoch, BookReferencePayload.WAITING));
+        if (room.matchId() != null) keys.add(new ReferenceKey(epoch, room.matchId()));
+        if (room.resultMatchId() != null) keys.add(new ReferenceKey(epoch, room.resultMatchId()));
+        permitted = Set.copyOf(keys);
+        current = new ReferenceKey(epoch, switch (room.surface()) {
+            case ACTIVE_PARTICIPANT, ACTIVE_OBSERVER -> Objects.requireNonNull(room.matchId());
+            default -> BookReferencePayload.WAITING;
+        });
+        documents.keySet().retainAll(permitted);
     }
 
+    public static PublicReferenceDocument documentForMatch(UUID matchId) {
+        return epoch == null ? null : documents.get(new ReferenceKey(epoch, matchId == null ? BookReferencePayload.WAITING : matchId));
+    }
+    public static BookReferenceView view() {
+        var document = documents.get(current);
+        return document == null ? null : document.content().book();
+    }
+    public static boolean missingDocuments() { return !documents.keySet().containsAll(permitted); }
+    public static BookReferenceView viewForMatch(UUID matchId) {
+        var document = documentForMatch(matchId);
+        return document == null ? null : document.content().book();
+    }
     public static boolean update(BookReferencePayload payload) {
-        var incoming = payload.view();
-        if (payload.settings() != null && !payload.matchId().equals(payload.settings().matchId())) return false;
-        if (view != null && incoming.revision() < view.revision()) return false;
-        if (view != null && incoming.revision() == view.revision()
-                && payload.matchId().equals(sourceMatchId) && incoming.equals(view)) return false;
-        if (sourceMatchId != null && !sourceMatchId.equals(BookReferencePayload.WAITING)
-                && !sourceMatchId.equals(payload.matchId())) {
-            previousMatchId = sourceMatchId;
-            previousMatchView = view;
+        var incoming = payload.document();
+        if (!incoming.key().roomEpoch().equals(epoch) || !permitted.contains(incoming.key())) return false;
+        var previous = documents.get(incoming.key());
+        if (previous != null && incoming.revision() <= previous.revision()) {
+            if (incoming.revision() == previous.revision() && !incoming.equals(previous))
+                net.methanium.veiled.Veiled.LOGGER.warn("Conflicting reference revision for {}", incoming.key());
+            return false;
         }
-        sourceMatchId = payload.matchId();
-        settings = payload.settings();
-        view = incoming;
+        documents.put(incoming.key(), incoming);
         return true;
     }
-
-    public static Optional<RolePublicView> role(String roleId) {
-        return view == null ? Optional.empty() : view.roles().stream().filter(role -> role.id().equals(roleId)).findFirst();
+    public static Optional<RolePublicView> role(String roleId) { return roleIn(view(), roleId); }
+    public static Optional<RolePublicView> role(UUID matchId, String roleId) { return roleIn(viewForMatch(matchId), roleId); }
+    private static Optional<RolePublicView> roleIn(BookReferenceView book, String id) {
+        return book == null ? Optional.empty() : book.roles().stream().filter(role -> role.id().equals(id)).findFirst();
     }
-
-    public static Optional<RolePublicView> role(UUID matchId, String roleId) {
-        BookReferenceView reference = viewForMatch(matchId);
-        return reference == null ? Optional.empty()
-            : reference.roles().stream().filter(role -> role.id().equals(roleId)).findFirst();
-    }
-
-    public static void clear() {
-        view = null;
-        sourceMatchId = null;
-        previousMatchId = null;
-        previousMatchView = null;
-        settings = null;
-    }
-
     public static net.methanium.veiled.network.view.PublicMatchSettingsView settingsForMatch(UUID matchId) {
-        return settings != null && settings.matchId().equals(matchId) ? settings : null;
+        var document = documentForMatch(matchId);
+        return document == null ? null : document.content().settings();
     }
+    public static void clear() { epoch = null; current = null; permitted = Set.of(); documents.clear(); }
 }

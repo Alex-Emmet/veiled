@@ -17,6 +17,7 @@ import net.methanium.veiled.acoustic.AcousticVoiceSnapshot;
 
 class VeiledVoicechatPluginTest {
     @AfterEach void clearBridge() {
+        VeiledVoiceRouting.clearRoom(VeiledVoiceRouting.routingSnapshot().room().epoch());
         VeiledVoiceRouting.clear();
         VoiceModerationBridge.clear();
         ClientVoiceGainState.clear();
@@ -72,6 +73,63 @@ class VeiledVoicechatPluginTest {
         assertTrue(handlers.containsKey(EntitySoundPacketEvent.class));
         assertTrue(handlers.containsKey(LocationalSoundPacketEvent.class));
         assertTrue(handlers.containsKey(StaticSoundPacketEvent.class));
+    }
+
+    @Test void waitingVoiceRequiresBothManagedMembershipsAndGroupSource() {
+        UUID a = UUID.randomUUID(), b = UUID.randomUUID(), active = UUID.randomUUID(), observer = UUID.randomUUID();
+        UUID group = UUID.randomUUID();
+        var room = new RoomVoiceRoutingSnapshot(UUID.randomUUID(), group, Set.of(a, b), Set.of(active, observer), false, new Object());
+        assertEquals(RoomVoiceRoutingSnapshot.Decision.ALLOW, room.route(a, b, "group", group, group));
+        assertEquals(RoomVoiceRoutingSnapshot.Decision.DENY, room.route(a, b, "other", group, group));
+        assertEquals(RoomVoiceRoutingSnapshot.Decision.DENY, room.route(a, b, "group", group, UUID.randomUUID()));
+        assertEquals(RoomVoiceRoutingSnapshot.Decision.DENY, room.route(a, active, "group", group, group));
+        assertEquals(RoomVoiceRoutingSnapshot.Decision.DENY, room.route(active, a, "group", group, group));
+        assertEquals(RoomVoiceRoutingSnapshot.Decision.DENY, room.route(null, b, "group", group, group));
+        assertEquals(RoomVoiceRoutingSnapshot.Decision.DENY, room.route(UUID.randomUUID(), b, "group", group, group));
+        assertEquals(RoomVoiceRoutingSnapshot.Decision.DELEGATE, room.route(active, observer, "other", null, null));
+        var closing = new RoomVoiceRoutingSnapshot(room.epoch(), group, room.waiting(), room.matchAssociated(), true, room.apiIdentity());
+        assertEquals(RoomVoiceRoutingSnapshot.Decision.DENY, closing.route(a, b, "group", group, group));
+    }
+
+    @Test void roomAndMatchPublishersPreserveEachOthersOwnership() {
+        UUID epoch = UUID.randomUUID(), a = UUID.randomUUID(), b = UUID.randomUUID();
+        var room = new RoomVoiceRoutingSnapshot(epoch, UUID.randomUUID(), Set.of(a), Set.of(b), false, new Object());
+        VeiledVoiceRouting.publishRoom(room);
+        VeiledVoiceRouting.publish(new AcousticVoiceSnapshot(Set.of(a, b), Map.of(a, Set.of(b))));
+        assertSame(room, VeiledVoiceRouting.routingSnapshot().room());
+        var match = VeiledVoiceRouting.snapshot();
+        VeiledVoiceRouting.publishRoom(room);
+        assertSame(match, VeiledVoiceRouting.snapshot());
+        VeiledVoiceRouting.clearRoom(UUID.randomUUID());
+        assertSame(room, VeiledVoiceRouting.routingSnapshot().room());
+        VeiledVoiceRouting.clear();
+        assertSame(room, VeiledVoiceRouting.routingSnapshot().room());
+    }
+
+    @Test void privateRoomRejectsForeignGroupCreationAndJoin() {
+        UUID waiting = UUID.randomUUID(), groupId = UUID.randomUUID();
+        var api = proxy(de.maxhenkel.voicechat.api.VoicechatServerApi.class, (p, m, a) -> null);
+        VeiledVoiceRouting.publishRoom(new RoomVoiceRoutingSnapshot(UUID.randomUUID(), groupId, Set.of(waiting), Set.of(), false, api));
+        for (boolean owned : List.of(false, true)) {
+            var group = proxy(de.maxhenkel.voicechat.api.Group.class, (p, m, a) -> m.getName().equals("getId") ? owned ? groupId : UUID.randomUUID() : null);
+            boolean[] rejected = {false};
+            deliver(CreateGroupEvent.class, proxy(CreateGroupEvent.class, (p, m, a) -> switch (m.getName()) {
+                case "getConnection" -> null;
+                case "getGroup" -> group;
+                case "getVoicechat" -> api;
+                case "cancel" -> { rejected[0] = true; yield true; }
+                default -> throw new AssertionError(m.getName());
+            }));
+            assertEquals(!owned, rejected[0]);
+            rejected[0] = false;
+            deliver(JoinGroupEvent.class, proxy(JoinGroupEvent.class, (p, m, a) -> switch (m.getName()) {
+                case "getConnection" -> connection(waiting);
+                case "getGroup" -> group;
+                case "cancel" -> { rejected[0] = true; yield true; }
+                default -> throw new AssertionError(m.getName());
+            }));
+            assertEquals(!owned, rejected[0]);
+        }
     }
 
     @Test void microphoneMuteWorksWithoutAnAcousticMatch() {
