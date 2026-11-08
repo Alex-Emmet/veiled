@@ -20,6 +20,7 @@ class RelayTransportTest {
                 var owner=TcpClient.connect("localhost",configuration.controlPort());
                 var guest=TcpClient.connect("localhost",configuration.controlPort())) {
             var compatibility=HostingProtocol.compatibility("26.3");
+            send(owner,HOST,out -> {});
             send(owner,RESERVE,out -> { HostingProtocol.compatibility(out,compatibility); HostingProtocol.text(out,"Host",128); HostingProtocol.text(out,"Map",128); HostingProtocol.text(out,"0".repeat(64),64); });
             var created=read(owner,CREATED).input(); SessionKey key=HostingProtocol.session(created); JoinCode code=JoinCode.parse(HostingProtocol.text(created,4)); HostingProtocol.end(created);
             send(guest,GUEST,out -> {});
@@ -54,11 +55,26 @@ class RelayTransportTest {
                     assertArrayEquals(new byte[]{1,2,3,4},hostData.getInputStream().readNBytes(4));
                     hostData.getOutputStream().write(new byte[]{5,6,7});
                     assertArrayEquals(new byte[]{5,6,7},guestData.getInputStream().readNBytes(3));
+                    UUID regeneration=UUID.randomUUID();
+                    var regenerateBody=HostingProtocol.encode(out -> HostingProtocol.session(out,key));
+                    request(owner,regeneration,REGENERATE,regenerateBody);
+                    var regenerated=read(owner,CODE);
+                    request(owner,regeneration,REGENERATE,regenerateBody);
+                    assertArrayEquals(regenerated.body(),read(owner,CODE).body(),"Retry returns the same code without another mutation");
+                    for (int i=1;i<configuration.transportPolicy().regenerationsPerMinute();i++) {
+                        send(owner,REGENERATE,out -> HostingProtocol.session(out,key)); read(owner,CODE);
+                    }
+                    send(owner,REGENERATE,out -> HostingProtocol.session(out,key));
+                    var rejected=RelayControlProtocol.decodeResponse(HostingProtocol.readFrame(owner.getInputStream()));
+                    assertEquals("rate_limited",rejected.rejection());
+                    assertTrue(rejected.retryAfterMillis()>0);
+                    guestData.getOutputStream().write(new byte[]{8,9});
+                    assertArrayEquals(new byte[]{8,9},hostData.getInputStream().readNBytes(2),"Cooldown rejection preserves existing streams");
                     send(owner,PEER_STATE,out -> { HostingProtocol.session(out,key); HostingProtocol.uuid(out,peer.value()); out.writeByte(PeerStage.PLAYING.ordinal()); });
                     // The control heartbeat is an ordered barrier after the entitlement transition.
                     send(owner,HEARTBEAT,out -> {}); read(owner,HEARTBEAT);
-                    assertTrue(first.trySend(new byte[]{9,8,7})); assertArrayEquals(new byte[]{9,8,7},hostAudio.poll(2,TimeUnit.SECONDS));
-                    assertTrue(second.trySend(new byte[]{6,5})); assertArrayEquals(new byte[]{6,5},guestAudio.poll(2,TimeUnit.SECONDS));
+                    assertEquals(VoiceDatagrams.SendOutcome.ACCEPTED,first.trySend(new byte[]{9,8,7})); assertArrayEquals(new byte[]{9,8,7},hostAudio.poll(2,TimeUnit.SECONDS));
+                    assertEquals(VoiceDatagrams.SendOutcome.ACCEPTED,second.trySend(new byte[]{6,5})); assertArrayEquals(new byte[]{6,5},guestAudio.poll(2,TimeUnit.SECONDS));
                     owner.close();
                     assertThrows(IOException.class,() -> HostingProtocol.readFrame(guestData.getInputStream()));
                 }
@@ -66,8 +82,23 @@ class RelayTransportTest {
         }
     }
     private static int port() throws IOException { try (var socket=new ServerSocket(0)) { return socket.getLocalPort(); } }
-    private static void send(Socket socket,int kind,IOWriter body) throws IOException { HostingProtocol.writeFrame(socket.getOutputStream(),kind,HostingProtocol.encode(body)); }
-    private static RelayFrame read(Socket socket,int kind) throws IOException { var frame=HostingProtocol.readFrame(socket.getInputStream()); assertEquals(kind,frame.kind()); return frame; }
+    private static void send(Socket socket,int kind,IOWriter body) throws IOException {
+        if (kind==HOST || kind==GUEST) HostingProtocol.writeFrame(socket.getOutputStream(),kind,HostingProtocol.encode(out -> HostingProtocol.text(out,HostingProtocol.RELAY,128)));
+        else if (Set.of(RESERVE,CREATE,LOOKUP,JOIN,REGENERATE,LOCK).contains(kind)) request(socket,UUID.randomUUID(),kind,HostingProtocol.encode(body));
+        else HostingProtocol.writeFrame(socket.getOutputStream(),kind,HostingProtocol.encode(body));
+    }
+    private static void request(Socket socket,UUID operation,int kind,byte[] body) throws IOException {
+        HostingProtocol.writeFrame(socket.getOutputStream(),CONTROL_REQUEST,RelayControlProtocol.encodeRequest(
+            new RelayControlProtocol.Request(UUID.randomUUID(),operation,kind,body)));
+    }
+    private static RelayFrame read(Socket socket,int kind) throws IOException {
+        var frame=HostingProtocol.readFrame(socket.getInputStream());
+        if (frame.kind()==CONTROL_RESPONSE || frame.kind()==REJECT) {
+            var response=RelayControlProtocol.decodeResponse(frame); assertNull(response.rejection());
+            frame=new RelayFrame(response.kind(),response.body());
+        }
+        assertEquals(kind,frame.kind()); return frame;
+    }
     private static void attach(Socket socket,TicketPurpose purpose,SecretToken token) throws IOException { send(socket,ATTACH,out -> { out.writeByte(purpose.ordinal()); HostingProtocol.text(out,token.wireValue(),43); }); }
     private static SessionDescriptor lookup(RelayFrame frame) throws IOException {
         var in=frame.input(); assertTrue(in.readBoolean()); var key=HostingProtocol.session(in); String name=HostingProtocol.text(in,128),map=HostingProtocol.text(in,128);

@@ -37,8 +37,14 @@ public final class HostController implements AutoCloseable {
     private RelayReservation reservation;
     private int publishedPort;
     private record Prepared(HostedServerContext context,RelayReservation reservation,String warning) {}
+    private static final class PreparationFailure extends RuntimeException {
+        final String key;
+        PreparationFailure(String key,Throwable cause) { super(key,cause); this.key=key; }
+    }
     private boolean publishing;
     private long preparingAt;
+    private boolean regenerating;
+    private long regenerateAfter;
     public HostController(MapRelease release,SharingMode sharing,AdmissionPolicy policy,Screen parent) {
         this.release=release; this.sharing=sharing; this.policy=policy; this.parent=parent;
     }
@@ -52,44 +58,56 @@ public final class HostController implements AutoCloseable {
     public boolean relayReady() { return relay!=null && relay.available(); }
     public JoinCode code() { return relayReady()?relay.code():null; }
     public boolean locked() { return server!=null && HostedAdmissions.locked(server); }
+    public boolean canRegenerate() { return relayReady() && !regenerating && System.nanoTime()>=regenerateAfter; }
+    public boolean internetDisconnected() { return state==State.RUNNING && sharing!=SharingMode.LAN_ONLY && !relayReady(); }
     public void start() {
         UUID owner=Minecraft.getInstance().getUser().getProfileId();
         String ownerName=Minecraft.getInstance().getUser().getName();
         PrivateHosting.content().supply(() -> {
-            var expected=HostCompatibility.current(release.compatibility().requiredStemIds());
-            if (!release.compatibility().equals(expected)) throw new IllegalStateException("Incompatible map release");
-            if (PrivateHosting.packages().installed().stream().noneMatch(value -> value.selection().equals(release.selection()))) {
-                if (PrivateHosting.configuration().catalogueBaseUri()==null) throw new IllegalStateException("Catalogue is not configured");
-                try (var catalogue=new net.methanium.veiled.hosting.catalogue.PublishedCatalogue(PrivateHosting.configuration().catalogueBaseUri());
-                        var installer=new net.methanium.veiled.map.packageio.MapPackageInstaller(PrivateHosting.configuration().catalogueBaseUri(),PrivateHosting.packageRoot(),PrivateHosting.packages())) {
-                    installer.install(catalogue.authenticate(release),expected,cancelled::get,value -> downloaded=value);
-                }
-            }
-            var lease=PrivateHosting.packages().acquire(release.selection(),expected);
-            if (cancelled.get()) { lease.close(); throw new java.util.concurrent.CancellationException(); }
-            RelayReservation reserved=null; String warning=null;
-            if (sharing!=SharingMode.LAN_ONLY) {
-                try { reserved=new RelayReservation(PrivateHosting.configuration(),ownerName,release.displayName(),release.selection().archiveSha256()); }
-                catch (Exception failure) {
-                    if (sharing==SharingMode.INTERNET_ONLY) { lease.close(); throw failure; }
-                    warning="hosting.veiled.relay_lan_running";
-                }
-            }
-            var session=reserved==null?new SessionKey(new HostedSessionId(UUID.randomUUID()),0):reserved.session();
-            Path root=PrivateHosting.storageRoot(); Path profile=root.resolve("profiles").resolve(owner.toString()).resolve(release.selection().mapId());
-            var paths=new VeiledStoragePaths(profile,root.resolve("editable/maps"),root.resolve("editable/worlds"),PrivateHosting.packageRoot(),
-                root.resolve("runtime").resolve(owner.toString()),profile.resolve("transactions"),profile.resolve("logs"));
+            String failureKey="hosting.veiled.install_failed";
             try {
-                if (cancelled.get()) throw new java.util.concurrent.CancellationException();
-                var preparedContext=new HostedServerContext(session,owner,paths,sharing,policy,lease,ApprovedPlayersStore.load(profile));
-                preparation.own(() -> { if (!HostedServerContexts.bound(preparedContext)) lease.close(); });
-                if (reserved!=null) preparation.own(reserved);
-                return new Prepared(preparedContext,reserved,warning);
-            }
-            catch (Exception failure) { lease.close(); if (reserved!=null) reserved.close(); throw failure; }
+                var expected=HostCompatibility.current(release.compatibility().requiredStemIds());
+                if (!release.compatibility().equals(expected)) throw new PreparationFailure("hosting.veiled.incompatible",new IllegalStateException("Incompatible map release"));
+                if (PrivateHosting.packages().installed().stream().noneMatch(value -> value.selection().equals(release.selection()))) {
+                    if (PrivateHosting.configuration().catalogueBaseUri()==null) throw new IllegalStateException("Catalogue is not configured");
+                    try (var catalogue=new net.methanium.veiled.hosting.catalogue.PublishedCatalogue(PrivateHosting.configuration().catalogueBaseUri());
+                            var installer=new net.methanium.veiled.map.packageio.MapPackageInstaller(PrivateHosting.configuration().catalogueBaseUri(),PrivateHosting.packageRoot(),PrivateHosting.packages())) {
+                        installer.install(catalogue.authenticate(release),expected,cancelled::get,value -> downloaded=value);
+                    }
+                }
+                var lease=PrivateHosting.packages().acquire(release.selection(),expected);
+                if (cancelled.get()) { lease.close(); throw new java.util.concurrent.CancellationException(); }
+                RelayReservation reserved=null; String warning=null;
+                failureKey="hosting.veiled.relay_failed";
+                if (sharing!=SharingMode.LAN_ONLY) {
+                    try { reserved=new RelayReservation(PrivateHosting.configuration(),ownerName,release.displayName(),release.selection().archiveSha256()); }
+                    catch (Exception failure) {
+                        if (sharing==SharingMode.INTERNET_ONLY) { lease.close(); throw failure; }
+                        warning="hosting.veiled.relay_lan_running";
+                    }
+                }
+                var session=reserved==null?new SessionKey(new HostedSessionId(UUID.randomUUID()),0):reserved.session();
+                Path root=PrivateHosting.storageRoot(); Path profile=root.resolve("profiles").resolve(owner.toString()).resolve(release.selection().mapId());
+                var paths=new VeiledStoragePaths(profile,root.resolve("editable/maps"),root.resolve("editable/worlds"),PrivateHosting.packageRoot(),
+                    root.resolve("runtime").resolve(owner.toString()),profile.resolve("transactions"),profile.resolve("logs"));
+                failureKey="hosting.veiled.approval_store_unreadable";
+                try {
+                    if (cancelled.get()) throw new java.util.concurrent.CancellationException();
+                    var preparedContext=new HostedServerContext(session,owner,paths,sharing,policy,lease,ApprovedPlayersStore.load(profile));
+                    preparation.own(() -> { if (!HostedServerContexts.bound(preparedContext)) lease.close(); });
+                    if (reserved!=null) preparation.own(reserved);
+                    return new Prepared(preparedContext,reserved,warning);
+                }
+                catch (Exception failure) { lease.close(); if (reserved!=null) reserved.close(); throw failure; }
+            } catch (PreparationFailure failure) { throw failure; }
+            catch (Exception failure) { throw new PreparationFailure(failureKey,failure); }
         }).whenComplete((prepared,failure) -> Minecraft.getInstance().execute(() -> {
             if (cancelled.get()) { if (prepared!=null) { prepared.context().source().close(); if (prepared.reservation()!=null) prepared.reservation().close(); } return; }
-            if (failure!=null) { fail("hosting.veiled.install_failed",failure); return; }
+            if (failure!=null) {
+                Throwable cause=failure;
+                while (cause instanceof java.util.concurrent.CompletionException && cause.getCause()!=null) cause=cause.getCause();
+                fail(cause instanceof PreparationFailure problem?problem.key:"hosting.veiled.start_failed",failure); return;
+            }
             context=prepared.context(); reservation=prepared.reservation(); error=prepared.warning();
             platform=new Minecraft263HostingAdapter(context); state=State.OPENING_WORLD;
             var launchPlatform=platform;
@@ -152,9 +170,18 @@ public final class HostController implements AutoCloseable {
         }
     }
     public void regenerate() {
-        if (!relayReady()) return;
+        if (!canRegenerate()) return;
+        regenerating=true;
         PrivateHosting.network().supply(relay::regenerate).whenComplete((next,failure) -> Minecraft.getInstance().execute(() -> {
-            if (!cancelled.get() && failure!=null) error="hosting.veiled.relay_failed";
+            regenerating=false;
+            if (cancelled.get()) return;
+            if (failure==null) { error=null; return; }
+            Throwable cause=failure;
+            while (cause instanceof java.util.concurrent.CompletionException && cause.getCause()!=null) cause=cause.getCause();
+            if (cause instanceof RelayRejectedException rejected) {
+                regenerateAfter=System.nanoTime()+java.time.Duration.ofMillis(rejected.retryAfterMillis()).toNanos();
+                error="hosting.veiled.relay."+rejected.code();
+            } else error="hosting.veiled.relay_outcome_unknown";
         }));
     }
     private void fail(String key,Throwable failure) {

@@ -6,6 +6,7 @@ import net.methanium.veiled.client.*;
 import net.methanium.veiled.network.payload.setup.*;
 import net.methanium.veiled.network.view.*;
 import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
 
 public final class SetupDashboardModel {
     private static SetupDashboardModel instance;
@@ -22,7 +23,7 @@ public final class SetupDashboardModel {
     private long generation, sentGeneration = -1, previewAt;
     private UUID previewRequest;
     private SetupPreviewProtocol.Result preview;
-    private String error;
+    private Component error;
     private net.methanium.veiled.network.payload.match.StartMatchPayload pendingStart;
     private SetupDashboardModel(UUID epoch) { this.epoch = epoch; }
     public static SetupDashboardModel get() {
@@ -45,12 +46,12 @@ public final class SetupDashboardModel {
         if (instance == null || instance.pendingStart == null || !instance.pendingStart.roomEpoch().equals(result.roomEpoch())
                 || !instance.pendingStart.operationId().equals(result.operationId())) return;
         instance.pendingStart = null;
-        if (result.status() != SetupApplyResultPayload.Status.APPLIED) instance.error = result.errorKey();
+        if (result.status() != SetupApplyResultPayload.Status.APPLIED) instance.error = Component.translatable(result.errorKey(),result.errorArguments().toArray());
         instance.generation++; refreshScreen();
     }
     public long revision() { return generation; }
     public boolean dirty() { return map != null || matchPreset != null || rosterPreset != null || counts != null || pool != null || !roles.isEmpty() || resetAll || !settings.empty(); }
-    public String error() { return error; }
+    public Component error() { return error; }
     public SetupPreviewProtocol.Result preview() { return preview != null && preview.editGeneration() == generation ? preview : null; }
     public GameSettingsView settingsView() {
         var projected = preview();
@@ -103,7 +104,7 @@ public final class SetupDashboardModel {
         }
         if (instance.dirty() && instance.base != null && (snapshot.configRevision() != instance.base.configRevision()
                 || snapshot.editorContextRevision() != instance.base.editorContextRevision())) {
-            instance.error = "error.veiled.setup.conflict";
+            instance.error = Component.translatable("error.veiled.setup.conflict");
             instance.generation++; instance.preview = null;
         }
     }
@@ -123,7 +124,7 @@ public final class SetupDashboardModel {
                 || instance.generation != result.editGeneration()) return;
         var room = ClientRoomState.view();
         if (room == null || room.rosterRevision() != result.rosterRevision()) { instance.sentGeneration = -1; return; }
-        instance.preview = result; instance.error = result.errorKey().isEmpty() ? null : result.errorKey(); refreshScreen();
+        instance.preview = result; instance.error = result.errorKey().isEmpty() ? null : Component.translatable(result.errorKey(),result.errorArguments().toArray()); refreshScreen();
     }
     public boolean canApply() { return dirty() && !busy() && settings.valid() && error == null && preview() != null && base != null; }
     public void apply() {
@@ -134,7 +135,7 @@ public final class SetupDashboardModel {
             if (result.status() == SetupApplyResultPayload.Status.APPLIED) {
                 resetEdits(); base = null; preview = null; error = null; generation++; refreshScreen();
             }
-            else { error = result.errorKey(); refreshScreen(); }
+            else { error = Component.translatable(result.errorKey(),result.errorArguments().toArray()); refreshScreen(); }
         });
         refreshScreen();
     }

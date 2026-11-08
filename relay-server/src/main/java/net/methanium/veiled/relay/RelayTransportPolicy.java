@@ -5,16 +5,18 @@ import java.util.Set;
 
 public record RelayTransportPolicy(int leaseSeconds, int attachSeconds, int admissionSeconds,
         int maxRoomPeers, int voicePacketsPerSecond, int globalVoicePacketsPerSecond,
-        int createsPerMinute, int lookupsPerMinute, int codeLookupsPerMinute, int joinsPerMinute, int regenerationsPerMinute) {
+        int createsPerMinute, int lookupsPerMinute, int codeLookupsPerMinute, int joinsPerMinute, int regenerationsPerMinute,
+        int controlMutationOutcomes) {
     static final Set<String> SETTINGS = Set.of("leaseSeconds", "attachSeconds", "admissionSeconds",
         "maxRoomPeers", "voicePacketsPerSecond", "globalVoicePacketsPerSecond", "createsPerMinute", "lookupsPerMinute",
-        "codeLookupsPerMinute", "joinsPerMinute", "regenerationsPerMinute");
+        "codeLookupsPerMinute", "joinsPerMinute", "regenerationsPerMinute", "controlMutationOutcomes");
 
     public RelayTransportPolicy {
         if (leaseSeconds < 20 || leaseSeconds > 300 || attachSeconds < 5 || attachSeconds > 120
                 || admissionSeconds < 30 || admissionSeconds > 300
                 || maxRoomPeers < 1 || maxRoomPeers > 16 || voicePacketsPerSecond < 1 || voicePacketsPerSecond > 4096
-                || globalVoicePacketsPerSecond < voicePacketsPerSecond || globalVoicePacketsPerSecond > 1_000_000) {
+                || globalVoicePacketsPerSecond < voicePacketsPerSecond || globalVoicePacketsPerSecond > 1_000_000
+                || controlMutationOutcomes < 16 || controlMutationOutcomes > 4096) {
             throw new IllegalArgumentException("Invalid relay transport policy");
         }
         for (int rate : new int[]{createsPerMinute, lookupsPerMinute, codeLookupsPerMinute, joinsPerMinute, regenerationsPerMinute}) {
@@ -34,6 +36,7 @@ public record RelayTransportPolicy(int leaseSeconds, int attachSeconds, int admi
             Integer.parseInt(values.getProperty("lookupsPerMinute", "120")),
             Integer.parseInt(values.getProperty("codeLookupsPerMinute", "60")),
             Integer.parseInt(values.getProperty("joinsPerMinute", "12")),
-            Integer.parseInt(values.getProperty("regenerationsPerMinute", "12")));
+            Integer.parseInt(values.getProperty("regenerationsPerMinute", "12")),
+            Integer.parseInt(values.getProperty("controlMutationOutcomes", "256")));
     }
 }

@@ -6,12 +6,12 @@ import java.nio.charset.*;
 import java.util.UUID;
 
 public final class HostingProtocol {
-    public static final int MAJOR = 1;
+    public static final int MAJOR = 2;
     public static final int MAX_FRAME = 8192;
-    public static final String WIRE = "veiled-private-wire-v2";
+    public static final String WIRE = "veiled-private-wire-v3";
     public static final String CONTENT = "veiled-precompiled-match-v1";
     public static final String VOICE = "veiled-relay-voice-v1";
-    public static final String RELAY = "veiled-relay-v1";
+    public static final String RELAY = "veiled-relay-v2";
     private HostingProtocol() {}
 
     public static Compatibility compatibility(String minecraft) { return new Compatibility(minecraft, WIRE, CONTENT, VOICE, RELAY); }

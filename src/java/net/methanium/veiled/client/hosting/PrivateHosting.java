@@ -53,8 +53,8 @@ public final class PrivateHosting {
         ClientConfigurationNetworking.registerGlobalReceiver(HostingChallengePayload.TYPE,(payload,network) -> {
             GuestAttempt attempt=guest;
             try (var in=new DataInputStream(new ByteArrayInputStream(payload.data()))) {
-                SessionKey key=HostingProtocol.session(in); String digest=HostingProtocol.text(in,64); var offered=HostingProtocol.compatibility(in); HostingProtocol.end(in);
-                if (attempt==null || attempt.closed() || !attempt.expected().key().equals(key) || !attempt.expected().archiveSha256().equals(digest)
+                SessionKey key=HostingProtocol.session(in); HostingProtocol.uuid(in); var offered=HostingProtocol.compatibility(in); HostingProtocol.end(in);
+                if (attempt==null || attempt.closed() || !attempt.expected().key().equals(key)
                         || !HostingProtocol.compatibility(net.minecraft.SharedConstants.getCurrentVersion().name()).accepts(offered,attempt.route())) throw new IOException("Private host identity changed");
                 network.responseSender().sendPacket(new HostingResponsePayload(payload.data()));
             } catch (IOException | RuntimeException failure) { network.responseSender().disconnect(Component.translatable("hosting.veiled.incompatible")); if (attempt!=null) attempt.close(); }

@@ -33,7 +33,7 @@ public final class GuestAttempt implements AutoCloseable {
     public void handOff() { if (closed.get()) throw new IllegalStateException("Join cancelled"); handedOff=true; }
     public void openRelay(HostingConfiguration config,JoinCode code) throws Exception {
         var control=resources.own(new RelayControl(config.relayHost(),config.relayControlPort(),frame -> close(),this::close));
-        control.send(GUEST,out -> {});
+        control.send(GUEST,out -> HostingProtocol.text(out,HostingProtocol.RELAY,128));
         var id=new AttemptId(UUID.randomUUID());
         var response=control.request(JOIN,GRANTED,out -> {
             HostingProtocol.text(out,code.value(),4); HostingProtocol.session(out,expected.key()); HostingProtocol.uuid(out,id.value());
@@ -45,7 +45,6 @@ public final class GuestAttempt implements AutoCloseable {
         voice=resources.own(new VoiceDatagrams(grant,new InetSocketAddress(config.relayHost(),config.relayVoicePort()),bytes -> {
             var active=voiceSocket.get(); if (active!=null) active.received(bytes);
         }));
-        voice.ready().get(10,TimeUnit.SECONDS);
         var data=resources.own(TcpClient.connect(config.relayHost(),config.relayDataPort()));
         HostingProtocol.writeFrame(data.getOutputStream(),ATTACH,HostingProtocol.encode(out -> {
             out.writeByte(TicketPurpose.GUEST_GAME_ATTACH.ordinal()); HostingProtocol.text(out,ticket.wireValue(),43);
@@ -60,11 +59,12 @@ public final class GuestAttempt implements AutoCloseable {
             } catch (IOException | RuntimeException failure) { close(); }
         });
     }
-    public void initializing(de.maxhenkel.voicechat.api.events.ClientVoicechatInitializationEvent event) {
+    public synchronized void initializing(de.maxhenkel.voicechat.api.events.ClientVoicechatInitializationEvent event) {
         if (route!=JoinRoute.RELAY || closed.get()) return;
         if (event.getSocketImplementation()!=null) throw new IllegalStateException("Another client voice socket plugin is installed");
-        var next=resources.own(new RelayClientVoiceSocket(voice));
-        var previous=voiceSocket.getAndSet(next); if (previous!=null) previous.close();
+        var previous=voiceSocket.getAndSet(null); if (previous!=null) previous.close();
+        var next=new RelayClientVoiceSocket(voice);
+        voiceSocket.set(next);
         event.setSocketImplementation(next);
     }
     public void bind(Connection candidate) {
@@ -73,8 +73,9 @@ public final class GuestAttempt implements AutoCloseable {
     public boolean owns(Connection candidate) { return connection.get()==candidate; }
     public void disconnected(Connection candidate) { connection.compareAndSet(candidate,null); close(); }
     public boolean bound() { return connection.get()!=null; }
-    @Override public void close() {
+    @Override public synchronized void close() {
         if (!closed.compareAndSet(false,true)) return;
+        var wrapper=voiceSocket.getAndSet(null); if (wrapper!=null) wrapper.close();
         Connection active=connection.getAndSet(null);
         if (active!=null && active.isConnected()) active.disconnect(net.minecraft.network.chat.Component.translatable("hosting.veiled.stopped"));
         try { resources.close(); }

@@ -44,7 +44,7 @@ public final class ClientSetupOperations {
         if (result.status() == SetupApplyResultPayload.Status.APPLIED) acknowledgedRevision = result.configRevision();
         if (callback != null) callback.accept(result);
         if (!result.errorKey().isEmpty()) net.methanium.veiled.client.hud.ClientUiState.showPopup(
-            net.minecraft.network.chat.Component.translatable(result.errorKey()), 100);
+            net.minecraft.network.chat.Component.translatable(result.errorKey(),result.errorArguments().toArray()), 100);
     }
     public static void clear() { pending = null; completion = null; acknowledgedRevision = -1; }
 

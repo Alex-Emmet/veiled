@@ -25,7 +25,11 @@ Choose **Host game**, select a compatible published map, and optionally preview 
 
 An empty title-screen code joins the configured public server. A nonempty code never falls back to that server. Codes use four ambiguity-tolerant characters. LAN games appear only after discovery and a reachability probe. Multiple games or addresses open a chooser.
 
-Open **Private host** in the pause menu to approve requests, lock admissions, copy or regenerate the code, or stop hosting. Regenerating a code leaves current players connected. Approved accounts persist by UUID in the host profile. Code-only admission still requires verified accounts.
+Open **Private host** in the pause menu, room, or setup dashboard to review admission requests, lock admissions, copy or regenerate the code, or stop hosting. Requests appear in arrival order after compatibility checking. **Approve for this room** grants temporary access until this room closes. **Approve and remember** also saves the verified UUID in the current host profile. A failed save leaves room admission intact and offers a save retry. No policy permits unverified accounts.
+
+Locking rejects new transports, including reconnects, without removing admitted players. Pending requests keep their deadline. Approval is unavailable until the room is unlocked, but rejection remains available.
+
+Code regeneration uses a correlated, idempotent request. Rate-limit rejection leaves the owner control and existing game streams connected. The button observes the returned cooldown. If the result times out, retry checks the same operation rather than generating another code. Internet-sharing loss appears in the room and setup overview while the local room remains open.
 
 ## Storage and recovery
 
@@ -88,9 +92,12 @@ lookupsPerMinute=120
 codeLookupsPerMinute=60
 joinsPerMinute=12
 regenerationsPerMinute=12
+controlMutationOutcomes=256
 ```
 
 Remove `certificate`, `privateKey`, and `tlsSeconds` from older configuration files. Update clients and the relay together; TLS-only clients cannot connect to the plain TCP listeners. Open the catalogue, control, and data TCP ports and the voice UDP port. Use a persistent writable catalogue directory. Run the process as an unprivileged service account under the machine's declarative service configuration.
+
+These clients require relay frame major version `2`, relay contract `veiled-relay-v2`, and room wire contract `veiled-private-wire-v3`. Deploy matching relay and client builds together. The new relay requires a side-effect-free host or guest hello before correlated requests and does not accept the previous uncorrelated protocol. Each control retains up to `controlMutationOutcomes` mutation outcomes without eviction, 256 by default. Further mutations return a refresh-required result; restart hosting to obtain a new control. This bounds retained outcomes without allowing an evicted retry to repeat a side effect. Lookup requests do not consume that ledger.
 
 ```sh
 java -jar relay-server/build/libs/veiled-relay-1.0.0.jar catalogue import --release-dir /path/to/release --config /path/to/relay.properties

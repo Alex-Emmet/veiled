@@ -14,6 +14,7 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
     private boolean maps;
     private final PublishedCartographyBrowser catalogue = new PublishedCartographyBrowser(this);
     private net.methanium.veiled.network.view.SetupCapabilities capabilities;
+    private Button admissions;
     public PrivateRoomScreen() { super(Component.translatable("screen.veiled.private_room")); }
     void showBook() { if (maps) catalogue.leave(); maps = false; if (width > 0) rebuildWidgets(); }
     public void showMaps() { maps = true; if (width > 0) rebuildWidgets(); }
@@ -22,7 +23,7 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
     @Override protected void init() {
         var room = ClientRoomState.view();
         capabilities = room == null ? null : room.capabilities();
-        book.inputBottom(height - 48); catalogue.inputBottom(height - 48);
+        book.inputBottom(height - 64); catalogue.inputBottom(height - 64);
         if (!maps) { book.init(width, height); addWidget(book); }
         else { catalogue.init(width, height); addWidget(catalogue); }
         int count = capabilities != null && capabilities.editSetup() ? 5 : 4;
@@ -34,6 +35,12 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
             button("screen.veiled.room.setup", x, y, w, () -> minecraft.gui.setScreen(RoomNavigation.child(new SetupDashboardScreen()))); x += w;
         }
         button("screen.veiled.room.options", x, y, w, this::onClose);
+        var host=net.methanium.veiled.client.hosting.PrivateHosting.host();
+        if (host!=null && host.state()==net.methanium.veiled.client.hosting.HostController.State.RUNNING) {
+            admissions=addRenderableWidget(Button.builder(Component.translatable("hosting.veiled.controls"),ignored ->
+                minecraft.gui.setScreen(RoomNavigation.child(new net.methanium.veiled.client.hosting.HostControlsScreen(this,host))))
+                .bounds(Math.max(8,width-208),height-46,200,20).build());
+        } else admissions=null;
     }
     private void button(String key, int x, int y, int width, Runnable action) {
         addRenderableWidget(Button.builder(Component.translatable(key), ignored -> action.run()).bounds(x, y, width, 20).build());
@@ -41,6 +48,11 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
     @Override public void tick() {
         var room = ClientRoomState.view();
         if (room != null && !room.capabilities().equals(capabilities)) rebuildWidgets();
+        var host=net.methanium.veiled.client.hosting.PrivateHosting.host();
+        if (admissions!=null && host!=null && host.server()!=null) {
+            int count=net.methanium.veiled.server.hosting.HostedAdmissions.pending(host.server()).size();
+            admissions.setMessage(Component.translatable(count==0?"hosting.veiled.controls":"hosting.veiled.pending_requests",count));
+        }
         if (!maps) book.tick();
         else catalogue.tick();
     }
@@ -51,7 +63,9 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
     @Override public void extractRenderState(GuiGraphicsExtractor g, int x, int y, float delta) {
         if (!maps) book.extractRenderState(g, x, y, delta);
         else catalogue.extractRenderState(g, x, y, delta);
-        g.fill(0, height - 48, width, height, 0xFF161B22);
+        g.fill(0, height - 64, width, height, 0xFF161B22);
+        var host=net.methanium.veiled.client.hosting.PrivateHosting.host();
+        if (host!=null && host.internetDisconnected()) g.text(font,Component.translatable("hosting.veiled.sharing_disconnected"),8,height-60,0xFFFF7777,false);
         var voice = ClientVoiceStatusBridge.local();
         g.text(font, Component.translatable("screen.veiled.room.voice." + (!voice.connected() ? "disconnected"
             : voice.disabled() ? "disabled" : voice.muted() ? "muted" : voice.talking() ? "talking" : "connected")), 8, height - 43, 0xFFFFFFFF, false);

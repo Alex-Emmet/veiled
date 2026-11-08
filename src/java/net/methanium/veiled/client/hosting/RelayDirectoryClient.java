@@ -12,7 +12,7 @@ public final class RelayDirectoryClient {
     public static Optional<SessionDescriptor> lookup(HostingConfiguration config,JoinCode code) throws Exception {
         if (!config.relayConfigured()) return Optional.empty();
         try (var control=new RelayControl(config.relayHost(),config.relayControlPort(),frame -> {},() -> {})) {
-            control.send(GUEST,out -> {});
+            control.send(GUEST,out -> HostingProtocol.text(out,HostingProtocol.RELAY,128));
             var reply=control.request(LOOKUP,FOUND,out -> HostingProtocol.text(out,code.value(),4)); var in=reply.input();
             if (!in.readBoolean()) { HostingProtocol.end(in); return Optional.empty(); }
             var key=HostingProtocol.session(in); String host=HostingProtocol.text(in,128),map=HostingProtocol.text(in,128);

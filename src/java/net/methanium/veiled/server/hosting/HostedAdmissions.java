@@ -4,6 +4,7 @@ import com.mojang.authlib.GameProfile;
 import java.io.*;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 import net.fabricmc.fabric.api.networking.v1.*;
 import net.methanium.veiled.hosting.protocol.*;
 import net.methanium.veiled.mixin.HostingCommonConnectionAccess;
@@ -16,14 +17,24 @@ import net.minecraft.server.network.*;
 
 public final class HostedAdmissions {
     public record Pending(UUID id, UUID accountId, String name) {}
+    public enum Decision { REJECT, APPROVE_FOR_ROOM, APPROVE_AND_REMEMBER }
+    public enum DecisionResult { REJECTED, APPROVED_FOR_ROOM, REMEMBERED, REMEMBER_FAILED, LOCKED, EXPIRED, FORBIDDEN, TRUST_LIMIT }
     private static final ConfigurationTask.Type TASK = new ConfigurationTask.Type("veiled:private_admission");
     private static final Map<MinecraftServer, IdentityHashMap<Connection, Entry>> ENTRIES = new IdentityHashMap<>();
     private static final Map<MinecraftServer, Set<UUID>> APPROVED = new IdentityHashMap<>();
+    private static final Map<MinecraftServer, Set<UUID>> ADMITTED = new IdentityHashMap<>();
+    private static long arrivalSequence;
     private static final Set<MinecraftServer> LOCKED = Collections.newSetFromMap(new IdentityHashMap<>());
     private static final Map<MinecraftServer,net.methanium.veiled.world.WorldIoExecutor> SAVES=new IdentityHashMap<>();
+    private static final class TrustSaveState {
+        CompletableFuture<Void> latest;
+        boolean failed;
+    }
+    private static final Map<MinecraftServer,TrustSaveState> TRUST_SAVES=new IdentityHashMap<>();
     private static final class Entry {
         final UUID id = UUID.randomUUID();
         final long started = System.nanoTime();
+        final long sequence = arrivalSequence++;
         final PeerBindingRegistry.Binding binding;
         GameProfile verified;
         ServerConfigurationPacketListenerImpl listener;
@@ -81,14 +92,15 @@ public final class HostedAdmissions {
     private static synchronized void configure(MinecraftServer server, Connection connection, ServerConfigurationPacketListenerImpl listener) {
         Entry entry = entry(server, connection);
         var context = HostedServerContexts.get(server);
-        if (context == null || entry == null || entry.verified == null || !connection.isConnected() || LOCKED.contains(server)
+        if (context == null || entry == null || entry.verified == null || !connection.isConnected()
                 || !ServerConfigurationNetworking.canSend(listener, HostingChallengePayload.TYPE)) {
             listener.disconnect(Component.translatable("hosting.veiled.admission_failed"));
             return;
         }
         entry.listener = listener;
         var approved = APPROVED.computeIfAbsent(server, ignored -> new HashSet<>(context.approvedPlayers()));
-        entry.approved = context.admissionPolicy() == AdmissionPolicy.CODE_ONLY || approved.contains(entry.verified.id());
+        entry.approved = context.admissionPolicy() == AdmissionPolicy.CODE_ONLY || approved.contains(entry.verified.id())
+            || ADMITTED.getOrDefault(server, Set.of()).contains(entry.verified.id());
         if (context.admissionPolicy() == AdmissionPolicy.APPROVED_PLAYERS && !entry.approved) {
             listener.disconnect(Component.translatable("hosting.veiled.not_approved"));
             return;
@@ -96,7 +108,7 @@ public final class HostedAdmissions {
         try {
             byte[] challenge = HostingProtocol.encode(out -> {
                 HostingProtocol.session(out, context.session());
-                HostingProtocol.text(out, context.selectedMap().archiveSha256(), 64);
+                HostingProtocol.uuid(out, entry.id);
                 HostingProtocol.compatibility(out, HostingProtocol.compatibility(net.minecraft.SharedConstants.getCurrentVersion().name()));
             });
             ServerConfigurationNetworking.send(listener, new HostingChallengePayload(challenge));
@@ -108,59 +120,101 @@ public final class HostedAdmissions {
         Entry entry = entry(server, connection);
         var context = HostedServerContexts.get(server);
         if (entry == null || context == null || entry.listener != listener || entry.completed) return;
-        if (LOCKED.contains(server)) {
-            listener.disconnect(Component.translatable("hosting.veiled.admission_failed"));
-            return;
-        }
         try (var in = new DataInputStream(new ByteArrayInputStream(response))) {
             if (!HostingProtocol.session(in).equals(context.session())
-                    || !HostingProtocol.text(in,64).equals(context.selectedMap().archiveSha256())
+                    || !HostingProtocol.uuid(in).equals(entry.id)
                     || !HostingProtocol.compatibility(net.minecraft.SharedConstants.getCurrentVersion().name()).accepts(HostingProtocol.compatibility(in),
                         entry.binding == null ? JoinRoute.DIRECT_LAN : JoinRoute.RELAY)) throw new IOException("Incompatible session");
             HostingProtocol.end(in);
             entry.acknowledged = true;
-            complete(entry, connection);
+            if (!LOCKED.contains(server)) complete(entry, connection);
         } catch (IOException | IllegalArgumentException invalid) { listener.disconnect(Component.translatable("hosting.veiled.incompatible")); }
     }
 
     public static synchronized List<Pending> pending(MinecraftServer server) {
         var entries = ENTRIES.get(server);
-        return entries == null ? List.of() : entries.values().stream().filter(entry -> entry.listener != null && !entry.approved && entry.verified != null)
+        return entries == null ? List.of() : entries.values().stream().filter(entry -> entry.listener != null && entry.acknowledged && !entry.approved && entry.verified != null)
+            .sorted(Comparator.comparingLong(entry -> entry.sequence))
             .map(entry -> new Pending(entry.id, entry.verified.id(), entry.verified.name())).toList();
     }
 
-    public static void decide(MinecraftServer server, UUID admission, boolean accept) {
+    public static CompletableFuture<DecisionResult> decide(MinecraftServer server, UUID admission, Decision decision) {
+        var result = new CompletableFuture<DecisionResult>();
         server.execute(() -> {
             synchronized (HostedAdmissions.class) {
                 var context = HostedServerContexts.get(server);
-                if (context == null || LOCKED.contains(server)) return;
+                if (context == null) { result.complete(DecisionResult.EXPIRED); return; }
                 var owner = server.getPlayerList().getPlayer(context.owner());
-                if (owner == null || !((HostingCommonConnectionAccess) owner.connection).veiled$connection().isMemoryConnection()) return;
+                if (owner == null || !((HostingCommonConnectionAccess) owner.connection).veiled$connection().isMemoryConnection()) {
+                    result.complete(DecisionResult.FORBIDDEN); return;
+                }
                 var entries = ENTRIES.get(server);
-                if (entries == null) return;
+                if (entries == null) { result.complete(DecisionResult.EXPIRED); return; }
                 for (var item : entries.entrySet()) {
                     Entry entry = item.getValue();
                     if (!entry.id.equals(admission) || entry.listener == null || entry.verified == null
-                            || entry.approved || entry.completed || !item.getKey().isConnected()) continue;
-                    if (!accept) entry.listener.disconnect(Component.translatable("hosting.veiled.rejected"));
+                            || !entry.acknowledged || entry.approved || entry.completed || !item.getKey().isConnected()) continue;
+                    if (System.nanoTime() - entry.started >= Duration.ofSeconds(90).toNanos()) {
+                        result.complete(DecisionResult.EXPIRED); return;
+                    }
+                    if (decision == Decision.REJECT) {
+                        entry.listener.disconnect(Component.translatable("hosting.veiled.rejected"));
+                        disconnected(server, item.getKey());
+                        result.complete(DecisionResult.REJECTED);
+                    }
                     else {
+                        if (LOCKED.contains(server)) { result.complete(DecisionResult.LOCKED); return; }
                         var accounts=APPROVED.computeIfAbsent(server,ignored -> new HashSet<>(context.approvedPlayers()));
-                        if (!accounts.contains(entry.verified.id()) && accounts.size()>=1024) {
-                            entry.listener.disconnect(Component.translatable("hosting.veiled.admission_failed")); return;
+                        if (decision == Decision.APPROVE_AND_REMEMBER && !accounts.contains(entry.verified.id()) && accounts.size()>=1024) {
+                            result.complete(DecisionResult.TRUST_LIMIT); return;
                         }
                         entry.approved = true;
-                        accounts.add(entry.verified.id());
-                        var approved=Set.copyOf(APPROVED.get(server));
-                        SAVES.computeIfAbsent(server,ignored -> new net.methanium.veiled.world.WorldIoExecutor("Veiled-Approved-Players",32))
-                            .run(() -> ApprovedPlayersStore.save(context.storage().profileRoot(),approved)).exceptionally(failure -> {
-                                net.methanium.veiled.Veiled.LOGGER.error("Could not persist approved private-session accounts",failure); return null;
-                            });
+                        ADMITTED.computeIfAbsent(server, ignored -> new HashSet<>()).add(entry.verified.id());
                         complete(entry, item.getKey());
+                        if (decision == Decision.APPROVE_FOR_ROOM) result.complete(DecisionResult.APPROVED_FOR_ROOM);
+                        else {
+                            accounts.add(entry.verified.id());
+                            persistRemembered(server,context,Set.copyOf(accounts),result);
+                        }
                     }
                     return;
                 }
+                result.complete(DecisionResult.EXPIRED);
             }
         });
+        return result;
+    }
+
+    public static CompletableFuture<DecisionResult> retryRemembering(MinecraftServer server) {
+        var result=new CompletableFuture<DecisionResult>();
+        server.execute(() -> {
+            synchronized (HostedAdmissions.class) {
+                var context=HostedServerContexts.get(server);
+                var owner=context==null?null:server.getPlayerList().getPlayer(context.owner());
+                if (owner==null || !((HostingCommonConnectionAccess)owner.connection).veiled$connection().isMemoryConnection()) {
+                    result.complete(DecisionResult.FORBIDDEN); return;
+                }
+                persistRemembered(server,context,Set.copyOf(APPROVED.getOrDefault(server,context.approvedPlayers())),result);
+            }
+        });
+        return result;
+    }
+
+    private static void persistRemembered(MinecraftServer server,HostedServerContext context,Set<UUID> accounts,
+            CompletableFuture<DecisionResult> result) {
+        var state=TRUST_SAVES.computeIfAbsent(server,ignored -> new TrustSaveState());
+        var saving=SAVES.computeIfAbsent(server,ignored -> new net.methanium.veiled.world.WorldIoExecutor("Veiled-Approved-Players",32))
+            .run(() -> ApprovedPlayersStore.save(context.storage().profileRoot(),accounts));
+        state.latest=saving; state.failed=false;
+        saving.whenComplete((ignored,failure) -> {
+            if (failure!=null) net.methanium.veiled.Veiled.LOGGER.error("Could not persist approved private-session accounts",failure);
+            synchronized (HostedAdmissions.class) { if (state.latest==saving) state.failed=failure!=null; }
+            result.complete(failure==null?DecisionResult.REMEMBERED:DecisionResult.REMEMBER_FAILED);
+        });
+    }
+    public static synchronized boolean rememberingFailed(MinecraftServer server) {
+        var state=TRUST_SAVES.get(server);
+        return state!=null && state.failed;
     }
 
     private static void complete(Entry entry, Connection connection) {
@@ -189,7 +243,19 @@ public final class HostedAdmissions {
             }
         }
     }
-    public static synchronized void locked(MinecraftServer server, boolean locked) { if (locked) LOCKED.add(server); else LOCKED.remove(server); }
+    public static synchronized void locked(MinecraftServer server, boolean locked) {
+        if (locked) LOCKED.add(server);
+        else {
+            LOCKED.remove(server);
+            server.execute(() -> {
+                synchronized (HostedAdmissions.class) {
+                    if (LOCKED.contains(server)) return;
+                    var entries=ENTRIES.get(server);
+                    if (entries!=null) for (var item:entries.entrySet()) complete(item.getValue(),item.getKey());
+                }
+            });
+        }
+    }
     public static synchronized boolean locked(MinecraftServer server) { return LOCKED.contains(server); }
     public static synchronized void stop(MinecraftServer server) {
         LOCKED.add(server);
@@ -199,6 +265,8 @@ public final class HostedAdmissions {
             if (item.getValue().binding != null) item.getValue().binding.changed().accept(PeerStage.CLOSED);
         }
         APPROVED.remove(server);
+        ADMITTED.remove(server);
+        TRUST_SAVES.remove(server);
         var saves=SAVES.get(server); if (saves!=null) saves.close();
         PeerBindingRegistry.clear(server);
     }

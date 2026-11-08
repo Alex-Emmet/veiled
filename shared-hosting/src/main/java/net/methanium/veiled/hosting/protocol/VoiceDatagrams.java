@@ -11,6 +11,7 @@ import java.util.function.Consumer;
 
 /** A connected, bounded UDP leg. Only authenticated relay replies can enter its consumer. */
 public final class VoiceDatagrams implements AutoCloseable {
+    public enum SendOutcome { ACCEPTED, QUEUE_FULL, NOT_READY, CLOSED, TOO_LARGE }
     private record Queued(byte[] data, long at) {}
     private final DatagramSocket socket;
     private final VoiceCipher cipher;
@@ -31,10 +32,12 @@ public final class VoiceDatagrams implements AutoCloseable {
         workers.execute(this::send);
     }
     public CompletableFuture<Void> ready() { return ready.orTimeout(10,TimeUnit.SECONDS); }
-    public boolean trySend(byte[] payload) {
-        if (payload.length > VoiceCipher.MAX_PAYLOAD - 1 || closed.get() || !ready.isDone() || ready.isCompletedExceptionally()) return false;
+    public SendOutcome trySend(byte[] payload) {
+        if (closed.get()) return SendOutcome.CLOSED;
+        if (payload.length > VoiceCipher.MAX_PAYLOAD - 1) return SendOutcome.TOO_LARGE;
+        if (!ready.isDone() || ready.isCompletedExceptionally()) return SendOutcome.NOT_READY;
         byte[] owned = new byte[payload.length+1]; owned[0] = 4; System.arraycopy(payload,0,owned,1,payload.length);
-        return queue.offer(new Queued(owned,System.nanoTime()));
+        return queue.offer(new Queued(owned,System.nanoTime())) ? SendOutcome.ACCEPTED : SendOutcome.QUEUE_FULL;
     }
     private void send() {
         long registered = 0;

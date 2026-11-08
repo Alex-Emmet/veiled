@@ -66,6 +66,7 @@ public final class RelayTransportServer implements AutoCloseable {
         JoinCode code;
         boolean accepting=true;
         boolean ready;
+        final Map<UUID,Mutation> mutations=new LinkedHashMap<>();
         Control(OwnedSocket socket) {
             transport=socket;
             workers.execute(() -> {
@@ -93,6 +94,14 @@ public final class RelayTransportServer implements AutoCloseable {
             }
             owned.forEach(RelayTransportServer.this::closePeer);
         }
+    }
+    private record Mutation(int operation, byte[] body, RelayControlProtocol.Response response) {
+        Mutation { body=body.clone(); }
+    }
+    private static final class Rejected extends IOException {
+        final String code;
+        final long retryAfterMillis;
+        Rejected(String code,long retryAfterMillis) { super(code); this.code=code; this.retryAfterMillis=retryAfterMillis; }
     }
     private final class Peer {
         final PeerId id=new PeerId(UUID.randomUUID());
@@ -134,71 +143,104 @@ public final class RelayTransportServer implements AutoCloseable {
         try (var control=new Control(socket)) {
             socket.socket.setSoTimeout(policy.leaseSeconds()*1000);
             RelayFrame first=HostingProtocol.readFrame(socket.socket.getInputStream());
-            boolean owner=first.kind()==RESERVE;
-            if (owner) reserve(control,first);
-            else { if (first.kind()!=GUEST) throw new IOException("Expected a control role"); HostingProtocol.end(first.input()); }
+            boolean owner=first.kind()==HOST;
+            if (!owner && first.kind()!=GUEST) throw new IOException("Expected a control role");
+            var hello=first.input();
+            if (!HostingProtocol.RELAY.equals(HostingProtocol.text(hello,128))) throw new IOException("Unsupported relay contract");
+            HostingProtocol.end(hello);
             while (!closed.get() && !control.ended.get()) {
                 RelayFrame frame=HostingProtocol.readFrame(socket.socket.getInputStream());
                 if (frame.kind()==HEARTBEAT) {
                     HostingProtocol.end(frame.input());
                     synchronized (this) {
-                        if (owner && !rooms.heartbeat(control,control.session,control.ready?READY:new JoinReadiness(false,false,false,false,false,false,false),control.accepting)) throw new IOException("Expired lease");
+                        if (owner && control.session!=null && !rooms.heartbeat(control,control.session,control.ready?READY:new JoinReadiness(false,false,false,false,false,false,false),control.accepting)) throw new IOException("Expired lease");
                     }
                     control.send(HEARTBEAT,out -> {});
-                } else if (owner) ownerMessage(control,frame);
-                else guestMessage(control,frame);
+                } else if (owner && frame.kind()==PEER_STATE) ownerMessage(control,frame);
+                else exchange(control,owner,RelayControlProtocol.decodeRequest(frame));
             }
         }
     }
-    private void reserve(Control control, RelayFrame frame) throws IOException {
+    private void exchange(Control control,boolean owner,RelayControlProtocol.Request request) throws IOException {
+        int operation=request.operation();
+        if (owner ? operation!=RESERVE && operation!=CREATE && operation!=REGENERATE && operation!=LOCK
+                : operation!=LOOKUP && operation!=JOIN) throw new IOException("Unauthorized control operation");
+        boolean mutation=operation!=LOOKUP;
+        var previous=control.mutations.get(request.operationId());
+        RelayControlProtocol.Response response;
+        if (previous!=null) {
+            response=previous.operation()==operation && Arrays.equals(previous.body(),request.body())
+                ? previous.response().forRequest(request) : rejection(request,"operation_reused",0);
+        } else if (mutation && control.mutations.size()>=policy.controlMutationOutcomes()) {
+            // Never evict a mutation and then execute an old retry as a new side effect.
+            response=rejection(request,"refresh_required",0);
+        } else {
+            try {
+                RelayFrame result=owner ? operation==RESERVE ? reserve(control,request.frame()) : ownerMessage(control,request.frame())
+                    : guestMessage(control,request.frame());
+                response=new RelayControlProtocol.Response(request.requestId(),request.operationId(),operation,result.kind(),result.body(),null,0);
+            } catch (Rejected rejected) { response=rejection(request,rejected.code,rejected.retryAfterMillis); }
+            catch (RoomDirectory.Unavailable unavailable) { response=rejection(request,"unavailable",0); }
+            if (mutation) control.mutations.put(request.operationId(),new Mutation(operation,request.body(),response));
+        }
+        var frame=RelayControlProtocol.encodeResponse(response);
+        control.send(frame.kind(),out -> out.write(frame.body()));
+    }
+    private static RelayControlProtocol.Response rejection(RelayControlProtocol.Request request,String code,long retry) {
+        return new RelayControlProtocol.Response(request.requestId(),request.operationId(),request.operation(),REJECT,new byte[0],code,retry);
+    }
+    private RelayFrame reserve(Control control, RelayFrame frame) throws IOException {
         var in=frame.input(); Compatibility compatibility=HostingProtocol.compatibility(in);
         String name=HostingProtocol.text(in,128), map=HostingProtocol.text(in,128), digest=HostingProtocol.text(in,64); HostingProtocol.end(in);
         synchronized (this) {
+            if (control.session!=null) throw new IOException("Owner already has a reservation");
             rate(control,"create",policy.createsPerMinute());
             var reservation=rooms.reserve(control,new SessionKey(new HostedSessionId(UUID.randomUUID()),0),compatibility,name,map,digest);
             control.session=reservation.key(); control.code=reservation.code(); owners.put(control.session,control);
         }
-        control.send(CREATED,out -> { HostingProtocol.session(out,control.session); HostingProtocol.text(out,control.code.value(),4); });
+        return new RelayFrame(CREATED,HostingProtocol.encode(out -> { HostingProtocol.session(out,control.session); HostingProtocol.text(out,control.code.value(),4); }));
     }
-    private void ownerMessage(Control control, RelayFrame frame) throws IOException {
+    private RelayFrame ownerMessage(Control control, RelayFrame frame) throws IOException {
         var in=frame.input(); SessionKey key=HostingProtocol.session(in);
         if (!key.equals(control.session)) throw new IOException("Owner session mismatch");
         switch (frame.kind()) {
             case CREATE -> {
                 HostingProtocol.end(in);
                 synchronized (this) { if (!rooms.heartbeat(control,key,READY,control.accepting)) throw new IOException("Expired reservation"); control.ready=true; }
-                control.send(CREATED,out -> { HostingProtocol.session(out,key); HostingProtocol.text(out,control.code.value(),4); });
+                return new RelayFrame(CREATED,HostingProtocol.encode(out -> { HostingProtocol.session(out,key); HostingProtocol.text(out,control.code.value(),4); }));
             }
             case PEER_STATE -> {
                 PeerId id=new PeerId(HostingProtocol.uuid(in)); int stage=in.readUnsignedByte(); HostingProtocol.end(in);
                 Peer peer;
                 synchronized (this) {
                     peer=peers.get(id);
-                    if (peer==null || peer.owner!=control || !peer.session.equals(key) || !rooms.live(key)) return;
+                    if (peer==null || peer.owner!=control || !peer.session.equals(key) || !rooms.live(key)) return null;
                     if (stage==PeerStage.PLAYING.ordinal()) peer.playing=true;
                     else if (stage!=PeerStage.CLOSED.ordinal()) throw new IOException("Invalid entitlement transition");
                 }
                 if (stage==PeerStage.CLOSED.ordinal()) closePeer(peer);
+                return null;
             }
             case REGENERATE -> {
                 HostingProtocol.end(in);
                 synchronized (this) { rate(control,"regenerate",policy.regenerationsPerMinute()); control.code=rooms.regenerate(control,key); }
-                control.send(CODE,out -> HostingProtocol.text(out,control.code.value(),4));
+                return new RelayFrame(CODE,HostingProtocol.encode(out -> HostingProtocol.text(out,control.code.value(),4)));
             }
             case LOCK -> {
                 boolean accepting=in.readBoolean(); HostingProtocol.end(in);
                 synchronized (this) { control.accepting=accepting; if (!rooms.heartbeat(control,key,control.ready?READY:new JoinReadiness(false,false,false,false,false,false,false),accepting)) throw new IOException("Expired lease"); }
+                return new RelayFrame(LOCKED,HostingProtocol.encode(out -> out.writeBoolean(accepting)));
             }
             default -> throw new IOException("Invalid owner operation");
         }
     }
-    private void guestMessage(Control control, RelayFrame frame) throws IOException {
+    private RelayFrame guestMessage(Control control, RelayFrame frame) throws IOException {
         var in=frame.input();
         if (frame.kind()==LOOKUP) {
             JoinCode code=JoinCode.parse(HostingProtocol.text(in,32)); HostingProtocol.end(in);
             Optional<SessionDescriptor> descriptor;
             synchronized (this) { rate(control,"lookup",policy.lookupsPerMinute()); rate(control,"lookup/"+code.value(),policy.codeLookupsPerMinute()); descriptor=rooms.lookup(code); }
-            control.send(FOUND,out -> {
+            return new RelayFrame(FOUND,HostingProtocol.encode(out -> {
                 out.writeBoolean(descriptor.isPresent());
                 if (descriptor.isPresent()) {
                     var value=descriptor.get(); HostingProtocol.session(out,value.key()); HostingProtocol.text(out,value.hostDisplayName(),128);
@@ -206,7 +248,7 @@ public final class RelayTransportServer implements AutoCloseable {
                     HostingProtocol.text(out,value.archiveSha256(),64);
                     out.writeBoolean(value.acceptingPlayers()); out.writeLong(value.leaseExpiresAt().toEpochMilli());
                 }
-            });
+            }));
         } else if (frame.kind()==JOIN) {
             JoinCode code=JoinCode.parse(HostingProtocol.text(in,32)); SessionKey expected=HostingProtocol.session(in);
             var attempt=new AttemptId(HostingProtocol.uuid(in)); var compatibility=HostingProtocol.compatibility(in); HostingProtocol.end(in);
@@ -220,7 +262,7 @@ public final class RelayTransportServer implements AutoCloseable {
                     rate(control,"join",policy.joinsPerMinute());
                     Control owner=owners.get(expected);
                     if (owner==null || owner.ended.get() || !rooms.accepts(code,expected,compatibility) || peers.size()>=maximumPeers
-                            || peers.values().stream().filter(value -> value.session.equals(expected)).count()>=policy.maxRoomPeers()) throw new IOException("Session unavailable");
+                            || peers.values().stream().filter(value -> value.session.equals(expected)).count()>=policy.maxRoomPeers()) throw new Rejected("unavailable",0);
                     peer=new Peer(expected,attempt,control,owner);
                     peer.guestTicket=tickets.issue(new TicketBook.Binding(expected,0,peer.id,TicketPurpose.GUEST_GAME_ATTACH));
                     peers.put(peer.id,peer); control.peer=peer;
@@ -229,10 +271,10 @@ public final class RelayTransportServer implements AutoCloseable {
                 responseTicket=peer.guestTicket;
             }
             Peer granted=peer;
-            control.send(GRANTED,out -> {
+            return new RelayFrame(GRANTED,HostingProtocol.encode(out -> {
                 HostingProtocol.session(out,granted.session); HostingProtocol.uuid(out,granted.id.value());
                 HostingProtocol.text(out,responseTicket.wireValue(),43); granted.guestVoice.write(out);
-            });
+            }));
         } else throw new IOException("Invalid guest operation");
     }
     private boolean attach(OwnedSocket socket) throws IOException {
@@ -296,9 +338,9 @@ public final class RelayTransportServer implements AutoCloseable {
         long now=System.nanoTime();
         limits.values().removeIf(value -> now-value[0]>=Duration.ofMinutes(1).toNanos());
         String key=control.transport.socket.getInetAddress().getHostAddress()+"/"+operation;
-        if (!limits.containsKey(key) && limits.size()>=8192) throw new IOException("Rate-limit capacity reached");
+        if (!limits.containsKey(key) && limits.size()>=8192) throw new Rejected("rate_limited",60_000);
         long[] bucket=limits.computeIfAbsent(key,ignored -> new long[]{now,0});
-        if (++bucket[1]>maximum) throw new IOException("Rate limit exceeded");
+        if (++bucket[1]>maximum) throw new Rejected("rate_limited",Math.max(1,60_000-Duration.ofNanos(now-bucket[0]).toMillis()));
     }
     private void expire() {
         List<Peer> snapshot; List<Control> abandoned;

@@ -4,6 +4,19 @@ import java.util.List;
 
 public record MapCompatibility(String minecraftVersion, int mapSchema, int acousticFormat, int navigationFormat,
         String movementProfile, String veiledBuildFingerprint, String registryProfileFingerprint, List<String> requiredStemIds) {
+    public record Mismatch(String category,String required,String installed) {}
+    public List<Mismatch> mismatches(MapCompatibility installed) {
+        var result=new java.util.ArrayList<Mismatch>();
+        if (!minecraftVersion.equals(installed.minecraftVersion)) result.add(new Mismatch("minecraft",minecraftVersion,installed.minecraftVersion));
+        if (mapSchema!=installed.mapSchema) result.add(new Mismatch("map_schema",Integer.toString(mapSchema),Integer.toString(installed.mapSchema)));
+        if (acousticFormat!=installed.acousticFormat) result.add(new Mismatch("acoustics",Integer.toString(acousticFormat),Integer.toString(installed.acousticFormat)));
+        if (navigationFormat!=installed.navigationFormat) result.add(new Mismatch("navigation",Integer.toString(navigationFormat),Integer.toString(installed.navigationFormat)));
+        if (!movementProfile.equals(installed.movementProfile)) result.add(new Mismatch("movement",movementProfile,installed.movementProfile));
+        if (!veiledBuildFingerprint.equals(installed.veiledBuildFingerprint)) result.add(new Mismatch("build",veiledBuildFingerprint,installed.veiledBuildFingerprint));
+        if (!registryProfileFingerprint.equals(installed.registryProfileFingerprint)) result.add(new Mismatch("mods",registryProfileFingerprint,installed.registryProfileFingerprint));
+        if (!requiredStemIds.equals(installed.requiredStemIds)) result.add(new Mismatch("stems",String.join(", ",requiredStemIds),String.join(", ",installed.requiredStemIds)));
+        return List.copyOf(result);
+    }
     public MapCompatibility {
         for (String value : new String[] {minecraftVersion, movementProfile, veiledBuildFingerprint, registryProfileFingerprint}) {
             if (value == null || value.isBlank() || value.length() > 256

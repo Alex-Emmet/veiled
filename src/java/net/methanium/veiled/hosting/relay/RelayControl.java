@@ -6,12 +6,18 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.net.Socket;
+import java.util.UUID;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import net.methanium.veiled.hosting.protocol.*;
 import net.methanium.veiled.hosting.transport.TcpClient;
 
 public final class RelayControl implements AutoCloseable {
     private final Socket socket;
-    private final ArrayBlockingQueue<RelayFrame> replies = new ArrayBlockingQueue<>(16);
+    private record Pending(RelayControlProtocol.Request request, CompletableFuture<RelayControlProtocol.Response> result) {}
+    private final ConcurrentMap<UUID, Pending> replies = new ConcurrentHashMap<>();
+    private record Retired(UUID operationId,int operation) {}
+    private final Map<UUID,Retired> retired=new LinkedHashMap<>();
     private final AtomicBoolean closed = new AtomicBoolean();
     private final ArrayBlockingQueue<RelayFrame> outgoing=new ArrayBlockingQueue<>(32);
     private final ExecutorService writer=Executors.newVirtualThreadPerTaskExecutor();
@@ -34,7 +40,21 @@ public final class RelayControl implements AutoCloseable {
                     var frame = HostingProtocol.readFrame(socket.getInputStream());
                     if (frame.kind() == RelayMessages.HEARTBEAT) continue;
                     if (frame.kind() == RelayMessages.OPEN_HOST) events.accept(frame);
-                    else if (!replies.offer(frame)) throw new IOException("Relay response capacity reached");
+                    else {
+                        var response = RelayControlProtocol.decodeResponse(frame);
+                        var pending = replies.get(response.requestId());
+                        // Timed-out requests have no waiter. Their replies cannot satisfy another exchange.
+                        if (pending == null) {
+                            Retired previous;
+                            synchronized (retired) { previous=retired.remove(response.requestId()); }
+                            if (previous==null || previous.operation()!=response.operation()
+                                    || !previous.operationId().equals(response.operationId())) throw new IOException("Unexpected relay response");
+                            continue;
+                        }
+                        if (pending.request().operation() != response.operation()
+                                || !pending.request().operationId().equals(response.operationId())) throw new IOException("Relay response mismatch");
+                        pending.result().complete(response);
+                    }
                 }
             } catch (IOException | RuntimeException failure) { /* Closing fails any outstanding request. */ }
             finally { close(); stopped.run(); }
@@ -50,16 +70,39 @@ public final class RelayControl implements AutoCloseable {
         if (!outgoing.offer(new RelayFrame(kind,encoded))) { close(); throw new IOException("Relay control queue limit"); }
     }
     public synchronized RelayFrame request(int kind, int response, IOWriter body) throws IOException, InterruptedException {
-        send(kind,body);
-        RelayFrame result = replies.poll(12,TimeUnit.SECONDS);
-        if (result == null || result.kind() != response) throw new IOException("Relay request rejected or timed out");
-        return result;
+        return request(UUID.randomUUID(),kind,response,body);
+    }
+    public synchronized RelayFrame request(UUID operationId, int kind, int response, IOWriter body) throws IOException, InterruptedException {
+        if (response != RelayControlProtocol.responseKind(kind)) throw new IllegalArgumentException("Unexpected response kind");
+        var request = new RelayControlProtocol.Request(UUID.randomUUID(),operationId,kind,HostingProtocol.encode(body));
+        var pending = new Pending(request,new CompletableFuture<>());
+        replies.put(request.requestId(),pending);
+        try {
+            send(RelayMessages.CONTROL_REQUEST,out -> out.write(RelayControlProtocol.encodeRequest(request)));
+            var result = pending.result().get(12,TimeUnit.SECONDS);
+            if (result.rejection()!=null) throw new RelayRejectedException(result.rejection(),result.retryAfterMillis(),operationId);
+            return new RelayFrame(result.kind(),result.body());
+        } catch (TimeoutException failure) {
+            throw new java.net.SocketTimeoutException("Relay outcome unknown for operation " + operationId);
+        } catch (ExecutionException failure) {
+            throw new IOException("Relay control failed",failure.getCause());
+        } finally {
+            if (!pending.result().isDone() && !closed.get()) {
+                synchronized (retired) {
+                    retired.put(request.requestId(),new Retired(operationId,kind));
+                    while (retired.size()>64) retired.remove(retired.keySet().iterator().next());
+                }
+            }
+            replies.remove(request.requestId(),pending);
+        }
     }
     public boolean isClosed() { return closed.get(); }
     @Override public void close() {
         if (!closed.compareAndSet(false,true)) return;
         try { socket.close(); } catch (IOException ignored) {}
-        replies.offer(new RelayFrame(RelayMessages.ERROR,new byte[0]));
+        replies.values().forEach(pending -> pending.result().completeExceptionally(new SocketException("Relay control closed")));
+        replies.clear();
+        synchronized (retired) { retired.clear(); }
         outgoing.clear(); reader.shutdownNow(); writer.shutdownNow(); heartbeat.shutdownNow();
     }
 }

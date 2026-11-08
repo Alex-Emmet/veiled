@@ -23,6 +23,7 @@ public final class RelayHostAgent implements AutoCloseable {
     private final Map<PeerId,Resources> peers=new ConcurrentHashMap<>();
     private final AtomicBoolean closed=new AtomicBoolean();
     private volatile JoinCode code;
+    private UUID regeneration;
     private final class Resources implements AutoCloseable {
         volatile java.net.Socket backend,data;
         volatile AutoCloseable binding;
@@ -52,11 +53,20 @@ public final class RelayHostAgent implements AutoCloseable {
     }
     public JoinCode code() { return code; }
     public boolean available() { return !closed.get() && !control.isClosed(); }
-    public JoinCode regenerate() throws IOException,InterruptedException {
-        var reply=control.request(REGENERATE,CODE,out -> HostingProtocol.session(out,context.session()));
-        var in=reply.input(); var next=JoinCode.parse(HostingProtocol.text(in,4)); HostingProtocol.end(in); code=next; return next;
+    public synchronized JoinCode regenerate() throws IOException,InterruptedException {
+        if (regeneration==null) regeneration=UUID.randomUUID();
+        try {
+            var reply=control.request(regeneration,REGENERATE,CODE,out -> HostingProtocol.session(out,context.session()));
+            var in=reply.input(); var next=JoinCode.parse(HostingProtocol.text(in,4)); HostingProtocol.end(in);
+            code=next; regeneration=null; return next;
+        } catch (RelayRejectedException rejected) { regeneration=null; throw rejected; }
     }
-    public void accepting(boolean accepting) throws IOException { control.send(LOCK,out -> { HostingProtocol.session(out,context.session()); out.writeBoolean(accepting); }); }
+    public void accepting(boolean accepting) throws IOException,InterruptedException {
+        var response=control.request(LOCK,LOCKED,out -> { HostingProtocol.session(out,context.session()); out.writeBoolean(accepting); });
+        var in=response.input();
+        if (in.readBoolean()!=accepting) throw new IOException("Relay lock state mismatch");
+        HostingProtocol.end(in);
+    }
     private void state(PeerId peer,PeerStage stage) {
         try { control.send(PEER_STATE,out -> { HostingProtocol.session(out,context.session()); HostingProtocol.uuid(out,peer.value()); out.writeByte(stage.ordinal()); }); }
         catch (IOException failure) { close(); }
@@ -71,7 +81,7 @@ public final class RelayHostAgent implements AutoCloseable {
             PeerId boundPeer=peer;
             owned.backend=owned.resources.own(new java.net.Socket()); owned.backend.connect(game,10_000);
             owned.binding=owned.resources.own(PeerBindingRegistry.register(server,owned.backend.getLocalSocketAddress(),peer,stage -> state(boundPeer,stage)));
-            owned.voice=owned.resources.own(new PeerVoiceEndpoint(grant,relayVoice,svc)); owned.voice.ready().get(10,TimeUnit.SECONDS);
+            owned.voice=owned.resources.own(new PeerVoiceEndpoint(grant,relayVoice,svc));
             owned.data=owned.resources.own(TcpClient.connect(config.relayHost(),config.relayDataPort()));
             HostingProtocol.writeFrame(owned.data.getOutputStream(),ATTACH,HostingProtocol.encode(out -> {
                 out.writeByte(TicketPurpose.HOST_GAME_ATTACH.ordinal()); HostingProtocol.text(out,ticket.wireValue(),43);

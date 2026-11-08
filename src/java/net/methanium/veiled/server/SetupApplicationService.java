@@ -27,12 +27,21 @@ final class SetupApplicationService {
             : new SetupApplyResultPayload(manager.roomEpoch(), command.operationId(), Status.INVALID,
                 manager.configuration.waitingConfigRevision(), "error.veiled.setup.operation_reused");
         Status status = Status.APPLIED; String error = "";
+        List<String> arguments=List.of();
         try { manager.startGame(actor.getUUID(), command.expectedSetupRevision()); }
-        catch (RuntimeException failure) {
+        catch (VeiledOperationException failure) {
             status = manager.isWaitingOperational() ? Status.INVALID : Status.NOT_WAITING;
-            error = "error.veiled.match.start_blocked";
+            error = failure.translationKey().orElse("error.veiled.match.start_blocked");
+            arguments=failure.translationArguments();
+            if (!failure.details().isEmpty()) {
+                var issue=failure.details().getFirst(); error=issue.translationKey(); arguments=issue.arguments();
+            }
+        } catch (RuntimeException failure) {
+            net.methanium.veiled.Veiled.LOGGER.error("Unexpected start failure for operation {}", command.operationId(), failure);
+            status = Status.INVALID;
+            error = "error.veiled.setup.unexpected";
         }
-        var result = new SetupApplyResultPayload(manager.roomEpoch(), command.operationId(), status, manager.configuration.waitingConfigRevision(), error);
+        var result = new SetupApplyResultPayload(manager.roomEpoch(), command.operationId(), status, manager.configuration.waitingConfigRevision(), error,arguments);
         starts.put(key, new StartOutcome(command, result));
         while (starts.size() > 64) starts.remove(starts.keySet().iterator().next());
         return result;
@@ -42,6 +51,7 @@ final class SetupApplicationService {
             net.methanium.veiled.network.payload.setup.SetupPreviewProtocol.Request request) {
         var command = request.command();
         String error = "";
+        List<String> arguments=List.of();
         net.methanium.veiled.network.view.GameSettingsView settings = null;
         net.methanium.veiled.network.view.RosterSetupView rosterView = null;
         net.methanium.veiled.network.view.BookReferenceView book = null;
@@ -94,9 +104,18 @@ final class SetupApplicationService {
                 }
             }
             book = net.methanium.veiled.network.BookReferenceProjector.project(0, manager.content, configuration, Set.of(), rules, manager.rosterAnalysis);
-        } catch (RuntimeException failure) { error = "error.veiled.setup.invalid_patch"; }
+        } catch (VeiledOperationException failure) {
+            error = failure.translationKey().orElse("error.veiled.setup.invalid_patch");
+            arguments=failure.translationArguments();
+            if (!failure.details().isEmpty()) {
+                var issue=failure.details().getFirst(); error=issue.translationKey(); arguments=issue.arguments();
+            }
+        } catch (RuntimeException failure) {
+            net.methanium.veiled.Veiled.LOGGER.error("Unexpected preview failure for operation {}", command.operationId(), failure);
+            error = "error.veiled.setup.unexpected";
+        }
         return new net.methanium.veiled.network.payload.setup.SetupPreviewProtocol.Result(manager.roomEpoch(), command.operationId(), request.editGeneration(),
-            manager.roomPresence.rosterRevision(), settings, rosterView, book, publicSettings, differences, error);
+            manager.roomPresence.rosterRevision(), settings, rosterView, book, publicSettings, differences, error,arguments);
     }
 
     SetupApplyResultPayload apply(ServerPlayer actor, ApplySetupPayload command) {
@@ -124,7 +143,8 @@ final class SetupApplicationService {
             net.methanium.veiled.Veiled.LOGGER.warn("Setup candidate rejected for {}", actor.getUUID(), failure);
             String key = failure instanceof VeiledOperationException translated ? translated.translationKey().orElse("error.veiled.setup.invalid_patch")
                 : "error.veiled.setup.invalid_patch";
-            result = result(command, Status.INVALID, key);
+            result = new SetupApplyResultPayload(manager.roomEpoch(),command.operationId(),Status.INVALID,
+                manager.configuration.waitingConfigRevision(),key,failure instanceof VeiledOperationException translated ? translated.translationArguments() : List.of());
         }
         // Transport/publication happens after this ledger entry. An acknowledgment failure cannot undo a commit.
         outcomes.put(operation, new Outcome(digest, result));

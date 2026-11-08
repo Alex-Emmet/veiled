@@ -20,10 +20,11 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
     private Section section = Section.OVERVIEW;
     private UUID pendingSnapshotRequest;
     private int waitTicks, attempts;
-    private String snapshotError;
+    private Component snapshotError;
     private boolean loaded;
     private int y, contentHeight;
     private long modelRevision;
+    private Button admissions;
     public SetupDashboardScreen() { super(Component.translatable("screen.veiled.match_setup")); RoomNavigation.child(this); }
     @Override public boolean isPauseScreen() { return false; }
     private int top() { return width < 600 ? 82 : 56; }
@@ -34,10 +35,15 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
         if (!loaded && pendingSnapshotRequest == null && attempts < 3 && snapshotError == null) requestSnapshot();
         else if (pendingSnapshotRequest != null && ++waitTicks >= 100) {
             pendingSnapshotRequest = null;
-            if (attempts >= 3) snapshotError = "error.veiled.setup.timeout";
+            if (attempts >= 3) snapshotError = Component.translatable("error.veiled.setup.timeout");
             rebuildWidgets();
         }
         if (modelRevision != model.revision()) { modelRevision = model.revision(); rebuildWidgets(); }
+        var host=net.methanium.veiled.client.hosting.PrivateHosting.host();
+        if (admissions!=null && host!=null && host.server()!=null) {
+            int count=net.methanium.veiled.server.hosting.HostedAdmissions.pending(host.server()).size();
+            admissions.setMessage(Component.translatable(count==0?"hosting.veiled.controls":"hosting.veiled.pending_requests",count));
+        }
     }
     private void requestSnapshot() {
         pendingSnapshotRequest = UUID.randomUUID(); waitTicks = 0; attempts++;
@@ -48,8 +54,8 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
             pendingSnapshotRequest = null; snapshotError = null; loaded = true; rebuildWidgets();
         }
     }
-    public void snapshotFailed(UUID request, Component ignored) {
-        if (request.equals(pendingSnapshotRequest)) { pendingSnapshotRequest = null; loaded = false; snapshotError = "error.veiled.setup.snapshot_failed"; rebuildWidgets(); }
+    public void snapshotFailed(UUID request, Component reason) {
+        if (request.equals(pendingSnapshotRequest)) { pendingSnapshotRequest = null; loaded = false; snapshotError = reason.copy(); rebuildWidgets(); }
     }
     public void startRejected() { rebuildWidgets(); }
     @Override public void refreshFromMatchSetup() { rebuildWidgets(); }
@@ -82,7 +88,7 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
         apply.active = model.canApply() || ClientSetupOperations.awaitingAcknowledgment();
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.dashboard.discard"), ignored -> model.discard())
             .bounds(left() + part + 6, footer, part, 20).build()).active = model.dirty() && !model.busy();
-        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.match_setup.start"), ignored -> {
+        addRenderableWidget(Button.builder(Component.translatable(model.startPending() ? "screen.veiled.setup.retry_start" : "screen.veiled.match_setup.start"), ignored -> {
             var room = ClientRoomState.view();
             long unready = room == null || room.mode() != WaitingMode.PRIVATE_ROOM ? 0
                 : room.players().stream().filter(p -> p.included() && p.online() && !p.ready()).count();
@@ -93,6 +99,12 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
         }).bounds(left() + (part + 6) * 2, footer, part, 20).build()).active = model.startPending() || loaded && snapshot != null && snapshot.matchSetup().ready()
             && !model.dirty() && !model.busy();
         addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), ignored -> onClose()).bounds(width - 60, 3, 56, 18).build());
+        var host=net.methanium.veiled.client.hosting.PrivateHosting.host();
+        if (host!=null && host.state()==net.methanium.veiled.client.hosting.HostController.State.RUNNING) {
+            admissions=addRenderableWidget(Button.builder(Component.translatable("hosting.veiled.controls"),ignored ->
+                minecraft.gui.setScreen(RoomNavigation.child(new net.methanium.veiled.client.hosting.HostControlsScreen(this,host))))
+                .bounds(4,3,Math.min(180,Math.max(80,width/3)),18).build());
+        } else admissions=null;
         if (snapshotError != null) addRenderableWidget(Button.builder(Component.translatable("screen.veiled.setup.retry"), ignored -> {
             attempts = 0; snapshotError = null; requestSnapshot(); rebuildWidgets();
         }).bounds(left(), top(), contentWidth(), 20).build());
@@ -101,6 +113,8 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
             .bounds(left(), height - 54, contentWidth(), 20).build());
     }
     private void overview(SetupSnapshotPayload snapshot) {
+        var host=net.methanium.veiled.client.hosting.PrivateHosting.host();
+        if (host!=null && host.internetDisconnected()) label(Component.translatable("hosting.veiled.sharing_disconnected"),0xFFFF7777);
         label(Component.translatable("screen.veiled.dashboard.map_value", Objects.toString(model.mapId(), "?")), 0xFFFFFFFF);
         label(Component.translatable("screen.veiled.setup.players_summary", snapshot.matchSetup().roster().playerCount(),
             snapshot.matchSetup().participants().stream().filter(LobbyParticipantView::online).count()), 0xFFFFFFFF);
@@ -180,11 +194,16 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
         }
         g.disableScissor();
         var snapshot = ClientSetupSnapshotState.current();
-        String reason = model.error() != null ? model.error() : model.busy() ? "screen.veiled.setup.operation_pending"
-            : model.dirty() ? "screen.veiled.dashboard.apply_before_start" : snapshot == null ? "screen.veiled.setup.loading"
-            : !snapshot.matchSetup().ready() ? "error.veiled.match.start_blocked" : "screen.veiled.setup.configuration_ready";
+        Component reason = snapshotError != null ? snapshotError : model.error() != null ? model.error()
+            : model.busy() ? Component.translatable("screen.veiled.setup.operation_pending")
+            : model.dirty() ? Component.translatable("screen.veiled.dashboard.apply_before_start")
+            : !loaded || snapshot == null ? Component.translatable("screen.veiled.setup.loading")
+            : !snapshot.matchSetup().ready() ? snapshot.matchSetup().issues().stream()
+                .filter(issue -> issue.severity() == net.methanium.veiled.map.validation.IssueSeverity.ERROR)
+                .findFirst().map(MatchSetupIssueText::message).orElse(Component.translatable("error.veiled.match.start_blocked"))
+            : Component.translatable("screen.veiled.setup.configuration_ready");
         int top = height - 94;
-        for (var line : font.split(Component.translatable(reason), contentWidth())) { if (top >= height - 56) break; g.text(font, line, left(), top, 0xFFFFFF77, false); top += font.lineHeight + 2; }
+        for (var line : font.split(reason, contentWidth())) { if (top >= height - 56) break; g.text(font, line, left(), top, 0xFFFFFF77, false); top += font.lineHeight + 2; }
     }
     @Override public void onClose() { if (RoomNavigation.required()) RoomNavigation.openRoot(); else minecraft.gui.setScreen(null); }
     @Override public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {

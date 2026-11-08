@@ -8,6 +8,9 @@ import net.methanium.veiled.hosting.protocol.*;
 
 /** All directory transactions use this monitor; no method performs network or disk I/O. */
 public final class RoomDirectory {
+    public static final class Unavailable extends IllegalStateException {
+        Unavailable(String message) { super(message); }
+    }
     public record Reservation(SessionKey key, JoinCode code) {
         @Override public String toString() { return "Reservation[" + key + "]"; }
     }
@@ -65,7 +68,7 @@ public final class RoomDirectory {
         new SessionDescriptor(key, name, compatibility, new JoinReadiness(false, false, false, false, false, false, false), map, digest, false, Instant.now());
         expire();
         if (owners.containsKey(authenticatedControl) || rooms.containsKey(key)) throw new IllegalStateException("Control or session already owns a room");
-        if (rooms.size() >= maximumRooms) throw new IllegalStateException("Room capacity reached");
+        if (rooms.size() >= maximumRooms) throw new Unavailable("Room capacity reached");
         for (int attempt = 0; attempt < allocationAttempts; attempt++) {
             JoinCode code = JoinCode.generate(random);
             if (codes.containsKey(code)) continue;
@@ -75,19 +78,19 @@ public final class RoomDirectory {
             owners.put(authenticatedControl, room);
             return new Reservation(key, code);
         }
-        throw new IllegalStateException("Code allocation retry required");
+        throw new Unavailable("Code allocation retry required");
     }
 
     public synchronized JoinCode regenerate(Object control, SessionKey key) {
         Room room = rooms.get(key);
-        if (room == null || room.owner != control || expired(room)) throw new IllegalStateException("Room is unavailable");
+        if (room == null || room.owner != control || expired(room)) throw new Unavailable("Room is unavailable");
         for (int attempt = 0; attempt < allocationAttempts; attempt++) {
             JoinCode code = JoinCode.generate(random);
             if (codes.containsKey(code)) continue;
             codes.remove(room.code,room); room.code = code; codes.put(code,room);
             return code;
         }
-        throw new IllegalStateException("Code allocation retry required");
+        throw new Unavailable("Code allocation retry required");
     }
 
     public synchronized boolean live(SessionKey key) { Room room = rooms.get(key); return room != null && !expired(room); }

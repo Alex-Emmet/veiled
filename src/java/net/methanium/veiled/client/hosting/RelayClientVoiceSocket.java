@@ -22,5 +22,5 @@ public final class RelayClientVoiceSocket implements ClientVoicechatSocket,AutoC
     }
     @Override public RawUdpPacket read() throws Exception { return inbox.take(); }
     @Override public boolean isClosed() { return closed.get(); }
-    @Override public void close() { if (closed.compareAndSet(false,true)) { inbox.close(); transport.close(); } }
+    @Override public void close() { if (closed.compareAndSet(false,true)) inbox.close(); }
 }

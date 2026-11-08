@@ -18,6 +18,7 @@ public final class RelayReservation implements AutoCloseable {
         if (!config.relayConfigured()) throw new IOException("Relay service is not configured");
         control=new RelayControl(config.relayHost(),config.relayControlPort(),frame -> events.accept(frame),this::close);
         try {
+            control.send(HOST,out -> HostingProtocol.text(out,HostingProtocol.RELAY,128));
             var response=control.request(RESERVE,CREATED,out -> {
                 HostingProtocol.compatibility(out,HostingProtocol.compatibility(net.minecraft.SharedConstants.getCurrentVersion().name()));
                 HostingProtocol.text(out,name,128); HostingProtocol.text(out,map,128); HostingProtocol.text(out,digest,64);

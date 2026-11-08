@@ -26,12 +26,13 @@ public final class HostCatalogueScreen extends Screen {
     private long generation;
     private HostController launch;
     private Button start,preview,repair;
+    private Component startBlocker;
     private final java.util.concurrent.atomic.AtomicBoolean cancelled=new java.util.concurrent.atomic.AtomicBoolean();
     public HostCatalogueScreen(Screen parent) { super(Component.translatable("screen.veiled.host.select_map")); this.parent=parent; }
     @Override protected void init() {
         if (!requested) { requested=true; load(); }
         int x=Math.max(8,width/2-170),w=Math.min(340,width-16);
-        int rows=Math.max(1,(height-188)/24),first=page*rows;
+        int rows=Math.max(1,(height-228)/24),first=page*rows;
         for (int i=first;i<Math.min(releases.size(),first+rows);i++) {
             int index=i; var release=releases.get(i);
             String suffix=installed.contains(release.selection().archiveSha256())?"screen.veiled.host.installed":"screen.veiled.host.download";
@@ -39,7 +40,7 @@ public final class HostCatalogueScreen extends Screen {
             var button=addRenderableWidget(Button.builder(label,ignored -> { selected=index; rebuildWidgets(); }).bounds(x,34+(i-first)*24,w,20).build());
             button.setTooltip(Tooltip.create(Component.literal(release.description()+"\n"+release.selection().archiveSha256())));
         }
-        int bottom=height-150;
+        int bottom=height-190;
         addRenderableWidget(Button.builder(Component.literal("<"),ignored -> { page--; rebuildWidgets(); }).bounds(x,bottom,30,20).build()).active=page>0&&!busy;
         addRenderableWidget(Button.builder(Component.literal(">"),ignored -> { page++; rebuildWidgets(); }).bounds(x+w-30,bottom,30,20).build()).active=first+rows<releases.size()&&!busy;
         preview=addRenderableWidget(Button.builder(Component.translatable("hosting.veiled.preview"),ignored -> preview()).bounds(x+36,bottom,w-72,20).build());
@@ -60,12 +61,19 @@ public final class HostCatalogueScreen extends Screen {
     private Component modeLabel() { return Component.translatable("hosting.veiled.sharing."+sharing.name().toLowerCase(Locale.ROOT)); }
     private void update() {
         MapRelease selected=selected();
-        boolean compatible=selected!=null && selected.compatibility().equals(HostCompatibility.current(selected.compatibility().requiredStemIds()));
-        start.active=!busy && selected!=null && !PrivateHosting.busy() && minecraft.allowsMultiplayer()
-            && compatible;
+        var mismatches=selected==null?List.<MapCompatibility.Mismatch>of():selected.compatibility().mismatches(HostCompatibility.current(selected.compatibility().requiredStemIds()));
+        boolean compatible=selected!=null && mismatches.isEmpty();
+        startBlocker=busy || PrivateHosting.busy()?Component.translatable("hosting.veiled.busy")
+            : !minecraft.allowsMultiplayer()?Component.translatable("hosting.veiled.multiplayer_disabled")
+            : selected==null?Component.translatable("hosting.veiled.no_selected_map")
+            : !compatible?Component.translatable("hosting.veiled.compatibility_mismatch",Component.translatable("hosting.veiled.compatibility."+mismatches.getFirst().category())):null;
+        start.active=startBlocker==null;
         preview.active=!busy && selected!=null && selected.preview()!=null;
         repair.active=!busy && compatible && installed.contains(selected.selection().archiveSha256()) && PrivateHosting.configuration().catalogueBaseUri()!=null && !PrivateHosting.busy();
-        start.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable(start.active?"hosting.veiled.choose_map":"hosting.veiled.incompatible")));
+        var explanation=startBlocker==null?Component.translatable("hosting.veiled.choose_map"):startBlocker.copy();
+        for (var mismatch:mismatches) explanation.append("\n").append(Component.translatable("hosting.veiled.compatibility_detail",
+            Component.translatable("hosting.veiled.compatibility."+mismatch.category()),mismatch.required(),mismatch.installed()));
+        start.setTooltip(Tooltip.create(explanation));
     }
     private MapRelease selected() { return releases.isEmpty()?null:releases.get(Math.min(selected,releases.size()-1)); }
     private void load() {
@@ -145,7 +153,12 @@ public final class HostCatalogueScreen extends Screen {
     @Override public void extractRenderState(GuiGraphicsExtractor graphics,int mouseX,int mouseY,float delta) {
         super.extractRenderState(graphics,mouseX,mouseY,delta);
         graphics.centeredText(font,title,width/2,12,0xFFFFFFFF);
-        graphics.centeredText(font,Component.translatable(status),width/2,height-40,0xFFFFFFFF);
+        int lineY=height-108;
+        for (var line:font.split(Component.translatable("hosting.veiled.policy."+admission.name().toLowerCase(Locale.ROOT)+".description"),Math.min(340,width-16))) {
+            if (lineY>=height-54) break;
+            graphics.text(font,line,Math.max(8,width/2-170),lineY,0xFFCCCCCC,false); lineY+=font.lineHeight+2;
+        }
+        graphics.centeredText(font,startBlocker==null || launch!=null?Component.translatable(status):startBlocker,width/2,height-40,0xFFFFFFFF);
         if (launch!=null && launch.state()==HostController.State.INSTALLING) graphics.centeredText(font,
             Component.translatable("hosting.veiled.download_progress",launch.downloaded()/1024,launch.release().archiveBytes()/1024),width/2,height-26,0xFFFFFFFF);
     }
