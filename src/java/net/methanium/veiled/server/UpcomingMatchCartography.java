@@ -33,7 +33,7 @@ final class UpcomingMatchCartography {
     UpcomingMatchCartography(GameManager manager) { this.manager = manager; }
 
     void tick() {
-        var map = manager.waitingConfig().mapId() == null ? null : manager.maps.get(manager.waitingConfig().mapId());
+        var map = manager.waitingConfig().mapId() == null ? null : manager.matchMap(manager.waitingConfig().mapId());
         if (selected != map) {
             selected = map; bytes = null; hash = ""; deliveries.clear();
             if (map != null && map.cartography() != null) {

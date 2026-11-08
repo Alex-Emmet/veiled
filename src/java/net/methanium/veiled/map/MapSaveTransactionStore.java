@@ -66,7 +66,7 @@ public final class MapSaveTransactionStore {
         try (var paths = Files.list(abandoned)) {
             for (Path path : paths.filter(value -> value.getFileName().toString().endsWith(".json")).toList()) {
                 try {
-                    var transaction = GSON.fromJson(Files.readString(path, StandardCharsets.UTF_8), MapSaveTransaction.class);
+                    var transaction = GSON.fromJson(net.methanium.veiled.hosting.catalogue.StrictJson.read(path, 34 * 1024 * 1024), MapSaveTransaction.class);
                     if (transaction == null || transaction.templateId() == null) return true;
                     if (transaction.templateId().equals(templateId)) return true;
                 } catch (IOException | RuntimeException failure) {
@@ -110,7 +110,7 @@ public final class MapSaveTransactionStore {
             for (Path path : paths.filter(value -> value.getFileName().toString().endsWith(".json"))
                     .sorted().toList()) {
                 try {
-                    var json = com.google.gson.JsonParser.parseString(Files.readString(path, StandardCharsets.UTF_8)).getAsJsonObject();
+                    var json = net.methanium.veiled.hosting.catalogue.StrictJson.read(path, 34 * 1024 * 1024);
                     if (json.has("targetDefinition") && json.get("targetDefinition").isJsonObject()) {
                         json.add("targetDefinition", GSON.toJsonTree(MapStore.migrate(json.getAsJsonObject("targetDefinition"))));
                     }

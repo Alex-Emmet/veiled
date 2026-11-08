@@ -38,6 +38,13 @@
     "PrepareSpawnTaskTraceMixin"
   ],
   "client": [
+    "client.panorama.PanoramaRendererAccess",
+    "client.panorama.PanoramaCameraMixin",
+    "client.panorama.PanoramaCaptureFrameMixin",
+    "client.panorama.PanoramaGuiMixin",
+    "client.panorama.PanoramaGuiStateMixin",
+    "client.panorama.PanoramaScreenMixin",
+    "client.panorama.PanoramaMarkerIndexMixin",
     "client.PrivateRoomScreenRoutingMixin",
     "client.PrivateConnectionLifecycleMixin",
     "client.ManagedIntegratedServerMixin",

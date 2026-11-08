@@ -108,7 +108,15 @@ final class MatchStartupCoordinator {
                 java.util.function.BooleanSupplier cancelled, java.util.concurrent.Executor executor,
                 java.util.function.Function<PreparedMatchRuntime, GameSession> createSession,
                 java.util.function.LongSupplier currentTick) {
-            ready = worlds.createMatchWorldAsync(map, matchId).thenComposeAsync(world -> {
+            prepare(worlds, map, null, cancelled, executor, createSession, currentTick);
+        }
+
+        void prepare(WorldHost worlds, MapDefinition map, net.methanium.veiled.world.ResolvedMatchSource source,
+                java.util.function.BooleanSupplier cancelled, java.util.concurrent.Executor executor,
+                java.util.function.Function<PreparedMatchRuntime, GameSession> createSession,
+                java.util.function.LongSupplier currentTick) {
+            var creation = source == null ? worlds.createMatchWorldAsync(map, matchId) : worlds.createMatchWorldAsync(source, matchId);
+            ready = creation.thenComposeAsync(world -> {
                 runtime = world;
                 if (stopped) {
                     worlds.cancelPreparation(world);
@@ -133,6 +141,7 @@ final class MatchStartupCoordinator {
 
     void startGame(UUID initiatedBy) {
         manager.requireWaiting();
+        if (manager.hostedMaps != null && manager.hostedMaps.startBlocked()) throw VeiledOperationException.translated("error.veiled.setup.saving");
         GameStartCheck check = checkStart();
         if (!check.ready()) {
             throw VeiledOperationException.validation("error.veiled.match.start_blocked", check.issues());
@@ -145,7 +154,7 @@ final class MatchStartupCoordinator {
         var startConfig = manager.configuration.waitingConfig();
         RosterConfiguration rosterConfiguration = startConfig.roster().configuration();
         long matchSeed = new java.util.SplittableRandom().nextLong();
-        MapDefinition map = manager.maps.require(startConfig.mapId());
+        MapDefinition map = manager.requireMatchMap(startConfig.mapId());
         GameConfig effectiveConfig = manager.configuration.resolveGameConfig(map, startConfig.gameOverrides());
         var parameters = net.methanium.veiled.game.MatchParameters.snapshot(effectiveConfig, rosterConfiguration);
         boolean hitmanPossible = rosterConfiguration.possibleRoleIds().contains("hitman");
@@ -184,9 +193,10 @@ final class MatchStartupCoordinator {
         pending.trace.begin(PerformanceStage.RUNTIME_CREATE);
         cancelPendingMatchStart = false;
         pendingMatchStart = pending;
+        manager.roomPresence.consumeReadiness();
         manager.waitingVoice.refresh();
         try {
-            pending.prepare(manager.worldHost, map, () -> cancelPendingMatchStart, manager.server, prepared -> {
+            pending.prepare(manager.worldHost, map, manager.retainMatchSource(), () -> cancelPendingMatchStart, manager.server, prepared -> {
                 manager.locatorPolicy.prepare(prepared.world().level(), effectiveConfig.locatorBarMode());
                 var session = manager.sessions.create(matchId, effectiveConfig, rosterConfiguration,
                     participants, connectedParticipants, participantNames, prepared, preparedRoster, setupPlan, matchSeed);
@@ -379,11 +389,12 @@ final class MatchStartupCoordinator {
         }
         if (manager.shutdown.hasPendingCleanup()) issues.add(error("game.cleanup.pending", "runtime"));
         if (pendingMatchStart != null) issues.add(error("game.start.pending", "runtime"));
+        if (manager.hostedMaps != null && manager.hostedMaps.startBlocked()) issues.add(error("game.setup.saving", "config"));
         if (!manager.previews.pendingPreviews.isEmpty()) issues.add(error("map.preview.pending", "runtime"));
         if (!manager.previews.mapPreviews.isEmpty()) issues.add(error("map.preview.active", "runtime"));
         if (!manager.previews.deferredPreviewCleanup.isEmpty()) issues.add(error("map.preview.cleanup", "runtime"));
         if (!ConfigValidator.errors(manager.configuration.waitingConfig).isEmpty()) issues.add(error("game.config.invalid", "config"));
-        MapDefinition map = manager.configuration.waitingConfig.mapId() == null ? null : manager.maps.get(manager.configuration.waitingConfig.mapId());
+        MapDefinition map = manager.configuration.waitingConfig.mapId() == null ? null : manager.matchMap(manager.configuration.waitingConfig.mapId());
         if (map == null) issues.add(error("map.selection.missing", "mapId"));
         if (manager.mapAdmin.hasActiveSessions()) {
             issues.add(error("map.edit.active", "runtime"));

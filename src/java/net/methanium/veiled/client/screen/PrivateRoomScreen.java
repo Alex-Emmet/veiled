@@ -57,12 +57,17 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
         else catalogue.tick();
     }
     @Override public void extractBackground(GuiGraphicsExtractor g, int x, int y, float delta) {
-        g.fill(0, 0, width, height, 0xFF161B22);
+        net.methanium.veiled.client.panorama.PanoramaBackgroundRenderer.extract(g,width,height,
+            net.methanium.veiled.client.panorama.ClientPanoramas.roomReference(),0,0);
+        g.fill(0,0,width,height,0x50000000);
         if (!maps) book.extractBackground(g, x, y, delta);
     }
     @Override public void extractRenderState(GuiGraphicsExtractor g, int x, int y, float delta) {
         if (!maps) book.extractRenderState(g, x, y, delta);
         else catalogue.extractRenderState(g, x, y, delta);
+        if(net.methanium.veiled.client.hosting.ClientHostedMapProgress.active()){
+            g.fill(0,0,width,20,0xB0000000);g.text(font,net.methanium.veiled.client.hosting.ClientHostedMapProgress.label(),8,6,0xFFFFFFFF,false);
+        }
         g.fill(0, height - 64, width, height, 0xFF161B22);
         var host=net.methanium.veiled.client.hosting.PrivateHosting.host();
         if (host!=null && host.internetDisconnected()) g.text(font,Component.translatable("hosting.veiled.sharing_disconnected"),8,height-60,0xFFFF7777,false);

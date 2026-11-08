@@ -166,7 +166,7 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
             ClientRoomState.update(new RoomView(previous.roomEpoch(), previous.roomRevision() + 1, WaitingMode.PRIVATE_ROOM,
                 RoomStage.WAITING, PlayerSurface.PRIVATE_ROOM, new SetupCapabilities(true, false, false, false),
                 previous.configRevision(), previous.editorContextRevision(), previous.rosterRevision(), previous.publicRulesRevision(),
-                previous.players(), previous.startStatus(), null, previous.resultMatchId()));
+                previous.players(), previous.startStatus(), null, previous.resultMatchId(),previous.waitingCycle(),previous.selectionRevision()));
             RoomNavigation.surfaceChanged();
             var root = RoomNavigation.root();
             if (client.gui.screen() != root || client.gui.screen() instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?>)

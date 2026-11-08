@@ -53,6 +53,7 @@ public final class RoomNavigation {
     public static void openRoot() { if (required()) Minecraft.getInstance().gui.setScreen(root()); }
     public static boolean isSetupScreen(Screen screen) {
         return screen instanceof SetupDashboardScreen || screen instanceof SetupScreen
+            || screen instanceof net.methanium.veiled.client.hosting.HostCatalogueScreen catalogue && catalogue.roomSelection()
             || screen instanceof VeiledSubScreen child && isSetupScreen(child.backScreen());
     }
     public static boolean shortcut(KeyEvent event) {

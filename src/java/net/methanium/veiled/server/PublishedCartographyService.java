@@ -40,7 +40,7 @@ final class PublishedCartographyService {
     void tick() {
         if (closed) return;
         long tick = manager.server.getTickCount();
-        var maps = List.copyOf(manager.maps.all());
+        var maps = List.copyOf(manager.matchMaps());
         if (!indexing && (!maps.equals(indexedMaps) || tick >= nextRefresh)) rebuild(maps);
         long config = manager.configuration.waitingConfigRevision();
         if (configRevision != config) { configRevision = config; revision++; deliveries.clear(); }
@@ -58,8 +58,9 @@ final class PublishedCartographyService {
             int from = sent.next() * 32;
             var rows = index.entries().subList(Math.min(from, index.entries().size()), Math.min(from + 32, index.entries().size())).stream()
                 .map(e -> new CartographyCatalogueEntry(e.id(), e.mapId(), e.displayName(), e.document(), e.packageAvailable(), e.compatible(),
-                    e.packageAvailable() && e.mapId().equals(manager.waitingConfig().mapId()), access.get(id) && e.packageAvailable() && e.compatible()
-                        && (!manager.installedSources() || e.mapId().equals(manager.hostedMapId())))).toList();
+                    manager.installedSources() ? manager.hostedMaps.source() != null && e.id().equals("release:" + manager.hostedMaps.source().release().releaseId())
+                        : e.packageAvailable() && e.mapId().equals(manager.waitingConfig().mapId()),
+                    access.get(id) && e.packageAvailable() && e.compatible() && !manager.installedSources())).toList();
             try {
                 manager.packetSender.send(player, new Catalogue(manager.roomEpoch(), revision, sent.next(), pages, rows));
                 deliveries.put(id, new PageDelivery(revision, sent.next() + 1, tick + (sent.next() + 1 == pages ? 100 : 0)));
@@ -79,6 +80,7 @@ final class PublishedCartographyService {
         }
         var catalogueOrigin = origin;
         var installed = manager.installedSources() ? manager.hostedSelection() : null;
+        var installedReleaseId = manager.installedSources() && manager.hostedMaps.source() != null ? manager.hostedMaps.source().release().releaseId() : null;
         io.supply(() -> {
             var entries = new ArrayList<CartographyCatalogueEntry>(); var sources = new HashMap<CartographyDocumentKey, Source>();
             for (var map : maps) {
@@ -92,11 +94,12 @@ final class PublishedCartographyService {
                         sources.put(key, new Source(map, null));
                     } catch (RuntimeException failure) { net.methanium.veiled.Veiled.LOGGER.warn("Published map preview is unavailable for {}", map.id(), failure); }
                 }
-                entries.add(new CartographyCatalogueEntry("local:" + map.id(), map.id(), map.displayName(), key, true,
+                entries.add(new CartographyCatalogueEntry(installedReleaseId == null ? "local:" + map.id() : "release:" + installedReleaseId, map.id(), map.displayName(), key, true,
                     map.schemaVersion() == MapDefinition.CURRENT_SCHEMA, false, false));
             }
             if (catalogueOrigin != null) try (var catalogue = new PublishedCatalogue(catalogueOrigin)) {
                 for (var release : catalogue.list()) {
+                    if (installed != null && installed.equals(release.selection())) continue;
                     if (entries.size() >= 10_000) break;
                     var preview = release.preview();
                     var key = preview == null ? null : new CartographyDocumentKey("catalogue", release.selection().mapId(), release.releaseId(), preview.sha256());

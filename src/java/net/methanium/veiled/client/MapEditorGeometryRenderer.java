@@ -25,6 +25,7 @@ public final class MapEditorGeometryRenderer {
     public static void register() { LevelRenderEvents.COLLECT_SUBMITS.register(MapEditorGeometryRenderer::render); }
 
     private static void render(LevelRenderContext context) {
+        if(net.methanium.veiled.client.panorama.minecraft.MinecraftPanoramaCapture.view()!=null)return;
         Minecraft minecraft = Minecraft.getInstance();
         var view = ClientMapEditorState.view();
         var camera = context.levelState().cameraRenderState;
@@ -50,6 +51,8 @@ public final class MapEditorGeometryRenderer {
         pose.pushPose();
         pose.translate(-camera.pos.x(), -camera.pos.y(), -camera.pos.z());
         var geometry = new ArrayList<>(cachedGeometry);
+        for(var marker:net.methanium.veiled.client.panorama.RoomBorderMarkers.visible(camera.pos))
+            cuboid(geometry,marker.getX(),marker.getY(),marker.getZ(),marker.getX()+1,marker.getY()+1,marker.getZ()+1,0xFF36BFD0);
         var book = ClientMapEditorState.cartography();
         var page = book == null ? null : book.page(ClientMapEditorState.cartographyPage());
         if (page != null) for (var region : page.worldRegions()) {

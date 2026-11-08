@@ -147,7 +147,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         try {
             Veiled.LOGGER.info("Creating runtime {} from {}", targetId, describe(source));
             TemplateSource template = source instanceof WorldSource.Template managed
-                ? templateSource(managed.matchVariant() ? matchTemplates : templates, managed.templateId(), managed.revision()) : null;
+                ? templateSource(sourceTemplates(managed), managed.templateId(), managed.revision()) : null;
             if (source instanceof WorldSource.Template managed && template == null)
                 throw new IllegalStateException("Missing map template revision: " + managed.templateId());
             String stemSourceId = stemSourceId(source);
@@ -182,7 +182,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
                     LevelStorageSource.LevelStorageAccess storage = null;
                     try {
                         if (source instanceof WorldSource.Template managed) {
-                            var sourceTemplates = managed.matchVariant() ? matchTemplates : templates;
+                            var sourceTemplates = sourceTemplates(managed);
                             if (managed.allowLegacyEditor() && !sourceTemplates.hasManifest(managed.templateId(), managed.revision())) {
                                 Veiled.LOGGER.warn("Opening legacy template {}@{} for editing without an integrity manifest; save a new revision before playing",
                                     managed.templateId(), managed.revision());
@@ -513,7 +513,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
 
     private String stemSourceId(WorldSource source) {
         return switch (source) {
-            case WorldSource.Template template -> templates.require(template.templateId(), template.revision()).stemSourceId();
+            case WorldSource.Template template -> sourceTemplates(template).require(template.templateId(), template.revision()).stemSourceId();
             case WorldSource.ExistingLevel existing -> existing.levelId();
             case WorldSource.Directory directory -> directory.stemSourceId();
             case WorldSource.Generated generated -> generated.stemSourceId();
@@ -530,6 +530,11 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         if (!Files.isDirectory(world.resolve("region")))
             throw net.methanium.veiled.server.VeiledOperationException.translated("error.veiled.world.import_regions_missing", requested);
         return world;
+    }
+
+    private WorldTemplateStore sourceTemplates(WorldSource.Template source) {
+        if (source.store() != null) return source.matchVariant() ? source.store().matchVariants() : source.store();
+        return source.matchVariant() ? matchTemplates : templates;
     }
 
     private static String describe(WorldSource source) {

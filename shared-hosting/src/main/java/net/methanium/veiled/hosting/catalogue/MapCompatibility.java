@@ -13,7 +13,8 @@ public record MapCompatibility(String minecraftVersion, int mapSchema, int acous
         if (navigationFormat!=installed.navigationFormat) result.add(new Mismatch("navigation",Integer.toString(navigationFormat),Integer.toString(installed.navigationFormat)));
         if (!movementProfile.equals(installed.movementProfile)) result.add(new Mismatch("movement",movementProfile,installed.movementProfile));
         if (!veiledBuildFingerprint.equals(installed.veiledBuildFingerprint)) result.add(new Mismatch("build",veiledBuildFingerprint,installed.veiledBuildFingerprint));
-        if (!registryProfileFingerprint.equals(installed.registryProfileFingerprint)) result.add(new Mismatch("mods",registryProfileFingerprint,installed.registryProfileFingerprint));
+        if (!registryProfileFingerprint.equals(installed.registryProfileFingerprint)) result.add(new Mismatch(
+            registryProfileFingerprint.startsWith(MapContentProfile.PREFIX)?"content":"legacy_mods",registryProfileFingerprint,installed.registryProfileFingerprint));
         if (!requiredStemIds.equals(installed.requiredStemIds)) result.add(new Mismatch("stems",String.join(", ",requiredStemIds),String.join(", ",installed.requiredStemIds)));
         return List.copyOf(result);
     }

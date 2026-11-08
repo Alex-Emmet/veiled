@@ -21,6 +21,7 @@ public final class MapDraft {
     private PositionRegion daySpawn;
     private PositionRegion meetingArea;
     private CartographyDefinition cartography;
+    private net.methanium.veiled.hosting.catalogue.MapPanoramaRef panorama;
     private final List<PlayerSlot> playerSlots = new ArrayList<>();
     private final List<PositionRegion> executionPositions = new ArrayList<>();
 
@@ -57,6 +58,7 @@ public final class MapDraft {
         draft.verticalBounds = map.verticalBounds();
         draft.meetingArea = map.meetingArea();
         draft.cartography = map.cartography();
+        draft.panorama = map.panorama();
         draft.playerSlots.addAll(map.playerSlots());
         draft.executionPositions.addAll(map.executionPositions());
         return draft;
@@ -69,6 +71,7 @@ public final class MapDraft {
         draft.verticalBounds = source.verticalBounds();
         draft.meetingArea = source.meetingArea();
         draft.cartography = source.cartography();
+        draft.panorama = source.panorama();
         draft.playerSlots.addAll(source.playerSlots());
         draft.executionPositions.addAll(source.executionPositions());
         return draft;
@@ -123,10 +126,12 @@ public final class MapDraft {
     public PositionRegion meetingArea() { return meetingArea; }
     public CartographyDefinition cartography() { return cartography; }
     public void setCartography(CartographyDefinition value) { cartography = value; }
+    public net.methanium.veiled.hosting.catalogue.MapPanoramaRef panorama() { return panorama; }
+    public void setPanorama(net.methanium.veiled.hosting.catalogue.MapPanoramaRef value) { panorama = value; }
     public List<PlayerSlot> playerSlots() { return List.copyOf(playerSlots); }
     public List<PositionRegion> executionPositions() { return List.copyOf(executionPositions); }
     public MapDraftState snapshot() {
-        return new MapDraftState(displayName, playArea, verticalBounds, daySpawn, playerSlots, executionPositions, gameDefaults, meetingArea, cartography, kind, spatial);
+        return new MapDraftState(displayName, playArea, verticalBounds, daySpawn, playerSlots, executionPositions, gameDefaults, meetingArea, cartography, kind, spatial, panorama);
     }
 
     public MapDraft isolatedCopy() {
@@ -151,6 +156,7 @@ public final class MapDraft {
         daySpawn = state.daySpawn();
         meetingArea = state.meetingArea();
         cartography = state.cartography();
+        panorama = state.panorama();
         gameDefaults = state.gameDefaults();
         playerSlots.clear();
         playerSlots.addAll(state.playerSlots());
@@ -208,7 +214,7 @@ public final class MapDraft {
 
     public MapDefinition build(long revision) {
         return new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, displayName, worldTemplateId, playArea, verticalBounds,
-            daySpawn, playerSlots, executionPositions, gameDefaults, revision, meetingArea, cartography, revision, kind, spatial);
+            daySpawn, playerSlots, executionPositions, gameDefaults, revision, meetingArea, cartography, revision, kind, spatial, panorama);
     }
 
     public MapDefinition build() { return build(0L); }

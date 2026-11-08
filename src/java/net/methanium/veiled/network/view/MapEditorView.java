@@ -11,7 +11,16 @@ public record MapEditorView(UUID sessionId, long draftRevision, long viewRevisio
         List<MapEditorIssueView> issues, MapEditorRegionView meetingArea,
         boolean dirty, boolean canUndo, boolean canRedo, Map<String, String> gameDefaults,
         List<String> editorNames, boolean saving, String undoAuthor, CartographyEditorSummary cartography,
-        net.methanium.veiled.map.MapKind kind, net.methanium.veiled.map.spatial.SpatialMetadata spatial) {
+        net.methanium.veiled.map.MapKind kind, net.methanium.veiled.map.spatial.SpatialMetadata spatial,
+        net.methanium.veiled.hosting.catalogue.MapPanoramaRef panorama) {
+    public MapEditorView(UUID sessionId,long draftRevision,long viewRevision,String mapId,String displayName,String levelId,
+            MapEditorAreaView playArea,MapEditorVerticalBoundsView verticalBounds,MapEditorRegionView daySpawn,List<MapEditorSlotView> slots,
+            List<MapEditorRegionView> executionPositions,List<MapEditorIssueView> issues,MapEditorRegionView meetingArea,boolean dirty,
+            boolean canUndo,boolean canRedo,Map<String,String> gameDefaults,List<String> editorNames,boolean saving,String undoAuthor,
+            CartographyEditorSummary cartography,net.methanium.veiled.map.MapKind kind,net.methanium.veiled.map.spatial.SpatialMetadata spatial) {
+        this(sessionId,draftRevision,viewRevision,mapId,displayName,levelId,playArea,verticalBounds,daySpawn,slots,executionPositions,issues,
+            meetingArea,dirty,canUndo,canRedo,gameDefaults,editorNames,saving,undoAuthor,cartography,kind,spatial,null);
+    }
     public MapEditorView(UUID sessionId, long draftRevision, long viewRevision, String mapId, String displayName,
             String levelId, MapEditorAreaView playArea, MapEditorVerticalBoundsView verticalBounds, MapEditorRegionView daySpawn,
             List<MapEditorSlotView> slots, List<MapEditorRegionView> executionPositions, List<MapEditorIssueView> issues,

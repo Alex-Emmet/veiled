@@ -61,11 +61,22 @@ public final class VeiledClient
         MapEditorLabelRenderer.register();
         ClientTickEvents.END_CLIENT_TICK.register(ClientUiState::tick);
         ClientTickEvents.END_CLIENT_TICK.register(client -> net.methanium.veiled.client.screen.SetupDashboardModel.tick());
+        ClientTickEvents.END_CLIENT_TICK.register(client -> net.methanium.veiled.client.panorama.ClientPanoramas.tick());
+        net.methanium.veiled.client.panorama.RoomBorderMarkers.register();
+        net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents.CLIENT_STOPPING.register(client -> net.methanium.veiled.client.panorama.ClientPanoramas.shutdown());
+        net.fabricmc.fabric.api.resource.ResourceManagerHelper.get(net.minecraft.server.packs.PackType.CLIENT_RESOURCES).registerReloadListener(
+            new net.fabricmc.fabric.api.resource.SimpleSynchronousResourceReloadListener() {
+                @Override public net.minecraft.resources.Identifier getFabricId(){return net.methanium.veiled.Veiled.id("panorama_cache");}
+                @Override public void onResourceManagerReload(net.minecraft.server.packs.resources.ResourceManager resources){net.minecraft.client.Minecraft.getInstance().execute(net.methanium.veiled.client.panorama.ClientPanoramas::reload);}
+            });
         ClientTickEvents.END_CLIENT_TICK.register(ClientVeiledInventory::tick);
         ClientTickEvents.END_CLIENT_TICK.register(SpyglassZoomState::tick);
         VeiledHandAnimations.register();
         PointingNomination.register();
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            net.methanium.veiled.client.panorama.ClientPanoramas.disconnect();
+            net.methanium.veiled.client.panorama.RoomBorderMarkers.clear();
+            net.methanium.veiled.client.hosting.ClientHostedMapProgress.clear();
             ClientSpatialState.disconnected();
             net.methanium.veiled.client.photography.ClientCaptureOperations.clear();
             ClientPhotographCapture.clearPending();

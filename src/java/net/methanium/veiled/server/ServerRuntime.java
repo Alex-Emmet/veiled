@@ -61,9 +61,6 @@ public final class ServerRuntime {
                 manager.startPublicLobby();
                 manager.waitingVoice.refresh();
                 manager.bindWaitingVoice(net.methanium.veiled.voice.WaitingVoiceBindings.take(server));
-                if (context != null && !context.selectedMap().mapId().equals(manager.waitingConfig().mapId())) {
-                    manager.selectMap(context.selectedMap().mapId(), !manager.configStore.waitingExists());
-                }
             } catch (RuntimeException failure) {
                 if (net.methanium.veiled.server.hosting.HostedServerContexts.get(server)==null) throw failure;
                 net.methanium.veiled.server.hosting.HostedServerContexts.failed(server,failure);

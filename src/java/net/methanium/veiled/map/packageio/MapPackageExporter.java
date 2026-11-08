@@ -18,7 +18,7 @@ import net.methanium.veiled.world.*;
 public final class MapPackageExporter {
     private MapPackageExporter() {}
 
-    public static Path export(MapDefinition map, Path maps, Path worlds, MapSaveTransactionStore transactions,
+    public static Path export(MapDefinition map, Path maps, Path worlds, PanoramaStore panoramas, MapSaveTransactionStore transactions,
             PackageExportConfiguration config, String minecraftVersion, BooleanSupplier cancelled) throws IOException {
         if (map.kind() != MapKind.MATCH) throw new IOException("Only match maps can be exported as private-host packages");
         Path sourceMetadata = maps.resolve(map.id()).resolve("map.json");
@@ -62,6 +62,14 @@ public final class MapPackageExporter {
             var compatibility = new MapCompatibility(minecraftVersion, MapDefinition.CURRENT_SCHEMA,
                 AcousticTopologyCodec.FORMAT_VERSION, NavigationArtifactCodec.FORMAT_VERSION, NavigationGraph.STANDARD_PLAYER,
                 config.veiledBuildFingerprint(), config.registryProfileFingerprint(), List.copyOf(stems));
+            PanoramaDescriptor panorama = null;
+            if (map.panorama() != null) {
+                var media = panoramas.require(map.panorama().contentDigest());
+                String prefix = "payload/media/panoramas/" + media.contentDigest() + "/";
+                FileTreeOps.copyTree(media.root(), root.resolve(prefix), cancelled);
+                Path mediaManifest = root.resolve(prefix + "manifest.json");
+                panorama = new PanoramaDescriptor(map.panorama(), new PackageFile(prefix + "manifest.json", Files.size(mediaManifest), media.contentDigest()));
+            }
             var files = new ArrayList<PackageFile>();
             try (var paths = Files.walk(root)) {
                 for (Path path : paths.filter(Files::isRegularFile).sorted().toList()) {
@@ -69,9 +77,10 @@ public final class MapPackageExporter {
                     files.add(new PackageFile(PackagePaths.relative(root, path), Files.size(path), PackageHashes.sha256(path)));
                 }
             }
-            var manifest = new PackageManifest(PackageManifest.FORMAT, map.id(), map.revision(), map.artifactRevision(), map.worldTemplateId(),
-                PackagePaths.relative(root, metadata), PackageManifest.READINESS, compatibility, files, preview);
-            Files.writeString(root.resolve("package.json"), StrictJson.GSON.toJson(manifest));
+            var manifest = new PackageManifest(panorama == null ? PackageManifest.FORMAT : PackageManifest.FORMAT_V2,
+                map.id(), map.revision(), map.artifactRevision(), map.worldTemplateId(),
+                PackagePaths.relative(root, metadata), PackageManifest.READINESS, compatibility, files, preview, panorama);
+            Files.writeString(root.resolve("package.json"), StrictJson.GSON.toJson(VersionedCatalogueJson.packageJson(manifest)));
             Path archive = staging.resolve("package.zip");
             try (var output = new ZipOutputStream(Files.newOutputStream(archive))) {
                 try (var paths = Files.walk(root)) {
@@ -89,9 +98,9 @@ public final class MapPackageExporter {
             var selection = new InstalledMapSelection(digest, map.id(), map.revision(), map.worldTemplateId(), map.artifactRevision());
             PackageFile previewFile = preview == null ? null : files.stream().filter(file -> file.path().equals("preview/cartography.bin")).findFirst().orElseThrow();
             var release = new MapRelease(digest, map.displayName(), "", map.capacity(), selection,
-                Files.size(archive), compatibility, previewFile);
+                Files.size(archive), compatibility, previewFile, panorama, panorama == null ? 1 : 2);
             MapPackageValidator.validate(root, release, compatibility);
-            Files.writeString(staging.resolve("release.json"), StrictJson.GSON.toJson(release));
+            Files.writeString(staging.resolve("release.json"), StrictJson.GSON.toJson(VersionedCatalogueJson.releaseJson(release)));
             if (previewFile != null) Files.copy(root.resolve(previewFile.path()), staging.resolve("cartography.bin"));
             requireCommitted(map, sourceMetadata, transactions);
             if (!metadataHash.equals(PackageHashes.sha256(sourceMetadata))) throw new IOException("Published map changed during export");

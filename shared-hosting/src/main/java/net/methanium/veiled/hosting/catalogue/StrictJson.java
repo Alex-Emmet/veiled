@@ -99,7 +99,8 @@ public final class StrictJson {
         for (var field : type.getRecordComponents()) {
             names.add(field.getName());
             var value = object.get(field.getName());
-            boolean optional = field.getName().equals("preview");
+            boolean optional = (type == MapReleaseV1.class || type == PackageManifestV1.class || type == MapReleaseV2.class || type == PackageManifestV2.class)
+                && field.getName().equals("preview") || (type == MapReleaseV2.class || type == PackageManifestV2.class) && field.getName().equals("panorama");
             if (value == null || value.isJsonNull()) {
                 if (!optional) throw new IOException("Missing field: " + field.getName());
                 continue;
@@ -108,6 +109,9 @@ public final class StrictJson {
             if (fieldType == int.class || fieldType == long.class) {
                 long number = integer(object, field.getName());
                 if (fieldType == int.class && (number < Integer.MIN_VALUE || number > Integer.MAX_VALUE)) throw new IOException("Integer overflow");
+            } else if (fieldType == float.class) {
+                if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber() || !Float.isFinite(value.getAsFloat()))
+                    throw new IOException("Expected finite number");
             } else if (fieldType == String.class) {
                 if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) throw new IOException("Expected text");
             } else if (fieldType.isRecord()) {

@@ -9,7 +9,6 @@ import java.util.ArrayList;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.map.validation.IssueSeverity;
@@ -274,7 +273,7 @@ public final class MapStore {
             if (!Files.isRegularFile(file)) continue;
             JsonObject json;
             try {
-                json = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
+                json = net.methanium.veiled.hosting.catalogue.StrictJson.read(file, 32 * 1024 * 1024);
             } catch (RuntimeException failure) {
                 throw new IOException("Cannot inspect map identity in " + file, failure);
             }
@@ -433,8 +432,7 @@ public final class MapStore {
     private MapDefinition readMap(Path mapDirectory, String filename) throws IOException {
         Path mapFile = mapDirectory.resolve(filename);
         if (!Files.isRegularFile(mapFile)) throw new IllegalArgumentException("Missing map.json");
-        JsonObject json = readOnly ? net.methanium.veiled.hosting.catalogue.StrictJson.read(mapFile, 32 * 1024 * 1024)
-            : JsonParser.parseString(Files.readString(mapFile, StandardCharsets.UTF_8)).getAsJsonObject();
+        JsonObject json = net.methanium.veiled.hosting.catalogue.StrictJson.read(mapFile, 32 * 1024 * 1024);
         if (readOnly && (net.methanium.veiled.hosting.catalogue.StrictJson.integer(json, "schemaVersion") != MapDefinition.CURRENT_SCHEMA
                 || net.methanium.veiled.hosting.catalogue.StrictJson.integer(json, "artifactRevision") <= 0)) {
             throw new IOException("Installed metadata requires migration");

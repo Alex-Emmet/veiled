@@ -51,6 +51,21 @@ public final class VeiledNetworking {
             net.methanium.veiled.network.payload.spatial.GuidancePayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.SetRoomReadyPayload.TYPE,
             net.methanium.veiled.network.payload.setup.SetRoomReadyPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.PanoramaProtocol.Command.TYPE,net.methanium.veiled.network.payload.setup.PanoramaProtocol.Command.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.PanoramaProtocol.Upload.TYPE,net.methanium.veiled.network.payload.setup.PanoramaProtocol.Upload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.PanoramaProtocol.Finish.TYPE,net.methanium.veiled.network.payload.setup.PanoramaProtocol.Finish.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.PanoramaProtocol.Request.TYPE,net.methanium.veiled.network.payload.setup.PanoramaProtocol.Request.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.setup.PanoramaProtocol.Status.TYPE,net.methanium.veiled.network.payload.setup.PanoramaProtocol.Status.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.setup.PanoramaProtocol.Info.TYPE,net.methanium.veiled.network.payload.setup.PanoramaProtocol.Info.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.setup.PanoramaProtocol.Chunk.TYPE,net.methanium.veiled.network.payload.setup.PanoramaProtocol.Chunk.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.SelectHostedMapPayload.TYPE,
+            net.methanium.veiled.network.payload.setup.SelectHostedMapPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.setup.SelectHostedMapPayload.Result.TYPE,
+            net.methanium.veiled.network.payload.setup.SelectHostedMapPayload.Result.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.setup.HostedMapProgressPayload.TYPE,net.methanium.veiled.network.payload.setup.HostedMapProgressPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.HostedMapProgressPayload.Cancel.TYPE,net.methanium.veiled.network.payload.setup.HostedMapProgressPayload.Cancel.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.setup.RoomReadyResultPayload.TYPE,
+            net.methanium.veiled.network.payload.setup.RoomReadyResultPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.match.StartMatchResultPayload.TYPE,
             net.methanium.veiled.network.payload.match.StartMatchResultPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.SetupPreviewProtocol.Request.TYPE,
@@ -234,6 +249,13 @@ public final class VeiledNetworking {
             (payload, context) -> ServerRuntime.get(context.server()).requestLiveCartography(context.player(), payload.contextId(), payload.sequence(), payload.hash()));
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.SetRoomReadyPayload.TYPE,
             (p, c) -> ServerRuntime.get(c.server()).setRoomReady(c.player(), p));
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.PanoramaProtocol.Command.TYPE,(p,c) -> ServerRuntime.get(c.server()).panoramaService().command(c.player(),p));
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.PanoramaProtocol.Upload.TYPE,(p,c) -> ServerRuntime.get(c.server()).panoramaService().upload(c.player(),p));
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.PanoramaProtocol.Finish.TYPE,(p,c) -> ServerRuntime.get(c.server()).panoramaService().finish(c.player(),p));
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.PanoramaProtocol.Request.TYPE,(p,c) -> ServerRuntime.get(c.server()).panoramaService().request(c.player(),p));
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.SelectHostedMapPayload.TYPE,
+            (p, c) -> ServerRuntime.get(c.server()).selectHostedMap(c.player(), p));
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.HostedMapProgressPayload.Cancel.TYPE,(p,c) -> ServerRuntime.get(c.server()).cancelHostedMap(c.player(),p));
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.SetupPreviewProtocol.Request.TYPE,
             (payload, context) -> ServerPlayNetworking.send(context.player(), ServerRuntime.get(context.server()).previewSetup(context.player(), payload)));
         PublishedCartographyNetworking.registerServer();

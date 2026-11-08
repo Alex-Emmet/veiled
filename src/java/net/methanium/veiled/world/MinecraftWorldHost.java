@@ -34,10 +34,12 @@ public final class MinecraftWorldHost implements WorldHost {
     private final AcousticCompilationCoordinator acoustics;
     private final java.util.concurrent.ExecutorService acousticWorkers;
     private final net.methanium.veiled.acoustic.AcousticArtifactStore acousticArtifacts;
-    private final Map<net.methanium.veiled.acoustic.PublishedAcousticKey, AcousticTopology> publishedAcoustics = new java.util.LinkedHashMap<>(16, .75f, true);
-    private final Map<net.methanium.veiled.acoustic.PublishedAcousticKey, net.methanium.veiled.navigation.NavigationTransferData> publishedNavigation = new java.util.LinkedHashMap<>(16, .75f, true);
+    private record RuntimeArtifactKey(String namespace, String templateId, long revision) {}
+    private final Map<RuntimeArtifactKey, AcousticTopology> publishedAcoustics = new java.util.LinkedHashMap<>(16, .75f, true);
+    private final Map<RuntimeArtifactKey, net.methanium.veiled.navigation.NavigationTransferData> publishedNavigation = new java.util.LinkedHashMap<>(16, .75f, true);
     private record LoadedArtifacts(AcousticTopology topology, net.methanium.veiled.navigation.NavigationTransferData navigation, boolean matchTemplate) {}
-    private final Map<net.methanium.veiled.acoustic.PublishedAcousticKey, CompletableFuture<LoadedArtifacts>> artifactLoads = new HashMap<>();
+    private final Map<RuntimeArtifactKey, CompletableFuture<LoadedArtifacts>> artifactLoads = new HashMap<>();
+    private final Map<String, ResolvedMatchSource> matchSources = new HashMap<>();
     private final Map<String, RoomBorderCleanupJob> borderCleanups = new HashMap<>();
     private final Map<String, RuntimeMap> templateCleanup = new HashMap<>();
     private final Map<String, java.util.function.Consumer<MatchPreparationProgress>> progressListeners = new HashMap<>();
@@ -207,6 +209,8 @@ public final class MinecraftWorldHost implements WorldHost {
         for (var cleanup : borderCleanups.values()) cleanup.cancel();
         borderCleanups.clear();
         backend.shutdown();
+        for (var source : matchSources.values()) source.close();
+        matchSources.clear();
         acousticWorkers.shutdownNow();
         acousticRuntimeWorkers.shutdownNow();
     }
@@ -260,16 +264,39 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public CompletableFuture<RuntimeMap> createMatchWorldAsync(MapDefinition map, MatchId matchId) {
-        if (map.kind() != net.methanium.veiled.map.MapKind.MATCH) throw new IllegalArgumentException("Match map required");
+        return createMatchWorldAsync(map, matchId, null);
+    }
+
+    @Override
+    public CompletableFuture<RuntimeMap> createMatchWorldAsync(ResolvedMatchSource source, MatchId matchId) {
+        return createMatchWorldAsync(source.definition(), matchId, source);
+    }
+
+    private CompletableFuture<RuntimeMap> createMatchWorldAsync(MapDefinition map, MatchId matchId, ResolvedMatchSource source) {
+        if (map.kind() != net.methanium.veiled.map.MapKind.MATCH) {
+            if (source != null) source.close();
+            throw new IllegalArgumentException("Match map required");
+        }
         String runtimeId = "match_" + matchId.value().toString().replace("-", "") + "_" + safeId(map.id());
+        if (matchCreations.containsKey(matchId) || leases.containsKey(runtimeId)) {
+            if (source != null) source.close();
+            throw new IllegalStateException("Match runtime already exists");
+        }
+        if (source != null) matchSources.put(runtimeId, source);
         matchCreations.put(matchId, runtimeId);
         try {
             return acquireAsync(runtimeId, WorldPurpose.MATCH, null, map,
                 new WorldSource.Template(map.worldTemplateId(), map.artifactRevision(), false,
-                    backend.hasMatchTemplate(map.worldTemplateId(), map.artifactRevision())))
-                .whenComplete((ignored, failure) -> matchCreations.remove(matchId));
+                    source == null ? backend.hasMatchTemplate(map.worldTemplateId(), map.artifactRevision())
+                        : source.templates().matchVariants().exists(map.worldTemplateId(), map.artifactRevision()),
+                    source == null ? null : source.templates()))
+                .whenCompleteAsync((ignored, failure) -> {
+                    matchCreations.remove(matchId);
+                    if (failure != null) releaseMatchSource(runtimeId);
+                }, server);
         } catch (RuntimeException failure) {
             matchCreations.remove(matchId);
+            releaseMatchSource(runtimeId);
             throw failure;
         }
     }
@@ -393,27 +420,31 @@ public final class MinecraftWorldHost implements WorldHost {
         return chunks.readiness().initialReady().thenComposeAsync(ignored -> {
                 requireMatchPreparation(runtime);
                 progress.accept(MatchPreparationProgress.stage(MatchPreparationStage.LOADING_ACOUSTICS));
-                var key = new net.methanium.veiled.acoustic.PublishedAcousticKey(
-                    runtime.definition().worldTemplateId(), runtime.definition().artifactRevision());
+                var source = matchSources.get(runtime.runtimeId());
+                var key = artifactKey(runtime);
                 var cached = publishedAcoustics.get(key);
                 if (cached != null && (!cached.requiresNavigation() || publishedNavigation.containsKey(key))) {
                     net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
                         net.methanium.veiled.debug.performance.PerformanceCounter.ACOUSTIC_ARTIFACT_CACHE_HITS, 1);
                     var transfer = publishedNavigation.get(key);
+                    var readPin = source == null ? null : source.retain();
                     return submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.ACOUSTIC_ARTIFACT_READ, () -> {
-                        boolean matchTemplate = backend.hasMatchTemplate(key.templateId(), key.revision());
+                        boolean matchTemplate = hasMatchTemplate(source, key);
                         if (cached.requiresMatchTemplate() && !matchTemplate)
                             throw new IllegalStateException("Published revision is missing its required match template");
                         return new LoadedArtifacts(cached, transfer, matchTemplate);
-                    });
+                    }).whenComplete((ignoredResult, failure) -> { if (readPin != null) readPin.close(); });
                 }
                 var pending = artifactLoads.get(key);
                 if (pending != null) return pending;
+                // A release retry may outlive runtime cleanup. Each read owns its own source pin.
+                var readPin = source == null ? null : source.retain();
                 var loading = submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.ACOUSTIC_ARTIFACT_READ,
                     () -> {
-                        var topology = acousticArtifacts.load(key.templateId(), key.revision());
-                        var navigation = acousticArtifacts.navigationArtifacts();
-                        boolean matchTemplate = backend.hasMatchTemplate(key.templateId(), key.revision());
+                        var store = source == null ? acousticArtifacts : source.acoustics();
+                        var topology = store.load(key.templateId(), key.revision());
+                        var navigation = store.navigationArtifacts();
+                        boolean matchTemplate = hasMatchTemplate(source, key);
                         if (topology.requiresMatchTemplate() && !matchTemplate)
                             throw new IllegalStateException("Published revision is missing its required match template");
                         if (topology.requiresNavigation() || navigation.exists(key.templateId(), key.revision())) {
@@ -422,7 +453,7 @@ public final class MinecraftWorldHost implements WorldHost {
                                 new net.methanium.veiled.navigation.NavigationTransferData(artifact), matchTemplate);
                         }
                         return new LoadedArtifacts(topology, null, matchTemplate);
-                    });
+                    }).whenComplete((ignoredResult, failure) -> { if (readPin != null) readPin.close(); });
                 artifactLoads.put(key, loading);
                 loading.whenCompleteAsync((topology, failure) -> artifactLoads.remove(key, loading), server);
                 return loading;
@@ -431,8 +462,9 @@ public final class MinecraftWorldHost implements WorldHost {
                 requireMatchPreparation(runtime);
                 if (topology.requiresMatchTemplate() && !loaded.matchTemplate())
                     throw new IllegalStateException("Published revision is missing its match template");
-                publishCompiledAcoustics(runtime.definition(), topology);
-                var artifactKey = new net.methanium.veiled.acoustic.PublishedAcousticKey(runtime.definition().worldTemplateId(), runtime.definition().artifactRevision());
+                var artifactKey = artifactKey(runtime);
+                publishedAcoustics.put(artifactKey, topology);
+                while (publishedAcoustics.size() > 4) publishedAcoustics.remove(publishedAcoustics.keySet().iterator().next());
                 if (loaded.navigation() != null) {
                     publishedNavigation.put(artifactKey, loaded.navigation());
                     while (publishedNavigation.size() > 4) publishedNavigation.remove(publishedNavigation.keySet().iterator().next());
@@ -490,15 +522,14 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public void publishCompiledAcoustics(MapDefinition definition, AcousticTopology topology) {
-        publishedAcoustics.put(new net.methanium.veiled.acoustic.PublishedAcousticKey(
-            definition.worldTemplateId(), definition.artifactRevision()), topology);
+        publishedAcoustics.put(new RuntimeArtifactKey("editable", definition.worldTemplateId(), definition.artifactRevision()), topology);
         while (publishedAcoustics.size() > 4) publishedAcoustics.remove(publishedAcoustics.keySet().iterator().next());
     }
 
     @Override
     public void invalidatePublishedAcoustics(String templateId, long revision) {
-        publishedAcoustics.remove(new net.methanium.veiled.acoustic.PublishedAcousticKey(templateId, revision));
-        publishedNavigation.remove(new net.methanium.veiled.acoustic.PublishedAcousticKey(templateId, revision));
+        publishedAcoustics.remove(new RuntimeArtifactKey("editable", templateId, revision));
+        publishedNavigation.remove(new RuntimeArtifactKey("editable", templateId, revision));
     }
 
     public void invalidateEditorAcoustics(String runtimeId) {
@@ -648,7 +679,7 @@ public final class MinecraftWorldHost implements WorldHost {
         try {
             MapDefinition definition = new MapDefinition(MapDefinition.CURRENT_SCHEMA, newId, source.displayName(),
                 newId, source.playArea(), source.verticalBounds(), source.daySpawn(), source.playerSlots(), source.executionPositions(),
-                source.gameDefaults(), 0L, source.meetingArea(), source.cartography(), 0L, source.kind(), source.spatial());
+                source.gameDefaults(), 0L, source.meetingArea(), source.cartography(), 0L, source.kind(), source.spatial(), source.panorama());
             return acquireAsync(runtimeId, WorldPurpose.EDIT, editor, definition,
                 new WorldSource.Template(source.worldTemplateId(), source.artifactRevision(), true));
         } catch (RuntimeException failure) {
@@ -682,7 +713,7 @@ public final class MinecraftWorldHost implements WorldHost {
                     ? net.methanium.veiled.map.VerticalPlayBounds.aroundPositions(legacyMap.daySpawn(), legacyMap.meetingArea(),
                         legacyMap.playerSlots(), legacyMap.executionPositions()) : legacyMap.verticalBounds(), legacyMap.daySpawn(),
                 legacyMap.playerSlots(), legacyMap.executionPositions(), legacyMap.gameDefaults(), legacyMap.revision(),
-                legacyMap.meetingArea(), legacyMap.cartography(), legacyMap.artifactRevision(), legacyMap.kind(), legacyMap.spatial());
+                legacyMap.meetingArea(), legacyMap.cartography(), legacyMap.artifactRevision(), legacyMap.kind(), legacyMap.spatial(), legacyMap.panorama());
             return acquireAsync(runtimeId, WorldPurpose.EDIT, administrator, runtimeDefinition,
                 new WorldSource.ExistingLevel(legacyMap.worldTemplateId()));
         } catch (RuntimeException failure) {
@@ -763,6 +794,23 @@ public final class MinecraftWorldHost implements WorldHost {
         if (lease.purpose() == WorldPurpose.EDIT) templateEditors.remove(lease.templateId(), lease.owner());
         // Keep the lease until all release bookkeeping succeeds. Backend deletion is retryable.
         leases.remove(lease.id(), lease);
+        releaseMatchSource(lease.id());
+    }
+
+    private RuntimeArtifactKey artifactKey(RuntimeMap runtime) {
+        var source = matchSources.get(runtime.runtimeId());
+        return new RuntimeArtifactKey(source == null ? "editable" : source.namespace(),
+            runtime.definition().worldTemplateId(), runtime.definition().artifactRevision());
+    }
+
+    private boolean hasMatchTemplate(ResolvedMatchSource source, RuntimeArtifactKey key) {
+        return source == null ? backend.hasMatchTemplate(key.templateId(), key.revision())
+            : source.templates().matchVariants().exists(key.templateId(), key.revision());
+    }
+
+    private void releaseMatchSource(String runtimeId) {
+        var source = matchSources.remove(runtimeId);
+        if (source != null) source.close();
     }
 
     @Override
@@ -806,7 +854,7 @@ public final class MinecraftWorldHost implements WorldHost {
                     throw new IllegalArgumentException("Lobby compiled bounds exceed dimension stem");
                 MapDefinition bounded = new MapDefinition(map.schemaVersion(), map.id(), map.displayName(), map.worldTemplateId(),
                     map.playArea(), map.verticalBounds().clampedTo(level.getMinY(), level.getMaxY()), map.daySpawn(),
-                    map.playerSlots(), map.executionPositions(), map.gameDefaults(), map.revision(), map.meetingArea(), map.cartography(), map.artifactRevision(), map.kind(), map.spatial());
+                    map.playerSlots(), map.executionPositions(), map.gameDefaults(), map.revision(), map.meetingArea(), map.cartography(), map.artifactRevision(), map.kind(), map.spatial(), map.panorama());
                 return new RuntimeMap(bounded, id, level, purpose);
             } catch (RuntimeException failure) {
                 if (leaseInstalled) leases.remove(id, lease);

@@ -90,11 +90,14 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
             .bounds(left() + part + 6, footer, part, 20).build()).active = model.dirty() && !model.busy();
         addRenderableWidget(Button.builder(Component.translatable(model.startPending() ? "screen.veiled.setup.retry_start" : "screen.veiled.match_setup.start"), ignored -> {
             var room = ClientRoomState.view();
-            long unready = room == null || room.mode() != WaitingMode.PRIVATE_ROOM ? 0
-                : room.players().stream().filter(p -> p.included() && p.online() && !p.ready()).count();
-            if (unready > 0 && !model.startPending()) minecraft.gui.setScreen(new SetupConfirmScreen(this,
-                Component.translatable("screen.veiled.room.start_unready", unready), model::start));
-            else model.start();
+            var unready = room == null || room.mode() != WaitingMode.PRIVATE_ROOM ? List.<String>of()
+                : room.players().stream().filter(p -> p.included() && p.online() && !p.ready()).map(RoomPlayerView::name).toList();
+            var offline = room == null || room.mode() != WaitingMode.PRIVATE_ROOM ? List.<String>of()
+                : room.players().stream().filter(p -> p.included() && !p.online()).map(RoomPlayerView::name).toList();
+            if ((!unready.isEmpty() || !offline.isEmpty()) && !model.startPending()) minecraft.gui.setScreen(new SetupConfirmScreen(this,
+                Component.translatable("screen.veiled.room.start_review",unready.isEmpty()?Component.translatable("command.veiled.none"):Component.literal(String.join(", ",unready)),
+                    offline.isEmpty()?Component.translatable("command.veiled.none"):Component.literal(String.join(", ",offline))), () -> model.start(room)));
+            else model.start(room);
             rebuildWidgets();
         }).bounds(left() + (part + 6) * 2, footer, part, 20).build()).active = model.startPending() || loaded && snapshot != null && snapshot.matchSetup().ready()
             && !model.dirty() && !model.busy();
@@ -144,7 +147,8 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
     }
     private void maps(SetupSnapshotPayload snapshot) {
         boolean pinned = ClientRoomState.view() != null && ClientRoomState.view().mode() == WaitingMode.PRIVATE_ROOM;
-        if (pinned) label(Component.translatable("error.veiled.setup.hosted_map_pinned"), 0xFFFFFF77);
+        if (pinned) action(Component.translatable("screen.veiled.dashboard.browse_maps"), () -> minecraft.gui.setScreen(
+            RoomNavigation.child(new net.methanium.veiled.client.hosting.HostCatalogueScreen(this, true))));
         action(Component.translatable("screen.veiled.dashboard.browse_maps"), () -> minecraft.gui.setScreen(RoomNavigation.child(new PublishedCartographyScreen(this))));
         for (var map : snapshot.matchSetup().maps()) {
             var button = action(Component.literal(map.displayName()).append(map.id().equals(model.mapId()) ? " ✓" : ""), () -> {

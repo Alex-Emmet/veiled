@@ -15,9 +15,9 @@ public final class ManagedHostBootstrap {
     private ManagedHostBootstrap() {}
     public static void prepare(MinecraftServer server, HostedServerContext context) {
         try {
-            MapRelease release = StrictJson.decode(StrictJson.read(context.storage().installedPackages()
+            MapRelease release = VersionedCatalogueJson.decodeRelease(StrictJson.read(context.storage().installedPackages()
                 .resolveSibling(context.storage().installedPackages().getFileName() + "-receipts")
-                .resolve(context.selectedMap().archiveSha256() + ".json"), 128 * 1024), MapRelease.class);
+                .resolve(context.selectedMap().archiveSha256() + ".json"), 128 * 1024));
             for (String stem : release.compatibility().requiredStemIds()) {
                 if (!server.registryAccess().lookupOrThrow(Registries.LEVEL_STEM).containsKey(Identifier.parse(stem))) {
                     throw new IllegalStateException("Required map stem is missing: " + stem);

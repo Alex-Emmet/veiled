@@ -23,6 +23,24 @@ public final class VeiledClientNetworking {
     private VeiledClientNetworking() {}
 
     public static void register() {
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.HostedMapProgressPayload.TYPE,(p,c) -> c.client().execute(() -> net.methanium.veiled.client.hosting.ClientHostedMapProgress.receive(p)));
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.PanoramaProtocol.Status.TYPE,(p,c) -> c.client().execute(() -> net.methanium.veiled.client.panorama.ClientPanoramas.status(p)));
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.PanoramaProtocol.Info.TYPE,(p,c) -> c.client().execute(() -> net.methanium.veiled.client.panorama.ClientPanoramas.info(p)));
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.PanoramaProtocol.Chunk.TYPE,(p,c) -> c.client().execute(() -> net.methanium.veiled.client.panorama.ClientPanoramas.chunk(p)));
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.SelectHostedMapPayload.Result.TYPE,
+            (p, c) -> c.client().execute(() -> {
+                var room = ClientRoomState.view();
+                if (room == null || !room.roomEpoch().equals(p.result().roomEpoch())) return;
+                if (c.client().gui.screen() instanceof net.methanium.veiled.client.hosting.HostCatalogueScreen screen)
+                    screen.selectionResult(p.result());
+                else if (!p.result().errorKey().isEmpty()) net.methanium.veiled.client.hud.ClientUiState.showPopup(
+                    Component.translatable(p.result().errorKey()), 100);
+            }));
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.RoomReadyResultPayload.TYPE,
+            (p,c) -> c.client().execute(() -> {
+                ClientRoomState.readyResult(p);
+                if (c.client().gui.screen() instanceof net.methanium.veiled.client.screen.LiveVeiledScreen screen) screen.refreshFromView();
+            }));
         ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.match.StartMatchResultPayload.TYPE,
             (p, c) -> c.client().execute(() -> net.methanium.veiled.client.screen.SetupDashboardModel.startResult(p.result())));
         ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.SetupPreviewProtocol.Result.TYPE,

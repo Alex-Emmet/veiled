@@ -28,13 +28,28 @@ final class SetupApplicationService {
                 manager.configuration.waitingConfigRevision(), "error.veiled.setup.operation_reused");
         Status status = Status.APPLIED; String error = "";
         List<String> arguments=List.of();
-        try { manager.startGame(actor.getUUID(), command.expectedSetupRevision()); }
+        try {
+            if (manager.installedSources()) {
+                var room=manager.roomPresence.view(actor);
+                var unready=room.players().stream().filter(player -> player.included() && player.online() && !player.ready())
+                    .map(net.methanium.veiled.network.view.RoomPlayerView::playerId).collect(java.util.stream.Collectors.toSet());
+                var offline=room.players().stream().filter(player -> player.included() && !player.online())
+                    .map(net.methanium.veiled.network.view.RoomPlayerView::playerId).collect(java.util.stream.Collectors.toSet());
+                if (command.expectedConfigRevision()!=room.configRevision() || !room.readyToken().equals(command.reviewedContext())
+                        || !unready.equals(command.acknowledgedUnreadyPlayers()) || !offline.equals(command.acknowledgedOfflineReservations()))
+                    throw VeiledOperationException.translated("error.veiled.setup.review_start");
+            }
+            manager.startGame(actor.getUUID(), command.expectedSetupRevision());
+        }
         catch (VeiledOperationException failure) {
             status = manager.isWaitingOperational() ? Status.INVALID : Status.NOT_WAITING;
             error = failure.translationKey().orElse("error.veiled.match.start_blocked");
             arguments=failure.translationArguments();
             if (!failure.details().isEmpty()) {
                 var issue=failure.details().getFirst(); error=issue.translationKey(); arguments=issue.arguments();
+            }
+            if (failure instanceof GameRuleException rule && rule.code().equals("CONFIGURATION_STALE")) {
+                status=Status.CONFLICT; error="error.veiled.setup.conflict";
             }
         } catch (RuntimeException failure) {
             net.methanium.veiled.Veiled.LOGGER.error("Unexpected start failure for operation {}", command.operationId(), failure);
@@ -88,7 +103,7 @@ final class SetupApplicationService {
             var rules = List.<net.methanium.veiled.network.view.PublicRoleRuleView>of();
             if (candidate.mapId() != null) {
                 settings = manager.configuration.gameSettingsView(candidate, count);
-                var effective = manager.configuration.resolveGameConfig(manager.maps.require(candidate.mapId()), candidate.gameOverrides());
+                var effective = manager.configuration.resolveGameConfig(manager.requireMatchMap(candidate.mapId()), candidate.gameOverrides());
                 var parameters = net.methanium.veiled.game.MatchParameters.resolveRoleRules(effective, configuration);
                 rules = net.methanium.veiled.game.core.CoreRolePublicRules.resolve(parameters);
                 publicSettings = net.methanium.veiled.network.PublicMatchSettingsProjector.project(

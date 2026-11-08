@@ -17,7 +17,7 @@ final class ReferenceProtocolFixture {
             match == null ? RoomStage.WAITING : RoomStage.MATCH_ACTIVE,
             match == null ? PlayerSurface.PUBLIC_LOBBY : PlayerSurface.ACTIVE_PARTICIPANT,
             connected.capabilities(), connected.configRevision(), connected.editorContextRevision(), connected.rosterRevision(), connected.publicRulesRevision(),
-            connected.players(), connected.startStatus(), match, result));
+            connected.players(), connected.startStatus(), match, result,connected.waitingCycle(),connected.selectionRevision()));
         var previous = ClientBookReferenceState.documentForMatch(scope);
         long revision = previous == null ? 0 : previous.revision() + 1;
         ClientBookReferenceState.update(new BookReferencePayload(new PublicReferenceDocument(new ReferenceKey(epoch, scope),

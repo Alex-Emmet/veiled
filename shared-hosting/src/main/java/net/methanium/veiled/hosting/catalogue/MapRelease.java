@@ -3,8 +3,14 @@ package net.methanium.veiled.hosting.catalogue;
 import java.util.Objects;
 
 public record MapRelease(String releaseId, String displayName, String description, int capacity,
-        InstalledMapSelection selection, long archiveBytes, MapCompatibility compatibility, PackageFile preview) {
+        InstalledMapSelection selection, long archiveBytes, MapCompatibility compatibility, PackageFile preview,
+        PanoramaDescriptor panorama, int wireVersion) {
+    public MapRelease(String releaseId, String displayName, String description, int capacity, InstalledMapSelection selection,
+            long archiveBytes, MapCompatibility compatibility, PackageFile preview) {
+        this(releaseId, displayName, description, capacity, selection, archiveBytes, compatibility, preview, null, 1);
+    }
     public MapRelease {
+        if (wireVersion != 1 && wireVersion != 2 || wireVersion == 1 && panorama != null) throw new IllegalArgumentException("Invalid release version");
         PackagePaths.requireId(releaseId);
         Objects.requireNonNull(selection);
         Objects.requireNonNull(compatibility);

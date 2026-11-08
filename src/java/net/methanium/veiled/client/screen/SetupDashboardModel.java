@@ -35,11 +35,16 @@ public final class SetupDashboardModel {
     public static void tick() { if (instance != null) instance.previewIfDue(); }
     public boolean busy() { return pendingStart != null || ClientSetupOperations.pending(); }
     public boolean startPending() { return pendingStart != null; }
-    public void start() {
+    public void start(RoomView reviewed) {
         if (pendingStart != null) { ClientPlayNetworking.send(pendingStart); return; }
         var snapshot = ClientSetupSnapshotState.current();
         if (dirty() || busy() || snapshot == null || !snapshot.matchSetup().ready()) return;
-        pendingStart = new net.methanium.veiled.network.payload.match.StartMatchPayload(epoch, UUID.randomUUID(), snapshot.revision());
+        var unready=reviewed==null?Set.<UUID>of():reviewed.players().stream().filter(player -> player.included() && player.online() && !player.ready())
+            .map(RoomPlayerView::playerId).collect(java.util.stream.Collectors.toSet());
+        var offline=reviewed==null?Set.<UUID>of():reviewed.players().stream().filter(player -> player.included() && !player.online())
+            .map(RoomPlayerView::playerId).collect(java.util.stream.Collectors.toSet());
+        pendingStart = new net.methanium.veiled.network.payload.match.StartMatchPayload(epoch, UUID.randomUUID(), snapshot.revision(),
+            reviewed==null?snapshot.configRevision():reviewed.configRevision(),reviewed==null?null:reviewed.readyToken(),unready,offline);
         ClientPlayNetworking.send(pendingStart); generation++;
     }
     public static void startResult(SetupApplyResultPayload result) {

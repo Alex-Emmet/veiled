@@ -79,6 +79,7 @@ final class WaitingConfigurationCoordinator {
     private int publishedLobbyPlayerCount = -1;
     private long lastLobbyPresenceTick = Long.MIN_VALUE;
     private long waitingConfigRevision;
+    private boolean rosterAdaptationPending;
     private record SetupSnapshotInputs(long configRevision, long editorRevision, long rosterRevision,
             MatchSetupView match, RosterSetupView roster, GameSettingsView settings,
             List<net.methanium.veiled.network.view.MatchPresetOptionView> presets, boolean presetLoadFailed) {}
@@ -146,12 +147,17 @@ final class WaitingConfigurationCoordinator {
     }
 
     long waitingConfigRevision() { return waitingConfigRevision; }
+    void restoreHostedRevision(long revision) { waitingConfigRevision = revision; }
+    void adoptHostedSnapshot(net.methanium.veiled.server.hosting.HostedRoomStateStore.Snapshot snapshot) {
+        waitingConfig = snapshot.config(); waitingConfigRevision = snapshot.configRevision(); gameSettingsChanged();
+    }
 
     void commitWaitingConfig(WaitingConfig candidate) {
         manager.requireWaiting();
         if (candidate.equals(waitingConfig)) return;
         validateWaitingConfiguration(candidate);
-        manager.configStore.saveWaiting(candidate);
+        if (manager.hostedMaps == null) manager.configStore.saveWaiting(candidate);
+        else manager.hostedMaps.commit(candidate);
         waitingConfig = candidate;
         waitingConfigRevision++;
         gameSettingsChanged();
@@ -180,7 +186,7 @@ final class WaitingConfigurationCoordinator {
     private RoleRuleValues lobbyRoleRules(RosterConfiguration configuration) {
         RoleRuleValues rules = null;
         if (waitingConfig.mapId() != null) {
-            var map = manager.maps.get(waitingConfig.mapId());
+            var map = manager.matchMap(waitingConfig.mapId());
             if (map != null && map.kind() == net.methanium.veiled.map.MapKind.MATCH) {
                 var effective = GameConfigResolver.resolve(map.gameDefaults(), waitingConfig.gameOverrides());
                 if (GameConfigValidator.issues(effective).isEmpty())
@@ -299,7 +305,7 @@ final class WaitingConfigurationCoordinator {
             net.methanium.veiled.game.role.RosterConfiguration roster) {
         if (waitingConfig.mapId() == null) return List.of(unresolvedPublicRoleRule("map_unselected"));
         try {
-            GameConfig effective = GameConfigResolver.resolve(manager.maps.require(waitingConfig.mapId()).gameDefaults(),
+            GameConfig effective = GameConfigResolver.resolve(manager.requireMatchMap(waitingConfig.mapId()).gameDefaults(),
                 waitingConfig.gameOverrides());
             GameConfigValidator.validate(effective);
             var values = net.methanium.veiled.game.MatchParameters.resolveRoleRules(effective, roster);
@@ -386,7 +392,7 @@ final class WaitingConfigurationCoordinator {
     void selectMap(String id, boolean clearOverrides) {
         manager.requireWaiting();
         if (manager.mapAdmin.hasActiveSessionFor(id)) throw VeiledOperationException.translated("error.veiled.map.select_blocked_while_editing");
-        MapDefinition map = manager.maps.require(id);
+        MapDefinition map = manager.requireMatchMap(id);
         GameConfigOverrides next = clearOverrides ? GameConfigOverrides.none() : waitingConfig.gameOverrides();
         resolveGameConfig(map, next);
         WaitingConfig candidate = new WaitingConfig(id, waitingConfig.roster(), next);
@@ -419,6 +425,11 @@ final class WaitingConfigurationCoordinator {
 
     void onParticipantCountChanged(int previousCount, int newCount) {
         if (previousCount == newCount) return;
+        if (manager.hostedMaps != null && manager.hostedMaps.blocked()) { rosterAdaptationPending = true; return; }
+        adaptRoster(newCount);
+    }
+
+    private void adaptRoster(int newCount) {
         var roster = waitingConfig.roster();
         if (!roster.automaticallyAdapt() || roster.sourcePresetId() == null) return;
         var preset = manager.content.presets().get(roster.sourcePresetId());
@@ -427,6 +438,9 @@ final class WaitingConfigurationCoordinator {
 
     void reloadConfig() {
         manager.requireWaiting();
+        if (manager.hostedMaps != null) {
+            manager.hostedMaps.verifySnapshot(); manager.matchPresets.reload(); return;
+        }
         WaitingConfig loaded = manager.configStore.loadWaiting();
         validateWaitingConfiguration(loaded);
         manager.matchPresets.reload();
@@ -439,6 +453,7 @@ final class WaitingConfigurationCoordinator {
     void saveConfig() {
         manager.requireWaiting();
         validateWaitingConfiguration(waitingConfig);
+        if (manager.hostedMaps != null) { manager.hostedMaps.verifySnapshot(); return; }
         manager.configStore.saveWaiting(waitingConfig);
     }
 
@@ -460,7 +475,7 @@ final class WaitingConfigurationCoordinator {
         if (net.methanium.veiled.map.MapDefinitionMigration.isLegacyWorldReference(map)) {
             return net.methanium.veiled.world.WorldState.UNAVAILABLE;
         }
-        return manager.worldHost.templateState(map);
+        return manager.installedSources() ? net.methanium.veiled.world.WorldState.AVAILABLE : manager.worldHost.templateState(map);
     }
 
     net.methanium.veiled.map.MapCompatibilityReport analyzeMap(MapDefinition map, int playerCount) {
@@ -485,7 +500,7 @@ final class WaitingConfigurationCoordinator {
 
     GameConfig effectiveGameConfig() {
         if (waitingConfig.mapId() == null) throw new IllegalStateException("No map selected");
-        return resolveGameConfig(manager.maps.require(waitingConfig.mapId()), waitingConfig.gameOverrides());
+        return resolveGameConfig(manager.requireMatchMap(waitingConfig.mapId()), waitingConfig.gameOverrides());
     }
 
     net.methanium.veiled.network.view.GameSettingsView gameSettingsView() {
@@ -493,7 +508,7 @@ final class WaitingConfigurationCoordinator {
     }
 
     net.methanium.veiled.network.view.GameSettingsView gameSettingsView(WaitingConfig candidate, int playerCount) {
-        MapDefinition map = manager.maps.require(candidate.mapId());
+        MapDefinition map = manager.requireMatchMap(candidate.mapId());
         GameConfig defaults = map.gameDefaults();
         GameConfigOverrides overrides = candidate.gameOverrides();
         GameConfig effective = GameConfigResolver.resolve(defaults, overrides);
@@ -536,7 +551,7 @@ final class WaitingConfigurationCoordinator {
     SetupSnapshotPayload setupSnapshot(UUID requestId) {
         var match = matchSetupView();
         var roster = rosterSetupView();
-        var settings = waitingConfig.mapId() != null && manager.maps.get(waitingConfig.mapId()) != null
+        var settings = waitingConfig.mapId() != null && manager.matchMap(waitingConfig.mapId()) != null
             ? gameSettingsView() : null;
         int count = roster.playerCount();
         var presets = manager.matchPresets.all().stream()
@@ -562,7 +577,7 @@ final class WaitingConfigurationCoordinator {
 
         String targetMapId = preset.mapId() == null ? waitingConfig.mapId() : preset.mapId();
         if (targetMapId == null) return invalidPresetView(preset, "error.veiled.setup.no_map_selected", true);
-        MapDefinition targetMap = manager.maps.get(targetMapId);
+        MapDefinition targetMap = manager.matchMap(targetMapId);
         if (targetMap == null) return invalidPresetView(preset, "error.veiled.map.not_found", true);
 
         try {
@@ -574,7 +589,7 @@ final class WaitingConfigurationCoordinator {
             if (!compatibility.compatible())
                 return invalidPresetView(preset, "error.veiled.match_preset.invalid", true);
 
-            MapDefinition currentMap = waitingConfig.mapId() == null ? null : manager.maps.get(waitingConfig.mapId());
+            MapDefinition currentMap = waitingConfig.mapId() == null ? null : manager.matchMap(waitingConfig.mapId());
             GameConfig current = currentMap == null ? null : resolveGameConfig(currentMap, waitingConfig.gameOverrides());
             var proposedRoleValues = net.methanium.veiled.game.MatchParameters.resolveRoleRules(
                 proposed, roster.configuration()).values();
@@ -629,7 +644,7 @@ final class WaitingConfigurationCoordinator {
     }
 
     private void publishGameSettings(long tick) {
-        if (waitingConfig.mapId() == null || manager.maps.get(waitingConfig.mapId()) == null) return;
+        if (waitingConfig.mapId() == null || manager.matchMap(waitingConfig.mapId()) == null) return;
         var view = gameSettingsView();
         if (view.revision() == publishedSettingsRevision && !refreshDue(tick, lastSettingsPublicationTick)) return;
         if (broadcast(new net.methanium.veiled.network.payload.setup.GameSettingsPayload(view, false), true))
@@ -639,6 +654,10 @@ final class WaitingConfigurationCoordinator {
 
     void publishPendingConfiguration(long tick) {
         if (!manager.isWaitingOperational()) return;
+        if (rosterAdaptationPending && (manager.hostedMaps == null || !manager.hostedMaps.blocked())) {
+            rosterAdaptationPending = false;
+            adaptRoster(manager.connections.waitingParticipants().size());
+        }
         boolean periodicRefresh = refreshDue(tick, lastWaitingProjectionTick);
         if (!waitingProjectionsDirty && !periodicRefresh) return;
         waitingProjectionsDirty = false;
@@ -671,7 +690,7 @@ final class WaitingConfigurationCoordinator {
         // Invalid effective values must be reported, rather than aborting projection of every map option.
         GameConfig effective = GameConfigResolver.resolve(map.gameDefaults(), waitingConfig.gameOverrides());
         issues.addAll(cachedCompatibility(map, playerCount, effective, mapWorldState(map)).validation().issues());
-        if (!manager.worldHost.hasCompiledAcoustics(map)) issues.add(new ValidationIssue(
+        if (!manager.installedSources() && !manager.worldHost.hasCompiledAcoustics(map)) issues.add(new ValidationIssue(
             IssueSeverity.ERROR, "map.acoustic.missing", "map", List.of(map.id(), Long.toString(map.artifactRevision()))));
         return List.copyOf(issues);
     }
@@ -710,14 +729,14 @@ final class WaitingConfigurationCoordinator {
     }
 
     private MatchSetupView buildMatchSetupView(long revision) {
-        compatibilityCache.keySet().removeIf(id -> manager.maps.get(id) == null);
+        compatibilityCache.keySet().removeIf(id -> manager.matchMap(id) == null);
         int playerCount = manager.connections.waitingParticipants().size();
         var roster = waitingConfig.roster().configuration();
         var counts = roster.publicCounts();
         var summary = new MatchSetupRosterView(waitingConfig.roster().sourcePresetId(), playerCount,
             counts.villagers(), counts.burdeners(), counts.accomplices(), counts.instigators(), counts.neutrals(),
             roster.possibleRoleIds().size(), validateRosterConfiguration(roster, playerCount).issues().isEmpty());
-        var maps = manager.maps.all().stream()
+        var maps = manager.matchMaps().stream()
             .filter(map -> map.kind() == net.methanium.veiled.map.MapKind.MATCH)
             .sorted(java.util.Comparator.comparing(MapDefinition::displayName, String.CASE_INSENSITIVE_ORDER))
             .map(map -> {
@@ -740,7 +759,7 @@ final class WaitingConfigurationCoordinator {
         var participants = manager.waitingPlayerStatuses().stream().map(player ->
             new net.methanium.veiled.network.view.LobbyParticipantView(player.playerId(), player.name(),
                 player.state(), player.online(), player.included())).toList();
-        var selectedMap = waitingConfig.mapId() == null ? null : manager.maps.get(waitingConfig.mapId());
+        var selectedMap = waitingConfig.mapId() == null ? null : manager.matchMap(waitingConfig.mapId());
         var defaultLocator = selectedMap == null ? net.methanium.veiled.config.LocatorBarMode.DOTS
             : selectedMap.gameDefaults().locatorBarMode();
         var locatorOverride = waitingConfig.gameOverrides().locatorBarMode();
@@ -775,12 +794,13 @@ final class WaitingConfigurationCoordinator {
 
     void validateWaitingConfiguration(WaitingConfig candidate) {
         ConfigValidator.validate(candidate);
-        if (manager.installedSources() && !manager.hostedMapId().equals(candidate.mapId())) {
+        if (manager.installedSources() && !java.util.Objects.equals(manager.hostedMapId(), candidate.mapId())) {
             throw VeiledOperationException.translated("error.veiled.setup.hosted_map_pinned");
         }
         if (candidate.mapId() != null) {
-            MapDefinition map = manager.maps.require(candidate.mapId());
-            resolveGameConfig(map, candidate.gameOverrides());
+            MapDefinition map = manager.matchMap(candidate.mapId());
+            if (map != null) resolveGameConfig(map, candidate.gameOverrides());
+            else if (!manager.installedSources()) manager.requireMatchMap(candidate.mapId());
         }
         for (String roleId : candidate.roster().configuration().possibleRoleIds()) manager.content.role(roleId);
     }
@@ -789,7 +809,7 @@ final class WaitingConfigurationCoordinator {
         ConfigValidator.validate(candidate);
         for (String roleId : candidate.roster().configuration().possibleRoleIds()) manager.content.role(roleId);
         if (candidate.mapId() == null) return;
-        MapDefinition map = manager.maps.get(candidate.mapId());
+        MapDefinition map = manager.matchMap(candidate.mapId());
         if (map == null) {
             net.methanium.veiled.Veiled.LOGGER.warn(
                 "Saved map selection '{}' is unavailable. The selection is being retained.", candidate.mapId());
@@ -842,7 +862,7 @@ final class WaitingConfigurationCoordinator {
     private void saveGameOverrides(GameConfigOverrides next) {
         manager.requireWaiting();
         requireSelectedMapDefaultsStable();
-        resolveGameConfig(manager.maps.require(waitingConfig.mapId()), next);
+        resolveGameConfig(manager.requireMatchMap(waitingConfig.mapId()), next);
         WaitingConfig candidate = waitingConfig.withGameOverrides(next);
         commitWaitingConfig(candidate);
     }
@@ -851,7 +871,7 @@ final class WaitingConfigurationCoordinator {
         manager.requireWaiting();
         requireSelectedMapDefaultsStable();
         GameConfigOverrides next = GameConfigOverrides.none();
-        resolveGameConfig(manager.maps.require(waitingConfig.mapId()), next);
+        resolveGameConfig(manager.requireMatchMap(waitingConfig.mapId()), next);
         WaitingConfig candidate = waitingConfig.withGameOverrides(next);
         commitWaitingConfig(candidate);
     }

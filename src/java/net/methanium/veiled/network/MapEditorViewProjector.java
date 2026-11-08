@@ -48,7 +48,7 @@ public final class MapEditorViewProjector {
                 ? net.methanium.veiled.network.view.CartographyEditorSummary.unavailable()
                 : new net.methanium.veiled.network.view.CartographyEditorSummary(true, map.cartography().basePageId(),
                     map.cartography().pages().stream().map(page -> new net.methanium.veiled.network.view.MapPageSummary(page.id(), page.displayName())).toList(),
-                    status.cartographyRevision(), unpublishedCartography, status.canUndoCartography(), status.canRedoCartography()), map.kind(), map.spatial());
+                    status.cartographyRevision(), unpublishedCartography, status.canUndoCartography(), status.canRedoCartography()), map.kind(), map.spatial(), map.panorama());
     }
 
     private static MapEditorRegionView region(PositionRegion value) {

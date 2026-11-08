@@ -17,6 +17,15 @@ public final class MapJson {
 
     public static Gson create() {
         return new GsonBuilder().registerTypeAdapter(MapElement.class, new MapElementAdapter())
+            .registerTypeAdapter(net.methanium.veiled.hosting.catalogue.MapPanoramaRef.class,
+                (JsonDeserializer<net.methanium.veiled.hosting.catalogue.MapPanoramaRef>) (json, type, context) -> {
+                    try {
+                        return net.methanium.veiled.hosting.catalogue.StrictJson.decode(json.getAsJsonObject(),
+                            net.methanium.veiled.hosting.catalogue.MapPanoramaRef.class);
+                    } catch (java.io.IOException | IllegalStateException invalid) {
+                        throw new JsonParseException("Invalid panorama reference", invalid);
+                    }
+                })
             .registerTypeAdapter(PlayArea.class, new PlayAreaAdapter())
             .registerTypeAdapter(net.methanium.veiled.map.cartography.PixelTile.class, new net.methanium.veiled.map.cartography.PixelTileAdapter())
             .registerTypeAdapter(MapPoint.class, (JsonDeserializer<MapPoint>) (json, type, context) -> {

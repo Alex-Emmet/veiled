@@ -16,6 +16,10 @@ public interface WorldHost {
     }
     default void tick() {}
     default void shutdown() {}
+    default CompletableFuture<RuntimeMap> createMatchWorldAsync(ResolvedMatchSource source, MatchId matchId) {
+        source.close();
+        return CompletableFuture.failedFuture(new UnsupportedOperationException("Release-bound world creation is unavailable"));
+    }
     default PreparationTimeouts preparationTimeouts() { return VeiledWorldConfig.DEFAULT_TIMEOUTS; }
     default PreparationLimits preparationLimits() { return PreparationLimits.DEFAULT; }
     default boolean hasCompiledAcoustics(MapDefinition map) { return false; }

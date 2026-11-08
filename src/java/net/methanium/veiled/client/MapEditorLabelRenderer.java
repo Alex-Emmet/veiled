@@ -19,6 +19,7 @@ public final class MapEditorLabelRenderer {
     }
 
     private static void render(LevelRenderContext context) {
+        if(net.methanium.veiled.client.panorama.minecraft.MinecraftPanoramaCapture.view()!=null)return;
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.level == null) return;
         MapEditorView view = ClientMapEditorState.view();

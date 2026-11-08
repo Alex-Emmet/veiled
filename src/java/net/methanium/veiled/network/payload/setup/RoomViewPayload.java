@@ -29,6 +29,7 @@ public record RoomViewPayload(RoomView view) implements CustomPacketPayload {
             buf.writeBoolean(c.startMatch()); buf.writeBoolean(c.manageSharing());
             buf.writeVarLong(v.configRevision()); buf.writeVarLong(v.editorContextRevision()); buf.writeVarLong(v.rosterRevision());
             buf.writeVarLong(v.publicRulesRevision());
+            buf.writeVarLong(v.waitingCycle()); buf.writeVarLong(v.selectionRevision());
             buf.writeVarInt(v.players().size());
             for (var p : v.players()) {
                 buf.writeUUID(p.playerId()); buf.writeUtf(p.name(), 64);
@@ -60,6 +61,7 @@ public record RoomViewPayload(RoomView view) implements CustomPacketPayload {
             var capabilities = new SetupCapabilities(buf.readBoolean(), buf.readBoolean(), buf.readBoolean(), buf.readBoolean());
             long config = revision(buf), editor = revision(buf), roster = revision(buf);
             long rules = revision(buf);
+            long cycle=revision(buf), selection=revision(buf);
             int count = count(buf, 4096);
             var players = new ArrayList<RoomPlayerView>(count);
             for (int i = 0; i < count; i++) {
@@ -74,7 +76,7 @@ public record RoomViewPayload(RoomView view) implements CustomPacketPayload {
             var keys = new ArrayList<String>(reasons);
             for (int i = 0; i < reasons; i++) keys.add(buf.readUtf(256));
             return new RoomViewPayload(new RoomView(epoch, revision, mode, stage, surface, capabilities, config,
-                editor, roster, rules, players, new RoomStartStatus(ready, keys), readId(buf), readId(buf)));
+                editor, roster, rules, players, new RoomStartStatus(ready, keys), readId(buf), readId(buf),cycle,selection));
         });
 
     private static long revision(RegistryFriendlyByteBuf buf) {

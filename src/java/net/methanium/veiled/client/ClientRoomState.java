@@ -5,6 +5,7 @@ import net.methanium.veiled.network.view.RoomView;
 public final class ClientRoomState {
     private static volatile RoomView view;
     private static volatile long generation;
+    private static net.methanium.veiled.network.payload.setup.SetRoomReadyPayload pendingReady;
     private ClientRoomState() {}
     public static RoomView view() { return view; }
     public static long generation() { return generation; }
@@ -15,5 +16,18 @@ public final class ClientRoomState {
         if (!incoming.capabilities().editSetup()) ClientSetupSnapshotState.clear();
         return true;
     }
-    public static void clear() { view = null; generation++; }
+    public static boolean readyPending() { return pendingReady!=null; }
+    public static void setReady(boolean ready) {
+        if (view==null) return;
+        if (pendingReady==null) pendingReady=new net.methanium.veiled.network.payload.setup.SetRoomReadyPayload(view.readyToken(),ready);
+        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(pendingReady);
+    }
+    public static void readyResult(net.methanium.veiled.network.payload.setup.RoomReadyResultPayload result) {
+        if (view==null || pendingReady==null || !view.roomEpoch().equals(result.current().roomEpoch()) || !pendingReady.operationId().equals(result.operationId())) return;
+        pendingReady=null;
+        if (result.status()!=net.methanium.veiled.network.payload.setup.RoomReadyResultPayload.Status.ACCEPTED)
+            net.methanium.veiled.client.hud.ClientUiState.showPopup(net.minecraft.network.chat.Component.translatable(
+                "screen.veiled.room.ready_result."+result.status().name().toLowerCase(java.util.Locale.ROOT)),100);
+    }
+    public static void clear() { view = null; pendingReady=null; generation++; }
 }

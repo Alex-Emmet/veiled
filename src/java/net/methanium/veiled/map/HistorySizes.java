@@ -19,6 +19,7 @@ final class HistorySizes {
             bytes += 256L + (location.id().length() + location.labelKey().length()) * 2L;
         }
         for (var volume : state.spatial().triggerVolumes()) bytes += 128L + volume.id().length() * 2L;
+        if (state.panorama() != null) bytes += 48L + state.panorama().contentDigest().length() * 2L;
         return bytes + cartography(state.cartography());
     }
 

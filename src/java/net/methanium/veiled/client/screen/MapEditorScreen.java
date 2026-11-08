@@ -26,6 +26,7 @@ public final class MapEditorScreen extends Screen {
     private Button applyVertical;
     private EditBox displayName;
     private long revision;
+    private boolean panoramaBusy;
     private java.util.UUID sessionId;
     private String settingQuery = "";
     private EditBox settingSearch;
@@ -81,6 +82,7 @@ public final class MapEditorScreen extends Screen {
         sessionId = view.sessionId();
         if (view.kind() == net.methanium.veiled.map.MapKind.LOBBY && activeTab == MapEditorTab.ORDERING) activeTab = MapEditorTab.LOCATIONS;
         revision = view.viewRevision();
+        panoramaBusy=net.methanium.veiled.client.panorama.ClientPanoramas.busy();
         int index = 0;
         EditorTarget selectedTarget = ClientMapEditorState.selectedTarget();
         for (int i = 0; i < choices.size(); i++) {
@@ -159,7 +161,17 @@ public final class MapEditorScreen extends Screen {
         addRenderableWidget(Button.builder(Component.translatable(view.cartography().configured()
             ? "screen.veiled.cartography.open_editor" : "screen.veiled.cartography.create"), ignored ->
                 minecraft.gui.setScreen(ClientMapEditorState.cartographyPanel(this))).bounds(x, y, 300, 20).build());
-        return y + 26;
+        y+=26;
+        addRenderableWidget(Button.builder(Component.translatable(view.panorama()==null?"panorama.veiled.capture":"panorama.veiled.retake"),ignored -> {
+            net.methanium.veiled.client.panorama.ClientPanoramas.edit(net.methanium.veiled.network.payload.setup.PanoramaProtocol.Action.BEGIN,minecraft.player.getYRot());
+            minecraft.gui.setScreen(new net.methanium.veiled.client.panorama.PanoramaCaptureScreen(this));
+        }).bounds(x,y,300,20).build()).active=!net.methanium.veiled.client.panorama.ClientPanoramas.busy();y+=26;
+        addRenderableWidget(Button.builder(Component.translatable("panorama.veiled.preview"),ignored -> minecraft.gui.setScreen(
+            new net.methanium.veiled.client.panorama.PanoramaPreviewScreen(this,view.panorama(),true))).bounds(x,y,145,20).build()).active=view.panorama()!=null;
+        addRenderableWidget(Button.builder(Component.translatable("panorama.veiled.remove"),ignored ->
+            net.methanium.veiled.client.panorama.ClientPanoramas.edit(net.methanium.veiled.network.payload.setup.PanoramaProtocol.Action.REMOVE,0))
+            .bounds(x+155,y,145,20).build()).active=view.panorama()!=null && !net.methanium.veiled.client.panorama.ClientPanoramas.busy();
+        return y+26;
     }
 
     private int buildLocationNavigation(MapEditorView view, Choice selected, int x, int y) {
@@ -726,7 +738,8 @@ public final class MapEditorScreen extends Screen {
 
     @Override public void tick() {
         if (ClientMapEditorState.view() == null) { onClose(); return; }
-        else if (!ClientMapEditorState.view().sessionId().equals(sessionId) || ClientMapEditorState.view().viewRevision() != revision) refresh();
+        else if (!ClientMapEditorState.view().sessionId().equals(sessionId) || ClientMapEditorState.view().viewRevision() != revision
+                || panoramaBusy!=net.methanium.veiled.client.panorama.ClientPanoramas.busy()) refresh();
         if (applyVertical != null) applyVertical.active = validVerticalBounds() && !ClientMapEditorState.view().saving()
             && !fields.conflicted("minY") && !fields.conflicted("maxY");
     }

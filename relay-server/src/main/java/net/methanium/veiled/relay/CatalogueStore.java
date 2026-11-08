@@ -17,7 +17,7 @@ public final class CatalogueStore {
         var result = new ArrayList<MapRelease>();
         try (var paths = Files.list(directory)) {
             for (Path path : paths.filter(file -> file.getFileName().toString().matches("[a-z0-9_-]+\\.json")).sorted().toList()) {
-                var release = StrictJson.decode(StrictJson.read(path, 128 * 1024), MapRelease.class);
+                var release = VersionedCatalogueJson.decodeRelease(StrictJson.read(path, 128 * 1024));
                 if (!path.getFileName().toString().equals(release.releaseId() + ".json")) throw new IOException("Release identity mismatch");
                 result.add(release);
                 if (result.size() > 10_000) throw new IOException("Catalogue count limit");
@@ -31,6 +31,7 @@ public final class CatalogueStore {
             case "map-releases" -> root.resolve("releases").resolve(PackagePaths.requireId(identity) + ".json");
             case "map-packages" -> root.resolve("packages").resolve(PackagePaths.requireHash(identity));
             case "map-previews" -> root.resolve("previews").resolve(PackagePaths.requireHash(identity));
+            case "map-media" -> root.resolve("media").resolve(PackagePaths.requireHash(identity));
             default -> throw new IllegalArgumentException("Unknown catalogue object");
         };
     }
@@ -45,20 +46,26 @@ public final class CatalogueStore {
     }
 
     private void importLocked(Path directory) throws IOException {
-        var release = StrictJson.decode(StrictJson.read(directory.resolve("release.json"), 128 * 1024), MapRelease.class);
+        var release = VersionedCatalogueJson.decodeRelease(StrictJson.read(directory.resolve("release.json"), 128 * 1024));
         Path staging = Files.createTempDirectory(root, ".import-");
         try {
             Path archive = staging.resolve("package.zip");
             Files.copy(directory.resolve("package.zip"), archive);
             Path payload = Files.createDirectory(staging.resolve("validated"));
             var manifest = PackageArchive.extract(archive, payload, release, PackageLimits.DEFAULT, () -> false);
+            if (manifest.panorama() != null) {
+                var descriptor = manifest.panorama();
+                var media = PanoramaManifestCodec.decode(Files.readAllBytes(payload.resolve(descriptor.manifest().path())));
+                for (var face : media.faces()) putImmutable(payload.resolve(descriptor.root() + face.path()), object("map-media", face.sha256()));
+                putImmutable(payload.resolve(descriptor.manifest().path()), object("map-media", descriptor.reference().contentDigest()));
+            }
             if (release.preview() != null) {
                 if (manifest.preview() == null) throw new IOException("Missing preview metadata");
                 putImmutable(payload.resolve(release.preview().path()), object("map-previews", release.preview().sha256()));
             }
             putImmutable(archive, object("map-packages", release.selection().archiveSha256()));
             Path descriptor = staging.resolve("release.json");
-            Files.writeString(descriptor, StrictJson.GSON.toJson(release));
+            Files.writeString(descriptor, StrictJson.GSON.toJson(VersionedCatalogueJson.releaseJson(release)));
             // Publishing the descriptor last makes only complete releases visible to readers.
             putImmutable(descriptor, object("map-releases", release.releaseId()));
         } finally { deleteTree(staging); }

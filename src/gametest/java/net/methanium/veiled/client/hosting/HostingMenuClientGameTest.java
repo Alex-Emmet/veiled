@@ -34,6 +34,23 @@ public final class HostingMenuClientGameTest implements FabricClientGameTest {
             context.waitTicks(20);
             context.runOnClient(client -> {
                 requirePrivateDisabled(title);
+                var catalogue=new HostCatalogueScreen(title);
+                client.gui.setScreen(catalogue);
+                for (int policy=0;policy<3;policy++) {
+                    for (var size:List.of(new int[]{854,480},new int[]{640,360},new int[]{426,240})) {
+                        catalogue.resize(size[0],size[1]);
+                        var explanation=Screens.getWidgets(catalogue).stream().filter(MultiLineTextWidget.class::isInstance).findFirst().orElseThrow();
+                        var verify=Screens.getWidgets(catalogue).stream().filter(widget -> widget.getMessage().getContents() instanceof TranslatableContents text
+                            && text.getKey().equals("hosting.veiled.repair")).findFirst().orElseThrow();
+                        if (explanation.getY()<verify.getY()+verify.getHeight()+8 || explanation.getY()+explanation.getHeight()>catalogue.height-48)
+                            throw new AssertionError("Admission explanation overlaps Verify or the status footer");
+                    }
+                    var picker=Screens.getWidgets(catalogue).stream().filter(widget -> widget instanceof Button && widget.getMessage().getContents() instanceof TranslatableContents text
+                        && text.getKey().startsWith("hosting.veiled.policy.")).findFirst().orElseThrow();
+                    catalogue.mouseClicked(new net.minecraft.client.input.MouseButtonEvent(picker.getX()+picker.getWidth()/2,picker.getY()+picker.getHeight()/2,
+                        new net.minecraft.client.input.MouseButtonInfo(0,0)),false);
+                }
+                client.gui.setScreen(title);
                 code(title).setValue("");
                 var page=new MapPage("base","Preview",64,64,new MapProjection(0,0,0,0,1,1),new MapDrawing(PixelLayer.empty(),List.of()),List.of(),List.of());
                 var document=new CartographyDefinition("base",false,CartographyDefinition.PageFallback.BASE_PAGE,List.of(page));

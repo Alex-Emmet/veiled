@@ -21,10 +21,10 @@ final class RoomPresenceScreen extends VeiledSubScreen {
         var room = ClientRoomState.view();
         if (room != null && minecraft.player != null) {
             var own = room.players().stream().filter(p -> p.playerId().equals(minecraft.player.getUUID())).findFirst().orElse(null);
-            if (own != null) addRenderableWidget(Button.builder(Component.translatable(own.ready() ? "screen.veiled.room.not_ready" : "screen.veiled.room.ready"), ignored ->
-                net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(new net.methanium.veiled.network.payload.setup.SetRoomReadyPayload(
-                    new net.methanium.veiled.network.view.ReadyToken(room.roomEpoch(), room.publicRulesRevision(), room.rosterRevision()), !own.ready())))
-                .bounds(width / 2 - 70, 22, 140, 20).build());
+            if (own != null) addRenderableWidget(Button.builder(Component.translatable(ClientRoomState.readyPending()?"screen.veiled.room.retry_ready":own.ready() ? "screen.veiled.room.not_ready" : "screen.veiled.room.ready"), ignored ->
+                { ClientRoomState.setReady(!own.ready()); rebuildWidgets(); })
+                .bounds(width / 2 - 70, 22, 140, 20).build()).active=own.included() && own.online() && own.waitingVoice()
+                    && room.stage()==net.methanium.veiled.network.view.RoomStage.WAITING;
         }
         addRenderableWidget(Button.builder(Component.literal("<"), ignored -> { page = Math.max(0, page - 1); rebuildWidgets(); }).bounds(8, height - 26, 24, 20).build());
         addRenderableWidget(Button.builder(Component.literal(">"), ignored -> { page++; rebuildWidgets(); }).bounds(width - 32, height - 26, 24, 20).build());

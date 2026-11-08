@@ -76,3 +76,6 @@ replay_*.log
 /veiled-worlds/runtime/
 /veiled-worlds/gametest/
 /veiled-worlds/acoustics/
+/media/panoramas/
+/media/panorama-uploads/
+/veiled-hosting/panorama-cache/

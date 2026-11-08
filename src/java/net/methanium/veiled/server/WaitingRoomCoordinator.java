@@ -20,23 +20,37 @@ final class WaitingRoomCoordinator {
     private long rosterRevision, editorRevision, roomRevision;
     private long publicRulesRevision, lastDocumentRevision = -1;
     private String rulesMap;
+    private long waitingCycle,selectionRevision,selectedMetadata=-1;
+    private net.methanium.veiled.hosting.catalogue.InstalledMapSelection selectedRelease;
+    private boolean consumedReadiness;
     private final Map<UUID, ReadyToken> readiness = new HashMap<>();
-    void setReady(ServerPlayer actor, net.methanium.veiled.network.payload.setup.SetRoomReadyPayload request) {
+    net.methanium.veiled.network.payload.setup.RoomReadyResultPayload setReady(ServerPlayer actor, net.methanium.veiled.network.payload.setup.SetRoomReadyPayload request) {
         refreshContext();
-        var current = new ReadyToken(epoch, publicRulesRevision, rosterRevision);
-        if (!manager.isWaitingOperational() || !request.token().equals(current)) return;
+        var current = currentReadyToken();
+        var status=net.methanium.veiled.network.payload.setup.RoomReadyResultPayload.Status.ACCEPTED;
+        if (!request.token().equals(current)) status=net.methanium.veiled.network.payload.setup.RoomReadyResultPayload.Status.CONTEXT_CHANGED;
+        else if (!manager.isWaitingOperational() || consumedReadiness || manager.server.getPlayerList().getPlayer(actor.getUUID())!=actor
+                || !((net.methanium.veiled.mixin.HostingCommonConnectionAccess)actor.connection).veiled$connection().isConnected()
+                || !safelyWaiting(actor.getUUID()) || roster.stream().noneMatch(player -> player.playerId().equals(actor.getUUID()) && player.included() && player.online()))
+            status=net.methanium.veiled.network.payload.setup.RoomReadyResultPayload.Status.NOT_WAITING_PARTICIPANT;
+        if (status!=net.methanium.veiled.network.payload.setup.RoomReadyResultPayload.Status.ACCEPTED)
+            return new net.methanium.veiled.network.payload.setup.RoomReadyResultPayload(request.operationId(),current,status,readiness.containsKey(actor.getUUID()));
         if (request.ready()) readiness.put(actor.getUUID(), current); else readiness.remove(actor.getUUID());
+        return new net.methanium.veiled.network.payload.setup.RoomReadyResultPayload(request.operationId(),current,status,request.ready());
     }
+    void consumeReadiness() { readiness.clear(); consumedReadiness=true; }
+    private ReadyToken currentReadyToken() { return new ReadyToken(epoch,waitingCycle,selectionRevision,publicRulesRevision,rosterRevision); }
 
     WaitingRoomCoordinator(GameManager manager) { this.manager = manager; }
     UUID epoch() { return epoch; }
     long editorRevision() { refreshContext(); return editorRevision; }
     long rosterRevision() { refreshContext(); return rosterRevision; }
-    void beginWaitingPlacement(UUID player) { activePlayers.remove(player); placed.remove(player); transitioning.add(player); manager.waitingVoice.refresh(); }
+    void beginWaitingPlacement(UUID player) { activePlayers.remove(player); placed.remove(player); readiness.remove(player); transitioning.add(player); manager.waitingVoice.refresh(); }
     void waitingPlacementSucceeded(UUID player) { placed.add(player); transitioning.remove(player); manager.waitingVoice.refresh(); }
     void activated(UUID player, UUID match) {
         var online = manager.server.getPlayerList().getPlayer(player);
         activePlayers.put(player, new ActiveConnection(online, match)); placed.remove(player); transitioning.remove(player);
+        readiness.remove(player);
         if (online != null) online.setNoGravity(false);
         manager.waitingVoice.refresh();
     }
@@ -52,7 +66,7 @@ final class WaitingRoomCoordinator {
         return placed.contains(player) && !transitioning.contains(player) && !active(player)
             && (session == null || session.findPlayer(player) == null);
     }
-    void observerActivated(ServerPlayer player) { transitioning.remove(player.getUUID()); placed.remove(player.getUUID()); player.setNoGravity(false); manager.waitingVoice.refresh(); }
+    void observerActivated(ServerPlayer player) { transitioning.remove(player.getUUID()); placed.remove(player.getUUID()); readiness.remove(player.getUUID()); player.setNoGravity(false); manager.waitingVoice.refresh(); }
     void enforceWaiting() {
         if (!manager.installedSources()) return;
         for (var player : manager.server.getPlayerList().getPlayers()) {
@@ -84,17 +98,26 @@ final class WaitingRoomCoordinator {
     private void refreshContext() {
         long document = manager.configuration.waitingReferenceRevision();
         String mapId = manager.waitingConfig().mapId();
-        if (document != lastDocumentRevision || !Objects.equals(mapId, rulesMap)) {
+        var map=manager.matchMap(mapId);
+        long metadata=map==null?-1:map.revision();
+        var release=manager.installedSources()?manager.hostedSelection():null;
+        boolean selectionChanged=!Objects.equals(mapId,rulesMap) || metadata!=selectedMetadata || !Objects.equals(release,selectedRelease);
+        if (selectionChanged) {
+            selectionRevision = manager.hostedMaps == null ? selectionRevision + 1 : manager.hostedMaps.snapshot().selectionRevision();
+            selectedMetadata=metadata; selectedRelease=release;
+        }
+        if (document != lastDocumentRevision || selectionChanged) {
             lastDocumentRevision = document; rulesMap = mapId; publicRulesRevision++;
         }
+        if (consumedReadiness && manager.isWaitingOperational()) { waitingCycle++; consumedReadiness=false; }
         var next = manager.waitingPlayerStatuses().stream().map(p ->
             new LobbyParticipantView(p.playerId(), p.name(), p.state(), p.online(), p.included())).toList();
         if (!next.stream().filter(LobbyParticipantView::included).map(LobbyParticipantView::playerId).toList()
                 .equals(roster.stream().filter(LobbyParticipantView::included).map(LobbyParticipantView::playerId).toList())) rosterRevision++;
         roster = next;
-        var token = new ReadyToken(epoch, publicRulesRevision, rosterRevision);
+        var token = currentReadyToken();
         readiness.values().removeIf(previous -> !previous.equals(token));
-        var nextMaps = List.copyOf(manager.maps.all());
+        var nextMaps = List.copyOf(manager.matchMaps());
         var nextPresets = List.copyOf(manager.matchPresets.all());
         if (!nextMaps.equals(maps) || !nextPresets.equals(presets)) {
             maps = nextMaps; presets = nextPresets; editorRevision++;
@@ -132,7 +155,7 @@ final class WaitingRoomCoordinator {
             stage, surface, capabilities, manager.configuration.waitingConfigRevision(), editorRevision, rosterRevision,
             publicRulesRevision, roster.stream().map(p -> new RoomPlayerView(p.playerId(), p.name(), p.state(), p.online(), p.included(),
                 safelyWaiting(p.playerId()) && (pending == null || !pending.participants().contains(p.playerId())), readiness.containsKey(p.playerId()))).toList(),
-            new RoomStartStatus(ready, ready ? List.of() : List.of("error.veiled.match.start_blocked")), match, result);
+            new RoomStartStatus(ready, ready ? List.of() : List.of("error.veiled.match.start_blocked")), match, result,waitingCycle,selectionRevision);
     }
 
     void publish(ServerPlayer player) {
@@ -155,6 +178,6 @@ final class WaitingRoomCoordinator {
 
     private static RoomView withRevision(RoomView v, long revision) {
         return new RoomView(v.roomEpoch(), revision, v.mode(), v.stage(), v.surface(), v.capabilities(), v.configRevision(),
-            v.editorContextRevision(), v.rosterRevision(), v.publicRulesRevision(), v.players(), v.startStatus(), v.matchId(), v.resultMatchId());
+            v.editorContextRevision(), v.rosterRevision(), v.publicRulesRevision(), v.players(), v.startStatus(), v.matchId(), v.resultMatchId(),v.waitingCycle(),v.selectionRevision());
     }
 }

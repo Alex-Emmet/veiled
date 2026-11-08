@@ -82,7 +82,7 @@ public final class CatalogueServer implements AutoCloseable {
 
     private static void serve(ChannelHandlerContext ctx, CatalogueStore store, String uri, String suppliedEtag) throws Exception {
         var query = new QueryStringDecoder(uri);
-        if (query.path().equals("/v1/maps")) {
+        if (query.path().equals("/v1/maps") || query.path().equals("/v2/maps")) {
             if (!query.parameters().isEmpty()) {
                 // Profiles are explicit full compatibility records, not display mod versions.
                 if (!query.parameters().keySet().equals(java.util.Set.of("compatibility"))
@@ -92,15 +92,19 @@ public final class CatalogueServer implements AutoCloseable {
                 }
             }
             var releases = store.releases();
+            if (query.path().equals("/v1/maps")) releases = releases.stream().filter(release -> release.wireVersion() == 1).toList();
             if (query.parameters().containsKey("compatibility")) {
                 String expected = query.parameters().get("compatibility").getFirst();
                 releases = releases.stream().filter(release -> StrictJson.GSON.toJson(release.compatibility()).equals(expected)).toList();
             }
-            reply(ctx, HttpResponseStatus.OK, StrictJson.GSON.toJson(releases).getBytes(StandardCharsets.UTF_8), "application/json");
+            var response = new com.google.gson.JsonArray();
+            for (var release : releases) response.add(VersionedCatalogueJson.releaseJson(release));
+            reply(ctx, HttpResponseStatus.OK, StrictJson.GSON.toJson(response).getBytes(StandardCharsets.UTF_8), "application/json");
             return;
         }
         String[] parts = query.path().split("/", -1);
-        if (parts.length != 4 || !parts[1].equals("v1") || !query.parameters().isEmpty()) {
+        if (parts.length != 4 || !java.util.Set.of("v1", "v2").contains(parts[1]) || !query.parameters().isEmpty()
+                || parts[1].equals("v1") && parts[2].equals("map-media")) {
             reply(ctx, HttpResponseStatus.NOT_FOUND, new byte[0], "text/plain");
             return;
         }
@@ -110,6 +114,10 @@ public final class CatalogueServer implements AutoCloseable {
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
             reply(ctx, HttpResponseStatus.NOT_FOUND, new byte[0], "text/plain");
             return;
+        }
+        if (parts[1].equals("v1") && parts[2].equals("map-releases")
+                && VersionedCatalogueJson.decodeRelease(StrictJson.read(file, 128 * 1024)).wireVersion() != 1) {
+            reply(ctx, HttpResponseStatus.NOT_FOUND, new byte[0], "text/plain"); return;
         }
         String digest = parts[2].equals("map-releases") ? PackageHashes.sha256(file) : parts[3];
         String etag = "\"" + digest + "\"";

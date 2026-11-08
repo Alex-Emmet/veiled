@@ -17,6 +17,30 @@ import net.methanium.veiled.map.validation.ValidationReport;
 import net.methanium.veiled.server.VeiledOperationException;
 
 public final class MapEditorService {
+    public record PanoramaContext(UUID session, UUID workspace, long draftRevision, long worldRevision) {}
+    public synchronized PanoramaContext panoramaContext(ServerPlayer actor, UUID attachment, long revision) {
+        var current = session(actor);
+        current.workspace().requireEditable(); editorWorlds.requireCurrent(actor);
+        if (!current.sessionId().equals(attachment) || current.document().draftRevision() != revision)
+            throw VeiledOperationException.translated("error.veiled.map.panorama.stale");
+        return new PanoramaContext(attachment,current.workspace().id(),revision,editorWorlds.worldRevision(current.workspace().runtime()));
+    }
+    public synchronized void attachPanorama(ServerPlayer actor, PanoramaContext captured, PanoramaStore.VerifiedPanorama media, float yaw) {
+        var now = panoramaContext(actor,captured.session(),captured.draftRevision());
+        if (!now.equals(captured)) throw VeiledOperationException.translated("error.veiled.map.panorama.stale");
+        mutate(actor, draft -> draft.setPanorama(new net.methanium.veiled.hosting.catalogue.MapPanoramaRef(media.contentDigest(),yaw)));
+    }
+    public synchronized net.methanium.veiled.hosting.catalogue.MapPanoramaRef panorama(UUID actor) {
+        var current = sessions.get(actor); return current == null ? null : current.document().draft().panorama();
+    }
+    public synchronized void editPanorama(ServerPlayer actor, UUID attachment, long revision, boolean remove, float yaw) {
+        panoramaContext(actor,attachment,revision);
+        mutate(actor, draft -> {
+            var previous = draft.panorama();
+            if (remove) draft.setPanorama(null);
+            else if (previous != null) draft.setPanorama(new net.methanium.veiled.hosting.catalogue.MapPanoramaRef(previous.contentDigest(),yaw));
+        });
+    }
     private final Map<UUID, MapEditorSession> sessions = new HashMap<>();
     private final Map<String, MapEditorWorkspace> workspaces = new HashMap<>();
     private final Map<UUID, net.methanium.veiled.map.validation.ValidationReport> publishedValidation = new HashMap<>();

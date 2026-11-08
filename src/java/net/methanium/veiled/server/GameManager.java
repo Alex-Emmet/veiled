@@ -56,7 +56,7 @@ public final class GameManager {
     final WaitingRoomCoordinator roomPresence = new WaitingRoomCoordinator(this);
     final WaitingVoiceService waitingVoice = new WaitingVoiceService(this);
     private final PublishedCartographyService publishedCartography = new PublishedCartographyService(this);
-    net.methanium.veiled.hosting.catalogue.InstalledMapSelection hostedSelection() { return hostedContext.selectedMap(); }
+    net.methanium.veiled.hosting.catalogue.InstalledMapSelection hostedSelection() { return hostedMaps.snapshot().selection(); }
     public void requestPublishedCartography(ServerPlayer player, net.methanium.veiled.network.payload.cartography.PublishedCartographyProtocol.Request request) { publishedCartography.request(player, request); }
     public void cancelPublishedCartography(ServerPlayer player, net.methanium.veiled.network.payload.cartography.PublishedCartographyProtocol.Cancel request) {
         if (roomEpoch().equals(request.epoch())) publishedCartography.cancel(player.getUUID(), request.requestId());
@@ -88,6 +88,10 @@ public final class GameManager {
     final WaitingRosterStore waitingRosterStore;
     final ConfigStore configStore;
     private final net.methanium.veiled.server.hosting.HostedServerContext hostedContext;
+    final HostedMapService hostedMaps;
+    private final net.methanium.veiled.map.PanoramaStore panoramas;
+    private final PanoramaService panoramaService;
+    public PanoramaService panoramaService() { return panoramaService; }
     private final java.nio.file.Path sourceMaps;
     private final java.nio.file.Path sourceWorlds;
     private final net.methanium.veiled.world.WorldIoExecutor packageExports = new net.methanium.veiled.world.WorldIoExecutor("Veiled-Package-Export", 1);
@@ -206,14 +210,39 @@ public final class GameManager {
     }
 
     public boolean installedSources() { return hostedContext != null; }
+    public void selectHostedMap(ServerPlayer actor, net.methanium.veiled.network.payload.setup.SelectHostedMapPayload command) {
+        if (hostedMaps != null) hostedMaps.select(actor, command);
+    }
+    public void cancelHostedMap(ServerPlayer actor,net.methanium.veiled.network.payload.setup.HostedMapProgressPayload.Cancel command){if(hostedMaps!=null)hostedMaps.cancel(actor,command);}
+    net.methanium.veiled.world.ResolvedMatchSource retainMatchSource() {
+        return hostedContext == null ? null : new net.methanium.veiled.world.ResolvedMatchSource(hostedMaps.source().retain());
+    }
     public boolean privateWaitingRestricted(ServerPlayer player) {
         return installedSources() && !roomPresence.active(player.getUUID());
     }
-    String hostedMapId() { return hostedContext.selectedMap().mapId(); }
+    String hostedMapId() { return hostedSelection() == null ? null : hostedSelection().mapId(); }
+    MapDefinition matchMap(String id) {
+        if (!installedSources()) return maps.get(id);
+        var source = hostedMaps.source();
+        return source != null && source.definition().id().equals(id) ? source.definition() : null;
+    }
+    MapDefinition requireMatchMap(String id) {
+        var map = matchMap(id);
+        if (map == null) throw VeiledOperationException.translated("error.veiled.map.unknown_id", id);
+        return map;
+    }
+    java.util.Collection<MapDefinition> matchMaps() {
+        if (!installedSources()) return maps.all();
+        return hostedMaps.source() == null ? List.of() : List.of(hostedMaps.source().definition());
+    }
     UUID hostedOwner() { return hostedContext.owner(); }
     boolean stopping() { return stopping; }
     public UUID roomEpoch() { return roomPresence.epoch(); }
-    public void setRoomReady(ServerPlayer actor, net.methanium.veiled.network.payload.setup.SetRoomReadyPayload request) { roomPresence.setReady(actor, request); }
+    public void setRoomReady(ServerPlayer actor, net.methanium.veiled.network.payload.setup.SetRoomReadyPayload request) {
+        var result=roomPresence.setReady(actor,request);
+        roomPresence.publish(actor);
+        packetSender.send(actor,result);
+    }
     public void requestPublicReferences(ServerPlayer player, UUID epoch) { configuration.requestReferences(player, epoch); }
     void setupDisconnected(UUID player) { setupApplications.disconnected(player); configuration.disconnected(player); }
     UUID lastReferenceMatchId() { return configuration.lastReferenceMatchId(); }
@@ -234,7 +263,7 @@ public final class GameManager {
         var configPath = net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve("veiled/package-export.properties");
         String minecraftVersion = net.minecraft.SharedConstants.getCurrentVersion().name();
         return packageExports.supply(() -> net.methanium.veiled.map.packageio.MapPackageExporter.export(definition,
-            sourceMaps, sourceWorlds, mapSaveTransactions,
+            sourceMaps, sourceWorlds, panoramas, mapSaveTransactions,
             net.methanium.veiled.map.packageio.PackageExportConfiguration.load(configPath), minecraftVersion,
             () -> stopping || Thread.currentThread().isInterrupted())).whenComplete((result, failure) -> server.execute(() -> exportInProgress = false));
     }
@@ -269,6 +298,7 @@ public final class GameManager {
         java.nio.file.Path transactionsDir = storageRoot == null
             ? configDir.resolve("veiled").resolve("map-transactions") : storageRoot.resolve("map-transactions");
         java.nio.file.Path worldRoot = storageRoot == null ? gameDir.resolve("veiled-worlds") : storageRoot.resolve("worlds");
+        panoramas = new net.methanium.veiled.map.PanoramaStore((storageRoot == null ? gameDir : storageRoot).resolve("media/panoramas"));
         if (context != null) {
             mapsDir = context.source().root().resolve("payload/maps");
             worldRoot = context.source().root().resolve("payload/worlds");
@@ -282,8 +312,11 @@ public final class GameManager {
         net.methanium.veiled.Veiled.LOGGER.info("Veiled world templates: {}", worldRoot.resolve("templates"));
         net.methanium.veiled.Veiled.LOGGER.info("Veiled transaction directory: {}", transactionsDir);
         maps = new MapRepository(context == null ? new MapStore(mapsDir, validation) : MapStore.readOnly(mapsDir, validation), validation);
+        hostedMaps = context == null ? null : new HostedMapService(this, context, loadedWaiting);
+        if (hostedMaps != null) loadedWaiting = hostedMaps.snapshot().config();
         if (hasPersistedWaitingConfig) configuration.validatePersistedWaitingConfiguration(loadedWaiting);
         configuration.waitingConfig = loadedWaiting;
+        if (hostedMaps != null) configuration.restoreHostedRevision(hostedMaps.snapshot().configRevision());
         worldConfigPath = context == null ? configDir.resolve("veiled/world.properties") : context.storage().profileRoot().resolve("world.properties");
         var worldConfig = WorldConfigStore.load(worldConfigPath, server.overworld());
         templateStore = context == null ? new WorldTemplateStore(worldRoot.resolve("templates"))
@@ -334,12 +367,16 @@ public final class GameManager {
             : new MatchAuditStore(context.storage().auditLogs()), voice, content, rosterAnalysis);
         editorRuntimes = new EditorRuntimeRegistry();
         var editorPublisher = new net.methanium.veiled.network.MapEditorViewPublisher(server, editorRuntimes);
-        mapAdmin = new MapAdministrationService(new MapEditorService(maps, editorRuntimes, editorPublisher),
+        var mapEditor = new MapEditorService(maps, editorRuntimes, editorPublisher);
+        mapAdmin = new MapAdministrationService(mapEditor,
             () -> context == null && !exportInProgress && isWaitingOperational());
         editorWorlds = new MapEditorWorldController(server, nextTick, mapAdmin, maps, worldHost,
              new MapRevisionCommitter(worldHost, acousticArtifacts, mapSaveTransactions, server,
                 recovery::recover,
-                definition -> definition.equals(maps.getEditable(definition.id()))), editorRuntimes);
+                definition -> definition.equals(maps.getEditable(definition.id()))), editorRuntimes, panoramas);
+        panoramaService = new PanoramaService(this,mapEditor,panoramas,
+            (context == null ? (storageRoot == null ? gameDir : storageRoot) : context.storage().profileRoot())
+                .resolve("media/panorama-uploads"));
     }
 
     private void recoverMapDeletions(MapSaveTransactionStore saveTransactions) {
@@ -450,6 +487,8 @@ public final class GameManager {
             runRecoveryStep("failed-start-cleanup", () -> shutdown.retryFailedStartCleanup(tick));
             runRecoveryStep("detached-cleanup", () -> shutdown.retryDetachedCleanups(tick));
             runRecoveryStep("client-state-reconciliation", () -> reconcileClientState(tick));
+            runRecoveryStep("optional-panorama", panoramaService::tick);
+            if(hostedMaps!=null)runRecoveryStep("map-selection-progress",hostedMaps::publishProgress);
         }
     }
 
@@ -891,12 +930,12 @@ public final class GameManager {
             && previews.deferredPreviewCleanup.isEmpty()
             && !shutdown.hasPendingCleanup();
         if (canStart) {
-            var map = waitingConfig().mapId() == null ? null : maps.get(waitingConfig().mapId());
+            var map = waitingConfig().mapId() == null ? null : matchMap(waitingConfig().mapId());
             var inputs = new StartCheckInputs(waitingConfig(), connections.waitingRosterSnapshot(), map);
             // Configuration and roster edits invalidate immediately. Refresh external artifacts once a second.
             if (!inputs.equals(startCheckInputs) || server.getTickCount() - startCheckTick >= 20) {
                 boolean templateAvailable = map != null
-                    && worldHost.templateState(map) == net.methanium.veiled.world.WorldState.AVAILABLE;
+                    && configuration.mapWorldState(map) == net.methanium.veiled.world.WorldState.AVAILABLE;
                 startReady = templateAvailable && checkStart().ready();
                 startCheckInputs = inputs;
                 startCheckTick = server.getTickCount();
@@ -1258,6 +1297,7 @@ public final class GameManager {
     public List<String> startErrors() { return startup.startErrors(); }
 
     void requireWaiting() {
+        if (hostedMaps != null && hostedMaps.blocked()) throw VeiledOperationException.translated("error.veiled.setup.saving");
         if (isWaitingOperational()) return;
         if (session() != null) throw new GameRuleException("WAITING_STATE_REQUIRED");
         if (startup.pendingMatchStart != null) throw VeiledOperationException.translated("error.veiled.map.match_map_still_loading");
@@ -1294,6 +1334,7 @@ public final class GameManager {
             tutorials::shutdown,
             publicLobby::beginShutdown,
             publishedCartography::close,
+            panoramaService::close,
             waitingVoice::close,
             packageExports::terminate,
             shutdown::shutdown,
@@ -1302,6 +1343,7 @@ public final class GameManager {
             locatorPolicy::restore,
             voice::shutdown,
             worldHost::shutdown,
+            () -> { if (hostedMaps != null) hostedMaps.close(); },
             () -> net.methanium.veiled.server.spatial.VoiceRoutingRegistry.closeServer(server),
             () -> {
                 int discarded = nextTick.clear(server);

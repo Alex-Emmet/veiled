@@ -31,6 +31,7 @@ public final class MapEditorWorldController {
     private final WorldHost worlds;
     private final MapRevisionCommitter revisionCommitter;
     private final EditorRuntimeRegistry runtimes;
+    private final PanoramaStore panoramas;
     private final Map<String, RuntimeMap> deferredCleanup = new HashMap<>();
     private final Map<UUID, PendingEditor> pending = new HashMap<>();
     private final Map<UUID, PendingMapSave> pendingSaves = new HashMap<>();
@@ -93,6 +94,12 @@ public final class MapEditorWorldController {
     public MapEditorWorldController(MinecraftServer server, ServerNextTickQueue nextTick,
             MapAdministrationService maps, MapRepository repository, WorldHost worlds,
             MapRevisionCommitter revisionCommitter, EditorRuntimeRegistry runtimes) {
+        this(server, nextTick, maps, repository, worlds, revisionCommitter, runtimes, null);
+    }
+
+    public MapEditorWorldController(MinecraftServer server, ServerNextTickQueue nextTick,
+            MapAdministrationService maps, MapRepository repository, WorldHost worlds,
+            MapRevisionCommitter revisionCommitter, EditorRuntimeRegistry runtimes, PanoramaStore panoramas) {
         this.server = server;
         this.nextTick = nextTick;
         this.maps = maps;
@@ -100,6 +107,7 @@ public final class MapEditorWorldController {
         this.worlds = worlds;
         this.revisionCommitter = revisionCommitter;
         this.runtimes = runtimes;
+        this.panoramas = panoramas;
     }
 
     public void open(ServerPlayer editor, String mapId) {
@@ -148,7 +156,7 @@ public final class MapEditorWorldController {
             legacy.daySpawn(), legacy.playerSlots(), legacy.executionPositions(),
             legacy.gameDefaults() == null ? net.methanium.veiled.config.GameConfigs.standard() : legacy.gameDefaults(),
             Math.max(1L, legacy.revision() + 1L), legacy.meetingArea(), legacy.cartography(),
-            Math.max(1L, legacy.revision() + 1L), legacy.kind(), legacy.spatial());
+            Math.max(1L, legacy.revision() + 1L), legacy.kind(), legacy.spatial(), legacy.panorama());
         queue(administrator, mapId, worlds.createMigrationWorldAsync(legacy, administrator.getUUID()),
             runtime -> {
                 revisionCommitter.commitDraft(runtime, migrated, () -> repository.save(migrated));
@@ -450,7 +458,14 @@ public final class MapEditorWorldController {
             save.compilation = metadataOnly || kind == MapSaveTransaction.SaveKind.DRAFT ? CompletableFuture.completedFuture(null)
                 : worlds.compileEditorAcoustics(runtime, definition,
                     net.methanium.veiled.acoustic.AcousticCompilationKey.publication(runtime.runtimeId(), status.draftRevision(), worldRevision));
-            save.result = save.compilation.thenComposeAsync(topology -> {
+            save.result = save.compilation.thenCompose(topology -> worlds.submitArtifact(
+                net.methanium.veiled.debug.performance.PerformanceStage.DEFERRED_CLEANUP, () -> {
+                    if (definition.panorama() != null) {
+                        if (panoramas == null) throw new java.io.IOException("Panorama storage is unavailable");
+                        panoramas.require(definition.panorama().contentDigest());
+                    }
+                    return topology;
+                })).thenComposeAsync(topology -> {
                 if (pendingSaves.get(id) != save) throw VeiledOperationException.translated("error.veiled.map.save_cancelled");
                 requireSaveStillCurrent(request);
                 if (kind == MapSaveTransaction.SaveKind.PUBLISHED && !metadataOnly) {

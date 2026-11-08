@@ -64,13 +64,26 @@ public final class SetupApplicationGameTests {
             helper.assertTrue(deniedPreview.book() == null && deniedPreview.settings() == null && !deniedPreview.errorKey().isEmpty(),
                 "Unauthorized preview exposed draft content");
             var room = manager.roomPresence.view(actor);
-            var token = new net.methanium.veiled.network.view.ReadyToken(room.roomEpoch(), room.publicRulesRevision(), room.rosterRevision());
+            var token = room.readyToken();
+            manager.roomPresence.beginWaitingPlacement(actor.getUUID());
+            var unsafe=manager.roomPresence.setReady(actor,new SetRoomReadyPayload(token,true));
+            helper.assertTrue(unsafe.status()==RoomReadyResultPayload.Status.NOT_WAITING_PARTICIPANT,"Readiness accepted before safe waiting placement");
+            manager.roomPresence.waitingPlacementSucceeded(actor.getUUID());
             manager.setRoomReady(actor, new SetRoomReadyPayload(token, true));
             helper.assertTrue(manager.roomPresence.view(actor).players().stream().anyMatch(p -> p.playerId().equals(actor.getUUID()) && p.ready()),
                 "Current personal readiness was not retained");
             manager.waitingVoice.refresh();
             helper.assertTrue(manager.roomPresence.view(actor).players().stream().anyMatch(p -> p.playerId().equals(actor.getUUID()) && p.ready()),
                 "Voice presentation invalidated personal readiness");
+            manager.roomPresence.consumeReadiness();
+            var nextCycle=manager.roomPresence.view(actor);
+            helper.assertTrue(nextCycle.waitingCycle()==room.waitingCycle()+1,"Returning to stable waiting did not advance the cycle");
+            helper.assertTrue(manager.roomPresence.view(actor).waitingCycle()==nextCycle.waitingCycle(),"Repeated waiting projection advanced the cycle twice");
+            helper.assertFalse(nextCycle.players().stream().anyMatch(p -> p.playerId().equals(actor.getUUID()) && p.ready()),"Consumed readiness survived into a rematch");
+            var oldCycle=manager.roomPresence.setReady(actor,new SetRoomReadyPayload(token,true));
+            helper.assertTrue(oldCycle.status()==RoomReadyResultPayload.Status.CONTEXT_CHANGED,"Old-cycle readiness was not explicitly rejected");
+            token=nextCycle.readyToken();
+            manager.setRoomReady(actor,new SetRoomReadyPayload(token,true));
             var changedRules = manager.applySetup(actor, command(manager, UUID.randomUUID(), new SetupPatch(null, null, null, null,
                 RolePoolOperation.DISABLE_ALL, List.of(), false, List.of())));
             helper.assertTrue(changedRules.status() == Status.APPLIED, "Changed rules were not committed");

@@ -30,17 +30,21 @@ public final class MapPackageInstaller implements AutoCloseable {
 
     public InstalledMapSelection install(MapRelease release, MapCompatibility expected, BooleanSupplier cancelled,
             LongConsumer progress) throws IOException, InterruptedException {
+        return install(release,expected,cancelled,progress,ignored -> {});
+    }
+    public InstalledMapSelection install(MapRelease release,MapCompatibility expected,BooleanSupplier cancelled,
+            LongConsumer progress,java.util.function.Consumer<PackageWorkPhase> phase) throws IOException,InterruptedException {
         if (!release.compatibility().equals(expected)) throw new IOException("Incompatible release");
         Files.createDirectories(packages);
         try (var guard=PackageSourceLocks.exclusive(packages.resolve(".install.lock"))) {
             try (var children=Files.list(packages)) {
                 for (Path abandoned : children.filter(path -> path.getFileName().toString().startsWith(".install-")).toList()) FileTreeOps.deleteTree(abandoned);
             }
-            return installLocked(release,expected,cancelled,progress);
+            return installLocked(release,expected,cancelled,progress,phase);
         }
     }
     private InstalledMapSelection installLocked(MapRelease release,MapCompatibility expected,BooleanSupplier cancelled,
-            LongConsumer progress) throws IOException,InterruptedException {
+            LongConsumer progress,java.util.function.Consumer<PackageWorkPhase> phase) throws IOException,InterruptedException {
         if (Files.getFileStore(packages).getUsableSpace() < release.archiveBytes()) throw new IOException("Insufficient disk space");
         Path work = Files.createTempDirectory(packages, ".install-");
         try {
@@ -48,6 +52,7 @@ public final class MapPackageInstaller implements AutoCloseable {
             Path staging = Files.createDirectory(work.resolve("payload"));
             URI uri = origin.resolve("v1/map-packages/" + release.selection().archiveSha256());
             var request = HttpRequest.newBuilder(uri).timeout(Duration.ofMinutes(10)).GET().build();
+            phase.accept(PackageWorkPhase.DOWNLOADING);
             var response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
             try (var input = response.body(); var output = Files.newOutputStream(archive);
                     var guard = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(
@@ -84,8 +89,9 @@ public final class MapPackageInstaller implements AutoCloseable {
                     throw failure;
                 } finally { guard.shutdownNow(); }
             }
-            PackageArchive.extract(archive, staging, release, PackageLimits.DEFAULT, cancelled);
+            PackageArchive.extract(archive, staging, release, PackageLimits.DEFAULT, cancelled,phase);
             if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException("Installation cancelled");
+            phase.accept(PackageWorkPhase.PROMOTING_CACHE);
             registry.commit(staging, release, expected);
             return release.selection();
         } finally {

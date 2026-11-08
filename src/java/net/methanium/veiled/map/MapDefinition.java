@@ -22,9 +22,19 @@ public record MapDefinition(
     CartographyDefinition cartography,
     long artifactRevision,
     MapKind kind,
-    SpatialMetadata spatial
+    SpatialMetadata spatial,
+    net.methanium.veiled.hosting.catalogue.MapPanoramaRef panorama
 ) {
     public static final int CURRENT_SCHEMA = 9;
+
+    public MapDefinition(int schemaVersion, String id, String displayName, String worldTemplateId,
+            PlayArea playArea, VerticalPlayBounds verticalBounds, PositionRegion daySpawn,
+            List<PlayerSlot> playerSlots, List<PositionRegion> executionPositions, GameConfig gameDefaults,
+            long revision, PositionRegion meetingArea, CartographyDefinition cartography, long artifactRevision,
+            MapKind kind, SpatialMetadata spatial) {
+        this(schemaVersion, id, displayName, worldTemplateId, playArea, verticalBounds, daySpawn, playerSlots,
+            executionPositions, gameDefaults, revision, meetingArea, cartography, artifactRevision, kind, spatial, null);
+    }
 
     public MapDefinition(int schemaVersion, String id, String displayName, String worldTemplateId,
             PlayArea playArea, VerticalPlayBounds verticalBounds, PositionRegion daySpawn,
@@ -52,6 +62,7 @@ public record MapDefinition(
     }
 
     public boolean hasCartography() { return cartography != null; }
+    public boolean hasPanorama() { return panorama != null; }
 
     public MapDefinition(int schemaVersion, String id, String displayName, String worldTemplateId,
             PlayArea playArea, PositionRegion daySpawn, List<PlayerSlot> playerSlots,
@@ -80,7 +91,7 @@ public record MapDefinition(
 
     public MapDefinition withArtifactRevision(long value) {
         return new MapDefinition(schemaVersion, id, displayName, worldTemplateId, playArea, verticalBounds,
-            daySpawn, playerSlots, executionPositions, gameDefaults, revision, meetingArea, cartography, value, kind, spatial);
+            daySpawn, playerSlots, executionPositions, gameDefaults, revision, meetingArea, cartography, value, kind, spatial, panorama);
     }
 
     public boolean sameGeometryAs(MapDefinition other) {

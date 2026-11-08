@@ -12,6 +12,11 @@ public final class PackageArchive {
     /** The caller owns a newly created private staging directory and must remove it on failure. */
     public static PackageManifest extract(Path archive, Path staging, MapRelease release,
             PackageLimits limits, BooleanSupplier cancelled) throws IOException {
+        return extract(archive,staging,release,limits,cancelled,ignored -> {});
+    }
+    public static PackageManifest extract(Path archive,Path staging,MapRelease release,PackageLimits limits,BooleanSupplier cancelled,
+            java.util.function.Consumer<PackageWorkPhase> phase) throws IOException {
+        phase.accept(PackageWorkPhase.VERIFYING_ARCHIVE);
         if (Files.size(archive) != release.archiveBytes() || Files.size(archive) > limits.maximumArchiveBytes()
                 || !PackageHashes.sha256(archive).equals(release.selection().archiveSha256())) throw new IOException("Archive integrity mismatch");
         try (var children = Files.list(staging)) {
@@ -21,6 +26,7 @@ public final class PackageArchive {
         Map<String, String> portableNames = new HashMap<>();
         Set<String> regular = new HashSet<>();
         long total = 0;
+        phase.accept(PackageWorkPhase.EXTRACTING);
         try (var zip = ZipFile.builder().setPath(archive).get()) {
             var entries = zip.getEntries();
             while (entries.hasMoreElements()) {
@@ -67,12 +73,13 @@ public final class PackageArchive {
                 if (written != entry.getSize()) throw new IOException("Archive entry size mismatch");
             }
         } catch (IllegalArgumentException invalid) { throw new IOException("Invalid archive path", invalid); }
+        phase.accept(PackageWorkPhase.VALIDATING_CONTENT);
         return validate(staging, release, limits);
     }
 
     public static PackageManifest validate(Path root, MapRelease release, PackageLimits limits) throws IOException {
         try {
-            PackageManifest manifest = StrictJson.decode(StrictJson.read(root.resolve("package.json"), limits.maximumJsonBytes()), PackageManifest.class);
+            PackageManifest manifest = VersionedCatalogueJson.decodePackage(StrictJson.read(root.resolve("package.json"), limits.maximumJsonBytes()));
             var selection = release.selection();
             if (!manifest.compatibility().equals(release.compatibility()) || !manifest.mapId().equals(selection.mapId())
                     || !manifest.worldTemplateId().equals(selection.worldTemplateId()) || manifest.metadataRevision() != selection.metadataRevision()
@@ -84,6 +91,7 @@ public final class PackageArchive {
             int count = 0;
             try (var paths = Files.walk(root)) {
                 for (Path path : (Iterable<Path>) paths::iterator) {
+                    if(Thread.currentThread().isInterrupted())throw new java.io.InterruptedIOException("Package validation cancelled");
                     if (Files.isSymbolicLink(path)) throw new IOException("Symlink in package");
                     if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) continue;
                     if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Nonregular package entry");
@@ -102,6 +110,18 @@ public final class PackageArchive {
             if (!expected.isEmpty()) throw new IOException("Missing inventory files");
             if (release.preview() != null && !manifest.files().contains(release.preview())
                     || (release.preview() == null) != (manifest.preview() == null)) throw new IOException("Release preview mismatch");
+            if (!java.util.Objects.equals(release.panorama(), manifest.panorama())) throw new IOException("Release panorama mismatch");
+            var definition = StrictJson.read(root.resolve(manifest.definitionPath()), limits.maximumJsonBytes());
+            MapPanoramaRef reference = definition.has("panorama") && !definition.get("panorama").isJsonNull()
+                ? StrictJson.decode(definition.getAsJsonObject("panorama"), MapPanoramaRef.class) : null;
+            if (!java.util.Objects.equals(reference, manifest.panorama() == null ? null : manifest.panorama().reference()))
+                throw new IOException("Map panorama reference mismatch");
+            if (manifest.panorama() != null) {
+                var descriptor = manifest.panorama();
+                var media = PanoramaValidator.validate(root.resolve(descriptor.root()), descriptor.reference().contentDigest());
+                for (var face : media.faces()) if (!manifest.files().contains(new PackageFile(descriptor.root() + face.path(), face.bytes(), face.sha256())))
+                    throw new IOException("Panorama face inventory mismatch");
+            }
             return manifest;
         } catch (IllegalArgumentException invalid) { throw new IOException("Invalid package inventory", invalid); }
     }

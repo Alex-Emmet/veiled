@@ -4,7 +4,8 @@ public sealed interface WorldSource {
     static WorldSource runtimeTemplate(String templateId, long artifactRevision) {
         return new Template(templateId, artifactRevision, false, true);
     }
-    record Template(String templateId, long revision, boolean allowLegacyEditor, boolean matchVariant) implements WorldSource {
+    record Template(String templateId, long revision, boolean allowLegacyEditor, boolean matchVariant, WorldTemplateStore store) implements WorldSource {
+        public Template(String templateId, long revision, boolean allowLegacyEditor, boolean matchVariant) { this(templateId, revision, allowLegacyEditor, matchVariant, null); }
         public Template(String templateId, long revision, boolean allowLegacyEditor) { this(templateId, revision, allowLegacyEditor, false); }
         public Template(String templateId, long revision) { this(templateId, revision, false); }
     }

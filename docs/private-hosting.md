@@ -23,6 +23,8 @@ Enable Simple Voice Chat for local servers. Private hosting requires a positive 
 
 Choose **Host game**, select a compatible published map, and optionally preview its cartography. Choose LAN, internet, or both, then choose an admission policy. The existing match setup opens after the managed world, game listener, and voice endpoint are ready. Internet codes become joinable only after relay activation.
 
+The setup map panel also opens the host's release browser without replacing the server or room code. **Download and select** resolves the exact release through the configured catalogue, downloads and verifies it on a room-owned worker, then commits it with either preserved or cleared rule overrides. **Select release** verifies an installed receipt and package through the same commit path. Guests see phase and download-byte progress. Start is blocked while selection or its durable commit is pending. Setup edits during preparation cause a revision conflict instead of applying the old override decision to newer settings. Leaving the browser does not cancel selection. **Cancel selection** stops pending network/extraction/validation work and preserves the committed release. An already-started cache promotion completes safely without selecting it; durable room commitment cannot be cancelled.
+
 An empty title-screen code joins the configured public server. A nonempty code never falls back to that server. Codes use four ambiguity-tolerant characters. LAN games appear only after discovery and a reachability probe. Multiple games or addresses open a chooser.
 
 Open **Private host** in the pause menu, room, or setup dashboard to review admission requests, lock admissions, copy or regenerate the code, or stop hosting. Requests appear in arrival order after compatibility checking. **Approve for this room** grants temporary access until this room closes. **Approve and remember** also saves the verified UUID in the current host profile. A failed save leaves room admission intact and offers a save retry. No policy permits unverified accounts.
@@ -30,6 +32,10 @@ Open **Private host** in the pause menu, room, or setup dashboard to review admi
 Locking rejects new transports, including reconnects, without removing admitted players. Pending requests keep their deadline. Approval is unavailable until the room is unlocked, but rejection remains available.
 
 Code regeneration uses a correlated, idempotent request. Rate-limit rejection leaves the owner control and existing game streams connected. The button observes the returned cooldown. If the result times out, retry checks the same operation rather than generating another code. Internet-sharing loss appears in the room and setup overview while the local room remains open.
+
+Readiness acknowledges the current waiting cycle, exact selected release, public rules, and included roster. An accepted start consumes those acknowledgements. Returning from a failed start or match requires a fresh acknowledgement even when the map and roster are unchanged. Only an included, connected player safely waiting can acknowledge readiness; a stale request receives an explicit result.
+
+Private Start remains advisory about unready players, but requires review of their names and any reserved offline accounts. The server checks that review against its current configuration, readiness context, and online/offline sets before accepting the start. A changed roster or disconnected player requires a new review. Once a start is accepted, the existing frozen roster and reconnect rules apply.
 
 ## Storage and recovery
 
@@ -41,6 +47,10 @@ Client storage lives under `veiled-hosting/` in the game directory:
 - `profiles/<owner UUID>/<map ID>/` contains local host settings and approved accounts.
 - `runtime/<owner UUID>/` contains runtime world clones, separate from package sources.
 - `editable/` keeps authoring content separate from installed packages.
+
+Private selection and waiting settings now share `room.json` in the profile directory. `waiting.json` is read only when initializing a profile without that snapshot. Subsequent private setup writes use the snapshot writer. Atomic replacement and directory durability are required; there is no non-atomic fallback. `room.json.previous` retains the previous readable snapshot for explicit recovery. An uncertain write disables Start and further writes until reconciliation succeeds or the room reopens. An unavailable saved package retains its exact saved identity and allows another release to be selected.
+
+Each match captures separate source ownership, template stores, and artifact stores. Artifact cache keys include the archive digest. Runtime cleanup retains that ownership on failure; source-reading jobs hold separate pins while they finish.
 
 Use **Verify or redownload the pinned map** to validate an installed release and redownload it if damaged. The action requires the same pinned catalogue release. Active source leases prevent removal. Interrupted staging directories are cleaned at the next installation under an exclusive installer lock.
 
@@ -58,7 +68,25 @@ outputDirectory=/absolute/path/to/published-releases
 
 Run `/veiled map export-package <id>` with administrative permission. The exporter produces a release directory with its descriptor and immutable archive. Import that directory on the catalogue machine using the relay command below. The catalogue never compiles maps.
 
-Compatibility includes Minecraft version, map schema, acoustic and navigation formats, movement profile, required dimension stems, generated host-build fingerprint, and installed mod-set fingerprint. Use matching builds and mods for authoring and hosting. Fingerprints are generated from project inputs, not manually supplied version labels. Changes to those inputs can require republishing packages.
+Panorama metadata is optional in schema-9 map definitions and follows draft copies, history, metadata saves, and journals without changing geometry or artifact revision. Immutable assets live under `media/panoramas/<digest>/` beneath the configured storage root, or the game directory without an override. Saves and exports validate all six canonical PNG faces. No media garbage collection runs, so undo and recovery references remain retained.
+
+A panorama-bearing export uses package and release v2. New catalogue clients use `/v2/maps`; `/v1/maps` excludes v2 releases. `/v2/map-media/<sha256>` serves immutable manifests and faces, which the importer publishes before the release descriptor. V1 reads preserve existing archive identities.
+
+The editor's cartography tab includes **Take panorama here**, **Retake panorama**, preview, and removal. Capture renders six fixed world-axis faces at one camera origin without rotating or teleporting the player. It includes terrain and block entities but omits players, other entities, particles, weather, HUD, and editor markers. Room-border blocks keep their authoring data and targeting shape; their visible outlines come from a loaded-chunk index rather than the terrain mesh. The item still uses a visible cube model. Marker outlines are limited to 64 blocks and 8,192 markers per frame.
+
+Capture permission is scoped to the live editor attachment, workspace, draft revision, and world mutation revision. Sequential upload credits limit in-flight bytes. The server durably validates media before attaching it through normal draft history, so Undo/Redo work and failed or stale captures retain the previous default. **Draft preview updated** is not publication. Save or Publish persists the reference. Preview drag controls inspect the panorama, **Use this starting direction** changes only its metadata yaw, and rotation uses Minecraft's existing panorama-speed preference.
+
+Selected-map media is served to admitted play connections, including LAN guests without a catalogue or playable package. Per-request identity, offsets, byte limits, hashes, and PNG validation guard assembly. A changed selection, disconnect, cancellation, or resource reload invalidates obsolete work. Textures publish as complete cubemaps. GUI states retain their texture handles, and the engine's fenced-task queue defers final retirement until queued GPU work completes. Capture targets use the same retirement mechanism. Missing or failed media uses the viewer's active resource-pack panorama, independently of admission and Start. Catalogue panorama preview remains independent of cartography.
+
+Current policy permits two upload spools, four server media transfers, sixteen queued transfer starts, one outstanding fragment per upload/transfer, and four media requests per player per tick. Deferred credits have separate slots so queued newcomers cannot stall active transfers. Uploads have a two-minute idle limit. Client media requests have a two-minute total deadline. The client retains at most two 24 MiB cubemaps, separate from one capture target/readback and sequential encoder/decoder buffers. Locked, marked spool directories allow abandoned uploads and client temporary media to be reclaimed after restart without deleting accepted immutable media.
+
+Compatibility includes Minecraft version, map schema, acoustic and navigation formats, movement profile, required dimension stems, generated host-build fingerprint, and a versioned world-content profile. The installed mod-list fingerprint is diagnostic provenance only. Renderer, UI, transport, and editor-tool mods that register no persisted content do not enter the content profile simply because they are installed.
+
+The `veiled-world-content-v1` profile includes sorted identifiers from the block, block-entity, entity, fluid, item, data-component, mob-effect, and attribute registries; block-state property names and serialized values; and the identities and versions of the mods providing those namespaces. Fabric `provides` aliases identify namespace providers. Registry iteration order and numeric registry IDs are not profile inputs. Extra registered content or a different content-provider version still requires a matching profile. This first profile describes the registered content set, not a per-map subset.
+
+Mods that change vanilla collision, movement, or serialization without registering content must declare a string `veiled:map-content` custom value in their Fabric metadata. That string identifies their behavior contract and enters the profile. A change to that behavior requires a new contract. Arbitrary third-party behavior changes cannot be inferred from mod names or assumed safe; use a reviewed authoring and hosting combination. The Veiled build and artifact-format checks remain independent.
+
+Old releases containing an unversioned whole-mod-list hash need republishing to record the content profile. Reading them never rewrites their descriptor or archive identity. Fingerprints come from project and runtime content inputs, not the displayed `1.0.0` version label. A changed Veiled build can still require republishing packages.
 
 ## Relay operation
 
@@ -97,7 +125,7 @@ controlMutationOutcomes=256
 
 Remove `certificate`, `privateKey`, and `tlsSeconds` from older configuration files. Update clients and the relay together; TLS-only clients cannot connect to the plain TCP listeners. Open the catalogue, control, and data TCP ports and the voice UDP port. Use a persistent writable catalogue directory. Run the process as an unprivileged service account under the machine's declarative service configuration.
 
-These clients require relay frame major version `2`, relay contract `veiled-relay-v2`, and room wire contract `veiled-private-wire-v3`. Deploy matching relay and client builds together. The new relay requires a side-effect-free host or guest hello before correlated requests and does not accept the previous uncorrelated protocol. Each control retains up to `controlMutationOutcomes` mutation outcomes without eviction, 256 by default. Further mutations return a refresh-required result; restart hosting to obtain a new control. This bounds retained outcomes without allowing an evicted retry to repeat a side effect. Lookup requests do not consume that ledger.
+These clients require relay frame major version `2`, relay contract `veiled-relay-v2`, and room wire contract `veiled-private-wire-v6`. Deploy matching relay and client builds together, including the version-aware catalogue routes. The new relay requires a side-effect-free host or guest hello before correlated requests and does not accept the previous uncorrelated protocol. Each control retains up to `controlMutationOutcomes` mutation outcomes without eviction, 256 by default. Further mutations return a refresh-required result; restart hosting to obtain a new control. This bounds retained outcomes without allowing an evicted retry to repeat a side effect. Lookup requests do not consume that ledger.
 
 ```sh
 java -jar relay-server/build/libs/veiled-relay-1.0.0.jar catalogue import --release-dir /path/to/release --config /path/to/relay.properties

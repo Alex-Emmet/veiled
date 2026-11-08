@@ -19,9 +19,9 @@ public record HostingConfiguration(String publicServerAddress, String relayHost,
     public static HostingConfiguration load() {
         Path file=FabricLoader.getInstance().getConfigDir().resolve("veiled/hosting.properties");
         Properties values=new Properties();
-        values.setProperty("publicServerAddress","veiled.methanium.net"); values.setProperty("relayHost","");
-        values.setProperty("relayControlPort","24460"); values.setProperty("relayDataPort","24461"); values.setProperty("relayVoicePort","24462");
-        values.setProperty("catalogueBaseUri","");
+        values.setProperty("publicServerAddress","veiled.methanium.net"); values.setProperty("relayHost","methanium.net");
+        values.setProperty("relayControlPort","25571"); values.setProperty("relayDataPort","25572"); values.setProperty("relayVoicePort","25573");
+        values.setProperty("catalogueBaseUri","http://methanium.net:25570/");
         try {
             if (Files.exists(file)) try (var reader=Files.newBufferedReader(file)) { values.load(reader); }
             else { Files.createDirectories(file.getParent()); try (var writer=Files.newBufferedWriter(file,StandardOpenOption.CREATE_NEW)) { values.store(writer,"Veiled public and private services"); } }
