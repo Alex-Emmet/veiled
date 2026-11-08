@@ -72,7 +72,7 @@ public final class RelayHostAgent implements AutoCloseable {
             owned.backend=owned.resources.own(new java.net.Socket()); owned.backend.connect(game,10_000);
             owned.binding=owned.resources.own(PeerBindingRegistry.register(server,owned.backend.getLocalSocketAddress(),peer,stage -> state(boundPeer,stage)));
             owned.voice=owned.resources.own(new PeerVoiceEndpoint(grant,relayVoice,svc)); owned.voice.ready().get(10,TimeUnit.SECONDS);
-            owned.data=owned.resources.own(TlsClient.connect(config.relayHost(),config.relayDataPort()));
+            owned.data=owned.resources.own(TcpClient.connect(config.relayHost(),config.relayDataPort()));
             HostingProtocol.writeFrame(owned.data.getOutputStream(),ATTACH,HostingProtocol.encode(out -> {
                 out.writeByte(TicketPurpose.HOST_GAME_ATTACH.ordinal()); HostingProtocol.text(out,ticket.wireValue(),43);
             }));

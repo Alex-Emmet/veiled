@@ -146,7 +146,8 @@ public final class PositionController {
         }
         if (assignment.lockMode() == PositionLockMode.HARD) {
             transitions.remove(playerId);
-            enforceBoundary(playerId, false, assignment.target(), currentTick);
+            outsideSince.remove(playerId);
+            movement.restoreLastValidPosition(playerId, assignment.target());
             return;
         }
         PositionTransition transition = transitions.get(playerId);

@@ -69,7 +69,7 @@ public final class StrictJson {
             case NUMBER -> {
                 String number = reader.nextString();
                 if (number.length() > 128) throw new IOException("Excessive JSON number");
-                yield new JsonPrimitive(new java.math.BigDecimal(number));
+                yield JsonParser.parseString(number);
             }
             case BOOLEAN -> new JsonPrimitive(reader.nextBoolean());
             case NULL -> { reader.nextNull(); yield JsonNull.INSTANCE; }

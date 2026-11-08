@@ -12,10 +12,12 @@ relayHost=relay.example.org
 relayControlPort=24460
 relayDataPort=24461
 relayVoicePort=24462
-catalogueBaseUri=https://relay.example.org:24459/
+catalogueBaseUri=http://relay.example.org:24459/
 ```
 
-The catalogue URL must be an HTTPS origin with a trailing slash. Leave `relayHost` and `catalogueBaseUri` empty to use installed packages and LAN hosting without internet services. TLS certificates must be trusted by the client's Java runtime and match the configured hostname.
+The catalogue URL must be an HTTP or HTTPS origin with a trailing slash. The bundled catalogue serves HTTP; HTTPS requires an external TLS proxy. Leave `relayHost` and `catalogueBaseUri` empty to use installed packages and LAN hosting without internet services.
+
+Relay control and data connections use plain TCP, with no certificates required. Use a trusted network or an encrypted tunnel when confidentiality is needed. Control tickets and voice keys travel in plaintext, so observers can compromise relay sessions and voice encryption. HTTP catalogue downloads do not authenticate the publisher; hashes detect corruption but do not protect against an attacker replacing both a descriptor and its archive.
 
 Enable Simple Voice Chat for local servers. Private hosting requires a positive server `mtu_size` no greater than 1024. This setting limits Opus data, not the complete SVC packet. Group voice is denied for managed hosts; proximity routing remains server-authoritative.
 
@@ -36,7 +38,7 @@ Client storage lives under `veiled-hosting/` in the game directory:
 - `runtime/<owner UUID>/` contains runtime world clones, separate from package sources.
 - `editable/` keeps authoring content separate from installed packages.
 
-Use **Verify or redownload the pinned map** to validate an installed release and redownload it if damaged. The action requires the same authenticated catalogue release. Active source leases prevent removal. Interrupted staging directories are cleaned at the next installation under an exclusive installer lock.
+Use **Verify or redownload the pinned map** to validate an installed release and redownload it if damaged. The action requires the same pinned catalogue release. Active source leases prevent removal. Interrupted staging directories are cleaned at the next installation under an exclusive installer lock.
 
 An internet-only host publishes its game and voice listeners on loopback. LAN hosting publishes locally and advertises with multicast group `239.255.86.31`, UDP port `24463`. Network isolation or blocked multicast can prevent discovery.
 
@@ -67,8 +69,6 @@ Create a properties file outside the catalogue root:
 ```properties
 bindAddress=0.0.0.0
 port=24459
-certificate=/srv/veiled/tls/fullchain.pem
-privateKey=/srv/veiled/tls/private-key.pem
 catalogueRoot=/srv/veiled/catalogue
 contentWorkers=4
 contentQueue=32
@@ -80,7 +80,6 @@ maxPeers=512
 leaseSeconds=35
 attachSeconds=15
 admissionSeconds=120
-tlsSeconds=10
 maxRoomPeers=16
 voicePacketsPerSecond=128
 globalVoicePacketsPerSecond=4096
@@ -91,7 +90,7 @@ joinsPerMinute=12
 regenerationsPerMinute=12
 ```
 
-The private key must be an unencrypted PKCS8 PEM. Restrict its filesystem permissions to the service account. Open the catalogue, control, and data TCP ports and the voice UDP port. Use a persistent writable catalogue directory. Run the process as an unprivileged service account under the machine's declarative service configuration.
+Remove `certificate`, `privateKey`, and `tlsSeconds` from older configuration files. Update clients and the relay together; TLS-only clients cannot connect to the plain TCP listeners. Open the catalogue, control, and data TCP ports and the voice UDP port. Use a persistent writable catalogue directory. Run the process as an unprivileged service account under the machine's declarative service configuration.
 
 ```sh
 java -jar relay-server/build/libs/veiled-relay-1.0.0.jar catalogue import --release-dir /path/to/release --config /path/to/relay.properties
@@ -106,4 +105,4 @@ The protocol bounds frames at 8192 bytes, peers per room at no more than 16, con
 
 ## Verification limits
 
-Automated checks exercise protocol framing, replay protection, ticket scope, immutable source locking, real TLS stream pairing, UDP forwarding and entitlement, and Minecraft adapter transformation. These checks do not replace a multiplayer acceptance run with separate authenticated accounts and working microphones. Verify LAN discovery on each target network and test Windows/macOS filesystem behavior before distributing those builds.
+Automated checks exercise protocol framing, replay protection, ticket scope, immutable source locking, real TCP stream pairing, UDP forwarding and entitlement, and Minecraft adapter transformation. These checks do not replace a multiplayer acceptance run with separate authenticated accounts and working microphones. Verify LAN discovery on each target network and test Windows/macOS filesystem behavior before distributing those builds.

@@ -4,14 +4,12 @@ import java.io.IOException;
 import java.nio.file.*;
 import java.util.Properties;
 
-public record RelayConfiguration(String bindAddress, int port, Path certificate, Path privateKey, Path catalogueRoot,
+public record RelayConfiguration(String bindAddress, int port, Path catalogueRoot,
         int contentWorkers, int contentQueue, int controlPort, int dataPort, int voicePort, int maxRooms, int maxPeers,
         RelayTransportPolicy transportPolicy) {
     public RelayConfiguration {
         if (bindAddress == null || bindAddress.isBlank() || port <= 0 || port > 65535 || contentWorkers <= 0
                 || contentWorkers > 64 || contentQueue <= 0 || contentQueue > 1024) throw new IllegalArgumentException("Invalid relay limits");
-        java.util.Objects.requireNonNull(certificate);
-        java.util.Objects.requireNonNull(privateKey);
         java.util.Objects.requireNonNull(catalogueRoot);
         java.util.Objects.requireNonNull(transportPolicy);
         if (controlPort < 1 || controlPort > 65535 || dataPort < 1 || dataPort > 65535 || voicePort < 1 || voicePort > 65535
@@ -19,9 +17,9 @@ public record RelayConfiguration(String bindAddress, int port, Path certificate,
                 || port == controlPort || port == dataPort || controlPort == dataPort) throw new IllegalArgumentException("Invalid transport limits");
     }
 
-    public RelayConfiguration(String bindAddress, int port, Path certificate, Path privateKey, Path catalogueRoot,
+    public RelayConfiguration(String bindAddress, int port, Path catalogueRoot,
             int contentWorkers, int contentQueue, int controlPort, int dataPort, int voicePort, int maxRooms, int maxPeers) {
-        this(bindAddress, port, certificate, privateKey, catalogueRoot, contentWorkers, contentQueue,
+        this(bindAddress, port, catalogueRoot, contentWorkers, contentQueue,
             controlPort, dataPort, voicePort, maxRooms, maxPeers, RelayTransportPolicy.load(new Properties()));
     }
 
@@ -29,7 +27,7 @@ public record RelayConfiguration(String bindAddress, int port, Path certificate,
         Properties values = new Properties();
         try (var reader = Files.newBufferedReader(path)) { values.load(reader); }
         for (String key : values.stringPropertyNames()) {
-            if (!java.util.Set.of("bindAddress", "port", "certificate", "privateKey", "catalogueRoot", "contentWorkers", "contentQueue",
+            if (!java.util.Set.of("bindAddress", "port", "catalogueRoot", "contentWorkers", "contentQueue",
                     "controlPort", "dataPort", "voicePort", "maxRooms", "maxPeers").contains(key)
                     && !RelayTransportPolicy.SETTINGS.contains(key)) {
                 throw new IOException("Unknown relay setting: " + key);
@@ -37,7 +35,7 @@ public record RelayConfiguration(String bindAddress, int port, Path certificate,
         }
         try {
             return new RelayConfiguration(required(values, "bindAddress"), Integer.parseInt(required(values, "port")),
-                Path.of(required(values, "certificate")), Path.of(required(values, "privateKey")), Path.of(required(values, "catalogueRoot")),
+                Path.of(required(values, "catalogueRoot")),
                 Integer.parseInt(required(values, "contentWorkers")), Integer.parseInt(required(values, "contentQueue")),
                 Integer.parseInt(required(values,"controlPort")), Integer.parseInt(required(values,"dataPort")),
                 Integer.parseInt(required(values,"voicePort")), Integer.parseInt(required(values,"maxRooms")), Integer.parseInt(required(values,"maxPeers")),
