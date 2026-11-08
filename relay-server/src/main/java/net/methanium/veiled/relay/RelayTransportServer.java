@@ -7,7 +7,6 @@ import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
-import javax.net.ssl.*;
 import net.methanium.veiled.hosting.protocol.*;
 import net.methanium.veiled.hosting.transport.SocketPipe;
 import static net.methanium.veiled.hosting.protocol.RelayMessages.*;
@@ -17,7 +16,7 @@ public final class RelayTransportServer implements AutoCloseable {
     private final TicketBook tickets;
     private final RoomDirectory rooms;
     private final RelayVoiceRouter voice;
-    private final SSLServerSocket controlListener, dataListener;
+    private final ServerSocket controlListener, dataListener;
     private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("Relay-Leases").factory());
     private final Set<OwnedSocket> sockets = ConcurrentHashMap.newKeySet();
@@ -35,11 +34,10 @@ public final class RelayTransportServer implements AutoCloseable {
         maximumPeers=config.maxPeers(); capacity=new Semaphore(config.maxRooms()+3*maximumPeers+64);
         tickets=new TicketBook(random,System::nanoTime,Duration.ofSeconds(policy.attachSeconds()),maximumPeers*2);
         rooms=new RoomDirectory(random,System::nanoTime,Duration.ofSeconds(policy.leaseSeconds()),config.maxRooms(),128,tickets);
-        SSLContext tls=RelayTls.context(config);
-        SSLServerSocket controls=null, data=null; RelayVoiceRouter udp=null;
+        ServerSocket controls=null, data=null; RelayVoiceRouter udp=null;
         try {
-            controls=(SSLServerSocket)tls.getServerSocketFactory().createServerSocket(config.controlPort(),64,InetAddress.getByName(config.bindAddress()));
-            data=(SSLServerSocket)tls.getServerSocketFactory().createServerSocket(config.dataPort(),64,InetAddress.getByName(config.bindAddress()));
+            controls=new ServerSocket(config.controlPort(),64,InetAddress.getByName(config.bindAddress()));
+            data=new ServerSocket(config.dataPort(),64,InetAddress.getByName(config.bindAddress()));
             udp=new RelayVoiceRouter(config);
         } catch (Exception failure) {
             if (controls != null) controls.close(); if (data != null) data.close(); if (udp != null) udp.close();
@@ -51,9 +49,9 @@ public final class RelayTransportServer implements AutoCloseable {
     }
 
     private final class OwnedSocket implements AutoCloseable {
-        final SSLSocket socket;
+        final Socket socket;
         final AtomicBoolean ended=new AtomicBoolean();
-        OwnedSocket(SSLSocket socket) { this.socket=socket; sockets.add(this); }
+        OwnedSocket(Socket socket) { this.socket=socket; sockets.add(this); }
         @Override public void close() {
             if (!ended.compareAndSet(false,true)) return;
             sockets.remove(this); capacity.release(); try { socket.close(); } catch (IOException ignored) {}
@@ -113,16 +111,16 @@ public final class RelayTransportServer implements AutoCloseable {
             guestVoice=VoiceGrant.generate(session,id,random); hostVoice=VoiceGrant.generate(session,id,random);
         }
     }
-    private void accept(SSLServerSocket listener, boolean data) {
+    private void accept(ServerSocket listener, boolean data) {
         while (!closed.get()) {
             try {
-                SSLSocket socket=(SSLSocket)listener.accept();
+                Socket socket=listener.accept();
                 if (!capacity.tryAcquire()) { socket.close(); continue; }
                 var owned=new OwnedSocket(socket);
                 workers.execute(() -> {
                     boolean handedOff=false;
                     try {
-                        socket.setSoTimeout(policy.tlsSeconds()*1000); socket.setTcpNoDelay(true); socket.startHandshake();
+                        socket.setTcpNoDelay(true);
                         socket.setSoTimeout(policy.attachSeconds()*1000);
                         if (data) handedOff=attach(owned);
                         else control(owned);

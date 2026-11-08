@@ -46,7 +46,7 @@ public final class GuestAttempt implements AutoCloseable {
             var active=voiceSocket.get(); if (active!=null) active.received(bytes);
         }));
         voice.ready().get(10,TimeUnit.SECONDS);
-        var data=resources.own(TlsClient.connect(config.relayHost(),config.relayDataPort()));
+        var data=resources.own(TcpClient.connect(config.relayHost(),config.relayDataPort()));
         HostingProtocol.writeFrame(data.getOutputStream(),ATTACH,HostingProtocol.encode(out -> {
             out.writeByte(TicketPurpose.GUEST_GAME_ATTACH.ordinal()); HostingProtocol.text(out,ticket.wireValue(),43);
         }));

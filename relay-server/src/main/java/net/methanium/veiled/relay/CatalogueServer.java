@@ -8,7 +8,6 @@ import io.netty.channel.nio.NioEventLoopGroup;
 import io.netty.channel.socket.SocketChannel;
 import io.netty.channel.socket.nio.NioServerSocketChannel;
 import io.netty.handler.codec.http.*;
-import io.netty.handler.ssl.SslContextBuilder;
 import io.netty.handler.timeout.ReadTimeoutHandler;
 import io.netty.handler.timeout.WriteTimeoutHandler;
 import io.netty.util.concurrent.GlobalEventExecutor;
@@ -32,7 +31,6 @@ public final class CatalogueServer implements AutoCloseable {
             new ArrayBlockingQueue<>(config.contentQueue()), Thread.ofPlatform().name("relay-content-", 0).factory(), new ThreadPoolExecutor.AbortPolicy());
         connections = new Semaphore(config.contentWorkers() + config.contentQueue());
         try {
-            var tls = SslContextBuilder.forServer(config.certificate().toFile(), config.privateKey().toFile()).protocols("TLSv1.3", "TLSv1.2").build();
             var store = new CatalogueStore(config.catalogueRoot());
             listener = new ServerBootstrap().group(accept, io).channel(NioServerSocketChannel.class)
                 .childOption(ChannelOption.WRITE_BUFFER_WATER_MARK, new WriteBufferWaterMark(32 * 1024, 128 * 1024))
@@ -41,7 +39,7 @@ public final class CatalogueServer implements AutoCloseable {
                         if (!connections.tryAcquire()) { channel.close(); return; }
                         channels.add(channel);
                         channel.closeFuture().addListener(ignored -> connections.release());
-                        channel.pipeline().addLast(tls.newHandler(channel.alloc()), new ReadTimeoutHandler(30), new WriteTimeoutHandler(30),
+                        channel.pipeline().addLast(new ReadTimeoutHandler(30), new WriteTimeoutHandler(30),
                             new HttpServerCodec(4096, 8192, 8192), new HttpObjectAggregator(1024), new Handler(store));
                     }
                 }).bind(config.bindAddress(), config.port()).sync().channel();

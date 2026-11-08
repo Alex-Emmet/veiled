@@ -5,12 +5,12 @@ import java.net.SocketException;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
-import javax.net.ssl.SSLSocket;
+import java.net.Socket;
 import net.methanium.veiled.hosting.protocol.*;
-import net.methanium.veiled.hosting.transport.TlsClient;
+import net.methanium.veiled.hosting.transport.TcpClient;
 
 public final class RelayControl implements AutoCloseable {
-    private final SSLSocket socket;
+    private final Socket socket;
     private final ArrayBlockingQueue<RelayFrame> replies = new ArrayBlockingQueue<>(16);
     private final AtomicBoolean closed = new AtomicBoolean();
     private final ArrayBlockingQueue<RelayFrame> outgoing=new ArrayBlockingQueue<>(32);
@@ -18,7 +18,7 @@ public final class RelayControl implements AutoCloseable {
     private final ExecutorService reader = Executors.newVirtualThreadPerTaskExecutor();
     private final ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("Veiled-Relay-Heartbeat").factory());
     public RelayControl(String host, int port, Consumer<RelayFrame> events, Runnable stopped) throws IOException {
-        socket = TlsClient.connect(host,port); socket.setSoTimeout(30_000);
+        socket = TcpClient.connect(host,port); socket.setSoTimeout(30_000);
         writer.execute(() -> {
             try {
                 while (!closed.get()) {

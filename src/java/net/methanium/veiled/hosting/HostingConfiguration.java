@@ -11,9 +11,9 @@ public record HostingConfiguration(String publicServerAddress, String relayHost,
     public HostingConfiguration {
         if (publicServerAddress==null || publicServerAddress.isBlank() || relayHost==null
                 || relayControlPort<1 || relayControlPort>65535 || relayDataPort<1 || relayDataPort>65535 || relayVoicePort<1 || relayVoicePort>65535) throw new IllegalArgumentException("Invalid hosting configuration");
-        if (catalogueBaseUri!=null && (!"https".equals(catalogueBaseUri.getScheme()) || catalogueBaseUri.getHost()==null
+        if (catalogueBaseUri!=null && (!("http".equals(catalogueBaseUri.getScheme()) || "https".equals(catalogueBaseUri.getScheme())) || catalogueBaseUri.getHost()==null
                 || catalogueBaseUri.getUserInfo()!=null || catalogueBaseUri.getQuery()!=null || catalogueBaseUri.getFragment()!=null
-                || !"/".equals(catalogueBaseUri.getPath()))) throw new IllegalArgumentException("Catalogue must be an HTTPS origin ending in /");
+                || !"/".equals(catalogueBaseUri.getPath()))) throw new IllegalArgumentException("Catalogue must be an HTTP or HTTPS origin ending in /");
     }
     public boolean relayConfigured() { return !relayHost.isBlank(); }
     public static HostingConfiguration load() {

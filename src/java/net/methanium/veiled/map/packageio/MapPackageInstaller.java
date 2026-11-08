@@ -18,9 +18,9 @@ public final class MapPackageInstaller implements AutoCloseable {
     private final HttpClient http;
 
     public MapPackageInstaller(URI origin, Path packages, InstalledPackageRegistry registry) {
-        if (!"https".equals(origin.getScheme()) || origin.getHost() == null || origin.getUserInfo() != null
+        if (!("http".equals(origin.getScheme()) || "https".equals(origin.getScheme())) || origin.getHost() == null || origin.getUserInfo() != null
                 || origin.getQuery() != null || origin.getFragment() != null || !"/".equals(origin.getPath())) {
-            throw new IllegalArgumentException("A configured HTTPS service origin is required");
+            throw new IllegalArgumentException("A configured HTTP or HTTPS service origin is required");
         }
         this.origin = origin;
         this.packages = packages;
