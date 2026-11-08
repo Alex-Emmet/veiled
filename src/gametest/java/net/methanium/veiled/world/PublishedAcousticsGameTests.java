@@ -11,6 +11,10 @@ import net.minecraft.gametest.framework.GameTestHelper;
 
 public final class PublishedAcousticsGameTests {
     @GameTest(maxTicks = 50000)
+    public void lobbyPublicationSealsAndLoadsWithoutMatchState(GameTestHelper helper) {
+        publicationVariant(helper, net.methanium.veiled.navigation.NavigationPublicationMode.DISABLED, true, true);
+    }
+    @GameTest(maxTicks = 50000)
     public void publicationBuildsNavigationAndMarkerFreeMatchVariant(GameTestHelper helper) {
         publicationVariant(helper, net.methanium.veiled.navigation.NavigationPublicationMode.REQUIRED, true);
     }
@@ -23,6 +27,9 @@ public final class PublishedAcousticsGameTests {
         publicationVariant(helper, net.methanium.veiled.navigation.NavigationPublicationMode.REQUIRED, false);
     }
     private void publicationVariant(GameTestHelper helper, net.methanium.veiled.navigation.NavigationPublicationMode mode, boolean sharing) {
+        publicationVariant(helper, mode, sharing, false);
+    }
+    private void publicationVariant(GameTestHelper helper, net.methanium.veiled.navigation.NavigationPublicationMode mode, boolean sharing, boolean lobby) {
         var server = helper.getLevel().getServer();
         String id = "variants_" + UUID.randomUUID().toString().replace("-", "");
         var root = FabricLoader.getInstance().getGameDir().resolve("veiled-worlds/gametest/" + id);
@@ -45,17 +52,53 @@ public final class PublishedAcousticsGameTests {
                     editor.level().setBlockAndUpdate(border, net.methanium.veiled.block.VeiledBlocks.ROOM_BORDER.defaultBlockState());
                 var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id,
                     new CircularPlayArea(spawn.x(), spawn.z(), 3),
-                    new VerticalPlayBounds((int) spawn.y() - 1, (int) spawn.y() + 5), spawn, List.of(), List.of(),
-                    net.methanium.veiled.config.GameConfigs.standard(), 1, null);
+                     new VerticalPlayBounds((int) Math.floor(spawn.y() - (lobby ? spawn.target().verticalTolerance() : 1)), (int) spawn.y() + 5), spawn, List.of(), List.of(),
+                     net.methanium.veiled.config.GameConfigs.standard(), 1, null, null, 1,
+                     lobby ? MapKind.LOBBY : MapKind.MATCH, net.methanium.veiled.map.spatial.SpatialMetadata.EMPTY);
                 return host.compileEditorAcoustics(editor, map, AcousticCompilationKey.publication(editor.runtimeId(), 0, 0))
                     .thenCompose(topology -> {
-                         helper.assertTrue((topology.navigation() != null) == (mode != net.methanium.veiled.navigation.NavigationPublicationMode.DISABLED), "Publication mode controls detached compilation");
+                          helper.assertTrue((topology.navigation() != null) == (lobby || mode != net.methanium.veiled.navigation.NavigationPublicationMode.DISABLED), "Lobby publication requires navigation even when match navigation is disabled");
                         var committer = new MapRevisionCommitter(host, artifacts, new MapSaveTransactionStore(root.resolve("transactions")), server, ignoredId -> {});
                         return committer.commitPublishedAsync(editor, map, topology, () -> {});
                     }).thenCompose(nothing -> {
                         helper.assertTrue(templates.matchVariants().validate(id, 1, true).valid(), "Match variant must have a valid manifest");
-                         helper.assertTrue(artifacts.navigationArtifacts().exists(id, 1) == (mode != net.methanium.veiled.navigation.NavigationPublicationMode.DISABLED), "Navigation durability follows publication mode independently of sharing");
-                        helper.assertTrue(editor.level().getBlockState(marker).is(net.methanium.veiled.block.VeiledBlocks.ROOM_BORDER), "Editor markers must remain intact");
+                          helper.assertTrue(artifacts.navigationArtifacts().exists(id, 1) == (lobby || mode != net.methanium.veiled.navigation.NavigationPublicationMode.DISABLED), "Navigation durability follows publication profile independently of sharing");
+                         helper.assertTrue(editor.level().getBlockState(marker).is(net.methanium.veiled.block.VeiledBlocks.ROOM_BORDER), "Editor markers must remain intact");
+                         if (lobby) {
+                             var releases = new net.methanium.veiled.server.lobby.LobbyReleaseStore(root.resolve("releases"), root, templates, artifacts, host.artifactPins());
+                             return host.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.ACOUSTIC_ARTIFACT_WRITE,
+                                 () -> {
+                                     var sealed = releases.seal("candidate", map);
+                                     if (!releases.read("candidate").equals(sealed)) throw new AssertionError("Release did not retain its exact embedded definition");
+                                     try {
+                                         releases.seal("candidate", map);
+                                         throw new AssertionError("A sealed release ID was replaced");
+                                     } catch (java.nio.file.FileAlreadyExistsException expected) {}
+                                     var navigation = artifacts.navigationArtifacts().path(id, 1);
+                                     var bytes = java.nio.file.Files.readAllBytes(navigation);
+                                     try {
+                                         java.nio.file.Files.write(navigation, new byte[]{1}, java.nio.file.StandardOpenOption.APPEND);
+                                         try {
+                                             releases.verify(sealed);
+                                             throw new AssertionError("Modified release artifacts were accepted");
+                                         } catch (java.io.IOException | IllegalStateException expected) {}
+                                     } finally { java.nio.file.Files.write(navigation, bytes); }
+                                     releases.verify(sealed);
+                                     return sealed;
+                                 }).thenComposeAsync(release -> {
+                                     helper.assertTrue(host.artifactPins().pinned(id, 1), "Sealed release must retain compiled artifacts");
+                                     var context = net.methanium.veiled.spatial.SpatialContextId.create();
+                                     var lease = net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(server).open(context);
+                                     return host.createLobbyWorldAsync(map, context).thenCompose(runtime -> host.prepareLobbyWorld(runtime, release, lease.sink()))
+                                         .thenAccept(prepared -> {
+                                             helper.assertTrue(prepared.navigation() != null, "Lobby must load its required graph");
+                                             helper.assertTrue(prepared.world().level().getBlockState(marker).isAir(), "Lobby runtime must omit authoring markers");
+                                             helper.assertTrue(prepared.world().purpose() == WorldPurpose.LOBBY, "Lobby must not use a match lease");
+                                             host.releasePreparation(prepared.world());
+                                             host.release(prepared.world()); host.release(editor);
+                                         }).whenComplete((completed, failure) -> lease.close());
+                                 }, server);
+                         }
                          var metadata = MapDraft.from(map).build(2).withArtifactRevision(1);
                          return host.createMatchWorldAsync(metadata, MatchId.create()).thenCompose(runtime -> {
                              helper.assertTrue(runtime.definition().revision() == 2 && runtime.definition().artifactRevision() == 1,

@@ -18,6 +18,7 @@ public interface WorldHost {
     default PreparationTimeouts preparationTimeouts() { return VeiledWorldConfig.DEFAULT_TIMEOUTS; }
     default PreparationLimits preparationLimits() { return PreparationLimits.DEFAULT; }
     default boolean hasCompiledAcoustics(MapDefinition map) { return false; }
+    default boolean hasRuntimeTemplate(MapDefinition map) { return false; }
     default void publishCompiledAcoustics(MapDefinition definition, net.methanium.veiled.acoustic.AcousticTopology topology) {}
     default void invalidatePublishedAcoustics(String templateId, long revision) {}
     default void invalidateEditorAcoustics(String runtimeId) {}
@@ -40,6 +41,29 @@ public interface WorldHost {
             new DynamicWorldDiagnostics(0, 0, 0, 0, 0, java.util.List.of()));
     }
     WorldLocation lobby();
+    default WorldLocation recoveryLocation() { return lobby(); }
+    default void leaveScene(net.minecraft.server.level.ServerPlayer player) {}
+    default void enterLobby(net.minecraft.server.level.ServerPlayer player) {
+        net.methanium.veiled.server.PlayerSafetyPolicy.enforce(player);
+        net.methanium.veiled.server.InventoryPolicy.clear(player);
+        player.setGameMode(net.minecraft.world.level.GameType.ADVENTURE);
+        var destination = recoveryLocation();
+        net.methanium.veiled.server.MinecraftPlayerAdapter.teleport(player, destination.level(), destination.position());
+    }
+    default SpatialArtifactPins artifactPins() { throw new UnsupportedOperationException("Release retention is unavailable"); }
+    default CompletableFuture<RuntimeMap> createLobbyWorldAsync(MapDefinition map, net.methanium.veiled.spatial.SpatialContextId id) {
+        return CompletableFuture.failedFuture(new UnsupportedOperationException("Lobby worlds are unavailable"));
+    }
+    default void cancelLobbyWorldCreation(net.methanium.veiled.spatial.SpatialContextId id) {}
+    default CompletableFuture<PreparedSpatialRuntime> prepareLobbyWorld(RuntimeMap runtime,
+            net.methanium.veiled.server.lobby.LobbyRelease release, net.methanium.veiled.server.spatial.VoiceContributionSink sink) {
+        return CompletableFuture.failedFuture(new UnsupportedOperationException("Lobby preparation is unavailable"));
+    }
+    default CompletableFuture<PreparedSpatialRuntime> prepareCompiledPreview(RuntimeMap runtime,
+            net.methanium.veiled.server.lobby.LobbyRelease release, net.methanium.veiled.spatial.SpatialContextId context,
+            net.methanium.veiled.server.spatial.VoiceContributionSink sink) {
+        return CompletableFuture.failedFuture(new UnsupportedOperationException("Compiled preview is unavailable"));
+    }
     WorldState templateState(MapDefinition map);
     default WorldState templateState(MapDefinition map, WorldPurpose purpose) { return templateState(map); }
     RuntimeMap createMatchWorld(MapDefinition map, MatchId matchId);

@@ -36,7 +36,7 @@ public final class MinecraftMatchHost implements MatchHost {
     private MatchViewPublisher viewPublisher;
     private final MinecraftServer server;
     private final PreparedMatchRuntime runtime;
-    private final WorldLocation lobby;
+    private final java.util.function.Consumer<ServerPlayer> lobbyEntry;
     private final Map<UUID, String> participantNames;
     private final VoicePolicyService voice;
     private final MinecraftMovementPort movement = new MinecraftMovementPort(this);
@@ -269,12 +269,12 @@ public final class MinecraftMatchHost implements MatchHost {
         return null;
     }
 
-    public void requestNavigationGraph(UUID player, UUID match, String hash) {
-        if (navigation != null) navigation.request(player, match, hash);
+    public void requestNavigationGraph(ServerPlayer player, UUID context, long sequence, String hash) {
+        if (navigation != null) navigation.request(player, context, sequence, hash);
     }
 
-    public void requestCartography(UUID player, UUID match, String hash) {
-        if (cartography != null) cartography.request(player, match, hash);
+    public void requestCartography(ServerPlayer player, UUID context, long sequence, String hash) {
+        if (cartography != null) cartography.request(player, context, sequence, hash);
     }
 
     public void resynchronizeCartography(UUID player) {
@@ -283,9 +283,13 @@ public final class MinecraftMatchHost implements MatchHost {
 
     public MinecraftMatchHost(MinecraftServer server, PreparedMatchRuntime runtime, WorldLocation lobby,
             Map<UUID, String> participantNames, VoicePolicyService voice) {
+        this(server, runtime, player -> PlayerPersistenceAnchor.evacuate(player, lobby), participantNames, voice);
+    }
+    public MinecraftMatchHost(MinecraftServer server, PreparedMatchRuntime runtime, java.util.function.Consumer<ServerPlayer> lobbyEntry,
+            Map<UUID, String> participantNames, VoicePolicyService voice) {
         this.server = server;
         this.runtime = runtime;
-        this.lobby = lobby;
+        this.lobbyEntry = lobbyEntry;
         this.participantNames = Map.copyOf(participantNames);
         this.voice = voice;
     }
@@ -293,6 +297,7 @@ public final class MinecraftMatchHost implements MatchHost {
     public long currentTick() { return server.getTickCount(); }
 
     private RuntimeMap runtimeMap() { return runtime.world(); }
+    public net.methanium.veiled.map.MapDefinition runtimeDefinition() { return runtime.world().definition(); }
     public ServerLevel runtimeLevel() { return runtime.world().level(); }
     public AcousticRuntime acoustics() { return runtime.acoustics(); }
     @Override
@@ -389,7 +394,7 @@ public final class MinecraftMatchHost implements MatchHost {
         if (player == null) return;
         PlayerSafetyPolicy.initializeNewMatch(player);
         player.setGameMode(GameType.ADVENTURE);
-        if (player.level() != lobby.level()) MinecraftPlayerAdapter.teleport(player, lobby.level(), lobby.position());
+        net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(server).transitioning(player);
         grantSpyglass(player);
         try (var scope = net.methanium.veiled.debug.performance.PerformanceTimer.start(
                 net.methanium.veiled.debug.performance.PerformanceStage.PARTICIPANT_TELEPORT)) {
@@ -426,8 +431,7 @@ public final class MinecraftMatchHost implements MatchHost {
         PlayerSafetyPolicy.enforce(player);
         InventoryPolicy.clear(player);
         player.setGameMode(GameType.ADVENTURE);
-        PlayerPersistenceAnchor.evacuate(player, lobby);
-        PlayerSafetyPolicy.release(player);
+        lobbyEntry.accept(player);
         if (player.connection != null) {
             ((net.methanium.veiled.mixin.PlayerListDataAccess) server.getPlayerList())
                 .veiled$playerDataStorage().save(player);

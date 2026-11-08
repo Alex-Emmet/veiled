@@ -17,6 +17,11 @@ public abstract class LevelMixin {
     private void veiled$protectSnapshot(BlockPos pos, BlockState state, int flags, int limit, CallbackInfoReturnable<Boolean> ci) {
         if ((Object) this instanceof ServerLevel level && EditorWorldMutationTracker.protectedForSave(level)) ci.setReturnValue(false);
         else if ((Object) this instanceof ServerLevel level) {
+            var owner = net.methanium.veiled.server.ServerRuntime.find(level.getServer());
+            if (owner != null && owner.isLobbyLevel(level) && !owner.permitsLobbyChange(level, pos, state)) {
+                ci.setReturnValue(false);
+                return;
+            }
             if (!net.methanium.veiled.acoustic.access.MatchPortalStateController.permitsChange(level, pos, state)) {
                 ci.setReturnValue(false);
                 return;
@@ -24,7 +29,7 @@ public abstract class LevelMixin {
             net.methanium.veiled.acoustic.AcousticRuntime.blockChanging(level, pos);
             var current = level.getBlockState(pos);
             var manager = net.methanium.veiled.server.ServerRuntime.find(level.getServer());
-            if (manager != null && manager.isActiveMatchLevel(level) && !current.equals(state)
+            if (manager != null && (manager.isActiveMatchLevel(level) || manager.isLobbyLevel(level)) && !current.equals(state)
                     && (current.getBlock() != state.getBlock()
                         || net.methanium.veiled.server.ObserverMaintenancePolicy.authorizedActor(level) != null))
                 net.methanium.veiled.acoustic.AcousticRuntime.geometryChanging(level, pos);

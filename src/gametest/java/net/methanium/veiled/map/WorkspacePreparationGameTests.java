@@ -37,7 +37,9 @@ public final class WorkspacePreparationGameTests {
                 case "createEditorWorldAsync" -> { leases.incrementAndGet(); leaseOwner.set((UUID) arguments[1]); yield created; }
                 case "prepareEditorWorld" -> CompletableFuture.completedFuture(null);
                 case "releasePreparation" -> null;
-                case "lobby" -> new WorldLocation(helper.getLevel(), spawn);
+                case "lobby", "recoveryLocation" -> new WorldLocation(helper.getLevel(), spawn);
+                case "leaveScene" -> null;
+                case "enterLobby" -> { net.methanium.veiled.server.MinecraftPlayerAdapter.teleport((net.minecraft.server.level.ServerPlayer) arguments[0], helper.getLevel(), spawn); yield null; }
                 case "release" -> { releases.incrementAndGet(); yield null; }
                 default -> throw new UnsupportedOperationException(method.getName());
             });

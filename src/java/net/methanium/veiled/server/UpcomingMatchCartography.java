@@ -16,7 +16,7 @@ import net.methanium.veiled.network.payload.setup.*;
 import net.minecraft.server.level.ServerPlayer;
 
 /** Only published, authored cartography is shared with waiting players. */
-final class LobbyCartography {
+final class UpcomingMatchCartography {
     private final GameManager manager;
     private MapDefinition selected;
     private byte[] bytes;
@@ -30,10 +30,9 @@ final class LobbyCartography {
         Delivery(ServerPlayer player) { this.player = player; }
     }
 
-    LobbyCartography(GameManager manager) { this.manager = manager; }
+    UpcomingMatchCartography(GameManager manager) { this.manager = manager; }
 
     void tick() {
-        if (manager.session() != null) { deliveries.clear(); selected = null; return; }
         var map = manager.waitingConfig().mapId() == null ? null : manager.maps.get(manager.waitingConfig().mapId());
         if (selected != map) {
             selected = map; bytes = null; hash = ""; deliveries.clear();
@@ -45,6 +44,7 @@ final class LobbyCartography {
         var online = new HashSet<UUID>();
         for (var player : manager.server.getPlayerList().getPlayers()) {
             if (manager.mapAdmin().hasActiveSession(player.getUUID())) continue;
+            if (manager.isActiveMatchLevel(player.level())) continue;
             online.add(player.getUUID());
             var delivery = deliveries.get(player.getUUID());
             if (delivery == null || delivery.player != player) {

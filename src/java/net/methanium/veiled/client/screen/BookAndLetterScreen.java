@@ -70,6 +70,7 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen<net.minecra
 
     @Override
     protected void initVeiledWidgets() {
+        net.methanium.veiled.client.ClientTutorialState.observedScreen("book_and_letter");
         bookLayout = RoleBookLayout.calculate(width, height);
         detailPages = null;
         rolePages = List.of();

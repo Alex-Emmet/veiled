@@ -68,10 +68,10 @@ public final class ClientGameState {
     public static void clearLiveSession() {
         ClientPortalPolicyState.clear();
         net.methanium.veiled.client.item.VeiledItemInputController.reset();
-        ClientCartographyState.clearActive();
+        if (view != null) ClientCartographyState.ended(view.matchId());
         if (view != null) snapshots.end(view.matchId());
         view = null;
-        NavigationPathRenderer.clear();
+        if (ClientSpatialState.context() == null) NavigationPathRenderer.clear();
     }
     public static GameResultView lastResult() { return lastResult; }
     public static void clearResult() { lastResult = null; }

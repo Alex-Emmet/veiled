@@ -239,7 +239,7 @@ public final class WorldTemplateStore {
         return templateRoot(id).resolve("revisions");
     }
 
-    private Path revisionPath(String id, long revision) {
+    public Path revisionPath(String id, long revision) {
         return revisionsRoot(id).resolve(Long.toString(revision));
     }
 

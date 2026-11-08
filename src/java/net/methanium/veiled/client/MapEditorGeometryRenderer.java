@@ -98,6 +98,16 @@ public final class MapEditorGeometryRenderer {
                 arrow(lines, start, start.add(direction.scale(Math.min(region.radius(), 2))), color, width);
             }
         }
+        if (ClientMapEditorState.overlay("day")) for (var location : view.spatial().locations()) {
+            var target = location.target();
+            ring(lines, target.x(), target.y() + .08, target.z(), target.radius(), 0xD036BFD0, 2, false);
+            double yaw = Math.toRadians(target.yaw()), pitch = Math.toRadians(target.pitch());
+            var start = new Vec3(target.x(), target.y() + .15, target.z());
+            var direction = new Vec3(-Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+            arrow(lines, start, start.add(direction.scale(Math.min(target.radius(), 2))), 0xD036BFD0, 2);
+        }
+        if (ClientMapEditorState.overlay("play-area")) for (var volume : view.spatial().triggerVolumes())
+            cuboid(lines, volume.minX(), volume.minY(), volume.minZ(), volume.maxX(), volume.maxY(), volume.maxZ(), 0xB0E46820);
         if (ClientMapEditorState.overlay("play-area") && view.playArea() != null) {
             var area = view.playArea();
             double y = minecraft.player.getY() + 0.08;
@@ -131,7 +141,7 @@ public final class MapEditorGeometryRenderer {
         return new Vec3(region.x(), region.y() + 0.15, region.z());
     }
 
-    private static void cuboid(List<Line> lines, int minX, int minY, int minZ, int maxX, int maxY, int maxZ, int color) {
+    private static void cuboid(List<Line> lines, double minX, double minY, double minZ, double maxX, double maxY, double maxZ, int color) {
         var corners = new Vec3[] {new Vec3(minX, minY, minZ), new Vec3(maxX, minY, minZ), new Vec3(maxX, minY, maxZ), new Vec3(minX, minY, maxZ),
             new Vec3(minX, maxY, minZ), new Vec3(maxX, maxY, minZ), new Vec3(maxX, maxY, maxZ), new Vec3(minX, maxY, maxZ)};
         for (int i = 0; i < 4; i++) {

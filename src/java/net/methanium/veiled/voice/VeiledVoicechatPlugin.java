@@ -41,6 +41,18 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
 
     private void onMicrophonePacket(MicrophonePacketEvent event) {
         var sender = event.getSenderConnection();
+        if (VeiledVoiceRouting.scopedRouting()) {
+            Object player = sender == null ? null : sender.getPlayer().getPlayer();
+            var snapshots = VeiledVoiceRouting.servers();
+            for (var snapshot : snapshots.values()) {
+                var member = snapshot.endpoint(player);
+                if (member == null) continue;
+                if (snapshot.muted().contains(member.playerId()) || member.managed() && !member.mayTransmit()) event.cancel();
+                return;
+            }
+            event.cancel();
+            return;
+        }
         if (sender != null) {
             var speaker = sender.getPlayer().getUuid();
             var snapshot = VeiledVoiceRouting.snapshot();
@@ -59,6 +71,18 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
 
     private void onVoiceDistance(VoiceDistanceEvent event) {
         var sender = event.getSenderConnection();
+        if (VeiledVoiceRouting.scopedRouting()) {
+            Object player = sender == null ? null : sender.getPlayer().getPlayer();
+            var snapshots = VeiledVoiceRouting.servers();
+            for (var snapshot : snapshots.values()) {
+                var member = snapshot.endpoint(player);
+                if (member == null) continue;
+                if (member.managed()) event.setDistance(member.mayTransmit() ? AcousticConstants.MAX_HEARING_COST : 0);
+                return;
+            }
+            event.setDistance(0);
+            return;
+        }
         if (sender != null && VeiledVoiceRouting.snapshot().maySpeak(sender.getPlayer().getUuid()))
             event.setDistance(AcousticConstants.MAX_HEARING_COST);
     }
@@ -68,6 +92,31 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
     private void onStaticSound(StaticSoundPacketEvent event) { filterSound(event, VoicePacketKind.STATIC); }
 
     private void filterSound(SoundPacketEvent<?> event, VoicePacketKind packetKind) {
+        if (VeiledVoiceRouting.scopedRouting()) {
+            var snapshots = VeiledVoiceRouting.servers();
+            Object speaker = event.getSenderConnection() == null ? null : event.getSenderConnection().getPlayer().getPlayer();
+            Object listener = event.getReceiverConnection() == null ? null : event.getReceiverConnection().getPlayer().getPlayer();
+            for (var snapshot : snapshots.values()) {
+                var from = snapshot.endpoint(speaker);
+                var to = snapshot.endpoint(listener);
+                if (from == null || to == null) continue;
+                if (!SoundPacketEvent.SOURCE_PROXIMITY.equals(event.getSource())) {
+                    if (from.managed() || to.managed() || snapshot.muted().contains(from.playerId())) {
+                        if (SoundPacketEvent.SOURCE_GROUP.equals(event.getSource()) || SoundPacketEvent.SOURCE_SPECTATOR.equals(event.getSource()))
+                            VeiledVoiceRouting.recordBypassCancellation();
+                        else VeiledVoiceRouting.recordUnhandledMatchSource(event.getSource());
+                        event.cancel();
+                    }
+                    return;
+                }
+                var decision = snapshot.proximity(speaker, listener);
+                VeiledVoiceRouting.recordProximity(packetKind, decision != SpatialVoiceSnapshot.Decision.DENY);
+                if (decision == SpatialVoiceSnapshot.Decision.DENY) event.cancel();
+                return;
+            }
+            event.cancel();
+            return;
+        }
         var snapshot = VeiledVoiceRouting.snapshot();
         var sender = event.getSenderConnection();
         var receiver = event.getReceiverConnection();

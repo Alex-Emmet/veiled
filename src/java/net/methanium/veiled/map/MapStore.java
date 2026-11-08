@@ -53,6 +53,17 @@ public final class MapStore {
         if (schema < 2 || schema > MapDefinition.CURRENT_SCHEMA) {
             throw new com.google.gson.JsonParseException("Unsupported map schema: " + schema);
         }
+        if (schema < 9) {
+            json.addProperty("kind", MapKind.MATCH.name());
+            json.add("spatial", GSON.toJsonTree(net.methanium.veiled.map.spatial.SpatialMetadata.EMPTY));
+        }
+        if (schema == MapDefinition.CURRENT_SCHEMA && json.has("kind")
+                && MapKind.LOBBY.name().equals(json.get("kind").getAsString())) {
+            var lobby = GSON.fromJson(json, MapDefinition.class);
+            if (lobby.gameDefaults() == null) throw new com.google.gson.JsonParseException("Missing lobby compatibility configuration");
+            net.methanium.veiled.config.GameConfigValidator.validate(lobby.gameDefaults());
+            return lobby;
+        }
         if (schema == 3) {
             GameConfigV3 old = GSON.fromJson(json.get("gameDefaults"), GameConfigV3.class);
             var b = net.methanium.veiled.config.GameConfigBuilder.from(
@@ -89,7 +100,7 @@ public final class MapStore {
                 old.daySpawn(), old.meetingArea(), old.playerSlots(), old.executionPositions())));
             json.addProperty("schemaVersion", MapDefinition.CURRENT_SCHEMA);
         }
-        if (schema >= 5 && schema <= 7) json.addProperty("schemaVersion", MapDefinition.CURRENT_SCHEMA);
+        if (schema >= 5 && schema < MapDefinition.CURRENT_SCHEMA) json.addProperty("schemaVersion", MapDefinition.CURRENT_SCHEMA);
         JsonObject standard = GSON.toJsonTree(net.methanium.veiled.config.GameConfigs.standard()).getAsJsonObject();
         JsonObject economyDefaults = standard.getAsJsonObject("economy").deepCopy();
         economyDefaults.remove("products");

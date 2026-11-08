@@ -21,6 +21,23 @@ public final class MapDefinitionValidator {
         if (map.playArea() == null) error(issues, "map.play_area.missing", "playArea");
         if (map.verticalBounds() == null) error(issues, "map.vertical_bounds.missing", "verticalBounds");
         if (map.daySpawn() == null) error(issues, "map.spawn.day_missing", "daySpawn");
+        if (map.kind() == net.methanium.veiled.map.MapKind.MATCH) validateMatch(map, issues);
+        else {
+            if (map.meetingArea() != null) error(issues, "map.lobby.meeting_area", "meetingArea");
+            if (!map.playerSlots().isEmpty()) error(issues, "map.lobby.slots", "playerSlots");
+            if (!map.executionPositions().isEmpty()) error(issues, "map.lobby.executions", "executionPositions");
+        }
+        if (map.gameDefaults() == null) {
+            error(issues, "map.game_defaults.missing", "gameDefaults");
+        } else if (!GameConfigValidator.issues(map.gameDefaults()).isEmpty()) {
+            error(issues, "map.game_defaults.invalid", "gameDefaults");
+        }
+        if (includeCartography && map.cartography() != null) issues.addAll(
+            new net.methanium.veiled.map.cartography.CartographyValidator().validate(map.cartography()).issues());
+        return new ValidationReport(issues);
+    }
+
+    private static void validateMatch(MapDefinition map, List<ValidationIssue> issues) {
         if (map.meetingArea() == null) error(issues, "map.meeting_area.missing", "meetingArea");
         if (map.playerSlots().isEmpty()) error(issues, "map.slots.empty", "playerSlots");
         for (int index = 0; index < map.playerSlots().size(); index++) {
@@ -31,15 +48,6 @@ public final class MapDefinitionValidator {
             if (slot.meetingSeat() == null) error(issues, "map.slot.seat.missing", path + ".meetingSeat");
         }
         if (map.executionPositions().isEmpty()) error(issues, "map.executions.empty", "executionPositions");
-        if (map.gameDefaults() == null) {
-            error(issues, "map.game_defaults.missing", "gameDefaults");
-        } else {
-            if (!GameConfigValidator.issues(map.gameDefaults()).isEmpty())
-                error(issues, "map.game_defaults.invalid", "gameDefaults");
-        }
-        if (includeCartography && map.cartography() != null) issues.addAll(
-            new net.methanium.veiled.map.cartography.CartographyValidator().validate(map.cartography()).issues());
-        return new ValidationReport(issues);
     }
 
     private static void error(List<ValidationIssue> issues, String code, String path) {

@@ -15,6 +15,10 @@ final class HistorySizes {
             + state.playerSlots().size() * 512L
             + state.executionPositions().size() * 256L;
 
+        for (var location : state.spatial().locations()) {
+            bytes += 256L + (location.id().length() + location.labelKey().length()) * 2L;
+        }
+        for (var volume : state.spatial().triggerVolumes()) bytes += 128L + volume.id().length() * 2L;
         return bytes + cartography(state.cartography());
     }
 

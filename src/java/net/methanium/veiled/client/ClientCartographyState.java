@@ -26,23 +26,27 @@ public final class ClientCartographyState {
         return state == CartographyState.READY && manifest != null && book != null
             && manifest.matchId().equals(match) && manifest.dimension().equals(dimension);
     }
-    public static CartographyDefinition book() { return book; }
-    public static CartographyState state() { return state; }
-    public static boolean preview() { return manifest != null && manifest.matchId().equals(CartographyManifestPayload.PREVIEW); }
+    public static CartographyDefinition previewBook() { return book; }
+    public static String previewIdentity() { return manifest == null ? "" : manifest.matchId() + "/" + manifest.mapId() + "/" + manifest.hash(); }
+    public static boolean previewReady() { return manifest != null && manifest.matchId().equals(CartographyManifestPayload.PREVIEW) && state == CartographyState.READY; }
+    public static CartographyDefinition book() { return ClientSpatialState.context() != null ? ClientLiveCartographyState.book() : book; }
+    public static CartographyState state() { return ClientSpatialState.context() != null ? ClientLiveCartographyState.state() : state; }
+    public static boolean preview() { return ClientSpatialState.context() == null && manifest != null && manifest.matchId().equals(CartographyManifestPayload.PREVIEW); }
     public static boolean viewable(String dimension) {
+        if (ClientSpatialState.context() != null) return ClientLiveCartographyState.viewable(dimension);
         return state == CartographyState.READY && book != null && (preview() && !ClientGameState.inGame()
             || ClientGameState.inGame() && availableFor(ClientGameState.view().matchId(), dimension));
     }
     public static void retry() {
+        if (ClientSpatialState.context() != null) { ClientLiveCartographyState.retry(); return; }
         if (manifest != null && state == CartographyState.FAILED) { state = CartographyState.LOADING; retries = 0; request(); }
     }
-    public static String lastPage() { return manifest == null ? null : lastPages.get(identity()); }
-    public static void lastPage(String id) { if (manifest != null) lastPages.put(identity(), id); }
-    public static String identity() { return manifest == null ? "" : manifest.matchId() + "/" + manifest.mapId() + "/" + manifest.hash(); }
+    public static String lastPage() { return ClientSpatialState.context() != null ? ClientLiveCartographyState.lastPage() : manifest == null ? null : lastPages.get(identity()); }
+    public static void lastPage(String id) { if (ClientSpatialState.context() != null) ClientLiveCartographyState.lastPage(id); else if (manifest != null) lastPages.put(identity(), id); }
+    public static String identity() { return ClientSpatialState.context() != null ? ClientLiveCartographyState.identity() : manifest == null ? "" : manifest.matchId() + "/" + manifest.mapId() + "/" + manifest.hash(); }
 
     static void receive(CartographyManifestPayload next) {
-        if (net.methanium.veiled.client.hud.ClientUiState.matchEnded(next.matchId())
-                || next.matchId().equals(CartographyManifestPayload.PREVIEW) && ClientGameState.inGame()) return;
+        if (net.methanium.veiled.client.hud.ClientUiState.matchEnded(next.matchId())) return;
         if (next.equals(manifest) && state == CartographyState.READY) return;
         clearActive(); manifest = next; state = CartographyState.LOADING; retries = 0; request();
     }
@@ -71,7 +75,7 @@ public final class ClientCartographyState {
         } catch (RuntimeException failure) { transfer = null; retryAt = 0; }
     }
     public static void reconcile(UUID match) {
-        if (manifest != null && !manifest.matchId().equals(match)) clearActive();
+        if (manifest != null && !manifest.matchId().equals(CartographyManifestPayload.PREVIEW) && !manifest.matchId().equals(match)) clearActive();
     }
     public static void ended(UUID match) {
         if (manifest != null && manifest.matchId().equals(match)) clearActive();
@@ -82,10 +86,10 @@ public final class ClientCartographyState {
         clearActive();
     }
     public static void clearActive() {
-        ClientMapAnnotations.clear();
+        if (ClientSpatialState.context() == null) ClientMapAnnotations.clear();
         manifest = null; book = null; transfer = null; state = CartographyState.UNAVAILABLE;
         var client = net.minecraft.client.Minecraft.getInstance();
-        if (client != null && client.gui.screen() instanceof net.methanium.veiled.client.screen.MapViewerScreen) client.gui.setScreen(null);
+        if (ClientSpatialState.context() == null && client != null && client.gui.screen() instanceof net.methanium.veiled.client.screen.MapViewerScreen) client.gui.setScreen(null);
     }
     public static void clear() { clearActive(); lastPages.clear(); net.methanium.veiled.client.screen.MapCanvasRenderer.clearTextures(); }
 }

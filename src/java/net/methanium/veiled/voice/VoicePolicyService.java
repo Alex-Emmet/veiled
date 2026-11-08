@@ -90,7 +90,7 @@ public final class VoicePolicyService {
         administrativeGains.clear();
         defendingSpeaker = null;
         defendingGain = 1.0D;
-        VoiceModerationBridge.clear();
+        net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(server).mute(Set.of());
     }
 
     public boolean effectivelyMuted(UUID playerId) { return muted.contains(playerId) || audience.ordinaryObserver(playerId); }
@@ -99,6 +99,7 @@ public final class VoicePolicyService {
         Set<UUID> effective = new HashSet<>(muted);
         audience.entries().stream().filter(entry -> !entry.administrative()).forEach(entry -> effective.add(entry.playerId()));
         VoiceModerationBridge.publish(new VoiceModerationSnapshot(effective));
+        net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(server).mute(effective);
     }
 
     private void publishGains() {

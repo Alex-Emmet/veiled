@@ -73,7 +73,13 @@ final class ObserverTestMatch implements AutoCloseable {
     }
 
     @Override public void close() {
-        try { manager.observerCoordinator.evacuateMatch(session.matchId()); }
+        try {
+            manager.observerCoordinator.evacuateMatch(session.matchId());
+            for (var participant : session.players()) {
+                var player = manager.server.getPlayerList().getPlayer(participant.id());
+                if (player != null && !player.isRemoved()) manager.enterLobby(player);
+            }
+        }
         finally {
             acoustics.release();
             manager.startup.activeMatch = previous;

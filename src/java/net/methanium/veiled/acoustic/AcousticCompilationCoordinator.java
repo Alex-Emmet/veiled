@@ -40,7 +40,8 @@ public final class AcousticCompilationCoordinator {
 
     public CompletableFuture<AcousticTopology> submit(AcousticCompilationKey key, ServerLevel level, MapDefinition map) {
         return submit(key, () -> new AcousticCompilationJob(level, map, worker, key.purpose() == AcousticCompilationKey.Purpose.PUBLICATION
-            ? navigationMode : net.methanium.veiled.navigation.NavigationPublicationMode.DISABLED));
+            ? net.methanium.veiled.map.PublicationProfile.forKind(map.kind()).navigationMode(navigationMode)
+            : net.methanium.veiled.navigation.NavigationPublicationMode.DISABLED));
     }
 
     CompletableFuture<AcousticTopology> submit(AcousticCompilationKey key, java.util.function.Supplier<AcousticCompilationJob> factory) {

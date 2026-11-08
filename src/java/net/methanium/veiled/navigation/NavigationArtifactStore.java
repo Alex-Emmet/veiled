@@ -77,7 +77,7 @@ public final class NavigationArtifactStore {
             throw new IllegalStateException("Could not quarantine navigation artifact", failure);
         }
     }
-    private Path path(String template, long revision) {
+    public Path path(String template, long revision) {
         String encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(template.getBytes(StandardCharsets.UTF_8));
         return root.resolve(encoded).resolve("revisions").resolve(revision + ".bin");
     }

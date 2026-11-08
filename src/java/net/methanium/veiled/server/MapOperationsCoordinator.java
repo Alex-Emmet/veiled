@@ -108,7 +108,7 @@ final class MapOperationsCoordinator {
         manager.editorWorlds.cloneMap(editor, sourceId, targetId);
     }
 
-    private void requireUnusedMapId(String id) {
+    void requireUnusedMapId(String id) {
         boolean deletionPending = manager.deletionTransactions.loadAll().stream()
             .anyMatch(transaction -> transaction.mapId().equals(id) || transaction.templateId().equals(id));
         boolean savePending = manager.mapSaveTransactions.hasTransactionForTemplate(id);
@@ -124,7 +124,8 @@ final class MapOperationsCoordinator {
 
     java.util.concurrent.CompletableFuture<Void> saveMapEditor(ServerPlayer editor) {
         MapDefinition definition = manager.mapAdmin.prepareSave(editor);
-        boolean selected = definition.id().equals(manager.configuration.waitingConfig.mapId());
+        boolean selected = definition.kind() == net.methanium.veiled.map.MapKind.MATCH
+            && definition.id().equals(manager.configuration.waitingConfig.mapId());
         if (selected) manager.configuration.resolveGameConfig(definition, manager.configuration.waitingConfig.gameOverrides());
         return manager.editorWorlds.checkpoint(editor, definition).whenComplete((ignored, failure) -> {
             if (selected && wasCommitted(definition)) manager.configuration.gameSettingsChanged();
@@ -149,7 +150,8 @@ final class MapOperationsCoordinator {
 
     java.util.concurrent.CompletableFuture<Void> saveAndExitMapEditor(ServerPlayer editor) {
         MapDefinition definition = manager.mapAdmin.prepareSave(editor);
-        boolean selected = definition.id().equals(manager.configuration.waitingConfig.mapId());
+        boolean selected = definition.kind() == net.methanium.veiled.map.MapKind.MATCH
+            && definition.id().equals(manager.configuration.waitingConfig.mapId());
         if (selected) manager.configuration.resolveGameConfig(definition, manager.configuration.waitingConfig.gameOverrides());
         return manager.editorWorlds.saveAndExitPrepared(editor, definition).whenComplete((ignored, failure) -> {
             if (selected && wasCommitted(definition)) manager.configuration.gameSettingsChanged();
@@ -208,6 +210,7 @@ final class MapOperationsCoordinator {
     void deleteMap(String id) {
         manager.requireWaiting();
         MapDefinition map = manager.maps.requireEditable(id);
+        if (manager.worldHost.artifactPins().references(map.worldTemplateId())) throw new IllegalStateException("Map artifacts are retained by a lobby release");
         if (id.equals(manager.configuration.waitingConfig.mapId())) throw VeiledOperationException.translated("error.veiled.map.select_other_before_delete");
         if (!canDeleteMapNow()) {
             throw VeiledOperationException.translated("error.veiled.map.close_editors_before_delete");

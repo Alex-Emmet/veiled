@@ -147,7 +147,8 @@ public final class MapEditorWorldController {
                 legacy.daySpawn(), legacy.meetingArea(), legacy.playerSlots(), legacy.executionPositions()) : legacy.verticalBounds(),
             legacy.daySpawn(), legacy.playerSlots(), legacy.executionPositions(),
             legacy.gameDefaults() == null ? net.methanium.veiled.config.GameConfigs.standard() : legacy.gameDefaults(),
-            Math.max(1L, legacy.revision() + 1L), legacy.meetingArea(), legacy.cartography());
+            Math.max(1L, legacy.revision() + 1L), legacy.meetingArea(), legacy.cartography(),
+            Math.max(1L, legacy.revision() + 1L), legacy.kind(), legacy.spatial());
         queue(administrator, mapId, worlds.createMigrationWorldAsync(legacy, administrator.getUUID()),
             runtime -> {
                 revisionCommitter.commitDraft(runtime, migrated, () -> repository.save(migrated));
@@ -161,6 +162,14 @@ public final class MapEditorWorldController {
         UUID workspaceId = UUID.randomUUID();
         queue(editor, mapId, worlds.createNewEditorWorldAsync(mapId, workspaceId, radius),
             runtime -> initializeNewEditor(editor, mapId, runtime, workspaceId));
+    }
+    public void createLobby(ServerPlayer editor, String mapId, double radius) {
+        requireNoPending(editor, mapId);
+        maps.requireCanCreate(editor, mapId);
+        UUID workspaceId = UUID.randomUUID();
+        var source = new net.methanium.veiled.world.WorldSource.ExistingLevel(worlds.recoveryLocation().level().dimension().identifier().toString());
+        queue(editor, mapId, worlds.createNewEditorWorldAsync(mapId, workspaceId, radius, source),
+            runtime -> initializeNewEditor(editor, mapId, runtime, workspaceId, MapKind.LOBBY));
     }
 
     public void create(ServerPlayer editor, String mapId, double radius, net.methanium.veiled.world.WorldSource source) {
@@ -189,6 +198,7 @@ public final class MapEditorWorldController {
                 throw failure;
             }
             editor.setGameMode(GameType.CREATIVE);
+            worlds.leaveScene(editor);
             MinecraftPlayerAdapter.teleport(editor, runtime.level(), draft.daySpawn());
         });
     }
@@ -200,18 +210,24 @@ public final class MapEditorWorldController {
     }
 
     private void initializeNewEditor(ServerPlayer editor, String mapId, RuntimeMap runtime, UUID workspaceId) {
+        initializeNewEditor(editor, mapId, runtime, workspaceId, MapKind.MATCH);
+    }
+    private void initializeNewEditor(ServerPlayer editor, String mapId, RuntimeMap runtime, UUID workspaceId, MapKind kind) {
         PositionRegion spawn = worlds.finishNewEditorWorld(runtime);
         MapDefinition initial = runtime.definition();
         runtimes.bind(editor.getUUID(), runtime, workspaceId);
         try {
-            maps.create(editor, mapId, initial.worldTemplateId(),
-                initial.playArea().translated(spawn.x() - initial.playArea().centerX(), spawn.z() - initial.playArea().centerZ()),
-                initialVerticalBounds(spawn, runtime.level()), spawn);
+            var area = initial.playArea().translated(spawn.x() - initial.playArea().centerX(), spawn.z() - initial.playArea().centerZ());
+            var draft = kind == MapKind.LOBBY ? MapDraft.lobby(mapId, mapId, initial.worldTemplateId(), area, spawn)
+                : new MapDraft(mapId, mapId, initial.worldTemplateId(), area, spawn);
+            draft.setVerticalBounds(initialVerticalBounds(spawn, runtime.level()));
+            maps.create(editor, draft);
         } catch (RuntimeException failure) {
             runtimes.remove(editor.getUUID(), runtime);
             throw failure;
         }
         editor.setGameMode(GameType.CREATIVE);
+        worlds.leaveScene(editor);
         MinecraftPlayerAdapter.teleport(editor, runtime.level(), spawn);
     }
 
@@ -230,6 +246,7 @@ public final class MapEditorWorldController {
         editor.setGameMode(GameType.CREATIVE);
         PositionRegion spawn = definition.daySpawn();
         if (spawn == null) spawn = worlds.finishNewEditorWorld(runtime);
+        worlds.leaveScene(editor);
         MinecraftPlayerAdapter.teleport(editor, runtime.level(), spawn);
     }
 
@@ -657,18 +674,16 @@ public final class MapEditorWorldController {
     }
 
     private void evacuateRuntime(RuntimeMap runtime) {
-        WorldLocation lobby = worlds.lobby();
         for (ServerPlayer player : java.util.List.copyOf(runtime.level().players())) {
             player.setGameMode(GameType.ADVENTURE);
-            PlayerPersistenceAnchor.evacuate(player, lobby);
+            worlds.enterLobby(player);
             saveLobbyPosition(player);
         }
     }
 
     private void evacuateEditor(ServerPlayer editor, RuntimeMap runtime) {
         editor.setGameMode(GameType.ADVENTURE);
-        WorldLocation lobby = worlds.lobby();
-        PlayerPersistenceAnchor.evacuate(editor, lobby);
+        worlds.enterLobby(editor);
         saveLobbyPosition(editor);
     }
 
@@ -708,8 +723,7 @@ public final class MapEditorWorldController {
     private void discard(ServerPlayer editor, RuntimeMap runtime) {
         if (editor.level() == runtime.level()) {
             editor.setGameMode(GameType.ADVENTURE);
-            WorldLocation lobby = worlds.lobby();
-            PlayerPersistenceAnchor.evacuate(editor, lobby);
+            worlds.enterLobby(editor);
             saveLobbyPosition(editor);
         }
         worlds.release(runtime);
@@ -718,7 +732,7 @@ public final class MapEditorWorldController {
 
     private void saveLobbyPosition(ServerPlayer player) {
         if (player.connection != null) {
-            ((PlayerListDataAccess) worlds.lobby().level().getServer().getPlayerList())
+            ((PlayerListDataAccess) server.getPlayerList())
                 .veiled$playerDataStorage().save(player);
         }
     }

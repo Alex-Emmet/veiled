@@ -90,6 +90,9 @@ public final class MapViewerScreen extends Screen {
         if (window.width() >= 430) button(followPlayer ? "screen.veiled.map.follow_on" : "screen.veiled.map.follow_off", window.right() - 166, window.top() + 6, 80,
             () -> { followPlayer = !followPlayer; if (followPlayer) locate(true); rebuildWidgets(); }).active = showPlayerMarker();
         button(expanded ? "screen.veiled.map.restore" : "screen.veiled.map.expand", window.left() + 12 + footerWidth, window.bottom() - 26, footerWidth, this::toggleExpanded);
+        if (source instanceof GameplaySource && net.methanium.veiled.client.ClientSpatialState.context() != null && ClientCartographyState.previewReady())
+            button("screen.veiled.map.upcoming", window.left() + 16 + footerWidth * 2, window.bottom() - 26, footerWidth,
+                () -> minecraft.gui.setScreen(new MapViewerScreen(new PreviewSource(), this)));
         button("screen.veiled.map.zoom_out", paperBounds().right() - 52, window.top() + 34, 20, () -> zoom(1 / 1.25));
         button("screen.veiled.map.zoom_in", paperBounds().right() - 28, window.top() + 34, 20, () -> zoom(1.25));
         if (showPages) {
@@ -277,6 +280,18 @@ public final class MapViewerScreen extends Screen {
                 && ClientCartographyState.viewable(client.level.dimension().identifier().toString());
         }
         @Override public void rememberPage(String pageId) { ClientCartographyState.lastPage(pageId); }
+    }
+
+    private static final class PreviewSource implements CartographyViewSource {
+        private final String identity = ClientCartographyState.previewIdentity();
+        private String pageId;
+        @Override public CartographyDefinition document() { return ClientCartographyState.previewBook(); }
+        @Override public String initialPageId() { return pageId; }
+        @Override public String identity() { return identity; }
+        @Override public WorldPosition worldPosition() { return null; }
+        @Override public boolean allowAnnotations() { return false; }
+        @Override public boolean available() { return ClientCartographyState.previewReady() && identity.equals(ClientCartographyState.previewIdentity()); }
+        @Override public void rememberPage(String pageId) { this.pageId = pageId; }
     }
 
     private static final class SnapshotSource implements CartographyViewSource {

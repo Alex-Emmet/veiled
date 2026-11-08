@@ -40,14 +40,15 @@ public final class MapEditorViewProjector {
                     EditorTargetProjection.fromValidationPath(issue.path()), issue.location(),
                     net.methanium.veiled.map.cartography.CartographyIssueTarget.resolve(map.cartography(), issue.path()))).toList(),
             region(map.meetingArea()), status.dirty(), status.canUndo(), status.canRedo(),
-             net.methanium.veiled.config.GameSettingCatalog.all().stream().collect(
+             map.kind() == net.methanium.veiled.map.MapKind.LOBBY ? java.util.Map.of()
+                 : net.methanium.veiled.config.GameSettingCatalog.all().stream().collect(
                  java.util.stream.Collectors.toMap(net.methanium.veiled.config.GameSettingDefinition::id,
                       key -> key.inputValue(key.configuredValue(map.gameDefaults())))),
             status.editorNames(), status.saving(), status.undoAuthor(), map.cartography() == null
                 ? net.methanium.veiled.network.view.CartographyEditorSummary.unavailable()
                 : new net.methanium.veiled.network.view.CartographyEditorSummary(true, map.cartography().basePageId(),
                     map.cartography().pages().stream().map(page -> new net.methanium.veiled.network.view.MapPageSummary(page.id(), page.displayName())).toList(),
-                    status.cartographyRevision(), unpublishedCartography, status.canUndoCartography(), status.canRedoCartography()));
+                    status.cartographyRevision(), unpublishedCartography, status.canUndoCartography(), status.canRedoCartography()), map.kind(), map.spatial());
     }
 
     private static MapEditorRegionView region(PositionRegion value) {

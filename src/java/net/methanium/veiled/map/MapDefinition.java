@@ -1,6 +1,8 @@
 package net.methanium.veiled.map;
 
 import java.util.List;
+import java.util.Objects;
+import net.methanium.veiled.map.spatial.SpatialMetadata;
 import net.methanium.veiled.config.GameConfig;
 import net.methanium.veiled.map.cartography.CartographyDefinition;
 
@@ -18,9 +20,20 @@ public record MapDefinition(
     long revision,
     PositionRegion meetingArea,
     CartographyDefinition cartography,
-    long artifactRevision
+    long artifactRevision,
+    MapKind kind,
+    SpatialMetadata spatial
 ) {
-    public static final int CURRENT_SCHEMA = 8;
+    public static final int CURRENT_SCHEMA = 9;
+
+    public MapDefinition(int schemaVersion, String id, String displayName, String worldTemplateId,
+            PlayArea playArea, VerticalPlayBounds verticalBounds, PositionRegion daySpawn,
+            List<PlayerSlot> playerSlots, List<PositionRegion> executionPositions, GameConfig gameDefaults,
+            long revision, PositionRegion meetingArea, CartographyDefinition cartography, long artifactRevision) {
+        this(schemaVersion, id, displayName, worldTemplateId, playArea, verticalBounds, daySpawn,
+            playerSlots, executionPositions, gameDefaults, revision, meetingArea, cartography, artifactRevision,
+            MapKind.MATCH, SpatialMetadata.EMPTY);
+    }
 
     public MapDefinition(int schemaVersion, String id, String displayName, String worldTemplateId,
             PlayArea playArea, VerticalPlayBounds verticalBounds, PositionRegion daySpawn,
@@ -56,6 +69,8 @@ public record MapDefinition(
     }
 
     public MapDefinition {
+        Objects.requireNonNull(kind);
+        Objects.requireNonNull(spatial);
         // Older documents used the metadata revision for every artifact.
         if (artifactRevision == 0) artifactRevision = revision;
         if (artifactRevision < 0 || artifactRevision > revision) throw new IllegalArgumentException("Invalid map artifact revision");
@@ -65,17 +80,29 @@ public record MapDefinition(
 
     public MapDefinition withArtifactRevision(long value) {
         return new MapDefinition(schemaVersion, id, displayName, worldTemplateId, playArea, verticalBounds,
-            daySpawn, playerSlots, executionPositions, gameDefaults, revision, meetingArea, cartography, value);
+            daySpawn, playerSlots, executionPositions, gameDefaults, revision, meetingArea, cartography, value, kind, spatial);
     }
 
     public boolean sameGeometryAs(MapDefinition other) {
-        return other != null && java.util.Objects.equals(id, other.id)
+        return other != null && kind == other.kind && sameDestinationsAs(other)
+            && java.util.Objects.equals(id, other.id)
             && java.util.Objects.equals(worldTemplateId, other.worldTemplateId)
             && java.util.Objects.equals(playArea, other.playArea)
             && java.util.Objects.equals(verticalBounds, other.verticalBounds)
             && java.util.Objects.equals(daySpawn, other.daySpawn)
             && playerSlots.equals(other.playerSlots) && executionPositions.equals(other.executionPositions)
             && java.util.Objects.equals(meetingArea, other.meetingArea);
+    }
+
+    private boolean sameDestinationsAs(MapDefinition other) {
+        var locations = spatial.locations();
+        var others = other.spatial.locations();
+        if (locations.size() != others.size()) return false;
+        for (int i = 0; i < locations.size(); i++) {
+            if (!locations.get(i).id().equals(others.get(i).id())
+                    || !locations.get(i).target().equals(others.get(i).target())) return false;
+        }
+        return true;
     }
 
     public int capacity() {

@@ -14,6 +14,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.methanium.veiled.acoustic.AcousticCompilationCoordinator;
 import net.methanium.veiled.acoustic.AcousticCompilationKey;
@@ -46,6 +47,82 @@ public final class MinecraftWorldHost implements WorldHost {
         VeiledWorkerScheduler.WorkerDomain.ACOUSTIC_RUNTIME, 2, 32);
     private final Map<String, UUID> templateEditors = new HashMap<>();
     private final Map<MatchId, String> matchCreations = new HashMap<>();
+    private final Map<net.methanium.veiled.spatial.SpatialContextId, String> lobbyCreations = new HashMap<>();
+    private final Map<String, ChunkPreparationHandle> lobbyResidency = new HashMap<>();
+    private final SpatialArtifactPins artifactPins = new SpatialArtifactPins();
+    private net.methanium.veiled.server.spatial.PlayerSceneTransitionService scenes;
+    public void configureScenes(net.methanium.veiled.server.spatial.PlayerSceneTransitionService scenes) {
+        if (this.scenes != null) throw new IllegalStateException("Scene ownership already configured");
+        this.scenes = java.util.Objects.requireNonNull(scenes);
+    }
+    @Override public void enterLobby(ServerPlayer player) {
+        if (scenes == null) WorldHost.super.enterLobby(player); else scenes.enterLobby(player);
+    }
+    @Override public void leaveScene(ServerPlayer player) {
+        if (scenes != null) scenes.leave(player);
+    }
+    @Override public SpatialArtifactPins artifactPins() { return artifactPins; }
+
+    @Override public CompletableFuture<RuntimeMap> createLobbyWorldAsync(MapDefinition map, net.methanium.veiled.spatial.SpatialContextId id) {
+        if (map.kind() != net.methanium.veiled.map.MapKind.LOBBY) throw new IllegalArgumentException("Lobby map required");
+        String runtimeId = "lobby_" + id.value().toString().replace("-", "");
+        lobbyCreations.put(id, runtimeId);
+        return acquireAsync(runtimeId, WorldPurpose.LOBBY, id.value(), map, WorldSource.runtimeTemplate(map.worldTemplateId(), map.artifactRevision()))
+            .whenCompleteAsync((world, failure) -> lobbyCreations.remove(id, runtimeId), server);
+    }
+    @Override public void cancelLobbyWorldCreation(net.methanium.veiled.spatial.SpatialContextId id) {
+        var runtimeId = lobbyCreations.get(id);
+        if (runtimeId != null) backend.cancelClone(runtimeId);
+    }
+    @Override public CompletableFuture<PreparedSpatialRuntime> prepareLobbyWorld(RuntimeMap runtime,
+            net.methanium.veiled.server.lobby.LobbyRelease release, net.methanium.veiled.server.spatial.VoiceContributionSink sink) {
+        return prepareSpatialWorld(runtime, release, new net.methanium.veiled.spatial.SpatialContextId(requireLease(runtime, WorldPurpose.LOBBY).owner()), sink);
+    }
+    @Override public CompletableFuture<PreparedSpatialRuntime> prepareCompiledPreview(RuntimeMap runtime,
+            net.methanium.veiled.server.lobby.LobbyRelease release, net.methanium.veiled.spatial.SpatialContextId context,
+            net.methanium.veiled.server.spatial.VoiceContributionSink sink) {
+        requireLease(runtime, WorldPurpose.PREVIEW);
+        return prepareSpatialWorld(runtime, release, context, sink);
+    }
+    private CompletableFuture<PreparedSpatialRuntime> prepareSpatialWorld(RuntimeMap runtime,
+            net.methanium.veiled.server.lobby.LobbyRelease release, net.methanium.veiled.spatial.SpatialContextId contextId,
+            net.methanium.veiled.server.spatial.VoiceContributionSink sink) {
+        var purpose = runtime.purpose();
+        requireLease(runtime, purpose);
+        if (!runtime.definition().equals(release.definition())) throw new IllegalArgumentException("Lobby release definition mismatch");
+        var chunks = registerPreparation(runtime, purpose, preparation.prepareAcousticAreaAsync(runtime.level(), runtime.definition()));
+        var data = submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.ACOUSTIC_ARTIFACT_READ, () -> {
+            net.methanium.veiled.server.lobby.LobbyReleaseStore.verifyFiles(acousticArtifacts.worldRoot(), release);
+            var map = release.definition();
+            var topology = acousticArtifacts.load(map.worldTemplateId(), map.artifactRevision());
+            var navigation = new net.methanium.veiled.navigation.NavigationTransferData(
+                acousticArtifacts.navigationArtifacts().loadArtifact(map.worldTemplateId(), map.artifactRevision()));
+            return new LoadedArtifacts(topology, navigation, true);
+        });
+        return CompletableFuture.allOf(chunks, data).thenComposeAsync(ignored -> {
+            requireLease(runtime, purpose);
+            if (!preparations.containsKey(runtime.runtimeId())) throw new java.util.concurrent.CancellationException("Lobby preparation cancelled");
+            var report = new net.methanium.veiled.map.validation.MapWorldValidator().validate(runtime.definition(), runtime.level());
+            if (!report.valid()) throw new net.methanium.veiled.map.validation.MapCompilationException(report.issues());
+            net.methanium.veiled.map.validation.MapWorldValidator.requireSafeStanding(runtime.level(), runtime.definition().daySpawn());
+            var loaded = data.join();
+            var residentChunks = new java.util.HashSet<Long>();
+            var spawn = runtime.definition().daySpawn();
+            residentChunks.add(net.minecraft.world.level.ChunkPos.pack(net.minecraft.util.Mth.floor(spawn.x()) >> 4, net.minecraft.util.Mth.floor(spawn.z()) >> 4));
+            for (var portal : loaded.topology().portals()) residentChunks.add(net.minecraft.world.level.ChunkPos.pack(portal.position().getX() >> 4, portal.position().getZ() >> 4));
+            var residency = preparation.prepareRequiredChunks(runtime.level(), residentChunks);
+            if (lobbyResidency.putIfAbsent(runtime.runtimeId(), residency) != null) {
+                residency.cancel();
+                throw new IllegalStateException("Lobby residency already owned");
+            }
+            return residency.future().thenApplyAsync(ready -> {
+                requireLease(runtime, purpose);
+                if (lobbyResidency.get(runtime.runtimeId()) != residency) throw new java.util.concurrent.CancellationException("Lobby residency cancelled");
+                return new PreparedSpatialRuntime(runtime, new net.methanium.veiled.acoustic.AcousticRuntime(runtime.level(),
+                    loaded.topology(), config.acousticSearchMode(), acousticRuntimeWorkers, contextId, sink), loaded.navigation(), runtime.definition().spatial());
+            }, server);
+        }, server);
+    }
 
     public MinecraftWorldHost(MinecraftServer server, DynamicDimensionBackend backend, VeiledWorldConfig config) {
         this(server, backend, config, new net.methanium.veiled.acoustic.AcousticArtifactStore(
@@ -106,6 +183,7 @@ public final class MinecraftWorldHost implements WorldHost {
         server.managedBlock(drained::isDone);
         drained.handle((ignored, failure) -> null).join();
         for (String runtimeId : java.util.List.copyOf(matchCreations.values())) backend.cancelClone(runtimeId);
+        for (String runtimeId : java.util.List.copyOf(lobbyCreations.values())) backend.cancelClone(runtimeId);
         for (WorldLease lease : java.util.List.copyOf(leases.values())) {
             acoustics.invalidateRuntime(lease.id());
             net.methanium.veiled.acoustic.AcousticRuntime.release(lease.level());
@@ -113,6 +191,8 @@ public final class MinecraftWorldHost implements WorldHost {
         for (var handle : java.util.List.copyOf(preparations.values())) handle.cancel();
         for (var handle : java.util.List.copyOf(matchPreparations.values())) handle.cancel();
         for (var handle : java.util.List.copyOf(runtimePrefetch.values())) handle.cancel();
+        for (var handle : java.util.List.copyOf(lobbyResidency.values())) handle.cancel();
+        lobbyResidency.clear();
         matchPreparations.clear(); runtimePrefetch.clear();
         for (var handle : java.util.List.copyOf(inspectionLoads.values())) handle.cancel();
         preparations.clear();
@@ -146,15 +226,17 @@ public final class MinecraftWorldHost implements WorldHost {
         int match = 0;
         int edit = 0;
         int preview = 0;
+        int lobby = 0;
         for (WorldLease lease : leases.values()) {
             switch (lease.purpose()) {
                 case MATCH -> match++;
                 case EDIT -> edit++;
                 case PREVIEW -> preview++;
+                case LOBBY -> lobby++;
             }
         }
         return new WorldHostDiagnostics(leases.size(), match, edit, preview, preparations.size() + matchPreparations.size() + runtimePrefetch.size(),
-            backend.diagnostics(), acoustics.jobCount(), acoustics.cacheCount() + publishedAcoustics.size());
+            backend.diagnostics(), acoustics.jobCount(), acoustics.cacheCount() + publishedAcoustics.size(), lobby);
     }
 
     @Override
@@ -174,6 +256,7 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public CompletableFuture<RuntimeMap> createMatchWorldAsync(MapDefinition map, MatchId matchId) {
+        if (map.kind() != net.methanium.veiled.map.MapKind.MATCH) throw new IllegalArgumentException("Match map required");
         String runtimeId = "match_" + matchId.value().toString().replace("-", "") + "_" + safeId(map.id());
         matchCreations.put(matchId, runtimeId);
         try {
@@ -229,7 +312,8 @@ public final class MinecraftWorldHost implements WorldHost {
         String runtimeId = "preview_" + viewer.toString().replace("-", "") + "_" + safeId(map.id())
             + "_" + UUID.randomUUID().toString().replace("-", "");
         return acquireAsync(runtimeId, WorldPurpose.PREVIEW, viewer, map,
-            new WorldSource.Template(map.worldTemplateId(), map.artifactRevision()));
+            map.kind() == net.methanium.veiled.map.MapKind.LOBBY ? WorldSource.runtimeTemplate(map.worldTemplateId(), map.artifactRevision())
+                : new WorldSource.Template(map.worldTemplateId(), map.artifactRevision()));
     }
 
     @Override
@@ -396,6 +480,11 @@ public final class MinecraftWorldHost implements WorldHost {
     }
 
     @Override
+    public boolean hasRuntimeTemplate(MapDefinition map) {
+        return backend.hasMatchTemplate(map.worldTemplateId(), map.artifactRevision());
+    }
+
+    @Override
     public void publishCompiledAcoustics(MapDefinition definition, AcousticTopology topology) {
         publishedAcoustics.put(new net.methanium.veiled.acoustic.PublishedAcousticKey(
             definition.worldTemplateId(), definition.artifactRevision()), topology);
@@ -555,7 +644,7 @@ public final class MinecraftWorldHost implements WorldHost {
         try {
             MapDefinition definition = new MapDefinition(MapDefinition.CURRENT_SCHEMA, newId, source.displayName(),
                 newId, source.playArea(), source.verticalBounds(), source.daySpawn(), source.playerSlots(), source.executionPositions(),
-                source.gameDefaults(), 0L, source.meetingArea(), source.cartography());
+                source.gameDefaults(), 0L, source.meetingArea(), source.cartography(), 0L, source.kind(), source.spatial());
             return acquireAsync(runtimeId, WorldPurpose.EDIT, editor, definition,
                 new WorldSource.Template(source.worldTemplateId(), source.artifactRevision(), true));
         } catch (RuntimeException failure) {
@@ -589,7 +678,7 @@ public final class MinecraftWorldHost implements WorldHost {
                     ? net.methanium.veiled.map.VerticalPlayBounds.aroundPositions(legacyMap.daySpawn(), legacyMap.meetingArea(),
                         legacyMap.playerSlots(), legacyMap.executionPositions()) : legacyMap.verticalBounds(), legacyMap.daySpawn(),
                 legacyMap.playerSlots(), legacyMap.executionPositions(), legacyMap.gameDefaults(), legacyMap.revision(),
-                legacyMap.meetingArea(), legacyMap.cartography());
+                legacyMap.meetingArea(), legacyMap.cartography(), legacyMap.artifactRevision(), legacyMap.kind(), legacyMap.spatial());
             return acquireAsync(runtimeId, WorldPurpose.EDIT, administrator, runtimeDefinition,
                 new WorldSource.ExistingLevel(legacyMap.worldTemplateId()));
         } catch (RuntimeException failure) {
@@ -644,6 +733,7 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public void discardPublishedRevision(MapDefinition definition) {
+        if (artifactPins.pinned(definition.worldTemplateId(), definition.artifactRevision())) throw new IllegalStateException("Published revision is retained by a spatial release");
         backend.deleteTemplateRevision(definition.worldTemplateId(), definition.artifactRevision());
         acousticArtifacts.delete(definition.worldTemplateId(), definition.artifactRevision());
         acousticArtifacts.navigationArtifacts().delete(definition.worldTemplateId(), definition.artifactRevision());
@@ -661,11 +751,12 @@ public final class MinecraftWorldHost implements WorldHost {
                 + " still contains players [" + occupants + "]");
         }
         cancelPreparation(runtimeMap);
+        var residency = lobbyResidency.remove(runtimeMap.runtimeId());
+        if (residency != null) residency.cancel();
         net.methanium.veiled.acoustic.AcousticRuntime.release(runtimeMap.level());
         backend.deleteWorld(lease.id());
         leases.remove(lease.id(), lease);
         net.methanium.veiled.map.EditorWorldMutationTracker.runtimeReleased(runtimeMap);
-        if (lease.purpose() == WorldPurpose.MATCH) net.methanium.veiled.voice.VeiledVoiceRouting.clear();
         if (lease.purpose() == WorldPurpose.EDIT) templateEditors.remove(lease.templateId(), lease.owner());
     }
 
@@ -682,7 +773,7 @@ public final class MinecraftWorldHost implements WorldHost {
         }
         for (var entry : referenced.entrySet()) {
             var unreferenced = backend.templateRevisions(entry.getKey()).stream()
-                .filter(revision -> !entry.getValue().contains(revision))
+                .filter(revision -> !entry.getValue().contains(revision) && !artifactPins.pinned(entry.getKey(), revision))
                 .sorted(java.util.Comparator.reverseOrder()).toList();
             for (int index = retainedUnreferencedRevisions; index < unreferenced.size(); index++) {
                 backend.deleteTemplateRevision(entry.getKey(), unreferenced.get(index));
@@ -706,9 +797,11 @@ public final class MinecraftWorldHost implements WorldHost {
                 if (leases.putIfAbsent(id, lease) != null)
                     throw new IllegalStateException("World already leased: " + id);
                 leaseInstalled = true;
+                if (purpose == WorldPurpose.LOBBY && !map.verticalBounds().equals(map.verticalBounds().clampedTo(level.getMinY(), level.getMaxY())))
+                    throw new IllegalArgumentException("Lobby compiled bounds exceed dimension stem");
                 MapDefinition bounded = new MapDefinition(map.schemaVersion(), map.id(), map.displayName(), map.worldTemplateId(),
                     map.playArea(), map.verticalBounds().clampedTo(level.getMinY(), level.getMaxY()), map.daySpawn(),
-                    map.playerSlots(), map.executionPositions(), map.gameDefaults(), map.revision(), map.meetingArea(), map.cartography(), map.artifactRevision());
+                    map.playerSlots(), map.executionPositions(), map.gameDefaults(), map.revision(), map.meetingArea(), map.cartography(), map.artifactRevision(), map.kind(), map.spatial());
                 return new RuntimeMap(bounded, id, level, purpose);
             } catch (RuntimeException failure) {
                 if (leaseInstalled) leases.remove(id, lease);

@@ -20,6 +20,10 @@ public final class ClientCartographyNetworking {
     private static final WorldIoExecutor worker = new WorldIoExecutor("Veiled-Cartography", 2);
     private ClientCartographyNetworking() {}
     public static void register() {
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.spatial.LiveCartographyManifestPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> ClientLiveCartographyState.receive(payload)));
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.spatial.LiveCartographyFragmentPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> ClientLiveCartographyState.fragment(payload)));
         ClientPlayNetworking.registerGlobalReceiver(WorldBrushStatePayload.TYPE,
             (payload, context) -> context.client().execute(() -> ClientWorldBrushState.receive(payload)));
         ClientPlayNetworking.registerGlobalReceiver(CartographyManifestPayload.TYPE,
@@ -36,7 +40,7 @@ public final class ClientCartographyNetworking {
             (payload, context) -> context.client().execute(() -> ClientMapEditorState.cartographyDelta(payload)));
         ClientPlayNetworking.registerGlobalReceiver(CartographyEditorAckPayload.TYPE,
             (payload, context) -> context.client().execute(() -> CartographyEditClient.acknowledge(payload)));
-        ClientTickEvents.END_CLIENT_TICK.register(client -> { ClientCartographyState.tick(); ClientMapEditorState.tickCartography(); });
+        ClientTickEvents.END_CLIENT_TICK.register(client -> { ClientCartographyState.tick(); ClientLiveCartographyState.tick(); ClientMapEditorState.tickCartography(); });
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
             worker.terminate(); net.methanium.veiled.client.screen.MapCanvasRenderer.clearTextures();
         });

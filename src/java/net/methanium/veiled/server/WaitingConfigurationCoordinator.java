@@ -129,7 +129,7 @@ final class WaitingConfigurationCoordinator {
         RoleRuleValues rules = null;
         if (waitingConfig.mapId() != null) {
             var map = manager.maps.get(waitingConfig.mapId());
-            if (map != null) {
+            if (map != null && map.kind() == net.methanium.veiled.map.MapKind.MATCH) {
                 var effective = GameConfigResolver.resolve(map.gameDefaults(), waitingConfig.gameOverrides());
                 if (GameConfigValidator.issues(effective).isEmpty())
                     rules = MatchParameters.resolveRoleRules(effective, configuration);
@@ -428,6 +428,9 @@ final class WaitingConfigurationCoordinator {
     }
 
     List<ValidationIssue> matchMapIssues(MapDefinition map, int playerCount) {
+        if (map.kind() != net.methanium.veiled.map.MapKind.MATCH) {
+            return List.of(new ValidationIssue(IssueSeverity.ERROR, "map.kind.match_required", "mapId"));
+        }
         if (net.methanium.veiled.map.MapDefinitionMigration.isLegacyWorldReference(map)) {
             return List.of(new ValidationIssue(IssueSeverity.ERROR, "map.world.legacy", "worldTemplateId",
                 List.of(map.id(), map.worldTemplateId())));
@@ -483,6 +486,7 @@ final class WaitingConfigurationCoordinator {
             counts.villagers(), counts.burdeners(), counts.accomplices(), counts.instigators(),
             roster.possibleRoleIds().size(), validateRosterConfiguration(roster, playerCount).issues().isEmpty());
         var maps = manager.maps.all().stream()
+            .filter(map -> map.kind() == net.methanium.veiled.map.MapKind.MATCH)
             .sorted(java.util.Comparator.comparing(MapDefinition::displayName, String.CASE_INSENSITIVE_ORDER))
             .map(map -> {
                 var issues = matchMapIssues(map, playerCount);
@@ -525,6 +529,7 @@ final class WaitingConfigurationCoordinator {
     }
 
     GameConfig resolveGameConfig(MapDefinition map, GameConfigOverrides overrides) {
+        if (map.kind() != net.methanium.veiled.map.MapKind.MATCH) throw new IllegalArgumentException("Match map required");
         GameConfig config = GameConfigResolver.resolve(map.gameDefaults(), overrides);
         GameConfigValidator.validate(config);
         return config;

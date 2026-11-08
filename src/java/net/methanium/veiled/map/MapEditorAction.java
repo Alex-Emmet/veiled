@@ -4,6 +4,10 @@ import java.util.List;
 import net.methanium.veiled.map.cartography.*;
 
 public sealed interface MapEditorAction {
+    record PutLocation(net.methanium.veiled.map.spatial.NamedLocation location) implements MapEditorAction {}
+    record RemoveLocation(String id) implements MapEditorAction {}
+    record PutTriggerVolume(net.methanium.veiled.map.spatial.TriggerVolume volume) implements MapEditorAction {}
+    record RemoveTriggerVolume(String id) implements MapEditorAction {}
     record CreateMap() implements MapEditorAction {}
     record StartWorldBrush(String pageId, int color, int diameter, boolean outline, boolean restrictY, int minY, int maxY,
             CartographyPaintSource source) implements MapEditorAction {

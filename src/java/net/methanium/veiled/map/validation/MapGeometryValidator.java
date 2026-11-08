@@ -12,6 +12,20 @@ public final class MapGeometryValidator {
         List<ValidationIssue> issues = new ArrayList<>();
         if (map == null || map.playArea() == null) return new ValidationReport(issues);
         requireInside(map, map.daySpawn(), "daySpawn", issues);
+        for (var location : map.spatial().locations()) {
+            requireInside(map, location.target(), "spatial.locations[" + location.id() + "].target", issues);
+        }
+        for (var volume : map.spatial().triggerVolumes()) {
+            String path = "spatial.triggerVolumes[" + volume.id() + "]";
+            if (!containsVolume(map.playArea(), volume)) {
+                issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.position.outside_play_area", path));
+            }
+            if (map.verticalBounds() != null && (volume.minY() < map.verticalBounds().minY()
+                    || volume.maxY() > map.verticalBounds().maxY() + 1.0)) {
+                issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.position.outside_vertical_bounds", path));
+            }
+        }
+        if (map.kind() == net.methanium.veiled.map.MapKind.LOBBY) return new ValidationReport(issues);
         requireInside(map, map.meetingArea(), "meetingArea", issues);
         for (int index = 0; index < map.playerSlots().size(); index++) {
             PlayerSlot slot = map.playerSlots().get(index);
@@ -40,6 +54,24 @@ public final class MapGeometryValidator {
         if (region != null && map.verticalBounds() != null && !map.verticalBounds().contains(region)) {
             issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.position.outside_vertical_bounds", path));
         }
+    }
+
+    private static boolean containsVolume(net.methanium.veiled.map.PlayArea area,
+            net.methanium.veiled.map.spatial.TriggerVolume volume) {
+        if (!area.contains(volume.minX(), volume.minZ()) || !area.contains(volume.maxX(), volume.minZ())
+                || !area.contains(volume.maxX(), volume.maxZ()) || !area.contains(volume.minX(), volume.maxZ())) return false;
+        // A concave orthogonal boundary can cross the rectangle even when all four corners are inside.
+        if (area instanceof net.methanium.veiled.map.PolygonArea polygon) {
+            for (int i = 0; i < polygon.vertices().size(); i++) {
+                var a = polygon.vertices().get(i);
+                var b = polygon.vertices().get((i + 1) % polygon.vertices().size());
+                if (a.x() == b.x() && a.x() > volume.minX() && a.x() < volume.maxX()
+                        && Math.max(a.y(), b.y()) > volume.minZ() && Math.min(a.y(), b.y()) < volume.maxZ()) return false;
+                if (a.y() == b.y() && a.y() > volume.minZ() && a.y() < volume.maxZ()
+                        && Math.max(a.x(), b.x()) > volume.minX() && Math.min(a.x(), b.x()) < volume.maxX()) return false;
+            }
+        }
+        return true;
     }
 
     private static void requireInsideMeetingArea(PositionRegion area, PositionRegion region, String path,

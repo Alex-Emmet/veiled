@@ -34,7 +34,8 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
         SET_PAGE_PROJECTION, ADD_MAP_ELEMENT, REPLACE_MAP_ELEMENT, REMOVE_MAP_ELEMENT,
         ADD_MAP_HOTSPOT, REPLACE_MAP_HOTSPOT, REMOVE_MAP_HOTSPOT, SET_PAGE_WORLD_REGIONS, COPY_MAP_DRAWING, CAPTURE_MAP_CORNER, ADD_RECIPROCAL_MAP_HOTSPOT, SET_PAGE_DIMENSIONS,
         START_WORLD_BRUSH, CONTROL_WORLD_BRUSH, SET_PLAY_AREA, MOVE_MAP_PAGE, DUPLICATE_MAP_PAGE, SET_MAP_PALETTE,
-        UNDO_CARTOGRAPHY, REDO_CARTOGRAPHY, REDIRECT_REMOVE_PAGE, EDIT_PAGE_WINDOW, PAINT_MAP_TERRAIN
+        UNDO_CARTOGRAPHY, REDO_CARTOGRAPHY, REDIRECT_REMOVE_PAGE, EDIT_PAGE_WINDOW, PAINT_MAP_TERRAIN,
+        PUT_LOCATION, REMOVE_LOCATION, PUT_TRIGGER_VOLUME, REMOVE_TRIGGER_VOLUME
     }
 
     @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
@@ -45,6 +46,10 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
         buffer.writeVarLong(payload.revision());
         buffer.writeUUID(payload.operationId());
         switch (payload.action()) {
+            case MapEditorAction.PutLocation value -> { buffer.writeEnum(Kind.PUT_LOCATION); SpatialMetadataCodec.location(buffer, value.location()); }
+            case MapEditorAction.RemoveLocation value -> { buffer.writeEnum(Kind.REMOVE_LOCATION); buffer.writeUtf(value.id(), 80); }
+            case MapEditorAction.PutTriggerVolume value -> { buffer.writeEnum(Kind.PUT_TRIGGER_VOLUME); SpatialMetadataCodec.volume(buffer, value.volume()); }
+            case MapEditorAction.RemoveTriggerVolume value -> { buffer.writeEnum(Kind.REMOVE_TRIGGER_VOLUME); buffer.writeUtf(value.id(), 80); }
             case MapEditorAction.SetPlayArea value -> { buffer.writeEnum(Kind.SET_PLAY_AREA); PlayAreaCodec.write(buffer, value.area()); }
             case MapEditorAction.StartWorldBrush value -> {
                 buffer.writeEnum(Kind.START_WORLD_BRUSH); buffer.writeUtf(value.pageId(), ID_LENGTH); buffer.writeInt(value.color());
@@ -141,6 +146,10 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
         long revision = buffer.readVarLong();
         UUID operationId = buffer.readUUID();
         MapEditorAction action = switch (buffer.readEnum(Kind.class)) {
+            case PUT_LOCATION -> new MapEditorAction.PutLocation(SpatialMetadataCodec.location(buffer));
+            case REMOVE_LOCATION -> new MapEditorAction.RemoveLocation(buffer.readUtf(80));
+            case PUT_TRIGGER_VOLUME -> new MapEditorAction.PutTriggerVolume(SpatialMetadataCodec.volume(buffer));
+            case REMOVE_TRIGGER_VOLUME -> new MapEditorAction.RemoveTriggerVolume(buffer.readUtf(80));
             case SET_PLAY_AREA -> new MapEditorAction.SetPlayArea(PlayAreaCodec.read(buffer));
             case START_WORLD_BRUSH -> new MapEditorAction.StartWorldBrush(buffer.readUtf(ID_LENGTH), buffer.readInt(), buffer.readVarInt(), buffer.readBoolean(), buffer.readBoolean(), buffer.readInt(), buffer.readInt(), buffer.readEnum(CartographyPaintSource.class));
             case CONTROL_WORLD_BRUSH -> new MapEditorAction.ControlWorldBrush(buffer.readEnum(MapEditorAction.ControlWorldBrush.Command.class));

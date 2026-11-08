@@ -174,6 +174,7 @@ public final class WorldPreparationService {
         Set<Long> chunks = new HashSet<>();
         addPlayArea(chunks, map.playArea());
         add(chunks, map.daySpawn());
+        for (var location : map.spatial().locations()) add(chunks, location.target());
         add(chunks, map.meetingArea());
         for (var slot : map.playerSlots()) {
             if (slot == null) continue;

@@ -10,6 +10,7 @@ import net.minecraft.core.particles.ParticleTypes;
 
 public final class NavigationPathRenderer {
     private static NavigationRoutePayload guidance;
+    private static net.methanium.veiled.client.navigation.GuidanceRoute spatialGuidance;
     private static int tick;
     private static double visibilityDistance;
     private static int routeSegment;
@@ -22,13 +23,19 @@ public final class NavigationPathRenderer {
     }
 
     public static void update(NavigationRoutePayload payload) {
+        if (ClientSpatialState.sequence() > 0) return;
         guidance = payload.route().waypoints().isEmpty() ? null : payload;
+        routeSegment = 0;
+    }
+    public static void update(net.methanium.veiled.client.navigation.GuidanceRoute route) {
+        guidance = null;
+        spatialGuidance = route.route().waypoints().isEmpty() ? null : route;
         routeSegment = 0;
     }
 
     public static void progress(int segmentIndex) { routeSegment = Math.max(routeSegment, segmentIndex); }
 
-    public static void clear() { guidance = null; }
+    public static void clear() { guidance = null; spatialGuidance = null; }
 
     public static boolean matches(NavigationRoutePayload payload, PlayerGameView view) {
         if (view == null || view.requiredPosition() == null || !view.matchId().equals(payload.matchId())
@@ -44,6 +51,19 @@ public final class NavigationPathRenderer {
     }
 
     private static void onTick(Minecraft minecraft) {
+        if (spatialGuidance != null) {
+            var route = spatialGuidance;
+            if (!ClientSpatialState.matches(route.target().contextId(), route.contextSequence()) || !route.target().equals(ClientSpatialState.target())) {
+                spatialGuidance = null;
+                return;
+            }
+            if (++tick % 5 != 0 || minecraft.player == null || minecraft.level == null
+                    || !minecraft.level.dimension().identifier().toString().equals(route.dimension())) return;
+            if (route.target().destination().contains(minecraft.player.getX(), minecraft.player.getY(), minecraft.player.getZ())) return;
+            for (var point : GuidanceParticles.localRoute(route.route(), routeSegment, minecraft.player.position(), visibilityDistance))
+                minecraft.level.addParticle(ParticleTypes.END_ROD, point.x, point.y + 0.12, point.z, 0, 0, 0);
+            return;
+        }
         if (++tick % 5 != 0 || guidance == null || minecraft.player == null || minecraft.level == null) return;
         var view = ClientGameState.view();
         if (!matches(guidance, view)) {

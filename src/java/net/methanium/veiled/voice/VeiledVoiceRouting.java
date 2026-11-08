@@ -7,6 +7,45 @@ import net.methanium.veiled.acoustic.AcousticVoiceSnapshot;
 import net.methanium.veiled.voice.VeiledVoicechatPlugin.VoicePacketKind;
 
 public final class VeiledVoiceRouting {
+    private static final AtomicReference<java.util.Map<java.util.UUID, SpatialVoiceSnapshot>> SERVERS = new AtomicReference<>(java.util.Map.of());
+    private static volatile boolean scopedRouting;
+    public static boolean scopedRouting() { return scopedRouting; }
+    public static void publish(java.util.UUID server, SpatialVoiceSnapshot snapshot) {
+        scopedRouting = true;
+        SERVERS.updateAndGet(previous -> { var next = new java.util.HashMap<>(previous); next.put(server, snapshot); return java.util.Map.copyOf(next); });
+        refreshDiagnosticSnapshot();
+    }
+    public static void remove(java.util.UUID server) {
+        SERVERS.updateAndGet(previous -> { var next = new java.util.HashMap<>(previous); next.remove(server); return java.util.Map.copyOf(next); });
+        refreshDiagnosticSnapshot();
+    }
+    public static java.util.Map<java.util.UUID, SpatialVoiceSnapshot> servers() { return SERVERS.get(); }
+    private static void refreshDiagnosticSnapshot() {
+        var participants = new java.util.HashSet<java.util.UUID>();
+        var observers = new java.util.HashSet<java.util.UUID>();
+        var administrators = new java.util.HashSet<java.util.UUID>();
+        var pending = new java.util.HashSet<java.util.UUID>();
+        var audible = new java.util.HashMap<java.util.UUID, java.util.Set<java.util.UUID>>();
+        for (var server : SERVERS.get().values()) {
+            for (var entry : server.connections().entrySet()) {
+                var member = entry.getValue();
+                if (!member.managed()) continue;
+                switch (member.role()) {
+                    case PARTICIPANT -> participants.add(member.playerId());
+                    case OBSERVER -> observers.add(member.playerId());
+                    case ADMINISTRATOR -> administrators.add(member.playerId());
+                }
+                if (!member.mayTransmit()) pending.add(member.playerId());
+                var listeners = new java.util.HashSet<java.util.UUID>();
+                for (var target : server.connections().entrySet()) {
+                    if (server.proximity(entry.getKey(), target.getKey()) == SpatialVoiceSnapshot.Decision.ALLOW)
+                        listeners.add(target.getValue().playerId());
+                }
+                if (member.role() != SpatialVoiceSnapshot.Role.OBSERVER) audible.put(member.playerId(), listeners);
+            }
+        }
+        SNAPSHOT.set(new MatchVoiceRoutingSnapshot(participants, observers, administrators, audible, pending));
+    }
     private static final AtomicReference<MatchVoiceRoutingSnapshot> SNAPSHOT = new AtomicReference<>(MatchVoiceRoutingSnapshot.empty());
     private static final AtomicBoolean PLUGIN_REGISTERED = new AtomicBoolean();
     private static final AtomicLong ENTITY_PROXIMITY = new AtomicLong();
@@ -58,6 +97,8 @@ public final class VeiledVoiceRouting {
     }
 
     public static void clear() {
+        SERVERS.set(java.util.Map.of());
+        scopedRouting = false;
         SNAPSHOT.set(MatchVoiceRoutingSnapshot.empty());
         ENTITY_PROXIMITY.set(0);
         LOCATIONAL_PROXIMITY.set(0);

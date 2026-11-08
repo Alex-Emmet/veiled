@@ -47,6 +47,10 @@ public final class ClientUiState {
     private static boolean ownsActionBar;
 
     private ClientUiState() {}
+    public static void instruction(String eventId, Component title, Component text, int lifetime) {
+        NOTICES.offer(new UiNotice<>(eventId, "tutorial", new NoticeContent.Instruction(title, text), UiNoticePriority.INFORMATION, lifetime));
+    }
+    public static void clearInstructions() { NOTICES.invalidateGroup("tutorial"); }
 
     public static void onViewChanged(PlayerGameView previous, PlayerGameView current) {
         if (previous != null && !previous.matchId().equals(current.matchId())) previous = null;

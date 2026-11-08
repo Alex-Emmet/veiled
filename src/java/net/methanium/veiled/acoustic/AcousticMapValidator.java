@@ -77,6 +77,9 @@ public final class AcousticMapValidator {
                         portal.classification(), portal.referenceFace(), inside, outside, connected, houses);
                 }
             }
+            if (map.kind() == net.methanium.veiled.map.MapKind.LOBBY && !portal.decorative()
+                    && (connected.size() != 2 || inside == null || outside == null || inside.equals(outside)))
+                issues.add(error("invalid_entrance_boundary", "acoustics.portals", portal.position()));
             if (portal.kind() == PortalKind.DOOR) {
                 var half = portal.doorHalf();
                 var other = half == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER

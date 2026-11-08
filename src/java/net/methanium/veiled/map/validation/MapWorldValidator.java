@@ -14,33 +14,46 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 
 public final class MapWorldValidator {
+    public static void requireSafeStanding(ServerLevel level, PositionRegion position) {
+        var body = new AABB(position.x() - .3, position.y() + .01, position.z() - .3,
+            position.x() + .3, position.y() + 1.8, position.z() + .3);
+        String problem = standingProblem(level, position.x(), position.y(), position.z());
+        if (problem != null || !level.noCollision(body) || level.noCollision(body.move(0, -.11, 0)))
+            throw new IllegalArgumentException("Unsafe spawn at " + position.x() + "," + position.y() + "," + position.z()
+                + ": " + (problem == null ? "standing space or ground" : problem));
+    }
     public ValidationReport validate(MapDefinition map, ServerLevel level) {
         List<ValidationIssue> issues = new ArrayList<>();
-        check(level, map.daySpawn(), "daySpawn", issues);
+        boolean lobby = map.kind() == net.methanium.veiled.map.MapKind.LOBBY;
+        check(level, map.daySpawn(), "daySpawn", issues, lobby);
+        for (var location : map.spatial().locations()) {
+            check(level, location.target(), "spatial.locations[" + location.id() + "].target", issues, true);
+        }
+        if (lobby) return new ValidationReport(issues);
         for (int i = 0; i < map.playerSlots().size(); i++) {
             var slot = map.playerSlots().get(i);
-            check(level, slot.house(), "playerSlots[" + i + "].house", issues);
-            check(level, slot.meetingSeat(), "playerSlots[" + i + "].meetingSeat", issues);
+            check(level, slot.house(), "playerSlots[" + i + "].house", issues, false);
+            check(level, slot.meetingSeat(), "playerSlots[" + i + "].meetingSeat", issues, false);
         }
-        for (int i = 0; i < map.executionPositions().size(); i++) check(level, map.executionPositions().get(i), "executionPositions[" + i + "]", issues);
+        for (int i = 0; i < map.executionPositions().size(); i++) check(level, map.executionPositions().get(i), "executionPositions[" + i + "]", issues, false);
         return new ValidationReport(issues);
     }
 
-    private static void check(ServerLevel level, PositionRegion region, String path, List<ValidationIssue> issues) {
+    private static void check(ServerLevel level, PositionRegion region, String path, List<ValidationIssue> issues, boolean strict) {
         if (region == null) return;
         if (region.y() < level.getMinY() || region.y() + 1.8 >= level.getMaxY()) {
             issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.world.height", path, List.of(),
                 IssueLocation.from(BlockPos.containing(region.x(), region.y(), region.z()))));
             return;
         }
-        String problem = terrainProblem(level, region);
+        String problem = terrainProblem(level, region, strict);
         if (problem != null) {
-            issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.world." + problem, path, List.of(),
+            issues.add(new ValidationIssue(strict ? IssueSeverity.ERROR : IssueSeverity.WARNING, "map.world." + problem, path, List.of(),
                 IssueLocation.from(BlockPos.containing(region.x(), region.y(), region.z()))));
         }
     }
 
-    private static String terrainProblem(ServerLevel level, PositionRegion region) {
+    private static String terrainProblem(ServerLevel level, PositionRegion region, boolean strict) {
         double x = region.x(), y = region.y(), z = region.z();
         AABB search = new AABB(x - 0.3, y - 4, z - 0.3, x + 0.3, y + 5, z + 0.3);
         for (BlockPos pos : BlockPos.betweenClosed(BlockPos.containing(search.minX, search.minY, search.minZ),
@@ -65,6 +78,7 @@ public final class MapWorldValidator {
         }
         String problem = "ground_missing";
         for (double height : surfaces) {
+            if (strict && !region.target().contains(x, height, z)) continue;
             String candidateProblem = standingProblem(level, x, height, z);
             if (candidateProblem == null) return null;
             if (problem.equals("ground_missing")) problem = candidateProblem;

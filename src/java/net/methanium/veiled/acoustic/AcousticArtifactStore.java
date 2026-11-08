@@ -9,6 +9,7 @@ public final class AcousticArtifactStore {
     private final Path root;
 
     public AcousticArtifactStore(Path root) { this.root = root; }
+    public Path worldRoot() { return root.toAbsolutePath().normalize().getParent(); }
     public net.methanium.veiled.navigation.NavigationArtifactStore navigationArtifacts() {
         return new net.methanium.veiled.navigation.NavigationArtifactStore(root.resolveSibling("navigation"));
     }
@@ -90,7 +91,7 @@ public final class AcousticArtifactStore {
         }
     }
 
-    private Path path(String templateId, long revision) {
+    public Path path(String templateId, long revision) {
         String encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(templateId.getBytes(StandardCharsets.UTF_8));
         return root.resolve(encoded).resolve("revisions").resolve(revision + ".bin");
     }

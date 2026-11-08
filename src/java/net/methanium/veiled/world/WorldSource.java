@@ -1,6 +1,9 @@
 package net.methanium.veiled.world;
 
 public sealed interface WorldSource {
+    static WorldSource runtimeTemplate(String templateId, long artifactRevision) {
+        return new Template(templateId, artifactRevision, false, true);
+    }
     record Template(String templateId, long revision, boolean allowLegacyEditor, boolean matchVariant) implements WorldSource {
         public Template(String templateId, long revision, boolean allowLegacyEditor) { this(templateId, revision, allowLegacyEditor, false); }
         public Template(String templateId, long revision) { this(templateId, revision, false); }

@@ -7,6 +7,7 @@ public final class MapSaveRecovery {
     private final WorldTemplateStore templates;
     private final MapSaveTransactionStore transactions;
     private final net.methanium.veiled.acoustic.AcousticArtifactStore acoustics;
+    private final net.methanium.veiled.world.SpatialArtifactPins pins;
     private final java.util.Set<String> recovered = new java.util.LinkedHashSet<>();
     private final java.util.Set<String> abandoned = new java.util.LinkedHashSet<>();
     private final java.util.Map<String, String> blocked = new java.util.LinkedHashMap<>();
@@ -20,10 +21,16 @@ public final class MapSaveRecovery {
 
     public MapSaveRecovery(MapRepository maps, WorldTemplateStore templates,
             net.methanium.veiled.acoustic.AcousticArtifactStore acoustics, MapSaveTransactionStore transactions) {
+        this(maps, templates, acoustics, transactions, new net.methanium.veiled.world.SpatialArtifactPins());
+    }
+    public MapSaveRecovery(MapRepository maps, WorldTemplateStore templates,
+            net.methanium.veiled.acoustic.AcousticArtifactStore acoustics, MapSaveTransactionStore transactions,
+            net.methanium.veiled.world.SpatialArtifactPins pins) {
         this.maps = maps;
         this.templates = templates;
         this.acoustics = java.util.Objects.requireNonNull(acoustics);
         this.transactions = transactions;
+        this.pins = pins;
     }
 
     public RecoveryReport recover() {
@@ -93,6 +100,7 @@ public final class MapSaveRecovery {
         }
         if (!committed) {
             if (!sharedArtifacts) {
+                if (pins.pinned(transaction.templateId(), artifactRevision)) throw new IllegalStateException("Unresolved publication artifacts are retained by a lobby release");
                 if (transaction.recoveryId() == null) {
                     transaction = transaction.withRecoveryId(java.util.UUID.randomUUID().toString());
                     transactions.write(transaction);

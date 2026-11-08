@@ -20,6 +20,7 @@ public final class MapEditorViewCodec {
     private MapEditorViewCodec() {}
 
     private static void write(RegistryFriendlyByteBuf buffer, MapEditorView view) {
+        buffer.writeEnum(view.kind()); SpatialMetadataCodec.write(buffer, view.spatial());
         buffer.writeUUID(view.sessionId());
         buffer.writeVarLong(view.draftRevision());
         buffer.writeVarLong(view.viewRevision());
@@ -84,6 +85,8 @@ public final class MapEditorViewCodec {
     }
 
     private static MapEditorView read(RegistryFriendlyByteBuf buffer) {
+        var kind = buffer.readEnum(net.methanium.veiled.map.MapKind.class);
+        var spatial = SpatialMetadataCodec.read(buffer);
         var sessionId = buffer.readUUID();
         long draftRevision = buffer.readVarLong();
         long viewRevision = buffer.readVarLong();
@@ -141,7 +144,7 @@ public final class MapEditorViewCodec {
         return new MapEditorView(sessionId, draftRevision, viewRevision, mapId, displayName, levelId, area, vertical, day, slots, executions, issues,
             meeting, dirty, canUndo, canRedo, gameDefaults, editors, saving, undoAuthor,
             new net.methanium.veiled.network.view.CartographyEditorSummary(configured, base, pages, cartographyRevision,
-                unpublished, canUndoCartography, canRedoCartography));
+                unpublished, canUndoCartography, canRedoCartography), kind, spatial);
     }
 
     private static void writeRegion(RegistryFriendlyByteBuf buffer, MapEditorRegionView region) {

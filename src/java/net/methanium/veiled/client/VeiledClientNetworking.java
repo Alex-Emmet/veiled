@@ -246,7 +246,6 @@ public final class VeiledClientNetworking {
                 ClientAudienceState.ended(payload.matchId());
                 net.methanium.veiled.client.locator.ClientLocatorBarState.ended(payload.matchId());
                 ClientMatchLoading.clear(payload.matchId());
-                net.methanium.veiled.client.navigation.NavigationGraphReceiver.ended(payload.matchId());
                 ClientCartographyState.ended(payload.matchId());
                 if (ClientGameState.view() == null
                         || !ClientGameState.view().matchId().equals(payload.matchId())) return;
@@ -270,7 +269,6 @@ public final class VeiledClientNetworking {
                 ClientAudienceState.ended(matchId);
                 net.methanium.veiled.client.locator.ClientLocatorBarState.ended(matchId);
                 ClientMatchLoading.clear(matchId);
-                net.methanium.veiled.client.navigation.NavigationGraphReceiver.ended(matchId);
                 ClientCartographyState.ended(matchId);
                 var current = ClientGameState.view();
                 if (current != null && current.matchId().equals(matchId)) ClientGameState.clearLiveSession();

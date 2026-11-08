@@ -57,6 +57,17 @@ public final class MapRevisionCommitter {
     public java.util.concurrent.CompletableFuture<Void> commitMetadataAsync(MapDefinition definition,
             MapSaveTransaction.SaveKind kind, Runnable mapCommit) {
         if (definition.artifactRevision() >= definition.revision()) throw new IllegalArgumentException("Metadata save must reuse an earlier artifact revision");
+        if (kind == MapSaveTransaction.SaveKind.PUBLISHED && definition.kind() == MapKind.LOBBY) {
+            return worlds.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.ACOUSTIC_ARTIFACT_READ, () -> {
+                var topology = acoustics.load(definition.worldTemplateId(), definition.artifactRevision());
+                var graph = acoustics.navigationArtifacts().loadArtifact(definition.worldTemplateId(), definition.artifactRevision()).graph();
+                if (!topology.requiresMatchTemplate() || !topology.requiresNavigation() || !worlds.hasRuntimeTemplate(definition))
+                    throw new IllegalStateException("Lobby publication artifacts are incomplete");
+                net.methanium.veiled.navigation.NavigationGraphValidator.validateDestinations(graph,
+                    net.methanium.veiled.map.spatial.SpatialDestinations.required(definition));
+                return null;
+            }).thenComposeAsync(ignored -> commitAsync(kind, null, definition, null, mapCommit), server);
+        }
         return commitAsync(kind, null, definition, null, mapCommit);
     }
 
@@ -64,19 +75,24 @@ public final class MapRevisionCommitter {
             MapDefinition definition, net.methanium.veiled.acoustic.AcousticTopology topology, Runnable mapCommit) {
         long publicationStarted = System.nanoTime();
         boolean metadataOnly = definition.artifactRevision() != definition.revision();
+        if (kind == MapSaveTransaction.SaveKind.PUBLISHED && !metadataOnly) {
+            PublicationProfile.forKind(definition.kind()).requirements(topology != null && topology.navigation() != null);
+        }
         if (transactions.hasTransactionForMap(definition.id())) recover.accept(definition.id());
         if (transactions.hasTransactionForMap(definition.id()))
             throw new IllegalStateException("Map has an unresolved save transaction: " + definition.id());
+        boolean published = kind == MapSaveTransaction.SaveKind.PUBLISHED;
+        boolean lobbyPublication = published && definition.kind() == MapKind.LOBBY;
+        boolean navigationRequired = topology != null && topology.navigation() != null || lobbyPublication;
         var tx = new MapSaveTransaction(definition.id(), definition.worldTemplateId(), definition.revision(), definition, kind,
-            MapSaveTransaction.Stage.PREPARED, topology != null && topology.navigation() != null,
-            new PublicationRequirements(kind == MapSaveTransaction.SaveKind.PUBLISHED, topology != null && topology.navigation() != null,
-                 kind == MapSaveTransaction.SaveKind.PUBLISHED && !metadataOnly));
+            MapSaveTransaction.Stage.PREPARED, navigationRequired,
+            new PublicationRequirements(published, navigationRequired, published && (!metadataOnly || lobbyPublication)));
         transactions.write(tx);
         faults.after(PublicationCheckpoint.TRANSACTION_PREPARED);
-        java.util.concurrent.CompletableFuture<Void> published;
-        try { published = metadataOnly ? java.util.concurrent.CompletableFuture.completedFuture(null) : worlds.publishEditorWorldAsync(runtime, definition); }
-        catch (RuntimeException failure) { published = java.util.concurrent.CompletableFuture.failedFuture(failure); }
-        return published.thenComposeAsync(ignored -> {
+        java.util.concurrent.CompletableFuture<Void> template;
+        try { template = metadataOnly ? java.util.concurrent.CompletableFuture.completedFuture(null) : worlds.publishEditorWorldAsync(runtime, definition); }
+        catch (RuntimeException failure) { template = java.util.concurrent.CompletableFuture.failedFuture(failure); }
+        return template.thenComposeAsync(ignored -> {
             transactions.write(tx.withStage(MapSaveTransaction.Stage.TEMPLATE_PUBLISHED));
             faults.after(PublicationCheckpoint.TEMPLATE_PUBLISHED);
             if (kind != MapSaveTransaction.SaveKind.PUBLISHED || metadataOnly) return java.util.concurrent.CompletableFuture.completedFuture(null);

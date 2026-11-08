@@ -10,6 +10,7 @@ final class MapCommands {
     private MapCommands() {}
 
     static void register(com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> root) {
+        LobbyCommands.register(root);
         root.then(Commands.literal("map").requires(VeiledPermissions::canAdminister)
             .then(Commands.literal("reload").requires(CommandAccess::canReloadMaps)
                 .executes(context -> CommandRunner.run(context, "Reload maps", () -> {

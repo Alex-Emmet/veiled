@@ -54,6 +54,7 @@ public final class MapEditorScreen extends Screen {
         if (view == null) return List.of();
         var values = new ArrayList<Choice>();
         values.add(new Choice(EditorTarget.daySpawn(), Component.translatable("screen.veiled.map_editor.day_spawn"), view.daySpawn()));
+        if (view.kind() == net.methanium.veiled.map.MapKind.LOBBY) return List.copyOf(values);
         values.add(new Choice(EditorTarget.meetingArea(), Component.translatable("screen.veiled.map_editor.meeting_area"), view.meetingArea()));
         for (var slot : view.slots()) {
             values.add(new Choice(new EditorTarget(EditorTargetKind.HOUSE, slot.index()),
@@ -78,6 +79,7 @@ public final class MapEditorScreen extends Screen {
             return;
         }
         sessionId = view.sessionId();
+        if (view.kind() == net.methanium.veiled.map.MapKind.LOBBY && activeTab == MapEditorTab.ORDERING) activeTab = MapEditorTab.LOCATIONS;
         revision = view.viewRevision();
         int index = 0;
         EditorTarget selectedTarget = ClientMapEditorState.selectedTarget();
@@ -125,6 +127,7 @@ public final class MapEditorScreen extends Screen {
         int columns = width < 480 ? 4 : MapEditorTab.values().length;
         int tabWidth = layout.tabs().width() / columns;
         for (var tab : MapEditorTab.values()) {
+            if (tab == MapEditorTab.ORDERING && ClientMapEditorState.view().kind() == net.methanium.veiled.map.MapKind.LOBBY) continue;
             var button = addRenderableWidget(Button.builder(Component.translatable(tab.translationKey()), ignored -> selectTab(tab))
                 .bounds(layout.tabs().left() + tab.ordinal() % columns * tabWidth,
                     layout.tabs().top() + tab.ordinal() / columns * 24, tabWidth - 3, 20).build());
@@ -160,6 +163,9 @@ public final class MapEditorScreen extends Screen {
     }
 
     private int buildLocationNavigation(MapEditorView view, Choice selected, int x, int y) {
+        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.spatial.editor"), ignored ->
+            minecraft.gui.setScreen(new MapEditorSpatialScreen(this, null))).bounds(x, y, 300, 20).build());
+        y += 26;
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.select_marker"), button ->
             minecraft.gui.setScreen(new MapEditorMarkerScreen(this))).bounds(x, y, 145, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.overview"), button ->
@@ -195,6 +201,7 @@ public final class MapEditorScreen extends Screen {
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.set_display_name"), button ->
             applyField("name", new MapEditorAction.SetDisplayName(displayName.getValue()))).bounds(x + 155, y, 145, 20).build());
         y += 26;
+        if (view.kind() == net.methanium.veiled.map.MapKind.LOBBY) return y;
         settingSearch = new EditBox(font, x, y, 300, 20, Component.translatable("screen.veiled.settings.search"));
         settingSearch.setHint(Component.translatable("screen.veiled.settings.search"));
         settingSearch.setValue(settingQuery);
@@ -623,6 +630,8 @@ public final class MapEditorScreen extends Screen {
     }
 
     private void focusIssue(net.methanium.veiled.network.view.MapEditorIssueView issue) {
+        var spatial = net.methanium.veiled.map.spatial.SpatialEditorTarget.fromPath(issue.path());
+        if (spatial != null) { minecraft.gui.setScreen(new MapEditorSpatialScreen(this, spatial)); return; }
         if (issue.category().equals("cartography")) {
             var editor = ClientMapEditorState.cartographyPanel(this);
             editor.focusIssue(issue);

@@ -39,6 +39,7 @@ final class ObserverCoordinator {
         var spawn = active.runtimeMap().definition().daySpawn();
         if (spawn == null) throw new IllegalStateException("Observer destination is unavailable");
         manager.visibility().prepare(id);
+        manager.leaveScene(player);
         ObserverPortalCollisionPolicy.clear(player);
         try {
             applyState(player, mode);
@@ -94,7 +95,6 @@ final class ObserverCoordinator {
 
     private void evacuate(ServerPlayer player) {
         manager.connections.prepareLobbyPlayer(player);
-        if (player.level() != manager.worldHost.lobby().level()) throw new IllegalStateException("Observer evacuation failed");
         evacuating.remove(player.getUUID());
         manager.visibility().prepared(player.getUUID());
     }

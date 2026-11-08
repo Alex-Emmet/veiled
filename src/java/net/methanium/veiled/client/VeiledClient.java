@@ -24,6 +24,17 @@ public final class VeiledClient
         ClientTickEvents.END_CLIENT_TICK.register(VeiledDiscordPresence::onClientTick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> VeiledDiscordPresence.close());
         VeiledClientNetworking.register();
+        net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationNetworking.registerGlobalReceiver(
+            net.methanium.veiled.network.payload.spatial.SpatialProtocolPayload.TYPE, (payload, context) -> {});
+        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.registerGlobalReceiver(
+            net.methanium.veiled.network.payload.spatial.TutorialNoticePayload.TYPE,
+            (payload, context) -> context.client().execute(() -> ClientTutorialState.receive(payload)));
+        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.registerGlobalReceiver(
+            net.methanium.veiled.network.payload.spatial.SpatialContextPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> ClientSpatialState.receive(payload.update())));
+        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.registerGlobalReceiver(
+            net.methanium.veiled.network.payload.spatial.GuidancePayload.TYPE,
+            (payload, context) -> context.client().execute(() -> ClientSpatialState.receive(payload.update())));
         ClientPortalInteraction.register();
         CameraViewfinderState.register();
         net.methanium.veiled.client.item.GroundItemTargeting.register();
@@ -52,6 +63,7 @@ public final class VeiledClient
         VeiledHandAnimations.register();
         PointingNomination.register();
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            ClientSpatialState.disconnected();
             net.methanium.veiled.client.photography.ClientCaptureOperations.clear();
             ClientPhotographCapture.clearPending();
             VeiledDiscordPresence.onDisconnect();

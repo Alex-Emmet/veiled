@@ -6,7 +6,6 @@ import java.util.HashMap;
 import java.util.Set;
 import java.util.HashSet;
 import java.util.UUID;
-import net.methanium.veiled.voice.VeiledVoiceRouting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -26,7 +25,11 @@ public final class AcousticRuntime {
     private final Map<UUID, AcousticLocation> locations = new HashMap<>();
     private final Map<UUID, AcousticLocation> nextLocations = new HashMap<>();
     private boolean routingDirty = true;
-    private net.methanium.veiled.voice.MatchVoiceRoutingSnapshot publishedRouting;
+    private final net.methanium.veiled.spatial.SpatialContextId contextId;
+    private final net.methanium.veiled.server.spatial.VoiceContributionSink routingSink;
+    private Map<UUID, Long> sampledMembershipEpochs = Map.of();
+    public net.methanium.veiled.spatial.SpatialContextId contextId() { return contextId; }
+    public boolean registeredPortal(BlockPos pos) { return topology.portalAt(pos) != null; }
     private final AcousticSearchMode searchMode;
     private final AcousticFieldScheduler scheduler;
     private boolean released;
@@ -46,16 +49,25 @@ public final class AcousticRuntime {
     private Set<UUID> adminObservers = Set.of();
 
     private void publishVoice() {
-        var candidate = new net.methanium.veiled.voice.MatchVoiceRoutingSnapshot(
-            voiceSnapshot.participants(), ordinaryObservers, adminObservers, voiceSnapshot.audible(), voiceSnapshot.pendingSources());
-        if (!candidate.equals(VeiledVoiceRouting.snapshot())) VeiledVoiceRouting.publish(candidate);
-        publishedRouting = VeiledVoiceRouting.snapshot();
+        routingSink.replace(voiceSnapshot, sampledMembershipEpochs);
     }
 
     public AcousticRuntime(ServerLevel level, AcousticTopology topology) {
         this(level, topology, AcousticSearchMode.SYNCHRONOUS_INDEXED, Runnable::run);
     }
     public AcousticRuntime(ServerLevel level, AcousticTopology topology, AcousticSearchMode searchMode, java.util.concurrent.Executor worker) {
+        this(level, topology, searchMode, worker, net.methanium.veiled.spatial.SpatialContextId.create());
+    }
+    private AcousticRuntime(ServerLevel level, AcousticTopology topology, AcousticSearchMode searchMode,
+            java.util.concurrent.Executor worker, net.methanium.veiled.spatial.SpatialContextId contextId) {
+        this(level, topology, searchMode, worker, contextId,
+            net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(level.getServer()).open(contextId).sink());
+    }
+    public AcousticRuntime(ServerLevel level, AcousticTopology topology, AcousticSearchMode searchMode,
+            java.util.concurrent.Executor worker, net.methanium.veiled.spatial.SpatialContextId contextId,
+            net.methanium.veiled.server.spatial.VoiceContributionSink routingSink) {
+        this.contextId = java.util.Objects.requireNonNull(contextId);
+        this.routingSink = java.util.Objects.requireNonNull(routingSink);
         this.level = level;
         this.topology = topology;
         runtimeTopology = topology;
@@ -132,7 +144,7 @@ public final class AcousticRuntime {
         if (scheduler != null) scheduler.release();
         fields.clear(); fieldBytes = 0;
         voiceSnapshot = AcousticVoiceSnapshot.empty();
-        VeiledVoiceRouting.publish(voiceSnapshot);
+        routingSink.close();
         net.methanium.veiled.debug.performance.PerformanceRegistry.shared.gauge(
             net.methanium.veiled.debug.performance.PerformanceGauge.ACOUSTIC_FIELD_CACHE_BYTES, metricOwner, 0);
     }
@@ -143,6 +155,18 @@ public final class AcousticRuntime {
 
     public void tick(Collection<ServerPlayer> players, Collection<ServerPlayer> observers,
             Collection<ServerPlayer> administrators, AcousticMode nextMode) {
+        tick(net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(level.getServer())
+            .synchronize(contextId, players.stream().filter(player -> player.level() == level).toList(),
+                observers.stream().filter(player -> player.level() == level).toList(),
+                administrators.stream().filter(player -> player.level() == level).toList()), nextMode);
+    }
+
+    public void tick(net.methanium.veiled.server.spatial.VoiceAudience audience, AcousticMode nextMode) {
+        routingDirty |= !sampledMembershipEpochs.equals(audience.membershipEpochs());
+        sampledMembershipEpochs = audience.membershipEpochs();
+        var players = audience.participants();
+        var observers = audience.observers();
+        var administrators = audience.administrators();
         var ordinary = observers.stream().map(ServerPlayer::getUUID).collect(java.util.stream.Collectors.toUnmodifiableSet());
         var admins = administrators.stream().map(ServerPlayer::getUUID).collect(java.util.stream.Collectors.toUnmodifiableSet());
         routingDirty |= !ordinary.equals(ordinaryObservers) || !admins.equals(adminObservers);
@@ -200,7 +224,7 @@ public final class AcousticRuntime {
         }
         locator.retainPlayers(nextLocations.keySet());
         if (!routingDirty && nextLocations.equals(locations) && participants.equals(voiceSnapshot.participants())
-                && voiceSnapshot.pendingSources().isEmpty() && publishedRouting == VeiledVoiceRouting.snapshot()) {
+                && voiceSnapshot.pendingSources().isEmpty()) {
             net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
                 net.methanium.veiled.debug.performance.PerformanceCounter.ACOUSTIC_ROUTING_REUSES, 1);
             return;

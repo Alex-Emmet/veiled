@@ -62,12 +62,16 @@ final class PortalBoundaryCompiler {
             if (portal.kind() == PortalKind.DOOR) {
                 face = doorFaces.get(reference);
                 if (face == null) {
-                    face = resolveFace(reference, portal.referenceFace(), separated, houses, stateAt);
+                    face = map.kind() == net.methanium.veiled.map.MapKind.LOBBY
+                        ? resolveSpatialFace(reference, portal.referenceFace(), separated, stateAt)
+                        : resolveFace(reference, portal.referenceFace(), separated, houses, stateAt);
                     doorFaces.put(reference, face);
                 }
                 boundary = isBoundary(reference, face, separated);
             } else {
-                face = resolveFace(pos, portal.referenceFace(), separated, houses, stateAt);
+                face = map.kind() == net.methanium.veiled.map.MapKind.LOBBY
+                    ? resolveSpatialFace(pos, portal.referenceFace(), separated, stateAt)
+                    : resolveFace(pos, portal.referenceFace(), separated, houses, stateAt);
                 boundary = isBoundary(pos, face, separated);
             }
             portals.set(i, new PortalDescriptor(pos, portal.kind(), face, portal.medium(), portal.doorHalf(),
@@ -80,6 +84,20 @@ final class PortalBoundaryCompiler {
         var first = separated.roomAt(reference.relative(face.getOpposite()));
         var second = separated.roomAt(reference.relative(face));
         return first != null && second != null && !first.equals(second);
+    }
+    private static Direction resolveSpatialFace(BlockPos reference, Direction fallback, NightRoomIndex rooms,
+            Function<BlockPos, BlockState> stateAt) {
+        var candidates = new ArrayList<Direction>();
+        for (var direction : List.of(Direction.EAST, Direction.SOUTH)) {
+            if (!isBoundary(reference, direction, rooms)) continue;
+            var state = stateAt.apply(reference);
+            if (state.getBlock() instanceof DoorBlock && !DoorGeometry.closesBoundaryAxis(state, direction)) continue;
+            candidates.add(direction);
+        }
+        if (candidates.size() > 1) throw failure("ambiguous_entrance_axis", reference);
+        if (candidates.isEmpty()) return fallback;
+        var direction = candidates.getFirst();
+        return direction.getAxis() == fallback.getAxis() ? fallback : direction;
     }
 
     static boolean removeRedundantBoundaries(List<PortalDescriptor> portals, NightRoomIndex rooms) {

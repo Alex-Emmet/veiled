@@ -25,6 +25,14 @@ public final class MapEditorLabelRenderer {
         if (view == null || !minecraft.level.dimension().identifier().toString().equals(view.levelId())) return;
 
         var focus = MapEditorMarkers.focused(minecraft, view);
+        if (ClientMapEditorState.overlay("day")) for (var location : view.spatial().locations()) {
+            var target = location.target();
+            renderLabel(context, minecraft, Component.translatable(location.labelKey()).append(" [" + location.id() + "]"),
+                new MapEditorRegionView(target.x(), target.y(), target.z(), target.radius()), EditorMarkerKind.DAY, .025F);
+        }
+        if (ClientMapEditorState.overlay("play-area")) for (var volume : view.spatial().triggerVolumes())
+            renderLabel(context, minecraft, Component.literal(volume.id()), new MapEditorRegionView(
+                (volume.minX() + volume.maxX()) / 2, volume.maxY(), (volume.minZ() + volume.maxZ()) / 2, 1), EditorMarkerKind.DAY, .025F);
         for (var marker : MapEditorMarkers.markers(view)) {
             if (!ClientMapEditorState.overlay(marker.overlay())) continue;
             var region = marker.region();

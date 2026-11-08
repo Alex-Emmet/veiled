@@ -50,7 +50,8 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
                     match[0] = new ObserverTestMatch(ServerRuntime.get(server), player.level(), spawn, List.of(self), null, book);
                     match[0].session.views().resynchronize(self);
                 });
-                context.waitFor(client -> ClientGameState.inGame() && ClientCartographyState.availableFor(ClientGameState.view().matchId(), client.level.dimension().identifier().toString()));
+                context.waitFor(client -> ClientGameState.inGame() && ClientSpatialState.context() != null
+                    && ClientLiveCartographyState.viewable(client.level.dimension().identifier().toString()));
                 context.runOnClient(client -> {
                     pressG(client); if (!(client.gui.screen() instanceof MapViewerScreen)) throw new AssertionError("G did not open the map viewer");
                     if (client.gui.screen() instanceof VeiledScreenInputPolicy policy && policy.allowMovement()

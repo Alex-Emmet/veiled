@@ -34,6 +34,22 @@ public final class VeiledNetworking {
     private VeiledNetworking() {}
 
     public static void registerPayloadTypes() {
+        PayloadTypeRegistry.clientboundConfiguration().register(net.methanium.veiled.network.payload.spatial.SpatialProtocolPayload.TYPE,
+            net.methanium.veiled.network.payload.spatial.SpatialProtocolPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.spatial.TutorialNoticePayload.TYPE,
+            net.methanium.veiled.network.payload.spatial.TutorialNoticePayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.spatial.TutorialScreenObservedPayload.TYPE,
+            net.methanium.veiled.network.payload.spatial.TutorialScreenObservedPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.spatial.LiveCartographyManifestPayload.TYPE,
+            net.methanium.veiled.network.payload.spatial.LiveCartographyManifestPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.spatial.LiveCartographyFragmentPayload.TYPE,
+            net.methanium.veiled.network.payload.spatial.LiveCartographyFragmentPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.spatial.LiveCartographyRequestPayload.TYPE,
+            net.methanium.veiled.network.payload.spatial.LiveCartographyRequestPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.spatial.SpatialContextPayload.TYPE,
+            net.methanium.veiled.network.payload.spatial.SpatialContextPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.spatial.GuidancePayload.TYPE,
+            net.methanium.veiled.network.payload.spatial.GuidancePayload.CODEC);
         CartographyNetworking.registerTypes();
         ShopNetworking.registerTypes();
         DocumentNetworking.registerTypes();
@@ -206,6 +222,10 @@ public final class VeiledNetworking {
     }
 
     public static void registerServerReceivers() {
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.spatial.TutorialScreenObservedPayload.TYPE,
+            (payload, context) -> ServerRuntime.get(context.server()).tutorials().observedScreen(context.player(), payload));
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.spatial.LiveCartographyRequestPayload.TYPE,
+            (payload, context) -> ServerRuntime.get(context.server()).requestLiveCartography(context.player(), payload.contextId(), payload.sequence(), payload.hash()));
         CartographyNetworking.registerServer();
         ShopNetworking.registerServer();
         DocumentNetworking.registerServer();
@@ -395,7 +415,7 @@ public final class VeiledNetworking {
             (payload, context) -> ServerRuntime.get(context.server()).knockOnMatchDoor(context.player(), payload.position()));
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.gameplay.NavigationGraphRequestPayload.TYPE,
             (payload, context) -> ServerRuntime.get(context.server()).requestNavigationGraph(
-                context.player().getUUID(), payload.matchId(), payload.hash()));
+                 context.player(), payload.matchId(), payload.contextSequence(), payload.hash()));
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.match.MatchClientReadyPayload.TYPE,
             (payload, context) -> ServerRuntime.get(context.server()).matchClientReady(
                 context.player().getUUID(), payload.matchId(), payload.token()));

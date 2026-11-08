@@ -23,6 +23,9 @@ public final class MapValidationService {
     }
 
     public ValidationReport validateMatch(MapDefinition map, int playerCount, GameConfig config, WorldState worldState) {
+        if (map != null && map.kind() != MapKind.MATCH) {
+            return new ValidationReport(List.of(new ValidationIssue(IssueSeverity.ERROR, "map.kind.match_required", "kind")));
+        }
         List<ValidationIssue> issues = new ArrayList<>(validateDefinition(map).issues());
         if (config == null) error(issues, "game.config.missing", "gameConfig");
         else if (!GameConfigValidator.issues(config).isEmpty()) error(issues, "game.config.invalid", "gameConfig");

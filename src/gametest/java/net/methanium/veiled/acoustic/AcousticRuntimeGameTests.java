@@ -35,7 +35,8 @@ public final class AcousticRuntimeGameTests {
         try {
             runtime.tick(List.of(ghost), List.of(observer), List.of(admin), AcousticMode.DAY);
             var routing = VeiledVoiceRouting.snapshot();
-            helper.assertTrue(routing.participants().equals(java.util.Set.of(ghost.getUUID())), "Observers must not be relabeled as participants");
+            helper.assertTrue(routing.participants().contains(ghost.getUUID()) && !routing.participants().contains(observer.getUUID())
+                && !routing.participants().contains(admin.getUUID()), "Observers must not be relabeled as participants");
             helper.assertTrue(routing.canTransmit(ghost.getUUID(), observer.getUUID()), "Ghost voice reaches observer through open portal");
             helper.assertTrue(routing.canTransmit(admin.getUUID(), ghost.getUUID()), "Admin speaks through the same spatial resolver");
             helper.assertFalse(routing.audible().containsKey(observer.getUUID()), "Ordinary observers must not compute source fields");

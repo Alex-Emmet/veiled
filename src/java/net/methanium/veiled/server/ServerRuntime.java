@@ -17,6 +17,11 @@ public final class ServerRuntime {
     private ServerRuntime() {}
 
     public static void register() {
+        net.fabricmc.fabric.api.networking.v1.ServerConfigurationConnectionEvents.CONFIGURE.register((handler, server) -> {
+            if (!net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking.canSend(handler,
+                    net.methanium.veiled.network.payload.spatial.SpatialProtocolPayload.TYPE))
+                handler.disconnect(net.minecraft.network.chat.Component.translatable("disconnect.veiled.spatial_protocol"));
+        });
         ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resources, success) -> {
             var manager = MANAGERS.get(server);
             if (manager != null) manager.worldHost.invalidateEditorGeometry();
@@ -47,7 +52,9 @@ public final class ServerRuntime {
         });
 
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
-            MANAGERS.put(server, new GameManager(server));
+            var manager = new GameManager(server);
+            MANAGERS.put(server, manager);
+            manager.startPublicLobby();
         });
 
         ServerTickEvents.END_SERVER_TICK.register(server -> {
@@ -85,7 +92,7 @@ public final class ServerRuntime {
         );
 
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
-            net.methanium.veiled.voice.VeiledVoiceRouting.clear();
+            net.methanium.veiled.server.spatial.VoiceRoutingRegistry.closeServer(server);
             GameManager removed = MANAGERS.remove(server);
             tickStarted.remove(server);
             if (removed != null && removed.startup.activeMatch != null

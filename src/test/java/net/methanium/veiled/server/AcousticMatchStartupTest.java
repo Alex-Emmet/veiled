@@ -54,8 +54,7 @@ class AcousticMatchStartupTest {
         var pending = new MatchStartupCoordinator.PendingMatchStart(MatchId.create());
         var preparation = new CompletableFuture<PreparedMatchRuntime>();
         int[] constructions = {0};
-        var prepared = new PreparedMatchRuntime(runtime, new AcousticRuntime(null, net.methanium.veiled.acoustic.AcousticTestGrid.topology(
-            new net.methanium.veiled.acoustic.AcousticGrid(0, 0, 0, 0, 0, 0))),
+        var prepared = new PreparedMatchRuntime(runtime, detachedAcoustics(),
             new RuntimePositionPlan(Map.of()));
         pending.prepare(worlds(runtime, preparation), null, () -> false, Runnable::run, result -> {
             assertSame(prepared, result);
@@ -77,11 +76,21 @@ class AcousticMatchStartupTest {
             fail("Cancelled startup constructed a session"); return null;
         });
         cancelled[0] = true;
-        preparation.complete(new PreparedMatchRuntime(runtime, new AcousticRuntime(null, net.methanium.veiled.acoustic.AcousticTestGrid.topology(
-            new net.methanium.veiled.acoustic.AcousticGrid(0, 0, 0, 0, 0, 0))),
+        preparation.complete(new PreparedMatchRuntime(runtime, detachedAcoustics(),
             new RuntimePositionPlan(Map.of())));
         pending.ready().join();
         assertSame(runtime, pending.runtime());
         assertNull(pending.session());
+    }
+    private static AcousticRuntime detachedAcoustics() {
+        return new AcousticRuntime(null, net.methanium.veiled.acoustic.AcousticTestGrid.topology(
+            new net.methanium.veiled.acoustic.AcousticGrid(0, 0, 0, 0, 0, 0)),
+            net.methanium.veiled.acoustic.AcousticSearchMode.SYNCHRONOUS_INDEXED, Runnable::run,
+            net.methanium.veiled.spatial.SpatialContextId.create(), new net.methanium.veiled.server.spatial.VoiceContributionSink() {
+                @Override public void replace(net.methanium.veiled.acoustic.AcousticVoiceSnapshot snapshot, Map<java.util.UUID, Long> epochs) {
+                    fail("Startup model must not publish voice");
+                }
+                @Override public void close() { fail("Startup model must not release acoustics"); }
+            });
     }
 }

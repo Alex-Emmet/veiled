@@ -22,10 +22,7 @@ public final class NavigationGraphCompiler {
         var columns = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<List<NavigationNode>>();
         var special = new LinkedHashMap<Column, List<NavigationNode>>();
         var surfaces = NavigationSurfaceScanner.scan(geometry, world);
-        var targets = new ArrayList<net.methanium.veiled.map.PositionRegion>();
-        if (map.daySpawn() != null) targets.add(map.daySpawn());
-        for (var slot : map.playerSlots()) { targets.add(slot.house()); targets.add(slot.meetingSeat()); }
-        targets.addAll(map.executionPositions());
+        var targets = net.methanium.veiled.map.spatial.SpatialDestinations.required(map);
         long candidateLandings = 0;
         int columnsVisited = 0;
         for (long key : surfaces.keys()) {

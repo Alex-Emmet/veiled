@@ -1,0 +1,37 @@
+package net.methanium.veiled.spatial;
+
+import static org.junit.jupiter.api.Assertions.*;
+import java.util.Optional;
+import net.methanium.veiled.map.PositionRegion;
+import org.junit.jupiter.api.Test;
+
+final class GuidanceCursorTest {
+    @Test void clearKeepsTombstoneAndNewAttachmentHasIndependentRevisions() {
+        var context = new SpatialContextCursor();
+        var id = SpatialContextId.create();
+        var view = new SpatialContextView(id, SpatialContextKind.PUBLIC_LOBBY, "world", "lobby", 1, 1);
+        context.accept(new SpatialContextUpdate(1, Optional.of(view)));
+        var guidance = new GuidanceCursor();
+        var destination = new PositionRegion(0, 64, 0, 0, 0, 1).target();
+        var target = new GuidanceTarget(id, "reference", 1, destination);
+        var assignment = new GuidanceUpdate(id, 1, 1, Optional.of(target));
+        assertEquals(SpatialContextCursor.Acceptance.CHANGED, guidance.accept(context, assignment));
+        assertEquals(SpatialContextCursor.Acceptance.CHANGED, guidance.accept(context, new GuidanceUpdate(id, 1, 2, Optional.empty())));
+        assertEquals(SpatialContextCursor.Acceptance.STALE, guidance.accept(context, assignment));
+        assertTrue(guidance.target().isEmpty());
+        context.accept(new SpatialContextUpdate(2, Optional.of(view)));
+        assertEquals(SpatialContextCursor.Acceptance.STALE, guidance.accept(context, assignment));
+        var reattached = new GuidanceUpdate(id, 2, 1, Optional.of(target));
+        assertEquals(SpatialContextCursor.Acceptance.CHANGED, guidance.accept(context, reattached));
+        assertEquals(SpatialContextCursor.Acceptance.DUPLICATE, guidance.accept(context, reattached));
+        assertEquals(SpatialContextCursor.Acceptance.CONFLICT, guidance.accept(context, new GuidanceUpdate(id, 2, 1, Optional.empty())));
+        assertEquals(Optional.of(target), guidance.target());
+    }
+
+    @Test void mismatchedTargetCannotEnterEnvelope() {
+        var id = SpatialContextId.create();
+        var target = new GuidanceTarget(id, "reference", 1, new PositionRegion(0, 64, 0, 0, 0, 1).target());
+        assertThrows(IllegalArgumentException.class, () -> new GuidanceUpdate(id, 1, 2, Optional.of(target)));
+        assertThrows(IllegalArgumentException.class, () -> new GuidanceUpdate(SpatialContextId.create(), 1, 1, Optional.of(target)));
+    }
+}

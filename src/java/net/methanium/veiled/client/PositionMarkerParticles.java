@@ -19,6 +19,16 @@ public final class PositionMarkerParticles {
 
     private static void onTick(Minecraft minecraft) {
         if (++tick % 5 != 0 || minecraft.player == null || minecraft.level == null) return;
+        var context = ClientSpatialState.context();
+        if (context == null && ClientSpatialState.sequence() > 0) return;
+        var guidance = ClientSpatialState.target();
+        if (context != null && context.kind() != net.methanium.veiled.spatial.SpatialContextKind.MATCH) {
+            if (guidance != null && context.dimension().equals(minecraft.level.dimension().identifier().toString())) {
+                var target = guidance.destination();
+                circle(minecraft, target.anchor().x(), target.anchor().y(), target.anchor().z(), target.horizontalRadius(), CircleMarkerParticles.POSITION_POINTS);
+            }
+            return;
+        }
         var view = ClientGameState.view();
         if (view == null || view.requiredPosition() == null) return;
         var target = view.requiredPosition();
@@ -27,12 +37,16 @@ public final class PositionMarkerParticles {
         if (movementArea && view.phase() != MatchPhase.MEETING) return;
         if (!minecraft.level.dimension().identifier().toString().equals(target.levelId())) return;
         int points = movementArea ? CircleMarkerParticles.playAreaPoints(target.radius()) : CircleMarkerParticles.POSITION_POINTS;
+        circle(minecraft, target.x(), target.y(), target.z(), target.radius(), points);
+    }
+
+    private static void circle(Minecraft minecraft, double centerX, double y, double centerZ, double radius, int points) {
         for (int index = 0; index < points; index++) {
             double angle = Math.PI * 2.0 * index / points;
-            double x = target.x() + Math.cos(angle) * target.radius();
-            double z = target.z() + Math.sin(angle) * target.radius();
+            double x = centerX + Math.cos(angle) * radius;
+            double z = centerZ + Math.sin(angle) * radius;
             if (!GuidanceParticles.visible(x, z, minecraft.player.getX(), minecraft.player.getZ(), visibilityDistance)) continue;
-            minecraft.level.addParticle(ParticleTypes.END_ROD, x, target.y() + 0.1, z, 0, 0, 0);
+            minecraft.level.addParticle(ParticleTypes.END_ROD, x, y + 0.1, z, 0, 0, 0);
         }
     }
 }

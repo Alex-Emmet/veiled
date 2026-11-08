@@ -27,7 +27,14 @@ class VeiledVoicechatPluginTest {
         return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, handler));
     }
     private static VoicechatConnection connection(UUID id) {
-        var player = proxy(ServerPlayer.class, (ignored, method, arguments) -> method.getName().equals("getUuid") ? id : null);
+        return connection(id, null);
+    }
+    private static VoicechatConnection connection(UUID id, Object binding) {
+        var player = proxy(ServerPlayer.class, (ignored, method, arguments) -> switch (method.getName()) {
+            case "getUuid" -> id;
+            case "getPlayer" -> binding;
+            default -> throw new AssertionError("Unexpected voice-thread player access: " + method.getName());
+        });
         return proxy(VoicechatConnection.class, (ignored, method, arguments) -> method.getName().equals("getPlayer") ? player : null);
     }
     private static Map<Class<?>, Consumer<?>> events() {
@@ -41,10 +48,13 @@ class VeiledVoicechatPluginTest {
     private static <T> void deliver(Class<T> type, T event) { ((Consumer<T>) events().get(type)).accept(event); }
 
     private static <T extends SoundPacketEvent<?>> boolean cancelled(Class<T> type, UUID speaker, UUID listener, String source) {
+        return scopedCancelled(type, speaker == null ? null : connection(speaker), listener == null ? null : connection(listener), source);
+    }
+    private static <T extends SoundPacketEvent<?>> boolean scopedCancelled(Class<T> type, VoicechatConnection speaker, VoicechatConnection listener, String source) {
         boolean[] cancelled = {false};
         var event = proxy(type, (ignored, method, arguments) -> switch (method.getName()) {
-            case "getSenderConnection" -> speaker == null ? null : connection(speaker);
-            case "getReceiverConnection" -> listener == null ? null : connection(listener);
+            case "getSenderConnection" -> speaker;
+            case "getReceiverConnection" -> listener;
             case "getSource" -> source;
             case "cancel" -> { cancelled[0] = true; yield true; }
             case "isCancelled" -> cancelled[0];
@@ -67,6 +77,39 @@ class VeiledVoicechatPluginTest {
         assertTrue(handlers.containsKey(EntitySoundPacketEvent.class));
         assertTrue(handlers.containsKey(LocationalSoundPacketEvent.class));
         assertTrue(handlers.containsKey(StaticSoundPacketEvent.class));
+    }
+
+    @Test void scopedCallbacksKeepLobbyAndMatchIsolatedAcrossReleaseAndReconnect() {
+        var registry = new net.methanium.veiled.server.spatial.VoiceRoutingRegistry(() -> true);
+        var lobby = net.methanium.veiled.spatial.SpatialContextId.create();
+        var match = net.methanium.veiled.spatial.SpatialContextId.create();
+        var lobbyLease = registry.open(lobby); var matchLease = registry.open(match);
+        Object a = new Object(), b = new Object(), c = new Object(), d = new Object();
+        var aid = UUID.randomUUID(); var bid = UUID.randomUUID(); var cid = UUID.randomUUID(); var did = UUID.randomUUID();
+        var status = SpatialVoiceSnapshot.Status.ACTIVE; var role = SpatialVoiceSnapshot.Role.PARTICIPANT;
+        long ae = registry.attach(a, aid, lobby, status, role), be = registry.attach(b, bid, lobby, status, role);
+        long ce = registry.attach(c, cid, match, status, role), de = registry.attach(d, did, match, status, role);
+        lobbyLease.sink().replace(new AcousticVoiceSnapshot(Set.of(aid, bid), Map.of(aid, Set.of(bid))), Map.of(aid, ae, bid, be));
+        matchLease.sink().replace(new AcousticVoiceSnapshot(Set.of(cid, did), Map.of(cid, Set.of(did))), Map.of(cid, ce, did, de));
+        var ac = connection(aid, a); var bc = connection(bid, b); var cc = connection(cid, c); var dc = connection(did, d);
+        try {
+            for (var type : List.of(EntitySoundPacketEvent.class, LocationalSoundPacketEvent.class, StaticSoundPacketEvent.class)) {
+                assertFalse(scopedCancelled(type, ac, bc, SoundPacketEvent.SOURCE_PROXIMITY));
+                assertFalse(scopedCancelled(type, cc, dc, SoundPacketEvent.SOURCE_PROXIMITY));
+                assertTrue(scopedCancelled(type, ac, dc, SoundPacketEvent.SOURCE_PROXIMITY));
+                for (var source : new String[]{SoundPacketEvent.SOURCE_GROUP, SoundPacketEvent.SOURCE_SPECTATOR, SoundPacketEvent.SOURCE_PLUGIN, null})
+                    assertTrue(scopedCancelled(type, ac, bc, source));
+            }
+            lobbyLease.close();
+            assertTrue(scopedCancelled(EntitySoundPacketEvent.class, ac, bc, SoundPacketEvent.SOURCE_PROXIMITY));
+            assertFalse(scopedCancelled(EntitySoundPacketEvent.class, cc, dc, SoundPacketEvent.SOURCE_PROXIMITY));
+            var newConnection = new Object();
+            ce = registry.attach(newConnection, cid, match, status, role);
+            matchLease.sink().replace(new AcousticVoiceSnapshot(Set.of(cid, did), Map.of(cid, Set.of(did))), Map.of(cid, ce, did, de));
+            assertTrue(scopedCancelled(EntitySoundPacketEvent.class, cc, dc, SoundPacketEvent.SOURCE_PROXIMITY));
+            assertFalse(scopedCancelled(EntitySoundPacketEvent.class, connection(cid, newConnection), dc, SoundPacketEvent.SOURCE_PROXIMITY));
+            assertTrue(scopedCancelled(EntitySoundPacketEvent.class, null, dc, SoundPacketEvent.SOURCE_PROXIMITY));
+        } finally { registry.close(); }
     }
 
     @Test void microphoneMuteWorksWithoutAnAcousticMatch() {

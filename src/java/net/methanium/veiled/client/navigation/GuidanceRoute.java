@@ -1,0 +1,6 @@
+package net.methanium.veiled.client.navigation;
+
+import net.methanium.veiled.spatial.GuidanceTarget;
+import net.methanium.veiled.navigation.NavigationRoute;
+
+public record GuidanceRoute(long contextSequence, String dimension, GuidanceTarget target, NavigationRoute route) {}

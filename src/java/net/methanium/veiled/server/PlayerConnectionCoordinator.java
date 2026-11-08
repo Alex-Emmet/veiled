@@ -103,7 +103,7 @@ final class PlayerConnectionCoordinator {
             JoinState state = manager.waitingRoster.state(id);
             String name = online.getOrDefault(id, manager.waitingRoster.find(id)
                 .map(WaitingRoster.Entry::lastKnownName).orElse(id.toString()));
-            return new WaitingPlayerStatus(id, name, state, connected, state.participates(connected));
+            return new WaitingPlayerStatus(id, name, state, connected, state.participates(connected) && manager.eligibleForNextMatch(id));
         }).sorted(java.util.Comparator.comparing(WaitingPlayerStatus::name, String.CASE_INSENSITIVE_ORDER)).toList();
     }
 
@@ -114,7 +114,13 @@ final class PlayerConnectionCoordinator {
         return result;
     }
 
-    WaitingRoster.Snapshot waitingRosterSnapshot() { return manager.waitingRoster.snapshot(onlinePlayerNames()); }
+    WaitingRoster.Snapshot waitingRosterSnapshot() {
+        var requested = manager.waitingRoster.snapshot(onlinePlayerNames());
+        var participants = requested.participants().stream().filter(manager::eligibleForNextMatch).toList();
+        return new WaitingRoster.Snapshot(participants, requested.connectedParticipants().stream().filter(participants::contains)
+            .collect(java.util.stream.Collectors.toUnmodifiableSet()), requested.names().entrySet().stream().filter(entry -> participants.contains(entry.getKey()))
+            .collect(java.util.stream.Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue)));
+    }
 
     boolean veiledParticipant(ServerPlayer player) {
         GameSession active = manager.session();
@@ -146,6 +152,7 @@ final class PlayerConnectionCoordinator {
     }
 
     void queuePlayerInitialization(ServerPlayer player) {
+        net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(manager.server).transitioning(player);
         net.methanium.veiled.Veiled.LOGGER.debug(
             "[LOGIN] Queuing Veiled initialization player={} uuid={} tick={}",
             player.getGameProfile().name(), player.getUUID(), manager.server.getTickCount());
@@ -159,7 +166,7 @@ final class PlayerConnectionCoordinator {
             if (tick < entry.getValue()) continue;
             pendingConnections.remove(playerId);
             ServerPlayer player = manager.server.getPlayerList().getPlayer(playerId);
-            if (player == null) continue;
+            if (player == null || player.isRemoved()) continue;
             try {
                 initializeConnectedPlayer(player);
             } catch (RuntimeException failure) {
@@ -221,13 +228,7 @@ final class PlayerConnectionCoordinator {
     }
 
     void prepareLobbyPlayer(ServerPlayer player) {
-        player.setInvisible(false);
-        player.setGlowingTag(false);
-        player.setGameMode(GameType.ADVENTURE);
-        InventoryPolicy.clear(player);
-        PlayerSafetyPolicy.enforce(player);
-        WorldLocation lobby = manager.worldHost.lobby();
-        MinecraftPlayerAdapter.teleport(player, lobby.level(), lobby.position());
+        manager.enterLobby(player);
     }
 
     void recoverFailedJoin(ServerPlayer player, RuntimeException originalFailure) {

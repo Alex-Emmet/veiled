@@ -24,7 +24,7 @@ final class DoorBoundaryValidator {
             if (portal.kind() != PortalKind.DOOR || portal.doorHalf() != DoubleBlockHalf.LOWER || portal.decorative()) continue;
             var lowerPos = portal.position();
             // Only protected house entrances require a physical collision boundary.
-            if (connections.rooms(lowerPos).stream().noneMatch(houseRooms::contains)) continue;
+            if (map.kind() == net.methanium.veiled.map.MapKind.MATCH && connections.rooms(lowerPos).stream().noneMatch(houseRooms::contains)) continue;
             var lower = stateAt.apply(lowerPos);
             var upper = stateAt.apply(lowerPos.above());
             try {

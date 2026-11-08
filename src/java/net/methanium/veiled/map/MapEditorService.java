@@ -254,6 +254,10 @@ public final class MapEditorService {
             throw VeiledOperationException.translated("error.veiled.map.editor_action_stale");
         }
         switch (action) {
+            case MapEditorAction.PutLocation value -> mutate(admin, draft -> draft.putLocation(value.location()));
+            case MapEditorAction.RemoveLocation value -> mutate(admin, draft -> draft.removeLocation(value.id()));
+            case MapEditorAction.PutTriggerVolume value -> mutate(admin, draft -> draft.putTriggerVolume(value.volume()));
+            case MapEditorAction.RemoveTriggerVolume value -> mutate(admin, draft -> draft.removeTriggerVolume(value.id()));
             case MapEditorAction.StartWorldBrush value -> {
                 editorWorlds.requireCurrent(admin); current.workspace().requireEditable();
                 worldBrush.start(admin, current, value);

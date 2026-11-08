@@ -213,10 +213,19 @@ final class MatchStartupCoordinator {
             pending.ready().join();
             if (pending.prepared.phaseChunksReady().isCompletedExceptionally()) pending.prepared.phaseChunksReady().join();
             if (pending.initialization == null) {
+                if (pending.session().players().stream().anyMatch(player -> !manager.eligibleForNextMatch(player.id())))
+                    throw new IllegalStateException("Match eligibility changed during preparation");
                 // Claim the roster before any teleport. Pending sessions publish no audible pairs.
-                net.methanium.veiled.voice.VeiledVoiceRouting.publish(new net.methanium.veiled.acoustic.AcousticVoiceSnapshot(
-                    pending.session().players().stream().map(net.methanium.veiled.game.player.GamePlayer::id)
-                        .collect(java.util.stream.Collectors.toUnmodifiableSet()), Map.of()));
+                var routing = net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(manager.server);
+                for (var participant : pending.session().players()) {
+                    var player = manager.server.getPlayerList().getPlayer(participant.id());
+                    if (player != null) {
+                        manager.leaveScene(player);
+                        routing.attach(player, player.getUUID(), pending.prepared.acoustics().contextId(),
+                        net.methanium.veiled.voice.SpatialVoiceSnapshot.Status.PENDING,
+                        net.methanium.veiled.voice.SpatialVoiceSnapshot.Role.PARTICIPANT);
+                    }
+                }
                 pending.session().prepareRules();
                 pending.readiness = new ClientReadinessTracker(pending.matchId().value(),
                     pending.session().players().stream().map(net.methanium.veiled.game.player.GamePlayer::id).toList());
@@ -393,7 +402,9 @@ final class MatchStartupCoordinator {
                 IssueSeverity.ERROR, "roster.preset.unsupported", "presetId",
                 List.of(waitingRoster.sourcePresetId(), Integer.toString(playerCount))));
         }
-        if (map != null) {
+        if (map != null && map.kind() != net.methanium.veiled.map.MapKind.MATCH) {
+            issues.add(error("map.kind.match_required", "mapId"));
+        } else if (map != null) {
             issues.addAll(manager.configuration.matchMapIssues(map, playerCount));
             GameConfig effective = net.methanium.veiled.config.GameConfigResolver.resolve(map.gameDefaults(),
                 manager.configuration.waitingConfig.gameOverrides());

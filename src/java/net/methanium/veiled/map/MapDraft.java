@@ -5,9 +5,14 @@ import java.util.List;
 import net.methanium.veiled.config.GameConfig;
 import net.methanium.veiled.config.GameConfigs;
 import net.methanium.veiled.map.cartography.CartographyDefinition;
+import net.methanium.veiled.map.spatial.NamedLocation;
+import net.methanium.veiled.map.spatial.SpatialMetadata;
+import net.methanium.veiled.map.spatial.TriggerVolume;
 
 public final class MapDraft {
     private final String id;
+    private final MapKind kind;
+    private SpatialMetadata spatial = SpatialMetadata.EMPTY;
     private String displayName;
     private String worldTemplateId;
     private PlayArea playArea;
@@ -32,7 +37,13 @@ public final class MapDraft {
 
     private MapDraft(String id, String displayName, String worldTemplateId, PlayArea playArea,
             GameConfig gameDefaults) {
+        this(id, displayName, worldTemplateId, playArea, gameDefaults, MapKind.MATCH);
+    }
+
+    private MapDraft(String id, String displayName, String worldTemplateId, PlayArea playArea,
+            GameConfig gameDefaults, MapKind kind) {
         this.id = id;
+        this.kind = java.util.Objects.requireNonNull(kind);
         this.displayName = displayName;
         this.worldTemplateId = worldTemplateId;
         this.playArea = playArea;
@@ -40,7 +51,8 @@ public final class MapDraft {
     }
 
     public static MapDraft from(MapDefinition map) {
-        MapDraft draft = new MapDraft(map.id(), map.displayName(), map.worldTemplateId(), map.playArea(), map.gameDefaults());
+        MapDraft draft = new MapDraft(map.id(), map.displayName(), map.worldTemplateId(), map.playArea(), map.gameDefaults(), map.kind());
+        draft.spatial = map.spatial();
         draft.daySpawn = map.daySpawn();
         draft.verticalBounds = map.verticalBounds();
         draft.meetingArea = map.meetingArea();
@@ -51,7 +63,8 @@ public final class MapDraft {
     }
 
     public static MapDraft fork(String newId, MapDefinition source) {
-        MapDraft draft = new MapDraft(newId, source.displayName(), newId, source.playArea(), source.gameDefaults());
+        MapDraft draft = new MapDraft(newId, source.displayName(), newId, source.playArea(), source.gameDefaults(), source.kind());
+        draft.spatial = source.spatial();
         draft.daySpawn = source.daySpawn();
         draft.verticalBounds = source.verticalBounds();
         draft.meetingArea = source.meetingArea();
@@ -62,6 +75,40 @@ public final class MapDraft {
     }
 
     public String id() { return id; }
+    public MapKind kind() { return kind; }
+    public SpatialMetadata spatial() { return spatial; }
+
+    public static MapDraft lobby(String id, String displayName, String worldTemplateId, PlayArea area,
+            PositionRegion spawn) {
+        var draft = new MapDraft(id, displayName, worldTemplateId, area, GameConfigs.standard(), MapKind.LOBBY);
+        draft.daySpawn = spawn;
+        draft.verticalBounds = VerticalPlayBounds.aroundPositions(spawn, null, List.of(), List.of());
+        return draft;
+    }
+
+    public void putLocation(NamedLocation value) {
+        var locations = new ArrayList<>(spatial.locations());
+        int index = java.util.stream.IntStream.range(0, locations.size())
+            .filter(i -> locations.get(i).id().equals(value.id())).findFirst().orElse(-1);
+        if (index < 0) locations.add(value); else locations.set(index, value);
+        spatial = new SpatialMetadata(locations, spatial.triggerVolumes());
+    }
+
+    public void removeLocation(String id) {
+        spatial = new SpatialMetadata(spatial.locations().stream().filter(value -> !value.id().equals(id)).toList(), spatial.triggerVolumes());
+    }
+
+    public void putTriggerVolume(TriggerVolume value) {
+        var volumes = new ArrayList<>(spatial.triggerVolumes());
+        int index = java.util.stream.IntStream.range(0, volumes.size())
+            .filter(i -> volumes.get(i).id().equals(value.id())).findFirst().orElse(-1);
+        if (index < 0) volumes.add(value); else volumes.set(index, value);
+        spatial = new SpatialMetadata(spatial.locations(), volumes);
+    }
+
+    public void removeTriggerVolume(String id) {
+        spatial = new SpatialMetadata(spatial.locations(), spatial.triggerVolumes().stream().filter(value -> !value.id().equals(id)).toList());
+    }
     public String displayName() { return displayName; }
     public String worldTemplateId() { return worldTemplateId; }
     public PlayArea playArea() { return playArea; }
@@ -71,7 +118,7 @@ public final class MapDraft {
         if (region != null) verticalBounds = verticalBounds.expandedTo(region.y());
     }
     public GameConfig gameDefaults() { return gameDefaults; }
-    public void setGameDefaults(GameConfig value) { gameDefaults = value; }
+    public void setGameDefaults(GameConfig value) { requireMatch(); gameDefaults = value; }
     public PositionRegion daySpawn() { return daySpawn; }
     public PositionRegion meetingArea() { return meetingArea; }
     public CartographyDefinition cartography() { return cartography; }
@@ -79,7 +126,7 @@ public final class MapDraft {
     public List<PlayerSlot> playerSlots() { return List.copyOf(playerSlots); }
     public List<PositionRegion> executionPositions() { return List.copyOf(executionPositions); }
     public MapDraftState snapshot() {
-        return new MapDraftState(displayName, playArea, verticalBounds, daySpawn, playerSlots, executionPositions, gameDefaults, meetingArea, cartography);
+        return new MapDraftState(displayName, playArea, verticalBounds, daySpawn, playerSlots, executionPositions, gameDefaults, meetingArea, cartography, kind, spatial);
     }
 
     public MapDraft isolatedCopy() {
@@ -88,13 +135,16 @@ public final class MapDraft {
             displayName,
             worldTemplateId,
             playArea,
-            gameDefaults
+            gameDefaults,
+            kind
         );
         copy.restore(snapshot());
         return copy;
     }
 
     public void restore(MapDraftState state) {
+        if (state.kind() != kind) throw new IllegalArgumentException("Cannot change workspace map kind");
+        spatial = state.spatial();
         displayName = state.displayName();
         playArea = state.playArea();
         verticalBounds = state.verticalBounds();
@@ -110,45 +160,55 @@ public final class MapDraft {
     public void setDisplayName(String value) { displayName = value; }
     public void setPlayArea(PlayArea value) { playArea = value; }
     public void setDaySpawn(PositionRegion value) { daySpawn = value; }
-    public void setMeetingArea(PositionRegion value) { meetingArea = value; }
-    public void addPlayerSlot() { playerSlots.add(new PlayerSlot(null, null)); }
+    public void setMeetingArea(PositionRegion value) { requireMatch(); meetingArea = value; }
+    public void addPlayerSlot() { requireMatch(); playerSlots.add(new PlayerSlot(null, null)); }
     public void insertPlayerSlot(int index) {
+        requireMatch();
         if (index < 0 || index > playerSlots.size()) throw new IllegalArgumentException("Slot index out of range: " + index);
         playerSlots.add(index, new PlayerSlot(null, null));
     }
     public void swapPlayerSlots(int first, int second) {
+        requireMatch();
         java.util.Collections.swap(playerSlots, requireIndex(playerSlots, first), requireIndex(playerSlots, second));
     }
-    public void removePlayerSlot(int index) { playerSlots.remove(requireIndex(playerSlots, index)); }
+    public void removePlayerSlot(int index) { requireMatch(); playerSlots.remove(requireIndex(playerSlots, index)); }
     public void setSlotHouse(int index, PositionRegion value) {
+        requireMatch();
         PlayerSlot old = playerSlots.get(requireIndex(playerSlots, index));
         playerSlots.set(index, new PlayerSlot(value, old.meetingSeat()));
     }
     public void setSlotMeetingSeat(int index, PositionRegion value) {
+        requireMatch();
         PlayerSlot old = playerSlots.get(requireIndex(playerSlots, index));
         playerSlots.set(index, new PlayerSlot(old.house(), value));
     }
     public void moveSlot(int from, int to) {
+        requireMatch();
         requireIndex(playerSlots, from);
         if (to < 0 || to >= playerSlots.size()) throw new IllegalArgumentException("Slot index out of range: " + to);
         PlayerSlot value = playerSlots.remove(from);
         playerSlots.add(to, value);
     }
-    public void addExecutionPosition(PositionRegion value) { executionPositions.add(value); }
+    public void addExecutionPosition(PositionRegion value) { requireMatch(); executionPositions.add(value); }
     public void setExecutionPosition(int index, PositionRegion value) {
+        requireMatch();
         executionPositions.set(requireIndex(executionPositions, index), value);
     }
-    public void removeExecutionPosition(int index) { executionPositions.remove(requireIndex(executionPositions, index)); }
-    public void clearExecutionPositions() { executionPositions.clear(); }
+    public void removeExecutionPosition(int index) { requireMatch(); executionPositions.remove(requireIndex(executionPositions, index)); }
+    public void clearExecutionPositions() { requireMatch(); executionPositions.clear(); }
 
     private static int requireIndex(List<?> values, int index) {
         if (index < 0 || index >= values.size()) throw new IllegalArgumentException("Position index out of range: " + index);
         return index;
     }
 
+    private void requireMatch() {
+        if (kind != MapKind.MATCH) throw new IllegalStateException("Match metadata is not available for a lobby");
+    }
+
     public MapDefinition build(long revision) {
         return new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, displayName, worldTemplateId, playArea, verticalBounds,
-            daySpawn, playerSlots, executionPositions, gameDefaults, revision, meetingArea, cartography);
+            daySpawn, playerSlots, executionPositions, gameDefaults, revision, meetingArea, cartography, revision, kind, spatial);
     }
 
     public MapDefinition build() { return build(0L); }

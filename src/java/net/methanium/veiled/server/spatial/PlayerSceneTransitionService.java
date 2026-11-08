@@ -1,0 +1,64 @@
+package net.methanium.veiled.server.spatial;
+
+import net.methanium.veiled.server.*;
+import net.methanium.veiled.server.lobby.*;
+import net.methanium.veiled.spatial.*;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.GameType;
+
+public final class PlayerSceneTransitionService {
+    private final MinecraftServer server;
+    private final PublicLobbyCoordinator lobby;
+    private final PlayerSpatialContexts contexts;
+    private final java.util.Set<ServerPlayer> recoveryOccupants = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    public PlayerSceneTransitionService(MinecraftServer server, PublicLobbyCoordinator lobby, PlayerSpatialContexts contexts) {
+        this.server = server; this.lobby = lobby; this.contexts = contexts;
+    }
+    public void enterLobby(ServerPlayer player) {
+        if (!server.isSameThread()) throw new IllegalStateException("Scene transitions require the server thread");
+        var voice = VoiceRoutingRegistry.forServer(server);
+        leave(player);
+        InventoryPolicy.clear(player);
+        PlayerSafetyPolicy.enforce(player);
+        player.setGameMode(GameType.ADVENTURE);
+        player.setInvisible(false); player.setGlowingTag(false);
+        var destination = lobby.currentDestination();
+        player.stopRiding();
+        MinecraftPlayerAdapter.teleport(player, destination.level(), destination.position());
+        if (player.level() != destination.level() || !destination.position().target().contains(player.getX(), player.getY(), player.getZ()))
+            throw new IllegalStateException("Lobby teleport failed; player remains voice quarantined");
+        if (lobby.enabled()) net.methanium.veiled.map.validation.MapWorldValidator.requireSafeStanding(destination.level(),
+            new net.methanium.veiled.map.PositionRegion(player.getX(), player.getY(), player.getZ(), player.getYRot(), player.getXRot(), .3));
+        var runtime = lobby.readyLobby().orElse(null);
+        if (runtime != null) {
+            runtime.admit(player);
+            var map = runtime.release().definition();
+            var id = runtime.prepared().acoustics().contextId();
+            voice.attach(player, player.getUUID(), id, net.methanium.veiled.voice.SpatialVoiceSnapshot.Status.ACTIVE,
+                net.methanium.veiled.voice.SpatialVoiceSnapshot.Role.PARTICIPANT);
+            contexts.attach(player, new SpatialContextView(id, SpatialContextKind.PUBLIC_LOBBY,
+                player.level().dimension().identifier().toString(), map.id(), map.revision(), map.artifactRevision()));
+        } else if (!lobby.enabled()) voice.unmanaged(player);
+        else recoveryOccupants.add(player);
+    }
+    public void leave(ServerPlayer player) {
+        recoveryOccupants.remove(player);
+        VoiceRoutingRegistry.forServer(server).transitioning(player);
+        contexts.clear(player);
+        var manager = ServerRuntime.find(server);
+        if (manager != null) manager.tutorials().suspend(player.getUUID());
+        lobby.readyLobby().ifPresent(runtime -> runtime.forget(player));
+    }
+    public void tick() {
+        if (lobby.readyLobby().isEmpty()) return;
+        for (var player : java.util.List.copyOf(recoveryOccupants)) {
+            if (server.getPlayerList().getPlayer(player.getUUID()) != player || player.level() != lobby.recoveryLocation().level()) {
+                recoveryOccupants.remove(player);
+                continue;
+            }
+            enterLobby(player);
+        }
+    }
+    public void disconnect(ServerPlayer player) { recoveryOccupants.remove(player); }
+}

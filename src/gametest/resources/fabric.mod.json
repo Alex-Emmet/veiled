@@ -35,6 +35,7 @@
 			"net.methanium.veiled.network.BookReferenceViewCodecGameTests"
 		],
 		"fabric-client-gametest": [
+            "net.methanium.veiled.server.SpatialContextClientGameTest",
             "net.methanium.veiled.client.screen.CartographyRasterAccuracyGameTest",
             "net.methanium.veiled.client.screen.CartographyRenderPerformanceGameTest",
             "net.methanium.veiled.server.CartographyClientGameTest",

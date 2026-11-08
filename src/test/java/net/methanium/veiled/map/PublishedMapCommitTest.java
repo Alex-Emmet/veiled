@@ -34,6 +34,37 @@ class PublishedMapCommitTest {
         assertFalse(draft.build(9).sameGeometryAs(next));
     }
 
+    @Test void lobbyPublicationWithoutNavigationCannotCreateATransaction() {
+        var artifacts = new AcousticArtifactStore(root.resolve("acoustics"));
+        var transactions = new MapSaveTransactionStore(root.resolve("transactions"));
+        var draft = MapDraft.lobby("lobby", "Lobby", "lobby", new CircularPlayArea(0, 0, 32),
+            new PositionRegion(0, 64, 0, 0, 0, 1));
+        var worlds = (WorldHost) Proxy.newProxyInstance(WorldHost.class.getClassLoader(), new Class<?>[]{WorldHost.class},
+            (proxy, method, arguments) -> { throw new AssertionError("Invalid publication called " + method.getName()); });
+        var committer = new MapRevisionCommitter(worlds, artifacts, transactions);
+        var topology = AcousticTestGrid.topology(new AcousticGrid(0, 0, 0, 0, 0, 0));
+        assertThrows(IllegalArgumentException.class, () -> committer.commitPublishedAsync(null, draft.build(1), topology,
+            () -> fail("Invalid publication committed metadata")));
+        assertTrue(transactions.loadAll().isEmpty());
+    }
+
+    @Test void lobbyMetadataCannotReuseMissingArtifacts() {
+        var artifacts = new AcousticArtifactStore(root.resolve("acoustics"));
+        var transactions = new MapSaveTransactionStore(root.resolve("transactions"));
+        var draft = MapDraft.lobby("lobby", "Lobby", "lobby", new CircularPlayArea(0, 0, 32),
+            new PositionRegion(0, 64, 0, 0, 0, 1));
+        var worlds = (WorldHost) Proxy.newProxyInstance(WorldHost.class.getClassLoader(), new Class<?>[]{WorldHost.class},
+            (proxy, method, arguments) -> {
+                if (method.getName().equals("submitArtifact")) return java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, arguments);
+                throw new AssertionError("Missing artifacts called " + method.getName());
+            });
+        var pending = new MapRevisionCommitter(worlds, artifacts, transactions).commitMetadataAsync(
+            draft.build(2).withArtifactRevision(1), MapSaveTransaction.SaveKind.PUBLISHED,
+            () -> fail("Missing artifacts committed metadata"));
+        assertThrows(java.util.concurrent.CompletionException.class, pending::join);
+        assertTrue(transactions.loadAll().isEmpty());
+    }
+
     @Test void publishesTemplateAndAcousticsBeforeMapAndCachesOnlyAfterCommit() {
         var artifacts = new AcousticArtifactStore(root.resolve("acoustics"));
         var transactions = new MapSaveTransactionStore(root.resolve("transactions"));
