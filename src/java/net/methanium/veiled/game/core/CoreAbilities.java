@@ -19,6 +19,7 @@ public final class CoreAbilities {
         CoreAdditionalRoleAbilities.initialize();
         CoreNextRoleAbilities.initialize();
         CoreProposedRoleAbilities.initialize();
+        CoreSelectedRoleAbilities.initialize();
         CoreSupplementalRoles.abilities();
         CoreRoleCapabilities.initialize();
     }

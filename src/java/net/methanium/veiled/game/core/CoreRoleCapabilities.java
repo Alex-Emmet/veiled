@@ -8,6 +8,12 @@ final class CoreRoleCapabilities {
     private CoreRoleCapabilities() {}
 
     static void initialize() {
+        for (String id : new String[] {"tribunal_kill", "marionettist_kill", "tyrant_kill"})
+            RoleCapabilities.declare(id, INSTIGATOR_NIGHT_KILL, CAUSES_ATTRIBUTABLE_NIGHT_DEATH, CAUSES_ABILITY_ATTACK_DEATH, REQUIRES_LATER_NIGHT);
+        RoleCapabilities.declare("vendetta_retaliation", CAUSES_ATTRIBUTABLE_NIGHT_DEATH, CAUSES_ABILITY_ATTACK_DEATH);
+        RoleCapabilities.declare("pariah_nomination", APPLIES_POISONED);
+        RoleCapabilities.declare("vigilant_guard", APPLIES_POISONED);
+        RoleCapabilities.declare("groundskeeper_info", PRODUCES_MORNING_INFORMATION);
         RoleCapabilities.declare("floh_check", REQUIRES_LATER_NIGHT, CAUSES_ATTRIBUTABLE_NIGHT_DEATH,
             CAUSES_GOOD_NIGHT_DEATH, CAUSES_ABILITY_ATTACK_DEATH);
         RoleCapabilities.declare("suicide_bomber_detonate", CAUSES_ABILITY_ATTACK_DEATH);

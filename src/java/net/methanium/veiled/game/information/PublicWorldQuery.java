@@ -40,7 +40,8 @@ public final class PublicWorldQuery {
                     continue;
                 }
                 var archetype = player.role().definition().archetype();
-                role(player.id(), candidate -> candidate.team() == net.methanium.veiled.game.role.Team.BAD
+                boolean recruited = player.effectiveTeam() != player.role().definition().team();
+                role(player.id(), candidate -> (recruited || candidate.team() == net.methanium.veiled.game.role.Team.BAD)
                     && candidate.archetype() == archetype);
             }
         }

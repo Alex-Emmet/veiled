@@ -31,6 +31,9 @@ import net.methanium.veiled.game.role.RosterCounts;
 class CoreContentTest {
     private static final Map<String, net.methanium.veiled.game.information.InformationSafetyMode>
         UNRELIABLE_INFORMATION_SAFETY = Map.ofEntries(
+            Map.entry("registrar_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
+            Map.entry("tracker_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
+            Map.entry("groundskeeper_info", net.methanium.veiled.game.information.InformationSafetyMode.DYNAMIC_AMBIGUITY),
             Map.entry("washerwoman_info", net.methanium.veiled.game.information.InformationSafetyMode.STATIC_CONFIGURATION),
             Map.entry("librarian_info", net.methanium.veiled.game.information.InformationSafetyMode.STATIC_CONFIGURATION),
             Map.entry("investigator_info", net.methanium.veiled.game.information.InformationSafetyMode.STATIC_CONFIGURATION),

@@ -22,6 +22,7 @@ final class NarrativeSourceLabeler {
 
     String information(UUID recipient, String abilityId) {
         if (abilityId == null) return "recorded role information";
+        if (abilityId.startsWith("collector_copy/")) return "Collector copy of " + information(recipient, abilityId.substring("collector_copy/".length()));
         var player = initialPlayers.get(recipient);
         if (player != null) {
             var apparent = content.role(player.apparentRole().roleId());
@@ -46,6 +47,7 @@ final class NarrativeSourceLabeler {
     }
 
     private String informationKind(String abilityId) {
+        if (!content.abilities().containsKey(abilityId)) return "information";
         return switch (content.ability(abilityId).trigger()) {
             case START_OF_GAME -> "starting information";
             case EACH_NIGHT -> "nightly information";

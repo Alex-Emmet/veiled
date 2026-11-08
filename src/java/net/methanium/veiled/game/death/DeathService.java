@@ -61,6 +61,7 @@ public final class DeathService {
             snapshots.put(victim.id(), new RoleSnapshot(definition.id(), victim.effectiveTeam(), definition.archetype()));
         }
         for (GamePlayer victim : victims) victim.markDead();
+        session.selectedRoles().expireGrants();
         for (GamePlayer victim : victims) session.schedule().retireDeath(victim.id());
         for (GamePlayer victim : victims) session.statuses().expireSourceDeath(victim.id());
 
@@ -106,6 +107,8 @@ public final class DeathService {
             if (!binding.active(session, player)) continue;
             DeathInterception result = binding.modifier().intercept(
                 new DeathInterceptionContext(session, player, player.role()), current);
+            if (current.cause() == DeathCause.EXECUTION && result instanceof DeathInterception.Protected)
+                session.ledger().causalFact(session.factContext(), new ExecutionProtectionPrevented(current.victim(), player.id(), binding.id()));
             if (current.cause() == DeathCause.EXECUTION && result instanceof DeathInterception.Redirected) {
                 throw new IllegalStateException("Execution death may be cancelled but not redirected");
             }
@@ -113,6 +116,7 @@ public final class DeathService {
                 case DeathInterception.Unchanged unchanged -> unchanged.request();
                 case DeathInterception.Redirected redirected -> redirected.request();
                 case DeathInterception.Cancelled ignored -> null;
+                case DeathInterception.Protected ignored -> null;
                 case DeathInterception.PreventedFirst prevented -> prevented.remainder();
                 case DeathInterception.Deferred deferred -> {
                     session.schedule().add(deferred.commitment());

@@ -159,6 +159,7 @@ public final class GameEventBus {
             case GameEvent.VoteProgressed ignored -> trigger == AbilityTrigger.ON_VOTE_PROGRESS;
             case GameEvent.PlayerAddedToExecutionBoard ignored -> trigger == AbilityTrigger.ON_EXECUTION_BOARD_ENTRY;
             case GameEvent.MeetingEnded ignored -> trigger == AbilityTrigger.ON_MEETING_END;
+            case GameEvent.ExecutionBoardFinalized ignored -> trigger == AbilityTrigger.ON_EXECUTION_BOARD_FINALIZED;
             case GameEvent.PlayerRevived ignored -> trigger == AbilityTrigger.ON_REVIVE;
             case GameEvent.RoleChanged ignored -> trigger == AbilityTrigger.ON_ROLE_CHANGE;
             case GameEvent.NightStep ignored -> trigger == AbilityTrigger.EACH_NIGHT;

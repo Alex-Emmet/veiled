@@ -27,6 +27,12 @@ public final class ResolutionAccumulator {
         knowledgeGrants = new ArrayList<>();
     private final List<ExecutionEffect> executions = new ArrayList<>();
     private final List<RoleTransformEffect> transformations = new ArrayList<>();
+    private final List<TeamChangeEffect> teamChanges = new ArrayList<>();
+    private final List<PairedRoleTransformEffect> pairedTransforms = new ArrayList<>();
+    public void changeTeam(TeamChangeEffect effect) { teamChanges.add(effect); }
+    public List<TeamChangeEffect> teamChanges() { return List.copyOf(teamChanges); }
+    public void pairedTransform(PairedRoleTransformEffect effect) { pairedTransforms.add(effect); }
+    public List<PairedRoleTransformEffect> pairedTransforms() { return List.copyOf(pairedTransforms); }
     private final List<ScheduledLethalCommitment> scheduledLethals = new ArrayList<>();
     private final List<ExecutionWinCommitment> executionWins = new ArrayList<>();
     private final List<ExecutionRegistrationWinCommitment> executionRegistrationWins = new ArrayList<>();
@@ -119,7 +125,7 @@ public final class ResolutionAccumulator {
     public Set<InformationUnreliabilityCause> unreliabilityCauses() { return unreliabilityCauses; }
     public boolean unreliableInformationForced() { return forceUnreliableInformation; }
     public boolean hasWorldEffects() {
-        return !lethalAttempts.isEmpty() || !protections.isEmpty() || !statusApplications.isEmpty()
+        return !teamChanges.isEmpty() || !pairedTransforms.isEmpty() || !lethalAttempts.isEmpty() || !protections.isEmpty() || !statusApplications.isEmpty()
             || !lethalRedirects.isEmpty() || !knowledgeGrants.isEmpty() || !executions.isEmpty() || !transformations.isEmpty()
             || !revivals.isEmpty() || !statusRemovals.isEmpty() || !nominationPlacementEffects.isEmpty()
             || !suppressions.isEmpty() || !notices.isEmpty() || !scheduledLethals.isEmpty()
@@ -130,7 +136,7 @@ public final class ResolutionAccumulator {
     public boolean hasUnsafeMechanicalEffects() { return hasWorldEffects(); }
 
     public boolean hasOnlyObservations() {
-        return !observations.isEmpty() && lethalAttempts.isEmpty() && protections.isEmpty()
+        return teamChanges.isEmpty() && pairedTransforms.isEmpty() && !observations.isEmpty() && lethalAttempts.isEmpty() && protections.isEmpty()
             && lethalRedirects.isEmpty() && statusApplications.isEmpty() && knowledgeGrants.isEmpty()
             && executions.isEmpty() && transformations.isEmpty() && scheduledLethals.isEmpty()
             && executionWins.isEmpty() && executionRegistrationWins.isEmpty() && executionPardons.isEmpty()
@@ -142,7 +148,7 @@ public final class ResolutionAccumulator {
 
     /** Everything except private failure feedback and resolution provenance. */
     public boolean hasGameplayEffects() {
-        return !lethalAttempts.isEmpty() || !protections.isEmpty() || !lethalRedirects.isEmpty()
+        return !teamChanges.isEmpty() || !pairedTransforms.isEmpty() || !lethalAttempts.isEmpty() || !protections.isEmpty() || !lethalRedirects.isEmpty()
             || !observations.isEmpty() || !statusApplications.isEmpty() || !knowledgeGrants.isEmpty()
             || !executions.isEmpty() || !transformations.isEmpty() || !scheduledLethals.isEmpty()
             || !executionWins.isEmpty() || !executionRegistrationWins.isEmpty() || !executionPardons.isEmpty()
@@ -154,7 +160,7 @@ public final class ResolutionAccumulator {
 
     /** Memory may affect public rules or another player's available choices. Invalidate conservatively. */
     public boolean hasSharedViewEffects() {
-        return !lethalAttempts.isEmpty() || !protections.isEmpty() || !lethalRedirects.isEmpty()
+        return !teamChanges.isEmpty() || !pairedTransforms.isEmpty() || !lethalAttempts.isEmpty() || !protections.isEmpty() || !lethalRedirects.isEmpty()
             || !statusApplications.isEmpty() || !statusRemovals.isEmpty() || !executions.isEmpty()
             || !transformations.isEmpty() || !revivals.isEmpty() || !suppressions.isEmpty()
             || !nominationPlacementEffects.isEmpty() || !scheduledLethals.isEmpty() || !executionWins.isEmpty()
@@ -166,6 +172,8 @@ public final class ResolutionAccumulator {
     public boolean hasNonObservationEffects() { return hasWorldEffects(); }
 
     public void merge(ResolutionAccumulator other) {
+        teamChanges.addAll(other.teamChanges);
+        pairedTransforms.addAll(other.pairedTransforms);
         lethalAttempts.addAll(other.lethalAttempts);
         protections.addAll(other.protections);
         lethalRedirects.addAll(other.lethalRedirects);

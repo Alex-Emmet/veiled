@@ -285,6 +285,17 @@ public final class AbilityBuilders {
     }
 
     public static void eventTrigger(String id, AbilityTrigger trigger, EventRule eventRule,
+            TargetRule targetRule, TargetSpec targetSpec, TargetSpecResolver targetSpecResolver,
+            OwnerLifePolicy life, TriggerInteraction interaction, PromptVisibility promptVisibility,
+            ActionVisibility actionVisibility, AbilityEffect effect) {
+        register(id, trigger, ActionWindow.NONE, ResolutionTiming.IMMEDIATE, ResolutionStep.DEATH_EFFECTS,
+            DeliveryTiming.IMMEDIATE, ConsumptionTiming.ON_SUCCESS, UseResetPolicy.NEVER, life,
+            PendingActionDeathPolicy.RESOLVE_AFTER_DEATH, targetRule, AbilityAvailability.ALWAYS,
+            targetSpec, targetSpecResolver, interaction, promptVisibility, actionVisibility, 1,
+            effect, eventRule, DysfunctionPolicy.NO_EFFECT);
+    }
+
+    public static void eventTrigger(String id, AbilityTrigger trigger, EventRule eventRule,
             TargetRule targetRule, TargetSpec targetSpec, OwnerLifePolicy life, TriggerInteraction interaction,
             PromptVisibility promptVisibility, ActionVisibility actionVisibility, ChoiceRequirement choiceRequirement,
             DysfunctionPolicy policy, AbilityEffect effect) {

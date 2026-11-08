@@ -151,6 +151,7 @@ public final class ActionEngine {
     }
 
     private void recordDirectNightTargets(GamePlayer actor, AbilityInstance ability, AbilityTarget target) {
+        session.selectedRoles().locked(actor, ability, target);
         if (ability.definition().trigger() != AbilityTrigger.ACTIVE_NIGHT || target == null) return;
         List<UUID> targets = target.explicitPlayers();
         if (targets.isEmpty()) return;
@@ -176,6 +177,7 @@ public final class ActionEngine {
     }
 
     public void beginNight() {
+        session.selectedRoles().expireGrants();
         session.nightDeferrals().beginNight();
         nightChoices.clear();
         completedImmediateNightSelections.clear();
@@ -376,6 +378,8 @@ public final class ActionEngine {
     }
 
     private boolean nightDecisionApplies(GamePlayer player, AbilityInstance ability) {
+        if (!net.methanium.veiled.game.role.synergy.RoleCapabilities.teamAllows(player, ability)) return false;
+        if (!session.selectedRoles().grantAvailable(ability)) return false;
         if (net.methanium.veiled.game.core.CoreProposedCommitments.replacedNightAttack(session, player, ability)) return false;
         if (session.phase() != MatchPhase.NIGHT_SELECTION) return false;
         AbilityDefinition definition = ability.definition();
@@ -398,6 +402,8 @@ public final class ActionEngine {
     }
 
     private void validateUse(GamePlayer player, AbilityInstance ability, AbilityTarget target, boolean editing) {
+        if (!net.methanium.veiled.game.role.synergy.RoleCapabilities.teamAllows(player, ability)) throw new GameRuleException("ABILITY_UNAVAILABLE");
+        if (!session.selectedRoles().grantAvailable(ability)) throw new GameRuleException("ABILITY_UNAVAILABLE");
         if (net.methanium.veiled.game.core.CoreProposedCommitments.replacedNightAttack(session, player, ability))
             throw new GameRuleException("ABILITY_NOT_AVAILABLE");
         AbilityDefinition definition = ability.definition();

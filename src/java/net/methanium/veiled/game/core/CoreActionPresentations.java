@@ -16,6 +16,11 @@ final class CoreActionPresentations {
     private CoreActionPresentations() {}
 
     static void initialize() {
+        register(KILL, "tribunal_kill", "marionettist_kill", "tyrant_kill", "lunatic_fake_kill");
+        register(INVESTIGATE, "snake_charmer_choose", "registrar_info", "tracker_info", "collector_copy", "grave_robber_choose");
+        register(PICK_MASTER, "apprentice_choose", "heir_patron");
+        register(CURSE, "misdirector_redirect");
+        register(PROTECT, "vigilant_guard", "councillor_veto");
         register(PROTECT, "healer_protect");
         register(KILL, "suicide_bomber_detonate");
         register(KILL, "slayer_shot", "godfather_kill", "assassin_kill", "imp_kill", "shabaloth_kill", "po_kill", "greater_imp_kill", "fang_gu_kill");

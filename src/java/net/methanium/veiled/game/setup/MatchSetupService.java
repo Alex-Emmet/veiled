@@ -33,6 +33,9 @@ public final class MatchSetupService {
 
         for (GamePlayer player : session.players()) {
             player.role().definition().setupHook().initialSetup(session, player, player.role());
+            if (player.role().definition().id().equals("groundskeeper")
+                    && (session.slot(player).house() == null || session.slot(player).house().radius() <= 0))
+                throw new IllegalArgumentException("Groundskeeper requires an assigned house region");
         }
         net.methanium.veiled.game.core.CoreProposedCommitments.refreshPermissions(session);
     }

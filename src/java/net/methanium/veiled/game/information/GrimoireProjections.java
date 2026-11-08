@@ -20,6 +20,7 @@ public final class GrimoireProjections {
     );
 
     public static List<GrimoireMark> forAbility(String abilityId) {
+        if (abilityId.equals("lunatic_fake_kill")) return List.of();
         var marks = BY_ABILITY.getOrDefault(abilityId, List.of());
         if (net.methanium.veiled.game.presentation.ActionPresentationRegistry.GENERIC.equals(
                 net.methanium.veiled.game.presentation.ActionPresentationRegistry.presentationIdForAbility(abilityId))) return marks;

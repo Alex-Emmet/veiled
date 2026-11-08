@@ -12,16 +12,16 @@ public final class RoleService {
     public RoleService(GameSession session) { this.session = session; }
 
     public net.methanium.veiled.game.event.GameEvent.RoleChanged transform(UUID playerId, RoleDefinition newRole) {
+        return transform(playerId, newRole, null);
+    }
+
+    public net.methanium.veiled.game.event.GameEvent.RoleChanged transform(UUID playerId, RoleDefinition newRole,
+            RoleDefinition selfAppearance) {
         var player = session.player(playerId);
         for (AbilityInstance ability : player.abilities()) session.actions().invalidateAbility(ability.instanceId());
         String previous = player.role().definition().id();
         player.role().setCurrentDefinition(newRole);
         player.role().setFunctionalDefinition(null);
-        player.setTeamOverride(null);
-        if (RoleFamilies.GOON.contains(newRole.id())) session.ledger().timeline().stream().map(fact -> fact.value())
-            .filter(net.methanium.veiled.game.core.CoreProposedSelectionRules.GoonRecruited.class::isInstance)
-            .map(net.methanium.veiled.game.core.CoreProposedSelectionRules.GoonRecruited.class::cast)
-            .filter(recruited -> recruited.goon().equals(player.id())).findFirst().ifPresent(recruited -> player.setTeamOverride(recruited.team()));
         player.role().setApparentDefinition(newRole);
         player.role().memory().clear();
         player.nextRoleGeneration();
@@ -29,10 +29,13 @@ public final class RoleService {
         // Committed effects belong to match state and survive role changes.
         for (String abilityId : newRole.abilityIds()) player.abilities().add(
             session.newAbilityInstance(player, session.content().ability(abilityId)));
-        newRole.setupHook().onTransformInto(session, player, player.role());
+        if (selfAppearance != null && newRole.id().equals("lunatic")) session.selectedRoles().presentLunatic(player, selfAppearance.id());
+        else newRole.setupHook().onTransformInto(session, player, player.role());
+        session.selectedRoles().expireGrants();
         net.methanium.veiled.game.core.CoreProposedCommitments.refreshPermissions(session);
+        session.selectedRoles().refreshIdentityKnowledge();
         session.ledger().roleChanged(session.factContext(), new RoleChangeRecord(session.round(), playerId, previous, newRole.id()));
-        session.presentation().splash(playerId, "feedback.veiled.role_changed", "", newRole.nameTranslationKey(),
+        session.presentation().splash(playerId, "feedback.veiled.role_changed", "", player.role().apparentDefinition().nameTranslationKey(),
             net.methanium.veiled.network.notice.UiNoticePriority.LIFE_EVENT, "life");
         return new net.methanium.veiled.game.event.GameEvent.RoleChanged(playerId, previous, newRole.id());
     }

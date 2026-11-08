@@ -171,6 +171,7 @@ public final class CoreRoles {
             .withSetupConstraints(CoreAdditionalRoleRules.lookoutRolePool()));
         CoreNextRoleRules.initialize();
         CoreProposedRoles.initialize();
+        CoreSelectedRoles.initialize();
         CoreSupplementalRoles.roles();
     }
 
@@ -294,7 +295,7 @@ public final class CoreRoles {
             case "adder" -> "timing.veiled.each_night_following_night";
             case "general" -> "timing.veiled.deadline";
             case "lookout" -> "timing.veiled.once_per_game_night";
-            case "hitman", "hunter", "devourer", "headsman", "reaper", "mimic" -> "timing.veiled.each_night_except_first";
+            case "hitman", "hunter", "devourer", "headsman", "reaper", "mimic", "tribunal", "marionettist", "tyrant" -> "timing.veiled.each_night_except_first";
             case "scythe" -> "timing.veiled.first_available_night_then_automatic";
             case "plaguebearer" -> "timing.veiled.configured_nights_from_holder_start";
             case "martyr", "demagogue" -> "timing.veiled.passive";

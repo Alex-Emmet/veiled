@@ -76,6 +76,7 @@ public final class NightDeferralService {
     }
 
     public boolean valid(LockedNightAction action) {
+        if (!session.selectedRoles().grantAvailable(action.ability())) return false;
         var actor = session.player(action.actor());
         if (actor.roleGeneration() != action.ownerRoleGeneration()) return false;
         if (action.ability().definition().pendingDeathPolicy() != PendingActionDeathPolicy.CANCEL_ON_DEATH) return true;

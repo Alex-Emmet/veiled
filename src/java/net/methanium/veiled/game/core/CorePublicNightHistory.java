@@ -84,6 +84,8 @@ final class CorePublicNightHistory {
             if (aliveBeforeNight && abilities.contains("assassin_kill")) attacks = 1;
             if (aliveBeforeNight && session.round() > 0) {
                 if (abilities.contains("imp_kill") || abilities.contains("fang_gu_kill")) attacks = 1;
+                if (abilities.contains("tribunal_kill") || abilities.contains("marionettist_kill")) attacks = 1;
+                if (abilities.contains("tyrant_kill")) attacks = session.ledger().hadSuccessfulExecution(session.round()) ? 1 : 2;
                 if (abilities.contains("shabaloth_kill")) attacks = 2;
                 if (abilities.contains("greater_imp_kill")) attacks = 2;
                 if (abilities.contains("hydra_resolve")) attacks = 2;
@@ -92,6 +94,12 @@ final class CorePublicNightHistory {
             }
             if (attacks > 0) {
                 for (int amount = 1; amount <= Math.min(attacks, deaths.size()); amount++)
+                    groups(source.id(), role, List.copyOf(deaths), amount, 0, new LinkedHashSet<>(), result);
+            }
+            if (abilities.contains("vendetta_retaliation")) {
+                int retaliations = (int) session.ledger().executions().stream().filter(execution -> execution.died()
+                    && execution.round() == session.round()).count();
+                for (int amount = 1; amount <= Math.min(retaliations, deaths.size()); amount++)
                     groups(source.id(), role, List.copyOf(deaths), amount, 0, new LinkedHashSet<>(), result);
             }
             if (aliveBeforeNight && deaths.contains(source.id()) && session.round() > 0 && abilities.contains("gambler_guess"))

@@ -267,6 +267,7 @@ public final class MatchLifecycleController {
                     morningStep = MorningStep.ABILITIES;
                 }
                 case ABILITIES -> {
+                    session.selectedRoles().expireGrants();
                     session.resetAbilityUses(UseResetPolicy.EACH_DAY);
                     morningStep = MorningStep.ITEMS;
                 }

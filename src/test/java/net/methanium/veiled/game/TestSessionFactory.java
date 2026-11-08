@@ -148,6 +148,7 @@ public final class TestSessionFactory {
         // Development test roles have no production translations; the journal cannot introduce them.
         return roleIds.stream().filter(id -> !id.startsWith("test_")
                 && !net.methanium.veiled.game.core.CoreProposedRoles.ROLE_IDS.contains(id)
+                && !net.methanium.veiled.game.core.CoreSelectedRoles.ROLE_IDS.contains(id)
                 && !Set.of("hitman", "hunter", "devourer", "scythe", "plaguebearer",
                     "martyr", "demagogue", "provocateur", "prosecutor", "turncoat", "heretic",
                     "auditor", "apothecary", "infiltrator", "headsman",

@@ -20,6 +20,13 @@ public final class InformationPresentations {
     }
 
     private static final Map<String, InformationPresentation> PRESENTATIONS = Map.ofEntries(
+        Map.entry("pariah_income_sent", role(InformationValueType.INTEGER, INTEGER, "pariah_income_sent", IMMEDIATE, true, null, "pariah")),
+        Map.entry("pariah_income_received", role(InformationValueType.INTEGER, INTEGER, "pariah_income_received", IMMEDIATE, true, null, "pariah")),
+        Map.entry("registrar_info", role(InformationValueType.BOOLEAN, BOOLEAN, "registrar", NEXT_MORNING, true, null, "registrar")),
+        Map.entry("tracker_info", role(InformationValueType.INTEGER, INTEGER, "tracker", NEXT_MORNING, true, null, "tracker")),
+        Map.entry("groundskeeper_info", role(InformationValueType.INTEGER, INTEGER, "groundskeeper", IMMEDIATE, false, null, "groundskeeper")),
+        Map.entry("lunatic_identity", role(InformationValueType.ROLE, ROLE, "lunatic_identity", IMMEDIATE, true, null, "lunatic")),
+        Map.entry("lunatic_fake_kill", role(InformationValueType.PLAYERS, PLAYER_LIST, "lunatic_choice", IMMEDIATE, true, null, "lunatic")),
         Map.entry("sentinel_info", role(InformationValueType.PLAYERS, PLAYER_LIST, "sentinel", NEXT_MORNING, true, null, "sentinel")),
         Map.entry("cartographer_info", role(InformationValueType.INTEGER, INTEGER, "cartographer", NEXT_MORNING, false, null, "cartographer")),
         Map.entry("potential_man_info", role(InformationValueType.RECEIVED_INFORMATION, RECEIVED_INFORMATION, "potential_action", NEXT_MORNING, false, null, "potential_man_villager")),
@@ -70,6 +77,11 @@ public final class InformationPresentations {
     private InformationPresentations() {}
     public static Map<String, InformationPresentation> all() { return PRESENTATIONS; }
     public static InformationPresentation require(String sourceId) {
+        if (sourceId.startsWith("collector_copy/")) {
+            var original = require(sourceId.substring("collector_copy/".length()));
+            return new InformationPresentation(original.valueType(), original.kind(), original.sentenceKey(), original.deliveryTiming(),
+                original.usesTargetPlayer(), original.candidateArchetype(), "role.veiled.collector.name");
+        }
         var presentation = PRESENTATIONS.get(sourceId);
         if (presentation == null) throw new IllegalArgumentException("No information presentation for " + sourceId);
         return presentation;

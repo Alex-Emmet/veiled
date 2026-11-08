@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.SplittableRandom;
 import java.util.UUID;
 import net.methanium.veiled.game.RandomDomain;
+import net.methanium.veiled.game.history.DailyIncomeTransferRecord;
 
 public final class IncomeService {
     private final IncomePolicy policy;
@@ -12,6 +13,13 @@ public final class IncomeService {
     private final WalletService wallets;
     private final Map<UUID, Integer> compensationDay = new HashMap<>();
     private final Map<UUID, Integer> lastPaidDay = new HashMap<>();
+    private java.util.function.BiFunction<UUID, Integer, UUID> destination = (payer, day) -> payer;
+    private java.util.function.Consumer<DailyIncomeTransferRecord> transfers = fact -> {};
+    public void routeDailyIncome(java.util.function.BiFunction<UUID, Integer, UUID> destination,
+            java.util.function.Consumer<DailyIncomeTransferRecord> transfers) {
+        this.destination = java.util.Objects.requireNonNull(destination);
+        this.transfers = java.util.Objects.requireNonNull(transfers);
+    }
 
     public IncomeService(IncomePolicy policy, long matchSeed, WalletService wallets) {
         this.policy = policy;
@@ -30,9 +38,11 @@ public final class IncomeService {
         }
         boolean compensation = roleBonus || compensationDay.getOrDefault(player, Integer.MAX_VALUE) <= day;
         int payment = Math.addExact(policy.minimumDailyIncome(), selectSupplement(player, day, compensation));
-        wallets.credit(player, payment);
+        UUID recipient = java.util.Objects.requireNonNull(destination.apply(player, day));
+        wallets.credit(recipient, payment);
         lastPaidDay.put(player, day);
         if (compensation) compensationDay.remove(player);
+        if (!recipient.equals(player)) transfers.accept(new DailyIncomeTransferRecord(player, recipient, payment, day));
         return payment;
     }
 

@@ -74,6 +74,7 @@ public sealed interface GameEvent {
     record VoteLocked(UUID voter, UUID nominee, long nominationId, VoteIntent intent, boolean baseYes) implements GameEvent {}
     record VoteProgressed(UUID nominee, VoteProgress previous, VoteProgress current) implements GameEvent {}
     record MeetingEnded(int round, int executionAttempts) implements GameEvent {}
+    record ExecutionBoardFinalized(int round, UUID councillor) implements GameEvent {}
     record PlayerRevived(UUID player) implements GameEvent {}
     record RoleChanged(UUID player, String previousRole, String newRole) implements GameEvent {}
     record NightStep(int round, ResolutionStep step) implements GameEvent {}

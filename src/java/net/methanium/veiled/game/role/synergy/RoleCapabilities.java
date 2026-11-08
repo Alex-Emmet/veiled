@@ -24,6 +24,12 @@ public final class RoleCapabilities {
         return ABILITIES.getOrDefault(id, Set.of()).contains(capability);
     }
 
+    public static boolean teamAllows(net.methanium.veiled.game.player.GamePlayer actor,
+            net.methanium.veiled.game.ability.AbilityInstance ability) {
+        return !abilityHas(ability.definition().id(), RoleCapability.INSTIGATOR_NIGHT_KILL)
+            || actor.effectiveTeam() == net.methanium.veiled.game.role.Team.BAD;
+    }
+
     public static void validate(ContentCatalog content) {
         ABILITIES.keySet().forEach(content::ability);
     }
@@ -54,7 +60,8 @@ public final class RoleCapabilities {
 
     // Attack effects producing DEMON_NIGHT_KILL, including conditional and scheduled attacks.
     public static final Set<String> INSTIGATOR_NIGHT_KILL = Set.of(
-        "imp", "hydra", "shabaloth", "po", "greater_imp", "fang_gu", "hitman", "hunter", "scythe", "adder", "headsman");
+        "imp", "hydra", "shabaloth", "po", "greater_imp", "fang_gu", "hitman", "hunter", "scythe", "adder", "headsman",
+        "tribunal", "marionettist", "tyrant", "mimic", "reaper", "harbinger");
 
     public static boolean canProduceInstigatorNightKill(String roleId) {
         return INSTIGATOR_NIGHT_KILL.contains(roleId);

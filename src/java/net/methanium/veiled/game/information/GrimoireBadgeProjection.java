@@ -71,6 +71,7 @@ record GrimoireBadgeProjection(UUID player, UUID sourceAbilityInstanceId, String
     }
 
     static List<UUID> targets(GameSession session, String abilityId, AbilityTarget target) {
+        if (abilityId.equals("lunatic_fake_kill")) return List.of();
         var players = target.explicitPlayers();
         if (!abilityId.equals("cartographer_info")) return players;
         if (players.size() != 2) return List.of();

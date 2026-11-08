@@ -14,5 +14,8 @@ public abstract class ObserverTeleportMixin {
     @Shadow public ServerPlayer player;
 
     @Inject(method = "teleport(Lnet/minecraft/world/entity/PositionMoveRotation;Ljava/util/Set;)V", at = @At("HEAD"))
-    private void veiled$clearPortalPhase(CallbackInfo callback) { ObserverPortalCollisionPolicy.clear(player); }
+    private void veiled$clearPortalPhase(CallbackInfo callback) {
+        ObserverPortalCollisionPolicy.clear(player);
+        net.methanium.veiled.server.match.HouseOccupancyTracker.teleported(player);
+    }
 }

@@ -141,6 +141,7 @@ class NightDecisionTest {
 
     @Test
     void emptyPoTargetIsASelectedChargeDecision() {
+        actor.setRole(new net.methanium.veiled.game.role.RoleInstance(net.methanium.veiled.game.role.RoleRegistry.get("po")));
         session.beginLaterNightForTesting(0L);
         var ability = addAbility("po_kill");
         session.actions().select(actor.id(), ability.instanceId(), new AbilityTarget.PlayerListTarget(List.of()));

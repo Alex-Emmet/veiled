@@ -12,6 +12,7 @@ public final class InformationService {
             java.util.List<java.util.Set<String>> candidates) {}
     private final java.util.Map<PublicWorldKey, Boolean> publicWorlds = new java.util.HashMap<>();
     private final java.util.Set<java.util.UUID> deliveredCommitments = new java.util.HashSet<>();
+    private final java.util.Map<Observation, Integer> generatedRounds = new java.util.IdentityHashMap<>();
     public InformationService(GameSession session) {
         this.session = session;
         this.planner = new net.methanium.veiled.game.role.RosterPlanner(session.content());
@@ -53,6 +54,7 @@ public final class InformationService {
         Observation observation = new Observation(
             request.type(), request.observer(), request.subject(), truth, delivered,
             request.recipientPolicy(), sourceRound, session.phase(), sourceAbilityId, request.forceUnreliable(), provenance, plausible);
+        generatedRounds.put(observation, session.round());
         session.audit("observation", "observer=" + request.observer()
             + ",mechanical=" + truth
             + ",delivered=" + observation.deliveredValue()
@@ -67,6 +69,13 @@ public final class InformationService {
     }
 
     public void deliverStored(Observation observation) {
+        deliverCopy(observation);
+        Integer generated = generatedRounds.remove(observation);
+        if (canReceive(session.player(observation.observer()), observation.recipientPolicy()))
+            session.selectedRoles().copyObservation(observation, generated == null ? observation.sourceRound() : generated);
+    }
+
+    public void deliverCopy(Observation observation) {
         GamePlayer recipient = session.player(observation.observer());
         if (canReceive(recipient, observation.recipientPolicy())) {
             String source = observation.sourceAbilityId();
@@ -81,6 +90,7 @@ public final class InformationService {
 
     public void deliverStoredOnce(java.util.UUID commitmentId, Observation observation) {
         if (deliveredCommitments.contains(commitmentId)) return;
+        Integer generated = generatedRounds.remove(observation);
         GamePlayer recipient = session.player(observation.observer());
         if (canReceive(recipient, observation.recipientPolicy())) {
             String source = observation.sourceAbilityId();
@@ -90,6 +100,7 @@ public final class InformationService {
                 observation.sourceRound(), observation.sourcePhase(), observation.plausibleValues()));
             session.ledger().observationOnce(commitmentId, session.factContext(), observation);
             if (session.journal() != null) session.journal().informationDeliveredOnce(commitmentId, observation);
+            session.selectedRoles().copyObservation(observation, generated == null ? observation.sourceRound() : generated);
         }
         deliveredCommitments.add(commitmentId);
     }

@@ -51,6 +51,48 @@ class MeetingRulesTest {
     }
 
     @Test
+    void councillorVetoPausesExecutionsAndPreservesTheVoteHistory() {
+        ExpandedRoleTestSupport.assign(session, player(0), session.content().role("councillor"));
+        session.players().forEach(player -> hands.set(player.id(), HandState.UP));
+        nominateAndFinishVote(0, 3);
+        var votes = session.ledger().votesInRound(session.round());
+        session.meeting().skipPhase();
+        assertEquals(MeetingState.EXECUTION_POSITIONING, session.meeting().state());
+        assertEquals(1, session.prompts().pending().size());
+        var prompt = session.prompts().pending().iterator().next();
+        assertEquals(net.methanium.veiled.game.ability.PromptVisibility.PUBLIC, prompt.visibility());
+        assertFalse(prompt.targetSpec().excludedPlayers().contains(id(3)));
+        assertTrue(prompt.targetSpec().excludedPlayers().contains(id(1)));
+        session.meeting().tick(session.currentTick() + 1_000);
+        assertTrue(player(3).alive());
+        session.answerPrompt(id(0), prompt.promptId(), new net.methanium.veiled.game.ability.AbilityTarget.PlayerTarget(id(3)));
+        assertTrue(session.meeting().boardOccupants().isEmpty());
+        assertEquals(votes, session.ledger().votesInRound(session.round()));
+        assertFalse(ExpandedRoleTestSupport.ability(player(0), "councillor_veto").hasUses());
+        assertFalse(session.publicDeclarations().isEmpty());
+        session.meeting().tick(session.currentTick() + 1_001);
+        assertTrue(session.ledger().executions().isEmpty());
+    }
+
+    @Test
+    void councillorsArePromptedInSeatOrderAndSkippingDoesNotConsumeTheUse() {
+        for (int index : java.util.List.of(0, 2)) ExpandedRoleTestSupport.assign(session, player(index), session.content().role("councillor"));
+        session.players().forEach(player -> hands.set(player.id(), HandState.UP));
+        nominateAndFinishVote(0, 3);
+        session.meeting().skipPhase();
+        var first = session.prompts().pending().iterator().next();
+        assertEquals(id(0), first.player());
+        session.skipPrompt(id(0), first.promptId());
+        assertTrue(ExpandedRoleTestSupport.ability(player(0), "councillor_veto").hasUses());
+        session.meeting().tick(session.currentTick() + 1);
+        var second = session.prompts().pending().iterator().next();
+        assertEquals(id(2), second.player());
+        session.answerPrompt(id(2), second.promptId(), new net.methanium.veiled.game.ability.AbilityTarget.PlayerTarget(id(3)));
+        assertTrue(session.meeting().boardOccupants().isEmpty());
+        assertTrue(ExpandedRoleTestSupport.ability(player(0), "councillor_veto").hasUses());
+    }
+
+    @Test
     void fourthNominationOfSamePlayerIsRejected() {
         nominateAndFinishVote(0, 1);
         nominateAndFinishVote(2, 3);

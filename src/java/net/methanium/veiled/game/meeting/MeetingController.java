@@ -49,6 +49,7 @@ public final class MeetingController {
     private long carriedDiscussionTicks;
     private net.methanium.veiled.game.history.ExecutionRecord pendingExecution;
     private boolean endingMeeting;
+    private final java.util.Deque<UUID> pendingVetoes = new java.util.ArrayDeque<>();
 
     public MeetingController(GameSession session) {
         this.session = session;
@@ -78,6 +79,7 @@ public final class MeetingController {
         executionAttemptsPerformed = 0;
         pendingExecution = null;
         endingMeeting = false;
+        pendingVetoes.clear();
         voting.voteRoleSnapshots.clear();
         voting.voteRegistrationSnapshots.clear();
         voting.observerRegistrationSnapshots.clear();
@@ -314,6 +316,10 @@ public final class MeetingController {
         executionPositioningDeadline = TickMath.deadline(tick, session.config().executionPositioningTicks());
         executionPositioningForceDeadline = executionPositioningDeadline;
         state = MeetingState.EXECUTION_POSITIONING;
+        session.playersBySeat().stream().filter(player -> player.alive() && player.abilities().stream()
+            .anyMatch(ability -> ability.definition().id().equals("councillor_veto") && ability.hasUses()))
+            .map(GamePlayer::id).forEach(pendingVetoes::addLast);
+        offerNextVeto();
         session.views().publishAll();
     }
 
@@ -345,6 +351,9 @@ public final class MeetingController {
     }
 
     private void tickExecutionPositioning(long tick) {
+        if (!session.resolution().stable()) return;
+        if (offerNextVeto()) return;
+        if (pendingExecutions.isEmpty()) { finishMeeting(); return; }
         List<UUID> players = livingPendingExecutions().stream().map(BoardEntry::nominee).toList();
         if (session.positionController().allConnectedPlayersInside(
                 players.stream().map(session::player).toList())) {
@@ -531,6 +540,24 @@ public final class MeetingController {
     public long discussionRemainingTicks() { return discussionRemainingTicks; }
     public long nominationEndTick() { return state == MeetingState.NOMINATION_PENDING ? nominationEndTick : 0; }
     public List<UUID> boardOccupants() { return executionBoard.executionOrder().stream().map(BoardEntry::nominee).toList(); }
+    public BoardEntry boardEntry(UUID player) {
+        return executionBoard.executionOrder().stream().filter(entry -> entry.nominee().equals(player)).findFirst().orElse(null);
+    }
+    private boolean offerNextVeto() {
+        if (pendingVetoes.isEmpty() || pendingExecutions.isEmpty()) return false;
+        UUID councillor = pendingVetoes.removeFirst();
+        session.resolveEvent(new GameEvent.ExecutionBoardFinalized(session.round(), councillor));
+        return true;
+    }
+    public void veto(UUID player, long nominationId) {
+        var entry = boardEntry(player);
+        if (state != MeetingState.EXECUTION_POSITIONING || entry == null || entry.nominationId() != nominationId)
+            throw new IllegalStateException("Stale execution-board veto");
+        executionBoard.remove(player);
+        pendingExecutions = pendingExecutions.stream().filter(value -> value.nominationId() != nominationId).toList();
+        allowMeetingMovement();
+        repositionLivingScheduledExecutions();
+    }
     public int executionSlotCount() { return executionBoard.capacity(); }
 
     public void clearPendingNomineePresentation() {

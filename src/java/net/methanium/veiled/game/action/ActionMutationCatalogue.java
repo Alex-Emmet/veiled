@@ -16,6 +16,7 @@ public final class ActionMutationCatalogue {
         String mutatedAbility, AbilityTarget mutatedTarget) {}
 
     public static Mutation mutate(GameSession session, GamePlayer actor, AbilityInstance original, AbilityTarget originalTarget, GameEvent event, int selectedRound) {
+        if (original.definition().id().equals("lunatic_fake_kill")) return new Mutation(original, originalTarget, event);
         boolean affected = actor.role().definition().id().equals("potential_man_burdener")
                 && !session.statuses().hasFlag(actor, net.methanium.veiled.game.status.StatusFlag.DUD_ABILITIES)
             || originalTarget.explicitPlayers().stream().map(session::player)
@@ -35,6 +36,7 @@ public final class ActionMutationCatalogue {
         var ids = session.possibleRoleIds().stream().map(session.content()::role).flatMap(role -> role.abilityIds().stream()).distinct().sorted().toList();
         for (String id : ids) {
             var definition = session.content().ability(id);
+            if (id.equals("lunatic_fake_kill")) continue;
             if (definition.trigger() != AbilityTrigger.ACTIVE_DAY && definition.trigger() != AbilityTrigger.ACTIVE_NIGHT
                     && definition.trigger() != AbilityTrigger.EACH_NIGHT) continue;
             if (informationOnly && (definition.dysfunctionPolicy() != DysfunctionPolicy.UNRELIABLE_INFORMATION

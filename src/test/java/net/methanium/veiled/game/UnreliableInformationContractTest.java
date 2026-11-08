@@ -50,7 +50,7 @@ class UnreliableInformationContractTest {
                     AbilityTarget target = switch (id) {
                         case "fortune_teller_info", "seamstress_info", "chambermaid_info", "cartographer_info" -> pair(session, 1, 2);
                         case "dreamer_info", "lookout_info", "nightwatchman_info", "ravenkeeper_info",
-                            "auditor_info", "apothecary_info", "infiltrator_info", "sentinel_info" -> target(session, 1);
+                            "auditor_info", "apothecary_info", "infiltrator_info", "sentinel_info", "tracker_info", "registrar_info" -> target(session, 1);
                         case "juggler_guesses" -> new AbilityTarget.GuessListTarget(List.of(
                             new PlayerRoleGuess(session.players().get(1).id(), "monk")));
                         default -> new AbilityTarget.NoTarget();

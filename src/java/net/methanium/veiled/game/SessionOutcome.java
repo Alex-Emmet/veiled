@@ -53,6 +53,7 @@ final class SessionOutcome {
     boolean checkWinConditions() {
         if (outcome != null) return true;
         if (!session.resolution().stable()) return false;
+        if (session.selectedRoles().hasPendingRetaliation()) return false;
         var result = winConditions.evaluate();
 
         if (result.isPresent()) {

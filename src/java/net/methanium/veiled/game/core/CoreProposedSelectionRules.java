@@ -17,7 +17,7 @@ public final class CoreProposedSelectionRules {
 
     public static void locked(GameSession session, UUID actorId, UUID abilityInstance, String abilityId,
             AbilityTrigger trigger, AbilityTarget target) {
-        if (trigger != AbilityTrigger.ACTIVE_NIGHT || target == null) return;
+        if (trigger != AbilityTrigger.ACTIVE_NIGHT || target == null || abilityId.equals("lunatic_fake_kill")) return;
         var actor = session.player(actorId);
         for (UUID id : target.explicitPlayers()) {
             var goon = session.player(id);
@@ -27,7 +27,8 @@ public final class CoreProposedSelectionRules {
                 .anyMatch(fact -> fact instanceof GoonRecruited recruitment && recruitment.goon().equals(id));
             if (recruited) continue;
             Team team = actor.effectiveTeam();
-            goon.setTeamOverride(team);
+            if (team == Team.NEUTRAL) goon.setTeamOverride(team);
+            else session.selectedRoles().changeTeam(new net.methanium.veiled.game.action.TeamChangeEffect(actorId, id, team, "goon"));
             session.ledger().causalFact(session.factContext(), new GoonRecruited(id, actorId, team, session.round()));
             session.statuses().apply(new StatusApplication(id, actorId, CoreStatuses.POISONED, 1,
                 new net.methanium.veiled.game.status.StatusLifetime.EndOfDay(session.round() + 1)),

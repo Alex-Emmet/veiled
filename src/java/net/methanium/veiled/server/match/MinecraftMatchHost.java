@@ -42,6 +42,7 @@ public final class MinecraftMatchHost implements MatchHost {
     private final MinecraftMovementPort movement = new MinecraftMovementPort(this);
     private MatchNavigation navigation;
     private MatchCartography cartography;
+    private final HouseOccupancyTracker houseOccupancy = new HouseOccupancyTracker();
     private final ItemStackAdapter itemStacks = new ItemStackAdapter();
     private final net.methanium.veiled.server.item.GroundItemMaterializer groundItems =
         new net.methanium.veiled.server.item.GroundItemMaterializer();
@@ -54,6 +55,7 @@ public final class MinecraftMatchHost implements MatchHost {
 
     @Override
     public void tickNavigation(GameSession session) {
+        houseOccupancy.tick(session, this);
         if (navigation == null) navigation = new MatchNavigation(this, session, runtime.navigation());
         navigation.tick();
         if (cartography == null) cartography = new MatchCartography(this, session);

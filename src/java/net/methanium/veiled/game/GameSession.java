@@ -81,6 +81,10 @@ public final class GameSession {
     private final MatchAuditStore auditStore;
     private MatchJournal journal;
     private final MatchLedger ledger = new MatchLedger();
+    private final net.methanium.veiled.game.history.HouseEntryService houseEntries = new net.methanium.veiled.game.history.HouseEntryService(this);
+    public net.methanium.veiled.game.history.HouseEntryService houseEntries() { return houseEntries; }
+    private final net.methanium.veiled.game.core.SelectedRoleState selectedRoles = new net.methanium.veiled.game.core.SelectedRoleState(this);
+    public net.methanium.veiled.game.core.SelectedRoleState selectedRoles() { return selectedRoles; }
     private final net.methanium.veiled.game.action.NightDeferralService nightDeferrals = new net.methanium.veiled.game.action.NightDeferralService(this);
     private final net.methanium.veiled.game.role.AbsentGoodRoleReservations absentGoodRoles =
         new net.methanium.veiled.game.role.AbsentGoodRoleReservations(this);
@@ -183,6 +187,7 @@ public final class GameSession {
         this.promptService = new PromptService(this);
         this.resolutionCoordinator = new RuleResolutionCoordinator(this);
         this.lifecycle = new MatchLifecycleController(this, nightResolver);
+        income().routeDailyIncome(selectedRoles::incomeDestination, selectedRoles::incomeTransferred);
         shutdown = new SessionShutdown(this, lifecycle, auditStore, auditLog);
         participants = new SessionParticipants(this, lifecycle, shutdown);
     }

@@ -39,6 +39,7 @@ public final class AbilityExecutor {
     }
 
     public boolean canTrigger(GamePlayer actor, AbilityInstance ability, GameEvent event) {
+        if (!net.methanium.veiled.game.role.synergy.RoleCapabilities.teamAllows(actor, ability)) return false;
         if (net.methanium.veiled.game.core.CoreProposedCommitments.replacedNightAttack(session, actor, ability)) return false;
         AbilityDefinition definition = ability.definition();
         if (!ownerMayResolve(actor, definition, event, false) || !ability.hasUses()) return false;
@@ -60,6 +61,7 @@ public final class AbilityExecutor {
 
         boolean paidAtSelection = definition.consumptionTiming() == ConsumptionTiming.ON_SELECTION
             || definition.consumptionTiming() == ConsumptionTiming.ON_LOCK;
+        if (!net.methanium.veiled.game.role.synergy.RoleCapabilities.teamAllows(actor, ability)) return failed(ability, intent);
         if (!ownerMayResolve(actor, definition, event, pending) || (!paidAtSelection && !ability.hasUses())) {
             return failed(ability, intent);
         }
@@ -68,7 +70,7 @@ public final class AbilityExecutor {
             return failed(ability, intent);
         }
 
-        if (session.suppressions().blocked(actor, ability)
+        if (session.selectedRoles().suppress(actor, ability) || session.suppressions().blocked(actor, ability)
                 || session.statuses().hasFlag(actor, StatusFlag.BLOCK_ACTIVE_ABILITIES)
                     && definition.actionWindow() != net.methanium.veiled.game.ability.ActionWindow.NONE) {
             consumeAttemptIfNeeded(ability);
@@ -84,6 +86,7 @@ public final class AbilityExecutor {
             return failed(ability, intent);
         }
 
+        var originalSelection = intent.target();
         consumeAttemptIfNeeded(ability);
         AbilityInstance originalAbility = ability;
         AbilityIntent originalIntent = intent;
@@ -104,6 +107,7 @@ public final class AbilityExecutor {
             if (originalAbility.definition().consumptionTiming() == ConsumptionTiming.ON_SUCCESS) originalAbility.consume();
             return new AbilityResolution(ability, intent, new ResolutionAccumulator(), true);
         }
+        if (ability == originalAbility) intent = session.selectedRoles().rewrite(intent, ability, selectedRound == null ? session.round() : selectedRound);
         ResolutionAccumulator output = new ResolutionAccumulator();
         if (ability != originalAbility) output.causalFact(new ActionMutationCatalogue.MutationFact(actor.id(),
             originalAbility.definition().id(), originalIntent.target(), definition.id(), intent.target()));
@@ -115,8 +119,9 @@ public final class AbilityExecutor {
             output.forceUnreliableInformation(causes);
         }
         ResolutionContext context = new ResolutionContext(session, ability, event, intent.actorId(), unreliableInformation,
-            selectedRound == null ? session.round() : selectedRound);
+            selectedRound == null ? session.round() : selectedRound, originalSelection);
         boolean success = definition.effect().resolve(context, intent, output);
+        session.selectedRoles().finishRewrite(originalAbility.instanceId(), success, output);
         output.registrationTrace(java.util.stream.Stream.concat(output.registrationTrace().stream(),
             context.registration().trace().stream()).distinct().toList());
         if (!success && output.hasGameplayEffects()) {

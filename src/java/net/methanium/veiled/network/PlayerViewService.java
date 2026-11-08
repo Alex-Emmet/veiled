@@ -92,7 +92,7 @@ public final class PlayerViewService {
             session.matchId().value(),
             revision, shared.revision(), session.currentTick(),
             viewer.id(),
-            net.methanium.veiled.game.role.RoleFamilies.GOON.contains(viewer.role().definition().id())
+            viewer.role().apparentDefinition() == viewer.role().definition()
                 ? RoleViewProjector.project(role, viewer.effectiveTeam()) : roleViews.computeIfAbsent(role, RoleViewProjector::project),
             role.winRules().stream().map(value -> value.descriptionTranslationKey()).toList(),
             viewer.alive(), session.actions().nightReady(viewer.id()),
@@ -198,6 +198,9 @@ public final class PlayerViewService {
     }
 
     private List<BadTeamMemberView> badTeamMembers(GameSession session, GamePlayer viewer) {
+        if (session.selectedRoles().actual(viewer.id(), "lunatic")) return session.selectedRoles().fakeRoster(viewer).stream()
+            .map(id -> new BadTeamMemberView(id, id.equals(viewer.id())
+                ? net.methanium.veiled.game.role.RoleArchetype.INSTIGATOR : net.methanium.veiled.game.role.RoleArchetype.ACCOMPLICE)).toList();
         if (viewer.effectiveTeam() != Team.BAD) {
             return List.of();
         }
@@ -235,6 +238,8 @@ public final class PlayerViewService {
             && session.actions().nightSelectionLocked(viewer.id());
         boolean editingExisting = selected != null && !completedImmediateNightDecision && !selectionLocked;
         boolean available = manual && !completedImmediateNightDecision && (ability.hasUses() || editingExisting)
+            && net.methanium.veiled.game.role.synergy.RoleCapabilities.teamAllows(viewer, ability)
+            && session.selectedRoles().grantAvailable(ability)
             && !net.methanium.veiled.game.core.CoreProposedCommitments.replacedNightAttack(session, viewer, ability)
             && (session.phase() != MatchPhase.NIGHT_SELECTION || session.nightDeferrals().permitsSelection(ability))
             && lifeAllowed(viewer, ability.definition().ownerLifePolicy())
@@ -244,10 +249,14 @@ public final class PlayerViewService {
             && ability.definition().availabilityRule().available(
                 new AbilityAvailabilityContext(session, viewer, ability, null));
         var presentation = ActionPresentationRegistry.forAbility(ability.definition().id());
+        var display = ability.definition().id().equals("lunatic_fake_kill")
+            ? viewer.role().apparentDefinition().abilityIds().stream().map(session.content()::ability)
+                .filter(definition -> definition.trigger() == net.methanium.veiled.game.ability.AbilityTrigger.ACTIVE_NIGHT)
+                .findFirst().orElse(session.content().ability("imp_kill")) : ability.definition();
         return new AbilityView(
-            ability.instanceId(), ability.definition().id(),
-            ability.definition().nameTranslationKey(),
-            ability.definition().descriptionTranslationKey(),
+            ability.instanceId(), display.id(),
+            display.nameTranslationKey(),
+            session.selectedRoles().borrowed(ability) ? "ability.veiled.grave_robber.borrowed.description" : display.descriptionTranslationKey(),
             presentation.id(), ability.usesRemaining(), targetSpec,
             selected == null ? null : AbilityTargetData.from(selected),
             ability.definition().choiceRequirement(),

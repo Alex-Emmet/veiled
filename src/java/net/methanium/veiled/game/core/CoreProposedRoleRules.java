@@ -39,7 +39,7 @@ public final class CoreProposedRoleRules {
                 if (!request.replaceable() || !request.victim().equals(context.owner().id()) || used)
                     return new DeathInterception.Unchanged(request);
                 context.session().ledger().causalFact(context.session().factContext(), new FoolSaved(context.owner().id()));
-                return request.remainingAttempts() == null ? new DeathInterception.Cancelled()
+                return request.remainingAttempts() == null ? new DeathInterception.Protected()
                     : new DeathInterception.PreventedFirst(request.remainingAttempts());
             }
         };

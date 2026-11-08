@@ -51,7 +51,11 @@ public final class CommittedEffectService {
                     pardon.source().actor(), pardon.source().abilityInstanceId(), pardon.source().abilityId(),
                     trace.subject(), trace));
             }
-            if (identity.team() == Team.GOOD) return null;
+            if (identity.team() == Team.GOOD) {
+                session.ledger().causalFact(session.factContext(), new net.methanium.veiled.game.death.ExecutionProtectionPrevented(
+                    request.victim(), pardon.source().actor(), pardon.source().abilityId()));
+                return null;
+            }
         }
         return request;
     }
