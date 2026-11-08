@@ -1,6 +1,5 @@
 package net.methanium.veiled.client.screen;
 
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.ClientMatchSetupState;
 import net.methanium.veiled.network.payload.setup.SelectMatchMapPayload;
 import net.methanium.veiled.network.view.MatchSetupMapView;
@@ -22,7 +21,7 @@ public final class MapOverrideChoiceScreen extends SetupScreen {
         addRenderableWidget(Button.builder(Component.translatable("gui.cancel"), ignored -> goBack())
             .bounds(SetupLayout.left(width), SetupLayout.footerY(height), SetupLayout.contentWidth(width), 20).build());
     }
-    private void select(boolean clear) { ClientPlayNetworking.send(new SelectMatchMapPayload(map.id(), clear)); goBack(); }
+    private void select(boolean clear) { net.methanium.veiled.client.ClientSetupOperations.send(new SelectMatchMapPayload(map.id(), clear)); goBack(); }
     @Override public void extractRenderState(net.minecraft.client.gui.GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
         super.extractRenderState(graphics, mouseX, mouseY, delta);
         var setup = ClientMatchSetupState.view();

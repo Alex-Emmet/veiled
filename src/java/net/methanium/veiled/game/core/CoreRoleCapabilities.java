@@ -8,6 +8,9 @@ final class CoreRoleCapabilities {
     private CoreRoleCapabilities() {}
 
     static void initialize() {
+        RoleCapabilities.declare("floh_check", REQUIRES_LATER_NIGHT, CAUSES_ATTRIBUTABLE_NIGHT_DEATH,
+            CAUSES_GOOD_NIGHT_DEATH, CAUSES_ABILITY_ATTACK_DEATH);
+        RoleCapabilities.declare("suicide_bomber_detonate", CAUSES_ABILITY_ATTACK_DEATH);
         RoleCapabilities.declare("reaper_kill", REQUIRES_LATER_NIGHT);
         RoleCapabilities.declare("reaper_execution_attack", REQUIRES_LATER_NIGHT);
         for (String id : new String[] {"imp_kill", "shabaloth_kill", "po_kill", "greater_imp_kill", "fang_gu_kill",

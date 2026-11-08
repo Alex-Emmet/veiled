@@ -20,6 +20,25 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
 
     @Override
     public void registerEvents(EventRegistration registration) {
+        registration.registerEvent(de.maxhenkel.voicechat.api.events.JoinGroupEvent.class,event -> {
+            var room = VeiledVoiceRouting.scopedRouting() ? roomFor(event.getVoicechat()) : VeiledVoiceRouting.routingSnapshot().room();
+            if (room.epoch() != null && (event.getConnection() == null || event.getGroup() == null
+                    || !event.getGroup().getId().equals(room.groupId()) || !room.waiting().contains(event.getConnection().getPlayer().getUuid()))) event.cancel();
+        });
+        registration.registerEvent(de.maxhenkel.voicechat.api.events.CreateGroupEvent.class,event -> {
+            var room = VeiledVoiceRouting.scopedRouting() ? roomFor(event.getVoicechat()) : VeiledVoiceRouting.routingSnapshot().room();
+            if (room.epoch() != null && (event.getConnection() != null || event.getGroup() == null
+                    || !event.getGroup().getId().equals(room.groupId()) || event.getVoicechat() != room.apiIdentity())) event.cancel();
+        });
+        registration.registerEvent(de.maxhenkel.voicechat.api.events.PlayerConnectedEvent.class, WaitingVoiceBindings::connected);
+        registration.registerEvent(de.maxhenkel.voicechat.api.events.VoicechatServerStartingEvent.class,
+            net.methanium.veiled.voice.hosting.HostedVoiceEndpoints::starting);
+        registration.registerEvent(de.maxhenkel.voicechat.api.events.VoicechatServerStoppedEvent.class,
+            net.methanium.veiled.voice.hosting.HostedVoiceEndpoints::stopped);
+        registration.registerEvent(de.maxhenkel.voicechat.api.events.ClientVoicechatInitializationEvent.class,
+            net.methanium.veiled.voice.hosting.ClientHostedVoiceBridge::initializing);
+        registration.registerEvent(de.maxhenkel.voicechat.api.events.ClientVoicechatInitializationEvent.class,
+            event -> ClientVoiceStatusBridge.initialize(event.getVoicechat()));
         VeiledVoiceRouting.markPluginRegistered();
         registration.registerEvent(VoiceDistanceEvent.class, this::onVoiceDistance);
         registration.registerEvent(MicrophonePacketEvent.class, this::onMicrophonePacket);
@@ -69,6 +88,12 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
         }
     }
 
+    private static RoomVoiceRoutingSnapshot roomFor(de.maxhenkel.voicechat.api.VoicechatServerApi api) {
+        for (var snapshot : VeiledVoiceRouting.servers().values())
+            if (snapshot.room().apiIdentity() == api) return snapshot.room();
+        return RoomVoiceRoutingSnapshot.publicLobby();
+    }
+
     private void onVoiceDistance(VoiceDistanceEvent event) {
         var sender = event.getSenderConnection();
         if (VeiledVoiceRouting.scopedRouting()) {
@@ -100,6 +125,23 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
                 var from = snapshot.endpoint(speaker);
                 var to = snapshot.endpoint(listener);
                 if (from == null || to == null) continue;
+                if (snapshot.muted().contains(from.playerId()) || from.managed() && !from.mayTransmit()
+                        || to.managed() && to.status() != SpatialVoiceSnapshot.Status.ACTIVE) {
+                    event.cancel();
+                    return;
+                }
+                if (snapshot.room().epoch() != null) {
+                    var senderConnection = event.getSenderConnection();
+                    var receiverConnection = event.getReceiverConnection();
+                    var decision = snapshot.room().route(from.playerId(), to.playerId(),
+                        SoundPacketEvent.SOURCE_GROUP.equals(event.getSource()) ? "group" : "other",
+                        senderConnection.getGroup() == null ? null : senderConnection.getGroup().getId(),
+                        receiverConnection.getGroup() == null ? null : receiverConnection.getGroup().getId());
+                    if (decision != RoomVoiceRoutingSnapshot.Decision.DELEGATE) {
+                        if (decision == RoomVoiceRoutingSnapshot.Decision.DENY) event.cancel();
+                        return;
+                    }
+                }
                 if (!SoundPacketEvent.SOURCE_PROXIMITY.equals(event.getSource())) {
                     if (from.managed() || to.managed() || snapshot.muted().contains(from.playerId())) {
                         if (SoundPacketEvent.SOURCE_GROUP.equals(event.getSource()) || SoundPacketEvent.SOURCE_SPECTATOR.equals(event.getSource()))
@@ -117,15 +159,27 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
             event.cancel();
             return;
         }
-        var snapshot = VeiledVoiceRouting.snapshot();
+        var combined = VeiledVoiceRouting.routingSnapshot();
+        var snapshot = combined.match();
         var sender = event.getSenderConnection();
         var receiver = event.getReceiverConnection();
         UUID speaker = sender == null ? null : sender.getPlayer().getUuid();
         UUID listener = receiver == null ? null : receiver.getPlayer().getUuid();
 
+        if (speaker != null && VoiceModerationBridge.snapshot().muted(speaker)) { event.cancel(); return; }
+
         // Ordinary observers never transmit, regardless of packet source.
         if (speaker != null && snapshot.ordinaryObservers().contains(speaker)) {
             event.cancel();
+            return;
+        }
+
+        var roomDecision = combined.room().route(speaker, listener,
+            SoundPacketEvent.SOURCE_GROUP.equals(event.getSource()) ? "group" : "other",
+            sender == null || sender.getGroup() == null ? null : sender.getGroup().getId(),
+            receiver == null || receiver.getGroup() == null ? null : receiver.getGroup().getId());
+        if (roomDecision != RoomVoiceRoutingSnapshot.Decision.DELEGATE) {
+            if (roomDecision == RoomVoiceRoutingSnapshot.Decision.DENY) event.cancel();
             return;
         }
 

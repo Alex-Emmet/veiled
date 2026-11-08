@@ -24,7 +24,7 @@ public final class VeiledKeyMappings {
             Veiled.id("gameplay")
         );
 
-    private static final KeyMapping
+    public static final KeyMapping
     TOGGLE_HAND =
         KeyMappingHelper.registerKeyMapping(
             new KeyMapping(
@@ -77,6 +77,7 @@ public final class VeiledKeyMappings {
         new KeyMapping("key.veiled.open_shop", InputConstants.Type.KEYBOARD, InputConstants.KEY_B, CATEGORY));
 
     public static void onScreenKeyPressed(Minecraft client, KeyEvent event) {
+        if (net.methanium.veiled.client.screen.RoomNavigation.required()) return;
         if (TOGGLE_HAND.matches(event)) {
             toggleHand(client);
         }
@@ -144,6 +145,7 @@ public final class VeiledKeyMappings {
                     if (client.gui.screen() == null) toggleHand(client);
                 }
                 while (OPEN_BOOK_AND_LETTER.consumeClick()) {
+                    if (net.methanium.veiled.client.screen.RoomNavigation.required()) { net.methanium.veiled.client.screen.RoomNavigation.openRoot(); continue; }
                     if (client.player == null || client.gui.screen() != null) continue;
                     if (ClientAudienceState.observing()) {
                         client.gui.setScreen(new net.methanium.veiled.client.screen.ObserverScreen());
@@ -165,9 +167,12 @@ public final class VeiledKeyMappings {
                     }
                 }
                 while (OPEN_MAP.consumeClick()) {
+                    if (net.methanium.veiled.client.screen.RoomNavigation.required()) { net.methanium.veiled.client.screen.RoomNavigation.root().showMaps(); net.methanium.veiled.client.screen.RoomNavigation.openRoot(); continue; }
                     if (client.player == null || client.gui.screen() != null) continue;
                     if (ClientMapEditorState.view() != null) {
                         client.gui.setScreen(ClientMapEditorState.cartographyPanel(null));
+                    } else if (!ClientGameState.inGame()) {
+                        client.gui.setScreen(new net.methanium.veiled.client.screen.PublishedCartographyScreen(null));
                     } else if (client.level != null && ClientCartographyState.viewable(client.level.dimension().identifier().toString())) {
                         client.gui.setScreen(new net.methanium.veiled.client.screen.MapViewerScreen());
                     } else {

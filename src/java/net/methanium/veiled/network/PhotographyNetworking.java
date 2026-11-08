@@ -8,6 +8,7 @@ import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.game.item.ItemKind;
 import net.methanium.veiled.game.item.ItemLocation;
+import net.methanium.veiled.game.photography.CameraRejectedException;
 import net.methanium.veiled.network.payload.photography.CameraCapturePayload;
 import net.methanium.veiled.network.payload.photography.CameraCaptureRejectedPayload;
 import net.methanium.veiled.network.payload.photography.CancelCameraExposurePayload;
@@ -45,37 +46,18 @@ public final class PhotographyNetworking {
             net.methanium.veiled.network.payload.photography.PhotographStatusRequestPayload.TYPE, (payload, context) -> {
                 var player = context.player();
                 try {
-                    GameSession session = requirePhysicalSession(player, payload.matchId());
-                    var exposure = session.photography().exposure(payload.exposureId());
-                    if (!exposure.photographer().equals(player.getUUID())) {
-                        throw new IllegalArgumentException("Exposure belongs to another player");
-                    }
-                    var status = exposure.status();
-                    PhotographOutcome outcome = switch (status) {
-                        case COMMITTED -> PhotographOutcome.SAVED;
-                        case RESERVED -> PhotographOutcome.UPLOAD_REQUIRED;
-                        case IMAGE_STORED -> PhotographOutcome.PROCESSING;
-                        case CANCELLED -> PhotographOutcome.REJECTED;
-                    };
-                    String message = switch (outcome) {
-                        case UPLOAD_REQUIRED -> "message.veiled.photograph.upload_required";
-                        case SAVED -> "message.veiled.photograph.saved";
-                        case PROCESSING -> "message.veiled.photograph.processing";
-                        case REJECTED -> "message.veiled.photograph.failed";
-                    };
-                    ServerPlayNetworking.send(player,
-                        new PhotographResultPayload(payload.matchId(), payload.exposureId(), outcome, message));
+                    GameSession session = requireSession(context.server(), payload.matchId(), player.getUUID());
+                    reconcileExposure(player, session, payload.exposureId(), false);
                 } catch (RuntimeException failure) {
-                    ServerPlayNetworking.send(player, new PhotographResultPayload(payload.matchId(), payload.exposureId(),
-                        PhotographOutcome.REJECTED, "message.veiled.photograph.failed"));
+                    // A failed status lookup is not evidence that an exposure failed.
                     reportFailure(player, "upload_photograph", failure);
                 }
             });
         ServerPlayNetworking.registerGlobalReceiver(CancelCameraExposurePayload.TYPE, (payload, context) -> {
             var player = context.player();
             try {
-                GameSession session = requirePhysicalSession(player, payload.matchId());
-                session.itemOperations().cancelExposure(player.getUUID(), payload.exposureId());
+                GameSession session = requireSession(context.server(), payload.matchId(), player.getUUID());
+                reconcileExposure(player, session, payload.exposureId(), true);
             } catch (RuntimeException failure) {
                 reportFailure(player, "cancel_camera_exposure", failure);
             }
@@ -83,8 +65,17 @@ public final class PhotographyNetworking {
         ServerPlayNetworking.registerGlobalReceiver(CancelCameraCaptureRequestPayload.TYPE, (payload, context) -> {
             var player = context.player();
             try {
-                GameSession session = requirePhysicalSession(player, payload.matchId());
-                session.itemOperations().cancelExposureRequest(player.getUUID(), payload.requestId());
+                GameSession session = requireSession(context.server(), payload.matchId(), player.getUUID());
+                var exposure = session.itemOperations().cancelExposureRequest(player.getUUID(), payload.requestId());
+                if (exposure == null || session.photography().exposure(exposure.exposureId()).status()
+                        == net.methanium.veiled.game.photography.ExposureStatus.CANCELLED) {
+                    ServerPlayNetworking.send(player, new CameraCaptureRejectedPayload(payload.matchId(),
+                        payload.requestId(), payload.cameraId(), "screen.veiled.camera.capture_failed"));
+                } else {
+                    ServerPlayNetworking.send(player, new CameraExposurePayload(payload.matchId(), payload.requestId(),
+                        exposure.cameraId(), exposure.exposureId(), exposure.focalLengthMm()));
+                    reconcileExposure(player, session, exposure.exposureId(), false);
+                }
             } catch (RuntimeException failure) {
                 reportFailure(player, "cancel_camera_capture", failure);
             }
@@ -106,9 +97,15 @@ public final class PhotographyNetworking {
                     player.getYRot(), player.getXRot(), session.phase().name(), targetEntityId);
                 ServerPlayNetworking.send(player, new CameraExposurePayload(session.matchId().value(),
                     payload.requestId(), payload.cameraId(), exposure.exposureId(), exposure.focalLengthMm()));
-            } catch (RuntimeException failure) {
+            } catch (CameraRejectedException rejected) {
                 ServerPlayNetworking.send(player, new CameraCaptureRejectedPayload(payload.matchId(), payload.requestId(),
-                    payload.cameraId(), captureFailureMessage(failure)));
+                    payload.cameraId(), captureFailureMessage(rejected)));
+            } catch (RuntimeException failure) {
+                net.methanium.veiled.Veiled.LOGGER.error(
+                    "Camera capture failed: player={}, camera={}, request={}",
+                    player.getUUID(), payload.cameraId(), payload.requestId(), failure);
+                ServerPlayNetworking.send(player, new CameraCaptureRejectedPayload(payload.matchId(), payload.requestId(),
+                    payload.cameraId(), "screen.veiled.camera.capture_failed"));
                 reportFailure(player, "camera_capture", failure);
             }
         });
@@ -164,6 +161,38 @@ public final class PhotographyNetworking {
         });
     }
 
+    private static void reconcileExposure(net.minecraft.server.level.ServerPlayer player,
+            GameSession session, java.util.UUID exposureId, boolean cancel) {
+        net.methanium.veiled.game.photography.ExposureRecord exposure;
+        try {
+            exposure = session.photography().exposure(exposureId);
+        } catch (IllegalArgumentException unknownExposure) {
+            ServerPlayNetworking.send(player, new PhotographResultPayload(session.matchId().value(), exposureId,
+                PhotographOutcome.REJECTED, "message.veiled.photograph.failed"));
+            return;
+        }
+        if (!exposure.photographer().equals(player.getUUID())) {
+            throw new IllegalArgumentException("Exposure belongs to another player");
+        }
+        if (cancel && exposure.status() == net.methanium.veiled.game.photography.ExposureStatus.RESERVED) {
+            session.itemOperations().cancelExposure(player.getUUID(), exposureId);
+            exposure = session.photography().exposure(exposureId);
+        }
+        PhotographOutcome outcome = switch (exposure.status()) {
+            case COMMITTED -> PhotographOutcome.SAVED;
+            case RESERVED -> PhotographOutcome.UPLOAD_REQUIRED;
+            case IMAGE_STORED -> PhotographOutcome.PROCESSING;
+            case CANCELLED -> PhotographOutcome.REJECTED;
+        };
+        String message = switch (outcome) {
+            case UPLOAD_REQUIRED -> "message.veiled.photograph.upload_required";
+            case SAVED -> "message.veiled.photograph.saved";
+            case PROCESSING -> "message.veiled.photograph.processing";
+            case REJECTED -> "message.veiled.photograph.failed";
+        };
+        ServerPlayNetworking.send(player, new PhotographResultPayload(session.matchId().value(), exposureId, outcome, message));
+    }
+
     private static void requireEquippedCamera(net.minecraft.server.level.ServerPlayer player,
             GameSession session, java.util.UUID cameraId) {
         var mainHand = new net.methanium.veiled.server.item.ItemStackAdapter()
@@ -187,13 +216,16 @@ public final class PhotographyNetworking {
     }
 
     private static String captureFailureMessage(RuntimeException failure) {
-        String message = failure.getMessage();
-        if ("Camera has no lens".equals(message)) return "screen.veiled.camera.no_lens";
-        if ("Camera has no film".equals(message)) return "screen.veiled.camera.no_film";
-        if ("Film is exhausted".equals(message)) return "screen.veiled.camera.film_exhausted";
-        if ("No flashbulb is installed".equals(message)) return "screen.veiled.camera.no_flash";
-        if ("Flashbulb is exhausted".equals(message)) return "screen.veiled.camera.flash_exhausted";
-        if ("Photography is unavailable now".equals(message)) return "screen.veiled.camera.unavailable";
+        if (failure instanceof CameraRejectedException rejected) {
+            return switch (rejected.reason()) {
+                case NO_LENS -> "screen.veiled.camera.no_lens";
+                case NO_FILM -> "screen.veiled.camera.no_film";
+                case FILM_EXHAUSTED -> "screen.veiled.camera.film_exhausted";
+                case NO_FLASH -> "screen.veiled.camera.no_flash";
+                case PHASE_UNAVAILABLE -> "screen.veiled.camera.unavailable";
+                case EXPOSURE_PENDING -> "screen.veiled.camera.pending";
+            };
+        }
         return "screen.veiled.camera.capture_failed";
     }
 
@@ -216,16 +248,27 @@ public final class PhotographyNetworking {
             var filmId = session.items().containers().itemAt(session.items(), item.id(), 1);
             int exposures = filmId == null ? 0 : session.photography().filmState(filmId).remainingExposures();
             var flashId = session.items().containers().itemAt(session.items(), item.id(), 2);
-            int flashUses = flashId == null ? 0 : session.items().require(flashId).remainingUses();
+            boolean flashInstalled = flashId != null;
             ServerPlayNetworking.send(player, new OpenCameraPayload(session.matchId().value(), item.id(),
-                lens.minimumMm(), lens.maximumMm(), session.photography().focalLengthMm(item.id()), flashUses, exposures,
-                hand == net.minecraft.world.InteractionHand.MAIN_HAND));
+                lens.minimumMm(), lens.maximumMm(), session.photography().focalLengthMm(item.id()), flashInstalled, exposures,
+                hand == net.minecraft.world.InteractionHand.MAIN_HAND, filmId != null));
             return true;
+        } catch (CameraRejectedException rejected) {
+            sendCameraFeedback(player, session, captureFailureMessage(rejected));
+            return false;
         } catch (RuntimeException failure) {
-            player.sendSystemMessage(net.minecraft.network.chat.Component.translatable(captureFailureMessage(failure)));
-            reportFailure(player, "camera_open", failure);
+            net.methanium.veiled.Veiled.LOGGER.error("Camera opening failed: player={}, hand={}",
+                player.getUUID(), hand, failure);
+            sendCameraFeedback(player, session, "screen.veiled.camera.capture_failed");
             return false;
         }
+    }
+
+    private static void sendCameraFeedback(net.minecraft.server.level.ServerPlayer player,
+            GameSession session, String translationKey) {
+        ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.gameplay.InteractionFeedbackPayload(
+            session == null ? null : session.matchId().value(), translationKey,
+            net.methanium.veiled.config.VeiledTicks.seconds(3)));
     }
 
     public static boolean openHeldPhotograph(net.minecraft.server.level.ServerPlayer player,

@@ -169,11 +169,11 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
             filmType = film.type().name().toLowerCase(java.util.Locale.ROOT);
             exposures = film.remainingExposures();
         }
-        int flashes = -1;
+        boolean flashInstalled = false;
         UUID flashId = session.items().containers().itemAt(session.items(), cameraId, 2);
-        if (flashId != null) flashes = session.items().require(flashId).remainingUses();
+        if (flashId != null) flashInstalled = true;
         var info = new net.methanium.veiled.network.payload.inventory.CameraAttachmentInfoPayload(containerId, cameraId,
-            lensMinimum, lensMaximum, filmType, exposures, flashes);
+            lensMinimum, lensMaximum, filmType, exposures, flashInstalled);
         if (info.equals(lastCameraInfo)) return;
         lastCameraInfo = info;
         net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player, info);
@@ -208,7 +208,7 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
     public void clicked(int slotIndex, int button, net.minecraft.world.inventory.ContainerInput input, Player player) {
         if (session != null && (ownerId == null || !ownerId.equals(player.getUUID())
                 || player.containerMenu != this)) return;
-        if (popup != null && validatedPopupSource(player) == null) {
+        if (session != null && popup != null && validatedPopupSource(player) == null) {
             closePopup();
             publishPopupState(player);
             return;
@@ -272,7 +272,14 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
     }
 
     @Override public boolean stillValid(Player player) {
-        return player.isAlive() && (session == null || session.findPlayer(player.getUUID()) != null);
+        if (!player.isAlive()) return false;
+        if (session == null) return true;
+        if (session.findPlayer(player.getUUID()) == null) return false;
+        if (player instanceof ServerPlayer serverPlayer) {
+            var manager = net.methanium.veiled.server.ServerRuntime.find(serverPlayer.level().getServer());
+            return manager != null && manager.matchMutationsAllowed(session);
+        }
+        return true;
     }
     @Override public ItemStack quickMoveStack(Player player, int index) { return ItemStack.EMPTY; }
 
@@ -348,6 +355,19 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
 
     private void resynchronizeMenu() {
         broadcastFullState();
+    }
+
+    private void rejectPopupInteraction(Player player, String translationKey) {
+        resynchronizeMenu();
+        if (popup == null || !(player instanceof ServerPlayer serverPlayer)) return;
+        net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(serverPlayer,
+            new net.methanium.veiled.network.payload.inventory.ItemPopupFeedbackPayload(
+                containerId, popup.sessionId(), popup.generation(), translationKey));
+    }
+
+    private static String attachmentRejectionKey(ItemKind kind) {
+        return kind == ItemKind.CAMERA
+            ? "screen.veiled.camera.attachment_rejected" : "screen.veiled.popup.item_rejected";
     }
 
     private void publishPopupState(Player player) {
@@ -462,18 +482,19 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
         if (!getCarried().isEmpty() && cursorItem == null) { resynchronizeMenu(); return; }
         if (cursorItem == null && occupant == null) return;
         if (cursorItem != null && !session.items().containers().accepts(source.kind(), absoluteSlot, cursorItem.kind())) {
-            player.sendSystemMessage(net.minecraft.network.chat.Component.translatable(
-                "screen.veiled.camera.attachment_rejected"));
-            resynchronizeMenu();
+            rejectPopupInteraction(player, attachmentRejectionKey(source.kind()));
             return;
         }
         if (source.kind() == ItemKind.CAMERA && cursorItem != null) {
             try {
                 session.itemSystems().photography().validateAttachment(source.id(), absoluteSlot, cursorItem.id());
-            } catch (RuntimeException rejected) {
-                player.sendSystemMessage(net.minecraft.network.chat.Component.translatable(
-                    "screen.veiled.camera.attachment_rejected"));
-                resynchronizeMenu();
+            } catch (IllegalArgumentException rejected) {
+                rejectPopupInteraction(player, "screen.veiled.camera.attachment_rejected");
+                return;
+            } catch (RuntimeException failure) {
+                net.methanium.veiled.Veiled.LOGGER.error(
+                    "Camera attachment validation failed: camera={}, slot={}", source.id(), absoluteSlot, failure);
+                rejectPopupInteraction(player, "screen.veiled.camera.attachment_rejected");
                 return;
             }
         }
@@ -501,16 +522,15 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
             }
             projectContents(session.items().require(source.id()));
         } catch (IllegalArgumentException rejected) {
-            // Keep the open popup and resynchronize the cursor and storage projection.
-            player.sendSystemMessage(net.minecraft.network.chat.Component.translatable(
-                "screen.veiled.camera.attachment_rejected"));
             projectContents(session.items().require(source.id()));
+            rejectPopupInteraction(player, attachmentRejectionKey(source.kind()));
+            return;
         } catch (RuntimeException failure) {
             net.methanium.veiled.Veiled.LOGGER.error(
                 "Item popup transaction failed: source={}, slot={}", source.id(), absoluteSlot, failure);
-            player.sendSystemMessage(net.minecraft.network.chat.Component.translatable(
-                "screen.veiled.camera.attachment_rejected"));
             projectContents(session.items().require(source.id()));
+            rejectPopupInteraction(player, attachmentRejectionKey(source.kind()));
+            return;
         }
         broadcastFullState();
     }

@@ -17,7 +17,7 @@ Map game defaults and waiting-room overrides support these identifiers. Waiting-
 | `voterTurnStepTicks` | `5t` | match | `setting.veiled.voter_turn_step_ticks` |
 | `returnHomeTicks` | `30s` | match | `setting.veiled.return_home_ticks` |
 | `nightMinimumTicks` | `10s` | match | `setting.veiled.night_minimum_ticks` |
-| `positionCorrectionGraceTicks` | `0m` | match | `setting.veiled.position_correction_grace_ticks` |
+| `positionCorrectionGraceTicks` | `5s` | match | `setting.veiled.position_correction_grace_ticks` |
 | `configuredExecutionSlots` | `1` | match | `setting.veiled.configured_execution_slots` |
 | `deadYesVoteLimit` | `2` | match | `setting.veiled.dead_yes_vote_limit` |
 | `gameEndTicks` | `2s` | match | `setting.veiled.game_end_ticks` |

@@ -110,8 +110,9 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
                     var letters = (LetterStack) field(screen, "letters");
                     @SuppressWarnings("unchecked")
                     var placements = (List<LetterStackLayout.Placement>) field(letters, "placements");
-                    if (placements.size() != 1 || placements.getFirst().model().kind() != LetterKind.ROSTER) {
-                        throw new AssertionError("Waiting screen did not show exactly the roster letter");
+                    if (placements.size() != 2 || !placements.stream().map(p -> p.model().kind()).collect(java.util.stream.Collectors.toSet())
+                            .equals(java.util.Set.of(LetterKind.ROSTER, LetterKind.RULES))) {
+                        throw new AssertionError("Waiting screen did not show the roster and current rules letters");
                     }
                     var front = placements.getLast();
                     var span = front.letter().text().spans().stream()
@@ -227,15 +228,19 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
         var view = new net.methanium.veiled.network.view.PlayerGameView(java.util.UUID.randomUUID(), client.player.getUUID(),
             net.methanium.veiled.game.MatchPhase.GAME_END, 1, 0, reference.roles().getFirst(), List.of(), true, false, 0,
             List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), reference.baseRoster(), null, null, null, null, null, result);
+        ReferenceProtocolFixture.receive(view.matchId(), reference, null, null);
         ClientGameState.update(view);
         ClientGameState.clearLiveSession();
+        ReferenceProtocolFixture.receive(net.methanium.veiled.network.payload.documents.BookReferencePayload.WAITING, reference, null, view.matchId());
+        if (ClientBookReferenceState.viewForMatch(view.matchId()) != reference)
+            throw new AssertionError("Waiting publication discarded the historical match reference");
         var screen = new BookAndLetterScreen(client.player, null, LetterKind.SUMMARY);
         client.gui.setScreen(screen);
         if (client.gui.screen() != screen) throw new AssertionError("Victory did not open the book");
         var book = screen;
         @SuppressWarnings("unchecked")
         var models = (List<LetterModel>) field(book, "letterModels");
-        if (!models.stream().map(LetterModel::kind).toList().equals(List.of(LetterKind.ROSTER, LetterKind.SUMMARY))) {
+        if (!models.stream().map(LetterModel::kind).toList().equals(List.of(LetterKind.ROSTER, LetterKind.RULES, LetterKind.RESULT_RULES, LetterKind.SUMMARY))) {
             throw new AssertionError("Post-match book retained private letters or omitted the summary");
         }
         if (ClientLetterPresentationStore.get().state("match_summary").closed) throw new AssertionError("Summary was not opened");
@@ -249,9 +254,10 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
     private static BookAndLetterScreen exerciseEnvelopeLifecycle(BookAndLetterScreen screen) {
         var client = net.minecraft.client.Minecraft.getInstance();
         var letters = (LetterStack) field(screen, "letters");
+        invoke(screen, "openEnvelope", new Class<?>[] { String.class }, new Object[] { "roster" });
         @SuppressWarnings("unchecked")
         var placements = (List<LetterStackLayout.Placement>) field(letters, "placements");
-        var placed = placements.getFirst();
+        var placed = placements.stream().filter(p -> p.model().id().equals("roster")).findFirst().orElseThrow();
         var paper = placed.bounds();
         var pose = (LetterPose) invoke(letters, "pose", new Class<?>[] { LetterStackLayout.Placement.class }, new Object[] { placed });
         double centerX = (paper.left() + paper.right()) / 2.0;
@@ -262,7 +268,8 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
         int y = (int) Math.round(centerY + Math.sin(pose.rotation()) * dx + Math.cos(pose.rotation()) * dy + pose.offsetY());
         screen.mouseClicked(click(x, y), false);
         var state = ClientLetterPresentationStore.get().state("roster");
-        if (!state.closed || letters.exposedLetterAt(paper.left() + 24, paper.top() + 24) != null) {
+        if (!state.closed || ((List<?>) field(letters, "placements")).stream()
+                .anyMatch(p -> ((LetterStackLayout.Placement) p).model().id().equals("roster"))) {
             throw new AssertionError("Close corner did not remove roster from open papers");
         }
         var dock = (EnvelopeDock) field(screen, "envelopes");
@@ -291,6 +298,7 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
     }
 
     static Object field(Object target, String name) {
+        if (target instanceof BookAndLetterScreen book) target = book.panel;
         try {
             var field = target.getClass().getDeclaredField(name);
             field.setAccessible(true);
@@ -301,6 +309,7 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
     }
 
     static void setField(Object target, String name, Object value) {
+        if (target instanceof BookAndLetterScreen book) target = book.panel;
         try {
             var field = target.getClass().getDeclaredField(name);
             field.setAccessible(true);
@@ -321,6 +330,10 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
     }
 
     static Object invoke(Object target, String name, Class<?>[] parameterTypes, Object[] arguments) {
+        if (target instanceof BookAndLetterScreen book) {
+            if (name.equals("initVeiledWidgets")) { book.panel.init(book.width, book.height); return null; }
+            target = book.panel;
+        }
         try {
             var method = target.getClass().getDeclaredMethod(name, parameterTypes);
             method.setAccessible(true);

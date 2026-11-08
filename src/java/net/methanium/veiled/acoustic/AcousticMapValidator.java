@@ -55,7 +55,8 @@ public final class AcousticMapValidator {
             if (connected.isEmpty()) issues.add(error("orphan_portal", "acoustics.portals", portal.position()));
             var inside = topology.nightRooms().roomAt(portal.position());
             var outside = topology.nightRooms().roomAt(portal.position().relative(portal.referenceFace()));
-            if (portal.kind() == PortalKind.DOOR && portal.doorHalf() != null) {
+            // Decorative doors do not divide rooms, so resolving distinct door sides would reject them.
+            if (portal.kind() == PortalKind.DOOR && portal.doorHalf() != null && !portal.decorative()) {
                 try {
                     var sides = net.methanium.veiled.acoustic.access.DoorRoomSides.resolve(topology,
                         portal.doorHalf() == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER
@@ -84,12 +85,14 @@ public final class AcousticMapValidator {
                 var half = portal.doorHalf();
                 var other = half == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER
                     ? topology.portalAt(portal.position().below()) : topology.portalAt(portal.position().above());
+                // Keep checking that both halves form one door; only boundary doors have room-side cells to validate.
                 if (half == null || other == null || other.kind() != PortalKind.DOOR || other.doorHalf() == half
                         || other.referenceFace() != portal.referenceFace()
                         || other.closedPanelFace() != portal.closedPanelFace()
                         || other.classification() != portal.classification()
                         || portal.closedPanelFace() == null
-                        || !DoorRoomSidesCellMatches(topology, portal) || !DoorRoomSidesCellMatches(topology, other))
+                        || !portal.decorative()
+                            && (!DoorRoomSidesCellMatches(topology, portal) || !DoorRoomSidesCellMatches(topology, other)))
                     issues.add(error("malformed_door", "acoustics.portals", portal.position(),
                         Integer.toString(portal.position().getX()), Integer.toString(portal.position().getY()),
                         Integer.toString(portal.position().getZ())));

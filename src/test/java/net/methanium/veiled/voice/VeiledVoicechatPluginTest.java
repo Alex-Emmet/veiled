@@ -17,6 +17,7 @@ import net.methanium.veiled.acoustic.AcousticVoiceSnapshot;
 
 class VeiledVoicechatPluginTest {
     @AfterEach void clearBridge() {
+        VeiledVoiceRouting.clearRoom(VeiledVoiceRouting.routingSnapshot().room().epoch());
         VeiledVoiceRouting.clear();
         VoiceModerationBridge.clear();
         ClientVoiceGainState.clear();
@@ -30,12 +31,21 @@ class VeiledVoicechatPluginTest {
         return connection(id, null);
     }
     private static VoicechatConnection connection(UUID id, Object binding) {
+        return connection(id, binding, null);
+    }
+    private static VoicechatConnection connection(UUID id, Object binding, UUID groupId) {
         var player = proxy(ServerPlayer.class, (ignored, method, arguments) -> switch (method.getName()) {
             case "getUuid" -> id;
             case "getPlayer" -> binding;
             default -> throw new AssertionError("Unexpected voice-thread player access: " + method.getName());
         });
-        return proxy(VoicechatConnection.class, (ignored, method, arguments) -> method.getName().equals("getPlayer") ? player : null);
+        var group = groupId == null ? null : proxy(de.maxhenkel.voicechat.api.Group.class,
+            (ignored, method, arguments) -> method.getName().equals("getId") ? groupId : null);
+        return proxy(VoicechatConnection.class, (ignored, method, arguments) -> switch (method.getName()) {
+            case "getPlayer" -> player;
+            case "getGroup" -> group;
+            default -> null;
+        });
     }
     private static Map<Class<?>, Consumer<?>> events() {
         Map<Class<?>, Consumer<?>> handlers = new HashMap<>();
@@ -67,6 +77,11 @@ class VeiledVoicechatPluginTest {
 
     @Test void registersEveryRequiredVoiceEvent() {
         var handlers = events();
+        assertTrue(handlers.containsKey(VoicechatServerStartingEvent.class));
+        assertTrue(handlers.containsKey(VoicechatServerStoppedEvent.class));
+        assertTrue(handlers.containsKey(ClientVoicechatInitializationEvent.class));
+        assertTrue(handlers.containsKey(JoinGroupEvent.class));
+        assertTrue(handlers.containsKey(PlayerConnectedEvent.class));
         assertTrue(handlers.containsKey(VoiceDistanceEvent.class));
         assertTrue(handlers.containsKey(MicrophonePacketEvent.class));
         assertTrue(handlers.containsKey(ClientReceiveSoundEvent.EntitySound.class));
@@ -110,6 +125,81 @@ class VeiledVoicechatPluginTest {
             assertFalse(scopedCancelled(EntitySoundPacketEvent.class, connection(cid, newConnection), dc, SoundPacketEvent.SOURCE_PROXIMITY));
             assertTrue(scopedCancelled(EntitySoundPacketEvent.class, null, dc, SoundPacketEvent.SOURCE_PROXIMITY));
         } finally { registry.close(); }
+    }
+
+    @Test void waitingVoiceRequiresBothManagedMembershipsAndGroupSource() {
+        UUID a = UUID.randomUUID(), b = UUID.randomUUID(), active = UUID.randomUUID(), observer = UUID.randomUUID();
+        UUID group = UUID.randomUUID();
+        var room = new RoomVoiceRoutingSnapshot(UUID.randomUUID(), group, Set.of(a, b), Set.of(active, observer), false, new Object());
+        assertEquals(RoomVoiceRoutingSnapshot.Decision.ALLOW, room.route(a, b, "group", group, group));
+        assertEquals(RoomVoiceRoutingSnapshot.Decision.DENY, room.route(a, b, "other", group, group));
+        assertEquals(RoomVoiceRoutingSnapshot.Decision.DENY, room.route(a, b, "group", group, UUID.randomUUID()));
+        assertEquals(RoomVoiceRoutingSnapshot.Decision.DENY, room.route(a, active, "group", group, group));
+        assertEquals(RoomVoiceRoutingSnapshot.Decision.DENY, room.route(active, a, "group", group, group));
+        assertEquals(RoomVoiceRoutingSnapshot.Decision.DENY, room.route(null, b, "group", group, group));
+        assertEquals(RoomVoiceRoutingSnapshot.Decision.DENY, room.route(UUID.randomUUID(), b, "group", group, group));
+        assertEquals(RoomVoiceRoutingSnapshot.Decision.DELEGATE, room.route(active, observer, "other", null, null));
+        var closing = new RoomVoiceRoutingSnapshot(room.epoch(), group, room.waiting(), room.matchAssociated(), true, room.apiIdentity());
+        assertEquals(RoomVoiceRoutingSnapshot.Decision.DENY, closing.route(a, b, "group", group, group));
+    }
+
+    @Test void scopedPrivateWaitingVoiceRequiresCurrentConnectionsAndTheOwnedGroup() {
+        var registry = new net.methanium.veiled.server.spatial.VoiceRoutingRegistry(() -> true);
+        var a = UUID.randomUUID(); var b = UUID.randomUUID(); var group = UUID.randomUUID();
+        var first = new Object(); var second = new Object();
+        registry.attach(first, a, null, SpatialVoiceSnapshot.Status.UNMANAGED, SpatialVoiceSnapshot.Role.PARTICIPANT);
+        registry.attach(second, b, null, SpatialVoiceSnapshot.Status.UNMANAGED, SpatialVoiceSnapshot.Role.PARTICIPANT);
+        registry.room(new RoomVoiceRoutingSnapshot(UUID.randomUUID(), group, Set.of(a, b), Set.of(), false, new Object()));
+        try {
+            var sender = connection(a, first, group); var listener = connection(b, second, group);
+            assertFalse(scopedCancelled(StaticSoundPacketEvent.class, sender, listener, SoundPacketEvent.SOURCE_GROUP));
+            assertTrue(scopedCancelled(EntitySoundPacketEvent.class, sender, listener, SoundPacketEvent.SOURCE_PROXIMITY));
+            assertTrue(scopedCancelled(StaticSoundPacketEvent.class, connection(a, new Object(), group), listener, SoundPacketEvent.SOURCE_GROUP));
+            assertTrue(scopedCancelled(StaticSoundPacketEvent.class, connection(a, first, UUID.randomUUID()), listener, SoundPacketEvent.SOURCE_GROUP));
+            registry.attach(first, a, null, SpatialVoiceSnapshot.Status.TRANSITIONING, SpatialVoiceSnapshot.Role.PARTICIPANT);
+            assertTrue(scopedCancelled(StaticSoundPacketEvent.class, sender, listener, SoundPacketEvent.SOURCE_GROUP));
+        } finally { registry.close(); }
+    }
+
+    @Test void roomAndMatchPublishersPreserveEachOthersOwnership() {
+        UUID epoch = UUID.randomUUID(), a = UUID.randomUUID(), b = UUID.randomUUID();
+        var room = new RoomVoiceRoutingSnapshot(epoch, UUID.randomUUID(), Set.of(a), Set.of(b), false, new Object());
+        VeiledVoiceRouting.publishRoom(room);
+        VeiledVoiceRouting.publish(new AcousticVoiceSnapshot(Set.of(a, b), Map.of(a, Set.of(b))));
+        assertSame(room, VeiledVoiceRouting.routingSnapshot().room());
+        var match = VeiledVoiceRouting.snapshot();
+        VeiledVoiceRouting.publishRoom(room);
+        assertSame(match, VeiledVoiceRouting.snapshot());
+        VeiledVoiceRouting.clearRoom(UUID.randomUUID());
+        assertSame(room, VeiledVoiceRouting.routingSnapshot().room());
+        VeiledVoiceRouting.clear();
+        assertSame(room, VeiledVoiceRouting.routingSnapshot().room());
+    }
+
+    @Test void privateRoomRejectsForeignGroupCreationAndJoin() {
+        UUID waiting = UUID.randomUUID(), groupId = UUID.randomUUID();
+        var api = proxy(de.maxhenkel.voicechat.api.VoicechatServerApi.class, (p, m, a) -> null);
+        VeiledVoiceRouting.publishRoom(new RoomVoiceRoutingSnapshot(UUID.randomUUID(), groupId, Set.of(waiting), Set.of(), false, api));
+        for (boolean owned : List.of(false, true)) {
+            var group = proxy(de.maxhenkel.voicechat.api.Group.class, (p, m, a) -> m.getName().equals("getId") ? owned ? groupId : UUID.randomUUID() : null);
+            boolean[] rejected = {false};
+            deliver(CreateGroupEvent.class, proxy(CreateGroupEvent.class, (p, m, a) -> switch (m.getName()) {
+                case "getConnection" -> null;
+                case "getGroup" -> group;
+                case "getVoicechat" -> api;
+                case "cancel" -> { rejected[0] = true; yield true; }
+                default -> throw new AssertionError(m.getName());
+            }));
+            assertEquals(!owned, rejected[0]);
+            rejected[0] = false;
+            deliver(JoinGroupEvent.class, proxy(JoinGroupEvent.class, (p, m, a) -> switch (m.getName()) {
+                case "getConnection" -> connection(waiting);
+                case "getGroup" -> group;
+                case "cancel" -> { rejected[0] = true; yield true; }
+                default -> throw new AssertionError(m.getName());
+            }));
+            assertEquals(!owned, rejected[0]);
+        }
     }
 
     @Test void microphoneMuteWorksWithoutAnAcousticMatch() {

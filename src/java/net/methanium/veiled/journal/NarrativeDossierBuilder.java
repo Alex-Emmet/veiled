@@ -129,7 +129,7 @@ public final class NarrativeDossierBuilder {
     private String publicSetup() {
         var counts = session.publicRosterCounts();
         return "Base roster: " + counts.villagers() + " Villager, " + counts.burdeners() + " Burdener, "
-            + counts.accomplices() + " Accomplice, " + counts.instigators() + " Instigator slots. "
+            + counts.accomplices() + " Accomplice, " + counts.instigators() + " Instigator, " + counts.neutrals() + " Neutral slots. "
             + "Players knew roles in the possible-role pool could appear, but not the selected roles.";
     }
 }

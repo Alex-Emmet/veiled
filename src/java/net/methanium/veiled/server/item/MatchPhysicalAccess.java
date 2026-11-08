@@ -11,7 +11,8 @@ public final class MatchPhysicalAccess {
 
     public static boolean participant(GameManager manager, GameSession session, ServerPlayer player) {
         return manager != null && session != null && player != null
-            && manager.session() == session && !session.finished()
+            && !manager.privateWaitingRestricted(player)
+            && manager.matchMutationsAllowed(session)
             && manager.isActiveMatchLevel(player.level()) && !player.isSpectator()
             && ObserverInteractionPolicy.mayInteract(player, manager)
             && session.findPlayer(player.getUUID()) != null;

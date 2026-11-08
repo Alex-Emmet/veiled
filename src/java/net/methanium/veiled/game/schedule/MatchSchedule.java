@@ -34,18 +34,22 @@ public final class MatchSchedule {
     public void deliverMorning(int round) {
         var due = commitments.stream().filter(ScheduledObservation.class::isInstance).map(ScheduledObservation.class::cast)
             .filter(item -> item.due().round() <= round).toList();
-        commitments.removeAll(due);
-        due.forEach(item -> session.information().deliverStored(item.observation()));
+        for (ScheduledObservation item : due) {
+            session.information().deliverStoredOnce(item.commitmentId(), item.observation());
+            commitments.remove(item);
+        }
     }
 
     public void deliverTerminalObservations(int finalRound) {
         if (terminalObservationsDelivered) return;
-        terminalObservationsDelivered = true;
         var due = commitments.stream().filter(ScheduledObservation.class::isInstance)
             .map(ScheduledObservation.class::cast)
             .filter(item -> item.due().round() <= finalRound + 1).toList();
-        commitments.removeAll(due);
-        due.forEach(item -> session.information().deliverStored(item.observation()));
+        for (ScheduledObservation item : due) {
+            session.information().deliverStoredOnce(item.commitmentId(), item.observation());
+            commitments.remove(item);
+        }
+        terminalObservationsDelivered = true;
     }
 
     public PhaseOccurrence occurrence() {

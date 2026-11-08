@@ -2,7 +2,7 @@ package net.methanium.veiled.client.screen;
 
 import net.methanium.veiled.map.cartography.CartographyDefinition;
 
-interface CartographyViewSource {
+public interface CartographyViewSource {
     record WorldPosition(double x, double y, double z, float yaw) {}
 
     CartographyDefinition document();

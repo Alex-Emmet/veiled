@@ -40,6 +40,11 @@ public final class PhaseController {
         listener.transitioned(previous, phase, currentTick);
     }
 
+    public void setDeadline(long tick, long duration) {
+        startTick = tick;
+        endTick = TickMath.deadline(tick, duration);
+    }
+
     public boolean expired(
         long currentTick
     ) {

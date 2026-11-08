@@ -12,8 +12,11 @@ import net.methanium.veiled.acoustic.PortalDescriptor;
 import net.methanium.veiled.acoustic.TrapdoorGeometry;
 import net.methanium.veiled.game.MatchPhase;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.DoorBlock;
@@ -148,7 +151,8 @@ public final class MatchPortalStateController {
 
     public boolean mayOperate(ServerPlayer player, BlockPos position, net.minecraft.world.phys.Vec3 openingPosition,
             MatchPortalAccessService access) {
-        if (locked || phase != MatchPhase.FREE_DAY) return false;
+        if (locked || phase != MatchPhase.FREE_DAY && phase != MatchPhase.RETURN_HOME) return false;
+        if (phase == MatchPhase.RETURN_HOME) return access.mayOperate(player, position, openingPosition);
         if (isBreached(position)) return true;
         if (player == temporaryBypassPlayer && level.getBlockState(position).getBlock() instanceof DoorBlock
                 && normalizeDoor(position).equals(temporaryBypassDoor)) return true;
@@ -200,7 +204,7 @@ public final class MatchPortalStateController {
     /** Invoke vanilla operation with permission only for its exact expected writes, including the other door half. */
     public InteractionResult operate(ServerPlayer player, BlockHitResult hit, MatchPortalAccessService access) {
         var pos = hit.getBlockPos();
-        if (!entrances.containsKey(pos) || phase != MatchPhase.FREE_DAY) return InteractionResult.PASS;
+        if (!entrances.containsKey(pos) || phase != MatchPhase.FREE_DAY && phase != MatchPhase.RETURN_HOME) return InteractionResult.PASS;
         if (player.level() != level || player.isSpectator() || !player.isWithinBlockInteractionRange(pos, 0.0)
                 || !mayOperate(player, pos, access)) return InteractionResult.FAIL;
         var state = level.getBlockState(pos);
@@ -223,11 +227,26 @@ public final class MatchPortalStateController {
         }
         var previous = authorizedChanges;
         authorizedChanges = Map.copyOf(changes);
+        InteractionResult result;
         try {
-            return state.useWithoutItem(level, player, hit);
+            result = state.useWithoutItem(level, player, hit);
         } finally {
             authorizedChanges = previous;
         }
+        if (result == InteractionResult.SUCCESS && state.getBlock() instanceof DoorBlock door) {
+            var updated = level.getBlockState(pos);
+            if (updated.getBlock() == door && updated.getValue(DoorBlock.OPEN) != state.getValue(DoorBlock.OPEN))
+                sendConfirmedDoorSound(player, pos, door, updated.getValue(DoorBlock.OPEN));
+        }
+        return result;
+    }
+
+    private void sendConfirmedDoorSound(ServerPlayer player, BlockPos pos, DoorBlock door, boolean opened) {
+        var sound = opened ? door.type().doorOpen() : door.type().doorClose();
+        var holder = BuiltInRegistries.SOUND_EVENT.wrapAsHolder(sound);
+        float pitch = 0.9F + level.getRandom().nextFloat() * 0.1F;
+        player.connection.send(new ClientboundSoundPacket(holder, SoundSource.BLOCKS,
+            pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, 1.0F, pitch, level.getRandom().nextLong()));
     }
 
     /** Reject external writes before redstone or neighbor updates can briefly open a locked boundary. */

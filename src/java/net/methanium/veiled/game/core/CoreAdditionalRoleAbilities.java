@@ -101,7 +101,9 @@ final class CoreAdditionalRoleAbilities {
             });
 
         AbilityBuilders.requiredNightAction("bodyguard_guard", TargetRules.OTHER_LIVING_PLAYER,
-            TargetSpec.player(true, false), AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT,
+            TargetSpec.player(true, false),
+            net.methanium.veiled.game.ability.TargetSpecResolver.excludingThirdConsecutiveSelection(TargetSpec.player(true, false)),
+            AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT,
             ResolutionStep.PROTECTION_AND_LETHAL, (context, intent, out) -> {
                 UUID protectedPlayer = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
                 out.redirectLethal(new net.methanium.veiled.game.action.LethalRedirectEffect(

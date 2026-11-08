@@ -1,0 +1,15 @@
+package net.methanium.veiled.network.payload.setup;
+
+import net.methanium.veiled.Veiled;
+import net.methanium.veiled.network.view.ReadyToken;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+
+public record SetRoomReadyPayload(ReadyToken token, boolean ready) implements CustomPacketPayload {
+    public static final Type<SetRoomReadyPayload> TYPE = new Type<>(Veiled.id("room_ready"));
+    public static final StreamCodec<RegistryFriendlyByteBuf, SetRoomReadyPayload> CODEC = StreamCodec.of(
+        (b, p) -> { b.writeUUID(p.token().roomEpoch()); b.writeVarLong(p.token().publicRulesRevision()); b.writeVarLong(p.token().rosterRevision()); b.writeBoolean(p.ready()); },
+        b -> new SetRoomReadyPayload(new ReadyToken(b.readUUID(), b.readVarLong(), b.readVarLong()), b.readBoolean()));
+    @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+}

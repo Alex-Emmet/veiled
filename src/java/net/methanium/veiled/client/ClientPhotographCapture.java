@@ -11,9 +11,11 @@ import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
 import net.minecraft.client.Minecraft;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
+import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
+import net.methanium.veiled.debug.client.DiagnosticStage;
 import net.methanium.veiled.network.payload.photography.CameraExposurePayload;
 import net.methanium.veiled.network.payload.photography.CameraCaptureRejectedPayload;
-import net.methanium.veiled.network.payload.photography.CancelCameraExposurePayload;
 import net.methanium.veiled.network.payload.photography.UploadPhotographPayload;
 
 public final class ClientPhotographCapture {
@@ -55,6 +57,8 @@ public final class ClientPhotographCapture {
         var client = Minecraft.getInstance();
         try {
             net.minecraft.client.Screenshot.takeScreenshot(client.gameRenderer.mainRenderTarget(), image -> {
+                long started = ClientDiagnostics.start();
+                long copiedPixels = 0;
                 try (image) {
                     int width = image.getWidth();
                     int height = image.getHeight();
@@ -73,6 +77,7 @@ public final class ClientPhotographCapture {
                     BufferedImage source = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
                     for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) {
                         source.setRGB(x, y, image.getPixel(x, y) & 0x00FFFFFF);
+                        copiedPixels++;
                     }
                     BufferedImage resized = new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB);
                     Graphics2D resizeGraphics = resized.createGraphics();
@@ -95,10 +100,14 @@ public final class ClientPhotographCapture {
                     });
                     encodeGranted(request.requestId());
                 } catch (Exception failure) {
+                    ClientDiagnostics.error(DiagnosticFailurePoint.PHOTO_READBACK_PROCESS, failure);
                     failShutter(request.requestId());
+                } finally {
+                    ClientDiagnostics.finish(DiagnosticStage.PHOTO_PREPARE, started, copiedPixels);
                 }
             });
         } catch (RuntimeException failure) {
+            ClientDiagnostics.error(DiagnosticFailurePoint.PHOTO_READBACK_SUBMIT, failure);
             failShutter(request.requestId());
         }
     }
@@ -134,6 +143,7 @@ public final class ClientPhotographCapture {
         try {
             ENCODER.execute(() -> encodeAndUpload(grant, frame.pixels()));
         } catch (RuntimeException rejected) {
+            ClientDiagnostics.error(DiagnosticFailurePoint.PHOTO_ENCODE, rejected);
             cancel(grant, "screen.veiled.camera.capture_failed");
         }
     }
@@ -180,22 +190,25 @@ public final class ClientPhotographCapture {
                 }
             });
         } catch (IOException | RuntimeException failure) {
+            ClientDiagnostics.error(DiagnosticFailurePoint.PHOTO_ENCODE, failure);
             cancel(payload, "screen.veiled.camera.capture_failed");
         }
     }
 
     private static void cancel(CameraExposurePayload payload, String message) {
         Minecraft.getInstance().execute(() -> {
-            if (Minecraft.getInstance().getConnection() != null) {
-                ClientPlayNetworking.send(new CancelCameraExposurePayload(payload.matchId(), payload.exposureId()));
+            var view = ClientGameState.view();
+            if (Minecraft.getInstance().getConnection() != null && view != null
+                    && view.matchId().equals(payload.matchId())) {
+                net.methanium.veiled.client.photography.ClientCaptureOperations.cancel(payload.matchId(), payload.exposureId());
+                viewClientMessage(message);
             }
-            CameraViewfinderState.exposureFailed(payload);
-            viewClientMessage(message);
         });
     }
 
     public static void viewClientMessage(String translationKey) {
-        var client = net.minecraft.client.Minecraft.getInstance();
-        if (client.player != null) client.player.sendSystemMessage(net.minecraft.network.chat.Component.translatable(translationKey));
+        net.methanium.veiled.client.hud.ClientUiState.showInteractionFeedback(
+            net.minecraft.network.chat.Component.translatable(translationKey),
+            net.methanium.veiled.config.VeiledTicks.seconds(3));
     }
 }

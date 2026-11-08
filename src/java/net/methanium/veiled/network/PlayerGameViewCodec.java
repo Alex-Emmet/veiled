@@ -185,10 +185,11 @@ public final class PlayerGameViewCodec {
         buffer.writeVarInt(value.burdeners());
         buffer.writeVarInt(value.accomplices());
         buffer.writeVarInt(value.instigators());
+        buffer.writeVarInt(value.neutrals());
     }
 
     private static RosterConfigurationView roster(RegistryFriendlyByteBuf buffer) {
-        return new RosterConfigurationView(buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt());
+        return new RosterConfigurationView(buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt());
     }
 
     private static void publicParameters(RegistryFriendlyByteBuf buffer, PublicMatchParametersView value) {
@@ -269,10 +270,12 @@ public final class PlayerGameViewCodec {
     private static void vote(RegistryFriendlyByteBuf buffer, PrivateVoteView value) {
         buffer.writeBoolean(value.yourTurn());
         buffer.writeLong(value.ticksRemaining());
+        optional(buffer, value.lockedIntent(), (buf, intent) -> buf.writeEnum(intent));
     }
 
     private static PrivateVoteView vote(RegistryFriendlyByteBuf buffer) {
-        return new PrivateVoteView(buffer.readBoolean(), buffer.readLong());
+        return new PrivateVoteView(buffer.readBoolean(), buffer.readLong(),
+            optional(buffer, buf -> buf.readEnum(net.methanium.veiled.game.meeting.VoteIntent.class)));
     }
 
     private static void finalPlayer(RegistryFriendlyByteBuf buffer, FinalPlayerView value) {

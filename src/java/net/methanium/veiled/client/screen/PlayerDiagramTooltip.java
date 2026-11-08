@@ -63,7 +63,7 @@ final class PlayerDiagramTooltip {
         return switch (archetype) {
             case INSTIGATOR -> Component.translatable("tooltip.veiled.bad_team.instigator");
             case ACCOMPLICE -> Component.translatable("tooltip.veiled.bad_team.accomplice");
-            case VILLAGER, BURDENER -> null;
+            case VILLAGER, BURDENER, NEUTRAL -> null;
         };
     }
 

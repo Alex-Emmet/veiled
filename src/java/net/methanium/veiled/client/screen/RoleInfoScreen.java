@@ -1,6 +1,5 @@
 package net.methanium.veiled.client.screen;
 
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.ClientRosterSetupState;
 import net.methanium.veiled.network.payload.setup.SetRoleEnabledPayload;
 import net.methanium.veiled.network.view.RoleSetupEntryView;
@@ -22,6 +21,7 @@ public final class RoleInfoScreen extends VeiledSubScreen implements GameSetting
     public RoleInfoScreen(Screen back, RolePublicView role) {
         super(back, net.methanium.veiled.client.VeiledRoleText.roleName(role));
         this.role = role;
+        RoomNavigation.child(this);
     }
     @Override public boolean isPauseScreen() {
         return !(backScreen() instanceof MatchSetupOwnedScreen) && super.isPauseScreen();
@@ -33,7 +33,7 @@ public final class RoleInfoScreen extends VeiledSubScreen implements GameSetting
 
     private java.util.List<net.methanium.veiled.network.view.GameSettingEntryView> roleSettings() {
         if (ClientRosterSetupState.entry(role.id()).isEmpty()) return java.util.List.of();
-        var settings = net.methanium.veiled.client.ClientGameSettingsState.view();
+        var settings = SetupDashboardModel.get().settingsView();
         return settings == null ? java.util.List.of() : settings.settings().stream()
             .filter(entry -> net.methanium.veiled.config.GameSettingCatalog.require(entry.id()).ownerRoleId()
                 .filter(role.id()::equals).isPresent()).toList();
@@ -56,15 +56,18 @@ public final class RoleInfoScreen extends VeiledSubScreen implements GameSetting
     }
 
     private void addSetupControls() {
-        RoleSetupEntryView entry = ClientRosterSetupState.entry(role.id()).orElse(null);
+        var view = SetupDashboardModel.get().rosterView();
+        RoleSetupEntryView entry = view == null ? null : view.roles().stream().filter(e -> e.role().id().equals(role.id())).findFirst().orElse(null);
         if (entry == null) return;
-        Button toggle = Button.builder(Component.translatable(entry.enabled()
+        boolean enabled = SetupDashboardModel.get().enabled(entry);
+        Button toggle = Button.builder(Component.translatable(enabled
                 ? "screen.veiled.roster_setup.disable" : "screen.veiled.roster_setup.enable"), ignored ->
-            ClientPlayNetworking.send(new SetRoleEnabledPayload(role.id(), !entry.enabled())))
+            net.methanium.veiled.client.ClientSetupOperations.send(new SetRoleEnabledPayload(role.id(), !enabled)))
             .bounds(SetupLayout.right(width) - 104, 32, 104, 20).build();
         toggle.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable(
             entry.enabled() ? "tooltip.veiled.roster.role.disable" : "tooltip.veiled.roster.role.enable")));
         addRenderableWidget(toggle);
+        toggle.active = !SetupDashboardModel.get().busy();
     }
 
     @Override
@@ -116,12 +119,13 @@ public final class RoleInfoScreen extends VeiledSubScreen implements GameSetting
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         int top = roleSettings().isEmpty() ? 64 : 100;
-        if (event.button() == 0 && event.y() >= top && event.y() < height - 44) {
+        if (event.button() == com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT && event.y() >= top && event.y() < height - 44) {
             String term = RoleBookText.termAt(font, RoleBookText.translated(role.ability()), SetupLayout.contentWidth(width),
                 event.x() - SetupLayout.left(width), event.y() - abilityTop);
             if (term == null) term = RoleBookText.termAt(font, RoleBookText.translated(role.afterDeath()), SetupLayout.contentWidth(width),
                 event.x() - SetupLayout.left(width), event.y() - afterDeathTop);
             if (term != null && minecraft.player != null) {
+                if (RoomNavigation.required()) { RoomNavigation.openTerm(term); return true; }
                 var book = new BookAndLetterScreen(minecraft.player, this);
                 minecraft.gui.setScreen(book);
                 book.openTerm(term);

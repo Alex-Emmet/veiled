@@ -22,6 +22,10 @@ import net.methanium.veiled.acoustic.AcousticTopology;
 import net.methanium.veiled.acoustic.access.MatchPortalGeometryValidator;
 
 public final class MinecraftWorldHost implements WorldHost {
+    @Override public WorldLocation waitingAnchor() {
+        return net.methanium.veiled.server.hosting.HostedServerContexts.get(server) == null ? lobby()
+            : new WorldLocation(server.overworld(), net.methanium.veiled.server.hosting.ManagedHostBootstrap.ANCHOR);
+    }
     private final WorldIoExecutor artifactIo = new WorldIoExecutor("Veiled-Artifact-IO", 64);
     private final MinecraftServer server;
     private final DynamicDimensionBackend backend;
@@ -755,9 +759,10 @@ public final class MinecraftWorldHost implements WorldHost {
         if (residency != null) residency.cancel();
         net.methanium.veiled.acoustic.AcousticRuntime.release(runtimeMap.level());
         backend.deleteWorld(lease.id());
-        leases.remove(lease.id(), lease);
         net.methanium.veiled.map.EditorWorldMutationTracker.runtimeReleased(runtimeMap);
         if (lease.purpose() == WorldPurpose.EDIT) templateEditors.remove(lease.templateId(), lease.owner());
+        // Keep the lease until all release bookkeeping succeeds. Backend deletion is retryable.
+        leases.remove(lease.id(), lease);
     }
 
     @Override

@@ -23,9 +23,25 @@ final class LetterModelFactory {
     }
 
     static List<LetterModel> build(BookReferenceView reference, PlayerGameView game, GameResultView matchResult) {
+        return build(reference, game, matchResult, reference, null);
+    }
+
+    static List<LetterModel> build(BookReferenceView reference, PlayerGameView game, GameResultView matchResult,
+            BookReferenceView resultReference, net.methanium.veiled.network.view.PublicMatchSettingsView settings) {
+        return build(reference, game, matchResult, resultReference, settings, null, null);
+    }
+
+    static List<LetterModel> build(BookReferenceView reference, PlayerGameView game, GameResultView matchResult,
+            BookReferenceView resultReference, net.methanium.veiled.network.view.PublicMatchSettingsView settings,
+            net.methanium.veiled.network.view.ReferenceKey key,
+            net.methanium.veiled.network.view.PublicReferenceDocument resultDocument) {
         List<LetterModel> result = new ArrayList<>();
         if (game != null) result.add(roleLetter(reference, game));
-        result.add(rosterLetter(reference, game));
+        var roster = rosterLetter(reference, game);
+        result.add(roster);
+        if (key != null) result.add(rulesLetter(key, settings, LetterKind.RULES));
+        if (resultDocument != null && matchResult != null && !resultDocument.key().equals(key))
+            result.add(rulesLetter(resultDocument.key(), resultDocument.content().settings(), LetterKind.RESULT_RULES));
         if (game != null && !game.publicDeclarations().isEmpty()) {
             var announcements = game.publicDeclarations().stream()
                 .filter(declaration -> !declaration.titleTranslationKey().equals("splash.veiled.hydra_revealed.title")).toList();
@@ -85,8 +101,27 @@ final class LetterModelFactory {
                     Component.translatable("ability.veiled.hydra_consensus.name")));
             }
         }
-        if (matchResult != null) result.add(summaryLetter(reference, matchResult));
+        if (matchResult != null && resultReference != null) result.add(summaryLetter(resultReference, matchResult));
         return List.copyOf(result);
+    }
+
+    private static LetterModel rulesLetter(net.methanium.veiled.network.view.ReferenceKey key,
+            net.methanium.veiled.network.view.PublicMatchSettingsView settings, LetterKind kind) {
+        var paragraphs = new ArrayList<LetterParagraph>();
+        if (settings == null) paragraphs.add(new LetterParagraph(List.of(LetterSpan.text(
+            Component.translatable("letter.veiled.rules.unresolved")))));
+        else {
+            net.methanium.veiled.config.GameSettingSection previous = null;
+            for (var entry : settings.entries()) {
+                var section = net.methanium.veiled.config.GameSettingCatalog.require(entry.settingId()).section();
+                if (section != previous) paragraphs.add(new LetterParagraph(List.of(LetterSpan.text(
+                    Component.translatable("screen.veiled.setup.section." + section.name().toLowerCase(java.util.Locale.ROOT))))));
+                previous = section;
+                paragraphs.add(new LetterParagraph(List.of(LetterSpan.text(Component.translatable("setting.veiled."
+                    + GameSettingText.snakeCase(entry.settingId())).append(": ").append(entry.effectiveValue())))));
+            }
+        }
+        return new LetterModel(key.roomEpoch() + ":" + key.matchId() + ":rules", kind, paragraphs);
     }
 
     private static void addKnowledgeLetter(List<LetterModel> output, BookReferenceView reference,
@@ -125,7 +160,7 @@ final class LetterModelFactory {
             String key = switch (archetype) {
                 case INSTIGATOR -> "letter.veiled.role.bad_team.instigator";
                 case ACCOMPLICE -> "letter.veiled.role.bad_team.accomplice";
-                case VILLAGER, BURDENER -> throw new IllegalStateException(
+                case VILLAGER, BURDENER, NEUTRAL -> throw new IllegalStateException(
                     "Bad-team member projected with non-Evil archetype " + archetype);
             };
             var players = teammates.stream().filter(member -> member.archetype() == archetype)
@@ -217,10 +252,11 @@ final class LetterModelFactory {
         var counts = reference.baseRoster();
         paragraphs.add(LetterTextTemplate.translated("letter.veiled.roster.summary", Map.of(
             "villagers", LetterText.rosterCount("villager", counts.villagers()), "burdeners", LetterText.rosterCount("burdener", counts.burdeners()),
-            "accomplices", LetterText.rosterCount("accomplice", counts.accomplices()), "instigators", LetterText.rosterCount("instigator", counts.instigators()))));
+            "accomplices", LetterText.rosterCount("accomplice", counts.accomplices()), "instigators", LetterText.rosterCount("instigator", counts.instigators()),
+            "neutrals", LetterText.rosterCount("neutral", counts.neutrals()))));
         Set<String> available = Set.copyOf(reference.availableRoleIds());
         Set<String> guaranteed = Set.copyOf(reference.guaranteedRoleIds());
-        for (String archetype : List.of("villager", "burdener", "accomplice", "instigator")) {
+        for (String archetype : List.of("villager", "burdener", "accomplice", "instigator", "neutral")) {
             var archetypeRoles = reference.roles().stream().filter(role -> available.contains(role.id())
                 && role.archetype().equalsIgnoreCase(archetype)).toList();
             var required = archetypeRoles.stream().filter(role -> guaranteed.contains(role.id())).toList();

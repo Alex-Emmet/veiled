@@ -20,7 +20,7 @@ final class SetupIssueNavigation {
         switch (issue.destination()) {
             case ROLES -> client.gui.setScreen(new RosterSetupScreen(back));
             case PARTICIPANTS, MAP_SELECTION, PRESET_SELECTION -> {
-                var root = back instanceof MatchSetupScreen setup ? setup : new MatchSetupScreen();
+                var root = back instanceof SetupDashboardScreen setup ? setup : new SetupDashboardScreen();
                 client.gui.setScreen(root);
                 if (issue.destination() == net.methanium.veiled.network.view.SetupIssueDestination.PARTICIPANTS) root.showParticipants();
                 else if (issue.destination() == net.methanium.veiled.network.view.SetupIssueDestination.PRESET_SELECTION) root.showPresets();

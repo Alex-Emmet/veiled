@@ -24,7 +24,6 @@ final class MatchCommands {
                 var source = context.getSource();
                 var player = source.getPlayerOrException();
                 var manager = manager(source);
-                manager.sendSetupSnapshot(player);
                 net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
                     new net.methanium.veiled.network.payload.setup.MatchSetupPayload(manager.matchSetupView(), true));
             })));
@@ -126,7 +125,7 @@ final class MatchCommands {
         CommandOutput.sendTranslated(source, "command.veiled.roster.source", manager.waitingConfig().roster().sourcePresetId() == null
             ? net.minecraft.network.chat.Component.translatable("screen.veiled.roster_setup.custom") : manager.waitingConfig().roster().sourcePresetId());
         var counts = manager.waitingConfig().roster().configuration().publicCounts();
-        CommandOutput.sendTranslated(source, "command.veiled.roster.counts", counts.villagers(), counts.burdeners(), counts.accomplices(), counts.instigators());
+        CommandOutput.sendTranslated(source, "command.veiled.roster.counts", counts.villagers(), counts.burdeners(), counts.accomplices(), counts.instigators(), counts.neutrals());
         MapDefinition selected = manager.waitingConfig().mapId() == null ? null
             : manager.maps().get(manager.waitingConfig().mapId());
         CommandOutput.sendTranslated(source, "command.veiled.match.map", selected == null

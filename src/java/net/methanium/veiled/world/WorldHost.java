@@ -8,6 +8,7 @@ import net.methanium.veiled.map.PositionRegion;
 import net.methanium.veiled.game.MatchId;
 
 public interface WorldHost {
+    default WorldLocation waitingAnchor() { return lobby(); }
     default <T> CompletableFuture<T> submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage stage,
             java.util.concurrent.Callable<T> operation) {
         try { return CompletableFuture.completedFuture(operation.call()); }
@@ -41,7 +42,7 @@ public interface WorldHost {
             new DynamicWorldDiagnostics(0, 0, 0, 0, 0, java.util.List.of()));
     }
     WorldLocation lobby();
-    default WorldLocation recoveryLocation() { return lobby(); }
+    default WorldLocation recoveryLocation() { return waitingAnchor(); }
     default void leaveScene(net.minecraft.server.level.ServerPlayer player) {}
     default void enterLobby(net.minecraft.server.level.ServerPlayer player) {
         net.methanium.veiled.server.PlayerSafetyPolicy.enforce(player);

@@ -1,6 +1,8 @@
 package net.methanium.veiled.client;
 
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.methanium.veiled.game.MatchPhase;
+import net.methanium.veiled.game.item.ItemKind;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
@@ -22,11 +24,11 @@ public final class ClientPortalInteraction {
             var rule = ClientPortalPolicyState.door(lower);
             if (rule == null) return InteractionResult.PASS;
             if (policy.nightLocked()) return deny(player, "message.veiled.portal.night_locked");
+            if (policy.administratorBypass()) return InteractionResult.PASS;
             var kind = net.methanium.veiled.item.VeiledItems.kind(player.getItemInHand(hand).getItem());
-            if (kind == net.methanium.veiled.game.item.ItemKind.CROWBAR
-                    || kind == net.methanium.veiled.game.item.ItemKind.LOCKPICK
-                    || kind == net.methanium.veiled.game.item.ItemKind.LANTERN)
+            if (kind == ItemKind.CROWBAR || kind == ItemKind.LOCKPICK || kind == ItemKind.LANTERN)
                 return InteractionResult.SUCCESS;
+            if (policy.phase() != MatchPhase.FREE_DAY) return InteractionResult.PASS;
             if (!ClientPortalPolicyState.mayUse(player, rule, level.getBlockState(lower)))
                 return deny(player, "message.veiled.portal.access_denied");
             return InteractionResult.SUCCESS;

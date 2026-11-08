@@ -200,8 +200,11 @@ class ShopServiceTest {
         var order = systems.shop().placeOrder(player, UUID.randomUUID(), selected.productId(), offerDay, true, selected.displayedPrice());
         var settlement = systems.shop().settleMorning(offerDay + 1);
         var item = systems.fulfillment().prepare(settlement.deliveries().getFirst(), 20);
+        var retried = systems.fulfillment().prepare(settlement.deliveries().getFirst(), 21);
         assertEquals(selected.productId(), order.productId());
         assertEquals(config.products().get(selected.productId()).definitionId(), item.definitionId());
+        assertEquals(item.id(), retried.id());
+        assertEquals(1, systems.items().snapshot().size());
     }
 
     private static WalletService wallets(int balance, UUID... players) {

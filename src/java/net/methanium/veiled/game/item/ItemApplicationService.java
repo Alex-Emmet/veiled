@@ -428,10 +428,14 @@ public final class ItemApplicationService {
         if (photography != null) photography.cancelExposure(actor, exposureId);
     }
 
-    public void cancelExposureRequest(UUID actor, UUID requestId) {
-        if (photography == null) return;
+    public PendingExposure cancelExposureRequest(UUID actor, UUID requestId) {
+        if (photography == null) return null;
         PendingExposure exposure = requestedExposures.get(new RequestKey(actor, requestId));
-        if (exposure != null) photography.cancelExposure(actor, exposure.exposureId());
+        if (exposure != null && photography.exposure(exposure.exposureId()).status()
+                == net.methanium.veiled.game.photography.ExposureStatus.RESERVED) {
+            photography.cancelExposure(actor, exposure.exposureId());
+        }
+        return exposure;
     }
 
     public void recordCaptureMetadata(UUID exposureId, String dimension, double x, double y, double z,

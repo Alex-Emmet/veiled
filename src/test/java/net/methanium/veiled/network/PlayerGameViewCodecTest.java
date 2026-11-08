@@ -43,7 +43,7 @@ class PlayerGameViewCodecTest {
                     .withExclusions(List.of(new net.methanium.veiled.game.ability.TargetExclusion(nominee,
                         "tooltip.veiled.target.exorcist_previous"))), List.of(nominee)), earlyEnd,
                 new TableLayoutView(8, 2), new MeetingPublicView(MeetingState.DISCUSSION, null, List.of(nominee), 852, 0),
-                new PrivateVoteView(false, 0), new ClientTimingView(60, 20),
+                PrivateVoteView.inactive(), new ClientTimingView(60, 20),
                 new GameResultView("GOOD", "test", "test", List.of(), List.of(
                     new net.methanium.veiled.game.presentation.PublicDeathAnnouncement("splash.veiled.public_death.single", "Alice")), List.of(
                     new net.methanium.veiled.game.presentation.PublicDeclaration(1, 3, "heretic", "", "role.veiled.monk"))),

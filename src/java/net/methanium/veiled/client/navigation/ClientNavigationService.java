@@ -6,6 +6,8 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.methanium.veiled.client.ClientGameState;
 import net.methanium.veiled.client.NavigationPathRenderer;
+import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
+import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
 import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.map.PositionKind;
 import net.methanium.veiled.map.PositionRegion;
@@ -229,6 +231,7 @@ public final class ClientNavigationService {
                 net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_SEARCH_FAILURES, 1);
             route = NavigationRoute.EMPTY; routePlan = null; retryAt = tick + 40; NavigationPathRenderer.clear();
             net.methanium.veiled.Veiled.LOGGER.warn("Navigation search failed", failure);
+            ClientDiagnostics.error(DiagnosticFailurePoint.NAVIGATION_SEARCH, failure);
         });
     }
     private static double segmentDistance(Vec3 point, Vec3 a, Vec3 b) {

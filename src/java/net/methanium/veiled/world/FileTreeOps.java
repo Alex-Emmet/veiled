@@ -12,10 +12,10 @@ import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
 
-final class FileTreeOps {
+public final class FileTreeOps {
     private FileTreeOps() {}
 
-    static void copyTree(Path source, Path target, BooleanSupplier cancelled) throws IOException {
+    public static void copyTree(Path source, Path target, BooleanSupplier cancelled) throws IOException {
         Files.walkFileTree(source, new SimpleFileVisitor<>() {
             @Override public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) throws IOException {
                 checkCancelled(cancelled);
@@ -32,7 +32,7 @@ final class FileTreeOps {
         });
     }
 
-    static void deleteTree(Path root) throws IOException {
+    public static void deleteTree(Path root) throws IOException {
         if (!Files.exists(root)) return;
         Files.walkFileTree(root, new SimpleFileVisitor<>() {
             @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {

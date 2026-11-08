@@ -18,6 +18,158 @@ import net.methanium.veiled.network.view.MatchSetupIssueView;
 import net.minecraft.gametest.framework.GameTestHelper;
 
 public final class MatchSetupGameTests {
+    @GameTest public void fullPresetCommitsOnceAndSessionReferenceUsesItsSnapshot(GameTestHelper helper) throws Exception {
+        var manager = ServerRuntime.get(helper.getLevel().getServer());
+        var previous = manager.waitingConfig();
+        var originalActive = manager.startup.activeMatch;
+        var existingParticipants = manager.waitingPlayerStatuses();
+        net.methanium.veiled.acoustic.AcousticRuntime acoustics = null;
+        var path = FabricLoader.getInstance().getConfigDir().resolve("veiled/waiting.json");
+        byte[] original = Files.exists(path) ? Files.readAllBytes(path) : null;
+        var participants = java.util.stream.IntStream.range(0, 8).mapToObj(i -> UUID.randomUUID()).toList();
+        String id = "preset_snapshot_" + UUID.randomUUID().toString().replace("-", "");
+        var origin = new PositionRegion(0, 80, 0, 0, 0, 1);
+        var slots = participants.stream().map(player -> new net.methanium.veiled.map.PlayerSlot(origin, origin)).toList();
+        var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id, new CircularPlayArea(0, 0, 3),
+            new VerticalPlayBounds(70, 90), origin, slots, List.of(origin), GameConfigs.standard(), 1, origin);
+        manager.maps().save(map);
+        try {
+            for (var player : existingParticipants) manager.waitingRoster.setState(player.playerId(), player.name(), JoinState.EXPLICIT_NO);
+            for (var player : participants) manager.waitingRoster.setState(player, "PresetProbe", JoinState.EXPLICIT_YES);
+            manager.configuration.replaceWaitingConfigForTest(new WaitingConfig(id, previous.roster(), GameConfigOverrides.none()));
+            manager.applyPreset("auto_standard", 8);
+            var first = manager.waitingConfig().roster().configuration();
+            var overrides = net.methanium.veiled.config.GameConfigOverridesEditor.set(GameConfigOverrides.none(), GameSettingKey.FREE_DAY_TICKS, "7m");
+            long before = manager.configuration.waitingConfigRevision();
+            manager.configuration.applyMatchPreset(new net.methanium.veiled.config.MatchPreset("quick", "auto_accomplice_heavy", null, overrides));
+            var snapshot = manager.waitingConfig();
+            helper.assertTrue(manager.configuration.waitingConfigRevision() == before + 1, "A full preset must commit exactly once");
+            helper.assertTrue(id.equals(snapshot.mapId()), "A null preset map must preserve the selected map");
+            helper.assertFalse(first.equals(snapshot.roster().configuration()), "Fixture presets must differ");
+            helper.assertTrue(snapshot.equals(ConfigStore.loadWaitingConfig()), "Full preset must persist atomically");
+            manager.applyPreset("auto_standard", 8);
+            helper.assertTrue(manager.waitingConfig().gameOverrides().equals(overrides), "Roster-only presets must preserve overrides");
+            var roster = snapshot.roster().configuration();
+            var effective = manager.configuration.resolveGameConfig(map, snapshot.gameOverrides());
+            var runtime = new net.methanium.veiled.map.RuntimeMap(map, id, manager.worldHost.lobby().level(), net.methanium.veiled.world.WorldPurpose.MATCH);
+            var grid = new net.methanium.veiled.acoustic.AcousticGrid(0, 0, 0, 0, 0, 0);
+            var rooms = new net.methanium.veiled.acoustic.NightRoomIndexBuilder(grid);
+            rooms.step(1);
+            var topology = new net.methanium.veiled.acoustic.AcousticTopology(grid, rooms.finish(), List.of(), List.of());
+            acoustics = new net.methanium.veiled.acoustic.AcousticRuntime(runtime.level(), topology);
+            var prepared = new net.methanium.veiled.world.PreparedMatchRuntime(runtime,
+                acoustics,
+                new net.methanium.veiled.position.RuntimePositionPlan(java.util.Map.of()));
+            var session = manager.sessions.create(net.methanium.veiled.game.MatchId.create(), effective, roster, participants,
+                java.util.Set.of(), java.util.Map.of(), prepared,
+                new net.methanium.veiled.game.role.RoleRoster(java.util.Map.of(), List.of(), roster.publicCounts()),
+                net.methanium.veiled.game.setup.MatchSetupPlan.empty(), 1);
+            manager.startup.activeMatch = new MatchStartupCoordinator.ActiveMatch(session, prepared);
+            var reference = manager.configuration.bookReferenceView();
+            helper.assertTrue(session.rosterConfiguration().equals(roster), "Session must retain the captured roster");
+            helper.assertTrue(session.config().equals(effective), "Session must retain resolved preset settings");
+            helper.assertTrue(reference.baseRoster().accomplices() == roster.publicCounts().accomplices(), "Book must use the session, not waiting roster");
+            helper.assertTrue(java.util.Set.copyOf(reference.availableRoleIds()).equals(roster.possibleRoleIds()), "Book must use the captured possible-role set");
+            var settings = net.methanium.veiled.network.PublicMatchSettingsProjector.project(session);
+            helper.assertTrue(settings.matchId().equals(session.matchId().value()), "Settings must identify their match");
+            helper.assertTrue(settings.entries().stream().anyMatch(entry -> entry.settingId().equals("freeDayTicks")
+                && entry.effectiveValue().equals(GameSettingKey.FREE_DAY_TICKS.format(effective.freeDayTicks()))), "Letter must use effective session timing");
+        } finally {
+            manager.startup.activeMatch = originalActive;
+            if (acoustics != null) acoustics.release();
+            manager.configuration.replaceWaitingConfigForTest(previous);
+            manager.configuration.markBookReferenceDirty();
+            for (var player : participants) manager.waitingRoster.setState(player, "PresetProbe", JoinState.UNDECIDED);
+            for (var player : existingParticipants) manager.waitingRoster.setState(player.playerId(), player.name(), player.state());
+            if (original == null) Files.deleteIfExists(path); else Files.write(path, original);
+            manager.maps().delete(id);
+        }
+        helper.succeed();
+    }
+    @GameTest public void lifecycleRetriesTheSameRevisionAfterOneRecipientsSendFails(GameTestHelper helper) throws Exception {
+        var server = helper.getLevel().getServer();
+        var manager = ServerRuntime.get(server);
+        var first = ObserverTestMatch.player(manager, "LifecycleFirst");
+        var second = ObserverTestMatch.player(manager, "LifecycleSecond");
+        var sender = manager.packetSender;
+        var previousMatch = manager.lifecycleMatchId();
+        var firstAttempts = new java.util.concurrent.atomic.AtomicInteger();
+        var received = new java.util.HashMap<UUID, net.methanium.veiled.network.payload.match.MatchLifecyclePayload>();
+        manager.packetSender = (player, payload) -> {
+            if (!(payload instanceof net.methanium.veiled.network.payload.match.MatchLifecyclePayload lifecycle)) return;
+            if (player == first && firstAttempts.incrementAndGet() == 1) throw new IllegalStateException("Injected lifecycle send failure");
+            received.put(player.getUUID(), lifecycle);
+        };
+        try {
+            var matchId = UUID.randomUUID();
+            manager.publishLifecycle(net.methanium.veiled.network.payload.match.MatchClientLifecycle.ACTIVE, matchId);
+            helper.assertTrue(received.containsKey(second.getUUID()), "One failed recipient must not block another");
+            helper.assertFalse(received.containsKey(first.getUUID()), "First send must fail");
+            long revision = received.get(second.getUUID()).revision();
+            var lastBroadcast = GameManager.class.getDeclaredField("lastLifecycleBroadcastTick");
+            lastBroadcast.setAccessible(true);
+            lastBroadcast.setLong(manager, Long.MIN_VALUE);
+            manager.publishLifecycle(net.methanium.veiled.network.payload.match.MatchClientLifecycle.ACTIVE, matchId);
+            helper.assertTrue(received.get(first.getUUID()).revision() == revision, "Retry must resend the authoritative revision");
+            helper.assertTrue(received.get(second.getUUID()).revision() == revision, "Resending must not create a state change");
+        } finally {
+            manager.packetSender = sender;
+            manager.publishLifecycle(net.methanium.veiled.network.payload.match.MatchClientLifecycle.WAITING, previousMatch);
+            server.getPlayerList().remove(first);
+            server.getPlayerList().remove(second);
+        }
+        helper.succeed();
+    }
+    @GameTest public void commitsSurvivePublicationFailureAndSnapshotRevisionIsStable(GameTestHelper helper) throws Exception {
+        var server = helper.getLevel().getServer();
+        var manager = ServerRuntime.get(server);
+        var previous = manager.waitingConfig();
+        var sender = manager.packetSender;
+        var path = FabricLoader.getInstance().getConfigDir().resolve("veiled/waiting.json");
+        byte[] original = Files.exists(path) ? Files.readAllBytes(path) : null;
+        var player = ObserverTestMatch.player(manager, "SetupRetry");
+        server.getPlayerList().op(new net.minecraft.server.players.NameAndId(player.getGameProfile()),
+            java.util.Optional.of(net.minecraft.server.permissions.LevelBasedPermissionSet.MODERATOR), java.util.Optional.empty());
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        var delivered = new java.util.ArrayList<net.minecraft.network.protocol.common.custom.CustomPacketPayload>();
+        manager.packetSender = (recipient, payload) -> {
+            if (recipient == player && attempts.incrementAndGet() == 1) throw new IllegalStateException("Injected packet failure");
+            delivered.add(payload);
+        };
+        try {
+            manager.configuration.replaceWaitingConfigForTest(new WaitingConfig(null, previous.roster(), GameConfigOverrides.none()));
+            manager.applyPreset("auto_standard", 5);
+            var expected = manager.waitingConfig();
+            helper.assertTrue(attempts.get() == 0, "Configuration commits must not send packets");
+            helper.assertTrue(expected.equals(ConfigStore.loadWaitingConfig()), "Committed memory and persistence must agree");
+            var snapshot = manager.configuration.setupSnapshot(UUID.randomUUID());
+            var repeated = manager.configuration.setupSnapshot(UUID.randomUUID());
+            helper.assertTrue(snapshot.revision() == repeated.revision(), "Unchanged snapshots must retain their revision");
+            manager.configuration.publishPendingConfiguration(server.getTickCount());
+            helper.assertTrue(expected.equals(manager.waitingConfig()), "Publication failure must not revert a commit");
+            helper.assertTrue(expected.equals(ConfigStore.loadWaitingConfig()), "Publication failure must not revert persistence");
+            manager.configuration.publishPendingConfiguration(server.getTickCount() + 100);
+            helper.assertTrue(attempts.get() > 1, "Publication failure must remain retryable");
+            helper.assertTrue(delivered.stream().anyMatch(payload -> payload instanceof net.methanium.veiled.network.payload.setup.SetupSnapshotPayload complete
+                && complete.revision() == snapshot.revision()), "Reconciliation must send the committed atomic snapshot");
+            try {
+                manager.startGame(player.getUUID(), snapshot.revision() - 1);
+                throw new AssertionError("Stale setup revision was accepted");
+            } catch (GameRuleException expectedFailure) { }
+            var full = new net.methanium.veiled.config.MatchPreset("invalid", "auto_standard", "missing-map", GameConfigOverrides.none());
+            try {
+                manager.configuration.applyMatchPreset(full);
+                throw new AssertionError("Invalid full preset was committed");
+            } catch (IllegalArgumentException | IllegalStateException expectedFailure) { }
+            helper.assertTrue(expected.equals(manager.waitingConfig()), "Invalid full presets must leave the entire config unchanged");
+        } finally {
+            manager.packetSender = sender;
+            manager.configuration.replaceWaitingConfigForTest(previous);
+            if (original == null) Files.deleteIfExists(path); else Files.write(path, original);
+            server.getPlayerList().remove(player);
+        }
+        helper.succeed();
+    }
     @GameTest public void compatibilityCacheTracksEffectiveRulesMapsAndRolePools(GameTestHelper helper) throws Exception {
         var manager = ServerRuntime.get(helper.getLevel().getServer());
         var previous = manager.waitingConfig();
@@ -41,7 +193,7 @@ public final class MatchSetupGameTests {
         var configuration = new net.methanium.veiled.game.role.RosterConfiguration(
             new net.methanium.veiled.game.role.RosterCounts(3, 0, 0, 1), pool);
         try {
-            manager.configuration.waitingConfig = new WaitingConfig(null, previous.roster(), GameConfigOverrides.none());
+            manager.configuration.replaceWaitingConfigForTest(new WaitingConfig(null, previous.roster(), GameConfigOverrides.none()));
             helper.assertFalse(hasExorcistWarning(manager.configuration.roleSynergyIssues(configuration, 4)),
                 "Without a map, rule-dependent analysis must remain unresolved");
             manager.selectMap(id, true);
@@ -68,7 +220,7 @@ public final class MatchSetupGameTests {
             var changed = new net.methanium.veiled.game.role.RosterConfiguration(configuration.publicCounts(), changedPool);
             helper.assertTrue(hasExorcistWarning(manager.configuration.roleSynergyIssues(changed, 4)), "Role-pool changes must not reuse previous findings");
         } finally {
-            manager.configuration.waitingConfig = previous;
+            manager.configuration.replaceWaitingConfigForTest(previous);
             if (existed) Files.write(path, original); else Files.deleteIfExists(path);
             manager.maps().delete(id);
             manager.maps().delete(other.id());
@@ -99,7 +251,7 @@ public final class MatchSetupGameTests {
             map.playArea(), map.verticalBounds(), origin, map.playerSlots(), map.executionPositions(), defaults.build(), 1, origin);
         manager.maps().save(other);
         try {
-            manager.configuration.waitingConfig = new WaitingConfig(id, previous.roster(), GameConfigOverrides.none());
+            manager.configuration.replaceWaitingConfigForTest(new WaitingConfig(id, previous.roster(), GameConfigOverrides.none()));
             manager.setGameOverride(GameSettingKey.FREE_DAY_TICKS, "7m");
             manager.selectMap(id, false);
             helper.assertTrue(GameSettingKey.FREE_DAY_TICKS.overrideValue(manager.waitingConfig().gameOverrides()) != null,
@@ -153,7 +305,7 @@ public final class MatchSetupGameTests {
             manager.selectMap(other.id(), true);
             helper.assertTrue(manager.waitingConfig().mapId().equals(other.id()), "Discarding overrides must allow valid new map defaults");
         } finally {
-            manager.configuration.waitingConfig = previous;
+            manager.configuration.replaceWaitingConfigForTest(previous);
             if (existed) Files.write(path, originalFile); else Files.deleteIfExists(path);
             manager.maps().delete(id);
             manager.maps().delete(other.id());
@@ -234,7 +386,7 @@ public final class MatchSetupGameTests {
             helper.assertTrue(manager.matchSetupView().roster().playerCount() == before.roster().playerCount() - 1,
                 "Participant count change must refresh the projected roster");
         } finally {
-            manager.configuration.waitingConfig = previous;
+            manager.configuration.replaceWaitingConfigForTest(previous);
             manager.waitingRoster.setState(first, "SetupFirst", JoinState.UNDECIDED);
             manager.waitingRoster.setState(second, "SetupSecond", JoinState.UNDECIDED);
         }
@@ -248,7 +400,7 @@ public final class MatchSetupGameTests {
         boolean existed = Files.exists(path);
         byte[] original = existed ? Files.readAllBytes(path) : null;
         try {
-            manager.configuration.waitingConfig = new WaitingConfig(null, manager.rosterEditor.applyPreset("auto_standard", 5), GameConfigOverrides.none());
+            manager.configuration.replaceWaitingConfigForTest(new WaitingConfig(null, manager.rosterEditor.applyPreset("auto_standard", 5), GameConfigOverrides.none()));
             manager.configuration.onParticipantCountChanged(5, 6);
             helper.assertTrue(manager.waitingConfig().roster().configuration().publicCounts().total() == 6, "Untouched preset must adapt to supported counts");
             helper.assertTrue(ConfigStore.loadWaitingConfig().roster().automaticallyAdapt(), "Automatic adaptation policy must persist");
@@ -261,7 +413,7 @@ public final class MatchSetupGameTests {
             manager.configuration.onParticipantCountChanged(6, 7);
             helper.assertTrue(manager.waitingConfig().equals(customized), "Participant changes must not replace manual edits");
         } finally {
-            manager.configuration.waitingConfig = previous;
+            manager.configuration.replaceWaitingConfigForTest(previous);
             if (existed) Files.write(path, original); else Files.deleteIfExists(path);
         }
         helper.succeed();

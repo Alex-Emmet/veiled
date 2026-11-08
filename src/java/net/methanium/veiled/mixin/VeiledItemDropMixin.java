@@ -16,6 +16,7 @@ public abstract class VeiledItemDropMixin {
     private void veiled$dropSelectedMatchItem(boolean entireStack, org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
         ServerPlayer player = (ServerPlayer) (Object) this;
         var manager = ServerRuntime.find(player.level().getServer());
+        if (manager != null && manager.privateWaitingRestricted(player)) { ci.cancel(); return; }
         if (manager == null || !manager.isActiveMatchLevel(player.level())) return;
         new GroundItemInteractionService().dropSelected(player, entireStack);
         ci.cancel();
@@ -27,6 +28,7 @@ public abstract class VeiledItemDropMixin {
             CallbackInfoReturnable<ItemEntity> cir) {
         ServerPlayer player = (ServerPlayer) (Object) this;
         var manager = ServerRuntime.find(player.level().getServer());
+        if (manager != null && manager.privateWaitingRestricted(player)) { cir.setReturnValue(null); return; }
         if (manager == null || !manager.isActiveMatchLevel(player.level())) return;
         if (net.methanium.veiled.item.VeiledItems.kind(stack.getItem()) != null
                 || stack.has(net.methanium.veiled.item.VeiledItems.ITEM_INSTANCE)) cir.setReturnValue(null);

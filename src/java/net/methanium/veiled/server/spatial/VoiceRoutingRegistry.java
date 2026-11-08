@@ -26,6 +26,7 @@ public final class VoiceRoutingRegistry implements AutoCloseable {
     private final Map<SpatialContextId, Lease> owners = new HashMap<>();
     private final Map<SpatialContextId, Contribution> contributions = new HashMap<>();
     private Set<UUID> muted = Set.of();
+    private net.methanium.veiled.voice.RoomVoiceRoutingSnapshot room = net.methanium.veiled.voice.RoomVoiceRoutingSnapshot.publicLobby();
     private long epoch;
     private boolean closed;
     private SpatialVoiceSnapshot published;
@@ -94,6 +95,7 @@ public final class VoiceRoutingRegistry implements AutoCloseable {
         if (connections.remove(player) != null) publish();
     }
     public void mute(Set<UUID> values) { requireThread(); muted = Set.copyOf(values); publish(); }
+    public void room(net.methanium.veiled.voice.RoomVoiceRoutingSnapshot value) { requireThread(); room = Objects.requireNonNull(value); publish(); }
 
     public VoiceAudience synchronize(SpatialContextId id, Collection<ServerPlayer> players,
             Collection<ServerPlayer> observers, Collection<ServerPlayer> administrators) {
@@ -117,7 +119,7 @@ public final class VoiceRoutingRegistry implements AutoCloseable {
         return new VoiceAudience(List.copyOf(players), List.copyOf(observers), List.copyOf(administrators), epochs);
     }
 
-    public SpatialVoiceSnapshot snapshot() { return new SpatialVoiceSnapshot(serverId, connections, contributions, muted); }
+    public SpatialVoiceSnapshot snapshot() { return new SpatialVoiceSnapshot(serverId, connections, contributions, muted, room); }
     private void publish() {
         if (closed) return;
         var next = snapshot();

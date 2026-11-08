@@ -9,7 +9,10 @@ import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
 import net.methanium.veiled.client.voice.geometry.*;
+import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
+import net.methanium.veiled.debug.client.DiagnosticStage;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -180,12 +183,27 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
             return;
         }
         long started = System.nanoTime();
-        boolean complete = capture.capture(level, settings.captureCellsPerTick());
-        captureNanos = System.nanoTime() - started;
+        int cellsBefore = capture.capturedCells();
+        long captureStarted = ClientDiagnostics.start();
+        boolean complete;
+        try {
+            complete = capture.capture(level, settings.captureCellsPerTick());
+            captureNanos = System.nanoTime() - started;
+        } finally {
+            ClientDiagnostics.finish(DiagnosticStage.VOICE_CAPTURE, captureStarted,
+                capture.capturedCells() - cellsBefore);
+        }
         if (!complete) return;
         var previous = cache.get(capturingSpeaker);
+        VoiceGeometrySnapshot snapshot;
+        long finalizeStarted = ClientDiagnostics.start();
+        try {
+            snapshot = capture.finish(revision);
+        } finally {
+            ClientDiagnostics.finish(DiagnosticStage.VOICE_FINALIZE, finalizeStarted, capture.capturedCells());
+        }
         var request = new Request(capturingSpeaker, generation, revision, capturedSource, capturedListener,
-            capture.finish(revision), previous == null ? null : previous.result().path());
+            snapshot, previous == null ? null : previous.result().path());
         captureNanos = System.nanoTime() - started;
         capture = null;
         submit(request);
@@ -220,6 +238,7 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
         } catch (java.util.concurrent.ExecutionException exception) {
+            ClientDiagnostics.error(DiagnosticFailurePoint.VOICE_SOLVER, exception.getCause());
             if (pendingRequest != null) {
                 cache.remove(pendingRequest.speaker());
                 invalidation.remove(pendingRequest.speaker());
@@ -253,20 +272,30 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
     }
 
     public void chunksChanged(int x, int z) {
-        sharedGeometry.keySet().removeIf(pos -> (pos.getX() >> 4) == x && (pos.getZ() >> 4) == z);
-        boolean relevant = pendingRequest != null && pendingRequest.geometry().overlapsChunk(x, z);
-        for (UUID id : currentSpeakers) {
-            var entry = cache.get(id);
-            if (entry != null && entry.scene().overlapsChunk(x, z)) {
-                invalidation.put(id, "chunk " + x + "," + z);
+        long started = ClientDiagnostics.start();
+        long scannedCells = 0;
+        try {
+            for (var iterator = sharedGeometry.keySet().iterator(); iterator.hasNext();) {
+                var pos = iterator.next();
+                scannedCells++;
+                if ((pos.getX() >> 4) == x && (pos.getZ() >> 4) == z) iterator.remove();
+            }
+            boolean relevant = pendingRequest != null && pendingRequest.geometry().overlapsChunk(x, z);
+            for (UUID id : currentSpeakers) {
+                var entry = cache.get(id);
+                if (entry != null && entry.scene().overlapsChunk(x, z)) {
+                    invalidation.put(id, "chunk " + x + "," + z);
+                    relevant = true;
+                }
+            }
+            if (capture != null && capture.overlapsChunk(x, z)) {
+                capture = null;
                 relevant = true;
             }
+            if (relevant) revision++;
+        } finally {
+            ClientDiagnostics.finish(DiagnosticStage.VOICE_CHUNK_INVALIDATION, started, scannedCells);
         }
-        if (capture != null && capture.overlapsChunk(x, z)) {
-            capture = null;
-            relevant = true;
-        }
-        if (relevant) revision++;
     }
 
     public Map<UUID, Diagnostic> diagnostics() { return Map.copyOf(diagnostics); }

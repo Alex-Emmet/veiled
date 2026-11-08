@@ -14,9 +14,14 @@ import net.methanium.veiled.game.item.ItemService;
 import net.methanium.veiled.game.item.MatchItem;
 
 public final class MailService {
+    @FunctionalInterface
+    public interface DeliveryTransfer {
+        MatchItem deliver(UUID itemId, ItemLocation destination, long tick);
+    }
     private record Delivery(UUID itemId, UUID recipientId, UUID originId, int day) {}
     private final DocumentStore documents;
     private final ItemService items;
+    private final DeliveryTransfer deliveryTransfer;
     private final Map<UUID, List<Delivery>> queue = new HashMap<>();
     private final Map<UUID, UUID> registeredWills = new HashMap<>();
     private final Set<DeathEventId> processedDeaths = new HashSet<>();
@@ -24,8 +29,13 @@ public final class MailService {
     private final Map<Integer, List<MatchItem>> settledMorning = new HashMap<>();
 
     public MailService(DocumentStore documents, ItemService items) {
+        this(documents, items, items::moveFromSystem);
+    }
+
+    public MailService(DocumentStore documents, ItemService items, DeliveryTransfer deliveryTransfer) {
         this.documents = documents;
         this.items = items;
+        this.deliveryTransfer = deliveryTransfer;
     }
 
     public void sendLetter(UUID sender, UUID itemId, UUID recipient, int deliveryDay, long tick) {
@@ -68,20 +78,21 @@ public final class MailService {
     }
 
     public List<MatchItem> deliverMorning(int day, long tick) {
-        List<MatchItem> previous = settledMorning.get(day);
-        if (previous != null) return previous.stream().map(item -> items.require(item.id()))
-            .filter(item -> item.location() instanceof ItemLocation.Delivery).toList();
-        List<MatchItem> result = new ArrayList<>();
+        List<MatchItem> result = new ArrayList<>(settledMorning.getOrDefault(day, List.of()));
         for (var entry : queue.entrySet()) {
             List<Delivery> deliveries = entry.getValue();
             for (int i = 0; i < deliveries.size(); i++) {
                 Delivery delivery = deliveries.get(i);
                 if (delivery.day() != day) continue;
-                MatchItem item = items.require(delivery.itemId());
-                if (!(item.location() instanceof ItemLocation.Mail)) continue;
-                MatchItem moved = items.moveFromSystem(item.id(), new ItemLocation.Delivery(delivery.recipientId()), tick);
-                result.add(moved);
+                UUID deliveryItemId = delivery.itemId();
+                MatchItem item = items.require(deliveryItemId);
+                if (item.location() instanceof ItemLocation.Mail) {
+                    item = deliveryTransfer.deliver(item.id(), new ItemLocation.Delivery(delivery.recipientId()), tick);
+                }
+                if (!(item.location() instanceof ItemLocation.Delivery)) continue;
+                if (result.stream().noneMatch(existing -> existing.id().equals(deliveryItemId))) result.add(item);
                 deliveries.set(i, new Delivery(delivery.itemId(), delivery.recipientId(), delivery.originId(), -1));
+                settledMorning.put(day, List.copyOf(result));
             }
         }
         List<MatchItem> settled = List.copyOf(result);

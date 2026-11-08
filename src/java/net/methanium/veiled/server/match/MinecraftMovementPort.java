@@ -61,6 +61,19 @@ public final class MinecraftMovementPort implements PlayerMovementPort {
     public void clearValidPosition(UUID id) { lastValidPositions.remove(id); }
 
     @Override
+    public void pullTowardPosition(UUID id, PositionRegion fallback) {
+        ServerPlayer player = host.player(id);
+        if (player == null || player.level() != host.levelFor(fallback)) return;
+        Vec3 target = lastValidPositions.getOrDefault(id, new Vec3(fallback.x(), fallback.y(), fallback.z()));
+        Vec3 direction = target.subtract(player.position());
+        double distance = direction.length();
+        if (distance < 0.001) return;
+        Vec3 velocity = direction.scale(Math.min(0.35, distance * 0.25) / distance);
+        player.setDeltaMovement(velocity.x, Math.abs(direction.y) > 0.5 ? velocity.y : player.getDeltaMovement().y, velocity.z);
+        player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket(player));
+    }
+
+    @Override
     public void restoreLastValidPosition(UUID id, PositionRegion fallback) {
         ServerPlayer player = host.player(id);
         if (player == null) return;

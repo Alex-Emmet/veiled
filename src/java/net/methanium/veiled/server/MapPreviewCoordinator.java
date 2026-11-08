@@ -41,6 +41,7 @@ final class MapPreviewCoordinator {
 
     void gotoMap(UUID playerId, String id) {
         manager.requireWaiting();
+        if (manager.installedSources()) throw VeiledOperationException.translated("error.veiled.map.private_preview_unavailable");
         if (manager.mapAdmin.hasActiveSession(playerId) || manager.editorWorlds.hasPendingPreparation(playerId)) {
             throw VeiledOperationException.translated("error.veiled.map.preview_requires_closed_editor");
         }

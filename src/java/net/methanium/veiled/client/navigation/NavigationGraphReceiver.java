@@ -4,6 +4,8 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
+import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
 import net.methanium.veiled.navigation.*;
 import net.methanium.veiled.network.payload.cartography.*;
 import net.methanium.veiled.network.payload.documents.*;
@@ -105,9 +107,15 @@ public final class NavigationGraphReceiver {
                 .whenComplete((graph, failure) -> Minecraft.getInstance().execute(() -> {
                     if (requestGeneration != generation || !current(current)) return;
                     if (failure == null) install(current, graph);
-                    else net.methanium.veiled.Veiled.LOGGER.warn("Navigation artifact rejected", failure);
+                    else {
+                        net.methanium.veiled.Veiled.LOGGER.warn("Navigation artifact rejected", failure);
+                        ClientDiagnostics.error(DiagnosticFailurePoint.NAVIGATION_ARTIFACT, failure);
+                    }
                 }));
-        } catch (IllegalArgumentException failure) { transfer = null; }
+        } catch (IllegalArgumentException failure) {
+            transfer = null;
+            ClientDiagnostics.error(DiagnosticFailurePoint.NAVIGATION_ARTIFACT, failure);
+        }
     }
     private static void install(NavigationManifestPayload current, PreparedNavigationGraph graph) {
         if (!current(current)) return;

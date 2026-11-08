@@ -4,8 +4,13 @@ public record RosterCounts(
     int villagers,
     int burdeners,
     int accomplices,
-    int instigators
+    int instigators,
+    int neutrals
 ) {
+    public RosterCounts(int villagers, int burdeners, int accomplices, int instigators) {
+        this(villagers, burdeners, accomplices, instigators, 0);
+    }
+
     public int get(
         RoleArchetype archetype
     ) {
@@ -14,6 +19,7 @@ public record RosterCounts(
             case BURDENER -> burdeners;
             case ACCOMPLICE -> accomplices;
             case INSTIGATOR -> instigators;
+            case NEUTRAL -> neutrals;
         };
     }
 
@@ -21,6 +27,7 @@ public record RosterCounts(
         return villagers
             + burdeners
             + accomplices
-            + instigators;
+            + instigators
+            + neutrals;
     }
 }

@@ -3,6 +3,8 @@ package net.methanium.veiled.client.screen;
 public enum LetterKind {
     ROLE(EnvelopeSeal.YOUR_ROLE),
     ROSTER(EnvelopeSeal.ROLES),
+    RULES(EnvelopeSeal.ROLES),
+    RESULT_RULES(EnvelopeSeal.ROLES),
     INITIAL_INFORMATION(EnvelopeSeal.CHEF_INFO),
     ROLE_INFORMATION(EnvelopeSeal.EMPATH_INFO),
     PUBLIC_ANNOUNCEMENTS(EnvelopeSeal.PUBLIC_ANNOUNCEMENTS),

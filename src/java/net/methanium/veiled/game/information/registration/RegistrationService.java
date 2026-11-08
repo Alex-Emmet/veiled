@@ -40,7 +40,7 @@ public final class RegistrationService {
             registeredRole == role ? subject.effectiveTeam() : registeredRole.team(), registeredRole.archetype()));
         if (net.methanium.veiled.game.role.RoleFamilies.GOON.contains(role.id()))
             identities = List.of(new RegistrationIdentity("goon", subject.effectiveTeam(),
-                net.methanium.veiled.game.role.RoleArchetype.VILLAGER));
+                net.methanium.veiled.game.role.RoleArchetype.NEUTRAL));
         RegistrationContext context = new RegistrationContext(session, observer, subject);
         for (RoleModifierBinding<RegistrationModifier> binding : subject.role().functionalDefinition().registrationModifiers()) {
             if (!binding.active(session, subject)) continue;

@@ -18,7 +18,7 @@ public final class MatchSetupViewCodec {
         buf.writeNullable(roster.sourcePresetId(), (buffer, value) -> buffer.writeUtf(value));
         buf.writeVarInt(roster.playerCount()); buf.writeVarInt(roster.villagers());
         buf.writeVarInt(roster.burdeners()); buf.writeVarInt(roster.accomplices());
-        buf.writeVarInt(roster.instigators()); buf.writeVarInt(roster.possibleRoleCount());
+        buf.writeVarInt(roster.instigators()); buf.writeVarInt(roster.neutrals()); buf.writeVarInt(roster.possibleRoleCount());
         buf.writeBoolean(roster.valid());
         buf.writeNullable(view.selectedMapId(), (buffer, value) -> buffer.writeUtf(value));
         buf.writeVarInt(view.overrideCount()); buf.writeVarInt(view.timingOverrideCount());
@@ -45,7 +45,7 @@ public final class MatchSetupViewCodec {
         long revision = buf.readLong();
         var roster = new MatchSetupRosterView(buf.readNullable(buffer -> buffer.readUtf()),
             buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(),
-            buf.readVarInt(), buf.readBoolean());
+            buf.readVarInt(), buf.readVarInt(), buf.readBoolean());
         String selected = buf.readNullable(buffer -> buffer.readUtf());
         int total = buf.readVarInt(), timing = buf.readVarInt(), rules = buf.readVarInt(), advanced = buf.readVarInt();
         int role = buf.readVarInt();

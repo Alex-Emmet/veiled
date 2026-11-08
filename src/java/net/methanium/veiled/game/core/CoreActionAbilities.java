@@ -153,6 +153,7 @@ final class CoreActionAbilities {
                 return true;
             });
         AbilityBuilders.requiredNightAction("monk_protect", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
+            net.methanium.veiled.game.ability.TargetSpecResolver.excludingThirdConsecutiveSelection(TargetSpec.player(true, false)),
             AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.PROTECTION_AND_LETHAL,
             (context, intent, effects) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();

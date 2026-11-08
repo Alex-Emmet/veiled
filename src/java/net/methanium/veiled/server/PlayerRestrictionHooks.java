@@ -31,6 +31,7 @@ public final class PlayerRestrictionHooks {
                 return lobby != null && lobby.occupants().contains(serverPlayer) && lobby.prepared().acoustics().registeredPortal(hit.getBlockPos())
                     ? InteractionResult.PASS : InteractionResult.FAIL;
             }
+            if (manager.privateWaitingRestricted(serverPlayer)) return InteractionResult.FAIL;
             if (!ObserverInteractionPolicy.mayInteract(serverPlayer, manager)) return InteractionResult.FAIL;
             if (ObserverInteractionPolicy.administrator(serverPlayer, manager)) return InteractionResult.PASS;
             BlockPos pos = hit.getBlockPos();
@@ -88,6 +89,7 @@ public final class PlayerRestrictionHooks {
 
     private static boolean interactionBlocked(ServerPlayer player) {
         return net.methanium.veiled.map.EditorWorldMutationTracker.protectedForSave(player.level())
+            || ServerRuntime.get(player.level().getServer()).privateWaitingRestricted(player)
             || !ObserverInteractionPolicy.mayInteract(player, ServerRuntime.get(player.level().getServer()));
     }
 

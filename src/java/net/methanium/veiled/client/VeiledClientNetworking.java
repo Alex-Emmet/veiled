@@ -1,6 +1,8 @@
 package net.methanium.veiled.client;
 
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
+import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
 import net.methanium.veiled.client.hud.ClientUiState;
 import net.methanium.veiled.client.discord.VeiledDiscordPresence;
 import net.methanium.veiled.client.screen.LiveVeiledScreen;
@@ -21,6 +23,33 @@ public final class VeiledClientNetworking {
     private VeiledClientNetworking() {}
 
     public static void register() {
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.match.StartMatchResultPayload.TYPE,
+            (p, c) -> c.client().execute(() -> net.methanium.veiled.client.screen.SetupDashboardModel.startResult(p.result())));
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.SetupPreviewProtocol.Result.TYPE,
+            (p, c) -> c.client().execute(() -> net.methanium.veiled.client.screen.SetupDashboardModel.receive(p)));
+        ClientCartographyCatalogueState.register();
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.SetupApplyResultPayload.TYPE,
+            (payload, context) -> {
+                long generation = ClientRoomState.generation();
+                context.client().execute(() -> {
+                    if (generation != ClientRoomState.generation()) return;
+                    ClientSetupOperations.receive(payload);
+                    if (context.client().gui.screen() instanceof net.methanium.veiled.client.screen.GameSettingsViewConsumer consumer)
+                        consumer.refreshFromGameSettings();
+                });
+            });
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.RoomViewPayload.TYPE,
+            (payload, context) -> {
+                long generation = ClientRoomState.generation();
+                context.client().execute(() -> {
+                    if (generation != ClientRoomState.generation()) return;
+                    if (ClientRoomState.update(payload.view())) {
+                        net.methanium.veiled.client.screen.RoomNavigation.surfaceChanged();
+                        if (ClientBookReferenceState.missingDocuments()) ClientPlayNetworking.send(
+                            new net.methanium.veiled.network.payload.documents.RequestPublicReferencesPayload(payload.view().roomEpoch()));
+                    }
+                });
+            });
         ClientPlayNetworking.registerGlobalReceiver(
             net.methanium.veiled.network.payload.gameplay.PortalInteractionSnapshotPayload.TYPE,
             (payload, context) -> context.client().execute(() -> ClientPortalPolicyState.receive(payload)));
@@ -32,10 +61,20 @@ public final class VeiledClientNetworking {
             (payload, context) -> context.client().execute(() -> {
                 if (context.client().player == null
                         || !(context.client().player.containerMenu instanceof net.methanium.veiled.server.item.VeiledInventoryMenu menu)
-                        || menu.containerId != payload.containerId()) return;
+                        || menu.containerId != payload.containerId() || payload.generation() < menu.popupGeneration()) return;
                 menu.setPopupState(payload);
                 if (context.client().gui.screen() instanceof net.methanium.veiled.client.screen.VeiledScreen screen) {
                     screen.popupStateChanged();
+                }
+            }));
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.inventory.ItemPopupFeedbackPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> {
+                var player = context.client().player;
+                if (player == null
+                        || !(player.containerMenu instanceof net.methanium.veiled.server.item.VeiledInventoryMenu menu)
+                        || menu.containerId != payload.containerId()) return;
+                if (context.client().gui.screen() instanceof net.methanium.veiled.client.screen.VeiledScreen screen) {
+                    screen.popupRejected(payload.popupSessionId(), payload.generation(), payload.translationKey());
                 }
             }));
         ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.gameplay.FingerprintResultPayload.TYPE,
@@ -85,6 +124,7 @@ public final class VeiledClientNetworking {
                 } catch (java.io.IOException | RuntimeException failure) {
                     net.methanium.veiled.Veiled.LOGGER.error("Photograph viewer failed: item={}, bytes={}",
                         payload.photoId(), payload.jpeg().length, failure);
+                    ClientDiagnostics.error(DiagnosticFailurePoint.PHOTO_VIEWER, failure);
                     net.methanium.veiled.client.ClientPhotographCapture.viewClientMessage("message.veiled.photograph.view_failed");
                 }
             }));
@@ -174,8 +214,7 @@ public final class VeiledClientNetworking {
                 ClientInventoryPolicyState.update(payload.inventoryRestricted());
                 if (!payload.inventoryRestricted() && context.client().gui.screen()
                         instanceof net.methanium.veiled.client.screen.VeiledScreen) context.client().gui.setScreen(null);
-                if (!payload.allowed() && context.client().gui.screen()
-                        instanceof net.methanium.veiled.client.screen.MatchSetupOwnedScreen)
+                if (!payload.allowed() && net.methanium.veiled.client.screen.RoomNavigation.isSetupScreen(context.client().gui.screen()))
                     context.client().gui.setScreen(null);
             }));
         ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.MatchSetupPayload.TYPE,
@@ -184,21 +223,54 @@ public final class VeiledClientNetworking {
                 if (!payload.view().equals(ClientMatchSetupState.view())) return;
                 if (payload.view().selectedMapId() == null) ClientGameSettingsState.clear();
                 Screen current = context.client().gui.screen();
-                if (payload.open()) context.client().gui.setScreen(new net.methanium.veiled.client.screen.MatchSetupScreen());
-                else if (current instanceof net.methanium.veiled.client.screen.MatchSetupScreen setup) setup.snapshotReceived(changed);
-                else if (changed && current instanceof net.methanium.veiled.client.screen.MatchSetupViewConsumer consumer) consumer.refreshFromMatchSetup();
+                if (payload.open()) context.client().gui.setScreen(new net.methanium.veiled.client.screen.SetupDashboardScreen());
+                else if (changed && !(current instanceof net.methanium.veiled.client.screen.SetupDashboardScreen)
+                        && current instanceof net.methanium.veiled.client.screen.MatchSetupViewConsumer consumer) consumer.refreshFromMatchSetup();
+            }));
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.SetupSnapshotPayload.TYPE,
+            (payload, context) -> {
+                long generation = ClientRoomState.generation();
+                context.client().execute(() -> {
+                    if (generation != ClientRoomState.generation()) return;
+                    var room = ClientRoomState.view();
+                    if (room == null || !room.roomEpoch().equals(payload.roomEpoch()) || !room.capabilities().editSetup()) return;
+                    var current = ClientSetupSnapshotState.current();
+                    if (current != null && payload.revision() < current.revision()) return;
+                    if (payload.rosterSetup().playerCount() != payload.matchSetup().roster().playerCount()
+                            || payload.gameSettings() != null && !payload.gameSettings().mapId().equals(payload.matchSetup().selectedMapId())) {
+                        net.methanium.veiled.Veiled.LOGGER.warn("Rejected inconsistent setup snapshot {}", payload.revision());
+                        return;
+                    }
+                    boolean changed = ClientSetupSnapshotState.update(payload);
+                    net.methanium.veiled.client.screen.SetupDashboardModel.observe(payload);
+                    ClientMatchSetupState.update(payload.matchSetup());
+                    ClientRosterSetupState.update(payload.rosterSetup());
+                    if (payload.gameSettings() == null) ClientGameSettingsState.clear();
+                    else ClientGameSettingsState.update(payload.gameSettings());
+                    if (context.client().gui.screen() instanceof net.methanium.veiled.client.screen.SetupDashboardScreen screen)
+                        screen.snapshotReceived(payload.requestId(), changed);
+                    else if (changed && context.client().gui.screen() instanceof net.methanium.veiled.client.screen.GameSettingsViewConsumer consumer)
+                        consumer.refreshFromGameSettings();
+                });
+            });
+        ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.SetupSnapshotFailurePayload.TYPE,
+            (payload, context) -> context.client().execute(() -> {
+                if (context.client().gui.screen() instanceof net.methanium.veiled.client.screen.SetupDashboardScreen screen)
+                    screen.snapshotFailed(payload.requestId(), net.minecraft.network.chat.Component.translatable(payload.errorKey()));
             }));
         ClientPlayNetworking.registerGlobalReceiver(VoiceGainSnapshotPayload.TYPE,
             (payload, context) -> context.client().execute(() -> ClientVoiceGainState.replace(payload.gains())));
         ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.documents.BookReferencePayload.TYPE,
-            (payload, context) -> context.client().execute(() -> {
-                boolean changed = ClientBookReferenceState.update(payload.view());
-                ClientVictoryOpening.tryOpen(context.client());
-                if (!changed) return;
-                if (context.client().gui.screen() instanceof net.methanium.veiled.client.screen.BookAndLetterScreen screen) {
-                    screen.refreshFromView();
-                }
-            }));
+            (payload, context) -> {
+                long generation = ClientRoomState.generation();
+                context.client().execute(() -> {
+                    if (generation != ClientRoomState.generation()) return;
+                    boolean changed = ClientBookReferenceState.update(payload);
+                    ClientVictoryOpening.tryOpen(context.client());
+                    if (!changed) return;
+                    if (context.client().gui.screen() instanceof LiveVeiledScreen screen) screen.refreshFromView();
+                });
+            });
         ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.cartography.MapEditorViewPayload.TYPE,
             (payload, context) -> context.client().execute(() -> ClientMapEditorState.update(payload.view())));
         ClientPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.cartography.MapEditorClosedPayload.TYPE,
@@ -219,7 +291,7 @@ public final class VeiledClientNetworking {
                 if (payload.open()) context.client().gui.setScreen(new RosterSetupScreen());
                 else if (changed && current instanceof RosterSetupScreen screen) screen.refresh();
                 else if (changed && current instanceof RoleInfoScreen info) info.refreshFromView();
-                else if (changed && current instanceof net.methanium.veiled.client.screen.MatchSetupScreen setup) setup.refreshFromMatchSetup();
+                else if (changed && current instanceof net.methanium.veiled.client.screen.SetupDashboardScreen setup) setup.refreshFromMatchSetup();
             }));
         ClientPlayNetworking.registerGlobalReceiver(
             HandStatePayload.TYPE,
@@ -231,28 +303,8 @@ public final class VeiledClientNetworking {
             (payload, context) -> context.client().execute(() -> NavigationPathRenderer.update(payload)));
         ClientPlayNetworking.registerGlobalReceiver(
             SessionEndedPayload.TYPE,
-            (payload, context) -> context.client().execute(() -> {
-                var current = ClientGameState.view();
-                if (current != null && current.matchId().equals(payload.matchId())) {
-                    ClientShopState.clear();
-                    if (context.client().gui.screen() instanceof net.methanium.veiled.client.screen.ShopScreen) {
-                        context.client().gui.setScreen(null);
-                    }
-                }
-                ClientUiState.matchEnded(payload.matchId(), context.client());
-                net.methanium.veiled.client.photography.ClientCaptureOperations.clear();
-                ClientPhotographCapture.clearPending();
-                CameraViewfinderState.matchEnded(payload.matchId());
-                ClientAudienceState.ended(payload.matchId());
-                net.methanium.veiled.client.locator.ClientLocatorBarState.ended(payload.matchId());
-                ClientMatchLoading.clear(payload.matchId());
-                ClientCartographyState.ended(payload.matchId());
-                if (ClientGameState.view() == null
-                        || !ClientGameState.view().matchId().equals(payload.matchId())) return;
-                ClientGameState.clearLiveSession();
-                VeiledDiscordPresence.onSessionEnded(payload.matchId());
-                ClientVictoryOpening.request(payload.matchId(), context.client());
-            })
+            (payload, context) -> context.client().execute(() ->
+                ClientMatchEndReconciler.end(payload.matchId(), context.client()))
         );
         ClientPlayNetworking.registerGlobalReceiver(
             net.methanium.veiled.network.payload.match.MatchLifecyclePayload.TYPE,
@@ -261,18 +313,7 @@ public final class VeiledClientNetworking {
                 if (payload.lifecycle() != net.methanium.veiled.network.payload.match.MatchClientLifecycle.WAITING) return;
                 java.util.UUID matchId = payload.matchId();
                 if (matchId.equals(new java.util.UUID(0, 0))) return;
-                ClientUiState.matchEnded(matchId, context.client());
-                ClientShopState.clear();
-                net.methanium.veiled.client.photography.ClientCaptureOperations.clear();
-                ClientPhotographCapture.clearPending();
-                CameraViewfinderState.matchEnded(matchId);
-                ClientAudienceState.ended(matchId);
-                net.methanium.veiled.client.locator.ClientLocatorBarState.ended(matchId);
-                ClientMatchLoading.clear(matchId);
-                ClientCartographyState.ended(matchId);
-                var current = ClientGameState.view();
-                if (current != null && current.matchId().equals(matchId)) ClientGameState.clearLiveSession();
-                ClientPortalPolicyState.clear();
+                ClientMatchEndReconciler.end(matchId, context.client());
             })
         );
         ClientPlayNetworking.registerGlobalReceiver(
@@ -285,7 +326,7 @@ public final class VeiledClientNetworking {
                 if (!payload.success()) {
                     if (payload.action().equals("map_editor_action")) ClientMapEditorState.rejectCartographyEdit();
                     if (payload.action().equals("start_match") && context.client().gui.screen()
-                            instanceof net.methanium.veiled.client.screen.MatchSetupScreen setup) setup.startRejected();
+                            instanceof net.methanium.veiled.client.screen.SetupDashboardScreen setup) setup.startRejected();
                     var details = new java.util.ArrayList<Component>();
                     for (var issue : payload.details()) {
                         details.add(diagnosticText(issue.translationKey(), issue.arguments()));
@@ -332,7 +373,8 @@ public final class VeiledClientNetworking {
 
     private static boolean isPhotographyAction(String action) {
         return switch (action) {
-            case "camera_capture", "upload_photograph", "cancel_camera_exposure", "view_photograph" -> true;
+            case "camera_open", "camera_capture", "upload_photograph", "cancel_camera_capture",
+                 "cancel_camera_exposure", "view_photograph" -> true;
             default -> false;
         };
     }

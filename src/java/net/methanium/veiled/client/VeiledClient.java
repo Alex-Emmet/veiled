@@ -17,6 +17,8 @@ public final class VeiledClient
 
     @Override
     public void onInitializeClient() {
+        net.methanium.veiled.client.diagnostics.ClientDiagnostics.initialize();
+        net.methanium.veiled.client.hosting.PrivateHosting.register();
         VeiledSpatialVoice.initialize();
         ClientTickEvents.END_CLIENT_TICK.register(VeiledSpatialVoice::tick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> VeiledSpatialVoice.shutdown());
@@ -58,6 +60,7 @@ public final class VeiledClient
         MapEditorTools.register();
         MapEditorLabelRenderer.register();
         ClientTickEvents.END_CLIENT_TICK.register(ClientUiState::tick);
+        ClientTickEvents.END_CLIENT_TICK.register(client -> net.methanium.veiled.client.screen.SetupDashboardModel.tick());
         ClientTickEvents.END_CLIENT_TICK.register(ClientVeiledInventory::tick);
         ClientTickEvents.END_CLIENT_TICK.register(SpyglassZoomState::tick);
         VeiledHandAnimations.register();
@@ -84,9 +87,15 @@ public final class VeiledClient
             net.methanium.veiled.client.screen.ClientLetterPresentationStore.get().clear();
             ClientRosterSetupState.clear();
             ClientBookReferenceState.clear();
+            ClientRoomState.clear();
+            ClientCartographyCatalogueState.clear();
+            net.methanium.veiled.client.screen.RoomNavigation.clear();
             ClientGameSettingsState.clear();
             net.methanium.veiled.client.locator.ClientLocatorBarState.clear();
             ClientMatchSetupState.clear();
+            ClientSetupSnapshotState.clear();
+            ClientSetupOperations.clear();
+            net.methanium.veiled.client.screen.SetupDashboardModel.clear();
             ClientMapEditorState.clear();
             ClientHandState.clear();
             ClientVoiceGainState.clear();
@@ -95,5 +104,6 @@ public final class VeiledClient
             PointingNomination.clear();
             net.methanium.veiled.debug.MemoryDiagnostics.logJvm("client-disconnect");
         });
+        net.methanium.veiled.client.diagnostics.ClientDiagnostics.registerTickEnd();
     }
 }

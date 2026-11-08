@@ -10,7 +10,7 @@ public record GrimoireEntry(UUID player, String roleId, String team, String arch
     public GrimoireEntry {
         if (net.methanium.veiled.game.role.RoleFamilies.GOON.contains(roleId)) {
             roleId = "goon";
-            archetype = net.methanium.veiled.game.role.RoleArchetype.VILLAGER.name();
+            archetype = net.methanium.veiled.game.role.RoleArchetype.NEUTRAL.name();
         }
         marks = marks.stream().distinct()
             .sorted(Comparator.comparing((GrimoireMark mark) -> mark.type().ordinal())

@@ -6,14 +6,15 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.network.chat.Component;
 
 final class ClosedLetterSelectorScreen extends VeiledSubScreen {
-    private final BookAndLetterScreen parent;
+    private final BookAndLettersPanel panel;
     private final Consumer<String> select;
     private final VerticalScrollState scroll = new VerticalScrollState();
     private List<LetterModel> models;
 
-    ClosedLetterSelectorScreen(BookAndLetterScreen parent, List<LetterModel> models, Consumer<String> select) {
+    ClosedLetterSelectorScreen(net.minecraft.client.gui.screens.Screen parent, BookAndLettersPanel panel, List<LetterModel> models, Consumer<String> select) {
         super(parent, Component.translatable("ui.veiled.letters"));
-        this.parent = parent;
+        this.panel = panel;
+        RoomNavigation.child(this);
         this.models = List.copyOf(models);
         this.select = select;
     }
@@ -46,8 +47,8 @@ final class ClosedLetterSelectorScreen extends VeiledSubScreen {
 
     @Override
     public void refreshFromView() {
-        parent.refreshFromView();
-        models = parent.closedModels();
+        panel.refreshFromView();
+        models = panel.closedModels();
         rebuildWidgets();
     }
 }

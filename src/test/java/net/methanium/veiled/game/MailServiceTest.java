@@ -16,6 +16,34 @@ import org.junit.jupiter.api.Test;
 
 class MailServiceTest {
     @Test
+    void failedThirdTransferRetainsEarlierLettersAndRetriesOnlyTheRemainder() {
+        UUID author = UUID.randomUUID();
+        UUID recipient = UUID.randomUUID();
+        ItemService items = new ItemService(UUID.randomUUID(), new ItemCustodyService());
+        DocumentStore documents = new DocumentStore();
+        int[] attempts = { 0 };
+        boolean[] failed = { false };
+        MailService mail = new MailService(documents, items, (itemId, destination, tick) -> {
+            if (++attempts[0] == 3 && !failed[0]) {
+                failed[0] = true;
+                throw new IllegalStateException("injected delivery failure");
+            }
+            return items.moveFromSystem(itemId, destination, tick);
+        });
+        for (int slot = 0; slot < 3; slot++) {
+            UUID letter = items.create(ItemKind.LETTER, new ItemLocation.Held(author, slot), 0, 1).id();
+            mail.sendLetter(author, letter, recipient, 2, 1);
+        }
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> mail.deliverMorning(2, 3));
+        var deliveries = mail.deliverMorning(2, 4);
+
+        assertEquals(3, deliveries.size());
+        assertEquals(3, deliveries.stream().map(item -> item.id()).distinct().count());
+        assertEquals(4, attempts[0]);
+    }
+
+    @Test
     void aNewWillCanTriggerOnASecondCommittedDeath() {
         UUID matchId = UUID.randomUUID();
         UUID author = UUID.randomUUID();

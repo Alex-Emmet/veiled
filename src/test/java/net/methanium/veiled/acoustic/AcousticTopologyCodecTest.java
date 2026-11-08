@@ -7,6 +7,17 @@ import org.junit.jupiter.api.Test;
 import net.minecraft.core.BlockPos;
 
 class AcousticTopologyCodecTest {
+    @Test void trailingBytesAndTruncatedArtifactsAreRejected() throws Exception {
+        var output = new ByteArrayOutputStream();
+        AcousticTopologyCodec.write(output, topology());
+        byte[] valid = output.toByteArray();
+        byte[] trailing = java.util.Arrays.copyOf(valid, valid.length + 1);
+        assertThrows(IOException.class, () -> AcousticTopologyCodec.read(new ByteArrayInputStream(trailing)));
+        for (int length = 0; length < valid.length; length++) {
+            byte[] truncated = java.util.Arrays.copyOf(valid, length);
+            assertThrows(IOException.class, () -> AcousticTopologyCodec.read(new ByteArrayInputStream(truncated)));
+        }
+    }
     @Test void requiredNavigationCapabilitySurvivesArtifactDecoding() throws Exception {
         var bytes = new ByteArrayOutputStream();
         AcousticTopologyCodec.write(bytes, topology().requiringNavigation());

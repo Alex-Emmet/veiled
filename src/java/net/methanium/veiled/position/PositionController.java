@@ -22,6 +22,7 @@ public final class PositionController {
     private final Map<UUID, PositionTransition>
         transitions = new HashMap<>();
     private final Map<UUID, Boolean> compliance = new HashMap<>();
+    private final Map<UUID, Long> outsideSince = new HashMap<>();
 
     public PositionController(GameConfig config, PlayerMovementPort movement, Consumer<UUID> assignmentChanged) {
         this.config = config;
@@ -34,6 +35,7 @@ public final class PositionController {
         PositionAssignment assignment
     ) {
         assignments.put(player, assignment);
+        outsideSince.remove(player);
         compliance.put(player, atAssignment(player));
         transitions.remove(player);
         movement.clearValidPosition(player);
@@ -47,6 +49,7 @@ public final class PositionController {
         PositionTiming timing
     ) {
         assignments.put(player, assignment);
+        outsideSince.remove(player);
         compliance.put(player, atAssignment(player));
         movement.clearValidPosition(player);
         transitions.put(player, new PositionTransition(
@@ -71,10 +74,30 @@ public final class PositionController {
             && movement.inside(playerId, assignment.constraint());
     }
 
+    public boolean inside(UUID player, PositionConstraint constraint) {
+        return movement.online(player) && movement.inside(player, constraint);
+    }
+
+    public void enforceBoundary(UUID player, boolean inside, PositionRegion fallback, long tick) {
+        if (inside) {
+            outsideSince.remove(player);
+            movement.rememberValidPosition(player);
+            return;
+        }
+        long since = outsideSince.computeIfAbsent(player, ignored -> tick);
+        if (tick - since > config.positionCorrectionGraceTicks()) {
+            movement.restoreLastValidPosition(player, fallback);
+            outsideSince.remove(player);
+        } else {
+            movement.pullTowardPosition(player, fallback);
+        }
+    }
+
     public void lockAllCurrentAssignments(PositionLockMode mode) {
         assignments.replaceAll((id, assignment) -> new PositionAssignment(
             assignment.kind(), assignment.target(), assignment.constraint(), mode));
         transitions.clear();
+        outsideSince.clear();
     }
 
     public void teleportToAssignment(UUID playerId) {
@@ -82,6 +105,7 @@ public final class PositionController {
         if (assignment == null) throw new IllegalStateException("No position assignment for " + playerId);
         movement.clearValidPosition(playerId);
         movement.teleport(playerId, assignment.target());
+        outsideSince.remove(playerId);
         if (movement.inside(playerId, assignment.constraint())) movement.rememberValidPosition(playerId);
     }
 
@@ -115,13 +139,14 @@ public final class PositionController {
     private void tickAssignment(UUID playerId, PositionAssignment assignment, long currentTick) {
         if (!movement.online(playerId)) return;
         if (movement.inside(playerId, assignment.constraint())) {
+            outsideSince.remove(playerId);
             movement.rememberValidPosition(playerId);
             transitions.remove(playerId);
             return;
         }
         if (assignment.lockMode() == PositionLockMode.HARD) {
             transitions.remove(playerId);
-            movement.restoreLastValidPosition(playerId, assignment.target());
+            enforceBoundary(playerId, false, assignment.target(), currentTick);
             return;
         }
         PositionTransition transition = transitions.get(playerId);
@@ -131,10 +156,14 @@ public final class PositionController {
         } else if (currentTick >= transition.deadlineTick()) {
             movement.teleport(playerId, assignment.target());
             transitions.remove(playerId);
+            outsideSince.remove(playerId);
         }
+        if (assignment.lockMode() == PositionLockMode.CORRECTIVE && outsideSince.containsKey(playerId))
+            movement.pullTowardPosition(playerId, assignment.target());
     }
 
     private void beginCorrection(UUID playerId, long tick) {
+        outsideSince.put(playerId, tick);
         transitions.put(playerId, new PositionTransition(
             TickMath.deadline(tick, config.positionCorrectionGraceTicks())
         ));
@@ -172,6 +201,7 @@ public final class PositionController {
             if (assignment == null) continue;
             movement.teleport(id, assignment.target());
             transitions.remove(id);
+            outsideSince.remove(id);
         }
     }
 
@@ -179,10 +209,12 @@ public final class PositionController {
         for (var entry : assignments.entrySet()) {
             movement.teleport(entry.getKey(), entry.getValue().target());
             transitions.remove(entry.getKey());
+            outsideSince.remove(entry.getKey());
         }
     }
 
     public void clearLocks() {
+        outsideSince.clear();
         assignments.replaceAll((id, assignment) -> new PositionAssignment(
             assignment.kind(), assignment.target(), assignment.constraint(), PositionLockMode.NONE
         ));
@@ -193,6 +225,7 @@ public final class PositionController {
         assignments.clear();
         transitions.clear();
         compliance.clear();
+        outsideSince.clear();
     }
 
 }

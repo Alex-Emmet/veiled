@@ -180,12 +180,16 @@ public final class MinecraftMatchHost implements MatchHost {
         var house = session.slot(gamePlayer).house();
         var safe = findSafeHouseFloor(house);
         if (safe == null) return;
-        UUID entityId = UUID.randomUUID();
-        var entity = groundItems.create(runtimeLevel(), entityId,
-            new net.minecraft.world.phys.Vec3(safe.getX() + 0.5, safe.getY(), safe.getZ() + 0.5), itemStacks.create(item));
-        if (!groundItems.spawn(runtimeLevel(), entity)) return;
+        UUID entityId = deliveryEntityId(item.id());
+        var level = runtimeLevel();
+        var entity = level.getEntity(entityId);
+        if (!(entity instanceof net.minecraft.world.entity.item.ItemEntity)) {
+            entity = groundItems.create(level, entityId,
+                new net.minecraft.world.phys.Vec3(safe.getX() + 0.5, safe.getY(), safe.getZ() + 0.5), itemStacks.create(item));
+            if (!groundItems.spawn(level, (net.minecraft.world.entity.item.ItemEntity) entity)) return;
+        }
         MatchItem moved = session.items().moveFromSystem(item.id(), new ItemLocation.Ground(entityId), server.getTickCount());
-        entity.setItem(itemStacks.create(moved));
+        ((net.minecraft.world.entity.item.ItemEntity) entity).setItem(itemStacks.create(moved));
         session.itemSystems().onItemMaterialized(item.id());
         publishShopEvents(session);
     }
@@ -209,14 +213,23 @@ public final class MinecraftMatchHost implements MatchHost {
     }
 
     private void dropAtPlayer(GameSession session, ServerPlayer player, MatchItem item) {
-        UUID entityId = UUID.randomUUID();
-        var entity = groundItems.create(runtimeLevel(), entityId,
-            new net.minecraft.world.phys.Vec3(player.getX(), player.getY(), player.getZ()), itemStacks.create(item));
-        if (!groundItems.spawn(runtimeLevel(), entity)) return;
+        UUID entityId = deliveryEntityId(item.id());
+        var level = runtimeLevel();
+        var entity = level.getEntity(entityId);
+        if (!(entity instanceof net.minecraft.world.entity.item.ItemEntity)) {
+            entity = groundItems.create(level, entityId,
+                new net.minecraft.world.phys.Vec3(player.getX(), player.getY(), player.getZ()), itemStacks.create(item));
+            if (!groundItems.spawn(level, (net.minecraft.world.entity.item.ItemEntity) entity)) return;
+        }
         MatchItem moved = session.items().moveFromSystem(item.id(), new ItemLocation.Ground(entityId), server.getTickCount());
-        entity.setItem(itemStacks.create(moved));
+        ((net.minecraft.world.entity.item.ItemEntity) entity).setItem(itemStacks.create(moved));
         session.itemSystems().onItemMaterialized(item.id());
         publishShopEvents(session);
+    }
+
+    private static UUID deliveryEntityId(UUID itemId) {
+        return UUID.nameUUIDFromBytes(("veiled:delivery:" + itemId)
+            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     private int insertHotbarOrOffhand(ServerPlayer player, ItemStack stack) {

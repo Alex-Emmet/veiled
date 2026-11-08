@@ -265,6 +265,13 @@ public final class GameSession {
         return hands.get(player);
     }
 
+    public boolean home(UUID player) {
+        var assignment = positionController().assignment(player);
+        return phase() == MatchPhase.RETURN_HOME && assignment != null
+            && assignment.kind() == net.methanium.veiled.map.PositionKind.HOUSE
+            && assignment.lockMode() == net.methanium.veiled.position.PositionLockMode.HARD;
+    }
+
     public List<GamePlayer> players() {
         return List.copyOf(players.values());
     }
@@ -381,6 +388,10 @@ public final class GameSession {
 
     public void tick(long currentTick) {
         if (participants.awaitingActivation()) return;
+        if (phase() == MatchPhase.GAME_END) {
+            lifecycle.tick(currentTick);
+            return;
+        }
         photography().expireExposures(currentTick);
         photography().acknowledgeExposureCompletions(
             host.deliverExposureCompletions(this, photography().pendingExposureCompletions()));

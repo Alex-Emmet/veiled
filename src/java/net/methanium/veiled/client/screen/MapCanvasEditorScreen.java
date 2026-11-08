@@ -21,7 +21,7 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
     private final CartographyPaintSettings paint = new CartographyPaintSettings();
     private final MapCanvasToolController tools = new MapCanvasToolController(paint);
     private final CartographyEditorJobs jobs = new CartographyEditorJobs(net.minecraft.client.Minecraft.getInstance());
-    private final LetterPaperRenderer paper = new LetterPaperRenderer();
+    private final MapPaperRenderer paper = new MapPaperRenderer();
     private final CartographyPageList pages = new CartographyPageList();
     private final CartographyPageInspector pageInspector = new CartographyPageInspector(new PageInspectorUi());
     private final CartographyWorldBrushInspector worldBrushInspector = new CartographyWorldBrushInspector(new PageInspectorUi());
@@ -186,7 +186,7 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
     }
     private MapCanvasTransform fit() {
         var page = page(); var bounds = layout.canvas();
-        return MapCanvasTransform.fit(page.width(), page.height(), bounds.left() + 8, bounds.top() + 8, Math.max(1, bounds.width() - 16), Math.max(1, bounds.height() - 16));
+        return MapCanvasTransform.fit(page.width(), page.height(), bounds.left(), bounds.top(), bounds.width(), bounds.height());
     }
     @Override protected void init() {
         var previous = layout;
@@ -1385,7 +1385,7 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
             graphics.fill(bounds.left(), bounds.top(), bounds.right(), bounds.bottom(), 0xE01C211D);
         if (configured && page() != null && transform != null) {
             var bounds = layout.canvas();
-            paper.extract(graphics, bounds, Objects.hash(editorSession, page().id()), false, false);
+            var paintMask = paper.extract(graphics, bounds, Objects.hash(editorSession, page().id()));
             var page = page();
             if (inspector == Inspector.PROJECTION) page = projectionInspector.previewPage(page);
             List<PixelSpan> spans = tools.pixels(); var pending = CartographyEditClient.pixelPreview();
@@ -1417,7 +1417,7 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
             MapCanvasRenderer.render(graphics, page, transform, new MapRenderOptions(settingsInspector.showLinks(), showGrid,
                 elementInspector.choosingArrival() ? null : tools.selection.id,
                 settingsInspector.showLabels() ? preview : null, elementInspector.choosingArrival() ? List.of() : polygon, minecraft.player,
-                settingsInspector.showPaint() ? spans : List.of(), gridOpacity), bounds);
+                settingsInspector.showPaint() ? spans : List.of(), gridOpacity), bounds, paintMask);
             if (pageInspector.editingBounds() || pageInspector.draggingBounds()) {
                 var proposal = pageInspector.previewBounds() == null
                     ? new MapPageWindow(0, 0, source().width(), source().height())

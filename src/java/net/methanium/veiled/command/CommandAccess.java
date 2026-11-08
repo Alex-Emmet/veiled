@@ -37,7 +37,8 @@ public final class CommandAccess {
     }
 
     public static boolean canStartMatch(CommandSourceStack source) {
-        return allowed(source, false, AdministrationAvailability::canStartMatch);
+        var available = availability(source);
+        return canConfigureWaiting(source) && available != null && available.canStartMatch();
     }
 
     public static boolean canStopMatch(CommandSourceStack source) {
@@ -69,11 +70,11 @@ public final class CommandAccess {
     }
 
     public static boolean canConfigureWaiting(CommandSourceStack source) {
-        return allowed(source, false, AdministrationAvailability::canConfigureWaiting);
+        return net.methanium.veiled.server.SetupAuthority.mayConfigure(source);
     }
 
     public static boolean canConfigureWaitingPlayer(CommandSourceStack source) {
-        return allowed(source, true, AdministrationAvailability::canConfigureWaiting);
+        return source.getEntity() instanceof ServerPlayer && canConfigureWaiting(source);
     }
 
     public static boolean canRetryCleanup(CommandSourceStack source) {

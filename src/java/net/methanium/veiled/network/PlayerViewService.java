@@ -86,7 +86,7 @@ public final class PlayerViewService {
         int nominationsRemaining = session.meeting().nominationsRemaining(viewerId);
         List<UUID> blockedTargets = session.players().stream().map(GamePlayer::id)
             .filter(target -> session.meeting().nominationBlockedByHistory(viewerId, target)).toList();
-        boolean earlyEndActive = session.phase() == MatchPhase.MEETING && viewer.alive()
+        boolean earlyEndActive = (session.phase() == MatchPhase.MEETING || session.phase() == MatchPhase.FREE_DAY) && viewer.alive()
             && viewer.connected() && session.meeting().earlyEndVoteActive();
         return new net.methanium.veiled.network.view.PrivatePlayerView(
             session.matchId().value(),
@@ -113,14 +113,11 @@ public final class PlayerViewService {
             ),
             new net.methanium.veiled.network.view.EarlyEndVoteView(
                 earlyEndActive,
-                session.phase() == MatchPhase.MEETING && session.meeting().canCallEarlyEnd(viewerId),
+                session.meeting().canCallEarlyEnd(viewerId),
                 earlyEndActive ? session.meeting().earlyEndVoteRemainingTicks(session.currentTick()) : 0),
-            yourVoteTurn
-                ? new PrivateVoteView(
-                    true,
-                        session.meeting().remainingTicks(session.currentTick())
-                )
-                : PrivateVoteView.inactive(),
+            new PrivateVoteView(yourVoteTurn,
+                yourVoteTurn ? session.meeting().remainingTicks(session.currentTick()) : 0,
+                session.meeting().lockedVoteIntent(viewerId)),
             privateHitmanContract(session, viewer),
             privateHitmanCompleted(session, viewer),
             viewer.role().definition().id().equals("hunter")
@@ -299,7 +296,7 @@ public final class PlayerViewService {
     private RosterConfigurationView rosterConfiguration(GameSession session) {
         var counts = session.publicRosterCounts();
         return new RosterConfigurationView(
-            counts.villagers(), counts.burdeners(), counts.accomplices(), counts.instigators()
+            counts.villagers(), counts.burdeners(), counts.accomplices(), counts.instigators(), counts.neutrals()
         );
     }
 

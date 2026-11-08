@@ -1,0 +1,70 @@
+package net.methanium.veiled.client.screen;
+
+import net.methanium.veiled.client.*;
+import net.methanium.veiled.voice.ClientVoiceStatusBridge;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.network.chat.Component;
+
+public final class PrivateRoomScreen extends Screen implements VeiledScreenInputPolicy, LiveVeiledScreen {
+    private final BookAndLettersPanel book = new BookAndLettersPanel(this,
+        () -> minecraft.options.mainHand().get(), () -> null, null);
+    private boolean maps;
+    private final PublishedCartographyBrowser catalogue = new PublishedCartographyBrowser(this);
+    private net.methanium.veiled.network.view.SetupCapabilities capabilities;
+    public PrivateRoomScreen() { super(Component.translatable("screen.veiled.private_room")); }
+    void showBook() { if (maps) catalogue.leave(); maps = false; if (width > 0) rebuildWidgets(); }
+    public void showMaps() { maps = true; if (width > 0) rebuildWidgets(); }
+    void openTerm(String id) { showBook(); book.openTerm(id); }
+    void showResult() { maps = false; book.showLetter(LetterKind.SUMMARY); }
+    @Override protected void init() {
+        var room = ClientRoomState.view();
+        capabilities = room == null ? null : room.capabilities();
+        book.inputBottom(height - 48); catalogue.inputBottom(height - 48);
+        if (!maps) { book.init(width, height); addWidget(book); }
+        else { catalogue.init(width, height); addWidget(catalogue); }
+        int count = capabilities != null && capabilities.editSetup() ? 5 : 4;
+        int w = Math.max(1, Math.min(150, (width - 8) / count)); int x = (width - w * count) / 2, y = height - 24;
+        button("screen.veiled.room.book", x, y, w, this::showBook); x += w;
+        button("screen.veiled.room.maps", x, y, w, this::showMaps); x += w;
+        button("screen.veiled.room.presence", x, y, w, () -> minecraft.gui.setScreen(RoomNavigation.child(new RoomPresenceScreen(this)))); x += w;
+        if (capabilities != null && capabilities.editSetup()) {
+            button("screen.veiled.room.setup", x, y, w, () -> minecraft.gui.setScreen(RoomNavigation.child(new SetupDashboardScreen()))); x += w;
+        }
+        button("screen.veiled.room.options", x, y, w, this::onClose);
+    }
+    private void button(String key, int x, int y, int width, Runnable action) {
+        addRenderableWidget(Button.builder(Component.translatable(key), ignored -> action.run()).bounds(x, y, width, 20).build());
+    }
+    @Override public void tick() {
+        var room = ClientRoomState.view();
+        if (room != null && !room.capabilities().equals(capabilities)) rebuildWidgets();
+        if (!maps) book.tick();
+        else catalogue.tick();
+    }
+    @Override public void extractBackground(GuiGraphicsExtractor g, int x, int y, float delta) {
+        g.fill(0, 0, width, height, 0xFF161B22);
+        if (!maps) book.extractBackground(g, x, y, delta);
+    }
+    @Override public void extractRenderState(GuiGraphicsExtractor g, int x, int y, float delta) {
+        if (!maps) book.extractRenderState(g, x, y, delta);
+        else catalogue.extractRenderState(g, x, y, delta);
+        g.fill(0, height - 48, width, height, 0xFF161B22);
+        var voice = ClientVoiceStatusBridge.local();
+        g.text(font, Component.translatable("screen.veiled.room.voice." + (!voice.connected() ? "disconnected"
+            : voice.disabled() ? "disabled" : voice.muted() ? "muted" : voice.talking() ? "talking" : "connected")), 8, height - 43, 0xFFFFFFFF, false);
+        super.extractRenderState(g, x, y, delta);
+    }
+    @Override public boolean keyPressed(KeyEvent event) {
+        if (RoomNavigation.shortcut(event)) return true;
+        if (event.key() == com.mojang.blaze3d.platform.InputConstants.KEY_ESCAPE) { onClose(); return true; }
+        return super.keyPressed(event);
+    }
+    @Override public void onClose() { minecraft.gui.setScreen(RoomNavigation.child(new RoomOptionsScreen(this))); }
+    @Override public boolean shouldCloseOnEsc() { return false; }
+    @Override public boolean isPauseScreen() { return false; }
+    @Override public void refreshFromView() { book.refreshFromView(); }
+    @Override public void removed() { if (maps) catalogue.leave(); book.removed(); super.removed(); }
+}

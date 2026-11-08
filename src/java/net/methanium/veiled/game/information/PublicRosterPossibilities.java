@@ -142,7 +142,7 @@ public final class PublicRosterPossibilities {
             return switch (archetype) {
                 case BURDENER -> count == 1 && scenario.canContain("recluse");
                 case ACCOMPLICE -> count == 1 && scenario.canContain("spy");
-                case VILLAGER, INSTIGATOR -> false;
+                case VILLAGER, INSTIGATOR, NEUTRAL -> false;
             };
         });
     }

@@ -11,6 +11,7 @@ public final class InformationService {
     private record PublicWorldKey(net.methanium.veiled.game.role.RosterConfiguration configuration,
             java.util.List<java.util.Set<String>> candidates) {}
     private final java.util.Map<PublicWorldKey, Boolean> publicWorlds = new java.util.HashMap<>();
+    private final java.util.Set<java.util.UUID> deliveredCommitments = new java.util.HashSet<>();
     public InformationService(GameSession session) {
         this.session = session;
         this.planner = new net.methanium.veiled.game.role.RosterPlanner(session.content());
@@ -76,6 +77,21 @@ public final class InformationService {
             session.ledger().observation(session.factContext(), observation);
             if (session.journal() != null) session.journal().informationDelivered(observation);
         }
+    }
+
+    public void deliverStoredOnce(java.util.UUID commitmentId, Observation observation) {
+        if (deliveredCommitments.contains(commitmentId)) return;
+        GamePlayer recipient = session.player(observation.observer());
+        if (canReceive(recipient, observation.recipientPolicy())) {
+            String source = observation.sourceAbilityId();
+            if (source == null || source.isBlank()) throw new IllegalStateException("Delivered observation has no source ability");
+            recipient.knowledge().addOnce(commitmentId, new KnowledgeEntry(
+                observation.type(), observation.subject(), observation.deliveredValue(), source,
+                observation.sourceRound(), observation.sourcePhase(), observation.plausibleValues()));
+            session.ledger().observationOnce(commitmentId, session.factContext(), observation);
+            if (session.journal() != null) session.journal().informationDeliveredOnce(commitmentId, observation);
+        }
+        deliveredCommitments.add(commitmentId);
     }
 
     public boolean canReceive(GamePlayer player, InformationRecipientPolicy policy) {

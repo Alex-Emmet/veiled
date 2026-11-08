@@ -1,0 +1,63 @@
+package net.methanium.veiled.map.packageio;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import net.methanium.veiled.acoustic.*;
+import net.methanium.veiled.hosting.catalogue.*;
+import net.methanium.veiled.map.*;
+import net.methanium.veiled.navigation.*;
+import net.methanium.veiled.network.CartographyCodec;
+import net.methanium.veiled.position.*;
+import net.methanium.veiled.world.WorldTemplateStore;
+
+public final class MapPackageValidator {
+    private MapPackageValidator() {}
+
+    public static MapDefinition validate(Path root, MapRelease release, MapCompatibility expected) throws IOException {
+        if (!release.compatibility().equals(expected)) throw new IOException("Incompatible host profile");
+        PackageManifest manifest = PackageArchive.validate(root, release, PackageLimits.DEFAULT);
+        if (expected.mapSchema() != MapDefinition.CURRENT_SCHEMA || expected.acousticFormat() != AcousticTopologyCodec.FORMAT_VERSION
+                || expected.navigationFormat() != NavigationArtifactCodec.FORMAT_VERSION
+                || !expected.movementProfile().equals(NavigationGraph.STANDARD_PLAYER)) throw new IOException("Unsupported artifact contract");
+        try {
+            Path metadata = PackagePaths.resolve(root, manifest.definitionPath());
+            var json = StrictJson.read(metadata, PackageLimits.DEFAULT.maximumJsonBytes());
+            long schema = StrictJson.integer(json, "schemaVersion");
+            long revision = StrictJson.integer(json, "revision");
+            long artifactRevision = StrictJson.integer(json, "artifactRevision");
+            if (schema != MapDefinition.CURRENT_SCHEMA || revision != manifest.metadataRevision()
+                    || artifactRevision != manifest.artifactRevision()) throw new IOException("Map revision mismatch");
+            var map = MapJson.create().fromJson(json, MapDefinition.class);
+            if (map == null || map.kind() != MapKind.MATCH || !map.id().equals(manifest.mapId()) || !map.worldTemplateId().equals(manifest.worldTemplateId())
+                    || map.capacity() != release.capacity() || !new MapValidationService().validateDefinition(map).valid()) {
+                throw new IOException("Invalid published map");
+            }
+            Path worlds = root.resolve("payload/worlds");
+            var templates = WorldTemplateStore.readOnly(worlds.resolve("templates"));
+            String template = map.worldTemplateId();
+            if (!templates.validate(template, artifactRevision, true).valid()
+                    || !templates.matchVariants().validate(template, artifactRevision, true).valid()) throw new IOException("Invalid world templates");
+            for (var store : java.util.List.of(templates, templates.matchVariants())) {
+                if (!expected.requiredStemIds().contains(store.require(template, artifactRevision).stemSourceId())) {
+                    throw new IOException("Undeclared dimension stem");
+                }
+            }
+            var acoustics = AcousticArtifactStore.readOnly(worlds.resolve("acoustics"));
+            var topology = acoustics.load(template, artifactRevision);
+            if (!topology.requiresNavigation() || !topology.requiresMatchTemplate()) throw new IOException("Package is not precompiled");
+            var navigation = acoustics.navigationArtifacts().loadArtifact(template, artifactRevision).graph();
+            if (!navigation.movementProfile().equals(expected.movementProfile())) throw new IOException("Incompatible movement profile");
+            NavigationGraphValidator.validateDestinations(navigation, net.methanium.veiled.map.spatial.SpatialDestinations.required(map));
+            new RuntimePositionPlanBuilder().build(map, topology.withNavigation(navigation));
+            if (manifest.preview() != null) {
+                byte[] preview = Files.readAllBytes(PackagePaths.resolve(root, manifest.preview().path()));
+                if (!manifest.preview().initialPageId().equals(map.cartography().basePageId())
+                        || !Arrays.equals(preview, CartographyCodec.encode(map.cartography()))) throw new IOException("Preview does not match map");
+            }
+            return map;
+        } catch (RuntimeException malformed) { throw new IOException("Invalid map package payload", malformed); }
+    }
+}

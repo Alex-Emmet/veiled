@@ -7,6 +7,7 @@ import net.methanium.veiled.network.view.GameResultView;
 public final class ClientGameState {
     private static PlayerGameView view;
     private static GameResultView lastResult;
+    private static java.util.UUID lastResultMatchId;
     private static final net.methanium.veiled.network.MatchSnapshots snapshots = new net.methanium.veiled.network.MatchSnapshots();
 
     public static boolean receive(net.methanium.veiled.network.view.PublicMatchView snapshot) {
@@ -46,11 +47,17 @@ public final class ClientGameState {
     public static void update(
         PlayerGameView newView
     ) {
-        if (view == null && newView.result() == null) lastResult = null;
+        if (view == null && newView.result() == null) {
+            lastResult = null;
+            lastResultMatchId = null;
+        }
         PlayerGameView previous = view;
         ClientCartographyState.reconcile(newView.matchId());
         view = newView;
-        if (newView.result() != null) lastResult = newView.result();
+        if (newView.result() != null) {
+            lastResult = newView.result();
+            lastResultMatchId = newView.matchId();
+        }
         ClientUiState.onViewChanged(previous, newView);
         NavigationPathRenderer.reconcile(newView);
         ClientHandState.reconcile(newView.players());
@@ -63,6 +70,7 @@ public final class ClientGameState {
         NavigationPathRenderer.clear();
         view = null;
         lastResult = null;
+        lastResultMatchId = null;
     }
 
     public static void clearLiveSession() {
@@ -74,5 +82,6 @@ public final class ClientGameState {
         if (ClientSpatialState.context() == null) NavigationPathRenderer.clear();
     }
     public static GameResultView lastResult() { return lastResult; }
-    public static void clearResult() { lastResult = null; }
+    public static java.util.UUID lastResultMatchId() { return lastResultMatchId; }
+    public static void clearResult() { lastResult = null; lastResultMatchId = null; }
 }

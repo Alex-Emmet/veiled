@@ -230,10 +230,10 @@ class ProposedRoleEngineTest {
         assertTrue(CoreProposedCommitments.attackMark(session).isEmpty());
     }
 
-    @Test void goonSlotIsRandomWhenBothSlotsAreFeasible() {
+    @Test void goonUsesItsOwnNeutralSlot() {
         CoreContent.initialize();
         var content = ContentCatalog.fromRegistries();
-        var configuration = new RosterConfiguration(new RosterCounts(1, 1, 0, 0),
+        var configuration = new RosterConfiguration(new RosterCounts(1, 0, 0, 0, 1),
             Set.of("goon", "goon_burdener", "soldier", "saint"));
         var includeGoon = new RosterSamplingRules(roster -> roster.selectedRoles().stream()
             .anyMatch(role -> RoleFamilies.GOON.contains(role.id())), "include-goon");
@@ -246,7 +246,7 @@ class ProposedRoleEngineTest {
             slots.add(goon.rosterArchetype());
             assertTrue(RosterPreflight.validate(configuration, new RoleRoster(java.util.Map.of(), plan.selectedRoles(), plan.actualCounts()), content).isEmpty());
         }
-        assertEquals(Set.of(RoleArchetype.VILLAGER, RoleArchetype.BURDENER), slots);
+        assertEquals(Set.of(RoleArchetype.NEUTRAL), slots);
     }
 
     @Test void mummerFunctionalPassivesWorkWithoutChangingTrueRole() {

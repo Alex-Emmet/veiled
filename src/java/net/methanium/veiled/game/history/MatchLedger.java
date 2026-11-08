@@ -24,6 +24,7 @@ public final class MatchLedger {
     private final List<NightStatusApplicationRecord> statusApplications = new ArrayList<>();
     private final List<GrimoireOpportunityRecord> grimoireOpportunities = new ArrayList<>();
     private final List<ObservationLedgerRecord> observations = new ArrayList<>();
+    private final java.util.Set<UUID> observationDeliveryIds = new java.util.HashSet<>();
     private final List<VoteOutcomeRecord> voteOutcomes = new ArrayList<>();
     private final List<KnowledgeGrantRecord> knowledgeGrants = new ArrayList<>();
     private final List<AbilityDecisionRecord> abilityDecisions = new ArrayList<>();
@@ -76,6 +77,11 @@ public final class MatchLedger {
         observations.add(record);
         append(context, observation);
         return record;
+    }
+    public void observationOnce(UUID deliveryId, FactContext context, Observation observation) {
+        if (observationDeliveryIds.contains(deliveryId)) return;
+        observation(context, observation);
+        observationDeliveryIds.add(deliveryId);
     }
     public void knowledgeGrant(FactContext context, KnowledgeGrantRecord record) { knowledgeGrants.add(record); append(context, record); }
     public void abilityDecision(FactContext context, AbilityDecisionRecord record) { abilityDecisions.add(record); append(context, record); }

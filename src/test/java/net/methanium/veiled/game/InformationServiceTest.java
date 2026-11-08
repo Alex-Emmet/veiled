@@ -46,4 +46,22 @@ class InformationServiceTest {
         assertThrows(IllegalArgumentException.class, () -> session.information().resolve(request, DeliveryTiming.NEXT_MORNING, null));
         assertTrue(session.players().getFirst().knowledge().entries().isEmpty());
     }
+
+    @Test
+    void retryingOneScheduledObservationRecordsKnowledgeAndLedgerFactOnce() {
+        var session = TestSessionFactory.createConfiguredRoles("monk", "monk", "monk", "monk", "imp");
+        var player = session.players().getFirst();
+        var request = ObservationRequest.fixed(player.id(), new InformationSubject.None(), ObservationType.COUNT_RESULT,
+            InformationValue.integer(2), InformationRecipientPolicy.ALIVE_ONLY);
+        session.information().resolve(request, DeliveryTiming.NEXT_MORNING, "chef_info");
+        var commitment = (net.methanium.veiled.game.schedule.ScheduledObservation) session.schedule().pending().getFirst();
+
+        session.information().deliverStoredOnce(commitment.commitmentId(), commitment.observation());
+        session.information().deliverStoredOnce(commitment.commitmentId(), commitment.observation());
+        session.schedule().deliverMorning(1);
+
+        assertEquals(1, player.knowledge().entries().size());
+        assertEquals(1, session.ledger().observations().size());
+        assertTrue(session.schedule().pending().isEmpty());
+    }
 }

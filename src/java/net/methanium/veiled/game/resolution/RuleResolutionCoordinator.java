@@ -12,17 +12,28 @@ import net.methanium.veiled.game.event.GameEvent;
 
 public final class RuleResolutionCoordinator {
     private final GameSession session;
+    private boolean abandoned;
     private final ResolutionLimits limits;
     private final Deque<List<GameEvent>> eventBatches = new ArrayDeque<>();
     private record PendingEffects(List<AbilityResolution> results, DeathCause cause) {}
     private final Deque<PendingEffects> pendingEffects = new ArrayDeque<>();
 
     public void enqueueResolutions(List<AbilityResolution> results, DeathCause cause) {
-        if (results.isEmpty() || status == ResolutionStatus.FAILED) return;
+        if (abandoned || results.isEmpty() || status == ResolutionStatus.FAILED) return;
         pendingEffects.addLast(new PendingEffects(List.copyOf(results), cause));
         unsettled();
     }
     public void cancelPendingResolutions() { pendingEffects.clear(); }
+    public void abandonForGameEnd() {
+        abandoned = true;
+        eventBatches.clear();
+        pendingEffects.clear();
+        promptCandidates.clear();
+        cursor = null;
+        status = ResolutionStatus.STABLE;
+        failure = null;
+        settled = true;
+    }
     private final List<GameEvent> promptCandidates = new java.util.ArrayList<>();
     private AutomaticDispatchCursor cursor;
     private boolean pumping;
@@ -51,7 +62,7 @@ public final class RuleResolutionCoordinator {
     public int pendingBatches() { return eventBatches.size(); }
 
     public void enqueueBatch(List<GameEvent> events) {
-        if (events.isEmpty() || status == ResolutionStatus.FAILED) return;
+        if (abandoned || events.isEmpty() || status == ResolutionStatus.FAILED) return;
         unsettled();
         if (events.size() > limits.maxEventsPerCascade() - cascadeEvents) {
             fail("EVENT_LIMIT_EXCEEDED:" + events.getFirst());
@@ -82,7 +93,7 @@ public final class RuleResolutionCoordinator {
     public void pump() { pumpForTick(session.currentTick()); }
 
     public void pumpForTick(long tick) {
-        if (driving || pumping || notifying || blocked()) return;
+        if (abandoned || driving || pumping || notifying || blocked()) return;
         driving = true;
         try {
             session.views().mutate(() -> {
@@ -102,7 +113,7 @@ public final class RuleResolutionCoordinator {
         }
         pumping = true;
         try {
-            while (status != ResolutionStatus.FAILED) {
+            while (!abandoned && status != ResolutionStatus.FAILED) {
                 if (cursor == null && !eventBatches.isEmpty()) {
                     List<GameEvent> events = eventBatches.removeFirst();
                     promptCandidates.addAll(events);
@@ -121,6 +132,7 @@ public final class RuleResolutionCoordinator {
                         candidatesThisTick++;
                         cascadeCandidates++;
                         cursor.step();
+                        if (abandoned) return;
                         lastCandidate = cursor.position();
                     }
                     if (status == ResolutionStatus.FAILED) return;
@@ -178,7 +190,7 @@ public final class RuleResolutionCoordinator {
     }
 
     public void completePromptLayer(List<AbilityResolution> prompted) {
-        if (status == ResolutionStatus.FAILED) return;
+        if (abandoned || status == ResolutionStatus.FAILED) return;
         session.views().mutate(() -> {
             unsettled();
             apply(prompted);
@@ -187,7 +199,7 @@ public final class RuleResolutionCoordinator {
     }
 
     public void apply(List<AbilityResolution> results) {
-        if (status == ResolutionStatus.FAILED) return;
+        if (abandoned || status == ResolutionStatus.FAILED) return;
         var applied = session.effects().apply(results, DeathCause.ABILITY);
         enqueueBatch(applied.producedEvents());
     }

@@ -9,6 +9,10 @@ import org.spongepowered.asm.mixin.injection.ModifyArg;
 
 @Mixin(Minecraft.class)
 public abstract class VeiledDisconnectMixin {
+    @org.spongepowered.asm.mixin.injection.Inject(method = "disconnectFromWorld", at = @At("HEAD"))
+    private void veiled$leaveRoom(org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        net.methanium.veiled.client.screen.RoomNavigation.beginDisconnect();
+    }
     @ModifyArg(method = "disconnectFromWorld", at = @At(value = "INVOKE",
         target = "Lnet/minecraft/client/gui/Gui;setScreen(Lnet/minecraft/client/gui/screens/Screen;)V"), index = 0)
     private Screen veiled$returnToTitle(Screen screen) {

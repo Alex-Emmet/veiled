@@ -9,5 +9,6 @@ public interface PlayerMovementPort {
     void rememberValidPosition(UUID player);
     void clearValidPosition(UUID player);
     void restoreLastValidPosition(UUID player, PositionRegion fallback);
+    void pullTowardPosition(UUID player, PositionRegion fallback);
     void teleport(UUID player, PositionRegion region);
 }

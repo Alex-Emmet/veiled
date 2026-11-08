@@ -30,6 +30,7 @@ final class FakeMatchHost implements MatchHost {
         public void rememberValidPosition(UUID player) {}
         public void clearValidPosition(UUID player) {}
         public void restoreLastValidPosition(UUID player, PositionRegion fallback) {}
+        public void pullTowardPosition(UUID player, PositionRegion fallback) {}
         public void teleport(UUID player, PositionRegion region) {}
     };
 

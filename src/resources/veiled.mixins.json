@@ -2,6 +2,12 @@
   "required": true,
   "package": "net.methanium.veiled.mixin",
   "mixins": [
+    "PrivateWaitingPacketMixin",
+    "PrivateWaitingMenuMixin",
+    "HostingLoginAccess",
+    "HostingCommonConnectionAccess",
+    "HostingLoginMixin",
+    "HostingAuthenticatorMixin",
     "ObserverTrackingMixin",
     "ObserverTeleportMixin",
     "ObserverMaintenanceMixin",
@@ -16,6 +22,7 @@
     "LevelMixin",
     "EditorLevelTickMixin",
     "MsgCommandMixin",
+    "ProximityChatMixin",
     "TeamMsgCommandMixin",
     "InventoryMixin",
     "SlotMixin",
@@ -31,6 +38,9 @@
     "PrepareSpawnTaskTraceMixin"
   ],
   "client": [
+    "client.PrivateRoomScreenRoutingMixin",
+    "client.PrivateConnectionLifecycleMixin",
+    "client.ManagedIntegratedServerMixin",
     "client.VoiceGeometryMixin",
     "client.VoiceAudioDeviceMixin",
     "client.VoiceSourceMixin",
@@ -41,6 +51,7 @@
     "client.ObserverPortalCollisionMixin",
     "client.PlayerTabColorMixin",
     "client.VeiledClientDefaultsMixin",
+    "client.ClientDiagnosticsMixin",
     "client.VeiledDisconnectMixin",
     "client.VeiledTitleBackgroundMixin",
     "client.SlotPositionMixin",

@@ -13,7 +13,7 @@ public final class RoleFamilies {
     public static String publicRoleId(String id) { return "goon_burdener".equals(id) ? "goon" : id; }
 
     public static RoleArchetype publicArchetype(String id, RoleArchetype archetype) {
-        return id != null && GOON.contains(id) ? RoleArchetype.VILLAGER : archetype;
+        return id != null && GOON.contains(id) ? RoleArchetype.NEUTRAL : archetype;
     }
 
     public static Set<String> expand(Set<String> pool) {

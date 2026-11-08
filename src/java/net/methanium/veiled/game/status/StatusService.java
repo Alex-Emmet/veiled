@@ -15,15 +15,17 @@ public final class StatusService {
         this.session = session;
     }
 
-    public void apply(StatusApplication application, EffectProvenance provenance) {
+    public boolean apply(StatusApplication application, EffectProvenance provenance) {
         if (!application.source().equals(provenance.actor())) {
             throw new IllegalArgumentException("Status source does not match effect provenance");
         }
         GamePlayer target = session.player(application.target());
+        if (application.status().flags().contains(StatusFlag.POISONED) && hasFlag(target, StatusFlag.POISON_IMMUNE)) return false;
         target.statuses().removeIf(status -> status.definition().equals(application.status())
             && status.source().actor().equals(application.source()));
         target.statuses().add(new StatusInstance(application.status(), provenance, session.round(), application.duration(), application.lifetime()));
         session.audit("status_applied", application.target() + ":" + application.status().id());
+        return true;
     }
 
     public Optional<StatusInstance> find(GamePlayer player, StatusDefinition definition) {

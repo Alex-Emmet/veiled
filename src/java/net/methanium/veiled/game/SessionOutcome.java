@@ -25,8 +25,16 @@ final class SessionOutcome {
     private final List<PublicDeclaration> publicDeclarations = new java.util.ArrayList<>();
 
     void recordPublicDeclaration(PublicNoticeEffect notice) {
+        if (publicDeclarations.stream().anyMatch(declaration -> declaration.round() == session.round()
+                && declaration.titleTranslationKey().equals(notice.titleTranslationKey())
+                && declaration.subtitleTranslationKey().equals(notice.subtitleTranslationKey())
+                && declaration.argument().equals(notice.argument()))) return;
         publicDeclarations.add(new PublicDeclaration(publicDeclarations.size() + 1L, session.round(),
             notice.titleTranslationKey(), notice.subtitleTranslationKey(), notice.argument()));
+    }
+
+    private boolean hasDeathAnnouncement(net.methanium.veiled.game.presentation.PublicDeathAnnouncement announcement) {
+        return publicDeathAnnouncements.contains(announcement);
     }
 
     List<PublicDeclaration> publicDeclarations() {
@@ -109,21 +117,25 @@ final class SessionOutcome {
     void announceDeaths() {
         var victims = session.playersBySeat().stream()
             .filter(player -> pendingDeathAnnouncements.contains(player.id()) && !player.alive()).toList();
-        pendingDeathAnnouncements.clear();
         for (var victim : victims) {
             if (pendingPrivateDeathAnnouncements.contains(victim.id())) {
                 session.presentation().splash(victim.id(), "splash.veiled.death.title", "splash.veiled.death.subtitle", "",
                     net.methanium.veiled.network.notice.UiNoticePriority.LIFE_EVENT, "life");
             }
         }
-        pendingPrivateDeathAnnouncements.clear();
-        if (victims.isEmpty()) return;
+        if (victims.isEmpty()) {
+            pendingDeathAnnouncements.clear();
+            pendingPrivateDeathAnnouncements.clear();
+            return;
+        }
         var announcement = new net.methanium.veiled.game.presentation.PublicDeathAnnouncement(victims.size() == 1
-                ? "splash.veiled.public_death.single" : "splash.veiled.public_death.multiple",
+            ? "splash.veiled.public_death.single" : "splash.veiled.public_death.multiple",
             victims.stream().map(player -> session.playerName(player.id())).collect(java.util.stream.Collectors.joining(", ")));
-        publicDeathAnnouncements.add(announcement);
+        if (!hasDeathAnnouncement(announcement)) publicDeathAnnouncements.add(announcement);
         session.presentation().splashAll(announcement.titleTranslationKey(), "", announcement.argument(),
             net.methanium.veiled.network.notice.UiNoticePriority.LIFE_EVENT, "life");
+        pendingDeathAnnouncements.removeAll(victims.stream().map(player -> player.id()).toList());
+        pendingPrivateDeathAnnouncements.removeAll(victims.stream().map(player -> player.id()).toList());
     }
 
     void announcePublicDeaths() {

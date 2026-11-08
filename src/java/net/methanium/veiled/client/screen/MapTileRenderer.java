@@ -2,6 +2,8 @@ package net.methanium.veiled.client.screen;
 
 import java.util.*;
 import com.mojang.blaze3d.platform.NativeImage;
+import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
+import net.methanium.veiled.debug.client.DiagnosticStage;
 import net.methanium.veiled.map.cartography.*;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
@@ -28,6 +30,11 @@ final class MapTileRenderer {
 
     void render(GuiGraphicsExtractor graphics, PixelLayer pixels, MapCanvasTransform transform, MapPoint top, MapPoint bottom,
             TexturePreparationBudget budget) {
+        render(graphics, pixels, transform, top, bottom, budget, null);
+    }
+
+    void render(GuiGraphicsExtractor graphics, PixelLayer pixels, MapCanvasTransform transform, MapPoint top, MapPoint bottom,
+            TexturePreparationBudget budget, List<UiRect> paintMask) {
         var scissor = graphics.scissorStack.peek(); if (scissor == null) return;
         long now = System.nanoTime();
         int left = Math.max(0, (int) Math.floor(top.x() / 32)), right = Math.min(255, (int) Math.ceil(bottom.x() / 32) - 1);
@@ -54,36 +61,62 @@ final class MapTileRenderer {
             }
             var a = transform.toScreen(new MapPoint(x * 32, y * 32));
             var b = transform.toScreen(new MapPoint((x + 1) * 32, (y + 1) * 32));
-            graphics.guiRenderState.addGuiElement(new TileState(cached.texture, a, b, new Matrix3x2f(graphics.pose()), scissor, scissor));
+            List<UiRect> clips = paintMask == null ? null : paintMask.stream().filter(rect ->
+                rect.left() < b.x() && rect.right() > a.x() && rect.top() < b.y() && rect.bottom() > a.y()
+                    && rect.left() < scissor.right() && rect.right() > scissor.left()
+                    && rect.top() < scissor.bottom() && rect.bottom() > scissor.top()).toList();
+            graphics.guiRenderState.addGuiElement(new TileState(cached.texture, a, b, clips, new Matrix3x2f(graphics.pose()), scissor, scissor));
         }
     }
 
     void trim() {
-        long cutoff = System.nanoTime() - 120_000_000_000L;
-        var entries = new ArrayList<>(textures.entrySet());
-        entries.sort(Comparator.comparingLong(entry -> entry.getValue().lastUsed));
-        long bytes = (long) textures.size() * TILE_BYTES;
-        for (var entry : entries) {
-            if (bytes <= RETAINED_BYTES && entry.getValue().lastUsed >= cutoff) break;
-            entry.getValue().texture.close(); textures.remove(entry.getKey()); bytes -= TILE_BYTES; evictions++;
+        long started = ClientDiagnostics.start();
+        long cachedEntries = 0;
+        try {
+            long cutoff = System.nanoTime() - 120_000_000_000L;
+            var entries = new ArrayList<>(textures.entrySet());
+            cachedEntries = entries.size();
+            entries.sort(Comparator.comparingLong(entry -> entry.getValue().lastUsed));
+            long bytes = (long) textures.size() * TILE_BYTES;
+            for (var entry : entries) {
+                if (bytes <= RETAINED_BYTES && entry.getValue().lastUsed >= cutoff) break;
+                entry.getValue().texture.close(); textures.remove(entry.getKey()); bytes -= TILE_BYTES; evictions++;
+            }
+        } finally {
+            ClientDiagnostics.finish(DiagnosticStage.MAP_TEXTURE_MAINTENANCE, started, cachedEntries);
         }
     }
     void clear() { textures.values().forEach(cached -> cached.texture.close()); textures.clear(); }
+    void release(PixelLayer pixels) {
+        for (var tile : pixels.tiles()) {
+            var cached = textures.remove(tile);
+            if (cached != null) { cached.texture.close(); evictions++; }
+        }
+    }
     int cachedTextures() { return textures.size(); }
     long estimatedBytes() { return (long) textures.size() * TILE_BYTES; }
     long[] statistics() { return new long[] {hits, misses, creations, evictions}; }
 
-    private record TileState(DynamicTexture texture, MapPoint a, MapPoint b, Matrix3x2fc pose,
+    private record TileState(DynamicTexture texture, MapPoint a, MapPoint b, List<UiRect> clips, Matrix3x2fc pose,
             ScreenRectangle scissorArea, ScreenRectangle bounds) implements GuiElementRenderState {
         @Override public RenderPipeline pipeline() { return RenderPipelines.GUI_TEXTURED; }
         @Override public TextureSetup textureSetup() { return TextureSetup.singleTexture(texture.getTextureView(), texture.getSampler()); }
         @Override public void buildVertices(VertexConsumer vertices) {
             // Exact shared tile edges preserve nearest-neighbor sampling at fractional zoom.
             float left = MapCanvasRenderer.edge(a.x()), right = MapCanvasRenderer.edge(b.x()), top = MapCanvasRenderer.edge(a.y()), bottom = MapCanvasRenderer.edge(b.y());
-            vertices.addVertexWith2DPose(pose, left, top).setUv(0, 0).setColor(-1);
-            vertices.addVertexWith2DPose(pose, left, bottom).setUv(0, 1).setColor(-1);
-            vertices.addVertexWith2DPose(pose, right, bottom).setUv(1, 1).setColor(-1);
-            vertices.addVertexWith2DPose(pose, right, top).setUv(1, 0).setColor(-1);
+            if (clips == null) quad(vertices, left, top, right, bottom, left, top, right, bottom);
+            else for (var clip : clips) quad(vertices, Math.max(left, clip.left()), Math.max(top, clip.top()),
+                Math.min(right, clip.right()), Math.min(bottom, clip.bottom()), left, top, right, bottom);
+        }
+        private void quad(VertexConsumer vertices, float left, float top, float right, float bottom,
+                float tileLeft, float tileTop, float tileRight, float tileBottom) {
+            if (left >= right || top >= bottom) return;
+            float u0 = (left - tileLeft) / (tileRight - tileLeft), u1 = (right - tileLeft) / (tileRight - tileLeft);
+            float v0 = (top - tileTop) / (tileBottom - tileTop), v1 = (bottom - tileTop) / (tileBottom - tileTop);
+            vertices.addVertexWith2DPose(pose, left, top).setUv(u0, v0).setColor(-1);
+            vertices.addVertexWith2DPose(pose, left, bottom).setUv(u0, v1).setColor(-1);
+            vertices.addVertexWith2DPose(pose, right, bottom).setUv(u1, v1).setColor(-1);
+            vertices.addVertexWith2DPose(pose, right, top).setUv(u1, v0).setColor(-1);
         }
     }
 }

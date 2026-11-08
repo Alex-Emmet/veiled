@@ -9,6 +9,7 @@ import net.methanium.veiled.network.payload.photography.PhotographOutcome;
 import net.methanium.veiled.network.payload.photography.PhotographResultPayload;
 import net.methanium.veiled.network.payload.photography.PhotographStatusRequestPayload;
 import net.methanium.veiled.network.payload.photography.UploadPhotographPayload;
+import net.methanium.veiled.network.payload.photography.CancelCameraExposurePayload;
 import net.minecraft.client.Minecraft;
 
 /** Keeps submitted images alive until the server reports a terminal exposure result. */
@@ -16,6 +17,7 @@ public final class ClientCaptureOperations {
     private static final int MAX_OPERATIONS = 4;
     private static final long UPLOAD_RETRY_TICKS = 40;
     private static final long STATUS_RETRY_TICKS = 100;
+    private static final long MAX_STATUS_RETRY_TICKS = 1200;
     private static final int MAX_RETRIES = 20;
     private static final Map<UUID, Operation> OPERATIONS = new HashMap<>();
     private static long tick;
@@ -30,26 +32,33 @@ public final class ClientCaptureOperations {
     }
 
     public static void submitted(UploadPhotographPayload payload) {
-        if (OPERATIONS.size() >= MAX_OPERATIONS && !OPERATIONS.containsKey(payload.exposureId())) {
-            if (ClientPlayNetworking.canSend(net.methanium.veiled.network.payload.photography.CancelCameraExposurePayload.TYPE)) {
-                ClientPlayNetworking.send(new net.methanium.veiled.network.payload.photography.CancelCameraExposurePayload(
-                    payload.matchId(), payload.exposureId()));
-            }
-            net.methanium.veiled.client.CameraViewfinderState.exposureFailed(payload.exposureId());
+        if (OPERATIONS.values().stream().filter(operation -> operation.payload != null).count() >= MAX_OPERATIONS
+                && !OPERATIONS.containsKey(payload.exposureId())) {
+            cancel(payload.matchId(), payload.exposureId());
             net.methanium.veiled.client.ClientPhotographCapture.viewClientMessage(
                 "screen.veiled.camera.capture_failed");
             return;
         }
-        Operation operation = OPERATIONS.computeIfAbsent(payload.exposureId(), ignored -> new Operation(payload, tick));
+        Operation operation = OPERATIONS.computeIfAbsent(payload.exposureId(),
+            ignored -> new Operation(payload.matchId(), payload.exposureId(), payload));
         sendUpload(operation);
+    }
+
+    public static void cancel(UUID matchId, UUID exposureId) {
+        Operation operation = OPERATIONS.computeIfAbsent(exposureId, ignored -> new Operation(matchId, exposureId, null));
+        operation.cancelRequested = true;
+        sendCancellation(operation);
     }
 
     public static Receipt receive(PhotographResultPayload payload) {
         Operation operation = OPERATIONS.get(payload.exposureId());
-        if (operation == null || !operation.payload.matchId().equals(payload.matchId())) return Receipt.IGNORED;
+        if (operation == null || !operation.matchId.equals(payload.matchId())) return Receipt.IGNORED;
         operation.lastStatusTick = tick;
         if (payload.outcome() == PhotographOutcome.UPLOAD_REQUIRED) {
-            operation.imageStoredOnServer = false;
+            if (!operation.imageStoredOnServer && operation.uploadRetries >= MAX_RETRIES) {
+                operation.cancelRequested = true;
+                sendCancellation(operation);
+            }
             return Receipt.IGNORED;
         }
         if (payload.outcome() == PhotographOutcome.PROCESSING) {
@@ -68,33 +77,44 @@ public final class ClientCaptureOperations {
     private static void tick(Minecraft client) {
         tick++;
         if (client.getConnection() == null) return;
-        for (var iterator = OPERATIONS.values().iterator(); iterator.hasNext();) {
-            Operation operation = iterator.next();
-            if (!operation.imageStoredOnServer && tick - operation.lastUploadTick >= UPLOAD_RETRY_TICKS) {
-                if (++operation.uploadRetries > MAX_RETRIES) {
-                    operation.uploadRetries = MAX_RETRIES;
-                }
+        for (Operation operation : OPERATIONS.values()) {
+            if (!operation.cancelRequested && !operation.imageStoredOnServer
+                    && operation.uploadRetries < MAX_RETRIES
+                    && tick - operation.lastUploadTick >= UPLOAD_RETRY_TICKS) {
                 sendUpload(operation);
             }
-            if (tick - operation.lastStatusTick >= STATUS_RETRY_TICKS
+            long statusInterval = Math.min(MAX_STATUS_RETRY_TICKS,
+                STATUS_RETRY_TICKS << Math.min(operation.statusRetries, 4));
+            if (tick - operation.lastStatusTick >= statusInterval
                     && ClientPlayNetworking.canSend(PhotographStatusRequestPayload.TYPE)) {
-                if (++operation.statusRetries > MAX_RETRIES) {
-                    operation.statusRetries = MAX_RETRIES;
+                if (operation.cancelRequested && !operation.imageStoredOnServer) {
+                    sendCancellation(operation);
+                } else {
+                    ClientPlayNetworking.send(new PhotographStatusRequestPayload(operation.matchId, operation.exposureId));
                 }
-                ClientPlayNetworking.send(new PhotographStatusRequestPayload(
-                    operation.payload.matchId(), operation.payload.exposureId()));
+                operation.statusRetries = Math.min(operation.statusRetries + 1, 4);
                 operation.lastStatusTick = tick;
             }
         }
     }
 
     private static void sendUpload(Operation operation) {
-        if (!ClientPlayNetworking.canSend(UploadPhotographPayload.TYPE)) return;
+        if (operation.payload == null || operation.cancelRequested || operation.imageStoredOnServer
+                || operation.uploadRetries >= MAX_RETRIES || !ClientPlayNetworking.canSend(UploadPhotographPayload.TYPE)) return;
         ClientPlayNetworking.send(operation.payload);
+        operation.uploadRetries++;
         operation.lastUploadTick = tick;
     }
 
+    private static void sendCancellation(Operation operation) {
+        if (!ClientPlayNetworking.canSend(CancelCameraExposurePayload.TYPE)) return;
+        ClientPlayNetworking.send(new CancelCameraExposurePayload(operation.matchId, operation.exposureId));
+        operation.lastStatusTick = tick;
+    }
+
     private static final class Operation {
+        private final UUID matchId;
+        private final UUID exposureId;
         private final UploadPhotographPayload payload;
         private long lastUploadTick;
         private long lastStatusTick;
@@ -102,8 +122,11 @@ public final class ClientCaptureOperations {
         private boolean imageStoredOnServer;
         private int uploadRetries;
         private int statusRetries;
+        private boolean cancelRequested;
 
-        private Operation(UploadPhotographPayload payload, long tick) {
+        private Operation(UUID matchId, UUID exposureId, UploadPhotographPayload payload) {
+            this.matchId = matchId;
+            this.exposureId = exposureId;
             this.payload = payload;
             this.lastUploadTick = tick;
             this.lastStatusTick = tick;

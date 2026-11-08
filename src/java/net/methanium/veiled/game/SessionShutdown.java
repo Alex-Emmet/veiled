@@ -134,8 +134,7 @@ final class SessionShutdown {
 
     private boolean releaseCriticalComplete() {
         return journalClosed && transientStateCleared && presentationEnded && positionsCleared
-            && releasedParticipants.size() == session.players().size()
-            && endedViews.size() == session.players().size();
+            && releasedParticipants.size() == session.players().size();
     }
 
     DetachedMatchCleanup detachedCleanup() {

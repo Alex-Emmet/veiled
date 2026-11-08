@@ -29,6 +29,8 @@ public final class InputForwardingClientGameTest implements FabricClientGameTest
     @Override public void runTest(ClientGameTestContext context) {
         try (var world = context.worldBuilder().create()) {
             context.waitFor(client -> client.player != null && ClientBookReferenceState.view() != null);
+            context.waitFor(client -> client.gui.screen() == null);
+            context.runOnClient(client -> checkCameraInput(client));
             context.runOnClient(client -> {
                 ClientGameState.update(view(client.player.getUUID()));
                 var screen = new VeiledScreen(new net.methanium.veiled.server.item.VeiledInventoryMenu(
@@ -148,14 +150,87 @@ public final class InputForwardingClientGameTest implements FabricClientGameTest
     }
 
     private static PlayerGameView view(UUID self) {
+        return view(self, MatchPhase.NIGHT_SELECTION);
+    }
+
+    private static PlayerGameView view(UUID self, MatchPhase phase) {
         var abilities = java.util.stream.IntStream.range(0, 40).mapToObj(i -> new AbilityView(UUID.randomUUID(), "test" + i,
             "role.veiled.chef.name", "role.veiled.chef.ability", "test", 1, TargetSpec.playerList(1, 2, true, true),
             null, ChoiceRequirement.OPTIONAL, NightDecisionState.NOT_APPLICABLE, false, true, true)).toList();
-        return new PlayerGameView(UUID.randomUUID(), self, MatchPhase.NIGHT_SELECTION, 1, 100,
+        return new PlayerGameView(UUID.randomUUID(), self, phase, 1, 100,
             ClientBookReferenceState.view().roles().getFirst(), List.of(), true, false, 1, abilities, List.of(), List.of(),
             List.of(), List.of(), List.of(), new RosterConfigurationView(1, 0, 0, 0), null,
             new NominationView(false, 0, TargetSpec.none(), List.of()), new TableLayoutView(1, 0),
-            new MeetingPublicView(MeetingState.DISCUSSION, null, List.of(), 0, 0), new PrivateVoteView(false, 0), null);
+            new MeetingPublicView(MeetingState.DISCUSSION, null, List.of(), 0, 0), PrivateVoteView.inactive(), null);
+    }
+
+    private static void checkCameraInput(net.minecraft.client.Minecraft client) {
+        var previousStack = client.player.getMainHandItem();
+        String attackBinding = client.options.keyAttack.saveString();
+        var cameraId = UUID.randomUUID();
+        var state = view(client.player.getUUID(), MatchPhase.FREE_DAY);
+        var stack = new net.minecraft.world.item.ItemStack(net.methanium.veiled.item.VeiledItems.CAMERA);
+        stack.set(net.methanium.veiled.item.VeiledItems.ITEM_INSTANCE, cameraId.toString());
+        try {
+            ClientGameState.update(state);
+            client.player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, stack);
+            CameraViewfinderState.configure(new net.methanium.veiled.network.payload.photography.OpenCameraPayload(
+                state.matchId(), cameraId, 35, 100, 50, false, 20, true, true));
+            client.options.keyUse.setDown(true);
+            client.player.startUsingItem(net.minecraft.world.InteractionHand.MAIN_HAND);
+            client.options.keyAttack.setDown(true);
+            KeyMapping.click(InputConstants.getKey(attackBinding));
+            handleKeybinds(client);
+            UUID request = pendingCameraRequest();
+            if (request == null) throw new AssertionError("Aimed attack input did not reserve a photograph");
+            KeyMapping.click(InputConstants.getKey(attackBinding));
+            handleKeybinds(client);
+            if (!request.equals(pendingCameraRequest())) throw new AssertionError("Pending exposure accepted another shutter press");
+            ClientPhotographCapture.captureRejected(request);
+            CameraViewfinderState.localCaptureFailed(request);
+            handleKeybinds(client);
+            if (pendingCameraRequest() != null) throw new AssertionError("Holding Attack repeated the shutter");
+
+            client.options.keyAttack.setKey(InputConstants.getKey("key.keyboard.p"));
+            KeyMapping.resetMapping();
+            KeyMapping.click(InputConstants.getKey("key.keyboard.p"));
+            handleKeybinds(client);
+            request = pendingCameraRequest();
+            if (request == null) throw new AssertionError("Rebound attack key did not operate the shutter");
+            ClientPhotographCapture.captureRejected(request);
+            CameraViewfinderState.localCaptureFailed(request);
+
+            ClientGameState.update(view(client.player.getUUID(), MatchPhase.NIGHT_SELECTION));
+            KeyMapping.click(InputConstants.getKey("key.keyboard.p"));
+            handleKeybinds(client);
+            if (pendingCameraRequest() != null) throw new AssertionError("Unavailable phase reserved an exposure");
+        } finally {
+            client.options.keyUse.setDown(false);
+            client.options.keyAttack.setDown(false);
+            client.options.keyAttack.setKey(InputConstants.getKey(attackBinding));
+            KeyMapping.resetMapping();
+            client.player.stopUsingItem();
+            client.player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, previousStack);
+            ClientPhotographCapture.clearPending();
+            CameraViewfinderState.clear();
+            ClientGameState.clear();
+        }
+    }
+
+    private static void handleKeybinds(net.minecraft.client.Minecraft client) {
+        try {
+            var method = net.minecraft.client.Minecraft.class.getDeclaredMethod("handleKeybinds");
+            method.setAccessible(true);
+            method.invoke(client);
+        } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+    }
+
+    private static UUID pendingCameraRequest() {
+        try {
+            var field = CameraViewfinderState.class.getDeclaredField("pendingRequestId");
+            field.setAccessible(true);
+            return (UUID) field.get(null);
+        } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
     }
 
     private static void click(Screen screen, AbstractWidget widget) {

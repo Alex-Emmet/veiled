@@ -25,6 +25,9 @@ public final class MapCanvasRenderer {
     public static void clearTextures() {
         raster.clear(); previewSource = previewPixels = null; previewGesture = List.of(); sortedLabels.clear();
     }
+    public static void releaseDocument(CartographyDefinition document) {
+        for (var page : document.pages()) { raster.release(page.drawing().pixels()); sortedLabels.remove(page.drawing()); }
+    }
     private static PixelLayer previewSource, previewPixels;
     private static List<PixelSpan> previewGesture = List.of();
     private static long previewUsed;
@@ -71,6 +74,11 @@ public final class MapCanvasRenderer {
     }
 
     public static void render(GuiGraphicsExtractor graphics, MapPage page, MapCanvasTransform transform, MapRenderOptions options, UiRect viewport) {
+        render(graphics, page, transform, options, viewport, null);
+    }
+
+    static void render(GuiGraphicsExtractor graphics, MapPage page, MapCanvasTransform transform, MapRenderOptions options,
+            UiRect viewport, List<UiRect> paintMask) {
         MapPoint min = transform.toScreen(new MapPoint(0, 0)), max = transform.toScreen(new MapPoint(page.width(), page.height()));
         if (min.x() >= viewport.right() || min.y() >= viewport.bottom() || max.x() <= viewport.left() || max.y() <= viewport.top()) return;
         graphics.enableScissor(Math.max(viewport.left(), (int) Math.floor(min.x())), Math.max(viewport.top(), (int) Math.floor(min.y())),
@@ -87,7 +95,7 @@ public final class MapCanvasRenderer {
                 pixels = previewPixels;
             }
             graphics.nextStratum();
-            raster.render(graphics, pixels, transform, top, bottom, textureBudget);
+            raster.render(graphics, pixels, transform, top, bottom, textureBudget, paintMask);
             graphics.nextStratum();
             var scissor = graphics.scissorStack.peek();
             if (scissor != null && options.showGrid() && options.gridOpacity() > 0 && transform.scale() >= 4)
@@ -125,22 +133,57 @@ public final class MapCanvasRenderer {
                 var tip = new MapPoint(position.x() + dx * 7, position.y() + dy * 7);
                 var left = new MapPoint(position.x() - dx * 4 - dy * 4, position.y() - dy * 4 + dx * 4);
                 var right = new MapPoint(position.x() - dx * 4 + dy * 4, position.y() - dy * 4 - dx * 4);
-                if (marker.presence() != MapPlayerMarker.Presence.UNCONFIGURED) {
-                    line(graphics, left, tip, color); line(graphics, tip, right, color);
-                }
-                if (marker.presence() == MapPlayerMarker.Presence.INSIDE) {
-                    var triangle = List.of(left, tip, right);
-                    for (int y = (int) position.y() - 8; y <= position.y() + 8; y++) {
-                        int start = Integer.MAX_VALUE, end = Integer.MIN_VALUE;
-                        for (int x = (int) position.x() - 8; x <= position.x() + 8; x++) if (MapPolygons.contains(triangle, new MapPoint(x + 0.5, y + 0.5))) { start = Math.min(start, x); end = Math.max(end, x); }
-                        if (start <= end) graphics.fill(start, y, end + 1, y + 1, color);
+                if (playerMarker != null) {
+                    invertMarker(graphics, position, left, tip, right, marker.presence());
+                } else {
+                    if (marker.presence() != MapPlayerMarker.Presence.UNCONFIGURED) {
+                        line(graphics, left, tip, color); line(graphics, tip, right, color);
                     }
-                    line(graphics, left, right, color); line(graphics, position, tip, color);
-                } else if (marker.presence() == MapPlayerMarker.Presence.UNCONFIGURED) {
-                    graphics.fill((int) position.x() - 1, (int) position.y() - 1, (int) position.x() + 2, (int) position.y() + 2, color);
+                    if (marker.presence() == MapPlayerMarker.Presence.INSIDE) {
+                        var triangle = List.of(left, tip, right);
+                        for (int y = (int) position.y() - 8; y <= position.y() + 8; y++) {
+                            int start = Integer.MAX_VALUE, end = Integer.MIN_VALUE;
+                            for (int x = (int) position.x() - 8; x <= position.x() + 8; x++) if (MapPolygons.contains(triangle, new MapPoint(x + 0.5, y + 0.5))) { start = Math.min(start, x); end = Math.max(end, x); }
+                            if (start <= end) graphics.fill(start, y, end + 1, y + 1, color);
+                        }
+                        line(graphics, left, right, color); line(graphics, position, tip, color);
+                    } else if (marker.presence() == MapPlayerMarker.Presence.UNCONFIGURED) {
+                        graphics.fill((int) position.x() - 1, (int) position.y() - 1, (int) position.x() + 2, (int) position.y() + 2, color);
+                    }
                 }
             }
         } finally { graphics.disableScissor(); }
+    }
+
+    private static void invertMarker(GuiGraphicsExtractor graphics, MapPoint position, MapPoint left, MapPoint tip,
+            MapPoint right, MapPlayerMarker.Presence presence) {
+        if (presence == MapPlayerMarker.Presence.UNCONFIGURED) {
+            graphics.fill(RenderPipelines.GUI_INVERT, (int) position.x() - 1, (int) position.y() - 1,
+                (int) position.x() + 2, (int) position.y() + 2, 0xFFFFFFFF);
+            return;
+        }
+        var triangle = List.of(left, tip, right);
+        // Emit each marker pixel once. Overlapping inverted strokes would cancel each other.
+        for (int y = (int) position.y() - 8; y <= position.y() + 8; y++) {
+            int start = Integer.MIN_VALUE;
+            for (int x = (int) position.x() - 8; x <= (int) position.x() + 9; x++) {
+                var pixel = new MapPoint(x + 0.5, y + 0.5);
+                boolean visible = x <= (int) position.x() + 8 && (presence == MapPlayerMarker.Presence.INSIDE
+                    ? MapPolygons.contains(triangle, pixel) : nearSegment(pixel, left, tip) || nearSegment(pixel, tip, right));
+                if (visible && start == Integer.MIN_VALUE) start = x;
+                if (!visible && start != Integer.MIN_VALUE) {
+                    graphics.fill(RenderPipelines.GUI_INVERT, start, y, x, y + 1, 0xFFFFFFFF);
+                    start = Integer.MIN_VALUE;
+                }
+            }
+        }
+    }
+
+    private static boolean nearSegment(MapPoint pixel, MapPoint a, MapPoint b) {
+        double dx = b.x() - a.x(), dy = b.y() - a.y();
+        double t = Math.clamp(((pixel.x() - a.x()) * dx + (pixel.y() - a.y()) * dy) / (dx * dx + dy * dy), 0, 1);
+        double x = pixel.x() - a.x() - t * dx, y = pixel.y() - a.y() - t * dy;
+        return x * x + y * y <= 0.5;
     }
 
     private static synchronized List<MapElement> sortedLabels(MapDrawing drawing) {

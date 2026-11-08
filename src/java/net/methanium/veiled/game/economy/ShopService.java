@@ -26,6 +26,8 @@ public final class ShopService {
     private final Map<UUID, List<UUID>> ordersByBuyer = new HashMap<>();
     private final Map<RequestKey, UUID> requestHistory = new HashMap<>();
     private final Map<Integer, Settlement> settlements = new HashMap<>();
+    private final Map<Integer, List<ShopOrder>> settlementPlans = new HashMap<>();
+    private final java.util.Set<Integer> restockedDays = new java.util.HashSet<>();
     private final List<ShopOrderEvent> events = new ArrayList<>();
     private long nextSequence;
     private boolean terminated;
@@ -95,27 +97,35 @@ public final class ShopService {
 
     public Settlement settleMorning(int day) {
         if (day < 1) throw new IllegalArgumentException("Day must be positive");
-        Settlement previous = settlements.get(day);
-        if (previous != null) return previous;
-        List<ShopOrder> due = ordersById.values().stream().filter(order -> order.status() == ShopOrderStatus.PENDING)
-            .filter(order -> order.placedDay() < day).sorted(Comparator.comparingLong(ShopOrder::sequence)).toList();
-        validateRefundCredits(due.stream().filter(order -> !order.stockReserved()).toList());
-        List<ShopOrder> deliveries = new ArrayList<>();
-        List<ShopOrder> refunds = new ArrayList<>();
-        for (ShopOrder order : due) {
+        List<ShopOrder> plan = settlementPlans.computeIfAbsent(day, ignored -> ordersById.values().stream()
+            .filter(order -> order.status() == ShopOrderStatus.PENDING)
+            .filter(order -> order.placedDay() < day).sorted(Comparator.comparingLong(ShopOrder::sequence)).toList());
+        validateRefundCredits(plan.stream().filter(order -> !order.stockReserved())
+            .filter(order -> requireOrder(order.id()).status() == ShopOrderStatus.PENDING).toList());
+        for (ShopOrder planned : plan) {
+            ShopOrder order = requireOrder(planned.id());
+            if (order.status() != ShopOrderStatus.PENDING) continue;
             if (order.stockReserved()) {
                 ShopOrder ready = order.withStatus(ShopOrderStatus.READY_FOR_FULFILLMENT);
                 ordersById.put(order.id(), ready);
-                deliveries.add(ready);
             } else {
                 wallets.credit(order.buyer(), order.price());
                 ShopOrder refunded = order.withStatus(ShopOrderStatus.REFUNDED);
                 ordersById.put(order.id(), refunded);
-                refunds.add(refunded);
                 events.add(event(refunded));
             }
         }
-        restockForDay(day);
+        if (!restockedDays.contains(day)) {
+            Map<String, Integer> before = new HashMap<>(stock);
+            restockForDay(day, before);
+            stock.putAll(before);
+            restockedDays.add(day);
+        }
+        List<ShopOrder> deliveries = plan.stream().map(order -> requireOrder(order.id()))
+            .filter(order -> order.status() == ShopOrderStatus.READY_FOR_FULFILLMENT
+                || order.status() == ShopOrderStatus.PREPARED || order.status() == ShopOrderStatus.DELIVERED).toList();
+        List<ShopOrder> refunds = plan.stream().map(order -> requireOrder(order.id()))
+            .filter(order -> order.status() == ShopOrderStatus.REFUNDED).toList();
         Settlement result = new Settlement(deliveries, refunds);
         settlements.put(day, result);
         return result;
@@ -181,13 +191,13 @@ public final class ShopService {
     public List<ShopOrderEvent> events() { return List.copyOf(events); }
     public void acknowledgeEvents(List<ShopOrderEvent> delivered) { events.removeAll(delivered); }
 
-    private void restockForDay(int day) {
+    private void restockForDay(int day, Map<String, Integer> target) {
         config.products().values().stream().sorted(Comparator.comparing(ShopProduct::id))
-            .filter(product -> product.stockPolicy().shouldRestock(day)).forEach(product -> restock(product, day));
+            .filter(product -> product.stockPolicy().shouldRestock(day)).forEach(product -> restock(product, day, target));
     }
-    private void restock(ShopProduct product, int day) {
+    private void restock(ShopProduct product, int day, Map<String, Integer> target) {
         StockPolicy policy = product.stockPolicy();
-        int available = stock.getOrDefault(product.id(), 0);
+        int available = target.getOrDefault(product.id(), 0);
         long reserved = ordersById.values().stream().filter(order -> order.productId().equals(product.id()))
             .filter(order -> order.status() == ShopOrderStatus.PENDING && order.stockReserved()).count();
         int capacity = Math.max(0, Math.toIntExact((long) policy.maximumStock() - available - reserved));
@@ -195,7 +205,7 @@ public final class ShopService {
             ^ (0xD1B54A32D192ED03L * day));
         int amount = Math.toIntExact(new SplittableRandom(seed).nextLong(
             policy.minimumRestock(), (long) policy.maximumRestock() + 1));
-        stock.put(product.id(), Math.addExact(available, Math.min(capacity, amount)));
+        target.put(product.id(), Math.addExact(available, Math.min(capacity, amount)));
     }
     private void storeOrder(ShopOrder order) {
         ordersById.put(order.id(), order);

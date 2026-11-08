@@ -49,6 +49,8 @@ final class MatchStartupCoordinator {
         private RuntimeMap runtime;
         private PreparedMatchRuntime prepared;
         private CompletableFuture<Void> ready;
+        private List<UUID> participants = List.of();
+        List<UUID> participants() { return participants; }
 
         PendingMatchStart(MatchId matchId) { this(matchId, null, 0); }
         PendingMatchStart(MatchId matchId, UUID initiatedBy, long tick) {
@@ -140,10 +142,11 @@ final class MatchStartupCoordinator {
         Set<UUID> connectedParticipants = Set.copyOf(check.connectedPlayers());
         Map<UUID, String> participantNames = Map.copyOf(check.playerNames());
         long rosterStarted = System.nanoTime();
-        RosterConfiguration rosterConfiguration = manager.configuration.waitingConfig.roster().configuration();
+        var startConfig = manager.configuration.waitingConfig();
+        RosterConfiguration rosterConfiguration = startConfig.roster().configuration();
         long matchSeed = new java.util.SplittableRandom().nextLong();
-        MapDefinition map = manager.maps.require(manager.configuration.waitingConfig.mapId());
-        GameConfig effectiveConfig = manager.configuration.resolveGameConfig(map, manager.configuration.waitingConfig.gameOverrides());
+        MapDefinition map = manager.maps.require(startConfig.mapId());
+        GameConfig effectiveConfig = manager.configuration.resolveGameConfig(map, startConfig.gameOverrides());
         var parameters = net.methanium.veiled.game.MatchParameters.snapshot(effectiveConfig, rosterConfiguration);
         boolean hitmanPossible = rosterConfiguration.possibleRoleIds().contains("hitman");
         boolean publicHitmanContract = parameters.roleRules().get(
@@ -176,9 +179,12 @@ final class MatchStartupCoordinator {
         manager.performance().record(PerformanceStage.ROSTER_PREPARE, System.nanoTime() - rosterStarted);
         MatchId matchId = MatchId.create();
         PendingMatchStart pending = new PendingMatchStart(matchId, initiatedBy, manager.server.getTickCount());
+        pending.participants = participants;
         pending.trace = new StartupTrace(manager.performance(), matchId.value(), map.revision(), participants.size());
         pending.trace.begin(PerformanceStage.RUNTIME_CREATE);
         cancelPendingMatchStart = false;
+        pendingMatchStart = pending;
+        manager.waitingVoice.refresh();
         try {
             pending.prepare(manager.worldHost, map, () -> cancelPendingMatchStart, manager.server, prepared -> {
                 manager.locatorPolicy.prepare(prepared.world().level(), effectiveConfig.locatorBarMode());
@@ -189,12 +195,11 @@ final class MatchStartupCoordinator {
                 }
                 return session;
             }, () -> manager.server.getTickCount());
-            pendingMatchStart = pending;
         } catch (RuntimeException failure) {
             pending.trace.complete(false);
             pendingMatchStart = null;
             RuntimeException cleanupFailure = manager.shutdown.cleanupFailedStart(
-                matchId, pending.session(), pending.runtime(), manager.server.getTickCount());
+                matchId, pending.session(), pending.runtime(), manager.server.getTickCount(), null);
             if (cleanupFailure != null) failure.addSuppressed(cleanupFailure);
             throw failure;
         }
@@ -215,6 +220,7 @@ final class MatchStartupCoordinator {
             if (pending.initialization == null) {
                 if (pending.session().players().stream().anyMatch(player -> !manager.eligibleForNextMatch(player.id())))
                     throw new IllegalStateException("Match eligibility changed during preparation");
+                if (!manager.waitingVoice.handoffReady(pending.participants())) return;
                 // Claim the roster before any teleport. Pending sessions publish no audible pairs.
                 var routing = net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(manager.server);
                 for (var participant : pending.session().players()) {
@@ -263,6 +269,7 @@ final class MatchStartupCoordinator {
             if (received < required) return;
             if (!pending.prepared.phaseChunksReady().isDone()) return;
             pending.prepared.phaseChunksReady().join();
+            manager.shutdown.requireNoTermination();
             manager.shutdown.finishRetryFailures = 0;
             manager.shutdown.finishRetryNotBeforeTick = 0;
             pending.trace.finish(PerformanceStage.CLIENT_READINESS);
@@ -272,28 +279,28 @@ final class MatchStartupCoordinator {
             var states = new net.methanium.veiled.acoustic.access.MatchPortalStateController(
                 pending.runtime().level(), pending.prepared.acoustics().topology(), access.ownership(),
                 Set.copyOf(pending.prepared.positions().houseRooms().values()));
-            try {
-                try (var ignored = PerformanceTimer.start(PerformanceStage.MATCH_ACTIVATE)) { pending.session().activate(); }
-                states.synchronize(pending.session().phase());
-                access.synchronize(states, pending.session().phase());
-                activeMatch = new ActiveMatch(pending.session(), pending.prepared, access, states);
-            } catch (RuntimeException failure) {
-                states.release();
-                access.release();
-                throw failure;
-            }
-            manager.configuration.publishBookReference();
+            activeMatch = new ActiveMatch(pending.session(), pending.prepared, access, states);
+            try (var ignored = PerformanceTimer.start(PerformanceStage.MATCH_ACTIVATE)) { pending.session().activate(); }
+            states.synchronize(pending.session().phase());
+            access.synchronize(states, pending.session().phase());
             manager.worldHost.activatePreparedRuntime(pending.runtime());
+            for (var id : pending.participants()) {
+                var player = manager.server.getPlayerList().getPlayer(id);
+                if (player != null && pending.initialization.initialized(id) && player.level() == pending.runtime().level())
+                    manager.roomPresence.activated(id, pending.matchId().value());
+            }
             pending.trace.complete();
             pendingMatchStart = null;
+            manager.configuration.markBookReferenceDirty();
         } catch (RuntimeException failure) {
             pending.trace.complete(false);
             pendingMatchStart = null;
-            if (activeMatch != null && activeMatch.portalStates() != null) activeMatch.portalStates().release();
-            if (activeMatch != null && activeMatch.portalAccess() != null) activeMatch.portalAccess().release();
+            var failedActive = activeMatch;
             activeMatch = null;
+            manager.configuration.markBookReferenceDirty();
+            manager.recordEndedMatch(pending.matchId().value());
             RuntimeException cleanup = manager.shutdown.cleanupFailedStart(
-                pending.matchId(), pending.session(), pending.runtime(), tick);
+                pending.matchId(), pending.session(), pending.runtime(), tick, failedActive);
             if (cleanup != null && cleanup != failure) failure.addSuppressed(cleanup);
             reportStartFailure(pending, failure);
         }
@@ -331,7 +338,9 @@ final class MatchStartupCoordinator {
         // Cancelling the dependent future leaves the creation continuation available for late cleanup.
         pending.ready().cancel(false);
         RuntimeException cleanup = manager.shutdown.cleanupFailedStart(
-            pending.matchId(), pending.session(), pending.runtime(), tick);
+            pending.matchId(), pending.session(), pending.runtime(), tick, null);
+        manager.configuration.markBookReferenceDirty();
+        manager.recordEndedMatch(pending.matchId().value());
         String message = (cancelled ? "Map preparation cancelled" : "Map preparation timed out")
             + " during " + pending.progress().stage();
         if (cancelled) notifyInitiator(pending, net.minecraft.network.chat.Component.translatable(

@@ -100,7 +100,7 @@ public final class AcousticStartupGameTests {
                             helper.assertTrue(pending.session() == null && manager.session() == null, "Failed preparation must not start a session");
                             helper.assertTrue(pending.runtime() != null, "Cleanup must retain the cloned runtime");
                             var cleanup = manager.shutdown.cleanupFailedStart(pending.matchId(), pending.session(), pending.runtime(),
-                                manager.server.getTickCount());
+                                manager.server.getTickCount(), null);
                             if (cleanup != null) throw cleanup;
                             helper.assertTrue(manager.server.getLevel(pending.runtime().level().dimension()) == null,
                                 "Failed match clone must be detached and released");

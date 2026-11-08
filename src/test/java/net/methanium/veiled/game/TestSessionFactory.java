@@ -74,7 +74,8 @@ public final class TestSessionFactory {
             (int) roles.stream().filter(role -> role.archetype() == net.methanium.veiled.game.role.RoleArchetype.VILLAGER).count(),
             (int) roles.stream().filter(role -> role.archetype() == net.methanium.veiled.game.role.RoleArchetype.BURDENER).count(),
             (int) roles.stream().filter(role -> role.archetype() == net.methanium.veiled.game.role.RoleArchetype.ACCOMPLICE).count(),
-            (int) roles.stream().filter(role -> role.archetype() == net.methanium.veiled.game.role.RoleArchetype.INSTIGATOR).count());
+            (int) roles.stream().filter(role -> role.archetype() == net.methanium.veiled.game.role.RoleArchetype.INSTIGATOR).count(),
+            (int) roles.stream().filter(role -> role.archetype() == net.methanium.veiled.game.role.RoleArchetype.NEUTRAL).count());
         var possibleRoles = new java.util.LinkedHashSet<>(withoutNextRoles(content.roles().keySet()));
         possibleRoles.addAll(java.util.Arrays.asList(roleIds));
         possibleRoles.addAll(additionalPossibleRoles);
@@ -149,7 +150,8 @@ public final class TestSessionFactory {
                 && !net.methanium.veiled.game.core.CoreProposedRoles.ROLE_IDS.contains(id)
                 && !Set.of("hitman", "hunter", "devourer", "scythe", "plaguebearer",
                     "martyr", "demagogue", "provocateur", "prosecutor", "turncoat", "heretic",
-                    "auditor", "apothecary", "infiltrator", "headsman").contains(id))
+                    "auditor", "apothecary", "infiltrator", "headsman",
+                    "healer", "suicide_bomber", "trap_maker", "floh").contains(id))
             .collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 

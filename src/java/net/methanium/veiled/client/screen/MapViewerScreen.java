@@ -1,316 +1,54 @@
 package net.methanium.veiled.client.screen;
 
-import com.mojang.blaze3d.platform.InputConstants;
-
-import java.util.*;
-import net.methanium.veiled.client.*;
-import net.methanium.veiled.map.cartography.*;
+import net.methanium.veiled.client.VeiledKeyMappings;
+import net.methanium.veiled.map.cartography.CartographyDefinition;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 
-public final class MapViewerScreen extends Screen {
-    private final LetterPaperRenderer paper = new LetterPaperRenderer();
-    private final Map<String, MapCanvasTransform> transforms = new HashMap<>();
-    private final Deque<String> history = new ArrayDeque<>();
-    private final CartographyViewSource source;
-    private final String identity;
-    private final Screen returnScreen;
-    private String pageId;
-    private boolean panning, followPlayer;
-    private UiRect previousViewport;
-    private Button backButton;
-    private final CartographyPageList pages = new CartographyPageList();
-    private boolean showPages, showHotspots, rebuildPages;
-    private boolean expanded;
-    private CartographyViewerLayout layout;
-    private int connectionOffset;
-    record Connection(String pageId, MapPoint focus, boolean outgoing, String label) {}
-    static List<Connection> connections(CartographyDefinition book, String pageId) {
-        var result = new ArrayList<Connection>();
-        for (var page : book.pages()) for (var hotspot : page.hotspots()) {
-            if (!(hotspot.action() instanceof MapHotspotAction.OpenPage link) || book.page(link.pageId()) == null) continue;
-            if (page.id().equals(pageId)) result.add(new Connection(link.pageId(), link.focus(), true, hotspot.label()));
-            else if (link.pageId().equals(pageId)) result.add(new Connection(page.id(), MapPolygons.interiorPoint(hotspot.polygon()), false, hotspot.label()));
-        }
-        return List.copyOf(result);
+public final class MapViewerScreen extends HotbarInventoryScreen<net.minecraft.world.inventory.AbstractContainerMenu> {
+    private final CartographyPanel panel;
+    private final Screen back;
+    public MapViewerScreen() {
+        super(Minecraft.getInstance().player.containerMenu, Minecraft.getInstance().player, Component.translatable("screen.veiled.map.title"));
+        back = null; panel = new CartographyPanel(this);
     }
-
-    public MapViewerScreen() { this(new GameplaySource(), null); }
-    public MapViewerScreen(CartographyDefinition document, String initialPageId, CartographyViewSource.WorldPosition position) {
-        this(document, initialPageId, position, null);
+    public MapViewerScreen(CartographyDefinition document, String page, CartographyViewSource.WorldPosition position) { this(document, page, position, null); }
+    public MapViewerScreen(CartographyDefinition document, String page, CartographyViewSource.WorldPosition position, Screen back) {
+        super(Minecraft.getInstance().player.containerMenu, Minecraft.getInstance().player, Component.translatable("screen.veiled.map.title"));
+        this.back = back; panel = new CartographyPanel(document, page, position, this, back);
     }
-    public MapViewerScreen(CartographyDefinition document, String initialPageId, CartographyViewSource.WorldPosition position, Screen returnScreen) {
-        this(new SnapshotSource(document, initialPageId, position), returnScreen);
+    public static CartographyPanel catalogue(CartographyDefinition document, String digest, Screen back) {
+        return CartographyPanel.catalogue(document, digest, back);
     }
-    private MapViewerScreen(CartographyViewSource source, Screen returnScreen) {
-        super(Component.translatable("screen.veiled.map.title")); this.source = source; this.returnScreen = returnScreen; identity = source.identity();
+    @Override protected void initVeiledWidgets() { panel.init(width, height); addWidget(panel); }
+    @Override protected void containerTick() { super.containerTick(); panel.tick(); }
+    @Override public void extractRenderState(GuiGraphicsExtractor g, int x, int y, float delta) {
+        panel.extractRenderState(g, x, y, delta); super.extractRenderState(g, x, y, delta);
     }
-    private CartographyDefinition book() { return source.document(); }
-    private CartographyViewSource.WorldPosition worldPosition() { return source.worldPosition(); }
-    private boolean showPlayerMarker() { return worldPosition() != null; }
-    private UiRect pageBounds() { return layout.pages() == null ? new UiRect(layout.window().left() + 8, layout.window().top() + 30, layout.window().left() + 8, layout.window().bottom() - 30) : layout.pages(); }
-    private UiRect connectionBounds() { var bounds = pageBounds(); return new UiRect(bounds.left(), (bounds.top() + bounds.bottom()) / 2, bounds.right(), bounds.bottom()); }
-    private UiRect paperBounds() { return layout.paper(); }
-    private UiRect viewport() { return layout.viewport(); }
-    private MapPage page() { var book = book(); return book == null ? null : book.page(pageId); }
-    private MapCanvasTransform transform() { return transforms.computeIfAbsent(pageId, ignored -> fit()); }
-    private MapCanvasTransform fit() {
-        var bounds = viewport(); var page = page();
-        return MapCanvasTransform.fit(page.width(), page.height(), bounds.left(), bounds.top(), bounds.width(), bounds.height());
+    @Override public boolean mouseClicked(MouseButtonEvent event, boolean twice) {
+        if (HotbarLayout.containsInventoryChrome(event.x(), event.y(), leftPos, topPos, player.getMainArm()))
+            return super.mouseClicked(event, twice);
+        boolean handled = panel.mouseClicked(event, twice);
+        if (handled) { setFocused(panel); setDragging(event.button() == com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT); }
+        return handled;
     }
-
-    @Override protected void init() {
-        layout = CartographyViewerLayout.compute(width, height, expanded, showPages);
-        if (!source.available()) { onClose(); return; }
-        var nextViewport = viewport();
-        if (previousViewport != null) {
-            double dx = (nextViewport.left() + nextViewport.right() - previousViewport.left() - previousViewport.right()) / 2.0;
-            double dy = (nextViewport.top() + nextViewport.bottom() - previousViewport.top() - previousViewport.bottom()) / 2.0;
-            transforms.replaceAll((id, saved) -> saved.pan(dx, dy));
-        }
-        previousViewport = nextViewport;
-        if (pageId == null) {
-            pageId = source.initialPageId();
-            if (pageId == null || book().page(pageId) == null) pageId = book().basePageId();
-            if (worldPosition() != null) locate(false);
-        }
-        var window = layout.window();
-        int footerWidth = Math.min(56, (window.width() - 28) / 4), locateWidth = Math.min(104, (window.width() - 28) / 3), fitWidth = locateWidth;
-        backButton = button("screen.veiled.map.back", window.left() + 8, window.bottom() - 26, footerWidth, () -> { if (!history.isEmpty()) openPage(history.pop(), null, false); });
-        backButton.active = !history.isEmpty();
-        button("screen.veiled.map.locate", window.left() + (window.width() - locateWidth) / 2, window.bottom() - 26, locateWidth, () -> locate(true)).active = showPlayerMarker();
-        button("screen.veiled.map.fit", window.right() - 8 - fitWidth, window.bottom() - 26, fitWidth, () -> transforms.put(pageId, fit()));
-        button("gui.veiled.back", window.right() - 80, window.top() + 6, 72, this::onClose);
-        button("screen.veiled.map.pages", window.left() + 8, window.top() + 6, Math.max(40, Math.min(120, window.width() - 194)), () -> { showPages = !showPages; rebuildWidgets(); });
-        button(showHotspots ? "screen.veiled.map.links_on" : "screen.veiled.map.links_off", window.left() + Math.min(132, window.width() - 172), window.top() + 6, 80,
-            () -> { showHotspots = !showHotspots; rebuildWidgets(); });
-        if (window.width() >= 430) button(followPlayer ? "screen.veiled.map.follow_on" : "screen.veiled.map.follow_off", window.right() - 166, window.top() + 6, 80,
-            () -> { followPlayer = !followPlayer; if (followPlayer) locate(true); rebuildWidgets(); }).active = showPlayerMarker();
-        button(expanded ? "screen.veiled.map.restore" : "screen.veiled.map.expand", window.left() + 12 + footerWidth, window.bottom() - 26, footerWidth, this::toggleExpanded);
-        if (source instanceof GameplaySource && net.methanium.veiled.client.ClientSpatialState.context() != null && ClientCartographyState.previewReady())
-            button("screen.veiled.map.upcoming", window.left() + 16 + footerWidth * 2, window.bottom() - 26, footerWidth,
-                () -> minecraft.gui.setScreen(new MapViewerScreen(new PreviewSource(), this)));
-        button("screen.veiled.map.zoom_out", paperBounds().right() - 52, window.top() + 34, 20, () -> zoom(1 / 1.25));
-        button("screen.veiled.map.zoom_in", paperBounds().right() - 28, window.top() + 34, 20, () -> zoom(1.25));
-        if (showPages) {
-            var bounds = pageBounds(); var connections = connectionBounds();
-            var document = book();
-            pages.build(new UiRect(bounds.left(), bounds.top(), bounds.right(), connections.top() - 4), font, document, pageId,
-                CartographyValidationCache.invalidPages(identity, System.identityHashCode(document), document),
-                widget -> addRenderableWidget(widget), id -> { openPage(id, null, true); rebuildWidgets(); }, () -> rebuildPages = true, null);
-            var links = connections(book(), pageId);
-            int visible = Math.max(0, (connections.height() - 20) / 22);
-            connectionOffset = Math.clamp(connectionOffset, 0, Math.max(0, links.size() - visible));
-            for (int i = connectionOffset; i < Math.min(links.size(), connectionOffset + visible); i++) {
-                var link = links.get(i); var target = book().page(link.pageId());
-                var label = Component.literal((link.outgoing() ? "> " : "< ") + link.label() + " / " + target.displayName());
-                var button = addRenderableWidget(Button.builder(label, ignored -> openPage(link.pageId(), link.focus(), true))
-                    .bounds(connections.left(), connections.top() + 20 + (i - connectionOffset) * 22, connections.width(), 20).build());
-                button.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(link.outgoing()
-                    ? page().displayName() + " -> " + target.displayName() : target.displayName() + " -> " + page().displayName())));
-            }
-        }
+    @Override public java.util.Optional<net.minecraft.client.gui.components.events.GuiEventListener> getChildAt(double x, double y) {
+        return HotbarLayout.containsInventoryChrome(x, y, leftPos, topPos, player.getMainArm()) ? java.util.Optional.empty() : super.getChildAt(x, y);
     }
-    private void toggleExpanded() {
-        var old = viewport();
-        var center = transform().toCanvas((old.left() + old.right()) / 2.0, (old.top() + old.bottom()) / 2.0);
-        expanded = !expanded;
-        rebuildWidgets();
-        var next = viewport();
-        transforms.put(pageId, transform().center(center, (next.left() + next.right()) / 2.0, (next.top() + next.bottom()) / 2.0));
+    @Override public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) { return panel.mouseDragged(event, dx, dy); }
+    @Override public boolean mouseReleased(MouseButtonEvent event) {
+        if (HotbarLayout.containsInventoryChrome(event.x(), event.y(), leftPos, topPos, player.getMainArm()))
+            return super.mouseReleased(event);
+        return panel.mouseReleased(event);
     }
-    private Button button(String key, int x, int y, int w, Runnable action) {
-        return addRenderableWidget(Button.builder(Component.translatable(key), ignored -> action.run()).bounds(x, y, w, 20).build());
-    }
-    private void zoom(double factor) {
-        var bounds = viewport(); followPlayer = false;
-        transforms.put(pageId, transform().zoom((bounds.left() + bounds.right()) / 2.0, (bounds.top() + bounds.bottom()) / 2.0, factor));
-    }
-    private void locate(boolean center) {
-        var position = worldPosition(); var book = book();
-        if (position == null || book == null) return;
-        String resolved = MapPageResolver.resolveOnOpen(book, pageId, position.x(), position.y(), position.z());
-        var target = book.page(resolved);
-        var marker = MapPlayerMarker.of(target, position.x(), position.y(), position.z(), position.yaw());
-        openPage(resolved, center ? marker.position() : null, false);
-    }
-    private void openPage(String id, MapPoint focus, boolean remember) {
-        if (book().page(id) == null) return;
-        if (remember && pageId != null && !pageId.equals(id)) history.push(pageId);
-        if (remember) followPlayer = false;
-        if (!id.equals(pageId)) rebuildPages = true;
-        pageId = id; source.rememberPage(id);
-        if (focus != null) {
-            var bounds = viewport();
-            transforms.put(id, transform().center(focus, (bounds.left() + bounds.right()) / 2.0, (bounds.top() + bounds.bottom()) / 2.0));
-        }
-    }
-    @Override public void tick() {
-        if (!source.available()) { minecraft.gui.setScreen(null); return; }
-        if (followPlayer) locate(true);
-        if (backButton != null) backButton.active = !history.isEmpty();
-        if (rebuildPages) {
-            rebuildPages = false; rebuildWidgets();
-            for (var child : children()) if (child instanceof net.minecraft.client.gui.components.EditBox box) { setFocused(box); break; }
-        }
-    }
-    @Override public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (layout != null && !layout.window().contains(event.x(), event.y())) { onClose(); return true; }
-        if (page() != null && viewport().contains(event.x(), event.y())) {
-            setFocused(null);
-            if (event.button() == InputConstants.MOUSE_BUTTON_RIGHT && source.allowAnnotations()) {
-                var point = transform().toCanvas(event.x(), event.y());
-                if (!CartographyValidator.inside(page(), point)) return true;
-                var selected = ClientMapAnnotations.page(pageId).stream().filter(note -> {
-                    var screen = transform().toScreen(note.point()); return Math.hypot(screen.x() - event.x(), screen.y() - event.y()) <= 8;
-                }).findFirst().orElse(null);
-                if (selected == null && ClientMapAnnotations.full()) return true;
-                String notePage = pageId; var noteId = selected == null ? UUID.randomUUID() : selected.id(); var notePoint = selected == null ? point : selected.point();
-                minecraft.gui.setScreen(new MapAnnotationScreen(this, selected == null ? "" : selected.text(), text -> ClientMapAnnotations.save(identity, noteId, notePage, notePoint, text)));
-                return true;
-            }
-            if (event.button() == InputConstants.MOUSE_BUTTON_MIDDLE) { panning = true; followPlayer = false; return true; }
-            if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
-                var point = transform().toCanvas(event.x(), event.y());
-                var hotspot = CartographyValidator.inside(page(), point) ? MapPolygons.hit(page().hotspots(), point) : null;
-                if (hotspot != null) {
-                    switch (hotspot.action()) { case MapHotspotAction.OpenPage action -> openPage(action.pageId(), action.focus(), true); }
-                    return true;
-                }
-                panning = true; followPlayer = false; return true;
-            }
-        }
-        return super.mouseClicked(event, doubleClick);
-    }
-    @Override public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
-        if (panning) { transforms.put(pageId, transform().pan(dx, dy)); return true; }
-        return super.mouseDragged(event, dx, dy);
-    }
-    @Override public boolean mouseReleased(MouseButtonEvent event) { panning = false; return super.mouseReleased(event); }
-    @Override public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
-        if (showPages && connectionBounds().contains(x, y)) { connectionOffset = Math.max(0, connectionOffset - (int) vertical); rebuildWidgets(); return true; }
-        if (showPages && pageBounds().contains(x, y)) { pages.offset = Math.max(0, pages.offset - (int) vertical); rebuildWidgets(); return true; }
-        if (page() != null && viewport().contains(x, y)) { followPlayer = false; transforms.put(pageId, transform().zoom(x, y, Math.pow(1.15, vertical))); return true; }
-        return super.mouseScrolled(x, y, horizontal, vertical);
-    }
-    @Override public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        MapCanvasRenderer.beginFrame();
-        var page = page(); if (page == null) { super.extractRenderState(graphics, mouseX, mouseY, delta); return; }
-        graphics.fill(layout.window().left(), layout.window().top(), layout.window().right(), layout.window().bottom(), 0xF0181D19);
-        paper.extract(graphics, paperBounds(), (identity + pageId).hashCode(), false, false);
-        var bounds = viewport(); graphics.enableScissor(bounds.left(), bounds.top(), bounds.right(), bounds.bottom());
-        var hovered = bounds.contains(mouseX, mouseY) ? MapPolygons.hit(page.hotspots(), transform().toCanvas(mouseX, mouseY)) : null;
-        var position = worldPosition();
-        var marker = position == null ? null : MapPlayerMarker.of(page, position.x(), position.y(), position.z(), position.yaw());
-        MapCanvasRenderer.render(graphics, page, transform(), new MapRenderOptions(showHotspots, true,
-            hovered == null ? null : hovered.id(), null, List.of(), null, List.of(), 48, true, marker), bounds);
-        if (source.allowAnnotations()) {
-            graphics.enableScissor(bounds.left(), bounds.top(), bounds.right(), bounds.bottom());
-            for (var note : ClientMapAnnotations.page(pageId)) {
-                var notePosition = transform().toScreen(note.point());
-                graphics.fill((int) notePosition.x() - 2, (int) notePosition.y() - 2, (int) notePosition.x() + 3, (int) notePosition.y() + 3, 0xFF9B3351);
-                graphics.text(font, note.text(), (int) notePosition.x() + 5, (int) notePosition.y() - 3, 0xFF9B3351, false);
-            }
-            graphics.disableScissor();
-        }
-        graphics.disableScissor();
-        super.extractRenderState(graphics, mouseX, mouseY, delta);
-        if (showPages) pages.extract(graphics, font);
-        String zoom = Math.round(transform().scale() * 100) + "%";
-        int zoomX = paperBounds().right() - 58 - font.width(zoom);
-        graphics.text(font, zoom, zoomX, layout.window().top() + 38, 0xFF4C3627, false);
-        graphics.text(font, font.plainSubstrByWidth(page.displayName(), Math.max(1, zoomX - paperBounds().left() - 18)), paperBounds().left() + 12, layout.window().top() + 38, 0xFF4C3627, false);
-        String breadcrumb = "";
-        if (!history.isEmpty()) {
-            var path = new ArrayList<String>();
-            for (var id : history) { var previous = book().page(id); if (previous != null) path.addFirst(previous.displayName()); }
-            path.add(page.displayName());
-            breadcrumb = String.join(" > ", path);
-        }
-        boolean outside = marker != null && marker.presence() == MapPlayerMarker.Presence.OUTSIDE;
-        if (outside) breadcrumb = Component.translatable("screen.veiled.map.projected_outside").getString() + (breadcrumb.isEmpty() ? "" : " | " + breadcrumb);
-        if (!breadcrumb.isEmpty()) graphics.text(font, font.plainSubstrByWidth(breadcrumb, Math.max(1, paperBounds().width() - 24)), paperBounds().left() + 12, layout.window().top() + 52, outside ? 0xFFB35424 : 0xFF4C3627, false);
-        if (showPages) graphics.text(font, font.plainSubstrByWidth(Component.translatable("screen.veiled.map.connections").getString(), connectionBounds().width()),
-            connectionBounds().left(), connectionBounds().top() + 4, 0xFFDCCDA7, false);
-        if (bounds.contains(mouseX, mouseY)) {
-            var hotspot = MapPolygons.hit(page.hotspots(), transform().toCanvas(mouseX, mouseY));
-            if (hotspot != null) {
-                var action = (MapHotspotAction.OpenPage) hotspot.action();
-                var target = book().page(action.pageId());
-                graphics.setTooltipForNextFrame(font, Component.literal(hotspot.label() + " > " + (target == null ? "?" : target.displayName())), mouseX, mouseY);
-            } else if (marker != null) {
-                var markerPoint = MapCanvasRenderer.markerPosition(page, transform(), marker);
-                if (Math.hypot(markerPoint.x() - mouseX, markerPoint.y() - mouseY) <= 8)
-                    graphics.setTooltipForNextFrame(font, Component.translatable(switch (marker.presence()) {
-                        case INSIDE -> "screen.veiled.map.marker_inside";
-                        case OUTSIDE -> "screen.veiled.map.marker_other_level";
-                        case UNCONFIGURED -> "screen.veiled.map.marker_unconfigured";
-                    }), mouseX, mouseY);
-            }
-        }
-        if (history.isEmpty() && !showHotspots) graphics.text(font,
-            font.plainSubstrByWidth(Component.translatable(showPlayerMarker() ? "screen.veiled.map.navigation_hint" : "screen.veiled.map.preview_hint").getString(), Math.max(1, bounds.width())),
-            bounds.left(), bounds.bottom() + 3, 0xFF4C3627, false);
-    }
+    @Override public boolean mouseScrolled(double x, double y, double h, double v) { return panel.mouseScrolled(x, y, h, v); }
     @Override public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
-        if (!(getFocused() instanceof net.minecraft.client.gui.components.EditBox) && VeiledKeyMappings.OPEN_MAP.matches(event)) { onClose(); return true; }
-        return super.keyPressed(event);
+        if (!(panel.getFocused() instanceof net.minecraft.client.gui.components.EditBox) && VeiledKeyMappings.OPEN_MAP.matches(event)) { onClose(); return true; }
+        return panel.keyPressed(event) || super.keyPressed(event);
     }
-    @Override public void onClose() { minecraft.gui.setScreen(returnScreen); }
     @Override public boolean isPauseScreen() { return false; }
-
-    private static final class GameplaySource implements CartographyViewSource {
-        private final String identity = ClientCartographyState.identity();
-        @Override public CartographyDefinition document() { return ClientCartographyState.book(); }
-        @Override public String initialPageId() { return ClientCartographyState.lastPage(); }
-        @Override public String identity() { return identity; }
-        @Override public WorldPosition worldPosition() {
-            var client = net.minecraft.client.Minecraft.getInstance();
-            if (ClientCartographyState.preview() || client.player == null) return null;
-            var player = client.player;
-            return new WorldPosition(player.getX(), player.getY(), player.getZ(), player.getYRot());
-        }
-        @Override public boolean allowAnnotations() { return !ClientCartographyState.preview(); }
-        @Override public boolean available() {
-            var client = net.minecraft.client.Minecraft.getInstance();
-            return identity.equals(ClientCartographyState.identity()) && client.player != null && client.level != null
-                && ClientCartographyState.viewable(client.level.dimension().identifier().toString());
-        }
-        @Override public void rememberPage(String pageId) { ClientCartographyState.lastPage(pageId); }
-    }
-
-    private static final class PreviewSource implements CartographyViewSource {
-        private final String identity = ClientCartographyState.previewIdentity();
-        private String pageId;
-        @Override public CartographyDefinition document() { return ClientCartographyState.previewBook(); }
-        @Override public String initialPageId() { return pageId; }
-        @Override public String identity() { return identity; }
-        @Override public WorldPosition worldPosition() { return null; }
-        @Override public boolean allowAnnotations() { return false; }
-        @Override public boolean available() { return ClientCartographyState.previewReady() && identity.equals(ClientCartographyState.previewIdentity()); }
-        @Override public void rememberPage(String pageId) { this.pageId = pageId; }
-    }
-
-    private static final class SnapshotSource implements CartographyViewSource {
-        private final CartographyDefinition document;
-        private final WorldPosition position;
-        private final String identity = UUID.randomUUID().toString();
-        private String pageId;
-
-        private SnapshotSource(CartographyDefinition document, String initialPageId, WorldPosition position) {
-            this.document = Objects.requireNonNull(document);
-            this.pageId = initialPageId;
-            this.position = position;
-        }
-        @Override public CartographyDefinition document() { return document; }
-        @Override public String initialPageId() { return pageId; }
-        @Override public String identity() { return identity; }
-        @Override public WorldPosition worldPosition() { return position; }
-        @Override public boolean allowAnnotations() { return false; }
-        @Override public boolean available() { return net.minecraft.client.Minecraft.getInstance().player != null; }
-        @Override public void rememberPage(String pageId) { this.pageId = pageId; }
-    }
+    @Override public void onClose() { minecraft.gui.setScreen(back); }
 }

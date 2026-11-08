@@ -23,7 +23,7 @@ final class MeetingEarlyEndCoordinator {
     }
 
     void callEarlyEnd(UUID callerId) {
-        if (session.phase() != MatchPhase.MEETING || meeting.state() != MeetingState.DISCUSSION) {
+        if (!open()) {
             throw new GameRuleException("EARLY_END_NOT_OPEN");
         }
         GamePlayer caller = session.findPlayer(callerId);
@@ -32,12 +32,13 @@ final class MeetingEarlyEndCoordinator {
         if (!caller.connected()) throw new GameRuleException("EARLY_END_CALLER_DISCONNECTED");
         if (earlyEndVote != null) throw new GameRuleException("EARLY_END_ALREADY_ACTIVE");
         int calls = earlyEndCalls.getOrDefault(callerId, 0);
-        if (calls >= session.config().maxEarlyEndCallsByPlayer()) {
+        if (calls >= callLimit()) {
             throw new GameRuleException("EARLY_END_CALL_LIMIT_REACHED");
         }
         earlyEndCalls.put(callerId, calls + 1);
         earlyEndVote = new EarlyEndVote(callerId,
-            TickMath.deadline(session.currentTick(), session.config().earlyEndVoteTicks()));
+            TickMath.deadline(session.currentTick(), session.phase() == MatchPhase.FREE_DAY
+                ? net.methanium.veiled.config.VeiledTicks.seconds(30) : session.config().earlyEndVoteTicks()));
         session.audit("early_end_called", callerId.toString());
         session.resolveEvent(new net.methanium.veiled.game.event.GameEvent.EarlyEndCalled(callerId));
         session.views().publishAll();
@@ -45,7 +46,8 @@ final class MeetingEarlyEndCoordinator {
 
     boolean earlyEndConsensusReached() {
         List<GamePlayer> electorate = session.players().stream()
-            .filter(session.participation()::countsTowardVoteThreshold)
+            .filter(player -> session.phase() == MatchPhase.FREE_DAY ? player.alive()
+                : session.participation().countsTowardVoteThreshold(player))
             .filter(GamePlayer::connected)
             .toList();
 
@@ -57,7 +59,8 @@ final class MeetingEarlyEndCoordinator {
         UUID caller = earlyEndVote.caller();
 
         long approvals = electorate.stream()
-            .filter(player -> player.id().equals(caller) || session.handState(player.id()) == HandState.UP)
+            .filter(player -> session.handState(player.id()) == HandState.UP
+                || session.phase() != MatchPhase.FREE_DAY && player.id().equals(caller))
             .count();
 
         return approvals >= required;
@@ -83,10 +86,19 @@ final class MeetingEarlyEndCoordinator {
     }
 
     boolean canCallEarlyEnd(UUID playerId) {
-        if (session.phase() != MatchPhase.MEETING || meeting.state() != MeetingState.DISCUSSION || earlyEndVote != null) return false;
+        if (!open() || earlyEndVote != null) return false;
         GamePlayer player = session.findPlayer(playerId);
         return player != null && session.participation().canCallEarlyEnd(player) && player.connected()
-            && earlyEndCalls.getOrDefault(playerId, 0) < session.config().maxEarlyEndCallsByPlayer();
+            && earlyEndCalls.getOrDefault(playerId, 0) < callLimit();
+    }
+
+    private boolean open() {
+        return session.phase() == MatchPhase.FREE_DAY
+            || session.phase() == MatchPhase.MEETING && meeting.state() == MeetingState.DISCUSSION;
+    }
+
+    private int callLimit() {
+        return session.phase() == MatchPhase.FREE_DAY ? 1 : session.config().maxEarlyEndCallsByPlayer();
     }
 
 }

@@ -7,6 +7,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
 public final class NavigationArtifactCodec {
+    public static final int FORMAT_VERSION = 2;
     public static final int MAX_BYTES = 64 * 1024 * 1024;
     private static final long MAX_DECODED_BYTES = 512L * 1024 * 1024;
     private NavigationArtifactCodec() {}
@@ -17,7 +18,7 @@ public final class NavigationArtifactCodec {
     public static byte[] encode(NavigationGraph graph) throws IOException {
         var bytes = new ByteArrayOutputStream();
         try (var output = new DataOutputStream(limitedOutput(new GZIPOutputStream(limitedOutput(bytes, MAX_BYTES - 32)), MAX_DECODED_BYTES))) {
-            output.writeInt(0x564e4731); output.writeInt(2); output.writeLong(graph.revision()); output.writeUTF(graph.movementProfile());
+            output.writeInt(0x564e4731); output.writeInt(FORMAT_VERSION); output.writeLong(graph.revision()); output.writeUTF(graph.movementProfile());
             output.writeInt(graph.portals().size());
             for (var portal : graph.portals()) output.writeLong(portal.asLong());
             output.writeInt(graph.nodes().size());
@@ -45,15 +46,24 @@ public final class NavigationArtifactCodec {
             throw new IOException("Navigation checksum mismatch");
         try (var input = new DataInputStream(new FilterInputStream(new GZIPInputStream(new ByteArrayInputStream(payload))) {
             long remaining = MAX_DECODED_BYTES;
-            @Override public int read() throws IOException { if (--remaining < 0) throw new IOException("Navigation decode limit"); return super.read(); }
+            @Override public int read() throws IOException {
+                int value = in.read();
+                if (value != -1 && remaining-- <= 0) throw new IOException("Navigation decode limit");
+                return value;
+            }
             @Override public int read(byte[] target, int offset, int count) throws IOException {
-                if (remaining <= 0) throw new IOException("Navigation decode limit");
+                java.util.Objects.checkFromIndexSize(offset, count, target.length);
+                if (count == 0) return 0;
+                if (remaining == 0) {
+                    if (in.read() != -1) throw new IOException("Navigation decode limit");
+                    return -1;
+                }
                 int read = in.read(target, offset, (int) Math.min(count, remaining));
                 if (read > 0) remaining -= read;
                 return read;
             }
         })) {
-            if (input.readInt() != 0x564e4731 || input.readInt() != 2) throw new IOException("Unsupported navigation format");
+            if (input.readInt() != 0x564e4731 || input.readInt() != FORMAT_VERSION) throw new IOException("Unsupported navigation format");
             long revision = input.readLong(); String profile = input.readUTF();
             int portalCount = count(input.readInt(), 65536);
             var portals = new ArrayList<BlockPos>();

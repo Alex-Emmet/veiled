@@ -107,7 +107,7 @@ class MatchLifecycleOwnershipTest {
     }
 
     @Test
-    void sessionEndedViewFailurePreventsWorldReleaseUntilRetry(@TempDir Path directory) {
+    void sessionEndedViewFailureDoesNotPreventWorldRelease(@TempDir Path directory) {
         GameSession base = TestSessionFactory.create(1);
         var player = base.players().getFirst();
         FakeMatchHost delegate = new FakeMatchHost();
@@ -146,13 +146,13 @@ class MatchLifecycleOwnershipTest {
 
         ShutdownProgress progress = session.attemptShutdown();
 
-        assertFalse(progress.worldReleaseReady());
+        assertTrue(progress.worldReleaseReady());
         assertTrue(progress.ancillaryComplete());
         assertTrue(progress.worldFailure() != null);
         assertEquals(null, progress.ancillaryFailure());
         assertTrue(session.pendingAncillaryShutdownSteps().stream()
             .anyMatch(step -> step.startsWith("session-ended-views:")));
-        assertThrows(IllegalStateException.class, session::detachedShutdownCleanup);
+        assertTrue(session.detachedShutdownCleanup() != null);
         assertTrue(session.attemptShutdown().worldReleaseReady());
     }
 

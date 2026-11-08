@@ -47,7 +47,7 @@ public final class ItemDefinitionRegistry {
         addLens(kinds, ids, containers, "lens_standard", 28, 50, false);
         addLens(kinds, ids, containers, "lens_telephoto", 50, 100, true);
         addLens(kinds, ids, containers, "lens_long", 100, 200, true);
-        add(kinds, ids, "flashbulb", ItemKind.FLASHBULB, 1, Set.of(Interaction.POPUP), containers, true, true);
+        add(kinds, ids, "flashbulb", ItemKind.FLASHBULB, 0, Set.of(Interaction.POPUP), containers, true, true);
         add(kinds, ids, "cassette", ItemKind.CASSETTE, 0, Set.of(), containers, true, false);
         add(kinds, ids, "photograph", ItemKind.PHOTOGRAPH, 0, Set.of(Interaction.DOCUMENT), containers, true, false);
         add(kinds, ids, "crowbar", ItemKind.CROWBAR, 5, Set.of(Interaction.TOOL), containers, true, true);

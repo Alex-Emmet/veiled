@@ -6,6 +6,7 @@ import java.util.List;
 public final class PlayerKnowledge {
     private final List<KnowledgeEntry> entries =
         new ArrayList<>();
+    private final java.util.Set<java.util.UUID> deliveryIds = new java.util.HashSet<>();
 
     public void add(
         KnowledgeEntry entry
@@ -19,5 +20,11 @@ public final class PlayerKnowledge {
 
     public List<KnowledgeEntry> entries() {
         return List.copyOf(entries);
+    }
+
+    public void addOnce(java.util.UUID deliveryId, KnowledgeEntry entry) {
+        if (deliveryIds.contains(deliveryId)) return;
+        add(entry);
+        deliveryIds.add(deliveryId);
     }
 }

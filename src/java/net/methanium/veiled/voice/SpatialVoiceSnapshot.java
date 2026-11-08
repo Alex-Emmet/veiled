@@ -8,7 +8,11 @@ import net.methanium.veiled.spatial.SpatialContextId;
 
 /** One immutable server generation, including exact Minecraft connection-object bindings. */
 public record SpatialVoiceSnapshot(UUID serverId, Map<Object, Endpoint> connections,
-        Map<SpatialContextId, Contribution> contributions, Set<UUID> muted) {
+        Map<SpatialContextId, Contribution> contributions, Set<UUID> muted, RoomVoiceRoutingSnapshot room) {
+    public SpatialVoiceSnapshot(UUID serverId, Map<Object, Endpoint> connections,
+            Map<SpatialContextId, Contribution> contributions, Set<UUID> muted) {
+        this(serverId, connections, contributions, muted, RoomVoiceRoutingSnapshot.publicLobby());
+    }
     public enum Status { UNMANAGED, PENDING, ACTIVE, TRANSITIONING }
     public enum Role { PARTICIPANT, OBSERVER, ADMINISTRATOR }
     public enum Decision { ALLOW, DENY, PASS_THROUGH }

@@ -7,11 +7,18 @@ import java.util.Base64;
 
 public final class AcousticArtifactStore {
     private final Path root;
+    private final boolean readOnly;
 
-    public AcousticArtifactStore(Path root) { this.root = root; }
     public Path worldRoot() { return root.toAbsolutePath().normalize().getParent(); }
+    public AcousticArtifactStore(Path root) { this(root, false); }
+    private AcousticArtifactStore(Path root, boolean readOnly) { this.root = root; this.readOnly = readOnly; }
+    public static AcousticArtifactStore readOnly(Path root) { return new AcousticArtifactStore(root, true); }
+    private void requireWritable() {
+        if (readOnly) throw new IllegalStateException("Installed acoustic sources are read-only");
+    }
     public net.methanium.veiled.navigation.NavigationArtifactStore navigationArtifacts() {
-        return new net.methanium.veiled.navigation.NavigationArtifactStore(root.resolveSibling("navigation"));
+        return readOnly ? net.methanium.veiled.navigation.NavigationArtifactStore.readOnly(root.resolveSibling("navigation"))
+            : new net.methanium.veiled.navigation.NavigationArtifactStore(root.resolveSibling("navigation"));
     }
     public Path recoveryDirectory(String recoveryId) {
         if (recoveryId == null || !recoveryId.matches("[a-f0-9-]+")) throw new IllegalArgumentException("Invalid recovery ID");
@@ -46,6 +53,7 @@ public final class AcousticArtifactStore {
     }
 
     public void save(String templateId, long revision, AcousticTopology topology) {
+        requireWritable();
         Path target = path(templateId, revision);
         Path staging = target.resolveSibling(target.getFileName() + ".tmp");
         try {
@@ -60,11 +68,13 @@ public final class AcousticArtifactStore {
     }
 
     public void delete(String templateId, long revision) {
+        requireWritable();
         try { Files.deleteIfExists(path(templateId, revision)); }
         catch (IOException failure) { throw new IllegalStateException("Could not delete acoustic artifact", failure); }
     }
 
     public void quarantine(String templateId, long revision, Path destination) {
+        requireWritable();
         moveToRecovery(path(templateId, revision), destination);
     }
 

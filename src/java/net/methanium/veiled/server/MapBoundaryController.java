@@ -16,10 +16,9 @@ public final class MapBoundaryController {
         for (var participant : session.players()) {
             var player = server.getPlayerList().getPlayer(participant.id());
             if (player == null) continue;
-            if (player.level() != runtime.level() || !area.contains(player.getX(), player.getZ())
-                    || !map.verticalBounds().contains(player.getY())) {
-                MinecraftPlayerAdapter.teleport(player, runtime.level(), map.daySpawn());
-            }
+            boolean inside = player.level() == runtime.level() && area.contains(player.getX(), player.getZ())
+                && map.verticalBounds().contains(player.getY());
+            session.positionController().enforceBoundary(participant.id(), inside, map.daySpawn(), session.currentTick());
         }
     }
 }

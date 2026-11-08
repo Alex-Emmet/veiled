@@ -17,6 +17,8 @@ public final class PlayerSceneTransitionService {
     }
     public void enterLobby(ServerPlayer player) {
         if (!server.isSameThread()) throw new IllegalStateException("Scene transitions require the server thread");
+        var manager = ServerRuntime.find(server);
+        if (manager != null && manager.installedSources()) { manager.enterLobby(player); return; }
         var voice = VoiceRoutingRegistry.forServer(server);
         leave(player);
         InventoryPolicy.clear(player);

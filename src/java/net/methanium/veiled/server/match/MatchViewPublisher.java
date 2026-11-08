@@ -114,10 +114,21 @@ public final class MatchViewPublisher implements MatchViews {
     }
 
     public void sessionEnded(UUID playerId) {
+        forgetDeliveryState(playerId);
+        ServerPlayer player = minecraft.player(playerId);
+        if (player == null) return;
+        try {
+            ServerPlayNetworking.send(player, new SessionEndedPayload(session.matchId().value()));
+        } catch (RuntimeException failure) {
+            net.methanium.veiled.Veiled.LOGGER.warn(
+                "Could not deliver session-ended notification for match {} to player {}; lifecycle reconciliation will recover",
+                session.matchId(), playerId, failure);
+        }
+    }
+
+    private void forgetDeliveryState(UUID playerId) {
         deliveredLocator.remove(playerId);
         deliveredPublic.remove(playerId);
         deliveredClocks.remove(playerId);
-        ServerPlayer player = minecraft.player(playerId);
-        if (player != null) ServerPlayNetworking.send(player, new SessionEndedPayload(session.matchId().value()));
     }
 }
