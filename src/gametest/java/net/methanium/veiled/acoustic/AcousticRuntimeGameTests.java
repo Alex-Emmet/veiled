@@ -109,7 +109,7 @@ public final class AcousticRuntimeGameTests {
                 runtime.tick(players, AcousticMode.DAY);
                 helper.assertFalse(runtime.voiceSnapshot().canHear(speaker.getUUID(), listener.getUUID()), "Old portal completion cannot restore permissions");
                 while (!worker.isEmpty()) worker.removeFirst().run();
-                helper.runAfterDelay(1, () -> {
+                helper.succeedWhen(() -> {
                     placeCurrent.run();
                     runtime.tick(players, AcousticMode.DAY);
                     helper.assertTrue(runtime.voiceSnapshot().canHear(speaker.getUUID(), listener.getUUID()), "Current same-side listeners recover after valid fields complete: "
@@ -118,7 +118,7 @@ public final class AcousticRuntimeGameTests {
                     runtime.release();
                     while (!worker.isEmpty()) worker.removeFirst().run();
                     helper.assertFalse(runtime.voiceSnapshot().canHear(speaker.getUUID(), listener.getUUID()), "Shutdown clears permissions");
-                    VeiledVoiceRouting.clear(); speaker.discard(); listener.discard(); helper.succeed();
+                    VeiledVoiceRouting.clear(); speaker.discard(); listener.discard();
                 });
             });
         });
