@@ -62,6 +62,7 @@ public record PackageManifest(String format, String mapId, long metadataRevision
             if (!path.startsWith(prefix)) continue;
             String relative = path.substring(prefix.length());
             if (relative.equals("manifest.json") || relative.equals("stem")
+                    || relative.matches("dimension/data/minecraft/(chunk_tickets|raids|world_border)\\.dat")
                     || relative.matches("dimension/(region|entities|poi)/r\\.-?[0-9]+\\.-?[0-9]+\\.mca")
                     || relative.matches("dimension/(region|entities|poi)/c\\.-?[0-9]+\\.-?[0-9]+\\.mcc")) return true;
         }
