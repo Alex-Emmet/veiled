@@ -10,7 +10,8 @@ public record PrivatePlayerView(UUID matchId, long revision, long publicRevision
         NominationView nomination, EarlyEndVoteView earlyEndVote, PrivateVoteView vote,
         List<String> privateHitmanTargetRoleIds, List<String> privateHitmanCompletedRoleIds, int privateHunterTrophies,
         List<UUID> privatePlaguePlayers, List<UUID> privateHostessNeighbours,
-        List<UUID> privateAdderPoisonPlayers, List<UUID> privateAdderKillPlayers) {
+        List<UUID> privateAdderPoisonPlayers, List<UUID> privateAdderKillPlayers,
+        List<LunaticDecisionView> observedLunaticDecisions, List<UUID> knownLunaticPlayers, NightResponseView nightResponse) {
     public PrivatePlayerView {
         if (revision < 0 || publicRevision < 0) throw new IllegalArgumentException("Negative private revision");
         ownWinConditions = List.copyOf(ownWinConditions);
@@ -24,6 +25,8 @@ public record PrivatePlayerView(UUID matchId, long revision, long publicRevision
         privateHostessNeighbours = List.copyOf(privateHostessNeighbours);
         privateAdderPoisonPlayers = List.copyOf(privateAdderPoisonPlayers);
         privateAdderKillPlayers = List.copyOf(privateAdderKillPlayers);
+        observedLunaticDecisions = List.copyOf(observedLunaticDecisions);
+        knownLunaticPlayers = List.copyOf(knownLunaticPlayers);
     }
 
     public PlayerGameView combine(PublicMatchView shared) {
@@ -44,6 +47,7 @@ public record PrivatePlayerView(UUID matchId, long revision, long publicRevision
             players, shared.publicActions(), shared.publicRoster(), shared.publicParameters(), requiredPosition, nomination,
             earlyEndVote, shared.tableLayout(), meeting, vote, shared.clientTiming(), shared.result(),
             privateHitmanTargetRoleIds, privateHitmanCompletedRoleIds, privateHunterTrophies, shared.publicDeclarations(),
-            privatePlaguePlayers, privateHostessNeighbours, privateAdderPoisonPlayers, privateAdderKillPlayers);
+            privatePlaguePlayers, privateHostessNeighbours, privateAdderPoisonPlayers, privateAdderKillPlayers,
+            observedLunaticDecisions, knownLunaticPlayers, nightResponse);
     }
 }

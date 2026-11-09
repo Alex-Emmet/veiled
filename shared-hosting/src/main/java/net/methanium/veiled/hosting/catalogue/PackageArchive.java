@@ -8,6 +8,22 @@ import org.apache.commons.compress.archivers.zip.ZipFile;
 
 public final class PackageArchive {
     private PackageArchive() {}
+    /** Includes package.json, which is not part of its own inventory. */
+    public static long expandedBytes(Path archive, PackageLimits limits) throws IOException {
+        long total=0;int count=0;
+        try(var zip=ZipFile.builder().setPath(archive).get()) {
+            var entries=zip.getEntries();
+            while(entries.hasMoreElements()) {
+                var entry=entries.nextElement();
+                if(++count>limits.maximumFiles())throw new IOException("Archive entry limit");
+                if(entry.isDirectory())continue;
+                long size=entry.getSize();
+                if(size<0 || size>limits.maximumFileBytes() || size>limits.maximumExpandedBytes()-total)throw new IOException("Archive expansion limit");
+                total+=size;
+            }
+        }
+        return total;
+    }
 
     /** The caller owns a newly created private staging directory and must remove it on failure. */
     public static PackageManifest extract(Path archive, Path staging, MapRelease release,
@@ -27,6 +43,8 @@ public final class PackageArchive {
         Set<String> regular = new HashSet<>();
         long total = 0;
         phase.accept(PackageWorkPhase.EXTRACTING);
+        // The archive already occupies disk space. Budget only the still-unwritten expansion.
+        StorageBudget.require(Files.getFileStore(staging).getUsableSpace(),Math.addExact(expandedBytes(archive,limits),StorageBudget.RESERVE_BYTES));
         try (var zip = ZipFile.builder().setPath(archive).get()) {
             var entries = zip.getEntries();
             while (entries.hasMoreElements()) {

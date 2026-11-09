@@ -10,4 +10,5 @@ public interface MatchViews {
     default void resynchronize(UUID playerId) { publish(playerId); }
     default String diagnostics() { return "unavailable"; }
     default void mutate(Runnable mutation) { mutation.run(); }
+    default void refreshActionBindings(java.util.Set<UUID> players) {}
 }

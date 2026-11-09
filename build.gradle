@@ -69,10 +69,22 @@ sourceSets.test.compileClasspath += sourceSets.client.output
 sourceSets.test.runtimeClasspath += sourceSets.client.output
 
 processGametestResources {
+    def focusedClientTests = providers.gradleProperty("clientGameTestClasses").orElse("")
+    inputs.property "clientGameTestClasses", focusedClientTests
 	from("docs") {
 		include "command-examples.json"
 		into "veiled-docs"
 	}
+    doLast {
+        if (focusedClientTests.get().isBlank()) return
+        def metadata = new File(destinationDir, "fabric.mod.json")
+        def json = new groovy.json.JsonSlurper().parse(metadata)
+        def requested = focusedClientTests.get().split(",").toList()
+        def available = json.entrypoints["fabric-client-gametest"]
+        if (!available.containsAll(requested)) throw new GradleException("Unknown client GameTest class")
+        json.entrypoints["fabric-client-gametest"] = available.findAll { requested.contains(it) }
+        metadata.text = groovy.json.JsonOutput.toJson(json)
+    }
 }
 
 dependencies {

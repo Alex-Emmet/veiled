@@ -14,6 +14,15 @@ public final class MatchSetupService {
     public MatchSetupService(GameSession session) { this.session = session; }
 
     public void initialize(RoleRoster roster) {
+        if (session.possibleRoleIds().contains("snake_charmer")) {
+            for (var role : session.possibleRoleIds().stream().map(session.content()::role).toList()) {
+                if (role.archetype() == net.methanium.veiled.game.role.RoleArchetype.INSTIGATOR
+                        && !net.methanium.veiled.game.role.apparent.ApparentRoleProfiles.supports(role.id()))
+                    throw new IllegalArgumentException("Snake Charmer does not yet support apparent " + role.id());
+                if (role.archetype() == net.methanium.veiled.game.role.RoleArchetype.INSTIGATOR)
+                    net.methanium.veiled.game.role.apparent.ApparentRoleProfiles.definitions(session, role.id());
+            }
+        }
         net.methanium.veiled.game.core.CoreNextRoleSetup.initializeMatchState(session, roster);
         var shuffled = new ArrayList<>(session.random(net.methanium.veiled.game.RandomDomain.SETUP_INFORMATION)
             .shuffled(session.playersBySeat()));
@@ -38,5 +47,6 @@ public final class MatchSetupService {
                 throw new IllegalArgumentException("Groundskeeper requires an assigned house region");
         }
         net.methanium.veiled.game.core.CoreProposedCommitments.refreshPermissions(session);
+        session.lunaticObservations().initialize();
     }
 }

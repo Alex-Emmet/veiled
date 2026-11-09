@@ -94,6 +94,11 @@ public final class MatchViewPublisher implements MatchViews {
 
     public String diagnostics() { return "revision=" + revision + ", public=" + publicSnapshots + ", private=" + privateSnapshots; }
 
+    @Override public void refreshActionBindings(java.util.Set<UUID> players) {
+        var handles = net.methanium.veiled.network.ClientActionHandles.forSession(session);
+        players.forEach(player -> handles.refresh(session, player));
+    }
+
     private void rebuildPublic() {
         try (var ignored = PerformanceTimer.start(PerformanceStage.VIEW_PUBLIC_BUILD)) {
             var candidate = views.buildPublic(session, revision + 1);

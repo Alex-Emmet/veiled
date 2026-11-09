@@ -120,7 +120,7 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
                 context.runOnClient(client -> {
                     var screen = client.gui.screen();
                     var bounds = CartographyWorkspaceLayout.calculate(screen.width, screen.height, false, true).canvas();
-                    var transform = MapCanvasTransform.fit(512, 512, bounds.left() + 8, bounds.top() + 8, bounds.width() - 16, bounds.height() - 16);
+                    var transform = MapCanvasTransform.fit(512, 512, bounds.left(), bounds.top(), bounds.width(), bounds.height());
                     double cx = (bounds.left() + bounds.right()) / 2.0, cy = (bounds.top() + bounds.bottom()) / 2.0;
                     screen.mouseScrolled(cx, cy, 0, 2); transform = transform.zoom(cx, cy, Math.pow(1.15, 2));
                     var pan = mouse(cx, cy, InputConstants.MOUSE_BUTTON_MIDDLE); screen.mouseClicked(pan, false);

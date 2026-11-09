@@ -100,6 +100,7 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
                     }
                 } finally { net.minecraft.locale.Language.inject(previousLanguage); }
                 checkPrivateRoomNavigation(client);
+                checkConnectionOwnership(client);
                 client.gui.setScreen(null);
             });
         }
@@ -167,6 +168,7 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
                 RoomStage.WAITING, PlayerSurface.PRIVATE_ROOM, new SetupCapabilities(true, false, false, false),
                 previous.configRevision(), previous.editorContextRevision(), previous.rosterRevision(), previous.publicRulesRevision(),
                 previous.players(), previous.startStatus(), null, previous.resultMatchId(),previous.waitingCycle(),previous.selectionRevision()));
+            ClientRoomSession.accept(ClientRoomState.view());
             RoomNavigation.surfaceChanged();
             var root = RoomNavigation.root();
             if (client.gui.screen() != root || client.gui.screen() instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?>)
@@ -200,6 +202,30 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
         } finally {
             RoomNavigation.beginDisconnect(); client.gui.setScreen(null); RoomNavigation.clear();
             ClientRoomState.clear(); ClientRoomState.update(previous);
+            ClientRoomSession.accept(previous);
+        }
+    }
+
+    private static void checkConnectionOwnership(Minecraft client) {
+        var projection=ClientRoomState.view();
+        var actual=client.getConnection().getConnection();
+        var oldConnection=new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.CLIENTBOUND);
+        var replacement=new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.CLIENTBOUND);
+        try {
+            Object oldAttempt=new Object();
+            var old=ClientRoomSession.begin(oldAttempt);ClientRoomSession.bind(oldConnection);ClientRoomSession.beginClosing(old);
+            Object nextAttempt=new Object();
+            var next=ClientRoomSession.begin(nextAttempt);ClientRoomSession.bind(replacement);
+            if(!ClientRoomSession.owns(next,replacement) || ClientRoomSession.owns(old,oldConnection))throw new AssertionError("Cancelled connection retained ownership");
+            if(ClientRoomSession.disconnected(oldConnection))throw new AssertionError("Old disconnect closed a replacement");
+            ClientRoomSession.bind(replacement);
+            if(!ClientRoomSession.ownsAttempt(next,nextAttempt))throw new AssertionError("Binding invalidated the initiating attempt");
+            client.gui.setScreen(null);
+            if(!(client.gui.screen() instanceof RoomJoiningScreen))throw new AssertionError("Delayed room projection exposed gameplay");
+        } finally {
+            ClientRoomSession.disconnected(replacement);ClientRoomSession.bind(actual);
+            ClientRoomState.update(projection);ClientRoomSession.accept(projection);RoomNavigation.clear();
+            client.gui.setScreen(null);
         }
     }
 

@@ -17,19 +17,25 @@ public final class VeiledClientActions {
     private VeiledClientActions() {}
 
     public static void selectAbility(UUID abilityInstance, AbilityTarget target) {
-        ClientPlayNetworking.send(new SelectAbilityPayload(matchId(), abilityInstance, AbilityTargetData.from(target)));
+        ClientPlayNetworking.send(new SelectAbilityPayload(matchId(), ClientGameState.view().round(), abilityInstance, AbilityTargetData.from(target)));
     }
 
     public static void clearDecision(UUID abilityInstance) {
-        ClientPlayNetworking.send(new ClearAbilityDecisionPayload(matchId(), abilityInstance));
+        ClientPlayNetworking.send(new ClearAbilityDecisionPayload(matchId(), ClientGameState.view().round(), abilityInstance));
     }
 
     public static void passAbility(UUID abilityInstance) {
-        ClientPlayNetworking.send(new PassAbilityPayload(matchId(), abilityInstance));
+        ClientPlayNetworking.send(new PassAbilityPayload(matchId(), ClientGameState.view().round(), abilityInstance));
     }
 
     public static void nominate(UUID player) {
         ClientPlayNetworking.send(new NominatePayload(matchId(), player));
+    }
+
+    public static void confirmNightResponse() {
+        var view = ClientGameState.view();
+        ClientPlayNetworking.send(new net.methanium.veiled.network.payload.gameplay.ConfirmNightResponsePayload(
+            matchId(), view.round(), view.nightResponse().requiredRevision()));
     }
 
     public static void callEarlyEnd() {

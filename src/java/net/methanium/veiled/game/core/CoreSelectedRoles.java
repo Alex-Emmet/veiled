@@ -15,15 +15,17 @@ public final class CoreSelectedRoles {
     public static void initialize() {
         register("snake_charmer", Team.GOOD, RoleArchetype.VILLAGER, "snake_charmer_choose",
             RoleSetupHooks.NONE, RoleSetupConstraints.otherRole("an Instigator", role -> role.archetype() == RoleArchetype.INSTIGATOR));
-        register("lunatic", Team.GOOD, RoleArchetype.BURDENER, "lunatic_fake_kill", new RoleSetupHook() {
+        RoleRegistry.register(definition("lunatic", Team.GOOD, RoleArchetype.BURDENER, List.of(), new RoleSetupHook() {
             @Override public void initialSetup(GameSession session, GamePlayer player, RoleInstance role) { present(session, player); }
             @Override public void onTransformInto(GameSession session, GamePlayer player, RoleInstance role) { present(session, player); }
             private void present(GameSession session, GamePlayer player) {
                 var pool = session.possibleRoleIds().stream().sorted().map(session.content()::role)
-                    .filter(candidate -> candidate.archetype() == RoleArchetype.INSTIGATOR).toList();
+                    .filter(candidate -> candidate.archetype() == RoleArchetype.INSTIGATOR)
+                    .filter(candidate -> net.methanium.veiled.game.role.apparent.ApparentRoleProfiles.supports(candidate.id())).toList();
+                if (pool.isEmpty()) throw new IllegalArgumentException("Lunatic requires a supported apparent Instigator");
                 session.selectedRoles().presentLunatic(player, session.random().choose(pool).id());
             }
-        }, RoleSetupConstraints.otherRole("an Instigator identity", role -> role.archetype() == RoleArchetype.INSTIGATOR));
+        }).withSetupConstraints(RoleSetupConstraints.otherRole("an Instigator identity", role -> role.archetype() == RoleArchetype.INSTIGATOR)));
         simple("groundskeeper", Team.GOOD, RoleArchetype.VILLAGER, "groundskeeper_info");
         simple("apprentice", Team.NEUTRAL, RoleArchetype.NEUTRAL, "apprentice_choose");
         simple("heir", Team.NEUTRAL, RoleArchetype.NEUTRAL, "heir_patron", "heir_inherit");

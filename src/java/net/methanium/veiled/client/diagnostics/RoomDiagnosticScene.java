@@ -1,0 +1,39 @@
+package net.methanium.veiled.client.diagnostics;
+
+import net.methanium.veiled.client.ClientRoomSession;
+import net.methanium.veiled.client.ClientRoomState;
+import net.methanium.veiled.client.screen.*;
+import net.methanium.veiled.debug.client.DiagnosticWorkload;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
+
+public final class RoomDiagnosticScene {
+    private static long revision;
+    private static DiagnosticWorkload visibleContent=DiagnosticWorkload.INELIGIBLE;
+    private RoomDiagnosticScene() {}
+    public static void changed() { revision++; }
+    public static long revision() { return revision; }
+    public static DiagnosticWorkload classify(Screen screen) {
+        if (screen == null) return DiagnosticWorkload.WORLD;
+        if (screen instanceof net.methanium.veiled.client.panorama.PanoramaPreviewScreen) return DiagnosticWorkload.MAP_PREVIEW;
+        if (screen instanceof PrivateRoomScreen room) return room.workload();
+        if (screen instanceof net.methanium.veiled.client.hosting.HostCatalogueScreen || screen instanceof PublishedCartographyScreen)
+            return DiagnosticWorkload.MAP_CATALOGUE;
+        if (screen instanceof RoomOptionsScreen) return DiagnosticWorkload.ROOM_OPTIONS;
+        if (net.methanium.veiled.client.voice.SvcClientUiAdapter.permitted(screen)) return DiagnosticWorkload.VOICE_SETTINGS;
+        if (RoomNavigation.isSetupScreen(screen)) return DiagnosticWorkload.PRIVATE_ROOM;
+        return ClientRoomState.view() == null && ClientRoomSession.requiresPresentation()
+            ? DiagnosticWorkload.PRIVATE_JOINING : DiagnosticWorkload.OTHER;
+    }
+    public static boolean stable(Minecraft client) {
+        var room = ClientRoomState.view();
+        return room != null && ClientRoomSession.phase() == ClientRoomSession.Phase.PRIVATE_ROOM
+            && !net.methanium.veiled.client.panorama.ClientPanoramaPresentation.replacing()
+            && room.surface() == net.methanium.veiled.network.view.PlayerSurface.PRIVATE_ROOM
+            && RoomNavigation.route(client.gui.screen()) == client.gui.screen();
+    }
+    public static void contentChanged(DiagnosticWorkload content) {
+        if(visibleContent==content)return;
+        visibleContent=content;changed();
+    }
+}

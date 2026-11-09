@@ -11,6 +11,11 @@ trap 'rm -rf -- "$work_dir"' EXIT
 "$java_command" -m jdk.compiler/com.sun.tools.javac.Main --release 17 -Xlint:all -Werror \
     -d "$work_dir/classes" \
     "$project_dir/src/java/net/methanium/veiled/debug/client/DiagnosticStage.java" \
+    "$project_dir/src/java/net/methanium/veiled/debug/client/DiagnosticWorkload.java" \
+    "$project_dir/src/java/net/methanium/veiled/debug/client/DiagnosticSignal.java" \
+    "$project_dir/src/java/net/methanium/veiled/debug/client/NavigationReason.java" \
+    "$project_dir/src/java/net/methanium/veiled/debug/client/UiMark.java" \
+    "$project_dir/src/java/net/methanium/veiled/debug/client/UiHistory.java" \
     "$project_dir/src/java/net/methanium/veiled/debug/client/DiagnosticFailurePoint.java" \
     "$project_dir/src/java/net/methanium/veiled/debug/client/ClientFlightRecorder.java" \
     "$project_dir/src/java/net/methanium/veiled/debug/client/SanitizedFailure.java" \

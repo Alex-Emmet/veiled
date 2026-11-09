@@ -9,6 +9,7 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.network.payload.gameplay.NominatePayload;
 import net.methanium.veiled.network.payload.match.CallEarlyEndPayload;
 import net.methanium.veiled.network.payload.gameplay.SelectAbilityPayload;
+import net.methanium.veiled.network.payload.gameplay.ConfirmNightResponsePayload;
 import net.methanium.veiled.network.payload.gameplay.ClearAbilityDecisionPayload;
 import net.methanium.veiled.network.payload.gameplay.PassAbilityPayload;
 import net.methanium.veiled.network.payload.gameplay.ToggleHandPayload;
@@ -191,6 +192,7 @@ public final class VeiledNetworking {
             );
 
         PayloadTypeRegistry.serverboundPlay().register(PassAbilityPayload.TYPE, PassAbilityPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(ConfirmNightResponsePayload.TYPE, ConfirmNightResponsePayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(CallEarlyEndPayload.TYPE, CallEarlyEndPayload.CODEC);
 
         PayloadTypeRegistry
@@ -627,7 +629,7 @@ public final class VeiledNetworking {
                 try {
                     AbilityTarget target = payload.target().toDomain();
                     ServerRuntime.get(context.server()).selectAbility(
-                        payload.matchId(), context.player().getUUID(), payload.abilityInstance(), target);
+                        payload.matchId(), context.player().getUUID(), actionHandle(context, payload.matchId(), payload.round(), payload.actionHandle()), target);
                 } catch (RuntimeException exception) {
                     sendFailure(context.player(), "select_ability", exception);
                     ServerRuntime.get(context.server()).resynchronize(context.player().getUUID());
@@ -640,7 +642,7 @@ public final class VeiledNetworking {
             (payload, context) -> {
                 try {
                     ServerRuntime.get(context.server()).clearAbilityDecision(
-                        payload.matchId(), context.player().getUUID(), payload.abilityInstance());
+                        payload.matchId(), context.player().getUUID(), actionHandle(context, payload.matchId(), payload.round(), payload.actionHandle()));
                 } catch (RuntimeException exception) {
                     sendFailure(context.player(), "clear_ability_decision", exception);
                     ServerRuntime.get(context.server()).resynchronize(context.player().getUUID());
@@ -651,9 +653,19 @@ public final class VeiledNetworking {
         ServerPlayNetworking.registerGlobalReceiver(PassAbilityPayload.TYPE, (payload, context) -> {
             GameManager manager = ServerRuntime.get(context.server());
             try {
-                manager.passAbility(payload.matchId(), context.player().getUUID(), payload.abilityInstance());
+                manager.passAbility(payload.matchId(), context.player().getUUID(), actionHandle(context, payload.matchId(), payload.round(), payload.actionHandle()));
             } catch (RuntimeException exception) {
                 sendFailure(context.player(), "pass_ability", exception);
+                manager.resynchronize(context.player().getUUID());
+            }
+        });
+
+        ServerPlayNetworking.registerGlobalReceiver(ConfirmNightResponsePayload.TYPE, (payload, context) -> {
+            var manager = ServerRuntime.get(context.server());
+            try {
+                manager.confirmNightResponse(payload.matchId(), context.player().getUUID(), payload.round(), payload.seenRevision());
+            } catch (RuntimeException exception) {
+                sendFailure(context.player(), "confirm_night_response", exception);
                 manager.resynchronize(context.player().getUUID());
             }
         });
@@ -664,9 +676,9 @@ public final class VeiledNetworking {
                 GameManager manager = ServerRuntime.get(context.server());
                 try {
                     if (payload.skipped()) {
-                        manager.skipPrompt(payload.matchId(), context.player().getUUID(), payload.promptId());
+                        manager.skipPrompt(payload.matchId(), context.player().getUUID(), promptHandle(context, payload.matchId(), payload.promptId()));
                     } else {
-                        manager.answerPrompt(payload.matchId(), context.player().getUUID(), payload.promptId(),
+                        manager.answerPrompt(payload.matchId(), context.player().getUUID(), promptHandle(context, payload.matchId(), payload.promptId()),
                             payload.target().toDomain());
                     }
                 } catch (RuntimeException exception) {
@@ -675,6 +687,23 @@ public final class VeiledNetworking {
                 }
             }
         );
+    }
+
+    private static GameSession handleSession(ServerPlayNetworking.Context context, java.util.UUID matchId) {
+        var session = ServerRuntime.get(context.server()).session();
+        if (session == null || !session.matchId().value().equals(matchId)) throw new net.methanium.veiled.server.GameRuleException("STALE_MATCH");
+        session.requireParticipant(context.player().getUUID());
+        return session;
+    }
+
+    private static java.util.UUID actionHandle(ServerPlayNetworking.Context context, java.util.UUID matchId, int round, java.util.UUID handle) {
+        var session = handleSession(context, matchId);
+        return ClientActionHandles.forSession(session).require(session, context.player().getUUID(), round, handle);
+    }
+
+    private static java.util.UUID promptHandle(ServerPlayNetworking.Context context, java.util.UUID matchId, java.util.UUID handle) {
+        var session = handleSession(context, matchId);
+        return ClientActionHandles.forSession(session).requirePrompt(session, context.player().getUUID(), handle);
     }
 
     private static void reportMapSave(net.minecraft.server.level.ServerPlayer player, String mapId,

@@ -48,6 +48,12 @@ public final class TestSessionFactory {
         return session;
     }
 
+    public static GameSession createLaterNightSelection(int count) {
+        var session = createNightSelection(count);
+        session.beginLaterNightForTesting(0L);
+        return session;
+    }
+
     static GameSession createConfiguredRoles(String... roleIds) {
         return createConfiguredRoles(testConfig(1), roleIds);
     }

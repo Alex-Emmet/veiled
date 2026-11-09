@@ -9,7 +9,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(Connection.class)
 public abstract class PrivateConnectionLifecycleMixin {
     @Inject(method = "initiateServerboundPlayConnection", at = @At("HEAD"))
-    private void veiled$bindAttempt(CallbackInfo ci) { PrivateHosting.bind((Connection)(Object)this); }
+    private void veiled$bindAttempt(CallbackInfo ci) {
+        var source=(Connection)(Object)this;
+        var client=net.minecraft.client.Minecraft.getInstance();
+        var owner=net.methanium.veiled.client.ClientRoomSession.token();
+        if (client.isSameThread()) PrivateHosting.bind(source);
+        else client.execute(() -> { if(owner.equals(net.methanium.veiled.client.ClientRoomSession.token()))PrivateHosting.bind(source); });
+    }
     @Inject(method = "disconnect(Lnet/minecraft/network/DisconnectionDetails;)V", at = @At("HEAD"))
     private void veiled$closeAttempt(net.minecraft.network.DisconnectionDetails details,CallbackInfo ci) { PrivateHosting.disconnected((Connection)(Object)this); }
 }

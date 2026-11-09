@@ -14,6 +14,7 @@ public final class LifeService {
         var player = session.player(playerId);
         if (player.alive()) return Optional.empty();
         player.revive();
+        session.lunaticObservations().revived(playerId);
         session.audit("revive", playerId.toString());
         session.onPlayerRevived(playerId);
         return Optional.of(new net.methanium.veiled.game.event.GameEvent.PlayerRevived(playerId));

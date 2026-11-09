@@ -52,4 +52,6 @@ public final class ViewInvalidation implements MatchViews {
 
     @Override
     public String diagnostics() { return publisher.diagnostics(); }
+
+    @Override public void refreshActionBindings(Set<UUID> players) { publisher.refreshActionBindings(players); }
 }

@@ -43,6 +43,10 @@ public final class CoreProposedCommitments {
     }
 
     public static boolean replacedNightAttack(GameSession session, net.methanium.veiled.game.player.GamePlayer actor, AbilityInstance ability) {
+        if (ability.nature() == net.methanium.veiled.game.ability.AbilityNature.APPARENT)
+            return !ability.definition().id().equals("harbinger_kill") && !ability.definition().id().equals("hydra_consensus")
+                && session.apparentRoles().harbingerAttack(actor)
+                && ability.definition().resolutionStep() == ResolutionStep.PROTECTION_AND_LETHAL;
         return !ability.definition().id().equals("harbinger_kill") && authorized(session, actor) && attackMark(session).isPresent()
             && ability.definition().resolutionStep() == ResolutionStep.PROTECTION_AND_LETHAL
             && (ability.definition().trigger() == AbilityTrigger.ACTIVE_NIGHT || ability.definition().trigger() == AbilityTrigger.EACH_NIGHT);

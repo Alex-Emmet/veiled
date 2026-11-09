@@ -9,16 +9,34 @@ import java.util.UUID;
 public record DiagnosticReport(UUID id, UUID diagnosticSession, long unixMillis, long triggerNanos,
         Kind kind, DiagnosticFailurePoint failurePoint, SanitizedFailure failure,
         long frameIntervalNanos, long baselineNanos, Map<String, String> context,
-        ClientFlightRecorder.Snapshot timeline) {
-    public enum Kind { ERROR, FRAME_STALL, MANUAL, TEST_UPLOAD }
-    public static final int SCHEMA_VERSION = 1;
+        ClientFlightRecorder.Snapshot timeline, DiagnosticSignal signal, java.util.List<UiMark> uiHistory) {
+    public enum Kind { ERROR, FRAME_STALL, MANUAL, TEST_UPLOAD, ANOMALY }
+    public static final int SCHEMA_VERSION = 2;
     public static final Set<String> CONTEXT_KEYS = Set.of(
         "release", "build", "minecraft", "loader", "java", "java_vendor", "os", "arch",
         "gpu_vendor", "gpu_name", "gpu_driver", "graphics_backend",
         "window_width", "window_height", "vsync", "render_distance", "frame_limit",
         "transparency", "phase", "screen", "sprinting", "moving", "focused",
         "heap_used_bytes", "heap_max_bytes", "gc_collections", "gc_collection_millis",
-        "diagnostics_dropped", "frames_observed", "eligible_frames_observed");
+        "diagnostics_dropped", "frames_observed", "eligible_frames_observed", "workload", "navigation_reason",
+        "room_surface", "startup_stage", "panorama_state", "map_operation_stage", "voice_state", "launch_mode", "selection_matches", "voice_activation_mode");
+    private static final Map<String,Set<String>> PRESENTATION_VALUES=Map.of(
+        "room_surface",Set.of("PRIVATE_ROOM","PREPARING_MATCH","ACTIVE_PARTICIPANT","ACTIVE_OBSERVER","PUBLIC_LOBBY"),
+        "startup_stage",Set.of("WAITING","PREPARING","MATCH_ACTIVE","RETURNING","RECOVERING","CLOSING"),
+        "panorama_state",Set.of("FALLBACK","READY","REPLACING"),
+        "map_operation_stage",Set.of("IDLE","QUEUED","AUTHENTICATING","DOWNLOADING","VERIFYING_ARCHIVE","EXTRACTING","VALIDATING_CONTENT","PROMOTING_CACHE","READY_TO_COMMIT","COMMITTING","COMPLETED","CANCELLED","FAILED"),
+        "voice_state",Set.of("DISCONNECTED","DISABLED","MUTED","CONNECTED","TALKING"),
+        "launch_mode",Set.of("HOST_SELECTED","RESUME_PROFILE"),
+        "selection_matches",Set.of("true","false"),
+        "voice_activation_mode",Set.of("VOICE","PUSH_TO_TALK","UNAVAILABLE"));
+
+    public DiagnosticReport(UUID id, UUID diagnosticSession, long unixMillis, long triggerNanos,
+            Kind kind, DiagnosticFailurePoint failurePoint, SanitizedFailure failure,
+            long frameIntervalNanos, long baselineNanos, Map<String, String> context,
+            ClientFlightRecorder.Snapshot timeline) {
+        this(id, diagnosticSession, unixMillis, triggerNanos, kind, failurePoint, failure,
+            frameIntervalNanos, baselineNanos, context, timeline, null, java.util.List.of());
+    }
 
     public DiagnosticReport {
         java.util.Objects.requireNonNull(id);
@@ -27,9 +45,16 @@ public record DiagnosticReport(UUID id, UUID diagnosticSession, long unixMillis,
         java.util.Objects.requireNonNull(timeline);
         if (kind == Kind.ERROR && (failurePoint == null || failure == null))
             throw new IllegalArgumentException("Error report requires a sanitized failure");
+        if (kind == Kind.ANOMALY && (signal == null || failure != null || failurePoint != null))
+            throw new IllegalArgumentException("Anomaly requires a signal without an exception");
+        uiHistory = java.util.List.copyOf(uiHistory);
+        if (uiHistory.size() > UiHistory.CAPACITY) throw new IllegalArgumentException("UI history exceeds policy");
         Map<String, String> safe = new LinkedHashMap<>();
         context.forEach((key, value) -> {
             if (CONTEXT_KEYS.contains(key) && value != null) {
+                if (key.equals("workload") && !enumValue(DiagnosticWorkload.class, value)
+                        || key.equals("navigation_reason") && !enumValue(NavigationReason.class, value)) return;
+                if(PRESENTATION_VALUES.containsKey(key) && !PRESENTATION_VALUES.get(key).contains(value))return;
                 String text = value.replaceAll("[\\p{Cntrl}]", " ");
                 safe.put(key, text.substring(0, Math.min(180, text.length())));
             }
@@ -38,6 +63,17 @@ public record DiagnosticReport(UUID id, UUID diagnosticSession, long unixMillis,
     }
 
     public String fingerprint() {
-        return kind == Kind.ERROR ? failure.fingerprint(failurePoint) : "veiled.client." + kind.name().toLowerCase(java.util.Locale.ROOT);
+        return switch (kind) {
+            case ERROR -> failure.fingerprint(failurePoint);
+            case ANOMALY -> "veiled.client.anomaly." + signal.name().toLowerCase(java.util.Locale.ROOT);
+            case FRAME_STALL -> "veiled.client.frame_stall." + context.getOrDefault("workload", "OTHER");
+            case MANUAL -> "veiled.client.manual";
+            case TEST_UPLOAD -> "veiled.client.test_upload";
+        };
+    }
+
+    private static <E extends Enum<E>> boolean enumValue(Class<E> type, String value) {
+        try { Enum.valueOf(type, value); return true; }
+        catch (IllegalArgumentException invalid) { return false; }
     }
 }

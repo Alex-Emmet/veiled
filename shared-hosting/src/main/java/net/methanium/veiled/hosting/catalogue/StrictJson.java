@@ -114,6 +114,9 @@ public final class StrictJson {
                     throw new IOException("Expected finite number");
             } else if (fieldType == String.class) {
                 if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) throw new IOException("Expected text");
+            } else if(fieldType==java.util.UUID.class) {
+                if(!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()
+                    || !java.util.UUID.fromString(value.getAsString()).toString().equals(value.getAsString()))throw new IOException("Expected canonical UUID");
             } else if (fieldType.isRecord()) {
                 if (!value.isJsonObject()) throw new IOException("Expected object");
                 checkShape(value.getAsJsonObject(), fieldType);

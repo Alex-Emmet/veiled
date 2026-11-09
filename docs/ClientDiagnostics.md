@@ -1,5 +1,11 @@
 # Client diagnostics
 
+Reports now use schema 2. Each application-frame sample includes a finite workload category, and admitted reports can include up to 64 typed navigation marks. Open, stable private-room screens have separate continuity from gameplay; joining, loading, preparation, focus loss and content transitions do not train their stall baseline. UI anomalies have fixed signal fingerprints and share a process budget of 12 reports with a per-signal one-minute cooldown. ERRORS keeps anomalies local; DIAGNOSTICS permits their upload. No room identifiers, screen titles, letter text or image bytes enter navigation history.
+
+Panorama extraction, Java-side draw submission, texture upload, book extraction and paper extraction use the existing timing recorder. These spans are not GPU timings or Sentry transactions. Asynchronous operations can capture a `WorkToken`; changing consent discards the token's later observations. Room options exposes diagnostics status, local export, destination testing and local profiling without changing consent automatically.
+
+`CLIENT_MAP_*_WAIT` spans measure time between progress phases observed by the client, including delivery delays. They are not server CPU durations. Repeated byte-progress packets do not create spans. Presentation context accepts only fixed room, map-operation, panorama, launch and voice states, never their content or identities.
+
 Veiled records a bounded client timing history and selected recoverable errors to investigate problems such as intermittent stutters during sprinting. The default mode is `local`: reports stay on the player's computer. A configured Sentry destination does not enable uploads. Remote reporting requires the player's explicit choice of `errors` or `diagnostics` mode.
 
 This feature observes the Minecraft client adapter. It does not change authoritative match rules, movement policy, voice routing, navigation decisions, or rendering algorithms. It is separate from the aggregate performance commands documented in [Performance.md](Performance.md).

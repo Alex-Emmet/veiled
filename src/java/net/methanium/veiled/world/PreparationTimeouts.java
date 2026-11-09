@@ -12,7 +12,7 @@ public record PreparationTimeouts(long createWorldMillis, long chunkLoadMillis, 
             case CREATING_RUNTIME -> createWorldMillis;
             case LOADING_CHUNKS -> chunkLoadMillis;
             case LOADING_ACOUSTICS, SCANNING_ACOUSTICS, BUILDING_ROOMS, VALIDATING_ACOUSTICS -> acousticMillis;
-            case PREPARING_SESSION, INITIALIZING_PARTICIPANTS, WAITING_FOR_CLIENTS, REMOVING_ROOM_BORDERS, VALIDATING_PORTALS -> sessionMillis;
+            case PREPARING_SESSION, INITIALIZING_PARTICIPANTS, WAITING_FOR_CLIENTS, REMOVING_ROOM_BORDERS, VALIDATING_PORTALS, HANDING_OFF_VOICE -> sessionMillis;
             default -> Long.MAX_VALUE;
         };
     }

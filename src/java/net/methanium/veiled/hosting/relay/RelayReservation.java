@@ -15,8 +15,12 @@ public final class RelayReservation implements AutoCloseable {
     private volatile Consumer<RelayFrame> events=frame -> {};
     private volatile Runnable stopped=() -> {};
     public RelayReservation(HostingConfiguration config,String name,String map,String digest) throws IOException,InterruptedException {
+        this(config,name,map,digest,new net.methanium.veiled.hosting.transport.OwnedResources());
+    }
+    public RelayReservation(HostingConfiguration config,String name,String map,String digest,
+            net.methanium.veiled.hosting.transport.OwnedResources resources) throws IOException,InterruptedException {
         if (!config.relayConfigured()) throw new IOException("Relay service is not configured");
-        control=new RelayControl(config.relayHost(),config.relayControlPort(),frame -> events.accept(frame),this::close);
+        control=new RelayControl(config.relayHost(),config.relayControlPort(),config.relayTls(),resources,frame -> events.accept(frame),this::close);
         try {
             control.send(HOST,out -> HostingProtocol.text(out,HostingProtocol.RELAY,128));
             var response=control.request(RESERVE,CREATED,out -> {

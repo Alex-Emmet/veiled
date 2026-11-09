@@ -14,6 +14,24 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class RelayTransportTest {
     @TempDir Path root;
+    @Test void mandatoryListenerAndVoiceFailureAreObservableToTheSupervisor() throws Exception {
+        for (boolean udp : new boolean[]{false,true}) {
+            var configuration=new RelayConfiguration("127.0.0.1",port(),root.resolve("catalogue"),1,4,port(),port(),port(),4,8);
+            try (var server=new RelayTransportServer(configuration)) {
+                assertTrue(server.ready());
+                if (udp) {
+                    var voice=RelayTransportServer.class.getDeclaredField("voice"); voice.setAccessible(true);
+                    var socket=RelayVoiceRouter.class.getDeclaredField("socket"); socket.setAccessible(true);
+                    ((DatagramSocket)socket.get(voice.get(server))).close();
+                } else {
+                    var listener=RelayTransportServer.class.getDeclaredField("controlListener"); listener.setAccessible(true);
+                    ((ServerSocket)listener.get(server)).close();
+                }
+                assertThrows(ExecutionException.class,() -> server.termination().toCompletableFuture().get(3,TimeUnit.SECONDS));
+                assertFalse(server.ready());
+            }
+        }
+    }
     @Test void pairsIndependentTcpLegsAndGatesAuthenticatedVoiceOnOwnerEntitlement() throws Exception {
         var configuration=new RelayConfiguration("127.0.0.1",port(),root.resolve("catalogue"),1,4,port(),port(),port(),4,8);
         try (var server=new RelayTransportServer(configuration);
@@ -27,6 +45,18 @@ class RelayTransportTest {
             send(guest,LOOKUP,out -> HostingProtocol.text(out,code.value(),4));
             assertFalse(lookup(read(guest,FOUND)).acceptingPlayers(),"Reserved rooms are not joinable");
             send(owner,CREATE,out -> HostingProtocol.session(out,key)); read(owner,CREATED);
+            UUID update=UUID.randomUUID();
+            byte[] updated=HostingProtocol.encode(out -> {
+                HostingProtocol.session(out,key);out.writeLong(2);HostingProtocol.text(out,"Updated map",128);HostingProtocol.text(out,"a".repeat(64),64);
+            });
+            request(owner,update,UPDATE_ROOM_MAP,updated);
+            assertEquals(2,read(owner,ROOM_MAP_UPDATED).input().readLong());
+            request(owner,update,UPDATE_ROOM_MAP,updated);
+            assertEquals(2,read(owner,ROOM_MAP_UPDATED).input().readLong());
+            send(guest,LOOKUP,out -> HostingProtocol.text(out,code.value(),4));
+            var advertised=lookup(read(guest,FOUND));
+            assertEquals("Updated map",advertised.mapDisplayName());assertEquals("a".repeat(64),advertised.archiveSha256());
+            send(owner,HEARTBEAT,out -> {});read(owner,HEARTBEAT);
             for (int i=0;i<3;i++) {
                 send(guest,LOOKUP,out -> HostingProtocol.text(out,code.value().toLowerCase(Locale.ROOT),4));
                 assertEquals(key,lookup(read(guest,FOUND)).key());
@@ -84,7 +114,7 @@ class RelayTransportTest {
     private static int port() throws IOException { try (var socket=new ServerSocket(0)) { return socket.getLocalPort(); } }
     private static void send(Socket socket,int kind,IOWriter body) throws IOException {
         if (kind==HOST || kind==GUEST) HostingProtocol.writeFrame(socket.getOutputStream(),kind,HostingProtocol.encode(out -> HostingProtocol.text(out,HostingProtocol.RELAY,128)));
-        else if (Set.of(RESERVE,CREATE,LOOKUP,JOIN,REGENERATE,LOCK).contains(kind)) request(socket,UUID.randomUUID(),kind,HostingProtocol.encode(body));
+        else if (Set.of(RESERVE,CREATE,LOOKUP,JOIN,REGENERATE,LOCK,UPDATE_ROOM_MAP).contains(kind)) request(socket,UUID.randomUUID(),kind,HostingProtocol.encode(body));
         else HostingProtocol.writeFrame(socket.getOutputStream(),kind,HostingProtocol.encode(body));
     }
     private static void request(Socket socket,UUID operation,int kind,byte[] body) throws IOException {

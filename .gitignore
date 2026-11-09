@@ -79,3 +79,4 @@ replay_*.log
 /media/panoramas/
 /media/panorama-uploads/
 /veiled-hosting/panorama-cache/
+/services/gradle/verification-metadata.xml

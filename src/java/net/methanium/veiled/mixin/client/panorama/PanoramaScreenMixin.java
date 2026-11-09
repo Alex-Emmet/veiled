@@ -15,7 +15,6 @@ public abstract class PanoramaScreenMixin {
     @Inject(method="extractBackground",at=@At("HEAD"),cancellable=true)
     private void veiled$roomBackground(GuiGraphicsExtractor graphics,int x,int y,float delta,CallbackInfo ci){
         if(!RoomNavigation.required())return;
-        PanoramaBackgroundRenderer.extract(graphics,width,height,ClientPanoramas.roomReference(),0,0);
-        graphics.fill(0,0,width,height,0x70000000);ci.cancel();
+        ci.cancel();
     }
 }

@@ -17,8 +17,10 @@ public final class CoreProposedSelectionRules {
 
     public static void locked(GameSession session, UUID actorId, UUID abilityInstance, String abilityId,
             AbilityTrigger trigger, AbilityTarget target) {
-        if (trigger != AbilityTrigger.ACTIVE_NIGHT || target == null || abilityId.equals("lunatic_fake_kill")) return;
+        if (trigger != AbilityTrigger.ACTIVE_NIGHT || target == null) return;
         var actor = session.player(actorId);
+        if (actor.abilities().stream().anyMatch(ability -> ability.instanceId().equals(abilityInstance)
+                && ability.nature() == net.methanium.veiled.game.ability.AbilityNature.APPARENT)) return;
         for (UUID id : target.explicitPlayers()) {
             var goon = session.player(id);
             if (id.equals(actorId) || !goon.alive() || !RoleFamilies.GOON.contains(goon.role().definition().id())) continue;

@@ -150,7 +150,6 @@ public class GameSettingListScreen extends SetupScreen implements GameSettingsVi
         goBack();
     }
     @Override public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
-        if (RoomNavigation.shortcut(event)) return true;
         if (minecraft.options.keyInventory.matches(event)) {
             if (getFocused() instanceof EditBox field) return field.keyPressed(event);
             onClose(); return true;

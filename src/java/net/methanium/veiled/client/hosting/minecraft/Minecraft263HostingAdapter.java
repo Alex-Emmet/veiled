@@ -25,6 +25,8 @@ public final class Minecraft263HostingAdapter {
     private final long started = System.nanoTime();
     private IntegratedServer server;
     private boolean cancelled;
+    private ManagedTransportSaveLease saveLease;
+    private net.minecraft.world.level.storage.LevelStorageSource levelStorage;
 
     public Minecraft263HostingAdapter(HostedServerContext context) {
         this.context = context;
@@ -37,13 +39,21 @@ public final class Minecraft263HostingAdapter {
             if (!LAUNCHES.isEmpty()) throw new IllegalStateException("A managed launch is still pending");
             LAUNCHES.put(save, this);
         }
+        levelStorage=client.getLevelSource();
+        net.methanium.veiled.client.hosting.PrivateHosting.content().supply(() -> ManagedTransportSaveLease.create(levelStorage.getBaseDir(),
+            net.methanium.veiled.client.hosting.PrivateHosting.storageRoot().resolve("transport-saves"),context.session().id().value()))
+            .whenComplete((lease,failure) -> client.execute(() -> {
+        if(failure!=null){fail(new IllegalStateException("Cannot create managed transport save ownership",failure));return;}
+        saveLease=lease;
+        if(cancelled){cleanupSave();return;}
         try {
             var settings = new LevelSettings("Veiled private host", GameType.ADVENTURE,
                 new LevelSettings.DifficultySettings(Difficulty.PEACEFUL, false, true), false, WorldDataConfiguration.DEFAULT);
             client.createWorldOpenFlows().createFreshLevel(save, settings, new WorldOptions(0, false, false),
                 registries -> registries.lookupOrThrow(Registries.WORLD_PRESET).getOrThrow(WorldPresets.FLAT).value().createWorldDimensions(), parent);
             if (server == null) fail(new IllegalStateException("Managed world creation was cancelled"));
-        } catch (RuntimeException failure) { fail(failure); }
+        } catch (RuntimeException startFailure) { fail(startFailure); }
+        }));
         return ready;
     }
     public static void constructed(String save, IntegratedServer server) {
@@ -54,7 +64,22 @@ public final class Minecraft263HostingAdapter {
         HostedServerContexts.bind(server, launch.context);
     }
     public static void stopped(MinecraftServer server) {
-        synchronized (LAUNCHES) { LAUNCHES.values().removeIf(launch -> launch.server==server); }
+        synchronized (LAUNCHES) {
+            var retired=LAUNCHES.values().stream().filter(launch -> launch.server==server).toList();
+            LAUNCHES.values().removeIf(launch -> launch.server==server);
+            retired.forEach(Minecraft263HostingAdapter::cleanupSave);
+        }
+    }
+    public static void recoverSaves(){
+        var storage=Minecraft.getInstance().getLevelSource();
+        net.methanium.veiled.client.hosting.PrivateHosting.content().run(() -> ManagedTransportSaveLease.recover(storage,
+            net.methanium.veiled.client.hosting.PrivateHosting.storageRoot().resolve("transport-saves")))
+            .exceptionally(failure -> {net.methanium.veiled.Veiled.LOGGER.warn("Managed transport save cleanup will retry on next launch",failure);return null;});
+    }
+    private void cleanupSave(){
+        if(saveLease==null)return;var lease=saveLease;saveLease=null;
+        net.methanium.veiled.client.hosting.PrivateHosting.content().run(() -> lease.cleanup(levelStorage))
+            .exceptionally(failure -> {net.methanium.veiled.Veiled.LOGGER.warn("Managed transport save remains locked or unavailable; cleanup will retry next launch",failure);return null;});
     }
     public void tick() {
         Minecraft client = Minecraft.getInstance();
@@ -81,6 +106,7 @@ public final class Minecraft263HostingAdapter {
         if (server == null) {
             synchronized (LAUNCHES) { LAUNCHES.remove(save, this); }
             context.source().close();
+            cleanupSave();
         } else if (Minecraft.getInstance().getSingleplayerServer() == server) stop();
     }
     public void stop() {
@@ -89,7 +115,6 @@ public final class Minecraft263HostingAdapter {
             HostedAdmissions.stop(server);
             client.disconnectFromWorld(net.minecraft.network.chat.Component.translatable("hosting.veiled.stopped"));
         }
-        synchronized (LAUNCHES) { LAUNCHES.remove(save, this); }
     }
     public static InetSocketAddress publish(IntegratedServer server) throws java.io.IOException {
         try {

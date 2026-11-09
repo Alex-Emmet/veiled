@@ -16,7 +16,9 @@ public final class ClientFlightRecorder {
     private static final int BASELINE_SMOOTHING_DIVISOR = 16;
     private static final DiagnosticStage[] STAGES = DiagnosticStage.values();
 
-    public record Frame(long startedNanos, long durationNanos) {}
+    public record Frame(long startedNanos, long durationNanos, DiagnosticWorkload workload) {
+        public Frame(long startedNanos, long durationNanos) { this(startedNanos, durationNanos, DiagnosticWorkload.WORLD); }
+    }
     public record Span(DiagnosticStage stage, long startedNanos, long durationNanos, long units) {}
 
     /** Oldest retained insertion first; both lists are immutable detached copies. */
@@ -32,6 +34,7 @@ public final class ClientFlightRecorder {
 
     private final long[] frameStarts;
     private final long[] frameDurations;
+    private final int[] frameWorkloads;
     private final int[] spanStages;
     private final long[] spanStarts;
     private final long[] spanDurations;
@@ -47,6 +50,7 @@ public final class ClientFlightRecorder {
     private int spanCount;
     private boolean hasPreviousFrame;
     private long previousFrameNanos;
+    private DiagnosticWorkload previousFrameWorkload;
     private int baselineSamples;
     private long baselineNanos;
     private boolean hasPreviousReport;
@@ -65,6 +69,7 @@ public final class ClientFlightRecorder {
             throw new IllegalArgumentException("Report limits must be nonnegative");
         frameStarts = new long[frameCapacity];
         frameDurations = new long[frameCapacity];
+        frameWorkloads = new int[frameCapacity];
         spanStages = new int[spanCapacity];
         spanStarts = new long[spanCapacity];
         spanDurations = new long[spanCapacity];
@@ -95,16 +100,22 @@ public final class ClientFlightRecorder {
      * Suppressed incidents are consumed here, never queued for later replay.
      */
     public Optional<Stall> frame(long nowNanos, boolean eligible) {
+        return frame(nowNanos, eligible, DiagnosticWorkload.WORLD);
+    }
+
+    public Optional<Stall> frame(long nowNanos, boolean eligible, DiagnosticWorkload workload) {
         RawSnapshot retained;
         long interval;
         long incidentBaseline;
         synchronized (this) {
-            if (!eligible) {
+            if (!eligible || workload == null) {
                 resetContinuity();
                 return Optional.empty();
             }
+            if (hasPreviousFrame && previousFrameWorkload != workload) resetContinuity();
             if (!hasPreviousFrame) {
                 previousFrameNanos = nowNanos;
+                previousFrameWorkload = workload;
                 hasPreviousFrame = true;
                 return Optional.empty();
             }
@@ -119,6 +130,7 @@ public final class ClientFlightRecorder {
             }
             frameStarts[frameNext] = startedNanos;
             frameDurations[frameNext] = interval;
+            frameWorkloads[frameNext] = workload.ordinal();
             frameNext = advance(frameNext, frameStarts.length);
             if (frameCount < frameStarts.length) frameCount++;
 
@@ -175,6 +187,7 @@ public final class ClientFlightRecorder {
     private RawSnapshot capture() {
         return new RawSnapshot(copy(frameStarts, frameNext, frameCount),
             copy(frameDurations, frameNext, frameCount),
+            copy(frameWorkloads, frameNext, frameCount),
             copy(spanStages, spanNext, spanCount), copy(spanStarts, spanNext, spanCount),
             copy(spanDurations, spanNext, spanCount), copy(spanUnits, spanNext, spanCount));
     }
@@ -203,12 +216,12 @@ public final class ClientFlightRecorder {
         return result;
     }
 
-    private record RawSnapshot(long[] frameStarts, long[] frameDurations, int[] spanStages,
+    private record RawSnapshot(long[] frameStarts, long[] frameDurations, int[] frameWorkloads, int[] spanStages,
                                long[] spanStarts, long[] spanDurations, long[] spanUnits) {
         Snapshot snapshot() {
             var frames = new ArrayList<Frame>(frameStarts.length);
             for (int i = 0; i < frameStarts.length; i++)
-                frames.add(new Frame(frameStarts[i], frameDurations[i]));
+                frames.add(new Frame(frameStarts[i], frameDurations[i], DiagnosticWorkload.values()[frameWorkloads[i]]));
             var spans = new ArrayList<Span>(spanStarts.length);
             for (int i = 0; i < spanStarts.length; i++)
                 spans.add(new Span(STAGES[spanStages[i]], spanStarts[i], spanDurations[i], spanUnits[i]));

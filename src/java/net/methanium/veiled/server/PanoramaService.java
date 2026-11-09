@@ -32,6 +32,7 @@ public final class PanoramaService implements AutoCloseable {
     private final Set<Transfer> retiring = new HashSet<>();
     private record Advertisement(ServerPlayer connection,Info info){}
     private final Map<UUID, Advertisement> advertised = new HashMap<>();
+    private final Map<UUID, Long> advertisementRetry = new HashMap<>();
     private boolean closed;
     private long requestTick=-1;
     private final Map<UUID,Integer> requestCounts=new HashMap<>();
@@ -91,12 +92,13 @@ public final class PanoramaService implements AutoCloseable {
     }
     private boolean online(ServerPlayer actor) { return !closed && manager.server.getPlayerList().getPlayer(actor.getUUID())==actor; }
     private boolean administrator(ServerPlayer actor) { return online(actor) && VeiledPermissions.canAdminister(actor.createCommandSourceStack()); }
-    private void send(ServerPlayer actor,net.minecraft.network.protocol.common.custom.CustomPacketPayload packet) {
-        if (!online(actor)) return;
-        try { manager.packetSender.send(actor,packet); }
-        catch (RuntimeException failure) { net.methanium.veiled.Veiled.LOGGER.debug("Optional panorama delivery failed",failure); }
+    private boolean send(ServerPlayer actor,net.minecraft.network.protocol.common.custom.CustomPacketPayload packet) {
+        if (!online(actor)) return false;
+        try { manager.packetSender.send(actor,packet); return true; }
+        catch (RuntimeException failure) { net.methanium.veiled.Veiled.LOGGER.debug("Optional panorama delivery failed",failure); return false; }
     }
     public void command(ServerPlayer actor,Command command) {
+        retireOutcomes();
         var key=new Key(actor.getUUID(),command.operation());
         var previous=outcomes.get(key);
         if (!administrator(actor)) return;
@@ -122,6 +124,13 @@ public final class PanoramaService implements AutoCloseable {
             grants.put(grant.id,grant);
             send(actor,new Status(command.operation(),grant.id,Phase.GRANTED,-1,0,null,""));
         } catch(Exception failure) { send(actor,new Status(command.operation(),id,Phase.FAILED,-1,0,null,"error.veiled.map.panorama.unavailable")); }
+    }
+    private void retireOutcomes() {
+        outcomes.entrySet().removeIf(entry -> {
+            var command=entry.getValue().command();
+            // Editor sessions and draft revisions never become current again after invalidation.
+            return !editor.ownsPanoramaRevision(entry.getKey().actor(),command.session(),command.revision());
+        });
     }
     private boolean current(Grant grant) {
         if(!administrator(grant.actor) || grant.cancelled) return false;
@@ -262,6 +271,7 @@ public final class PanoramaService implements AutoCloseable {
     }
     public void tick() {
         if(closed)return;
+        retireOutcomes();
         long tick=manager.server.getTickCount();
         for(var pending:List.copyOf(deferredCredits.values())){
             deferredCredits.remove(pending.actor().getUUID());request(pending.actor(),pending.request());
@@ -275,9 +285,12 @@ public final class PanoramaService implements AutoCloseable {
         var info=new Info(manager.roomEpoch(),revision,selected());
         for(var player:manager.server.getPlayerList().getPlayers()){
             var sent=advertised.get(player.getUUID());if(sent!=null && sent.connection()==player && sent.info().equals(info))continue;
-            send(player,info);advertised.put(player.getUUID(),new Advertisement(player,info));
+            if(tick<advertisementRetry.getOrDefault(player.getUUID(),0L))continue;
+            if(send(player,info)) { advertised.put(player.getUUID(),new Advertisement(player,info));advertisementRetry.remove(player.getUUID()); }
+            else advertisementRetry.put(player.getUUID(),tick+20);
         }
         advertised.keySet().removeIf(id -> manager.server.getPlayerList().getPlayer(id)==null);
+        advertisementRetry.keySet().removeIf(id -> manager.server.getPlayerList().getPlayer(id)==null);
     }
     @Override public void close() {
         closed=true;for(var grant:grants.values())grant.cancelled=true;

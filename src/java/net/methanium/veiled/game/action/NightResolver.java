@@ -182,9 +182,34 @@ public final class NightResolver {
     }
 
     public boolean started() { return started; }
+    public boolean future(ResolutionStep step) {
+        return started && !complete && STEPS.indexOf(step) >= stepIndex
+            && !(roundGroupIndex > 0 && STEPS.indexOf(step) == stepIndex);
+    }
+
+    public void enqueueContinuation(LockedNightAction action) {
+        if (!future(action.ability().definition().resolutionStep()) || action.selectedRound() != session.round()
+                || action.resolveRound() != session.round() || !session.nightDeferrals().valid(action)
+                || session.player(action.actor()).abilities().stream().noneMatch(value -> value == action.ability())
+                || lockedActions.stream().anyMatch(value -> value.ability().instanceId().equals(action.ability().instanceId())))
+            throw new IllegalArgumentException("Invalid night continuation");
+        var combined = new ArrayList<>(lockedActions);
+        combined.add(action);
+        lockedActions = combined.stream().sorted(Comparator.comparingInt(LockedNightAction::selectedRound)
+            .thenComparingInt(value -> session.player(value.actor()).seatIndex())
+            .thenComparing(value -> value.ability().definition().id()).thenComparingLong(LockedNightAction::selectionSequence)).toList();
+    }
+
+    public void captureAcquiredAutomatic(UUID player) {
+        if (!mergedNight) return;
+        for (var action : session.nightDeferrals().automaticActions(executor)) {
+            if (action.actor().equals(player) && future(action.ability().definition().resolutionStep())) enqueueContinuation(action);
+        }
+    }
     public boolean complete() { return complete; }
     public NightResolutionState state() { return state; }
     public void reset() {
+        session.nightContinuations().clear();
         started = false;
         complete = false;
         state = NightResolutionState.IDLE;

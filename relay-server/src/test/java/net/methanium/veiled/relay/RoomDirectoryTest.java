@@ -58,4 +58,16 @@ class RoomDirectoryTest {
         clock.set(Duration.ofSeconds(5).toNanos());
         assertTrue(tickets.consume(token, TicketPurpose.HOST_GAME_ATTACH).isEmpty());
     }
+    @Test void committedMapUpdatesAreOwnerScopedMonotonicAndIdempotent() {
+        Object owner=new Object();var room=directory.reserve(owner,compatibility,"Host","Initial");
+        String digest="a".repeat(64);
+        assertThrows(RoomDirectory.Unavailable.class,() -> directory.updateMap(new Object(),room.key(),1,"Updated",digest));
+        assertEquals(2,directory.updateMap(owner,room.key(),2,"Updated",digest));
+        assertEquals(2,directory.updateMap(owner,room.key(),2,"Updated",digest));
+        assertEquals(2,directory.updateMap(owner,room.key(),1,"Old","b".repeat(64)));
+        assertEquals("Updated",directory.lookup(room.code()).orElseThrow().mapDisplayName());
+        assertThrows(IllegalArgumentException.class,() -> directory.updateMap(owner,room.key(),2,"Conflict",digest));
+        clock.set(Duration.ofSeconds(10).toNanos());
+        assertThrows(RoomDirectory.Unavailable.class,() -> directory.updateMap(owner,room.key(),3,"Expired",digest));
+    }
 }

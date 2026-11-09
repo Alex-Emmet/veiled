@@ -44,6 +44,22 @@ class SentryDiagnosticTransportTest {
     private static final String PRIVATE_MESSAGE = "private-message-should-not-be-exported";
     private static final String PRIVATE_PATH = "private-source-user";
     private static final ISerializer SERIALIZER = new SentryOptions().getSerializer();
+    @Test void anomalyKeepsTypedHistoryInItsOwnAttachment() throws Exception {
+        var signal=net.methanium.veiled.debug.client.DiagnosticSignal.UNEXPECTED_SCREEN_REPAIR;
+        var mark=new net.methanium.veiled.debug.client.UiMark(10,net.methanium.veiled.debug.client.NavigationReason.RECONCILE,
+            net.methanium.veiled.debug.client.DiagnosticWorkload.WORLD,net.methanium.veiled.debug.client.DiagnosticWorkload.ROLE_BOOK,true,false,false);
+        var report=new DiagnosticReport(UUID.randomUUID(),UUID.randomUUID(),System.currentTimeMillis(),20,DiagnosticReport.Kind.ANOMALY,
+            null,null,0,0,Map.of("workload","ROLE_BOOK"),new ClientFlightRecorder.Snapshot(List.of(),List.of()),signal,List.of(mark));
+        try(var server=new IngestServer(false);var transport=new SentryDiagnosticTransport(server.dsn(),"veiled@test","test",() -> true)) {
+            transport.send(report,json(report));var items=items(envelope(server.take()));var event=items.getFirst().getEvent(SERIALIZER);
+            assertEquals(SentryLevel.WARNING,event.getLevel());
+            assertEquals("Veiled private room invariant",event.getMessage().getFormatted());
+            assertEquals(signal.name(),event.getTag("veiled.signal"));
+            assertEquals(List.of("veiled.client",report.fingerprint()),event.getFingerprints());
+            assertArrayEquals(json(report),items.get(1).getData());
+            assertNull(event.getExceptions());
+        }
+    }
 
     @Test
     void serializesOnlySanitizedFieldsWithoutChangingGlobalCaptureState() throws Exception {

@@ -27,10 +27,6 @@ public final class SelectedRoleState {
     public record AllegianceChanged(int round, UUID player, Team former, Team next, UUID source, String reason) {}
     public record PairedTransformation(PairedRoleTransformEffect effect) {}
     public record ObservationCopied(long deliveryId, UUID collector, UUID recipient) {}
-    public record LunaticIdentity(UUID player, String apparentRole, List<UUID> fakeRoster) {
-        public LunaticIdentity { fakeRoster = List.copyOf(fakeRoster); }
-    }
-    public record LunaticDecision(UUID player, UUID ability, AbilityTarget target, int round) {}
     public record BoardVeto(UUID councillor, UUID target, long nominationId) {}
     public record OncePerMatchUse(UUID owner, String abilityId, UUID instance) {}
     public record RetaliationResolved(Retaliation commitment, UUID target) {}
@@ -40,7 +36,6 @@ public final class SelectedRoleState {
     private final Map<UUID, Borrow> grants = new LinkedHashMap<>();
     private final Set<UUID> expiredGrants = new HashSet<>();
     private final Map<UUID, Map.Entry<Redirect, Redirected>> pendingRewrites = new HashMap<>();
-    private final Set<UUID> identityDeliveries = new HashSet<>();
 
     public SelectedRoleState(GameSession session) { this.session = session; }
 
@@ -95,6 +90,10 @@ public final class SelectedRoleState {
     }
 
     public void transform(PairedRoleTransformEffect effect, List<GameEvent> events) {
+        if (effect.cause().equals("snake_charmer")) {
+            session.roleTransitions().snakeCharm(effect, events);
+            return;
+        }
         var first = session.player(effect.first());
         var second = session.player(effect.second());
         var firstRole = session.content().role(effect.firstRoleId());
@@ -109,11 +108,6 @@ public final class SelectedRoleState {
             return;
         }
         session.views().mutate(() -> {
-            // This paired exchange replaces allegiance with the new identities; unrelated transforms preserve recruitment.
-            if (effect.cause().equals("snake_charmer")) {
-                first.setTeamOverride(null);
-                second.setTeamOverride(null);
-            }
             events.add(session.roles().transform(first.id(), firstRole));
             events.add(session.roles().transform(second.id(), secondRole, appearance));
         });
@@ -124,38 +118,13 @@ public final class SelectedRoleState {
         var apparent = session.content().role(roleId);
         if (apparent.archetype() != RoleArchetype.INSTIGATOR) throw new IllegalArgumentException("Lunatic requires Instigator identity");
         player.role().setApparentDefinition(apparent);
-        var others = session.playersBySeat().stream().map(GamePlayer::id).filter(id -> !id.equals(player.id())).toList();
-        var fakeRoster = new ArrayList<UUID>();
-        fakeRoster.add(player.id());
-        if (!others.isEmpty()) fakeRoster.add(session.random().choose(others));
-        session.ledger().causalFact(session.factContext(), new LunaticIdentity(player.id(), roleId, fakeRoster));
-        refreshIdentityKnowledge();
-    }
-
-    public List<UUID> fakeRoster(GamePlayer player) {
-        return facts(LunaticIdentity.class).stream().filter(identity -> identity.player().equals(player.id()))
-            .reduce((first, second) -> second).map(LunaticIdentity::fakeRoster).orElse(List.of(player.id()));
+        session.apparentRoles().install(player.id(), new net.methanium.veiled.game.role.apparent.ApparentRoleState());
+        net.methanium.veiled.game.role.apparent.ApparentRoleProfiles.install(session, player, roleId);
+        session.lunaticObservations().start(player);
     }
 
     public void refreshIdentityKnowledge() {
-        var identities = new LinkedHashMap<UUID, RecordedFact<?>>();
-        for (var fact : session.ledger().timeline()) {
-            if (fact.value() instanceof LunaticIdentity identity) identities.put(identity.player(), fact);
-        }
-        for (var viewer : session.playersBySeat()) {
-            if (viewer.role() == null || viewer.effectiveTeam() != Team.BAD || actual(viewer.id(), "lunatic")) continue;
-            for (var fact : identities.values()) {
-                var identity = (LunaticIdentity) fact.value();
-                if (!actual(identity.player(), "lunatic")) continue;
-                UUID delivery = UUID.nameUUIDFromBytes((viewer.id() + ":lunatic:" + fact.id()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                if (!identityDeliveries.add(delivery)) continue;
-                var entry = new KnowledgeEntry(ObservationType.PLAYER_ROLE, InformationSubject.player(identity.player()),
-                    InformationValue.role("lunatic"), "lunatic_identity", fact.context().round(), fact.context().phase());
-                viewer.knowledge().addOnce(delivery, entry);
-                session.ledger().knowledgeGrant(session.factContext(), new KnowledgeGrantRecord(viewer.id(), "lunatic_identity", entry));
-                session.views().publish(viewer.id());
-            }
-        }
+        session.lunaticObservations().refreshIdentities();
     }
 
     public void locked(GamePlayer actor, AbilityInstance ability, AbilityTarget target) {
@@ -167,17 +136,6 @@ public final class SelectedRoleState {
             session.ledger().causalFact(session.factContext(), new LockedDecision(decisionId, session.ledger().latestFactId() + 1,
                 actor.id(), ability.instanceId(), target, session.round()));
         }
-        if (!actual(actor.id(), "lunatic") || !ability.definition().id().equals("lunatic_fake_kill")) return;
-        var decision = new LunaticDecision(actor.id(), ability.instanceId(), target, session.round());
-        if (facts(LunaticDecision.class).contains(decision)) return;
-        var output = new ResolutionAccumulator();
-        output.causalFact(decision);
-        for (var recipient : session.playersBySeat()) {
-            if (!recipient.alive() || recipient.role().definition().archetype() != RoleArchetype.INSTIGATOR) continue;
-            output.knowledge(new KnowledgeGrant(recipient.id(), new KnowledgeEntry(ObservationType.CUSTOM, InformationSubject.player(actor.id()),
-                InformationValue.players(target.explicitPlayers()), "lunatic_fake_kill", session.round(), session.phase())));
-        }
-        session.effects().apply(List.of(new AbilityResolution(ability, new AbilityIntent(actor.id(), ability.instanceId(), target), output, true)), DeathCause.ABILITY);
     }
 
     public boolean suppress(GamePlayer actor, AbilityInstance ability) {
@@ -191,7 +149,7 @@ public final class SelectedRoleState {
     /** Actions use resolution step, seat and ability order; competing redirects use committed ledger order. No chaining. */
     public AbilityIntent rewrite(AbilityIntent intent, AbilityInstance ability, int selectedRound) {
         if (ability.definition().trigger() != AbilityTrigger.ACTIVE_NIGHT
-                || ability.definition().id().equals("lunatic_fake_kill")
+                || ability.nature() == AbilityNature.APPARENT
                 || !(intent.target() instanceof AbilityTarget.PlayerTarget original)) return intent;
         for (var redirect : facts(Redirect.class)) {
             if (redirect.dueRound() != selectedRound || consumed.contains(redirect) || !redirect.from().equals(original.playerId())) continue;

@@ -16,6 +16,7 @@ import net.methanium.veiled.game.MatchPhase;
 
 enum DiagramBadge {
     KILL("kill"),
+    LUNATIC_KILL("lunatic_kill"),
     MURDER_TARGET("murder_target"),
     PROTECT("protect"),
     PROTECTED("protected"),
@@ -59,14 +60,62 @@ enum DiagramBadge {
     HARBINGER_MARK("harbinger_mark"),
     HARBINGER_KILL("harbinger_kill"),
     POTENTIAL_MAN("potential_man"),
-    GENERIC("generic");
+    GENERIC("generic"),
+    TRIBUNAL_KILL("tribunal_kill", KILL),
+    MARIONETTIST_KILL("marionettist_kill", KILL),
+    TYRANT_KILL("tyrant_kill", KILL),
+    SUICIDE_BOMBER_DETONATE("suicide_bomber_detonate", KILL),
+    SLAYER_SHOT("slayer_shot", KILL),
+    GODFATHER_KILL("godfather_kill", KILL),
+    ASSASSIN_KILL("assassin_kill", KILL),
+    IMP_KILL("imp_kill", KILL),
+    SHABALOTH_KILL("shabaloth_kill", KILL),
+    PO_KILL("po_kill", KILL),
+    GREATER_IMP_KILL("greater_imp_kill", KILL),
+    FANG_GU_KILL("fang_gu_kill", KILL),
+    HYDRA_CONSENSUS("hydra_consensus", KILL),
+    HITMAN_KILL("hitman_kill", KILL),
+    HUNTER_GUESS("hunter_guess", KILL),
+    SCYTHE_ANCHOR("scythe_anchor", KILL),
+    HOSTAGE_KILL("hostage_kill", KILL),
+    SNAKE_CHARMER_CHOOSE("snake_charmer_choose", INVESTIGATE),
+    REGISTRAR_INFO("registrar_info", INVESTIGATE),
+    TRACKER_INFO("tracker_info", INVESTIGATE),
+    COLLECTOR_COPY("collector_copy", INVESTIGATE),
+    GRAVE_ROBBER_CHOOSE("grave_robber_choose", INVESTIGATE),
+    FORTUNE_TELLER_INFO("fortune_teller_info", INVESTIGATE),
+    DREAMER_INFO("dreamer_info", INVESTIGATE),
+    RAVENKEEPER_INFO("ravenkeeper_info", INVESTIGATE),
+    SEAMSTRESS_INFO("seamstress_info", INVESTIGATE),
+    CHAMBERMAID_INFO("chambermaid_info", INVESTIGATE),
+    LOOKOUT_INFO("lookout_info", INVESTIGATE),
+    APPRENTICE_CHOOSE("apprentice_choose", BUTLER),
+    HEIR_PATRON("heir_patron", BUTLER),
+    MISDIRECTOR_REDIRECT("misdirector_redirect", CURSE),
+    WITCH_CURSE_ACTION("witch_curse_action", CURSE),
+    VOTE_CURSE_ACTION("vote_curse_action", CURSE),
+    VIGILANT_GUARD("vigilant_guard", PROTECT),
+    COUNCILLOR_VETO("councillor_veto", PROTECT),
+    HEALER_PROTECT("healer_protect", PROTECT),
+    MONK_PROTECT("monk_protect", PROTECT),
+    POISONER_POISON("poisoner_poison", POISON),
+    GAMBLER_GUESS("gambler_guess", GUESS),
+    JUGGLER_GUESSES("juggler_guesses", GUESS),
+    TURNCOAT_CHOOSE("turncoat_choose", GUESS),
+    HERETIC_NAME_ROLE("heretic_name_role", GUESS);
 
     private final String id;
     private final Identifier texture;
+    private final DiagramBadge sharedEffect;
 
     DiagramBadge(String name) {
+        this(name, null);
+    }
+
+    DiagramBadge(String name, DiagramBadge sharedEffect) {
         id = name;
         texture = Identifier.fromNamespaceAndPath("veiled", "textures/gui/sprites/ui/badges/" + name + ".png");
+        this.sharedEffect = sharedEffect;
     }
 
     Identifier texture() { return texture; }
@@ -83,6 +132,7 @@ enum DiagramBadge {
     static List<DiagramBadge> resolve(PlayerGameView view, DiagramPlayer player, DiagramInteractionSnapshot interaction,
             List<DiagramMarker> markers) {
         var badges = EnumSet.noneOf(DiagramBadge.class);
+        if (!LunaticDiagramProjection.choicesForTarget(view, player.player().id()).isEmpty()) badges.add(LUNATIC_KILL);
         badges.addAll(fromPublicActions(view.publicActions(), view.round(), player.player().id()));
         if (view.privatePlaguePlayers().contains(player.player().id())) badges.add(PLAGUE);
         if (view.privateHostessNeighbours().contains(player.player().id())) badges.add(HOSTESS_PROTECT);
@@ -145,6 +195,7 @@ enum DiagramBadge {
     }
 
     private DiagramBadge effect() {
+        if (sharedEffect != null) return sharedEffect.effect();
         return switch (this) {
             case POISON, ADDER_POISON -> POISONED;
             case PROTECT, BODYGUARD_PROTECT, HOSTESS_PROTECT, PARDONER_PROTECT -> PROTECTED;

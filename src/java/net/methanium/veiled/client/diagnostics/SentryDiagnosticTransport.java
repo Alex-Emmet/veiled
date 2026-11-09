@@ -41,7 +41,8 @@ public final class SentryDiagnosticTransport implements AutoCloseable {
     private static final Set<String> TAG_CONTEXT_KEYS = Set.of(
         "gpu_vendor", "gpu_name", "gpu_driver", "build", "graphics_backend", "os", "arch", "java", "minecraft",
         "loader", "phase", "screen", "sprinting", "moving", "focused", "vsync",
-        "transparency");
+        "transparency", "workload", "navigation_reason", "room_surface", "panorama_state", "map_operation_stage",
+        "voice_state", "launch_mode", "selection_matches", "voice_activation_mode");
 
     private final BooleanSupplier stillAuthorized;
     private final AtomicBoolean revoked = new AtomicBoolean();
@@ -153,13 +154,14 @@ public final class SentryDiagnosticTransport implements AutoCloseable {
         event.setEnvironment(environment);
         event.setLevel(switch (report.kind()) {
             case ERROR -> SentryLevel.ERROR;
-            case FRAME_STALL -> SentryLevel.WARNING;
+            case FRAME_STALL, ANOMALY -> SentryLevel.WARNING;
             case MANUAL, TEST_UPLOAD -> SentryLevel.INFO;
         });
         Message message = new Message();
         message.setFormatted(switch (report.kind()) {
             case ERROR -> "Veiled client error";
             case FRAME_STALL -> "Veiled client frame stall";
+            case ANOMALY -> "Veiled private room invariant";
             case MANUAL -> "Veiled client diagnostic snapshot";
             case TEST_UPLOAD -> "Veiled diagnostics connection test";
         });
@@ -167,6 +169,7 @@ public final class SentryDiagnosticTransport implements AutoCloseable {
         event.setFingerprints(List.of("veiled.client", report.fingerprint()));
         event.setTag("veiled.kind", report.kind().name().toLowerCase(Locale.ROOT));
         event.setTag("veiled.schema", Integer.toString(DiagnosticReport.SCHEMA_VERSION));
+        if (report.signal() != null) event.setTag("veiled.signal", report.signal().name());
         if (report.failurePoint() != null)
             event.setTag("veiled.failure_point", report.failurePoint().name());
         for (String key : TAG_CONTEXT_KEYS) {

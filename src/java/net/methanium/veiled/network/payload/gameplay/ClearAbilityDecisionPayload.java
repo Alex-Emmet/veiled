@@ -8,13 +8,14 @@ import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
-public record ClearAbilityDecisionPayload(UUID matchId, UUID abilityInstance) implements CustomPacketPayload {
+public record ClearAbilityDecisionPayload(UUID matchId, int round, UUID actionHandle) implements CustomPacketPayload {
     public static final Type<ClearAbilityDecisionPayload> TYPE = new Type<>(Veiled.id("clear_ability_decision"));
     public static final StreamCodec<RegistryFriendlyByteBuf, ClearAbilityDecisionPayload> CODEC =
         StreamCodec.composite(ByteBufCodecs.STRING_UTF8.map(UUID::fromString, UUID::toString),
             ClearAbilityDecisionPayload::matchId,
+            ByteBufCodecs.VAR_INT, ClearAbilityDecisionPayload::round,
             ByteBufCodecs.STRING_UTF8.map(UUID::fromString, UUID::toString),
-            ClearAbilityDecisionPayload::abilityInstance,
+            ClearAbilityDecisionPayload::actionHandle,
             ClearAbilityDecisionPayload::new);
 
     @Override

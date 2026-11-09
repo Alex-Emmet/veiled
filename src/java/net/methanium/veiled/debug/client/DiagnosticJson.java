@@ -12,6 +12,7 @@ public final class DiagnosticJson {
         field(out, "diagnostic_session", report.diagnosticSession().toString());
         number(out, "unix_millis", report.unixMillis());
         field(out, "kind", report.kind().name());
+        if (report.signal() != null) field(out, "signal", report.signal().name());
         field(out, "fingerprint", report.fingerprint());
         number(out, "frame_interval_nanos", report.frameIntervalNanos());
         number(out, "baseline_nanos", report.baselineNanos());
@@ -46,7 +47,8 @@ public final class DiagnosticJson {
         for (var frame : report.timeline().frames()) {
             if (comma) out.append(',');
             out.append("{\"start_offset_nanos\":").append(frame.startedNanos() - report.triggerNanos());
-            number(out, "interval_nanos", frame.durationNanos()); out.append('}'); comma = true;
+            number(out, "interval_nanos", frame.durationNanos());
+            field(out, "workload", frame.workload().name()); out.append('}'); comma = true;
         }
         out.append("],\"work_spans\":[");
         comma = false;
@@ -56,6 +58,18 @@ public final class DiagnosticJson {
             number(out, "start_offset_nanos", span.startedNanos() - report.triggerNanos());
             number(out, "wall_duration_nanos", span.durationNanos());
             number(out, "work_units", span.units()); out.append('}'); comma = true;
+        }
+        out.append("],\"ui_history\":[");
+        comma = false;
+        for (var mark : report.uiHistory()) {
+            if (comma) out.append(',');
+            out.append("{\"offset_nanos\":").append(mark.atNanos() - report.triggerNanos());
+            field(out, "reason", mark.reason().name());
+            field(out, "from", mark.from().name()); field(out, "to", mark.to().name());
+            out.append(",\"required\":").append(mark.required());
+            out.append(",\"permitted_child\":").append(mark.permittedChild());
+            out.append(",\"edit_setup\":").append(mark.editSetup()).append('}');
+            comma = true;
         }
         out.append("]}");
         return out.toString();

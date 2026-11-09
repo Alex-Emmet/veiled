@@ -113,7 +113,7 @@ public final class EffectResolver {
     private void addAbilityResolvedEvents(List<GameEvent> events, List<AbilityResolution> results) {
         for (AbilityResolution result : results) {
             if (!result.successful()) continue;
-            if (result.ability().definition().id().equals("lunatic_fake_kill")) continue;
+            if (result.ability().nature() == net.methanium.veiled.game.ability.AbilityNature.APPARENT) continue;
             var targets = new LinkedHashSet<UUID>(result.intent().target().explicitPlayers());
             targets.addAll(result.effects().explicitTargets());
             events.add(new GameEvent.AbilityResolved(result.intent().actorId(),

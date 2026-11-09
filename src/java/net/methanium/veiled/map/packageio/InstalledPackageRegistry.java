@@ -20,6 +20,7 @@ public final class InstalledPackageRegistry {
     }
 
     public Lease acquire(InstalledMapSelection selection, MapCompatibility expected) throws IOException {
+        reconcileRepair(selection.archiveSha256());
         Path receipt = receipts.resolve(selection.archiveSha256() + ".json");
         var release = VersionedCatalogueJson.decodeRelease(StrictJson.read(receipt, 128 * 1024));
         if (!release.selection().equals(selection)) throw new IOException("Installed receipt identity mismatch");
@@ -52,6 +53,11 @@ public final class InstalledPackageRegistry {
             Files.move(staging, target, StandardCopyOption.ATOMIC_MOVE);
             DurableFiles.forceDirectory(packages);
         }
+        writeReceipt(release);
+    }
+    private void writeReceipt(MapRelease release) throws IOException {
+        DurableFiles.createDirectories(receipts);
+        String digest=release.selection().archiveSha256();
         Path temporary = Files.createTempFile(receipts, digest + "-", ".part");
         try {
             Files.writeString(temporary, StrictJson.GSON.toJson(VersionedCatalogueJson.releaseJson(release)));
@@ -60,6 +66,7 @@ public final class InstalledPackageRegistry {
     }
 
     public java.util.List<MapRelease> installed() throws IOException {
+        reconcileRepairs();
         if (!Files.isDirectory(receipts)) return java.util.List.of();
         var result = new java.util.ArrayList<MapRelease>();
         try (var files = Files.list(receipts)) {
@@ -91,6 +98,89 @@ public final class InstalledPackageRegistry {
         }
     }
     private Path lockPath(String digest) { return packages.resolveSibling(packages.getFileName()+"-locks").resolve(digest+".lock"); }
+
+    public PackageProvenance provenance(MapRelease release) throws IOException {
+        Path path=provenancePath(release);
+        if(!Files.exists(path))return null;
+        var provenance=StrictJson.decode(StrictJson.read(path,4096),PackageProvenance.class);
+        if(!provenance.selection().equals(release.selection()) || !provenance.releaseId().equals(release.releaseId()))throw new IOException("Provenance identity mismatch");
+        return provenance;
+    }
+    public void rememberProvenance(MapFamily family,MapRelease release) throws IOException {
+        if(family.releases().stream().noneMatch(v -> v.release().equals(release)))throw new IOException("Release is not in the asserted family");
+        var next=new PackageProvenance(1,family.key(),release.selection(),release.releaseId());
+        Path path=provenancePath(release);DurableFiles.createDirectories(path.getParent());
+        try(var lock=PackageSourceLocks.exclusive(path.resolveSibling(path.getFileName()+".lock"))) {
+            var previous=provenance(release);
+            if(previous!=null){if(!previous.equals(next))throw new IOException("Conflicting installed provenance");return;}
+            Path temporary=Files.createTempFile(path.getParent(),".provenance-",".part");
+            try{Files.writeString(temporary,StrictJson.GSON.toJson(next));DurableFiles.replace(temporary,path);}
+            finally{Files.deleteIfExists(temporary);}
+        }
+    }
+    private Path provenancePath(MapRelease release){return packages.resolveSibling(packages.getFileName()+"-provenance").resolve(release.selection().archiveSha256()+".json");}
+
+    private record RepairJournal(int schema,MapRelease release,String staging,String quarantine) {}
+    private Path journal(String digest){return receipts.resolve(digest+".repair.json");}
+
+    public void repairValidated(PreparedPackage prepared,MapRelease release,MapCompatibility expected) throws IOException {
+        if(!prepared.release().equals(release))throw new IOException("Repair descriptor mismatch");
+        MapPackageValidator.validate(prepared.root(),release,expected);
+        String digest=release.selection().archiveSha256();
+        try(var lock=PackageSourceLocks.exclusive(lockPath(digest))) {
+            if(Files.exists(journal(digest)))throw new IOException("Repair requires reconciliation");
+            Path staging=prepared.root().toAbsolutePath().normalize();
+            if(!staging.startsWith(packages) || !staging.getParent().getParent().equals(packages))throw new IOException("Foreign repair staging");
+            var record=new RepairJournal(1,release,packages.relativize(staging).toString(),".repair-"+digest+"-"+java.util.UUID.randomUUID());
+            DurableFiles.createDirectories(receipts);
+            Path temporary=Files.createTempFile(receipts,".repair-",".part");
+            try {
+                Files.writeString(temporary,StrictJson.GSON.toJson(record));DurableFiles.forceTree(prepared.work());
+                // Transfer before the atomic replace, whose durability can be uncertain.
+                prepared.transfer();DurableFiles.replace(temporary,journal(digest));
+            } finally {Files.deleteIfExists(temporary);}
+            completeRepair(record,expected);
+        }
+    }
+    public void reconcileRepairs() throws IOException {
+        if(!Files.isDirectory(receipts))return;
+        try(var files=Files.list(receipts)){
+            var pending=files.filter(p -> p.getFileName().toString().matches("[a-f0-9]{64}\\.repair\\.json")).limit(65).toList();
+            if(pending.size()>64)throw new IOException("Repair journal count limit");
+            for(var file:pending)reconcileRepair(file.getFileName().toString().substring(0,64));
+        }
+    }
+    private void reconcileRepair(String digest) throws IOException {
+        Path journal=journal(digest);if(!Files.exists(journal))return;
+        try(var lock=PackageSourceLocks.exclusive(lockPath(digest))) {
+            if(!Files.exists(journal))return;
+            var object=StrictJson.read(journal,256*1024);
+            if(!object.keySet().equals(java.util.Set.of("schema","release","staging","quarantine")))throw new IOException("Invalid repair journal fields");
+            var record=StrictJson.GSON.fromJson(object,RepairJournal.class);
+            if(record.schema()!=1 || !record.release().selection().archiveSha256().equals(digest))throw new IOException("Invalid repair journal identity");
+            completeRepair(record,net.methanium.veiled.hosting.HostCompatibility.current(record.release().compatibility().requiredStemIds()));
+        } catch(IllegalArgumentException invalid){throw new IOException("Invalid repair journal",invalid);}
+    }
+    /** Caller holds the digest's exclusive source lock. No shared-lock commit call is allowed here. */
+    private void completeRepair(RepairJournal record,MapCompatibility expected) throws IOException {
+        String digest=record.release().selection().archiveSha256();
+        if(!record.staging().matches("\\.install-[a-zA-Z0-9_-]+/payload")
+                || !record.quarantine().matches("\\.repair-"+digest+"-[a-f0-9-]{36}"))throw new IOException("Unsafe repair paths");
+        Path staging=packages.resolve(record.staging()),quarantine=packages.resolve(record.quarantine()),target=packages.resolve(digest);
+        for(var path:java.util.List.of(packages,staging.getParent(),staging,quarantine,target))if(Files.isSymbolicLink(path))throw new IOException("Symlink in repair paths");
+        if(Files.exists(staging)) {
+            MapPackageValidator.validate(staging,record.release(),expected);
+            if(Files.exists(target)) {
+                if(Files.exists(quarantine))throw new IOException("Ambiguous repair quarantine");
+                Files.move(target,quarantine,StandardCopyOption.ATOMIC_MOVE);DurableFiles.forceDirectory(packages);
+            }
+            Files.move(staging,target,StandardCopyOption.ATOMIC_MOVE);DurableFiles.forceDirectory(packages);
+        }
+        MapPackageValidator.validate(target,record.release(),expected);
+        writeReceipt(record.release());
+        FileTreeOps.deleteTree(quarantine);FileTreeOps.deleteTree(staging.getParent());
+        Files.delete(journal(digest));DurableFiles.forceDirectory(receipts);DurableFiles.forceDirectory(packages);
+    }
 
     private static final class RetainedPin {
         final AutoCloseable pin;

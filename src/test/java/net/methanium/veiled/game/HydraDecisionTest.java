@@ -54,8 +54,10 @@ class HydraDecisionTest {
         var hydra = session.players().getFirst();
         UUID instance = decisionId(session, 0);
         assertFalse(session.actions().nightReady(hydra.id()));
-        assertEquals(List.of(instance.toString()), session.actions().nightBlockers().getFirst().unresolvedRequired());
+        assertTrue(session.actions().nightBlockers().getFirst().unresolvedRequired().contains(instance.toString()));
         choose(session, 0, 2);
+        assertFalse(session.actions().nightReady(hydra.id()));
+        session.nightResponses().confirm(hydra.id(), session.round(), session.nightResponses().confirmation(hydra.id()).revision());
         assertTrue(session.actions().nightReady(hydra.id()));
         session.clearNightDecision(hydra.id(), instance);
         assertFalse(session.actions().nightReady(hydra.id()));
@@ -84,6 +86,8 @@ class HydraDecisionTest {
         assertThrows(GameRuleException.class, () -> choose(session, 0, 2));
         choose(session, 0, 3);
         choose(session, 1, 3);
+        for (var player : session.players()) if (session.nightResponses().confirmation(player.id()).required())
+            session.nightResponses().confirm(player.id(), session.round(), session.nightResponses().confirmation(player.id()).revision());
         session.tick(1);
         assertEquals(MatchPhase.NIGHT_RESOLUTION, session.phase());
         assertTrue(session.collectiveNightActions().selectionLocked(hydra.id()));

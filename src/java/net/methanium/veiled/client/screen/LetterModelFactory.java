@@ -114,11 +114,14 @@ final class LetterModelFactory {
             net.methanium.veiled.config.GameSettingSection previous = null;
             for (var entry : settings.entries()) {
                 var section = net.methanium.veiled.config.GameSettingCatalog.require(entry.settingId()).section();
+                if (section != net.methanium.veiled.config.GameSettingSection.MATCH_RULES
+                        && !Set.of("morningTicks", "freeDayTicks", "meetingTicks", "nightMinimumTicks").contains(entry.settingId())) continue;
                 if (section != previous) paragraphs.add(new LetterParagraph(List.of(LetterSpan.text(
-                    Component.translatable("screen.veiled.setup.section." + section.name().toLowerCase(java.util.Locale.ROOT))))));
+                    Component.translatable("screen.veiled.setup.section." + section.name().toLowerCase(java.util.Locale.ROOT)))), 1));
                 previous = section;
                 paragraphs.add(new LetterParagraph(List.of(LetterSpan.text(Component.translatable("setting.veiled."
-                    + GameSettingText.snakeCase(entry.settingId())).append(": ").append(entry.effectiveValue())))));
+                    + GameSettingText.snakeCase(entry.settingId())).append(": ")
+                    .append(entry.effectiveValue().replaceFirst(" \\(\\d+ ticks\\)$", "")))), 1));
             }
         }
         return new LetterModel(key.roomEpoch() + ":" + key.matchId() + ":rules", kind, paragraphs);
@@ -131,7 +134,8 @@ final class LetterModelFactory {
         for (var entry : entries) bySource.computeIfAbsent(entry.source(), ignored -> new ArrayList<>()).add(entry);
         bySource.forEach((source, readings) -> {
             var paragraphs = KnowledgeSentenceFormatter.format(reference, game, readings);
-            String seal = source.equals("hydra_execution_reveal") ? "hydra" : source;
+            String seal = source.startsWith("collector_copy/") ? "collector_copy"
+                : source.equals("hydra_execution_reveal") ? "hydra" : source;
             var label = Component.translatable(InformationPresentations.require(source).sourceLabelTranslationKey());
             if (!paragraphs.isEmpty()) output.add(new LetterModel(game.matchId() + ":" + suffix + ":" + source, kind, paragraphs,
                 Veiled.id("textures/gui/sprites/ui/seals/" + seal + ".png"),
@@ -160,8 +164,7 @@ final class LetterModelFactory {
             String key = switch (archetype) {
                 case INSTIGATOR -> "letter.veiled.role.bad_team.instigator";
                 case ACCOMPLICE -> "letter.veiled.role.bad_team.accomplice";
-                case VILLAGER, BURDENER, NEUTRAL -> throw new IllegalStateException(
-                    "Bad-team member projected with non-Evil archetype " + archetype);
+                case VILLAGER, BURDENER, NEUTRAL -> "letter.veiled.role.bad_team.ally";
             };
             var players = teammates.stream().filter(member -> member.archetype() == archetype)
                 .map(member -> LetterText.player(game, member.playerId())).toList();

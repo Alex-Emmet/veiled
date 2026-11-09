@@ -55,9 +55,10 @@ public final class ClientPhotographCapture {
             WAITING_FOR_FRAME.remove(first.getKey());
         }
         var client = Minecraft.getInstance();
+        var work=ClientDiagnostics.beginWork();
         try {
             net.minecraft.client.Screenshot.takeScreenshot(client.gameRenderer.mainRenderTarget(), image -> {
-                long started = ClientDiagnostics.start();
+                var processing=ClientDiagnostics.beginWork(work);
                 long copiedPixels = 0;
                 try (image) {
                     int width = image.getWidth();
@@ -91,7 +92,7 @@ public final class ClientPhotographCapture {
                     if (request.flash()) net.methanium.veiled.client.item.CameraFlashEffect.illuminateInPlace(pixels);
                     synchronized (FRAMES) {
                         if (FRAMES.size() >= 4) FRAMES.remove(FRAMES.keySet().iterator().next());
-                        FRAMES.put(request.requestId(), new CapturedFrame(WIDTH, HEIGHT, pixels));
+                        FRAMES.put(request.requestId(), new CapturedFrame(WIDTH, HEIGHT, pixels,work));
                     }
                     Minecraft.getInstance().execute(() -> {
                         if (CameraViewfinderState.isPending(request.requestId())
@@ -100,14 +101,14 @@ public final class ClientPhotographCapture {
                     });
                     encodeGranted(request.requestId());
                 } catch (Exception failure) {
-                    ClientDiagnostics.error(DiagnosticFailurePoint.PHOTO_READBACK_PROCESS, failure);
+                    ClientDiagnostics.error(DiagnosticFailurePoint.PHOTO_READBACK_PROCESS, failure,work);
                     failShutter(request.requestId());
                 } finally {
-                    ClientDiagnostics.finish(DiagnosticStage.PHOTO_PREPARE, started, copiedPixels);
+                    ClientDiagnostics.finishWork(DiagnosticStage.PHOTO_PREPARE, processing, copiedPixels);
                 }
             });
         } catch (RuntimeException failure) {
-            ClientDiagnostics.error(DiagnosticFailurePoint.PHOTO_READBACK_SUBMIT, failure);
+            ClientDiagnostics.error(DiagnosticFailurePoint.PHOTO_READBACK_SUBMIT, failure,work);
             failShutter(request.requestId());
         }
     }
@@ -141,9 +142,9 @@ public final class ClientPhotographCapture {
         synchronized (FRAMES) { FRAMES.remove(requestId); }
         synchronized (GRANTS) { GRANTS.remove(requestId); }
         try {
-            ENCODER.execute(() -> encodeAndUpload(grant, frame.pixels()));
+            ENCODER.execute(() -> encodeAndUpload(grant, frame.pixels(),frame.work()));
         } catch (RuntimeException rejected) {
-            ClientDiagnostics.error(DiagnosticFailurePoint.PHOTO_ENCODE, rejected);
+            ClientDiagnostics.error(DiagnosticFailurePoint.PHOTO_ENCODE, rejected,frame.work());
             cancel(grant, "screen.veiled.camera.capture_failed");
         }
     }
@@ -156,9 +157,9 @@ public final class ClientPhotographCapture {
         });
     }
 
-    private record CapturedFrame(int width, int height, int[] pixels) {}
+    private record CapturedFrame(int width, int height, int[] pixels,ClientDiagnostics.WorkToken work) {}
 
-    private static void encodeAndUpload(CameraExposurePayload payload, int[] pixels) {
+    private static void encodeAndUpload(CameraExposurePayload payload, int[] pixels,ClientDiagnostics.WorkToken work) {
         try {
             BufferedImage frame = new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB);
             frame.setRGB(0, 0, WIDTH, HEIGHT, pixels, 0, WIDTH);
@@ -190,7 +191,7 @@ public final class ClientPhotographCapture {
                 }
             });
         } catch (IOException | RuntimeException failure) {
-            ClientDiagnostics.error(DiagnosticFailurePoint.PHOTO_ENCODE, failure);
+            ClientDiagnostics.error(DiagnosticFailurePoint.PHOTO_ENCODE, failure,work);
             cancel(payload, "screen.veiled.camera.capture_failed");
         }
     }

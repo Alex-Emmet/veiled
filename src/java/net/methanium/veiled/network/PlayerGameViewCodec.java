@@ -100,6 +100,36 @@ public final class PlayerGameViewCodec {
         buffer.writeVarInt(value.autoPassSecondsRemaining());
     }
 
+    private static void lunaticDecision(RegistryFriendlyByteBuf buffer, LunaticDecisionView value) {
+        uuid(buffer, value.observationId());
+        uuid(buffer, value.sourcePlayer());
+        buffer.writeVarInt(value.round());
+        buffer.writeLong(value.revision());
+        string(buffer, value.apparentAbilityId());
+        string(buffer, value.actionNameKey());
+        string(buffer, value.presentationId());
+        buffer.writeEnum(value.state());
+        buffer.writeBoolean(value.locked());
+        optional(buffer, value.target(), AbilityTargetCodec.CODEC::encode);
+        list(buffer, value.killBadgeTargets(), PlayerGameViewCodec::uuid);
+    }
+
+    private static LunaticDecisionView lunaticDecision(RegistryFriendlyByteBuf buffer) {
+        return new LunaticDecisionView(uuid(buffer), uuid(buffer), buffer.readVarInt(), buffer.readLong(),
+            string(buffer), string(buffer), string(buffer), buffer.readEnum(NightDecisionState.class),
+            buffer.readBoolean(), optional(buffer, AbilityTargetCodec.CODEC::decode), list(buffer, PlayerGameViewCodec::uuid));
+    }
+
+    private static void nightResponse(RegistryFriendlyByteBuf buffer, NightResponseView value) {
+        buffer.writeBoolean(value.required());
+        buffer.writeLong(value.requiredRevision());
+        buffer.writeBoolean(value.confirmed());
+    }
+
+    private static NightResponseView nightResponse(RegistryFriendlyByteBuf buffer) {
+        return new NightResponseView(buffer.readBoolean(), buffer.readLong(), buffer.readBoolean());
+    }
+
     private static AbilityView ability(RegistryFriendlyByteBuf buffer) {
         return new AbilityView(uuid(buffer), string(buffer), string(buffer), string(buffer), string(buffer), buffer.readVarInt(),
             targetSpec(buffer), optional(buffer, AbilityTargetCodec.CODEC::decode),
@@ -365,6 +395,9 @@ public final class PlayerGameViewCodec {
         list(buffer, view.privateHostessNeighbours(), PlayerGameViewCodec::uuid);
         list(buffer, view.privateAdderPoisonPlayers(), PlayerGameViewCodec::uuid);
         list(buffer, view.privateAdderKillPlayers(), PlayerGameViewCodec::uuid);
+        list(buffer, view.observedLunaticDecisions(), PlayerGameViewCodec::lunaticDecision);
+        list(buffer, view.knownLunaticPlayers(), PlayerGameViewCodec::uuid);
+        nightResponse(buffer, view.nightResponse());
     }
 
     private static PlayerGameView read(RegistryFriendlyByteBuf buffer) {
@@ -380,7 +413,8 @@ public final class PlayerGameViewCodec {
             optional(buffer, PlayerGameViewCodec::result), list(buffer, PlayerGameViewCodec::string),
             list(buffer, PlayerGameViewCodec::string), buffer.readVarInt(), list(buffer, PlayerGameViewCodec::publicDeclaration),
             list(buffer, PlayerGameViewCodec::uuid), list(buffer, PlayerGameViewCodec::uuid),
-            list(buffer, PlayerGameViewCodec::uuid), list(buffer, PlayerGameViewCodec::uuid));
+            list(buffer, PlayerGameViewCodec::uuid), list(buffer, PlayerGameViewCodec::uuid),
+            list(buffer, PlayerGameViewCodec::lunaticDecision), list(buffer, PlayerGameViewCodec::uuid), nightResponse(buffer));
     }
 
     private static void writePublic(RegistryFriendlyByteBuf buffer, PublicMatchView view) {
@@ -435,6 +469,9 @@ public final class PlayerGameViewCodec {
         list(buffer, view.privateHostessNeighbours(), PlayerGameViewCodec::uuid);
         list(buffer, view.privateAdderPoisonPlayers(), PlayerGameViewCodec::uuid);
         list(buffer, view.privateAdderKillPlayers(), PlayerGameViewCodec::uuid);
+        list(buffer, view.observedLunaticDecisions(), PlayerGameViewCodec::lunaticDecision);
+        list(buffer, view.knownLunaticPlayers(), PlayerGameViewCodec::uuid);
+        nightResponse(buffer, view.nightResponse());
     }
 
     private static PrivatePlayerView readPrivate(RegistryFriendlyByteBuf buffer) {
@@ -446,6 +483,7 @@ public final class PlayerGameViewCodec {
             nomination(buffer), earlyEndVote(buffer), vote(buffer), list(buffer, PlayerGameViewCodec::string),
             list(buffer, PlayerGameViewCodec::string), buffer.readVarInt(),
             list(buffer, PlayerGameViewCodec::uuid), list(buffer, PlayerGameViewCodec::uuid),
-            list(buffer, PlayerGameViewCodec::uuid), list(buffer, PlayerGameViewCodec::uuid));
+            list(buffer, PlayerGameViewCodec::uuid), list(buffer, PlayerGameViewCodec::uuid),
+            list(buffer, PlayerGameViewCodec::lunaticDecision), list(buffer, PlayerGameViewCodec::uuid), nightResponse(buffer));
     }
 }

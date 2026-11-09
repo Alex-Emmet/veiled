@@ -11,6 +11,11 @@ public final class CatalogueStore {
 
     public CatalogueStore(Path root) { this.root = root.toAbsolutePath().normalize(); }
 
+    public List<MapFamily> families() throws IOException {
+        Path index=root.resolve("families.json");
+        return Files.exists(index)?MapFamilyJson.decode(StrictJson.read(index,8*1024*1024)):List.of();
+    }
+
     public List<MapRelease> releases() throws IOException {
         Path directory = root.resolve("releases");
         if (!Files.isDirectory(directory)) return List.of();
@@ -38,14 +43,17 @@ public final class CatalogueStore {
 
     /** Offline operator operation. Publisher access is the service account's filesystem permission. */
     public void importRelease(Path directory) throws IOException {
+        importRelease(directory,"operator",null,null);
+    }
+    public void importRelease(Path directory,String publisherId,String versionLabel,Boolean preferred) throws IOException {
         Files.createDirectories(root);
         try (var channel = FileChannel.open(root.resolve(".publisher.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
                 var lock = channel.lock()) {
-            importLocked(directory);
+            importLocked(directory,publisherId,versionLabel,preferred);
         }
     }
 
-    private void importLocked(Path directory) throws IOException {
+    private void importLocked(Path directory,String publisherId,String versionLabel,Boolean preferred) throws IOException {
         var release = VersionedCatalogueJson.decodeRelease(StrictJson.read(directory.resolve("release.json"), 128 * 1024));
         Path staging = Files.createTempDirectory(root, ".import-");
         try {
@@ -68,6 +76,36 @@ public final class CatalogueStore {
             Files.writeString(descriptor, StrictJson.GSON.toJson(VersionedCatalogueJson.releaseJson(release)));
             // Publishing the descriptor last makes only complete releases visible to readers.
             putImmutable(descriptor, object("map-releases", release.releaseId()));
+            var families=new ArrayList<>(families());
+            Path identity=root.resolve("catalogue-id");
+            UUID catalogueId;
+            if(Files.exists(identity))catalogueId=UUID.fromString(Files.readString(identity).strip());
+            else {
+                catalogueId=UUID.randomUUID();Path id=staging.resolve("catalogue-id");Files.writeString(id,catalogueId.toString());putImmutable(id,identity);
+            }
+            var key=new MapFamilyKey(catalogueId,publisherId,release.selection().mapId());
+            var previous=families.stream().filter(f -> f.key().equals(key)).findFirst().orElse(null);
+            var versions=new ArrayList<IndexedMapRelease>(previous==null?List.of():previous.releases());
+            var existing=versions.stream().filter(v -> v.release().releaseId().equals(release.releaseId())).findFirst().orElse(null);
+            if(existing!=null && !existing.release().equals(release))throw new IOException("Indexed release identity conflict");
+            if(existing==null) {
+                long expanded=PackageArchive.expandedBytes(archive,PackageLimits.DEFAULT);
+                long sequence=versions.stream().mapToLong(IndexedMapRelease::publicationSequence).max().orElse(0)+1;
+                versions.add(new IndexedMapRelease(release,versionLabel==null?"Release "+sequence:versionLabel,sequence,Boolean.TRUE.equals(preferred),expanded));
+            } else if(versionLabel!=null || preferred!=null) {
+                versions.remove(existing);
+                versions.add(new IndexedMapRelease(release,versionLabel==null?existing.versionLabel():versionLabel,existing.publicationSequence(),
+                    preferred==null?existing.preferred():preferred,existing.expandedBytes()));
+            }
+            if(Boolean.TRUE.equals(preferred))versions.replaceAll(v -> !v.release().releaseId().equals(release.releaseId())
+                && v.release().compatibility().equals(release.compatibility()) && v.preferred()
+                    ? new IndexedMapRelease(v.release(),v.versionLabel(),v.publicationSequence(),false,v.expandedBytes()):v);
+            if(previous!=null)families.remove(previous);
+            families.add(new MapFamily(key,release.displayName(),versions));
+            Path index=staging.resolve("families.json");Files.writeString(index,StrictJson.GSON.toJson(MapFamilyJson.encode(families)));
+            try(var file=FileChannel.open(index,StandardOpenOption.WRITE)){file.force(true);}
+            Files.move(index,root.resolve("families.json"),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+            try(var file=FileChannel.open(root,StandardOpenOption.READ)){file.force(true);}
         } finally { deleteTree(staging); }
     }
 

@@ -9,7 +9,7 @@ import java.util.concurrent.*;
 import java.util.function.BooleanSupplier;
 import net.methanium.veiled.hosting.protocol.*;
 
-final class RelayVoiceRouter implements AutoCloseable {
+final class RelayVoiceRouter implements ManagedService {
     private static final class Leg {
         final VoiceGrant grant;
         final VoiceCipher cipher;
@@ -28,10 +28,14 @@ final class RelayVoiceRouter implements AutoCloseable {
     private final SecureRandom random = new SecureRandom();
     private final RelayTransportPolicy policy;
     private volatile boolean closed;
+    private final CompletableFuture<Void> termination=new CompletableFuture<>();
+    private final java.util.concurrent.atomic.LongAdder received=new java.util.concurrent.atomic.LongAdder();
+    private final java.util.concurrent.atomic.LongAdder authenticated=new java.util.concurrent.atomic.LongAdder();
+    private final java.util.concurrent.atomic.LongAdder forwarded=new java.util.concurrent.atomic.LongAdder();
     RelayVoiceRouter(RelayConfiguration config) throws SocketException {
         policy=config.transportPolicy();
         socket = new DatagramSocket(new InetSocketAddress(config.bindAddress(),config.voicePort()));
-        receiver.execute(this::receive);
+        receiver.execute(() -> { try { receive(); } catch (RuntimeException failure) { termination.completeExceptionally(failure); } });
     }
     void add(VoiceGrant guest, VoiceGrant host, BooleanSupplier live,BooleanSupplier entitled) {
         var first = new Leg(guest,live,entitled); var second = new Leg(host,live,entitled);
@@ -43,17 +47,20 @@ final class RelayVoiceRouter implements AutoCloseable {
         byte[] buffer = new byte[VoiceCipher.MAX_DATAGRAM+1];
         long globalAt=System.nanoTime(); int globalPackets=0;
         while (!closed) {
+            var packet = new DatagramPacket(buffer,buffer.length);
+            try { socket.receive(packet); received.add(packet.getLength()); }
+            catch (IOException failure) { if (!closed) termination.completeExceptionally(failure); return; }
             try {
-                var packet = new DatagramPacket(buffer,buffer.length); socket.receive(packet);
                 long now = System.nanoTime();
                 if (now-globalAt >= Duration.ofSeconds(1).toNanos()) { globalAt=now; globalPackets=0; }
                 if (++globalPackets > policy.globalVoicePacketsPerSecond() || packet.getLength() > VoiceCipher.MAX_DATAGRAM) continue;
                 byte[] bytes = Arrays.copyOfRange(packet.getData(),packet.getOffset(),packet.getOffset()+packet.getLength());
                 Leg leg = legs.get(VoiceCipher.association(bytes));
                 if (leg == null || !leg.live.getAsBoolean()) continue;
+                byte[] data = leg.cipher.open(bytes);
+                authenticated.add(bytes.length);
                 if (now-leg.window >= Duration.ofSeconds(1).toNanos()) { leg.window=now; leg.packets=0; }
                 if (++leg.packets > policy.voicePacketsPerSecond()) continue;
-                byte[] data = leg.cipher.open(bytes);
                 SocketAddress sender = packet.getSocketAddress();
                 if (data.length == 33 && data[0] == 0 && now-leg.challengeAt >= Duration.ofSeconds(1).toNanos()) {
                     byte[] challenge = new byte[33]; random.nextBytes(challenge); challenge[0]=1;
@@ -67,12 +74,14 @@ final class RelayVoiceRouter implements AutoCloseable {
                         leg.endpoint=sender; leg.challenge=null; leg.candidate=null; send(leg,new byte[]{3},sender);
                     }
                 } else if (data.length > 1 && data[0] == 4 && sender.equals(leg.endpoint) && leg.entitled.getAsBoolean()
-                        && leg.other.endpoint != null) send(leg.other,data,leg.other.endpoint);
+                         && leg.other.endpoint != null) { send(leg.other,data,leg.other.endpoint); forwarded.add(data.length); }
             } catch (IOException | IllegalArgumentException invalid) { /* Unauthenticated and stale datagrams are dropped without replies. */ }
         }
     }
     private void send(Leg leg, byte[] payload, SocketAddress target) throws IOException {
         byte[] bytes=leg.cipher.seal(payload); socket.send(new DatagramPacket(bytes,bytes.length,target));
     }
-    @Override public void close() { closed=true; socket.close(); legs.clear(); receiver.shutdownNow(); }
+    @Override public void close() { closed=true; socket.close(); legs.clear(); receiver.shutdownNow(); termination.complete(null); }
+    @Override public CompletionStage<Void> termination() { return termination; }
+    @Override public boolean ready() { return !closed && !socket.isClosed() && !termination.isDone(); }
 }

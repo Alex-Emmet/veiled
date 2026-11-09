@@ -6,7 +6,11 @@ import java.util.Properties;
 
 public record RelayConfiguration(String bindAddress, int port, Path catalogueRoot,
         int contentWorkers, int contentQueue, int controlPort, int dataPort, int voicePort, int maxRooms, int maxPeers,
-        RelayTransportPolicy transportPolicy) {
+        RelayTransportPolicy transportPolicy, boolean tls) {
+    public RelayConfiguration(String bindAddress,int port,Path catalogueRoot,int contentWorkers,int contentQueue,int controlPort,int dataPort,int voicePort,int maxRooms,int maxPeers,
+            RelayTransportPolicy transportPolicy) {
+        this(bindAddress,port,catalogueRoot,contentWorkers,contentQueue,controlPort,dataPort,voicePort,maxRooms,maxPeers,transportPolicy,false);
+    }
     public RelayConfiguration {
         if (bindAddress == null || bindAddress.isBlank() || port <= 0 || port > 65535 || contentWorkers <= 0
                 || contentWorkers > 64 || contentQueue <= 0 || contentQueue > 1024) throw new IllegalArgumentException("Invalid relay limits");
@@ -28,7 +32,7 @@ public record RelayConfiguration(String bindAddress, int port, Path catalogueRoo
         try (var reader = Files.newBufferedReader(path)) { values.load(reader); }
         for (String key : values.stringPropertyNames()) {
             if (!java.util.Set.of("bindAddress", "port", "catalogueRoot", "contentWorkers", "contentQueue",
-                    "controlPort", "dataPort", "voicePort", "maxRooms", "maxPeers").contains(key)
+                    "controlPort", "dataPort", "voicePort", "maxRooms", "maxPeers", "tls").contains(key)
                     && !RelayTransportPolicy.SETTINGS.contains(key)) {
                 throw new IOException("Unknown relay setting: " + key);
             }
@@ -39,7 +43,7 @@ public record RelayConfiguration(String bindAddress, int port, Path catalogueRoo
                 Integer.parseInt(required(values, "contentWorkers")), Integer.parseInt(required(values, "contentQueue")),
                 Integer.parseInt(required(values,"controlPort")), Integer.parseInt(required(values,"dataPort")),
                 Integer.parseInt(required(values,"voicePort")), Integer.parseInt(required(values,"maxRooms")), Integer.parseInt(required(values,"maxPeers")),
-                RelayTransportPolicy.load(values));
+                 RelayTransportPolicy.load(values),Boolean.parseBoolean(values.getProperty("tls","false")));
         } catch (IllegalArgumentException invalid) { throw new IOException("Invalid relay configuration", invalid); }
     }
 

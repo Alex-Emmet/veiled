@@ -24,7 +24,11 @@ public final class RelayControl implements AutoCloseable {
     private final ExecutorService reader = Executors.newVirtualThreadPerTaskExecutor();
     private final ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("Veiled-Relay-Heartbeat").factory());
     public RelayControl(String host, int port, Consumer<RelayFrame> events, Runnable stopped) throws IOException {
-        socket = TcpClient.connect(host,port); socket.setSoTimeout(30_000);
+        this(host,port,false,new net.methanium.veiled.hosting.transport.OwnedResources(),events,stopped);
+    }
+    public RelayControl(String host,int port,boolean tls,net.methanium.veiled.hosting.transport.OwnedResources resources,
+            Consumer<RelayFrame> events,Runnable stopped) throws IOException {
+        socket = TcpClient.connect(host,port,tls,resources); socket.setSoTimeout(30_000);
         writer.execute(() -> {
             try {
                 while (!closed.get()) {

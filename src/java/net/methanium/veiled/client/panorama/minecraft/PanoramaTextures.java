@@ -12,6 +12,9 @@ public final class PanoramaTextures {
     private final String digest;
     private final CubeMap cube;
     private int references=1;
+    private boolean rejected;
+    public boolean usable(){return !rejected && references>0;}
+    public void reject(){rejected=true;}
     private static final class Uploaded extends AbstractTexture {
         Uploaded(Identifier id,NativeImage pixels) {
             var device=com.mojang.blaze3d.systems.RenderSystem.getDevice();

@@ -16,6 +16,44 @@ import net.methanium.veiled.game.meeting.MeetingState;
 import net.methanium.veiled.network.view.*;
 
 class PlayerGameViewCodecTest {
+    @Test void privateLunaticChoicesKeepTypedTargetsAndConfirmationInBothCodecs() {
+        var session = net.methanium.veiled.game.TestSessionFactory.createNightSelection(2);
+        var viewer = session.players().getFirst().id();
+        var source = session.players().get(1).id();
+        var service = new PlayerViewService();
+        var shared = service.buildPublic(session, 7);
+        var base = service.buildPrivate(session, viewer, 8, shared);
+        var targets = List.of(AbilityTargetData.player(viewer), AbilityTargetData.players(List.of()),
+            AbilityTargetData.from(new net.methanium.veiled.game.ability.AbilityTarget.PlayerDirectionTarget(viewer,
+                net.methanium.veiled.game.ability.SeatDirection.CLOCKWISE)),
+            AbilityTargetData.from(new net.methanium.veiled.game.ability.AbilityTarget.PlayerRoleGuessTarget(viewer, "monk")));
+        var decisions = new java.util.ArrayList<LunaticDecisionView>();
+        for (var target : targets) decisions.add(new LunaticDecisionView(UUID.randomUUID(), source, 1, 3, "imp_kill", "name", "kill",
+            net.methanium.veiled.game.action.NightDecisionState.SELECTED, false, target, target == targets.getFirst() ? List.of(viewer) : List.of()));
+        decisions.add(new LunaticDecisionView(UUID.randomUUID(), source, 1, 4, "imp_kill", "name", "kill",
+            net.methanium.veiled.game.action.NightDecisionState.PASSED, true, null, List.of()));
+        var original = new PrivatePlayerView(base.matchId(), base.revision(), base.publicRevision(), base.sampledTick(), base.viewerId(),
+            base.ownRole(), base.ownWinConditions(), base.alive(), base.nightReady(), base.deadYesVotesRemaining(), base.abilities(), base.prompts(),
+            base.knowledge(), base.badTeamMembers(), base.requiredPosition(), base.nomination(), base.earlyEndVote(), base.vote(),
+            base.privateHitmanTargetRoleIds(), base.privateHitmanCompletedRoleIds(), base.privateHunterTrophies(), base.privatePlaguePlayers(),
+            base.privateHostessNeighbours(), base.privateAdderPoisonPlayers(), base.privateAdderKillPlayers(), decisions, List.of(source),
+            new NightResponseView(true, 19, false));
+        var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
+        try {
+            PlayerGameViewCodec.PRIVATE_CODEC.encode(buffer, original);
+            assertEquals(original, PlayerGameViewCodec.PRIVATE_CODEC.decode(buffer));
+            assertEquals(0, buffer.readableBytes());
+            buffer.clear();
+            PlayerGameViewCodec.CODEC.encode(buffer, original.combine(shared));
+            assertEquals(original.combine(shared), PlayerGameViewCodec.CODEC.decode(buffer));
+            assertEquals(0, buffer.readableBytes());
+            buffer.clear();
+            PlayerGameViewCodec.PUBLIC_CODEC.encode(buffer, shared);
+            assertEquals(shared, PlayerGameViewCodec.PUBLIC_CODEC.decode(buffer));
+            assertEquals(0, buffer.readableBytes());
+        } finally { buffer.release(); }
+    }
+
     @Test
     void roundTripsMeetingActionsWithoutShiftingLaterFields() {
         UUID nominee = UUID.randomUUID();

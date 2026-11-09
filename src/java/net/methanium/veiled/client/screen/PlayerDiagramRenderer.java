@@ -32,6 +32,8 @@ final class PlayerDiagramRenderer {
         "veiled", "textures/gui/sprites/ui/seats/bad_seat.png");
     private static final Identifier THRONE_TEXTURE = Identifier.fromNamespaceAndPath(
         "veiled", "textures/gui/sprites/ui/seats/throne.png");
+    private static final Identifier LUNATIC_TEXTURE = Identifier.fromNamespaceAndPath(
+        "veiled", "textures/gui/sprites/ui/seats/lunatic.png");
     private static final int NODE_TEXTURE_SIZE = 16;
     private static final int MARKER_TEXTURE_SIZE = 24;
     private static final int BADGE_TEXTURE_SIZE = 12;
@@ -138,7 +140,7 @@ final class PlayerDiagramRenderer {
             DiagramPlayer occupant = occupants.get(index);
             int x = left(point, layout.nodeSize());
             int y = top(point, layout.nodeSize());
-            Identifier relationship = knownSeatTexture(occupant, knownArchetypes);
+            Identifier relationship = knownSeatTexture(view, occupant, knownArchetypes);
             if (execution && relationship != null) {
                 int framePadding = Math.max(2, (int) Math.round(2.0 * layout.scale()));
                 int frameSize = layout.nodeSize() + framePadding * 2;
@@ -267,9 +269,11 @@ final class PlayerDiagramRenderer {
         return archetypes;
     }
 
-    private static Identifier knownSeatTexture(DiagramPlayer player,
+    private static Identifier knownSeatTexture(PlayerGameView view, DiagramPlayer player,
             Map<UUID, RoleArchetype> knownArchetypes) {
         if (player == null) return null;
+        if (!player.player().id().equals(view.selfId()) && view.knownLunaticPlayers().contains(player.player().id()))
+            return LUNATIC_TEXTURE;
         RoleArchetype archetype = knownArchetypes.get(player.player().id());
         if (archetype == null) return null;
         return switch (archetype) {

@@ -143,6 +143,14 @@ public final class VeiledScreen
         UiRect actionRail = layout.actionRail();
         List<ActionBarEntry> entries = actionBarEntries(view);
         buildActionRail(actionRail, entries);
+        if (view.nightResponse().required()) {
+            boolean complete = view.abilities().stream().noneMatch(ability -> ability.nightDecisionState() == NightDecisionState.UNRESOLVED);
+            var confirm = addRenderableWidget(Button.builder(Component.translatable(view.nightResponse().confirmed()
+                ? "gui.veiled.night_confirmed" : "gui.veiled.confirm_night_choices"), ignored ->
+                    net.methanium.veiled.client.VeiledClientActions.confirmNightResponse())
+                .bounds(width / 2, 12, Math.max(1, Math.min(180, width / 2 - 8)), 20).build());
+            confirm.active = complete && !view.nightResponse().confirmed();
+        }
 
         if (interaction.directionPickerOpen()) {
             UiRect picker = screenLayout().rolePicker();
@@ -341,6 +349,16 @@ public final class VeiledScreen
             .map(spec -> new VeiledActionSelectorScreen.Control(spec.narration(), buttonTooltip(entry, spec),
                 spec.enabled(), () -> operate(entry, spec.operation()))).toList());
         if (includeContext) for (var control : contextControls()) controls.add(List.of(control));
+        else if (view != null) for (var control : observedControls(view)) controls.add(List.of(control));
+        return controls;
+    }
+
+    private List<VeiledActionSelectorScreen.Control> observedControls(net.methanium.veiled.network.view.PlayerGameView view) {
+        var controls = new ArrayList<VeiledActionSelectorScreen.Control>();
+        for (var choice : view.observedLunaticDecisions()) {
+            var summary = LunaticDecisionText.summary(view, choice);
+            controls.add(new VeiledActionSelectorScreen.Control(summary, summary, false, () -> {}));
+        }
         return controls;
     }
 
@@ -372,7 +390,9 @@ public final class VeiledScreen
     private List<VeiledActionSelectorScreen.Control> contextControls() {
         var controls = new ArrayList<VeiledActionSelectorScreen.Control>();
         var view = ClientGameState.view();
-        if (!interaction.active() || view == null) return controls;
+        if (view == null) return controls;
+        controls.addAll(observedControls(view));
+        if (!interaction.active()) return controls;
         controls.add(new VeiledActionSelectorScreen.Control(Component.translatable("gui.veiled.cancel"),
             Component.translatable("tooltip.veiled.action.cancel"), !interaction.pendingSubmission(),
             () -> { interaction.cancel(); rebuildWidgets(); }));

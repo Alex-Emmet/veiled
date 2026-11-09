@@ -39,9 +39,9 @@ final class PackageSourceLocks {
     static FileChannel exclusive(Path file) throws IOException {
         Files.createDirectories(file.getParent()); FileChannel channel=FileChannel.open(file,StandardOpenOption.CREATE,StandardOpenOption.READ,StandardOpenOption.WRITE);
         try {
-            if (channel.tryLock()==null) throw new IOException("Package has active source leases");
+            if (channel.tryLock()==null) throw new PackageInUseException();
             return channel;
-        } catch (OverlappingFileLockException busy) { channel.close(); throw new IOException("Package has active source leases",busy); }
+        } catch (OverlappingFileLockException busy) { channel.close(); throw new PackageInUseException(); }
         catch (IOException | RuntimeException failure) { channel.close(); throw failure; }
     }
 }

@@ -20,10 +20,36 @@ public final class RelayHostAgent implements AutoCloseable {
     private final RelayControl control;
     private final RelayReservation reservation;
     private final ExecutorService workers=Executors.newVirtualThreadPerTaskExecutor();
+    private final ScheduledExecutorService deadlines=Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("Veiled-Host-Deadlines").factory());
     private final Map<PeerId,Resources> peers=new ConcurrentHashMap<>();
     private final AtomicBoolean closed=new AtomicBoolean();
     private volatile JoinCode code;
     private UUID regeneration;
+    private final java.util.concurrent.atomic.AtomicReference<HostedMapAdvertisement> pendingMap=new java.util.concurrent.atomic.AtomicReference<>();
+    private final AtomicBoolean advertising=new AtomicBoolean();
+    private volatile long advertisedRevision=-1,mapRetry;
+    private volatile boolean advertisementFailed;
+    public boolean advertisementFailed(){return advertisementFailed;}
+    public void advertise(HostedMapAdvertisement advertisement) {
+        if(closed.get() || advertisement.selectionRevision()<=advertisedRevision)return;
+        pendingMap.accumulateAndGet(advertisement,(old,next) -> old==null || next.selectionRevision()>old.selectionRevision()?next:old);
+        if(System.nanoTime()<mapRetry || !advertising.compareAndSet(false,true))return;
+        workers.execute(() -> {
+            try {
+                var latest=pendingMap.get();
+                var response=control.request(UPDATE_ROOM_MAP,ROOM_MAP_UPDATED,out -> {
+                    HostingProtocol.session(out,context.session());out.writeLong(latest.selectionRevision());
+                    HostingProtocol.text(out,latest.displayName(),128);HostingProtocol.text(out,latest.selection().archiveSha256(),64);
+                });
+                try(var in=response.input()) {advertisedRevision=in.readLong();HostingProtocol.end(in);}
+                advertisementFailed=false;
+            } catch(IOException | InterruptedException failure) {
+                mapRetry=System.nanoTime()+java.time.Duration.ofSeconds(5).toNanos();
+                advertisementFailed=true;
+                if(failure instanceof InterruptedException)Thread.currentThread().interrupt();
+            } finally {advertising.set(false);}
+        });
+    }
     private final class Resources implements AutoCloseable {
         volatile java.net.Socket backend,data;
         volatile AutoCloseable binding;
@@ -82,20 +108,20 @@ public final class RelayHostAgent implements AutoCloseable {
             owned.backend=owned.resources.own(new java.net.Socket()); owned.backend.connect(game,10_000);
             owned.binding=owned.resources.own(PeerBindingRegistry.register(server,owned.backend.getLocalSocketAddress(),peer,stage -> state(boundPeer,stage)));
             owned.voice=owned.resources.own(new PeerVoiceEndpoint(grant,relayVoice,svc));
-            owned.data=owned.resources.own(TcpClient.connect(config.relayHost(),config.relayDataPort()));
+            owned.data=TcpClient.connect(config.relayHost(),config.relayDataPort(),config.relayTls(),owned.resources);
             HostingProtocol.writeFrame(owned.data.getOutputStream(),ATTACH,HostingProtocol.encode(out -> {
                 out.writeByte(TicketPurpose.HOST_GAME_ATTACH.ordinal()); HostingProtocol.text(out,ticket.wireValue(),43);
             }));
             var ready=HostingProtocol.readFrame(owned.data.getInputStream());
             if (ready.kind()!=STREAM_READY) throw new IOException("Relay data pairing failed"); HostingProtocol.end(ready.input());
             if (closed.get() || owned.ended.get() || HostedServerContexts.get(server)!=context) throw new IOException("Obsolete host attachment");
-            owned.pipe=owned.resources.own(new SocketPipe(owned.backend,owned.data,() -> state(boundPeer,PeerStage.CLOSED))); owned.pipe.start();
+            owned.pipe=owned.resources.own(new SocketPipe(owned.backend,owned.data,() -> state(boundPeer,PeerStage.CLOSED),deadlines,workers)); owned.pipe.start();
         } catch (Exception failure) {
             owned.close(); if (peer!=null) { peers.remove(peer,owned); state(peer,PeerStage.CLOSED); }
         }
     }
     @Override public void close() {
         if (!closed.compareAndSet(false,true)) return;
-        if (reservation!=null) reservation.close(); peers.values().forEach(Resources::close); peers.clear(); workers.shutdownNow();
+        if (reservation!=null) reservation.close(); peers.values().forEach(Resources::close); peers.clear(); deadlines.shutdownNow(); workers.shutdownNow();
     }
 }

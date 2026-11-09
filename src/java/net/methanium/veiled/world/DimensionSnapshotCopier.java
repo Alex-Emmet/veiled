@@ -26,6 +26,19 @@ public final class DimensionSnapshotCopier {
             throw new IllegalArgumentException("Dimension has no region directory: " + sourceDimension);
         }
         Files.createDirectories(targetDimension);
+        long required=0;
+        for(String name:DIMENSION_DIRECTORIES){
+            Path directory=sourceDimension.resolve(name);if(!Files.exists(directory))continue;
+            try(var paths=Files.walk(directory)){
+                for(var file:(Iterable<Path>)paths::iterator){
+                    if(cancelled.getAsBoolean())throw new java.util.concurrent.CancellationException();
+                    if(Files.isSymbolicLink(file))throw new IOException("Symlink in dimension snapshot");
+                    if(Files.isRegularFile(file))required=Math.addExact(required,Files.size(file));
+                }
+            }catch(ArithmeticException overflow){throw new IOException("Runtime world storage budget overflow",overflow);}
+        }
+        net.methanium.veiled.hosting.catalogue.StorageBudget.require(Files.getFileStore(targetDimension).getUsableSpace(),
+            Math.addExact(required,net.methanium.veiled.hosting.catalogue.StorageBudget.RESERVE_BYTES));
         for (String name : DIMENSION_DIRECTORIES) {
             Path source = sourceDimension.resolve(name);
             if (!Files.exists(source)) continue;

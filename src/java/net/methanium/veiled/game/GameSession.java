@@ -85,6 +85,18 @@ public final class GameSession {
     public net.methanium.veiled.game.history.HouseEntryService houseEntries() { return houseEntries; }
     private final net.methanium.veiled.game.core.SelectedRoleState selectedRoles = new net.methanium.veiled.game.core.SelectedRoleState(this);
     public net.methanium.veiled.game.core.SelectedRoleState selectedRoles() { return selectedRoles; }
+    private final net.methanium.veiled.game.information.lunatic.LunaticObservationService lunaticObservations =
+        new net.methanium.veiled.game.information.lunatic.LunaticObservationService(this);
+    public net.methanium.veiled.game.information.lunatic.LunaticObservationService lunaticObservations() { return lunaticObservations; }
+    private final net.methanium.veiled.game.action.NightResponseService nightResponses =
+        new net.methanium.veiled.game.action.NightResponseService(this);
+    public net.methanium.veiled.game.action.NightResponseService nightResponses() { return nightResponses; }
+    private final net.methanium.veiled.game.role.RoleTransitionService roleTransitions = new net.methanium.veiled.game.role.RoleTransitionService(this);
+    public net.methanium.veiled.game.role.RoleTransitionService roleTransitions() { return roleTransitions; }
+    private final net.methanium.veiled.game.role.apparent.ApparentRoleService apparentRoles = new net.methanium.veiled.game.role.apparent.ApparentRoleService(this);
+    public net.methanium.veiled.game.role.apparent.ApparentRoleService apparentRoles() { return apparentRoles; }
+    private final net.methanium.veiled.game.action.NightContinuationService nightContinuations;
+    public net.methanium.veiled.game.action.NightContinuationService nightContinuations() { return nightContinuations; }
     private final net.methanium.veiled.game.action.NightDeferralService nightDeferrals = new net.methanium.veiled.game.action.NightDeferralService(this);
     private final net.methanium.veiled.game.role.AbsentGoodRoleReservations absentGoodRoles =
         new net.methanium.veiled.game.role.AbsentGoodRoleReservations(this);
@@ -170,6 +182,7 @@ public final class GameSession {
         this.actions = new ActionEngine(this, abilityExecutor, effectResolver);
         this.collectiveNightActions = new CollectiveNightActionService(this);
         NightResolver nightResolver = new NightResolver(this, abilityExecutor, effectResolver);
+        this.nightContinuations = new net.methanium.veiled.game.action.NightContinuationService(this, nightResolver);
         this.statusService = new StatusService(this);
         this.suppressions = new net.methanium.veiled.game.ability.AbilitySuppressionService(this);
         this.meeting = new MeetingController(this);
@@ -366,10 +379,13 @@ public final class GameSession {
     public void audit(String type, String data) { auditLog.record(currentTick(), round(), phase(), type, data); }
 
     public AbilityInstance newAbilityInstance(GamePlayer player, AbilityDefinition definition) {
-        String id = matchId.value() + ":ability:" + player.id() + ":" + player.roleGeneration()
-            + ":" + player.abilities().size() + ":" + definition.id();
+        return prepareAbilityInstance(player.id(), player.roleGeneration(), player.abilities().size(), definition);
+    }
+
+    public AbilityInstance prepareAbilityInstance(UUID player, int generation, int index, AbilityDefinition definition) {
+        String id = matchId.value() + ":ability:" + player + ":" + generation + ":" + index + ":" + definition.id();
         return new AbilityInstance(UUID.nameUUIDFromBytes(id.getBytes(java.nio.charset.StandardCharsets.UTF_8)), definition,
-            player.roleGeneration());
+            generation);
     }
 
     public List<net.methanium.veiled.debug.AuditEntry> auditEntries() { return auditLog.entries(); }
@@ -470,12 +486,11 @@ public final class GameSession {
     public void clearNightDecision(UUID actor, UUID abilityInstance) {
         requireStableResolution();
         requireParticipant(actor);
-        if (collectiveNightActions.handles(abilityInstance)) {
-            collectiveNightActions.clear(actor, abilityInstance);
-        } else {
-            actions.clearNightDecision(actor, abilityInstance);
-        }
-        views.publish(actor);
+        views.mutate(() -> {
+            if (collectiveNightActions.handles(abilityInstance)) collectiveNightActions.clear(actor, abilityInstance);
+            else actions.clearNightDecision(actor, abilityInstance);
+            views.publish(actor);
+        });
     }
 
     public void skipPhase() {
@@ -491,8 +506,16 @@ public final class GameSession {
         requireStableResolution();
         requireParticipant(actor);
         if (collectiveNightActions.handles(abilityInstance)) throw new GameRuleException("ABILITY_REQUIRES_CHOICE");
-        actions.passNightAbility(actor, abilityInstance);
-        views.publish(actor);
+        views.mutate(() -> {
+            actions.passNightAbility(actor, abilityInstance);
+            views.publish(actor);
+        });
+    }
+
+    public void confirmNightResponse(UUID actor, int round, long revision) {
+        requireStableResolution();
+        requireParticipant(actor);
+        views.mutate(() -> nightResponses.confirm(actor, round, revision));
     }
 
     public void answerPrompt(UUID playerId, UUID promptId, AbilityTarget target) {

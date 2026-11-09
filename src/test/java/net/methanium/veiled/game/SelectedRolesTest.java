@@ -51,7 +51,8 @@ class SelectedRolesTest {
         assertEquals("imp", instigator.role().startingDefinition().id());
         assertEquals("imp", instigator.role().apparentDefinition().id());
         assertEquals(Team.GOOD, instigator.effectiveTeam());
-        assertEquals(List.of("lunatic_fake_kill"), instigator.abilities().stream().map(ability -> ability.definition().id()).toList());
+        assertEquals(List.of("imp_kill"), instigator.abilities().stream().map(ability -> ability.definition().id()).toList());
+        assertEquals(AbilityNature.APPARENT, instigator.abilities().getFirst().nature());
         assertTrue(charmer.knowledge().entries().stream().anyMatch(entry -> entry.value().equals(InformationValue.integer(7))));
         assertEquals(1, session.selectedRoles().facts(SelectedRoleState.PairedTransformation.class).size());
     }
@@ -82,16 +83,19 @@ class SelectedRolesTest {
         var session = session("lunatic", "imp", "poisoner", "monk", "soldier");
         var lunatic = session.players().getFirst();
         session.selectedRoles().presentLunatic(lunatic, "imp");
+        session.lunaticObservations().initialize();
         session.beginLaterNightForTesting(0);
-        var fake = ability(lunatic, "lunatic_fake_kill");
+        var fake = ability(lunatic, "imp_kill");
         session.actions().select(lunatic.id(), fake.instanceId(), target(session, 3));
+        assertEquals(target(session, 3), new PlayerViewService().build(session, session.players().get(1).id())
+            .observedLunaticDecisions().getFirst().target().toDomain());
         assertTrue(session.players().get(1).knowledge().entries().stream().noneMatch(entry -> entry.source().equals("lunatic_fake_kill")));
         session.actions().forceResolveNightDecisions();
         session.actions().lockAllAndSnapshot();
         session.actions().lockAllAndSnapshot();
         assertEquals(1, session.players().get(1).knowledge().entries().stream().filter(entry -> entry.source().equals("lunatic_fake_kill")).count());
         assertTrue(session.players().get(2).knowledge().entries().stream().noneMatch(entry -> entry.source().equals("lunatic_fake_kill")));
-        apply(session, resolve(session, 0, "lunatic_fake_kill", target(session, 3)));
+        apply(session, resolve(session, 0, "imp_kill", target(session, 3)));
         assertTrue(session.players().get(3).alive());
         assertTrue(session.ledger().lethalAttemptsTonight(session.round()).isEmpty());
         assertTrue(session.grimoire().snapshot().grimoire().stream().allMatch(entry -> entry.marks().isEmpty()));
@@ -453,12 +457,12 @@ class SelectedRolesTest {
         var lunatic = session.players().getFirst();
         session.selectedRoles().presentLunatic(lunatic, "imp");
         session.beginLaterNightForTesting(0);
-        session.actions().select(lunatic.id(), ability(lunatic, "lunatic_fake_kill").instanceId(), target(session, 1));
+        session.actions().select(lunatic.id(), ability(lunatic, "imp_kill").instanceId(), target(session, 1));
         session.actions().forceResolveNightDecisions();
         session.actions().lockAllAndSnapshot();
         assertEquals(Team.NEUTRAL, session.players().get(1).effectiveTeam());
         assertTrue(lunatic.statuses().isEmpty());
-        var resolved = resolve(session, 0, "lunatic_fake_kill", target(session, 2));
+        var resolved = resolve(session, 0, "imp_kill", target(session, 2));
         assertTrue(new EffectResolver(session).apply(List.of(resolved), DeathCause.NIGHT_KILL).producedEvents().isEmpty());
         assertTrue(session.players().stream().allMatch(player -> player.alive()));
     }

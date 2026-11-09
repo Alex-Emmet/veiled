@@ -43,8 +43,8 @@ public final class PromptService {
     private void validatePromptRecovery(PendingAbilityPrompt prompt) {
         var actor = session.player(prompt.player());
         AbilityInstance ability = session.findAbility(actor, prompt.abilityInstance());
-        if (ability.definition().choiceRequirement() != ChoiceRequirement.REQUIRED) return;
-        var policy = ability.definition().promptTimeoutPolicy();
+        if (choiceRequirement(prompt, ability) != ChoiceRequirement.REQUIRED) return;
+        var policy = timeoutPolicy(prompt, ability);
         if (!policy.guaranteesDisconnectedRecovery())
             throw new IllegalStateException("Required prompt " + ability.definition().id() + " has no disconnect recovery");
         if (!policy.supportsDisconnectedRecovery(prompt.targetSpec().kind()))
@@ -59,8 +59,11 @@ public final class PromptService {
         if (!prompt.player().equals(player)) throw new GameRuleException("PROMPT_NOT_OWNED");
         if (answers.containsKey(promptId)) throw new GameRuleException("PROMPT_ALREADY_ANSWERED");
         var actor = session.player(player);
+        if (!current(prompt)) throw new GameRuleException("UNKNOWN_PROMPT");
         AbilityInstance ability = session.findAbility(actor, prompt.abilityInstance());
-        if (!AbilityTargetValidator.valid(session, actor, ability, prompt.targetSpec(), target)) {
+        if (!(prompt.route() == PromptRoute.HYDRA_HOLDER_HANDOFF
+                ? net.methanium.veiled.game.ability.TargetSpecValidator.valid(session, actor, prompt.targetSpec(), target)
+                : AbilityTargetValidator.valid(session, actor, ability, prompt.targetSpec(), target))) {
             throw new GameRuleException("INVALID_TARGET");
         }
         answers.put(promptId, new PromptAnswer.Target(target));
@@ -71,9 +74,10 @@ public final class PromptService {
         requireHealthyResolution();
         PendingAbilityPrompt prompt = requireOwnedPrompt(player, promptId);
         if (answers.containsKey(promptId)) throw new GameRuleException("PROMPT_ALREADY_ANSWERED");
+        if (!current(prompt)) throw new GameRuleException("UNKNOWN_PROMPT");
         var actor = session.player(player);
         AbilityInstance ability = session.findAbility(actor, prompt.abilityInstance());
-        if (ability.definition().choiceRequirement() == ChoiceRequirement.REQUIRED) {
+        if (choiceRequirement(prompt, ability) == ChoiceRequirement.REQUIRED) {
             throw new GameRuleException("PROMPT_REQUIRES_CHOICE");
         }
         answers.put(prompt.promptId(), new PromptAnswer.Skipped());
@@ -85,10 +89,11 @@ public final class PromptService {
         if (prompts.isEmpty()) return false;
         boolean changed = false;
         for (PendingAbilityPrompt prompt : prompts.values()) {
+            if (!current(prompt)) { answers.put(prompt.promptId(), new PromptAnswer.Skipped()); changed = true; continue; }
             if (prompt.timeoutTick() > tick || answers.containsKey(prompt.promptId())) continue;
             var actor = session.player(prompt.player());
             AbilityInstance ability = session.findAbility(actor, prompt.abilityInstance());
-            var timeoutAnswer = ability.definition().promptTimeoutPolicy().resolve(
+            var timeoutAnswer = timeoutPolicy(prompt, ability).resolve(
                 new PromptTimeoutContext(session, prompt, actor, ability));
             if (timeoutAnswer.isEmpty()) continue;
             answers.put(prompt.promptId(), timeoutAnswer.get());
@@ -107,6 +112,11 @@ public final class PromptService {
         List<AbilityResolution> results = new ArrayList<>();
         for (PendingAbilityPrompt prompt : prompts.values()) {
             PromptAnswer answer = answers.get(prompt.promptId());
+            if (!current(prompt)) continue;
+            if (prompt.route() != PromptRoute.TRIGGER_NOW) {
+                session.nightContinuations().accept(prompt, answer);
+                continue;
+            }
             if (answer instanceof PromptAnswer.Target target) {
                 AbilityInstance ability = session.findAbility(
                     session.player(prompt.player()), prompt.abilityInstance());
@@ -129,9 +139,10 @@ public final class PromptService {
         int resolved = 0;
         for (PendingAbilityPrompt prompt : prompts.values()) {
             if (answers.containsKey(prompt.promptId())) continue;
+            if (!current(prompt)) { answers.put(prompt.promptId(), new PromptAnswer.Skipped()); resolved++; continue; }
             var actor = session.player(prompt.player());
             var ability = session.findAbility(actor, prompt.abilityInstance());
-            var answer = ability.definition().promptTimeoutPolicy().resolve(
+            var answer = timeoutPolicy(prompt, ability).resolve(
                 new PromptTimeoutContext(session, prompt, actor, ability, true));
             if (answer.isEmpty()) continue;
             answers.put(prompt.promptId(), answer.get());
@@ -173,5 +184,20 @@ public final class PromptService {
         if (session.resolution().status() == net.methanium.veiled.game.resolution.ResolutionStatus.FAILED) {
             throw new GameRuleException("RESOLUTION_FAILED");
         }
+    }
+
+    private boolean current(PendingAbilityPrompt prompt) {
+        var player = session.player(prompt.player());
+        return player.roleGeneration() == prompt.ownerRoleGeneration()
+            && (prompt.route() == PromptRoute.TRIGGER_NOW || player.alive())
+            && player.abilities().stream().anyMatch(value -> value.instanceId().equals(prompt.abilityInstance()));
+    }
+
+    private PromptTimeoutPolicy timeoutPolicy(PendingAbilityPrompt prompt, AbilityInstance ability) {
+        return prompt.route() == PromptRoute.TRIGGER_NOW ? ability.definition().promptTimeoutPolicy() : PromptTimeoutPolicies.SKIP;
+    }
+
+    private ChoiceRequirement choiceRequirement(PendingAbilityPrompt prompt, AbilityInstance ability) {
+        return prompt.route() == PromptRoute.HYDRA_HOLDER_HANDOFF ? ChoiceRequirement.REQUIRED : ability.definition().choiceRequirement();
     }
 }

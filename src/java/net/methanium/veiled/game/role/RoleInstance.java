@@ -21,6 +21,12 @@ public final class RoleInstance {
         return currentDefinition;
     }
 
+    public RoleInstance(RoleDefinition starting, RoleDefinition current, RoleDefinition apparent) {
+        startingDefinition = starting;
+        currentDefinition = current;
+        apparentDefinition = apparent;
+    }
+
     public RoleDefinition startingDefinition() { return startingDefinition; }
     public RoleDefinition apparentDefinition() { return apparentDefinition; }
     public RoleDefinition functionalDefinition() { return functionalDefinition == null ? currentDefinition : functionalDefinition; }

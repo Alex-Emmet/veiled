@@ -128,9 +128,6 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
         compactAccess = addRenderableWidget(Button.builder(Component.translatable("ui.veiled.letters"), ignored ->
                 minecraft.gui.setScreen(new ClosedLetterSelectorScreen(shell, this, closedModels(), this::openEnvelope)))
                 .bounds(0, 0, Math.min(width, 80), Math.min(height, 20)).build());
-        if (document != null) addRenderableWidget(Button.builder(Component.translatable("letter.veiled.envelope.rules"), ignored ->
-            letterModels.stream().filter(model -> model.kind() == LetterKind.RULES).findFirst().ifPresent(model -> openEnvelope(model.id())))
-            .bounds(Math.max(0, width - 100), 0, Math.min(width, 100), Math.min(height, 20)).build());
         refreshLetterLayout(requestedId);
         if (requestedId != null) {
             if (maximumOpenLetters() > 0) {
@@ -143,6 +140,7 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
     private List<LetterModel> openModels() {
         return letterModels.stream().filter(model -> !presentation.state(model.id()).closed).toList();
     }
+    public boolean lettersVisible() { return !openModels().isEmpty(); }
 
     List<LetterModel> closedModels() {
         return letterModels.stream().filter(model -> presentation.state(model.id()).closed).toList();
@@ -175,6 +173,8 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
         letters.reconcile(openModels());
         letters.layout(bookLayout.letterArea(), font);
         envelopes.reconcile(closedModels(), width, height, dominantArm.get());
+        net.methanium.veiled.client.diagnostics.RoomDiagnosticScene.contentChanged(lettersVisible()
+            ? net.methanium.veiled.debug.client.DiagnosticWorkload.LETTERS : net.methanium.veiled.debug.client.DiagnosticWorkload.ROLE_BOOK);
         if (compactAccess != null) compactAccess.visible = envelopes.needsCompactAccess();
     }
 

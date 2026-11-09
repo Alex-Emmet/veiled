@@ -230,7 +230,10 @@ final class MatchStartupCoordinator {
             if (pending.initialization == null) {
                 if (pending.session().players().stream().anyMatch(player -> !manager.eligibleForNextMatch(player.id())))
                     throw new IllegalStateException("Match eligibility changed during preparation");
-                if (!manager.waitingVoice.handoffReady(pending.participants())) return;
+                if (!manager.waitingVoice.handoffReady(pending.participants())) {
+                    pending.updateProgress(MatchPreparationProgress.stage(MatchPreparationStage.HANDING_OFF_VOICE),tick);
+                    return;
+                }
                 // Claim the roster before any teleport. Pending sessions publish no audible pairs.
                 var routing = net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(manager.server);
                 for (var participant : pending.session().players()) {

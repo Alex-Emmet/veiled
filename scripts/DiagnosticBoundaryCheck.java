@@ -42,7 +42,41 @@ public final class DiagnosticBoundaryCheck {
         run("store clear respects unrelated files", DiagnosticBoundaryCheck::storeClear);
         run("settings defaults and persisted consent", DiagnosticBoundaryCheck::settingsDefaults);
         run("DSN validation", DiagnosticBoundaryCheck::dsnValidation);
+        run("typed UI history and maximum report size",DiagnosticBoundaryCheck::uiHistory);
+        run("presentation context rejects untyped values",DiagnosticBoundaryCheck::presentationContext);
         System.out.println("Diagnostic boundary checks passed: " + passed);
+    }
+
+    private static void presentationContext() {
+        var valid=Map.of("room_surface","PRIVATE_ROOM","startup_stage","WAITING","panorama_state","READY",
+            "map_operation_stage","DOWNLOADING","voice_state","DISABLED","launch_mode","HOST_SELECTED",
+            "selection_matches","true","voice_activation_mode","PUSH_TO_TALK");
+        var recorder=new ClientFlightRecorder(16,16,50_000_000,3,0,0);
+        var report=new DiagnosticReport(UUID.randomUUID(),SESSION,0,0,DiagnosticReport.Kind.MANUAL,null,null,0,0,valid,recorder.snapshot());
+        equal(valid,report.context(),"approved presentation context survives");
+        var invalid=new java.util.HashMap<String,String>();valid.keySet().forEach(key -> invalid.put(key,MESSAGE_SECRET));
+        var rejected=new DiagnosticReport(UUID.randomUUID(),SESSION,0,0,DiagnosticReport.Kind.MANUAL,null,null,0,0,invalid,recorder.snapshot());
+        require(rejected.context().isEmpty(),"presentation values must be finite enums or booleans");
+        require(!DiagnosticJson.encode(rejected).contains(MESSAGE_SECRET),"presentation context must not leak content");
+    }
+
+    private static void uiHistory() {
+        var history=new UiHistory();
+        for(int i=0;i<UiHistory.CAPACITY*2;i++)history.add(new UiMark(i,NavigationReason.RECONCILE,
+            DiagnosticWorkload.WORLD,DiagnosticWorkload.LETTERS,true,false,true));
+        equal(UiHistory.CAPACITY,history.snapshot().size(),"bounded UI history");
+        var recorder=new ClientFlightRecorder(2048,2048,50_000_000,3,0,0);
+        for(int i=0;i<2050;i++){
+            recorder.frame(i*10_000_000L,true,DiagnosticWorkload.LETTERS);
+            recorder.span(DiagnosticStage.LETTERS_EXTRACT,i*10_000_000L,1_000_000,1000);
+        }
+        var report=new DiagnosticReport(UUID.randomUUID(),SESSION,0,0,DiagnosticReport.Kind.ANOMALY,null,null,0,0,
+            Map.of("workload",MESSAGE_SECRET,"navigation_reason",MESSAGE_SECRET),recorder.snapshot(),
+            DiagnosticSignal.UNEXPECTED_SCREEN_REPAIR,history.snapshot());
+        String json=DiagnosticJson.encode(report);
+        require(!json.contains(MESSAGE_SECRET),"arbitrary enum values must not enter JSON");
+        require(json.getBytes(StandardCharsets.UTF_8).length<=DiagnosticJson.MAX_BYTES,"maximum admitted history must fit the attachment");
+        require(report.fingerprint().equals("veiled.client.anomaly.unexpected_screen_repair"),"stable anomaly grouping");
     }
 
     private static void messagePrivacy() {

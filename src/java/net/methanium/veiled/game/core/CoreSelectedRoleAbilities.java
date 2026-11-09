@@ -137,9 +137,6 @@ public final class CoreSelectedRoleAbilities {
                     context.player(intent.actorId()).roleGeneration(), context.player(target).roleGeneration()));
                 return true;
             });
-        AbilityBuilders.requiredNightAction("lunatic_fake_kill", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
-            AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.PROTECTION_AND_LETHAL,
-            DysfunctionPolicy.UNAFFECTED, (context, intent, out) -> true);
         AbilityBuilders.requiredNightAction("apprentice_choose", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
             context -> context.actor().effectiveTeam() == Team.NEUTRAL, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.CONTROL,
             (context, intent, out) -> {

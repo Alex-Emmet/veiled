@@ -44,6 +44,7 @@
     "client.panorama.PanoramaGuiMixin",
     "client.panorama.PanoramaGuiStateMixin",
     "client.panorama.PanoramaScreenMixin",
+    "client.panorama.PanoramaFrameClockMixin",
     "client.panorama.PanoramaMarkerIndexMixin",
     "client.PrivateRoomScreenRoutingMixin",
     "client.PrivateConnectionLifecycleMixin",

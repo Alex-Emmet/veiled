@@ -11,6 +11,9 @@ final class LetterPaperRenderer {
     private static final Identifier CLOSE_CORNER = Identifier.fromNamespaceAndPath("veiled", "textures/gui/sprites/ui/spritesheets/letter_close_corner.png");
     private final Identifier texture;
     private final boolean rotateFill;
+    private long submitted;
+    // Retain at most sixteen paper layouts. These pixel coordinates do not depend on resource textures.
+    private final PaperGeometryCache geometry=new PaperGeometryCache(16);
 
     LetterPaperRenderer() { this(TEXTURE, false); }
     LetterPaperRenderer(Identifier texture, boolean rotateFill) { this.texture = texture; this.rotateFill = rotateFill; }
@@ -21,12 +24,18 @@ final class LetterPaperRenderer {
     }
 
     void extract(GuiGraphicsExtractor graphics, UiRect paper, long seed, boolean closeCorner, boolean hoveredClose) {
-        patches(paper, seed, closeCorner, rotateFill, (patch, x, y, turns, width, height) -> {
-            if (closeCorner && x == paper.right() - LetterPatches.SIZE && y == paper.top() && turns == 1) {
+        long started=net.methanium.veiled.client.diagnostics.ClientDiagnostics.start();
+        submitted=0;
+        graphics.pose().pushMatrix();
+        graphics.pose().translate(paper.left(),paper.top());
+        try {for(var patch:geometry.geometry(new PaperGeometryCache.Key(paper.width(),paper.height(),seed,closeCorner,rotateFill))) {
+            int x=patch.x(),y=patch.y();
+            if (closeCorner && x == paper.width() - LetterPatches.SIZE && y == 0 && patch.turns() == 1) {
                 graphics.blit(RenderPipelines.GUI_TEXTURED, CLOSE_CORNER, x, y, 0, hoveredClose ? 16 : 0,
                     16, 16, 16, 16, 16, 32, 0xFFFFFFFF);
-            } else drawRotated(graphics, patch, x, y, turns, width, height);
-        });
+            } else drawRotated(graphics, patch.texture(), x, y, patch.turns(), patch.width(), patch.height());
+            submitted++;
+        }}finally{graphics.pose().popMatrix();net.methanium.veiled.client.diagnostics.ClientDiagnostics.finish(net.methanium.veiled.debug.client.DiagnosticStage.LETTERS_EXTRACT,started,submitted);}
     }
 
     static void patches(UiRect paper, long seed, boolean closeCorner, boolean rotateFill, PatchConsumer consumer) {
@@ -68,24 +77,13 @@ final class LetterPaperRenderer {
     private void drawRotated(GuiGraphicsExtractor graphics, LetterPatch patch, int x, int y, int quarterTurns, int width, int height) {
         int size = LetterPatches.SIZE;
         // Crop in texture coordinates so partial tiles rotate with the paper without axis-aligned scissors.
-        int cropX = switch (quarterTurns) {
-            case 2 -> size - width;
-            case 3 -> size - height;
-            default -> 0;
-        };
-        int cropY = switch (quarterTurns) {
-            case 1 -> size - width;
-            case 2 -> size - height;
-            default -> 0;
-        };
-        int cropWidth = quarterTurns % 2 == 0 ? width : height;
-        int cropHeight = quarterTurns % 2 == 0 ? height : width;
+        var crop=TileCrop.rotated(size,width,height,quarterTurns);
         graphics.pose().pushMatrix();
         graphics.pose().translate(x + size / 2f, y + size / 2f);
         graphics.pose().rotate(quarterTurns * (float) (Math.PI / 2));
         graphics.pose().translate(-size / 2f, -size / 2f);
-        graphics.blit(RenderPipelines.GUI_TEXTURED, texture, cropX, cropY, patch.u() + cropX, patch.v() + cropY,
-            cropWidth, cropHeight, cropWidth, cropHeight, 64, 64, 0xFFFFFFFF);
+        graphics.blit(RenderPipelines.GUI_TEXTURED, texture, crop.x(), crop.y(), patch.u() + crop.x(), patch.v() + crop.y(),
+            crop.width(), crop.height(), crop.width(), crop.height(), 64, 64, 0xFFFFFFFF);
         graphics.pose().popMatrix();
     }
 }

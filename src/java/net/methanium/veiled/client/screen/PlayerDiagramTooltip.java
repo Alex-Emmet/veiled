@@ -41,6 +41,12 @@ final class PlayerDiagramTooltip {
                 : List.of(KnowledgeTextFormatter.format(view, entry));
             if (!entryLines.isEmpty()) knowledge.add(new PlayerTooltipSection(KnowledgeTextFormatter.timing(entry), entryLines));
         }
+        var observed = LunaticDiagramProjection.choicesForTarget(view, player.player().id());
+        if (!observed.isEmpty()) knowledge.add(new PlayerTooltipSection(Component.translatable("tooltip.veiled.lunatic_choices"),
+            observed.stream().<Component>map(choice -> Component.translatable("tooltip.veiled.lunatic_choice",
+                KnowledgeTextFormatter.player(view, choice.sourcePlayer()), Component.translatable(choice.actionNameKey()),
+                KnowledgeTextFormatter.player(view, player.player().id()), Component.translatable(choice.locked()
+                    ? "tooltip.veiled.lunatic_choice.locked" : "tooltip.veiled.lunatic_choice.selected"))).toList()));
         return new PlayerTooltipModel(
             Component.literal(player.player().name()),
             Component.translatable(player.player().alive() ? "status.veiled.alive" : "status.veiled.dead"),
@@ -52,6 +58,7 @@ final class PlayerDiagramTooltip {
 
     private static Component badTeamRelationship(PlayerGameView view, UUID playerId) {
         if (playerId.equals(view.selfId())) return null;
+        if (view.knownLunaticPlayers().contains(playerId)) return Component.translatable("tooltip.veiled.known_lunatic");
 
         RoleArchetype archetype = view.badTeamMembers().stream()
             .filter(member -> member.playerId().equals(playerId))

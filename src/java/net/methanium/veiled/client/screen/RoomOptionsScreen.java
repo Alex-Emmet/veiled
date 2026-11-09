@@ -6,13 +6,15 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
-final class RoomOptionsScreen extends VeiledSubScreen {
+public final class RoomOptionsScreen extends VeiledSubScreen {
     @Override public void refreshFromView() { rebuildWidgets(); }
     RoomOptionsScreen(Screen back) { super(back, Component.translatable("screen.veiled.room.options")); }
     @Override protected void init() {
         int w = Math.max(1, Math.min(280, width - 12)), x = (width - w) / 2, y = 26;
-        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.room.voice_controls"), ignored ->
+        var voice=addRenderableWidget(Button.builder(Component.translatable("screen.veiled.room.voice_controls"), ignored ->
             net.methanium.veiled.client.voice.SvcClientUiAdapter.open(this)).bounds(x, y, w, 20).build()); y += 24;
+        voice.active=net.methanium.veiled.client.voice.SvcClientUiAdapter.supported();
+        if(!voice.active)voice.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable("screen.veiled.voice.unavailable")));
         addRenderableWidget(Button.builder(Component.translatable("options.sounds"), ignored -> minecraft.gui.setScreen(
             RoomNavigation.child(new net.minecraft.client.gui.screens.options.SoundOptionsScreen(this, minecraft.options))))
             .bounds(x, y, w, 20).build()); y += 24;
@@ -26,6 +28,8 @@ final class RoomOptionsScreen extends VeiledSubScreen {
             RoomNavigation.child(new net.minecraft.client.gui.screens.ChatScreen("", false))))
             .bounds(x, y, w, 20).build()); y += 24;
         var room = ClientRoomState.view();
+        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.room.diagnostics"),ignored ->
+            RoomNavigation.openChild(new RoomDiagnosticsScreen(this))).bounds(x,y,w,20).build());y+=24;
         if (room != null && room.capabilities().manageSharing() && PrivateHosting.host() != null) {
             addRenderableWidget(Button.builder(Component.translatable("hosting.veiled.controls"), ignored ->
                 minecraft.gui.setScreen(RoomNavigation.child(new net.methanium.veiled.client.hosting.HostControlsScreen(this, PrivateHosting.host()))))

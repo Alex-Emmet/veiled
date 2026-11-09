@@ -25,6 +25,12 @@ public final class HostedServerContexts {
     public static synchronized void release(MinecraftServer server) {
         FAILURES.remove(server);
         var context = CONTEXTS.remove(server);
-        if (context != null) context.source().close();
+        if (context != null) {
+            try { context.source().close(); }
+            finally {
+                try { context.profileLease().close(); }
+                catch (java.io.IOException failure) { net.methanium.veiled.Veiled.LOGGER.error("Room profile lock release failed", failure); }
+            }
+        }
     }
 }

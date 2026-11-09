@@ -147,15 +147,19 @@ final class WaitingRoomCoordinator {
         var pending = manager.startup.pendingMatchStart;
         if (pending != null && pending.participants().contains(player.getUUID())) surface = PlayerSurface.PREPARING_MATCH;
         boolean edit = manager.canOpenLobbySetup(player);
-        boolean ready = edit && manager.administrationAvailability(player.getUUID()).canStartMatch();
-        var capabilities = new SetupCapabilities(true, edit, ready,
+        boolean ready = manager.administrationAvailability(null).canStartMatch();
+        String blocker=manager.waitingConfig().mapId()==null || manager.matchMap(manager.waitingConfig().mapId())==null
+            ? "screen.veiled.room.start_missing_map" : manager.hostedMaps!=null && manager.hostedMaps.startBlocked()
+            ? "screen.veiled.room.start_selecting" : stage==RoomStage.RECOVERING || stage==RoomStage.RETURNING || stage==RoomStage.CLOSING
+            ? "screen.veiled.room.start_cleanup" : "error.veiled.match.start_blocked";
+        var capabilities = new SetupCapabilities(true, edit, edit && ready,
             manager.installedSources() && manager.hostedOwner().equals(player.getUUID()));
         UUID result = manager.lastReferenceMatchId();
         return new RoomView(epoch, 0, manager.installedSources() ? WaitingMode.PRIVATE_ROOM : WaitingMode.PUBLIC_LOBBY,
             stage, surface, capabilities, manager.configuration.waitingConfigRevision(), editorRevision, rosterRevision,
             publicRulesRevision, roster.stream().map(p -> new RoomPlayerView(p.playerId(), p.name(), p.state(), p.online(), p.included(),
                 safelyWaiting(p.playerId()) && (pending == null || !pending.participants().contains(p.playerId())), readiness.containsKey(p.playerId()))).toList(),
-            new RoomStartStatus(ready, ready ? List.of() : List.of("error.veiled.match.start_blocked")), match, result,waitingCycle,selectionRevision);
+            new RoomStartStatus(ready, ready ? List.of() : List.of(blocker)), match, result,waitingCycle,selectionRevision);
     }
 
     void publish(ServerPlayer player) {

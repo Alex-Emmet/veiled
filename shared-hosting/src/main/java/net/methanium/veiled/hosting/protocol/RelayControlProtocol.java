@@ -48,6 +48,7 @@ public final class RelayControlProtocol {
             case RelayMessages.JOIN -> RelayMessages.GRANTED;
             case RelayMessages.REGENERATE -> RelayMessages.CODE;
             case RelayMessages.LOCK -> RelayMessages.LOCKED;
+            case RelayMessages.UPDATE_ROOM_MAP -> RelayMessages.ROOM_MAP_UPDATED;
             default -> throw new IllegalArgumentException("Unknown control operation");
         };
     }

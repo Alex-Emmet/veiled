@@ -20,8 +20,9 @@ public final class RoomDirectory {
         final Object owner;
         final Compatibility compatibility;
         final String name;
-        final String map;
-        final String digest;
+        String map;
+        String digest;
+        long selectionRevision=-1;
         long renewed;
         JoinReadiness readiness;
         boolean accepting;
@@ -94,6 +95,18 @@ public final class RoomDirectory {
     }
 
     public synchronized boolean live(SessionKey key) { Room room = rooms.get(key); return room != null && !expired(room); }
+    public synchronized long updateMap(Object control,SessionKey key,long revision,String map,String digest) {
+        Room room=rooms.get(key);
+        if(room==null || room.owner!=control || expired(room))throw new Unavailable("Room is unavailable");
+        new SessionDescriptor(key,room.name,room.compatibility,room.readiness,map,digest,room.accepting,Instant.now());
+        if(revision<0)throw new IllegalArgumentException("Invalid selection revision");
+        if(revision<room.selectionRevision)return room.selectionRevision;
+        if(revision==room.selectionRevision) {
+            if(!room.map.equals(map) || !room.digest.equals(digest))throw new IllegalArgumentException("Conflicting selection revision");
+            return revision;
+        }
+        room.map=map;room.digest=digest;room.selectionRevision=revision;return revision;
+    }
 
     public synchronized boolean heartbeat(Object control, SessionKey key, JoinReadiness readiness, boolean accepting) {
         Objects.requireNonNull(readiness);

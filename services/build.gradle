@@ -1,0 +1,22 @@
+def projectMetadata = new Properties()
+file('../gradle.properties').withInputStream { projectMetadata.load(it) }
+
+allprojects {
+    group = projectMetadata.getProperty('group')
+    version = projectMetadata.getProperty('version')
+}
+
+subprojects {
+    layout.buildDirectory = rootProject.layout.projectDirectory.dir("build/${name}")
+}
+
+tasks.register('checkHostingBoundary') {
+    inputs.files(fileTree('../shared-hosting/src') { include '**/*.java' })
+    doLast {
+        inputs.files.each { source ->
+            if (source.text =~ /(?m)^\s*import\s+(?:static\s+)?(?:net\.minecraft\.|net\.fabricmc\.)/) {
+                throw new GradleException("shared-hosting must not import Minecraft or Fabric: ${source.name}")
+            }
+        }
+    }
+}

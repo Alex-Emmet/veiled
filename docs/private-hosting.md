@@ -1,5 +1,7 @@
 # Private hosting
 
+The guest cartography catalogue now uses `published_cartography_catalogue_v2` for family identities, version labels, publication order, and preferences. Deploy matching client and hosted-server builds. Immutable package descriptors and the older HTTP object routes remain unchanged.
+
 Private games run on the host's managed Minecraft server. The relay forwards game streams and encrypted voice datagrams. It does not decide match outcomes or voice recipients. Guests need verified Minecraft accounts even when connecting through a loopback relay bridge.
 
 ## Client setup
@@ -12,12 +14,14 @@ relayHost=relay.example.org
 relayControlPort=24460
 relayDataPort=24461
 relayVoicePort=24462
-catalogueBaseUri=http://relay.example.org:24459/
+catalogueBaseUri=https://catalogue.example.org/
+relayTransport=tls
+allowInsecureCatalogue=false
 ```
 
-The catalogue URL must be an HTTP or HTTPS origin with a trailing slash. The bundled catalogue serves HTTP; HTTPS requires an external TLS proxy. Leave `relayHost` and `catalogueBaseUri` empty to use installed packages and LAN hosting without internet services.
+The catalogue URL must be an origin with a trailing slash. Remote origins require HTTPS. Existing remote HTTP settings fail with a migration error rather than changing their port or downgrading transport. HTTP loopback origins are permitted for development. `allowInsecureCatalogue=true` and `relayTransport=trusted_network` are explicit exceptions for a trusted network or encrypted tunnel. The bundled HTTP catalogue still needs a TLS reverse proxy. Leave `relayHost` and `catalogueBaseUri` empty for installed packages and LAN hosting without internet services.
 
-Relay control and data connections use plain TCP, with no certificates required. Use a trusted network or an encrypted tunnel when confidentiality is needed. Control tickets and voice keys travel in plaintext, so observers can compromise relay sessions and voice encryption. HTTP catalogue downloads do not authenticate the publisher; hashes detect corruption but do not protect against an attacker replacing both a descriptor and its archive.
+Relay control and data connections default to TLS with platform certificate validation and hostname verification. The relay listener supports `tls=true` and the JVM's configured key store. Client connection and handshake work has a ten-second absolute deadline, and the owning attempt can close its in-flight sockets. TLS does not protect UDP voice by itself. Existing voice envelopes, tickets, replay checks, and routing restrictions remain required.
 
 Enable Simple Voice Chat for local servers. Private hosting requires a positive server `mtu_size` no greater than 1024. This setting limits Opus data, not the complete SVC packet. Group voice is denied for managed hosts; proximity routing remains server-authoritative.
 
@@ -44,15 +48,18 @@ Client storage lives under `veiled-hosting/` in the game directory:
 - `packages/` contains immutable payloads indexed by archive SHA-256.
 - `packages-receipts/` contains verified release descriptors. Malformed receipts move to its `quarantine/` directory.
 - `packages-locks/` protects active package sources against removal across registries and processes.
-- `profiles/<owner UUID>/<map ID>/` contains local host settings and approved accounts.
+- `profiles/<owner UUID>/profiles.json` indexes stable room identities. New profiles use UUID directories; migration indexes legacy map-named directories without moving or merging their data. A profile lock covers bootstrap and the server lifetime.
+- `transport-saves/` records ownership of disposable vanilla saves. Cleanup requires a matching save marker and vanilla's exclusive level-storage lock. Locked saves remain for the next startup; profiles and packages are not cleanup targets.
 - `runtime/<owner UUID>/` contains runtime world clones, separate from package sources.
 - `editable/` keeps authoring content separate from installed packages.
 
-Private selection and waiting settings now share `room.json` in the profile directory. `waiting.json` is read only when initializing a profile without that snapshot. Subsequent private setup writes use the snapshot writer. Atomic replacement and directory durability are required; there is no non-atomic fallback. `room.json.previous` retains the previous readable snapshot for explicit recovery. An uncertain write disables Start and further writes until reconciliation succeeds or the room reopens. An unavailable saved package retains its exact saved identity and allows another release to be selected.
+Private selection and waiting settings share `room.json` in the profile directory. **Host this version** creates a new profile with the chosen exact release. **Resume room** displays the saved release and resolves that exact source before world creation. An unavailable or incompatible saved source stops resume instead of selecting a different release. Atomic replacement and directory durability are required; there is no non-atomic fallback. `room.json.previous` retains the previous readable snapshot for explicit recovery. An uncertain write disables Start and further writes until reconciliation succeeds or the room reopens.
 
 Each match captures separate source ownership, template stores, and artifact stores. Artifact cache keys include the archive digest. Runtime cleanup retains that ownership on failure; source-reading jobs hold separate pins while they finish.
 
-Use **Verify or redownload the pinned map** to validate an installed release and redownload it if damaged. The action requires the same pinned catalogue release. Active source leases prevent removal. Interrupted staging directories are cleaned at the next installation under an exclusive installer lock.
+Use **Verify or redownload the pinned map** to validate an installed release and redownload it if damaged. In-room repair runs as a server-owned selection operation. Active source leases reject repair, so select another verified release and finish matches using the damaged version first. A durable repair journal records staging and quarantine ownership before promotion. Acquisition reconciles an interrupted repair and validates the promoted content before returning a source lease. Failed selections preserve the previous room source.
+
+Catalogue `/v3/map-families` groups immutable releases by catalogue UUID, operator-assigned publisher, and stable map ID. Import publishes immutable objects before atomically replacing the family index. Reimport preserves publication sequence; operator metadata can choose a preferred version without changing archive bytes. Existing catalogue objects and `/v1/maps` and `/v2/maps` remain available. Reimport legacy releases to include them in the family index. Unmatched local receipts remain separate rows rather than guessing their publisher.
 
 An internet-only host publishes its game and voice listeners on loopback. LAN hosting publishes locally and advertises with multicast group `239.255.86.31`, UDP port `24463`. Network isolation or blocked multicast can prevent discovery.
 
@@ -123,9 +130,9 @@ regenerationsPerMinute=12
 controlMutationOutcomes=256
 ```
 
-Remove `certificate`, `privateKey`, and `tlsSeconds` from older configuration files. Update clients and the relay together; TLS-only clients cannot connect to the plain TCP listeners. Open the catalogue, control, and data TCP ports and the voice UDP port. Use a persistent writable catalogue directory. Run the process as an unprivileged service account under the machine's declarative service configuration.
+Set `tls=true` for authenticated relay listeners and configure the JVM key store through the service's protected configuration. The client and relay must agree on transport. Open the catalogue, control, and data TCP ports and the voice UDP port. Use a persistent writable catalogue directory and an unprivileged service account under the machine's declarative service configuration.
 
-These clients require relay frame major version `2`, relay contract `veiled-relay-v2`, and room wire contract `veiled-private-wire-v6`. Deploy matching relay and client builds together, including the version-aware catalogue routes. The new relay requires a side-effect-free host or guest hello before correlated requests and does not accept the previous uncorrelated protocol. Each control retains up to `controlMutationOutcomes` mutation outcomes without eviction, 256 by default. Further mutations return a refresh-required result; restart hosting to obtain a new control. This bounds retained outcomes without allowing an evicted retry to repeat a side effect. Lookup requests do not consume that ledger.
+These clients require relay frame major version `3`, relay contract `veiled-relay-v3`, and room wire contract `veiled-private-wire-v7`. Deploy matching relay and client builds together. The correlated `UPDATE_ROOM_MAP` operation advertises only committed selections and rejects conflicting equal revisions. LAN advertisements read the same committed projection. Each control retains bounded mutation outcomes without eviction. Exhaustion requires reopening the control; an evicted retry must never repeat a mutation. Server/shared changes alter the host-build fingerprint, so reexport compatible maps rather than editing existing descriptors.
 
 ```sh
 java -jar relay-server/build/libs/veiled-relay-1.0.0.jar catalogue import --release-dir /path/to/release --config /path/to/relay.properties

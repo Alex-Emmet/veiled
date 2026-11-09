@@ -69,6 +69,8 @@ public final class MatchLifecycleController {
     public void advanceRound() { round++; }
     public void queueMorningObservation(Observation observation) { session.schedule().observe(observation); }
     public void clearTransientState() {
+        session.nightResponses().clear();
+        session.nightContinuations().clear();
         session.schedule().clear();
         session.nightDeferrals().clear();
         session.resolution().cancelPendingResolutions();
@@ -160,13 +162,14 @@ public final class MatchLifecycleController {
 
     private void tickNightSelection(long tick) {
         session.actions().tickAutoPass();
+        session.nightResponses().tick();
         if (tick < nightMinimumEndTick) return;
-        if (!session.actions().allNightDecisionsResolved()) return;
+        if (!session.actions().allNightPlayersReady()) return;
         closeNight();
     }
 
     private void closeNight() {
-        if (!session.actions().allNightDecisionsResolved()) {
+        if (!session.actions().allNightPlayersReady()) {
             throw new IllegalStateException("Night closed with unresolved decisions");
         }
         session.collectiveNightActions().lock();
@@ -178,6 +181,7 @@ public final class MatchLifecycleController {
         if (phase() != MatchPhase.NIGHT_SELECTION) throw new IllegalStateException("Not during night selection");
         int forcedDecisions = session.actions().forceResolveNightDecisions();
         forcedDecisions += session.collectiveNightActions().forceResolveUnresolved();
+        session.nightResponses().forceConfirmAll("admin_force_night_selection");
         closeNight();
         session.audit("admin_force_night_selection", "decisions=" + forcedDecisions);
     }

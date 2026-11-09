@@ -11,7 +11,7 @@ import net.methanium.veiled.hosting.protocol.*;
 import net.methanium.veiled.hosting.transport.SocketPipe;
 import static net.methanium.veiled.hosting.protocol.RelayMessages.*;
 
-public final class RelayTransportServer implements AutoCloseable {
+public final class RelayTransportServer implements ManagedService {
     private final SecureRandom random = new SecureRandom();
     private final TicketBook tickets;
     private final RoomDirectory rooms;
@@ -20,7 +20,10 @@ public final class RelayTransportServer implements AutoCloseable {
     private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("Relay-Leases").factory());
     private final Set<OwnedSocket> sockets = ConcurrentHashMap.newKeySet();
-    private final Semaphore capacity;
+    private final ConnectionAdmission admission;
+    private final CompletableFuture<Void> termination=new CompletableFuture<>();
+    private final Set<Control> controls=ConcurrentHashMap.newKeySet();
+    private final ScheduledFuture<?> expiry;
     private final Map<SessionKey,Control> owners = new HashMap<>();
     private final Map<PeerId,Peer> peers = new HashMap<>();
     private final Map<String,long[]> limits = new HashMap<>();
@@ -31,36 +34,49 @@ public final class RelayTransportServer implements AutoCloseable {
 
     public RelayTransportServer(RelayConfiguration config) throws Exception {
         policy=config.transportPolicy();
-        maximumPeers=config.maxPeers(); capacity=new Semaphore(config.maxRooms()+3*maximumPeers+64);
+        maximumPeers=config.maxPeers(); admission=new ConnectionAdmission(config.maxRooms(),maximumPeers,64,8,Duration.ofSeconds(policy.attachSeconds()).toNanos());
         tickets=new TicketBook(random,System::nanoTime,Duration.ofSeconds(policy.attachSeconds()),maximumPeers*2);
         rooms=new RoomDirectory(random,System::nanoTime,Duration.ofSeconds(policy.leaseSeconds()),config.maxRooms(),128,tickets);
         ServerSocket controls=null, data=null; RelayVoiceRouter udp=null;
         try {
-            controls=new ServerSocket(config.controlPort(),64,InetAddress.getByName(config.bindAddress()));
-            data=new ServerSocket(config.dataPort(),64,InetAddress.getByName(config.bindAddress()));
+            var factory=config.tls()?javax.net.ssl.SSLServerSocketFactory.getDefault():javax.net.ServerSocketFactory.getDefault();
+            controls=factory.createServerSocket(config.controlPort(),64,InetAddress.getByName(config.bindAddress()));
+            data=factory.createServerSocket(config.dataPort(),64,InetAddress.getByName(config.bindAddress()));
             udp=new RelayVoiceRouter(config);
         } catch (Exception failure) {
             if (controls != null) controls.close(); if (data != null) data.close(); if (udp != null) udp.close();
             workers.shutdownNow(); timer.shutdownNow(); throw failure;
         }
         controlListener=controls; dataListener=data; voice=udp;
+        voice.termination().whenComplete((unused,cause) -> { if (!closed.get()) fail(cause==null?new IOException("Voice receiver stopped"):cause); });
         workers.execute(() -> accept(controlListener,false)); workers.execute(() -> accept(dataListener,true));
-        timer.scheduleAtFixedRate(this::expire,1,1,TimeUnit.SECONDS);
+        expiry=timer.scheduleAtFixedRate(() -> { try { expire(); } catch (RuntimeException failure) { fail(failure); } },1,1,TimeUnit.SECONDS);
     }
 
     private final class OwnedSocket implements AutoCloseable {
         final Socket socket;
+        final ConnectionAdmission.Permit permit;
         final AtomicBoolean ended=new AtomicBoolean();
-        OwnedSocket(Socket socket) { this.socket=socket; sockets.add(this); }
+        final AtomicBoolean cleanupQueued=new AtomicBoolean();
+        OwnedSocket(Socket socket,ConnectionAdmission.Permit permit) { this.socket=socket; this.permit=permit; sockets.add(this); }
+        void queueClose() {
+            if (!cleanupQueued.compareAndSet(false,true)) return;
+            try { workers.execute(this::close); }
+            catch (RejectedExecutionException failure) { if (!closed.get()) fail(failure); }
+        }
         @Override public void close() {
             if (!ended.compareAndSet(false,true)) return;
-            sockets.remove(this); capacity.release(); try { socket.close(); } catch (IOException ignored) {}
+            try { socket.close(); } catch (IOException ignored) {}
+            finally { sockets.remove(this); permit.close(); }
         }
     }
     private final class Control implements AutoCloseable {
         final OwnedSocket transport;
         final ArrayBlockingQueue<RelayFrame> outgoing=new ArrayBlockingQueue<>(32);
         final AtomicBoolean ended=new AtomicBoolean();
+        final TokenBucket frames=new TokenBucket(128,128,Duration.ofMinutes(1),System.nanoTime());
+        final TokenBucket bytes=new TokenBucket(1024*1024,1024*1024,Duration.ofMinutes(1),System.nanoTime());
+        final TokenBucket heartbeats=new TokenBucket(4,24,Duration.ofMinutes(1),System.nanoTime());
         SessionKey session;
         Peer peer;
         JoinCode code;
@@ -68,7 +84,7 @@ public final class RelayTransportServer implements AutoCloseable {
         boolean ready;
         final Map<UUID,Mutation> mutations=new LinkedHashMap<>();
         Control(OwnedSocket socket) {
-            transport=socket;
+            transport=socket; controls.add(this);
             workers.execute(() -> {
                 try {
                     while (!ended.get()) {
@@ -86,7 +102,7 @@ public final class RelayTransportServer implements AutoCloseable {
         }
         @Override public void close() {
             if (!ended.compareAndSet(false,true)) return;
-            transport.close(); outgoing.clear();
+            transport.close(); outgoing.clear(); controls.remove(this);
             List<Peer> owned;
             synchronized (RelayTransportServer.this) {
                 if (session != null) { owners.remove(session,this); rooms.controlLost(this); }
@@ -115,6 +131,7 @@ public final class RelayTransportServer implements AutoCloseable {
         OwnedSocket guestLeg,hostLeg;
         SocketPipe pipe;
         volatile boolean playing;
+        ConnectionAdmission.Reservation reservation;
         Peer(SessionKey session, AttemptId attempt, Control guest, Control owner) {
             this.session=session; this.attempt=attempt; this.guest=guest; this.owner=owner;
             guestVoice=VoiceGrant.generate(session,id,random); hostVoice=VoiceGrant.generate(session,id,random);
@@ -124,33 +141,41 @@ public final class RelayTransportServer implements AutoCloseable {
         while (!closed.get()) {
             try {
                 Socket socket=listener.accept();
-                if (!capacity.tryAcquire()) { socket.close(); continue; }
-                var owned=new OwnedSocket(socket);
-                workers.execute(() -> {
+                var permit=admission.acquire(socket.getInetAddress(),data,System.nanoTime());
+                if (permit==null) { socket.close(); continue; }
+                var owned=new OwnedSocket(socket,permit);
+                try { workers.execute(() -> {
                     boolean handedOff=false;
                     try {
                         socket.setTcpNoDelay(true);
                         socket.setSoTimeout(policy.attachSeconds()*1000);
+                        if(socket instanceof javax.net.ssl.SSLSocket tls) {
+                            var deadline=timer.schedule(owned::queueClose,policy.attachSeconds(),TimeUnit.SECONDS);
+                            try{tls.startHandshake();}finally{deadline.cancel(false);}
+                        }
                         if (data) handedOff=attach(owned);
                         else control(owned);
                     } catch (IOException | RuntimeException failure) { /* Invalid connections never receive another room's authority. */ }
                     finally { if (!handedOff) owned.close(); }
-                });
-            } catch (IOException failure) { if (!closed.get()) close(); }
+                }); } catch (RejectedExecutionException failure) { owned.close(); if (!closed.get()) fail(failure); }
+            } catch (IOException failure) { if (!closed.get()) fail(failure); return; }
         }
     }
     private void control(OwnedSocket socket) throws IOException {
         try (var control=new Control(socket)) {
-            socket.socket.setSoTimeout(policy.leaseSeconds()*1000);
             RelayFrame first=HostingProtocol.readFrame(socket.socket.getInputStream());
+            charge(control,first);
             boolean owner=first.kind()==HOST;
             if (!owner && first.kind()!=GUEST) throw new IOException("Expected a control role");
             var hello=first.input();
             if (!HostingProtocol.RELAY.equals(HostingProtocol.text(hello,128))) throw new IOException("Unsupported relay contract");
             HostingProtocol.end(hello);
+            socket.socket.setSoTimeout(policy.leaseSeconds()*1000);
             while (!closed.get() && !control.ended.get()) {
                 RelayFrame frame=HostingProtocol.readFrame(socket.socket.getInputStream());
+                charge(control,frame);
                 if (frame.kind()==HEARTBEAT) {
+                    if (!control.heartbeats.take(1,System.nanoTime())) throw new Rejected("rate_limited",1000);
                     HostingProtocol.end(frame.input());
                     synchronized (this) {
                         if (owner && control.session!=null && !rooms.heartbeat(control,control.session,control.ready?READY:new JoinReadiness(false,false,false,false,false,false,false),control.accepting)) throw new IOException("Expired lease");
@@ -161,9 +186,14 @@ public final class RelayTransportServer implements AutoCloseable {
             }
         }
     }
+    private void charge(Control control,RelayFrame frame) throws IOException {
+        long now=System.nanoTime();
+        if (!control.frames.take(1,now) || !control.bytes.take(Math.max(1,frame.body().length),now)) throw new Rejected("rate_limited",1000);
+        if (control.session==null && control.peer==null) rate(control,"pending_frames",256);
+    }
     private void exchange(Control control,boolean owner,RelayControlProtocol.Request request) throws IOException {
         int operation=request.operation();
-        if (owner ? operation!=RESERVE && operation!=CREATE && operation!=REGENERATE && operation!=LOCK
+        if (owner ? operation!=RESERVE && operation!=CREATE && operation!=REGENERATE && operation!=LOCK && operation!=UPDATE_ROOM_MAP
                 : operation!=LOOKUP && operation!=JOIN) throw new IOException("Unauthorized control operation");
         boolean mutation=operation!=LOOKUP;
         var previous=control.mutations.get(request.operationId());
@@ -195,8 +225,11 @@ public final class RelayTransportServer implements AutoCloseable {
         synchronized (this) {
             if (control.session!=null) throw new IOException("Owner already has a reservation");
             rate(control,"create",policy.createsPerMinute());
-            var reservation=rooms.reserve(control,new SessionKey(new HostedSessionId(UUID.randomUUID()),0),compatibility,name,map,digest);
-            control.session=reservation.key(); control.code=reservation.code(); owners.put(control.session,control);
+            if (!control.transport.permit.promoteHost(System.nanoTime())) throw new Rejected("unavailable",0);
+            try {
+                var reservation=rooms.reserve(control,new SessionKey(new HostedSessionId(UUID.randomUUID()),0),compatibility,name,map,digest);
+                control.session=reservation.key(); control.code=reservation.code(); owners.put(control.session,control);
+            } catch (RuntimeException failure) { rooms.controlLost(control); control.close(); throw failure; }
         }
         return new RelayFrame(CREATED,HostingProtocol.encode(out -> { HostingProtocol.session(out,control.session); HostingProtocol.text(out,control.code.value(),4); }));
     }
@@ -231,6 +264,11 @@ public final class RelayTransportServer implements AutoCloseable {
                 synchronized (this) { control.accepting=accepting; if (!rooms.heartbeat(control,key,control.ready?READY:new JoinReadiness(false,false,false,false,false,false,false),accepting)) throw new IOException("Expired lease"); }
                 return new RelayFrame(LOCKED,HostingProtocol.encode(out -> out.writeBoolean(accepting)));
             }
+            case UPDATE_ROOM_MAP -> {
+                long revision=in.readLong();String map=HostingProtocol.text(in,128),digest=HostingProtocol.text(in,64);HostingProtocol.end(in);
+                long committed=rooms.updateMap(control,key,revision,map,digest);
+                return new RelayFrame(ROOM_MAP_UPDATED,HostingProtocol.encode(out -> out.writeLong(committed)));
+            }
             default -> throw new IOException("Invalid owner operation");
         }
     }
@@ -264,9 +302,13 @@ public final class RelayTransportServer implements AutoCloseable {
                     if (owner==null || owner.ended.get() || !rooms.accepts(code,expected,compatibility) || peers.size()>=maximumPeers
                             || peers.values().stream().filter(value -> value.session.equals(expected)).count()>=policy.maxRoomPeers()) throw new Rejected("unavailable",0);
                     peer=new Peer(expected,attempt,control,owner);
-                    peer.guestTicket=tickets.issue(new TicketBook.Binding(expected,0,peer.id,TicketPurpose.GUEST_GAME_ATTACH));
-                    peers.put(peer.id,peer); control.peer=peer;
-                    voice.add(peer.guestVoice,peer.hostVoice,() -> peer.open.get() && !peer.guest.ended.get() && !peer.owner.ended.get() && rooms.live(peer.session),() -> peer.playing);
+                    peer.reservation=control.transport.permit.promoteGuest(peer.id,System.nanoTime());
+                    if (peer.reservation==null) throw new Rejected("unavailable",0);
+                    try {
+                        peer.guestTicket=tickets.issue(new TicketBook.Binding(expected,0,peer.id,TicketPurpose.GUEST_GAME_ATTACH));
+                        peers.put(peer.id,peer); control.peer=peer;
+                        voice.add(peer.guestVoice,peer.hostVoice,() -> peer.open.get() && !peer.guest.ended.get() && !peer.owner.ended.get() && rooms.live(peer.session),() -> peer.playing);
+                    } catch (RuntimeException failure) { closePeer(peer); throw failure; }
                 }
                 responseTicket=peer.guestTicket;
             }
@@ -290,17 +332,19 @@ public final class RelayTransportServer implements AutoCloseable {
             peer=peers.get(binding.peerId());
             if (peer==null || !peer.open.get() || !peer.session.equals(binding.session()) || !rooms.live(peer.session)
                     || binding.controllerEpoch()!=0 || peer.owner.ended.get()) throw new IOException("Expired data attachment");
+            if (!socket.permit.attach(peer.reservation,expected,System.nanoTime())) { closePeer(peer); throw new IOException("Data reservation expired or consumed"); }
             if (expected==TicketPurpose.GUEST_GAME_ATTACH) {
                 if (peer.guestLeg!=null) throw new IOException("Duplicate guest leg");
                 peer.guestLeg=socket; peer.guestTicket=null;
-                hostTicket=tickets.issue(new TicketBook.Binding(peer.session,0,peer.id,TicketPurpose.HOST_GAME_ATTACH));
+                try { hostTicket=tickets.issue(new TicketBook.Binding(peer.session,0,peer.id,TicketPurpose.HOST_GAME_ATTACH)); }
+                catch (RuntimeException failure) { closePeer(peer); throw failure; }
             } else {
                 if (peer.hostLeg!=null || peer.guestLeg==null) throw new IOException("Duplicate or premature host leg");
                 peer.hostLeg=socket;
             }
             paired=peer.guestLeg!=null && peer.hostLeg!=null;
         }
-        if (hostTicket!=null) {
+        try { if (hostTicket!=null) {
             SecretToken issued=hostTicket;
             peer.owner.send(OPEN_HOST,out -> {
                 HostingProtocol.session(out,peer.session); HostingProtocol.uuid(out,peer.id.value());
@@ -308,6 +352,7 @@ public final class RelayTransportServer implements AutoCloseable {
             });
         }
         if (paired) workers.execute(() -> activate(peer));
+        } catch (IOException | RuntimeException failure) { closePeer(peer); throw failure; }
         return true;
     }
     private void activate(Peer peer) {
@@ -315,7 +360,7 @@ public final class RelayTransportServer implements AutoCloseable {
             if (!peer.open.get() || !rooms.live(peer.session) || peer.owner.ended.get()) throw new IOException("Revoked pair");
             var guest=peer.guestLeg.socket; var host=peer.hostLeg.socket;
             if (guest.getInputStream().available()!=0 || host.getInputStream().available()!=0) throw new IOException("Premature raw bytes");
-            SocketPipe pipe=new SocketPipe(guest,host,() -> closePeer(peer));
+            SocketPipe pipe=new SocketPipe(guest,host,() -> closePeer(peer),timer,workers);
             synchronized (this) {
                 if (!peer.open.get() || !rooms.live(peer.session) || peer.pipe!=null) { pipe.close(); return; }
                 peer.pipe=pipe;
@@ -332,7 +377,7 @@ public final class RelayTransportServer implements AutoCloseable {
         synchronized (this) { peers.remove(peer.id,peer); tickets.revokePeer(peer.session,peer.id); voice.remove(peer.guestVoice,peer.hostVoice); }
         if (peer.pipe!=null) peer.pipe.close();
         if (peer.guestLeg!=null) peer.guestLeg.close(); if (peer.hostLeg!=null) peer.hostLeg.close();
-        peer.guest.close();
+        try { peer.guest.close(); } finally { if (peer.reservation!=null) peer.reservation.close(); }
     }
     private synchronized void rate(Control control, String operation, int maximum) throws IOException {
         long now=System.nanoTime();
@@ -346,6 +391,7 @@ public final class RelayTransportServer implements AutoCloseable {
         List<Peer> snapshot; List<Control> abandoned;
         synchronized (this) { rooms.expire(); snapshot=List.copyOf(peers.values()); abandoned=owners.entrySet().stream().filter(item -> !rooms.live(item.getKey())).map(Map.Entry::getValue).toList(); }
         long now=System.nanoTime();
+        for (OwnedSocket socket : sockets) if (socket.permit.expire(now)) socket.queueClose();
         for (Peer peer : snapshot) if (!rooms.live(peer.session) || !peer.playing && now-peer.created>Duration.ofSeconds(peer.pipe==null?policy.attachSeconds():policy.admissionSeconds()).toNanos()) closePeer(peer);
         abandoned.forEach(Control::close);
     }
@@ -356,5 +402,10 @@ public final class RelayTransportServer implements AutoCloseable {
         List<Peer> snapshot; synchronized (this) { snapshot=List.copyOf(peers.values()); }
         snapshot.forEach(this::closePeer); sockets.forEach(OwnedSocket::close);
         voice.close(); timer.shutdownNow(); workers.shutdownNow();
+        termination.complete(null);
     }
+    private void fail(Throwable failure) { termination.completeExceptionally(failure); }
+    @Override public CompletionStage<Void> termination() { return termination; }
+    @Override public boolean ready() { return !closed.get() && !termination.isDone() && !controlListener.isClosed() && !dataListener.isClosed() && voice.ready() && !expiry.isDone(); }
+    public int[] admissionCounts() { return admission.counts(); }
 }

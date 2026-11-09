@@ -1,0 +1,11 @@
+pluginManagement {
+    repositories {
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+rootProject.name = 'veiled-services'
+include 'shared-hosting', 'relay-server'
+project(':shared-hosting').projectDir = file('../shared-hosting')
+project(':relay-server').projectDir = file('../relay-server')

@@ -28,10 +28,12 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
     public SetupDashboardScreen() { super(Component.translatable("screen.veiled.match_setup")); RoomNavigation.child(this); }
     @Override public boolean isPauseScreen() { return false; }
     private int top() { return width < 600 ? 82 : 56; }
+    private net.methanium.veiled.client.voice.RoomVoiceFooter voiceFooter;
     private int bottom() { return height - 104; }
     private int left() { return SetupLayout.left(width); }
     private int contentWidth() { return SetupLayout.contentWidth(width); }
     @Override public void tick() {
+        if(voiceFooter!=null)voiceFooter.tick();
         if (!loaded && pendingSnapshotRequest == null && attempts < 3 && snapshotError == null) requestSnapshot();
         else if (pendingSnapshotRequest != null && ++waitTicks >= 100) {
             pendingSnapshotRequest = null;
@@ -65,6 +67,7 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
     private void select(Section next) { section = next; scroll.clamp(0, 0); rebuildWidgets(); }
     @Override protected void init() {
         labels.clear();
+        voiceFooter=RoomNavigation.required()?net.methanium.veiled.client.voice.RoomVoiceFooter.add(this,width,height-78,this::addRenderableWidget):null;
         int columns = width < 600 ? 3 : 6, w = Math.max(1, (width - 16) / columns);
         for (var s : Section.values()) addRenderableWidget(Button.builder(Component.translatable("screen.veiled.dashboard." + s.name().toLowerCase(Locale.ROOT)),
             ignored -> select(s)).bounds(8 + s.ordinal() % columns * w, 26 + s.ordinal() / columns * 24, w - 2, 20).build()).active = s != section;
@@ -147,9 +150,9 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
     }
     private void maps(SetupSnapshotPayload snapshot) {
         boolean pinned = ClientRoomState.view() != null && ClientRoomState.view().mode() == WaitingMode.PRIVATE_ROOM;
-        if (pinned) action(Component.translatable("screen.veiled.dashboard.browse_maps"), () -> minecraft.gui.setScreen(
+        if (pinned) action(Component.translatable("screen.veiled.dashboard.select_or_update_map"), () -> minecraft.gui.setScreen(
             RoomNavigation.child(new net.methanium.veiled.client.hosting.HostCatalogueScreen(this, true))));
-        action(Component.translatable("screen.veiled.dashboard.browse_maps"), () -> minecraft.gui.setScreen(RoomNavigation.child(new PublishedCartographyScreen(this))));
+        action(Component.translatable("screen.veiled.dashboard.browse_cartography"), () -> minecraft.gui.setScreen(RoomNavigation.child(new PublishedCartographyScreen(this))));
         for (var map : snapshot.matchSetup().maps()) {
             var button = action(Component.literal(map.displayName()).append(map.id().equals(model.mapId()) ? " ✓" : ""), () -> {
                 if (snapshot.matchSetup().overrideCount() > 0) minecraft.gui.setScreen(new MapOverrideChoiceScreen(this, map));
@@ -211,7 +214,6 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
     }
     @Override public void onClose() { if (RoomNavigation.required()) RoomNavigation.openRoot(); else minecraft.gui.setScreen(null); }
     @Override public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
-        if (RoomNavigation.shortcut(event)) return true;
         if (minecraft.options.keyInventory.matches(event)) { onClose(); return true; }
         return super.keyPressed(event);
     }

@@ -10,6 +10,7 @@ import java.util.UUID;
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.game.ability.AbilityDefinition;
+import net.methanium.veiled.game.ability.AbilityNature;
 import net.methanium.veiled.game.ability.AbilityInstance;
 import net.methanium.veiled.game.ability.AbilityIntent;
 import net.methanium.veiled.game.ability.AbilityTarget;
@@ -28,6 +29,7 @@ import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.status.StatusFlag;
 import net.methanium.veiled.game.history.PublicActionRecord;
 import net.methanium.veiled.game.history.NightTargetCommitmentRecord;
+import net.methanium.veiled.game.information.lunatic.DecisionOrigin;
 import net.methanium.veiled.server.GameRuleException;
 
 public final class ActionEngine {
@@ -42,6 +44,23 @@ public final class ActionEngine {
     private final Set<UUID> selectionConsumption = new HashSet<>();
     private final Map<UUID, Long> autoPassDeadlines = new HashMap<>();
     private final Set<UUID> autoPassCancelled = new HashSet<>();
+    private record Accepted(NightDecisionState state, AbilityTarget target,
+            DecisionOrigin origin) {}
+    private final Map<UUID, Accepted> accepted = new HashMap<>();
+
+    private void decisionChanged(GamePlayer player, AbilityInstance ability,
+            DecisionOrigin origin, boolean locked) {
+        var state = nightDecisionState(player, ability);
+        var target = selectedTarget(player.id(), ability.instanceId());
+        var previous = accepted.get(ability.instanceId());
+        if (locked && previous != null) origin = previous.origin();
+        var next = new Accepted(state, target, origin);
+        accepted.put(ability.instanceId(), next);
+        if (!locked && (previous == null || previous.state() != state || !java.util.Objects.equals(previous.target(), target)))
+            session.nightResponses().contentChanged(player.id());
+        session.lunaticObservations().accepted(player, ability, state, target, locked, origin);
+        session.views().publish(player.id());
+    }
 
     public ActionEngine(GameSession session, AbilityExecutor executor, EffectResolver effects) {
         this.session = session;
@@ -77,17 +96,12 @@ public final class ActionEngine {
             nightChoices.put(abilityInstanceId, new NightChoice.Selected(target));
             if (ability.definition().consumptionTiming() == ConsumptionTiming.ON_SELECTION
                     && selectionConsumption.add(abilityInstanceId)) ability.consume();
+            decisionChanged(player, ability, DecisionOrigin.PLAYER, false);
             return ActionOutcome.ACTOR_ONLY;
         }
         if (ability.definition().resolutionTiming() == ResolutionTiming.IMMEDIATE) {
             if (ability.definition().actionWindow() == ActionWindow.NIGHT) {
-                session.ledger().abilityDecision(session.factContext(), new net.methanium.veiled.game.history.AbilityDecisionRecord(
-                    player.id(), ability.instanceId(), ability.definition().id(),
-                    net.methanium.veiled.game.history.AbilityDecisionRecord.DecisionKind.SELECTED, target,
-                    ability.definition().trigger()));
-                recordDirectNightTargets(player, ability, target);
-                net.methanium.veiled.game.core.CoreProposedSelectionRules.locked(session, player.id(), ability.instanceId(),
-                    ability.definition().id(), ability.definition().trigger(), target);
+                recordSelectedNightDecision(player, ability, target);
             }
             if (ability.definition().consumptionTiming() == ConsumptionTiming.ON_SELECTION) {
                 ability.consume();
@@ -104,7 +118,14 @@ public final class ActionEngine {
             }
             if (ability.definition().actionWindow() == ActionWindow.NIGHT) {
                 completedImmediateNightSelections.put(ability.instanceId(), target);
+                decisionChanged(player, ability, DecisionOrigin.PLAYER, false);
                 session.audit("immediate_night_selection", playerId + ":" + ability.definition().id() + ":" + target);
+            }
+            if (ability.nature() == AbilityNature.APPARENT
+                    && ability.definition().id().equals("hostage_kill")) {
+                session.apparentRoles().state(player.id()).hostageOrderRound = session.round();
+                session.lunaticObservations().accepted(player, ability, NightDecisionState.SELECTED, target, false,
+                    DecisionOrigin.PLAYER);
             }
             return result.successful() && ability.definition().actionVisibility()
                 == net.methanium.veiled.game.ability.ActionVisibility.PUBLIC ? ActionOutcome.PUBLIC : ActionOutcome.ACTOR_ONLY;
@@ -116,6 +137,7 @@ public final class ActionEngine {
                 && selectionConsumption.add(abilityInstanceId)) {
             ability.consume();
         }
+        decisionChanged(player, ability, DecisionOrigin.PLAYER, false);
         return ActionOutcome.ACTOR_ONLY;
     }
 
@@ -126,13 +148,7 @@ public final class ActionEngine {
             AbilityTarget target = selectedTarget(player.id(), ability.instanceId());
             if (target != null) {
                 if (!completedImmediateNightSelections.containsKey(ability.instanceId())) {
-                    session.ledger().abilityDecision(session.factContext(), new net.methanium.veiled.game.history.AbilityDecisionRecord(
-                        player.id(), ability.instanceId(), ability.definition().id(),
-                        net.methanium.veiled.game.history.AbilityDecisionRecord.DecisionKind.SELECTED, target,
-                        ability.definition().trigger()));
-                    recordDirectNightTargets(player, ability, target);
-                    net.methanium.veiled.game.core.CoreProposedSelectionRules.locked(session, player.id(), ability.instanceId(),
-                        ability.definition().id(), ability.definition().trigger(), target);
+                    recordSelectedNightDecision(player, ability, target);
                 }
                 if (session.journal() != null) session.journal().abilityChoice(player.id(), ability.definition().id(), target);
             } else if (nightChoices.get(ability.instanceId()) instanceof NightChoice.Passed) {
@@ -146,6 +162,8 @@ public final class ActionEngine {
                 if (choice instanceof NightChoice.Selected) ability.consume();
             }
             if (choice instanceof NightChoice.Selected selected) recordPublicAction(player, ability, selected.target());
+            session.apparentRoles().committed(player, ability, nightDecisionState(player, ability), target);
+            decisionChanged(player, ability, DecisionOrigin.PLAYER, true);
         }
         session.audit("night_lock", player.id().toString());
     }
@@ -158,6 +176,25 @@ public final class ActionEngine {
 
         session.ledger().causalFact(session.factContext(), new NightTargetCommitmentRecord(
             session.round(), actor.id(), ability.definition().id(), actor.effectiveTeam(), targets));
+    }
+
+    long commitContinuationSelection(GamePlayer player, AbilityInstance ability, AbilityTarget target) {
+        nightChoices.put(ability.instanceId(), new NightChoice.Selected(target));
+        if (ability.definition().consumptionTiming() == ConsumptionTiming.ON_SELECTION
+                || ability.definition().consumptionTiming() == ConsumptionTiming.ON_LOCK) ability.consume();
+        recordSelectedNightDecision(player, ability, target);
+        if (session.journal() != null) session.journal().abilityChoice(player.id(), ability.definition().id(), target);
+        recordPublicAction(player, ability, target);
+        return session.ledger().latestFactId();
+    }
+
+    private void recordSelectedNightDecision(GamePlayer player, AbilityInstance ability, AbilityTarget target) {
+        session.ledger().abilityDecision(session.factContext(), new net.methanium.veiled.game.history.AbilityDecisionRecord(
+            player.id(), ability.instanceId(), ability.definition().id(),
+            net.methanium.veiled.game.history.AbilityDecisionRecord.DecisionKind.SELECTED, target, ability.definition().trigger()));
+        recordDirectNightTargets(player, ability, target);
+        net.methanium.veiled.game.core.CoreProposedSelectionRules.locked(session, player.id(), ability.instanceId(),
+            ability.definition().id(), ability.definition().trigger(), target);
     }
 
     public Map<UUID, AbilityIntent> lockAllAndSnapshot() {
@@ -178,6 +215,10 @@ public final class ActionEngine {
 
     public void beginNight() {
         session.selectedRoles().expireGrants();
+        session.nightResponses().clear();
+        session.lunaticObservations().beginNight();
+        session.apparentRoles().beginNight();
+        accepted.clear();
         session.nightDeferrals().beginNight();
         nightChoices.clear();
         completedImmediateNightSelections.clear();
@@ -235,6 +276,17 @@ public final class ActionEngine {
         return finalizedPlayers.contains(player);
     }
 
+    /** Concealed rebasing does not repeat commitments, consumption, or selection triggers. */
+    public void installApparentDecision(GamePlayer player, AbilityInstance ability, NightDecisionState state, AbilityTarget target) {
+        if (ability.nature() != AbilityNature.APPARENT) throw new IllegalArgumentException("Not apparent");
+        switch (state) {
+            case SELECTED -> nightChoices.put(ability.instanceId(), new NightChoice.Selected(java.util.Objects.requireNonNull(target)));
+            case PASSED -> nightChoices.put(ability.instanceId(), new NightChoice.Passed());
+            default -> nightChoices.remove(ability.instanceId());
+        }
+        accepted.put(ability.instanceId(), new Accepted(state, target, DecisionOrigin.CONVERSION));
+    }
+
     public NightDecisionState nightDecisionState(GamePlayer player, AbilityInstance ability) {
         NightChoice choice = nightChoices.get(ability.instanceId());
         if (choice instanceof NightChoice.Selected) return NightDecisionState.SELECTED;
@@ -257,8 +309,10 @@ public final class ActionEngine {
     }
 
     public boolean nightReady(UUID playerId) {
-        return nightComplete(session.player(playerId));
+        return nightComplete(session.player(playerId)) && session.nightResponses().ready(playerId);
     }
+
+    public boolean allNightPlayersReady() { return session.players().stream().allMatch(player -> nightReady(player.id())); }
 
     private List<AbilityInstance> unresolvedNightAbilities(GamePlayer player) {
         return player.abilities().stream()
@@ -279,10 +333,11 @@ public final class ActionEngine {
     }
 
     public List<NightBlocker> nightBlockers() {
-        return session.players().stream().filter(player -> !nightComplete(player)).map(player -> new NightBlocker(
+        return session.players().stream().filter(player -> !nightReady(player.id())).map(player -> new NightBlocker(
             player.id(), player.connected(),
             java.util.stream.Stream.concat(
-                unresolvedRequiredNightAbilities(player).stream().map(ability -> ability.definition().id()),
+                java.util.stream.Stream.concat(unresolvedRequiredNightAbilities(player).stream().map(ability -> ability.definition().id()),
+                    session.nightResponses().ready(player.id()) ? java.util.stream.Stream.empty() : java.util.stream.Stream.of("night_response")),
                 session.collectiveNightActions().unresolvedRequiredIds(player.id()).stream().map(UUID::toString))
                 .sorted().toList(),
             unresolvedOptionalNightAbilities(player).stream().map(ability -> ability.definition().id()).sorted().toList()
@@ -296,6 +351,7 @@ public final class ActionEngine {
         }
         refundSelection(ability);
         nightChoices.put(abilityInstanceId, new NightChoice.Passed());
+        decisionChanged(session.player(playerId), ability, DecisionOrigin.PLAYER, false);
         autoPassDeadlines.remove(abilityInstanceId);
         autoPassCancelled.add(abilityInstanceId);
         session.audit("night_pass", playerId + ":" + ability.definition().id());
@@ -305,6 +361,7 @@ public final class ActionEngine {
         AbilityInstance ability = editableNightAbility(playerId, abilityInstanceId);
         refundSelection(ability);
         nightChoices.remove(abilityInstanceId);
+        decisionChanged(session.player(playerId), ability, DecisionOrigin.PLAYER, false);
         autoPassDeadlines.remove(abilityInstanceId);
         autoPassCancelled.add(abilityInstanceId);
         session.audit("night_decision_clear", playerId + ":" + abilityInstanceId);
@@ -340,6 +397,7 @@ public final class ActionEngine {
             for (AbilityInstance ability : player.abilities()) {
                 if (nightDecisionState(player, ability) != NightDecisionState.UNRESOLVED) continue;
                 nightChoices.put(ability.instanceId(), new NightChoice.Passed());
+                decisionChanged(player, ability, DecisionOrigin.FORCED, false);
                 session.audit("night_force_skip", player.id() + ":" + ability.definition().id());
                 forced++;
             }
@@ -353,6 +411,7 @@ public final class ActionEngine {
         for (AbilityInstance ability : player.abilities()) {
             if (nightDecisionState(player, ability) != NightDecisionState.UNRESOLVED) continue;
             nightChoices.put(ability.instanceId(), new NightChoice.Passed());
+            decisionChanged(player, ability, DecisionOrigin.FORCED, false);
             session.audit("night_force_skip", player.id() + ":" + ability.definition().id());
             forced++;
         }
@@ -371,6 +430,7 @@ public final class ActionEngine {
                 if (ability.instanceId().equals(abilityInstanceId)) {
                     refundSelection(ability);
                     nightChoices.remove(abilityInstanceId);
+                    decisionChanged(player, ability, DecisionOrigin.FORCED, false);
                     return;
                 }
             }
@@ -378,7 +438,8 @@ public final class ActionEngine {
     }
 
     private boolean nightDecisionApplies(GamePlayer player, AbilityInstance ability) {
-        if (!net.methanium.veiled.game.role.synergy.RoleCapabilities.teamAllows(player, ability)) return false;
+        if (ability.nature() != AbilityNature.APPARENT
+                && !net.methanium.veiled.game.role.synergy.RoleCapabilities.teamAllows(player, ability)) return false;
         if (!session.selectedRoles().grantAvailable(ability)) return false;
         if (net.methanium.veiled.game.core.CoreProposedCommitments.replacedNightAttack(session, player, ability)) return false;
         if (session.phase() != MatchPhase.NIGHT_SELECTION) return false;
@@ -402,7 +463,8 @@ public final class ActionEngine {
     }
 
     private void validateUse(GamePlayer player, AbilityInstance ability, AbilityTarget target, boolean editing) {
-        if (!net.methanium.veiled.game.role.synergy.RoleCapabilities.teamAllows(player, ability)) throw new GameRuleException("ABILITY_UNAVAILABLE");
+        if (ability.nature() != AbilityNature.APPARENT
+                && !net.methanium.veiled.game.role.synergy.RoleCapabilities.teamAllows(player, ability)) throw new GameRuleException("ABILITY_UNAVAILABLE");
         if (!session.selectedRoles().grantAvailable(ability)) throw new GameRuleException("ABILITY_UNAVAILABLE");
         if (net.methanium.veiled.game.core.CoreProposedCommitments.replacedNightAttack(session, player, ability))
             throw new GameRuleException("ABILITY_NOT_AVAILABLE");

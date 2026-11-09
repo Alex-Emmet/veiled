@@ -124,7 +124,8 @@ public final class GameEventBus {
                         ability.definition().effectiveTargetSpec(
                             new net.methanium.veiled.game.ability.TargetSpecContext(session, player, ability)),
                         ability.definition().promptVisibility(),
-                        net.methanium.veiled.game.TickMath.deadline(session.currentTick(), session.config().triggeredPromptTimeoutTicks())));
+                        net.methanium.veiled.game.TickMath.deadline(session.currentTick(), session.config().triggeredPromptTimeoutTicks()),
+                        player.roleGeneration(), net.methanium.veiled.game.prompt.PromptRoute.TRIGGER_NOW));
                 }
             }
         }

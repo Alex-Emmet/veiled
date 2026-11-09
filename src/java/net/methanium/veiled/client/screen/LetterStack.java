@@ -19,6 +19,8 @@ final class LetterStack {
     private final List<String> zOrder = new ArrayList<>();
     private final ClientLetterPresentationStore presentation;
     private final Map<String, LetterHoverAnimation> hoverAnimations = new HashMap<>();
+    private final Map<String,Float> restingRotations=new HashMap<>();
+    private final Map<String,LetterPose> poses=new HashMap<>();
     private final LongSupplier nanoTime;
     private Map<String, LetterModel> models = Map.of();
     private List<LetterStackLayout.Placement> placements = List.of();
@@ -39,14 +41,22 @@ final class LetterStack {
         zOrder.clear();
         zOrder.addAll(order);
         hoverAnimations.keySet().retainAll(models.keySet());
+        restingRotations.keySet().retainAll(models.keySet());
+        poses.clear();
         for (var model : incoming) {
             hoverAnimations.computeIfAbsent(model.id(), ignored -> new LetterHoverAnimation());
+            restingRotations.computeIfAbsent(model.id(),id -> {
+                var random=new Random(id.hashCode());
+                float degrees=0.75f+random.nextFloat()*1.75f;
+                return (float)Math.toRadians(random.nextBoolean()?degrees:-degrees);
+            });
         }
     }
 
     void bringToFront(String id) {
         if (!zOrder.remove(id)) return;
         zOrder.add(id);
+        poses.clear();
         presentation.bringOpenToFront(id);
     }
 
@@ -59,6 +69,7 @@ final class LetterStack {
     }
 
     void layout(UiRect area, Font font) {
+        poses.clear();
         lineHeight = font.lineHeight;
         if (zOrder.isEmpty()) {
             placements = List.of();
@@ -129,16 +140,16 @@ final class LetterStack {
 
     private float restRotation(LetterStackLayout.Placement placed) {
         if (placed == placements.getLast()) return 0;
-        var random = new Random(placed.model().id().hashCode());
-        float degrees = 0.75f + random.nextFloat() * 1.75f;
-        return (float) Math.toRadians(random.nextBoolean() ? degrees : -degrees);
+        return restingRotations.get(placed.model().id());
     }
 
     private LetterPose pose(LetterStackLayout.Placement placed) {
+        return poses.computeIfAbsent(placed.model().id(),ignored -> {
         var animation = hoverAnimations.get(placed.model().id());
         float progress = animation == null ? 0.0f : animation.value();
         float direction = (placed.model().id().hashCode() & 1) == 0 ? 1.0f : -1.0f;
         return new LetterPose(-HOVER_LIFT * progress, restRotation(placed) + direction * HOVER_TURN * progress);
+        });
     }
 
     private LetterStackLayout.Placement topmostRestingAt(double x, double y) {
@@ -150,6 +161,7 @@ final class LetterStack {
     }
 
     void updateHover(double mouseX, double mouseY) {
+        poses.clear();
         // Resting geometry owns hover so the lift cannot move the paper out of its own target.
         var hovered = topmostRestingAt(mouseX, mouseY);
         long now = nanoTime.getAsLong();

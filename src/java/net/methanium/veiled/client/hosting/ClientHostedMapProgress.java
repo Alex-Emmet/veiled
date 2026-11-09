@@ -7,11 +7,23 @@ import net.minecraft.network.chat.Component;
 
 public final class ClientHostedMapProgress {
     private static HostedMapProgressPayload view;
+    private static net.methanium.veiled.client.diagnostics.ClientDiagnostics.WorkToken permission,phaseWork;
     private ClientHostedMapProgress(){}
     public static HostedMapProgressPayload view(){return view;}
     public static void receive(HostedMapProgressPayload incoming){
         var room=ClientRoomState.view();if(room==null || !room.roomEpoch().equals(incoming.epoch()))return;
-        if(view==null || !view.epoch().equals(incoming.epoch()) || view.revision()<incoming.revision())view=incoming;
+        if(view!=null && view.epoch().equals(incoming.epoch()) && view.revision()>=incoming.revision())return;
+        if(view==null || view.phase()!=incoming.phase() || !java.util.Objects.equals(view.operation(),incoming.operation())) {
+            if(view!=null && phaseWork!=null) {
+                var stage=stage(view.phase());
+                if(stage!=null)net.methanium.veiled.client.diagnostics.ClientDiagnostics.finishWork(stage,phaseWork,
+                    view.phase()==PackageWorkPhase.DOWNLOADING?view.received():1);
+            }
+            if(view==null || !java.util.Objects.equals(view.operation(),incoming.operation()))
+                permission=net.methanium.veiled.client.diagnostics.ClientDiagnostics.beginWork();
+            phaseWork=net.methanium.veiled.client.diagnostics.ClientDiagnostics.beginWork(permission);
+        }
+        view=incoming;
     }
     public static boolean active(){return view!=null && view.phase()!=PackageWorkPhase.IDLE && view.phase()!=PackageWorkPhase.COMPLETED && view.phase()!=PackageWorkPhase.FAILED && view.phase()!=PackageWorkPhase.CANCELLED;}
     public static Component label(){
@@ -22,5 +34,17 @@ public final class ClientHostedMapProgress {
         return text;
     }
     public static void cancel(){if(view!=null && view.cancellable())net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(new HostedMapProgressPayload.Cancel(view.epoch(),view.operation()));}
-    public static void clear(){view=null;}
+    private static net.methanium.veiled.debug.client.DiagnosticStage stage(PackageWorkPhase phase) {
+        return switch(phase) {
+            case AUTHENTICATING -> net.methanium.veiled.debug.client.DiagnosticStage.CLIENT_MAP_AUTHENTICATION_WAIT;
+            case DOWNLOADING -> net.methanium.veiled.debug.client.DiagnosticStage.CLIENT_MAP_DOWNLOAD_WAIT;
+            case VERIFYING_ARCHIVE -> net.methanium.veiled.debug.client.DiagnosticStage.CLIENT_MAP_ARCHIVE_VERIFICATION_WAIT;
+            case EXTRACTING -> net.methanium.veiled.debug.client.DiagnosticStage.CLIENT_MAP_EXTRACTION_WAIT;
+            case VALIDATING_CONTENT -> net.methanium.veiled.debug.client.DiagnosticStage.CLIENT_MAP_VALIDATION_WAIT;
+            case PROMOTING_CACHE -> net.methanium.veiled.debug.client.DiagnosticStage.CLIENT_MAP_PROMOTION_WAIT;
+            case COMMITTING -> net.methanium.veiled.debug.client.DiagnosticStage.CLIENT_MAP_COMMIT_WAIT;
+            default -> null;
+        };
+    }
+    public static void clear(){view=null;permission=null;phaseWork=null;}
 }

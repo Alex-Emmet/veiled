@@ -145,7 +145,7 @@ public final class VeiledKeyMappings {
                     if (client.gui.screen() == null) toggleHand(client);
                 }
                 while (OPEN_BOOK_AND_LETTER.consumeClick()) {
-                    if (net.methanium.veiled.client.screen.RoomNavigation.required()) { net.methanium.veiled.client.screen.RoomNavigation.openRoot(); continue; }
+                    if (net.methanium.veiled.client.screen.RoomNavigation.required()) continue;
                     if (client.player == null || client.gui.screen() != null) continue;
                     if (ClientAudienceState.observing()) {
                         client.gui.setScreen(new net.methanium.veiled.client.screen.ObserverScreen());
@@ -167,7 +167,7 @@ public final class VeiledKeyMappings {
                     }
                 }
                 while (OPEN_MAP.consumeClick()) {
-                    if (net.methanium.veiled.client.screen.RoomNavigation.required()) { net.methanium.veiled.client.screen.RoomNavigation.root().showMaps(); net.methanium.veiled.client.screen.RoomNavigation.openRoot(); continue; }
+                    if (net.methanium.veiled.client.screen.RoomNavigation.required()) continue;
                     if (client.player == null || client.gui.screen() != null) continue;
                     if (ClientMapEditorState.view() != null) {
                         client.gui.setScreen(ClientMapEditorState.cartographyPanel(null));

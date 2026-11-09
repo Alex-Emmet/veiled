@@ -26,9 +26,17 @@ public final class PublishedCatalogue implements AutoCloseable {
         }
         return List.copyOf(result);
     }
+    public List<MapFamily> families() throws IOException,InterruptedException {
+        return MapFamilyJson.decode(StrictJson.parse(fetch("v3/map-families",8*1024*1024)));
+    }
+    public MapFamily family(MapRelease release) throws IOException,InterruptedException {
+        var matches=families().stream().filter(f -> f.releases().stream().anyMatch(v -> v.release().equals(release))).toList();
+        if(matches.size()!=1)throw new CatalogueException(CatalogueException.Reason.DESCRIPTOR_MISMATCH,"Release has missing or ambiguous catalogue provenance");
+        return matches.getFirst();
+    }
     public MapRelease authenticate(MapRelease selected) throws IOException,InterruptedException {
         var descriptor=VersionedCatalogueJson.decodeRelease(StrictJson.parse(fetch("v2/map-releases/"+selected.releaseId(),128*1024)));
-        if (!descriptor.equals(selected)) throw new IOException("Pinned catalogue release changed"); return descriptor;
+        if (!descriptor.equals(selected)) throw new CatalogueException(CatalogueException.Reason.DESCRIPTOR_MISMATCH,"Pinned catalogue release changed"); return descriptor;
     }
     public CartographyDefinition preview(MapRelease selected) throws Exception {
         return CartographyCodec.decode(previewBytes(selected));
@@ -59,8 +67,10 @@ public final class PublishedCatalogue implements AutoCloseable {
         return manifest;
     }
     private byte[] fetch(String relative,int maximum) throws IOException,InterruptedException {
-        var response=client.send(HttpRequest.newBuilder(origin.resolve(relative)).timeout(Duration.ofSeconds(30)).GET().build(),info -> new BoundedHttpBody(maximum));
-        if (response.statusCode()!=200) throw new IOException("Catalogue request failed, HTTP "+response.statusCode()); return response.body();
+        try {
+            var response=client.send(HttpRequest.newBuilder(origin.resolve(relative)).timeout(Duration.ofSeconds(30)).GET().build(),info -> new BoundedHttpBody(maximum));
+            if (response.statusCode()!=200) throw new IOException("Catalogue request failed, HTTP "+response.statusCode()); return response.body();
+        } catch(IOException failure) {throw new CatalogueException(CatalogueException.Reason.UNAVAILABLE,"Catalogue request failed",failure);}
     }
     @Override public void close() { client.shutdownNow(); }
 }

@@ -206,9 +206,10 @@ final class DiagramInteractionControllerTest {
         var ability = session.newAbilityInstance(actor, net.methanium.veiled.game.ability.AbilityRegistry.get("assassin_kill"));
         actor.abilities().add(ability);
         var controller = new DiagramInteractionController(new ClientActionSink() {
-            @Override public void selectAbility(UUID id, AbilityTarget selected) { session.actions().select(actor.id(), id, selected); }
-            @Override public void clearDecision(UUID id) { session.actions().clearNightDecision(actor.id(), id); }
-            @Override public void passAbility(UUID id) { session.actions().passNightAbility(actor.id(), id); }
+            private UUID internal(UUID id) { return net.methanium.veiled.network.ClientActionHandles.forSession(session).require(session, actor.id(), session.round(), id); }
+            @Override public void selectAbility(UUID id, AbilityTarget selected) { session.actions().select(actor.id(), internal(id), selected); }
+            @Override public void clearDecision(UUID id) { session.actions().clearNightDecision(actor.id(), internal(id)); }
+            @Override public void passAbility(UUID id) { session.actions().passNightAbility(actor.id(), internal(id)); }
             @Override public void nominate(UUID player) {}
             @Override public void callEarlyEnd() {}
             @Override public void answerPrompt(UUID prompt, AbilityTarget selected) {}

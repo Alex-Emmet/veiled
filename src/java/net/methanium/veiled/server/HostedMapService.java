@@ -17,6 +17,7 @@ final class HostedMapService implements AutoCloseable {
     private final GameManager manager;
     private final HostedRoomStateStore store;
     private final InstalledPackageRegistry packages;
+    private final HostedServerContext context;
     private final WorldIoExecutor storage = new WorldIoExecutor("Veiled-Room-Storage", 16);
     private InstalledPackageRegistry.Lease source;
     private HostedRoomStateStore.Snapshot snapshot;
@@ -66,38 +67,21 @@ final class HostedMapService implements AutoCloseable {
 
     HostedMapService(GameManager manager, HostedServerContext context, WaitingConfig legacy) {
         this.manager = manager;
+        this.context = context;
         packages = new InstalledPackageRegistry(context.storage().installedPackages());
         packageRoot=context.storage().installedPackages();
         store = new HostedRoomStateStore(context.storage().profileRoot().resolve("room.json"));
         var initial = context.source();
-        record Restored(HostedRoomStateStore.Snapshot state, InstalledPackageRegistry.Lease source) {}
-        var restore = storage.supply(() -> {
-            if (store.exists()) {
-                var state = store.load();
-                InstalledPackageRegistry.Lease lease;
-                try { lease = state.selection() == null ? null : acquire(state.selection()); }
-                catch (IOException | RuntimeException missing) {
-                    net.methanium.veiled.Veiled.LOGGER.error("Saved room release is unavailable; choose or repair the exact release", missing);
-                    return new Restored(state, null);
-                }
-                if (lease != null && !lease.release().releaseId().equals(state.releaseId())) {
-                    lease.close(); throw new IOException("Saved release identity differs from its receipt");
-                }
-                return new Restored(state, lease);
-            }
-            var config = legacy.withMapId(initial.selection().mapId());
-            var state = new HostedRoomStateStore.Snapshot(1, UUID.randomUUID(), initial.release().releaseId(), initial.selection(),
-                config, 0, 1, null, null);
-            var result = store.write(state);
-            if (result instanceof HostedRoomStateStore.WriteResult.Uncertain) result = store.reconcile(state);
-            if (!(result instanceof HostedRoomStateStore.WriteResult.Committed)) throw new IOException("Cannot initialize room snapshot");
-            return new Restored(state, initial.retain());
-        });
+        var restore = storage.supply(() -> net.methanium.veiled.server.hosting.HostedBootstrapResolver.resolve(context, legacy));
         manager.server.managedBlock(restore::isDone);
         try {
-            var restored = restore.join(); snapshot = restored.state(); source = restored.source();
+            snapshot = restore.join();
+            if(!initial.selection().equals(snapshot.selection()) || !initial.release().releaseId().equals(snapshot.releaseId()))
+                throw new java.util.concurrent.CompletionException(new net.methanium.veiled.server.hosting.HostedBootstrapResolver.IntentMismatchException());
+            source = initial.retain();
             // Bootstrap ownership ends here. Match and room sources now retain their own pins.
             initial.close();
+            publishCommittedSelection();
         } catch (RuntimeException failure) {
             storage.close(); throw failure;
         }
@@ -110,20 +94,22 @@ final class HostedMapService implements AutoCloseable {
 
     void select(net.minecraft.server.level.ServerPlayer actor, net.methanium.veiled.network.payload.setup.SelectHostedMapPayload command) {
         if (!manager.roomEpoch().equals(command.roomEpoch()) || !SetupAuthority.mayEdit(manager.server, actor, true)) {
-            reply(actor, command, "error.veiled.setup.unavailable"); return;
+            sendUntracked(actor, command, "error.veiled.setup.unavailable"); return;
         }
         var previous = outcomes.get(command.operationId());
         if (previous != null) {
-            if (previous.command().equals(command)) manager.packetSender.send(actor,
-                new net.methanium.veiled.network.payload.setup.SelectHostedMapPayload.Result(previous.result()));
-            else reply(actor, command, "error.veiled.setup.operation_reused");
+            if (previous.command().equals(command)) sendResult(actor, previous.result());
+            else sendUntracked(actor, command, "error.veiled.setup.operation_reused");
             return;
         }
         if (candidate != null && candidate.command.operationId().equals(command.operationId())) {
             if (!candidate.command.equals(command)) reply(actor, command, "error.veiled.setup.operation_reused");
             return;
         }
-        if (closing || outcomes.size() >= MAX_OUTCOMES || blocked() || !manager.isWaitingOperational()) {
+        if (outcomes.size() >= MAX_OUTCOMES) {
+            sendUntracked(actor, command, "error.veiled.setup.operation_history_exhausted"); return;
+        }
+        if (closing || blocked() || !manager.isWaitingOperational()) {
             reply(actor, command, "error.veiled.setup.saving"); return;
         }
         if (!expected(command)) { reply(actor, command, "error.veiled.setup.conflict"); return; }
@@ -134,25 +120,35 @@ final class HostedMapService implements AutoCloseable {
             try {
                 job.phase(PackageWorkPhase.AUTHENTICATING);
                 var release=packages.installed().stream().filter(value -> value.selection().equals(command.selection()) && value.releaseId().equals(command.releaseId())).findFirst().orElse(null);
-                if(release==null){
+                boolean repair=false;
+                if(release!=null) {
+                    try {job.prepared=packages.acquire(command.selection(),HostCompatibility.current(release.compatibility().requiredStemIds()));}
+                    catch(IOException damaged){repair=true;}
+                }
+                if(release==null || repair){
                     var origin=net.methanium.veiled.hosting.HostingConfiguration.load().catalogueBaseUri();
-                    if(origin==null)throw new IOException("Catalogue is unavailable");
+                    if(origin==null)throw new CatalogueException(CatalogueException.Reason.UNAVAILABLE,"Catalogue is unavailable");
                     try(var catalogue=new net.methanium.veiled.hosting.catalogue.PublishedCatalogue(origin)){
                         job.transport=catalogue;if(job.cancelled)throw new java.util.concurrent.CancellationException();
                         release=catalogue.list().stream().filter(value -> value.releaseId().equals(command.releaseId()) && value.selection().equals(command.selection())).findFirst()
-                            .orElseThrow(() -> new IOException("Release identity is not in the configured catalogue"));
+                            .orElseThrow(() -> new CatalogueException(CatalogueException.Reason.DESCRIPTOR_MISMATCH,"Release identity is not in the configured catalogue"));
                         release=catalogue.authenticate(release);
                     }finally{job.transport=null;}
                     job.name=release.displayName();job.expected=release.archiveBytes();
                     try(var installer=new net.methanium.veiled.map.packageio.MapPackageInstaller(origin,packageRoot,packages)){
                         job.transport=installer;if(job.cancelled)throw new java.util.concurrent.CancellationException();
-                        installer.install(release,HostCompatibility.current(release.compatibility().requiredStemIds()),() -> job.cancelled,
-                            received -> job.received=received,job::phase);
+                        var expected=HostCompatibility.current(release.compatibility().requiredStemIds());
+                        if(repair) {
+                            try(var prepared=installer.prepare(release,expected,() -> job.cancelled,received -> job.received=received,job::phase)) {
+                                job.phase(PackageWorkPhase.PROMOTING_CACHE);
+                                packages.repairValidated(prepared,release,expected);
+                            }
+                        } else installer.install(release,expected,() -> job.cancelled,received -> job.received=received,job::phase);
                     }finally{job.transport=null;}
                 }
                 if(job.cancelled)throw new java.util.concurrent.CancellationException();
                 job.name=release.displayName();job.phase(PackageWorkPhase.VALIDATING_CONTENT);
-                job.prepared=packages.acquire(command.selection(),HostCompatibility.current(release.compatibility().requiredStemIds()));
+                if(job.prepared==null)job.prepared=packages.acquire(command.selection(),HostCompatibility.current(release.compatibility().requiredStemIds()));
                 if(!job.prepared.release().releaseId().equals(command.releaseId()))throw new IOException("Selection receipt identity mismatch");
                 job.phase(PackageWorkPhase.READY_TO_COMMIT);
             }catch(Throwable rejected){failure=rejected;}finally{job.promoting=false;}
@@ -163,7 +159,13 @@ final class HostedMapService implements AutoCloseable {
     private void finish(Job job,Throwable failure) {
         jobs.remove(job);var prepared=job.prepared;var command=job.command;var actor=job.actor;
         if(job.cancelled || candidate!=job || closing){if(prepared!=null)prepared.close();return;}
-        if(failure!=null){if(prepared!=null)prepared.close();candidate=null;job.phase=PackageWorkPhase.FAILED;job.error="hosting.veiled.install_failed";reply(actor,command,job.error);return;}
+        if(failure!=null){
+            if(prepared!=null)prepared.close();candidate=null;
+            job.error=preparationError(failure,job.phase);
+            job.phase=failure instanceof java.util.concurrent.CancellationException?PackageWorkPhase.CANCELLED:PackageWorkPhase.FAILED;
+            net.methanium.veiled.Veiled.LOGGER.warn("Hosted package preparation failed",failure);
+            reply(actor,command,job.error);return;
+        }
         if(!expected(command) || !SetupAuthority.mayEdit(manager.server,actor,manager.isWaitingOperational()) || blocked()){
             prepared.close();candidate=null;job.phase=PackageWorkPhase.FAILED;job.error="error.veiled.setup.conflict";reply(actor,command,job.error);return;
         }
@@ -192,6 +194,19 @@ final class HostedMapService implements AutoCloseable {
                 candidate = null;job.phase=PackageWorkPhase.FAILED;job.error=uncertain != null ? "error.veiled.setup.storage_uncertain" : "error.veiled.setup.selection_failed";reply(actor,command,job.error);
                 net.methanium.veiled.Veiled.LOGGER.warn("Hosted selection failed", rejected);
             }
+    }
+    private static String preparationError(Throwable failure,PackageWorkPhase phase) {
+        if(failure instanceof net.methanium.veiled.map.packageio.PackageInUseException)return "error.veiled.package.in_use";
+        if(failure instanceof StorageBudget.InsufficientStorageException)return "error.veiled.package.insufficient_storage";
+        if(failure instanceof net.methanium.veiled.map.packageio.MapPackageInstaller.IncompatibleReleaseException)return "hosting.veiled.incompatible";
+        if(failure instanceof java.util.concurrent.CancellationException)return "error.veiled.setup.selection_cancelled";
+        if(failure instanceof CatalogueException catalogue)return catalogue.reason()==CatalogueException.Reason.UNAVAILABLE
+            ?"error.veiled.package.catalogue_unavailable":"error.veiled.package.descriptor_mismatch";
+        return switch(phase) {
+            case VERIFYING_ARCHIVE,EXTRACTING,VALIDATING_CONTENT -> "error.veiled.package.validation_failed";
+            case PROMOTING_CACHE -> "error.veiled.package.damaged_cache";
+            default -> "hosting.veiled.install_failed";
+        };
     }
 
     void cancel(net.minecraft.server.level.ServerPlayer actor,HostedMapProgressPayload.Cancel request){
@@ -225,15 +240,28 @@ final class HostedMapService implements AutoCloseable {
 
     private void reply(net.minecraft.server.level.ServerPlayer actor,
             net.methanium.veiled.network.payload.setup.SelectHostedMapPayload command, String error) {
+        respond(actor, command, error, true);
+    }
+
+    private void sendUntracked(net.minecraft.server.level.ServerPlayer actor, SelectHostedMapPayload command, String error) {
+        respond(actor, command, error, false);
+    }
+
+    private void respond(net.minecraft.server.level.ServerPlayer actor, SelectHostedMapPayload command, String error, boolean record) {
         var status = error.isEmpty() ? net.methanium.veiled.network.payload.setup.SetupApplyResultPayload.Status.APPLIED
             : error.equals("error.veiled.setup.conflict") ? net.methanium.veiled.network.payload.setup.SetupApplyResultPayload.Status.CONFLICT
             : net.methanium.veiled.network.payload.setup.SetupApplyResultPayload.Status.INVALID;
         var result = new net.methanium.veiled.network.payload.setup.SetupApplyResultPayload(manager.roomEpoch(), command.operationId(), status,
             snapshot.configRevision(), error);
         // Do not replace a successful recorded result on inconsistent operation-ID reuse.
-        if (!error.equals("error.veiled.setup.operation_reused") && !error.equals("error.veiled.setup.storage_uncertain")
+        if (record && !error.equals("error.veiled.setup.operation_reused") && !error.equals("error.veiled.setup.storage_uncertain")
                 && !error.equals("error.veiled.setup.saving") && !outcomes.containsKey(command.operationId()) && outcomes.size() < MAX_OUTCOMES)
             outcomes.put(command.operationId(), new Outcome(command, result));
+        sendResult(actor, result);
+    }
+
+    private void sendResult(net.minecraft.server.level.ServerPlayer actor,
+            net.methanium.veiled.network.payload.setup.SetupApplyResultPayload result) {
         if (manager.server.getPlayerList().getPlayer(actor.getUUID()) == actor) {
             try { manager.packetSender.send(actor, new net.methanium.veiled.network.payload.setup.SelectHostedMapPayload.Result(result)); }
             catch (RuntimeException delivery) { net.methanium.veiled.Veiled.LOGGER.warn("Map selection result delivery failed; retry the same operation", delivery); }
@@ -284,7 +312,13 @@ final class HostedMapService implements AutoCloseable {
                     catch (RuntimeException cleanup) { net.methanium.veiled.Veiled.LOGGER.error("Previous selection lease release failed after commit", cleanup); }
                 }
             }
+            publishCommittedSelection();
         } finally { busy = false; }
+    }
+
+    private void publishCommittedSelection() {
+        context.advertisement().set(source==null?null:new net.methanium.veiled.server.hosting.HostedMapAdvertisement(
+            manager.roomEpoch(),snapshot.selectionRevision(),source.release().releaseId(),source.release().displayName(),source.selection()));
     }
 
     @Override public void close() {

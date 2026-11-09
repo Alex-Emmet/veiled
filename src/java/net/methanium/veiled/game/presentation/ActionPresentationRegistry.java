@@ -67,7 +67,17 @@ public final class ActionPresentationRegistry {
         return switch (abilityId) {
             case "bodyguard_guard" -> "protect_bodyguard";
             case "adder_poison" -> "adder_poison";
-            case "monk_protect" -> "protect";
+            case "tribunal_kill", "marionettist_kill", "tyrant_kill", "suicide_bomber_detonate",
+                "slayer_shot", "godfather_kill", "assassin_kill", "imp_kill", "shabaloth_kill", "po_kill",
+                "greater_imp_kill", "fang_gu_kill", "hydra_consensus", "hitman_kill", "hunter_guess",
+                "scythe_anchor", "hostage_kill", "snake_charmer_choose", "registrar_info", "tracker_info",
+                "collector_copy", "grave_robber_choose", "fortune_teller_info", "dreamer_info",
+                "ravenkeeper_info", "seamstress_info", "chambermaid_info", "lookout_info",
+                "apprentice_choose", "heir_patron", "misdirector_redirect", "vigilant_guard",
+                "councillor_veto", "healer_protect", "monk_protect", "poisoner_poison", "gambler_guess",
+                "juggler_guesses", "turncoat_choose", "heretic_name_role" -> abilityId;
+            case "witch_curse" -> "witch_curse_action";
+            case "vote_curse" -> "vote_curse_action";
             case "taster_choose" -> "protect_taster";
             case "innkeeper_choose" -> "protect_innkeeper";
             case "pardoner_choose" -> "protect_pardoner";

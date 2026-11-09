@@ -17,6 +17,8 @@ public final class PublishedCartographyBrowser extends ReferencePanel {
     private CartographyPanel document;
     private long revision = -1;
     private String failure;
+    private final CartographyCatalogueModel catalogue=new CartographyCatalogueModel();
+    private String selectedVersion="";
     public PublishedCartographyBrowser(Screen shell) { super(Component.translatable("screen.veiled.room.maps")); this.shell = shell; }
     private int pageSize() { return Math.max(1, (height - 132) / 42); }
     @Override protected void init() {
@@ -31,14 +33,18 @@ public final class PublishedCartographyBrowser extends ReferencePanel {
                 setFocused(field); field.setCursorPosition(cursor); field.setHighlightPos(cursor); break;
             }
         });
-        var entries = ClientCartographyCatalogueState.entries().stream().filter(e -> e.displayName().toLowerCase(Locale.ROOT).contains(query.toLowerCase(Locale.ROOT))).toList();
+        catalogue.update(ClientCartographyCatalogueState.entries());
+        var entries = catalogue.rows(query);
         page = Math.min(page, Math.max(0, (entries.size() - 1) / pageSize()));
         int y = 40;
         for (var entry : entries.stream().skip((long) page * pageSize()).limit(pageSize()).toList()) {
-            var button = addRenderableWidget(Button.builder(Component.literal(entry.displayName()), ignored -> {
-                selected = entry.document(); ClientCartographyCatalogueState.open(selected);
-            }).bounds(12, y, Math.max(1, width - 24), 20).build());
+            var button = addRenderableWidget(Button.builder(Component.literal(entry.displayName()+(entry.versionLabel().isEmpty()?"":" · "+entry.versionLabel())), ignored -> {
+                selectedVersion=entry.versionLabel();selected = entry.document(); ClientCartographyCatalogueState.open(selected);
+            }).bounds(12, y, Math.max(1, width - (entry.family()==null?24:116)), 20).build());
             button.active = entry.document() != null;
+            if(entry.family()!=null)addRenderableWidget(Button.builder(Component.translatable("hosting.veiled.versions"),ignored -> {
+                catalogue.nextVersion(entry);rebuildWidgets();
+            }).bounds(width-100,y,88,20).build()).active=catalogue.versions(entry).size()>1;
             y += 42;
         }
         addRenderableWidget(Button.builder(Component.literal("<"), ignored -> { page = Math.max(0, page - 1); rebuildWidgets(); })
@@ -70,9 +76,10 @@ public final class PublishedCartographyBrowser extends ReferencePanel {
     }
     @Override public void extractBackground(GuiGraphicsExtractor g, int x, int y, float delta) {}
     @Override public void extractRenderState(GuiGraphicsExtractor g, int x, int y, float delta) {
-        if (document != null) { document.extractRenderState(g, x, y, delta); return; }
+        if (document != null) { document.extractRenderState(g, x, y, delta);
+            if(!selectedVersion.isEmpty())g.text(font,Component.literal(selectedVersion),12,12,0xFFFFFFFF,false);return; }
         super.extractRenderState(g, x, y, delta);
-        var entries = ClientCartographyCatalogueState.entries().stream().filter(e -> e.displayName().toLowerCase(Locale.ROOT).contains(query.toLowerCase(Locale.ROOT))).toList();
+        var entries = catalogue.rows(query);
         int top = 64;
         for (var e : entries.stream().skip((long) page * pageSize()).limit(pageSize()).toList()) {
             var text = Component.translatable(e.document() == null ? "screen.veiled.catalogue.no_preview" : !e.compatible()

@@ -16,6 +16,7 @@ public final class MapPackageInstaller implements AutoCloseable {
     private final Path packages;
     private final InstalledPackageRegistry registry;
     private final HttpClient http;
+    private final net.methanium.veiled.hosting.catalogue.PublishedCatalogue catalogue;
 
     public MapPackageInstaller(URI origin, Path packages, InstalledPackageRegistry registry) {
         if (!("http".equals(origin.getScheme()) || "https".equals(origin.getScheme())) || origin.getHost() == null || origin.getUserInfo() != null
@@ -25,6 +26,7 @@ public final class MapPackageInstaller implements AutoCloseable {
         this.origin = origin;
         this.packages = packages;
         this.registry = registry;
+        catalogue = new net.methanium.veiled.hosting.catalogue.PublishedCatalogue(origin);
         http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NEVER).build();
     }
 
@@ -34,19 +36,39 @@ public final class MapPackageInstaller implements AutoCloseable {
     }
     public InstalledMapSelection install(MapRelease release,MapCompatibility expected,BooleanSupplier cancelled,
             LongConsumer progress,java.util.function.Consumer<PackageWorkPhase> phase) throws IOException,InterruptedException {
-        if (!release.compatibility().equals(expected)) throw new IOException("Incompatible release");
-        Files.createDirectories(packages);
-        try (var guard=PackageSourceLocks.exclusive(packages.resolve(".install.lock"))) {
-            try (var children=Files.list(packages)) {
-                for (Path abandoned : children.filter(path -> path.getFileName().toString().startsWith(".install-")).toList()) FileTreeOps.deleteTree(abandoned);
-            }
-            return installLocked(release,expected,cancelled,progress,phase);
+        try(var prepared=prepare(release,expected,cancelled,progress,phase)) {
+            if(cancelled.getAsBoolean())throw new java.util.concurrent.CancellationException();
+            phase.accept(PackageWorkPhase.PROMOTING_CACHE);registry.commit(prepared.root(),release,expected);return release.selection();
         }
     }
-    private InstalledMapSelection installLocked(MapRelease release,MapCompatibility expected,BooleanSupplier cancelled,
+    public PreparedPackage prepare(MapRelease release,MapCompatibility expected,BooleanSupplier cancelled,
             LongConsumer progress,java.util.function.Consumer<PackageWorkPhase> phase) throws IOException,InterruptedException {
-        if (Files.getFileStore(packages).getUsableSpace() < release.archiveBytes()) throw new IOException("Insufficient disk space");
+        if (!release.compatibility().equals(expected)) throw new IncompatibleReleaseException();
+        Files.createDirectories(packages);
+        try (var cancellation=java.util.concurrent.Executors.newSingleThreadScheduledExecutor(
+                Thread.ofPlatform().daemon().name("Veiled-Install-Cancellation").factory());
+                var guard=PackageSourceLocks.exclusive(packages.resolve(".install.lock"))) {
+            cancellation.scheduleAtFixedRate(() -> {if(cancelled.getAsBoolean())close();},0,100,java.util.concurrent.TimeUnit.MILLISECONDS);
+            if(cancelled.getAsBoolean())throw new java.util.concurrent.CancellationException();
+            registry.reconcileRepairs();
+            reconcileStaging(packages);
+            try {return prepareLocked(release,expected,cancelled,progress,phase);}
+            catch(IOException failure) {
+                if(cancelled.getAsBoolean())throw new java.util.concurrent.CancellationException();
+                throw failure;
+            }
+        }
+    }
+    private PreparedPackage prepareLocked(MapRelease release,MapCompatibility expected,BooleanSupplier cancelled,
+            LongConsumer progress,java.util.function.Consumer<PackageWorkPhase> phase) throws IOException,InterruptedException {
+        catalogue.authenticate(release);
+        var family=catalogue.family(release);
+        var indexed=family.releases().stream().filter(v -> v.release().equals(release)).findFirst().orElseThrow();
+        StorageBudget.require(Files.getFileStore(packages).getUsableSpace(),StorageBudget.requiredBeforeDownload(
+            release.archiveBytes(),indexed.expandedBytes(),StorageBudget.RESERVE_BYTES));
         Path work = Files.createTempDirectory(packages, ".install-");
+        var ownership=PackageSourceLocks.exclusive(PreparedPackage.lockPath(work));
+        boolean prepared=false;
         try {
             Path archive = work.resolve("download.part");
             Path staging = Files.createDirectory(work.resolve("payload"));
@@ -89,15 +111,38 @@ public final class MapPackageInstaller implements AutoCloseable {
                     throw failure;
                 } finally { guard.shutdownNow(); }
             }
+            if(PackageArchive.expandedBytes(archive,PackageLimits.DEFAULT)!=indexed.expandedBytes())throw new IOException("Indexed expansion size differs from authenticated archive plan");
+            StorageBudget.require(Files.getFileStore(packages).getUsableSpace(),Math.addExact(indexed.expandedBytes(),StorageBudget.RESERVE_BYTES));
             PackageArchive.extract(archive, staging, release, PackageLimits.DEFAULT, cancelled,phase);
             if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException("Installation cancelled");
-            phase.accept(PackageWorkPhase.PROMOTING_CACHE);
-            registry.commit(staging, release, expected);
-            return release.selection();
+            phase.accept(PackageWorkPhase.VALIDATING_CONTENT);
+            MapPackageValidator.validate(staging,release,expected);
+            registry.rememberProvenance(family,release);
+            prepared=true;
+            return new PreparedPackage(work,release,ownership);
         } finally {
-            FileTreeOps.deleteTree(work);
+            if(!prepared) {
+                try {FileTreeOps.deleteTree(work);}
+                finally {ownership.close();Files.deleteIfExists(PreparedPackage.lockPath(work));}
+            }
         }
     }
 
-    @Override public void close() { http.shutdownNow(); }
+    /** The installation lock is held and every repair journal has reconciled before this runs. */
+    static void reconcileStaging(Path packages) throws IOException {
+        try(var paths=Files.list(packages)) {
+            for(var work:paths.filter(path -> path.getFileName().toString().matches("\\.install-[a-zA-Z0-9_-]+")).limit(64).toList()) {
+                if(Files.isSymbolicLink(work))throw new IOException("Symlink in installation staging");
+                try(var ownership=PackageSourceLocks.exclusive(PreparedPackage.lockPath(work))) {
+                    FileTreeOps.deleteTree(work);
+                } catch(PackageInUseException active) {continue;}
+                Files.deleteIfExists(PreparedPackage.lockPath(work));
+            }
+        }
+    }
+
+    @Override public void close() { catalogue.close(); http.shutdownNow(); }
+    public static final class IncompatibleReleaseException extends IOException {
+        public IncompatibleReleaseException(){super("Incompatible release");}
+    }
 }

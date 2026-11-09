@@ -15,7 +15,13 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
     private final PublishedCartographyBrowser catalogue = new PublishedCartographyBrowser(this);
     private net.methanium.veiled.network.view.SetupCapabilities capabilities;
     private Button admissions;
+    private net.methanium.veiled.client.voice.RoomVoiceFooter voiceFooter;
     public PrivateRoomScreen() { super(Component.translatable("screen.veiled.private_room")); }
+    public net.methanium.veiled.debug.client.DiagnosticWorkload workload() {
+        return maps ? net.methanium.veiled.debug.client.DiagnosticWorkload.MAP_CATALOGUE
+            : book.lettersVisible() ? net.methanium.veiled.debug.client.DiagnosticWorkload.LETTERS
+            : net.methanium.veiled.debug.client.DiagnosticWorkload.ROLE_BOOK;
+    }
     void showBook() { if (maps) catalogue.leave(); maps = false; if (width > 0) rebuildWidgets(); }
     public void showMaps() { maps = true; if (width > 0) rebuildWidgets(); }
     void openTerm(String id) { showBook(); book.openTerm(id); }
@@ -23,7 +29,7 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
     @Override protected void init() {
         var room = ClientRoomState.view();
         capabilities = room == null ? null : room.capabilities();
-        book.inputBottom(height - 64); catalogue.inputBottom(height - 64);
+        book.inputBottom(height - 92); catalogue.inputBottom(height - 92);
         if (!maps) { book.init(width, height); addWidget(book); }
         else { catalogue.init(width, height); addWidget(catalogue); }
         int count = capabilities != null && capabilities.editSetup() ? 5 : 4;
@@ -41,11 +47,13 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
                 minecraft.gui.setScreen(RoomNavigation.child(new net.methanium.veiled.client.hosting.HostControlsScreen(this,host))))
                 .bounds(Math.max(8,width-208),height-46,200,20).build());
         } else admissions=null;
+        voiceFooter=net.methanium.veiled.client.voice.RoomVoiceFooter.add(this,width,height-88,this::addRenderableWidget);
     }
     private void button(String key, int x, int y, int width, Runnable action) {
         addRenderableWidget(Button.builder(Component.translatable(key), ignored -> action.run()).bounds(x, y, width, 20).build());
     }
     @Override public void tick() {
+        if(voiceFooter!=null)voiceFooter.tick();
         var room = ClientRoomState.view();
         if (room != null && !room.capabilities().equals(capabilities)) rebuildWidgets();
         var host=net.methanium.veiled.client.hosting.PrivateHosting.host();
@@ -57,8 +65,6 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
         else catalogue.tick();
     }
     @Override public void extractBackground(GuiGraphicsExtractor g, int x, int y, float delta) {
-        net.methanium.veiled.client.panorama.PanoramaBackgroundRenderer.extract(g,width,height,
-            net.methanium.veiled.client.panorama.ClientPanoramas.roomReference(),0,0);
         g.fill(0,0,width,height,0x50000000);
         if (!maps) book.extractBackground(g, x, y, delta);
     }
@@ -68,16 +74,20 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
         if(net.methanium.veiled.client.hosting.ClientHostedMapProgress.active()){
             g.fill(0,0,width,20,0xB0000000);g.text(font,net.methanium.veiled.client.hosting.ClientHostedMapProgress.label(),8,6,0xFFFFFFFF,false);
         }
-        g.fill(0, height - 64, width, height, 0xFF161B22);
+        g.fill(0, height - 92, width, height, 0xFF161B22);
         var host=net.methanium.veiled.client.hosting.PrivateHosting.host();
         if (host!=null && host.internetDisconnected()) g.text(font,Component.translatable("hosting.veiled.sharing_disconnected"),8,height-60,0xFFFF7777,false);
+        else {
+            var room=ClientRoomState.view();
+            if(room!=null && !room.startStatus().reasonKeys().isEmpty())g.text(font,
+                Component.translatable(room.startStatus().reasonKeys().getFirst()),8,height-60,0xFFCCCCCC,false);
+        }
         var voice = ClientVoiceStatusBridge.local();
         g.text(font, Component.translatable("screen.veiled.room.voice." + (!voice.connected() ? "disconnected"
             : voice.disabled() ? "disabled" : voice.muted() ? "muted" : voice.talking() ? "talking" : "connected")), 8, height - 43, 0xFFFFFFFF, false);
         super.extractRenderState(g, x, y, delta);
     }
     @Override public boolean keyPressed(KeyEvent event) {
-        if (RoomNavigation.shortcut(event)) return true;
         if (event.key() == com.mojang.blaze3d.platform.InputConstants.KEY_ESCAPE) { onClose(); return true; }
         return super.keyPressed(event);
     }

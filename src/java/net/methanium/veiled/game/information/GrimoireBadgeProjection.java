@@ -13,6 +13,7 @@ record GrimoireBadgeProjection(UUID player, UUID sourceAbilityInstanceId, String
         var badges = new ArrayList<GrimoireBadgeProjection>();
         for (var actor : session.playersBySeat()) {
             for (var ability : actor.abilities()) {
+                if (ability.nature() == net.methanium.veiled.game.ability.AbilityNature.APPARENT) continue;
                 var target = session.actions().selectedTarget(actor.id(), ability.instanceId());
                 if (target == null) continue;
                 String id = ability.definition().id();
@@ -71,7 +72,6 @@ record GrimoireBadgeProjection(UUID player, UUID sourceAbilityInstanceId, String
     }
 
     static List<UUID> targets(GameSession session, String abilityId, AbilityTarget target) {
-        if (abilityId.equals("lunatic_fake_kill")) return List.of();
         var players = target.explicitPlayers();
         if (!abilityId.equals("cartographer_info")) return players;
         if (players.size() != 2) return List.of();

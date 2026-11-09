@@ -4,13 +4,13 @@ import path from 'node:path';
 
 const directory = process.argv[2];
 const escaped = JSON.parse(fs.readFileSync(path.join(directory, 'escaped.json'), 'utf8'));
-assert.equal(escaped.schema_version, 1);
+assert.equal(escaped.schema_version, 2);
 assert.equal(escaped.kind, 'MANUAL');
 assert.equal(escaped.failure, null);
 assert.equal(escaped.context.release, 'quote:" backslash:\\ newline:  tab:  control: ');
 assert.equal(escaped.context.gpu_name, 'Unicode Ω 中 🧪 lone:\ud800');
 assert.equal(escaped.context.build, '\u2028\u2029');
-assert.deepEqual(escaped.application_frames, [{ start_offset_nanos: -25, interval_nanos: 25 }]);
+assert.deepEqual(escaped.application_frames, [{ start_offset_nanos: -25, interval_nanos: 25, workload: 'WORLD' }]);
 // The work_spans spelling distinguishes wall duration from CPU execution time.
 assert.deepEqual(escaped.work_spans, [{ stage: 'VOICE_CAPTURE', start_offset_nanos: -15, wall_duration_nanos: 7, work_units: 4 }]);
 assert.equal(Object.hasOwn(escaped, 'cpu_spans'), false);

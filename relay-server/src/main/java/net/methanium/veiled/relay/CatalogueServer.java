@@ -11,13 +11,15 @@ import io.netty.handler.codec.http.*;
 import io.netty.handler.timeout.ReadTimeoutHandler;
 import io.netty.handler.timeout.WriteTimeoutHandler;
 import io.netty.util.concurrent.GlobalEventExecutor;
+import io.netty.util.AttributeKey;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import net.methanium.veiled.hosting.catalogue.*;
 
-public final class CatalogueServer implements AutoCloseable {
+public final class CatalogueServer implements ManagedService {
+    private static final AttributeKey<Boolean> RESPONSE_STARTED=AttributeKey.valueOf("response_started");
     private final EventLoopGroup accept = new NioEventLoopGroup(1);
     private final EventLoopGroup io = new NioEventLoopGroup(2);
     private final ChannelGroup channels = new DefaultChannelGroup(GlobalEventExecutor.INSTANCE);
@@ -25,6 +27,11 @@ public final class CatalogueServer implements AutoCloseable {
     private final Semaphore connections;
     private final Channel listener;
     private final AtomicBoolean closed = new AtomicBoolean();
+    private final CompletableFuture<Void> termination=new CompletableFuture<>();
+    private volatile java.util.function.BooleanSupplier serviceReady=this::ready;
+    private volatile java.util.function.Supplier<java.util.Map<String,Object>> serviceDetails=java.util.Map::of;
+    public void serviceReady(java.util.function.BooleanSupplier ready) { serviceReady=ready; }
+    public void serviceDetails(java.util.function.Supplier<java.util.Map<String,Object>> details) { serviceDetails=details; }
 
     public CatalogueServer(RelayConfiguration config) throws Exception {
         content = new ThreadPoolExecutor(config.contentWorkers(), config.contentWorkers(), 0, TimeUnit.SECONDS,
@@ -32,6 +39,7 @@ public final class CatalogueServer implements AutoCloseable {
         connections = new Semaphore(config.contentWorkers() + config.contentQueue());
         try {
             var store = new CatalogueStore(config.catalogueRoot());
+            store.releases(); store.families();
             listener = new ServerBootstrap().group(accept, io).channel(NioServerSocketChannel.class)
                 .childOption(ChannelOption.WRITE_BUFFER_WATER_MARK, new WriteBufferWaterMark(32 * 1024, 128 * 1024))
                 .childHandler(new ChannelInitializer<SocketChannel>() {
@@ -44,6 +52,7 @@ public final class CatalogueServer implements AutoCloseable {
                     }
                 }).bind(config.bindAddress(), config.port()).sync().channel();
             channels.add(listener);
+            listener.closeFuture().addListener(ignored -> { if (!closed.get()) termination.completeExceptionally(new IllegalStateException("Catalogue listener stopped")); });
         } catch (Exception failure) {
             close();
             throw failure;
@@ -63,14 +72,22 @@ public final class CatalogueServer implements AutoCloseable {
                 return;
             }
             requested = true;
+            boolean management=request.uri().equals("/ready");
+            if (management) {
+                if (!(ctx.channel().remoteAddress() instanceof java.net.InetSocketAddress address) || !address.getAddress().isLoopbackAddress()) { reply(ctx,HttpResponseStatus.NOT_FOUND,new byte[0],"text/plain"); return; }
+            }
             ctx.pipeline().remove(ReadTimeoutHandler.class);
             String uri = request.uri();
             String etag = request.headers().get(HttpHeaderNames.IF_NONE_MATCH);
             ctx.channel().config().setAutoRead(false);
             try {
                 content.execute(() -> {
-                    try { serve(ctx, store, uri, etag); }
-                    catch (Exception failure) { ctx.close(); }
+                    try { if (management) serveReadiness(ctx,store); else serve(ctx, store, uri, etag); }
+                    catch (IllegalArgumentException failure) { if (!Boolean.TRUE.equals(ctx.channel().attr(RESPONSE_STARTED).get())) reply(ctx,HttpResponseStatus.BAD_REQUEST,"invalid_request".getBytes(StandardCharsets.UTF_8),"text/plain"); else ctx.close(); }
+                    catch (Exception failure) {
+                        System.err.println("Catalogue request failed: "+failure.getClass().getSimpleName());
+                        if (!Boolean.TRUE.equals(ctx.channel().attr(RESPONSE_STARTED).get())) reply(ctx,HttpResponseStatus.INTERNAL_SERVER_ERROR,"catalogue_unavailable".getBytes(StandardCharsets.UTF_8),"text/plain"); else ctx.close();
+                    }
                 });
             } catch (RejectedExecutionException overloaded) {
                 reply(ctx, HttpResponseStatus.SERVICE_UNAVAILABLE, new byte[0], "text/plain");
@@ -80,8 +97,23 @@ public final class CatalogueServer implements AutoCloseable {
         @Override public void exceptionCaught(ChannelHandlerContext ctx, Throwable failure) { ctx.close(); }
     }
 
+    private void serveReadiness(ChannelHandlerContext ctx,CatalogueStore store) {
+        try { store.releases(); store.families(); }
+        catch (Exception failure) { termination.completeExceptionally(new IllegalStateException("Active catalogue snapshot is unreadable",failure)); }
+        boolean ready=serviceReady.getAsBoolean();
+        var details=new java.util.LinkedHashMap<String,Object>(serviceDetails.get()); details.put("ready",ready);
+        byte[] body=StrictJson.GSON.toJson(details).getBytes(StandardCharsets.UTF_8);
+        ctx.channel().attr(RESPONSE_STARTED).set(true);
+        var response=new DefaultFullHttpResponse(HttpVersion.HTTP_1_1,ready?HttpResponseStatus.OK:HttpResponseStatus.SERVICE_UNAVAILABLE,Unpooled.wrappedBuffer(body));
+        response.headers().set(HttpHeaderNames.CACHE_CONTROL,"no-store").set(HttpHeaderNames.CONTENT_TYPE,"application/json").set(HttpHeaderNames.CONTENT_LENGTH,body.length).set(HttpHeaderNames.CONNECTION,"close");
+        ctx.writeAndFlush(response).addListener(ChannelFutureListener.CLOSE);
+    }
+
     private static void serve(ChannelHandlerContext ctx, CatalogueStore store, String uri, String suppliedEtag) throws Exception {
         var query = new QueryStringDecoder(uri);
+        if(query.path().equals("/v3/map-families") && query.parameters().isEmpty()) {
+            reply(ctx,HttpResponseStatus.OK,StrictJson.GSON.toJson(MapFamilyJson.encode(store.families())).getBytes(StandardCharsets.UTF_8),"application/json");return;
+        }
         if (query.path().equals("/v1/maps") || query.path().equals("/v2/maps")) {
             if (!query.parameters().isEmpty()) {
                 // Profiles are explicit full compatibility records, not display mod versions.
@@ -126,6 +158,7 @@ public final class CatalogueServer implements AutoCloseable {
             return;
         }
         var headers = new DefaultHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.OK);
+        ctx.channel().attr(RESPONSE_STARTED).set(true);
         headers.headers().set(HttpHeaderNames.CONTENT_LENGTH, Files.size(file));
         headers.headers().set(HttpHeaderNames.CONTENT_TYPE, parts[2].equals("map-releases") ? "application/json" : "application/octet-stream");
         headers.headers().set(HttpHeaderNames.ETAG, etag);
@@ -145,6 +178,7 @@ public final class CatalogueServer implements AutoCloseable {
     }
 
     private static void reply(ChannelHandlerContext ctx, HttpResponseStatus status, byte[] bytes, String type) {
+        ctx.channel().attr(RESPONSE_STARTED).set(true);
         var response = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, status, Unpooled.wrappedBuffer(bytes));
         response.headers().set(HttpHeaderNames.CONTENT_LENGTH, bytes.length).set(HttpHeaderNames.CONTENT_TYPE, type)
             .set(HttpHeaderNames.CONNECTION, "close");
@@ -157,5 +191,8 @@ public final class CatalogueServer implements AutoCloseable {
         accept.shutdownGracefully(0, 5, TimeUnit.SECONDS).awaitUninterruptibly();
         io.shutdownGracefully(0, 5, TimeUnit.SECONDS).awaitUninterruptibly();
         content.shutdownNow();
+        termination.complete(null);
     }
+    @Override public CompletionStage<Void> termination() { return termination; }
+    @Override public boolean ready() { return !closed.get() && !termination.isDone() && listener!=null && listener.isActive(); }
 }

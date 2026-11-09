@@ -25,6 +25,8 @@ public final class RuleResolutionCoordinator {
     }
     public void cancelPendingResolutions() { pendingEffects.clear(); }
     public void abandonForGameEnd() {
+        session.nightContinuations().clear();
+        session.nightResponses().clear();
         abandoned = true;
         eventBatches.clear();
         pendingEffects.clear();
@@ -161,6 +163,13 @@ public final class RuleResolutionCoordinator {
                     var pending = pendingEffects.removeFirst();
                     enqueueBatch(session.effects().apply(pending.results(), pending.cause()).producedEvents());
                     continue;
+                }
+                var continuations = session.nightContinuations().takeReadyPromptBatch();
+                if (!continuations.isEmpty()) {
+                    session.prompts().openBatch(continuations);
+                    status = ResolutionStatus.WAITING_FOR_PROMPT;
+                    session.views().publishAll();
+                    return;
                 }
                 status = ResolutionStatus.STABLE;
                 break;

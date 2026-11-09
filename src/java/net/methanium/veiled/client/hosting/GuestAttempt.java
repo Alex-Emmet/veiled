@@ -15,6 +15,7 @@ import static net.methanium.veiled.hosting.protocol.RelayMessages.*;
 public final class GuestAttempt implements AutoCloseable {
     private final OwnedResources resources=new OwnedResources();
     private final ExecutorService acceptor=Executors.newVirtualThreadPerTaskExecutor();
+    private final ScheduledExecutorService deadlines=Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("Veiled-Guest-Deadlines").factory());
     private final AtomicReference<Connection> connection=new AtomicReference<>();
     private final AtomicReference<RelayClientVoiceSocket> voiceSocket=new AtomicReference<>();
     private final SessionDescriptor expected;
@@ -32,7 +33,7 @@ public final class GuestAttempt implements AutoCloseable {
     public boolean handedOff() { return handedOff; }
     public void handOff() { if (closed.get()) throw new IllegalStateException("Join cancelled"); handedOff=true; }
     public void openRelay(HostingConfiguration config,JoinCode code) throws Exception {
-        var control=resources.own(new RelayControl(config.relayHost(),config.relayControlPort(),frame -> close(),this::close));
+        var control=resources.own(new RelayControl(config.relayHost(),config.relayControlPort(),config.relayTls(),resources,frame -> close(),this::close));
         control.send(GUEST,out -> HostingProtocol.text(out,HostingProtocol.RELAY,128));
         var id=new AttemptId(UUID.randomUUID());
         var response=control.request(JOIN,GRANTED,out -> {
@@ -45,7 +46,7 @@ public final class GuestAttempt implements AutoCloseable {
         voice=resources.own(new VoiceDatagrams(grant,new InetSocketAddress(config.relayHost(),config.relayVoicePort()),bytes -> {
             var active=voiceSocket.get(); if (active!=null) active.received(bytes);
         }));
-        var data=resources.own(TcpClient.connect(config.relayHost(),config.relayDataPort()));
+        var data=TcpClient.connect(config.relayHost(),config.relayDataPort(),config.relayTls(),resources);
         HostingProtocol.writeFrame(data.getOutputStream(),ATTACH,HostingProtocol.encode(out -> {
             out.writeByte(TicketPurpose.GUEST_GAME_ATTACH.ordinal()); HostingProtocol.text(out,ticket.wireValue(),43);
         }));
@@ -55,7 +56,7 @@ public final class GuestAttempt implements AutoCloseable {
         acceptor.execute(() -> {
             try {
                 var minecraft=resources.own(listener.accept()); listener.close();
-                var pipe=resources.own(new SocketPipe(minecraft,data,this::close)); pipe.start();
+                var pipe=resources.own(new SocketPipe(minecraft,data,this::close,deadlines,acceptor)); pipe.start();
             } catch (IOException | RuntimeException failure) { close(); }
         });
     }
@@ -80,6 +81,6 @@ public final class GuestAttempt implements AutoCloseable {
         if (active!=null && active.isConnected()) active.disconnect(net.minecraft.network.chat.Component.translatable("hosting.veiled.stopped"));
         try { resources.close(); }
         catch (RuntimeException failure) { net.methanium.veiled.Veiled.LOGGER.warn("Private join cleanup failed",failure); }
-        finally { acceptor.shutdownNow(); voiceSocket.set(null); voice=null; }
+        finally { deadlines.shutdownNow(); acceptor.shutdownNow(); voiceSocket.set(null); voice=null; }
     }
 }

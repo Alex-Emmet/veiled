@@ -39,6 +39,7 @@ public final class AbilityExecutor {
     }
 
     public boolean canTrigger(GamePlayer actor, AbilityInstance ability, GameEvent event) {
+        if (ability.nature() == net.methanium.veiled.game.ability.AbilityNature.APPARENT) return false;
         if (!net.methanium.veiled.game.role.synergy.RoleCapabilities.teamAllows(actor, ability)) return false;
         if (net.methanium.veiled.game.core.CoreProposedCommitments.replacedNightAttack(session, actor, ability)) return false;
         AbilityDefinition definition = ability.definition();
@@ -57,6 +58,8 @@ public final class AbilityExecutor {
             AbilityInstance lockedAbility, Integer selectedRound, TargetSpec selectionSpec) {
         GamePlayer actor = session.player(intent.actorId());
         AbilityInstance ability = lockedAbility == null ? session.findAbility(actor, intent.abilityInstanceId()) : lockedAbility;
+        if (ability.nature() == net.methanium.veiled.game.ability.AbilityNature.APPARENT)
+            return new AbilityResolution(ability, intent, new ResolutionAccumulator(), true);
         AbilityDefinition definition = ability.definition();
 
         boolean paidAtSelection = definition.consumptionTiming() == ConsumptionTiming.ON_SELECTION

@@ -31,6 +31,7 @@ public final class PrivateHosting {
     private PrivateHosting() {}
     public static void register() {
         configuration=HostingConfiguration.load();
+        ClientLifecycleEvents.CLIENT_STARTED.register(client -> net.methanium.veiled.client.hosting.minecraft.Minecraft263HostingAdapter.recoverSaves());
         net.methanium.veiled.hosting.HostCompatibility.current(java.util.List.of("minecraft:overworld"));
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(
             net.methanium.veiled.client.hosting.minecraft.Minecraft263HostingAdapter::stopped);
@@ -79,8 +80,13 @@ public final class PrivateHosting {
     public static HostController host() { return host; }
     public static boolean busy() { return guest!=null && !guest.closed() || host!=null && host.state()!=HostController.State.CLOSED && host.state()!=HostController.State.FAILED; }
     public static void startHost(net.methanium.veiled.hosting.catalogue.MapRelease release,SharingMode mode,AdmissionPolicy policy,Screen parent) {
+        startHost(new net.methanium.veiled.hosting.HostLaunchRequest(java.util.UUID.randomUUID(),
+            net.methanium.veiled.hosting.HostLaunchRequest.LaunchMode.HOST_SELECTED, release,
+            net.methanium.veiled.hosting.HostLaunchRequest.OverridePolicy.PRESERVE), mode, policy, parent);
+    }
+    public static void startHost(net.methanium.veiled.hosting.HostLaunchRequest request,SharingMode mode,AdmissionPolicy policy,Screen parent) {
         if (busy() || !Minecraft.getInstance().allowsMultiplayer()) return;
-        host=new HostController(release,mode,policy,parent); host.start();
+        host=new HostController(request,mode,policy,parent); host.start();
     }
     public static CompletableFuture<Optional<SessionDescriptor>> lookup(JoinCode code) {
         return NETWORK.supply(() -> RelayDirectoryClient.lookup(configuration(),code));
@@ -88,9 +94,11 @@ public final class PrivateHosting {
     public static void join(Screen parent,JoinCode code,SessionDescriptor expected,InetSocketAddress direct,BooleanSupplier current) {
         if (busy() || !Minecraft.getInstance().allowsMultiplayer()) return;
         var attempt=new GuestAttempt(expected,direct==null?JoinRoute.RELAY:JoinRoute.DIRECT_LAN); guest=attempt;
+        var owner=net.methanium.veiled.client.ClientRoomSession.begin(attempt);
         NETWORK.run(() -> { if (direct==null) attempt.openRelay(configuration(),code); else attempt.direct(direct); })
             .whenComplete((ignored,failure) -> Minecraft.getInstance().execute(() -> {
-                if (failure!=null || !current.getAsBoolean() || attempt.closed() || guest!=attempt) {
+                if (failure!=null || !current.getAsBoolean() || attempt.closed() || guest!=attempt
+                        || !net.methanium.veiled.client.ClientRoomSession.ownsAttempt(owner,attempt)) {
                     attempt.close();
                     if (failure!=null && current.getAsBoolean()) Minecraft.getInstance().gui.setScreen(new DisconnectedScreen(parent,Component.translatable("connect.failed"),Component.translatable("hosting.veiled.join_failed")));
                     return;
@@ -98,6 +106,9 @@ public final class PrivateHosting {
                 attempt.handOff(); VeiledServerConnection.joinEndpoint(parent,expected.hostDisplayName(),attempt.endpoint());
             }));
     }
-    public static void bind(Connection connection) { GuestAttempt attempt=guest; if (attempt!=null) attempt.bind(connection); }
+    public static void bind(Connection connection) {
+        net.methanium.veiled.client.ClientRoomSession.bind(connection);
+        GuestAttempt attempt=guest; if (attempt!=null) attempt.bind(connection);
+    }
     public static void disconnected(Connection connection) { GuestAttempt attempt=guest; if (attempt!=null && attempt.owns(connection)) attempt.disconnected(connection); }
 }

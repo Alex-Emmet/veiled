@@ -41,14 +41,18 @@ public final class ClientLetterPresentationStore {
         }
         var newlyAdded = new ArrayList<String>();
         for (var model : models) {
+            boolean rules = model.kind() == LetterKind.RULES || model.kind() == LetterKind.RESULT_RULES;
             var state = states.get(model.id());
             if (state == null) {
-                state = new LetterPresentationState(false);
+                state = new LetterPresentationState(rules);
                 states.put(model.id(), state);
-                newlyAdded.add(model.id());
-                openOrder.add(model.id());
+                if (!state.closed) {
+                    newlyAdded.add(model.id());
+                    openOrder.add(model.id());
+                }
             }
             state.observe(model);
+            if (rules) state.markRead();
         }
         return List.copyOf(newlyAdded);
     }

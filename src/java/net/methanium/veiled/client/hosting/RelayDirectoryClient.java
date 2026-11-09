@@ -11,7 +11,8 @@ public final class RelayDirectoryClient {
     private RelayDirectoryClient() {}
     public static Optional<SessionDescriptor> lookup(HostingConfiguration config,JoinCode code) throws Exception {
         if (!config.relayConfigured()) return Optional.empty();
-        try (var control=new RelayControl(config.relayHost(),config.relayControlPort(),frame -> {},() -> {})) {
+        try (var resources=new net.methanium.veiled.hosting.transport.OwnedResources();
+                var control=new RelayControl(config.relayHost(),config.relayControlPort(),config.relayTls(),resources,frame -> {},() -> {})) {
             control.send(GUEST,out -> HostingProtocol.text(out,HostingProtocol.RELAY,128));
             var reply=control.request(LOOKUP,FOUND,out -> HostingProtocol.text(out,code.value(),4)); var in=reply.input();
             if (!in.readBoolean()) { HostingProtocol.end(in); return Optional.empty(); }

@@ -18,6 +18,11 @@ public final class RoleService {
     public net.methanium.veiled.game.event.GameEvent.RoleChanged transform(UUID playerId, RoleDefinition newRole,
             RoleDefinition selfAppearance) {
         var player = session.player(playerId);
+        var lunaticObserver = newRole.id().equals("lunatic") ? session.playersBySeat().stream()
+            .filter(candidate -> !candidate.id().equals(playerId) && candidate.role() != null
+                && candidate.role().definition().archetype() == RoleArchetype.INSTIGATOR)
+            .findFirst().orElseThrow(() -> new IllegalArgumentException("Lunatic transformation requires an assigned Instigator observer")) : null;
+        session.lunaticObservations().roleLeaving(playerId, false);
         for (AbilityInstance ability : player.abilities()) session.actions().invalidateAbility(ability.instanceId());
         String previous = player.role().definition().id();
         player.role().setCurrentDefinition(newRole);
@@ -31,6 +36,7 @@ public final class RoleService {
             session.newAbilityInstance(player, session.content().ability(abilityId)));
         if (selfAppearance != null && newRole.id().equals("lunatic")) session.selectedRoles().presentLunatic(player, selfAppearance.id());
         else newRole.setupHook().onTransformInto(session, player, player.role());
+        if (lunaticObserver != null) session.lunaticObservations().bindDirect(session.lunaticObservations().start(player), lunaticObserver.id());
         session.selectedRoles().expireGrants();
         net.methanium.veiled.game.core.CoreProposedCommitments.refreshPermissions(session);
         session.selectedRoles().refreshIdentityKnowledge();

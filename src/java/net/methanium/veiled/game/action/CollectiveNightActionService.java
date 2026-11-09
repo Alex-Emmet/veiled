@@ -83,12 +83,14 @@ public final class CollectiveNightActionService {
         if (!TargetSpecValidator.valid(session, session.player(participant), HYDRA_TARGETS, target))
             throw new GameRuleException("INVALID_TARGET");
         decisions.put(instanceId, new CollectiveDecision(instanceId, participant, decision.source(), target, false));
+        if (!java.util.Objects.equals(decision.target(), target)) session.nightResponses().contentChanged(participant);
         session.audit("hydra_collective_select", participant + ":" + instanceId + ":" + target);
     }
 
     public void clear(UUID participant, UUID instanceId) {
         CollectiveDecision decision = editable(participant, instanceId);
         decisions.put(instanceId, new CollectiveDecision(instanceId, participant, decision.source(), null, false));
+        if (decision.target() != null || decision.forcedSkip()) session.nightResponses().contentChanged(participant);
         session.audit("hydra_collective_clear", participant + ":" + instanceId);
     }
 
@@ -104,7 +106,7 @@ public final class CollectiveNightActionService {
             .findFirst().orElse(NightDecisionState.NOT_APPLICABLE);
     }
 
-    public boolean nightComplete(UUID participant) { return decisionState(participant) != NightDecisionState.UNRESOLVED; }
+    public boolean nightComplete(UUID participant) { return !session.player(participant).alive() || decisionState(participant) != NightDecisionState.UNRESOLVED; }
 
     public boolean selectionLocked(UUID participant) {
         return lockedHydra != null || session.actions().nightSelectionLocked(participant);
@@ -138,6 +140,7 @@ public final class CollectiveNightActionService {
             if (participant != null && !decision.participant().equals(participant)) continue;
             if (decision.target() != null || decision.forcedSkip()) continue;
             entry.setValue(new CollectiveDecision(decision.instanceId(), decision.participant(), decision.source(), null, true));
+            session.nightResponses().contentChanged(decision.participant());
             session.audit("hydra_collective_forced_skip", decision.participant() + ":" + decision.instanceId());
             forced++;
         }
@@ -173,4 +176,29 @@ public final class CollectiveNightActionService {
     }
 
     public Optional<LockedHydraDecision> lockedHydra() { return Optional.ofNullable(lockedHydra); }
+
+    public void retireHolder(UUID holder) {
+        decisions.entrySet().removeIf(entry -> entry.getValue().participant().equals(holder));
+    }
+
+    public void handoff(LockedHydraDecision before, UUID nextHolder, AbilityTarget target) {
+        if (lockedHydra != before || before.round() != session.round()
+                || !HydraRules.isActiveHolder(session, nextHolder)) throw new IllegalStateException("Stale Hydra handoff");
+        var participants = before.participants().stream().map(id -> id.equals(before.hydra()) ? nextHolder : id).distinct().toList();
+        var selections = new LinkedHashMap<>(before.selections());
+        selections.remove(before.hydra());
+        if (target instanceof AbilityTarget.PlayerListTarget list) selections.put(nextHolder, Set.copyOf(list.players()));
+        lockedHydra = new LockedHydraDecision(session.round(), nextHolder, participants, selections);
+        decisions.replaceAll((id, choice) -> new CollectiveDecision(id, choice.participant(), nextHolder, choice.target(), choice.forcedSkip()));
+        var id = UUID.randomUUID();
+        decisions.put(id, new CollectiveDecision(id, nextHolder, nextHolder, target, target == null));
+        session.ledger().abilityDecision(session.factContext(), new AbilityDecisionRecord(nextHolder, id, "hydra_consensus",
+            target == null ? AbilityDecisionRecord.DecisionKind.PASSED : AbilityDecisionRecord.DecisionKind.SELECTED, target));
+        if (target != null) {
+            net.methanium.veiled.game.core.CoreProposedSelectionRules.locked(session, nextHolder, id, "hydra_consensus",
+                net.methanium.veiled.game.ability.AbilityTrigger.ACTIVE_NIGHT, target);
+            session.ledger().causalFact(session.factContext(), new NightTargetCommitmentRecord(session.round(), nextHolder,
+                "hydra_resolve", session.player(nextHolder).effectiveTeam(), target.explicitPlayers()));
+        }
+    }
 }

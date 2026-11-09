@@ -14,7 +14,6 @@ public abstract class VeiledSubScreen extends Screen implements LiveVeiledScreen
 
     @Override
     public boolean keyPressed(KeyEvent event) {
-        if (RoomNavigation.shortcut(event)) return true;
         if (minecraft != null && minecraft.options.keyInventory.matches(event)) {
             goBack();
             return true;
@@ -23,7 +22,7 @@ public abstract class VeiledSubScreen extends Screen implements LiveVeiledScreen
     }
 
     protected final void goBack() {
-        if (minecraft != null) minecraft.gui.setScreen(back);
+        if (minecraft != null) RoomNavigation.back(back);
     }
 
     protected final Screen backScreen() {

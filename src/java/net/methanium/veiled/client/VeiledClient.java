@@ -50,6 +50,7 @@ public final class VeiledClient
         VeiledScreenHooks.register();
         VeiledTitleMenu.register();
         VeiledMenuInput.register();
+        net.methanium.veiled.client.screen.RoomInputRouter.register();
         PauseMenuTweaks.init();
         VeiledHud.register();
         net.methanium.veiled.client.hud.VeiledScreenNotifications.register();
@@ -62,6 +63,9 @@ public final class VeiledClient
         ClientTickEvents.END_CLIENT_TICK.register(ClientUiState::tick);
         ClientTickEvents.END_CLIENT_TICK.register(client -> net.methanium.veiled.client.screen.SetupDashboardModel.tick());
         ClientTickEvents.END_CLIENT_TICK.register(client -> net.methanium.veiled.client.panorama.ClientPanoramas.tick());
+        ClientTickEvents.END_CLIENT_TICK.register(client -> net.methanium.veiled.client.screen.RoomNavigation.reconcile(
+            net.methanium.veiled.debug.client.NavigationReason.RECONCILE));
+        ClientPlayConnectionEvents.INIT.register((handler, client) -> net.methanium.veiled.client.hosting.PrivateHosting.bind(handler.getConnection()));
         net.methanium.veiled.client.panorama.RoomBorderMarkers.register();
         net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents.CLIENT_STOPPING.register(client -> net.methanium.veiled.client.panorama.ClientPanoramas.shutdown());
         net.fabricmc.fabric.api.resource.ResourceManagerHelper.get(net.minecraft.server.packs.PackType.CLIENT_RESOURCES).registerReloadListener(
@@ -74,6 +78,13 @@ public final class VeiledClient
         VeiledHandAnimations.register();
         PointingNomination.register();
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            if (!ClientRoomSession.disconnected(handler.getConnection())) return;
+            clearConnectionState(client);
+        });
+        net.methanium.veiled.client.diagnostics.ClientDiagnostics.registerTickEnd();
+    }
+
+    static void clearConnectionState(net.minecraft.client.Minecraft client) {
             net.methanium.veiled.client.panorama.ClientPanoramas.disconnect();
             net.methanium.veiled.client.panorama.RoomBorderMarkers.clear();
             net.methanium.veiled.client.hosting.ClientHostedMapProgress.clear();
@@ -114,7 +125,5 @@ public final class VeiledClient
             VeiledHandAnimations.clear();
             PointingNomination.clear();
             net.methanium.veiled.debug.MemoryDiagnostics.logJvm("client-disconnect");
-        });
-        net.methanium.veiled.client.diagnostics.ClientDiagnostics.registerTickEnd();
     }
 }

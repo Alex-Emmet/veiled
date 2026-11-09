@@ -17,20 +17,25 @@ public final class PublishedCartographyProtocol {
             if (revision < 0 || pages < 1 || pages > (MAX_ENTRIES + PAGE_SIZE - 1) / PAGE_SIZE || page < 0 || page >= pages || entries.size() > PAGE_SIZE)
                 throw new IllegalArgumentException("Invalid catalogue page");
         }
-        public static final Type<Catalogue> TYPE = new Type<>(Veiled.id("published_cartography_catalogue"));
+        public static final Type<Catalogue> TYPE = new Type<>(Veiled.id("published_cartography_catalogue_v2"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Catalogue> CODEC = StreamCodec.of((b, p) -> {
             b.writeUUID(p.epoch()); b.writeVarLong(p.revision()); b.writeVarInt(p.page()); b.writeVarInt(p.pages()); b.writeVarInt(p.entries().size());
             for (var e : p.entries()) {
                 b.writeUtf(e.id(), 256); b.writeUtf(e.mapId(), 256); b.writeUtf(e.displayName(), 128);
                 b.writeBoolean(e.document() != null); if (e.document() != null) writeKey(b, e.document());
                 b.writeBoolean(e.packageAvailable()); b.writeBoolean(e.compatible()); b.writeBoolean(e.selected()); b.writeBoolean(e.maySelect());
+                b.writeBoolean(e.family()!=null);
+                if(e.family()!=null){b.writeUUID(e.family().catalogueId());b.writeUtf(e.family().publisherId(),128);b.writeUtf(e.family().mapId(),128);}
+                b.writeUtf(e.versionLabel(),128);b.writeVarLong(e.publicationSequence());b.writeBoolean(e.preferred());
             }
         }, b -> {
             UUID epoch = b.readUUID(); long revision = b.readVarLong(); int page = b.readVarInt(), pages = b.readVarInt(), count = b.readVarInt();
             if (count < 0 || count > PAGE_SIZE) throw new IllegalArgumentException("Invalid catalogue row count");
             var entries = new ArrayList<CartographyCatalogueEntry>(count);
             for (int i = 0; i < count; i++) entries.add(new CartographyCatalogueEntry(b.readUtf(256), b.readUtf(256), b.readUtf(128),
-                b.readBoolean() ? readKey(b) : null, b.readBoolean(), b.readBoolean(), b.readBoolean(), b.readBoolean()));
+                b.readBoolean() ? readKey(b) : null, b.readBoolean(), b.readBoolean(), b.readBoolean(), b.readBoolean(),
+                b.readBoolean()?new net.methanium.veiled.hosting.catalogue.MapFamilyKey(b.readUUID(),b.readUtf(128),b.readUtf(128)):null,
+                b.readUtf(128),b.readVarLong(),b.readBoolean()));
             return new Catalogue(epoch, revision, page, pages, entries);
         });
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }

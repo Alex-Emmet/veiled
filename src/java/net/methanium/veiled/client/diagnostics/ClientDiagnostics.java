@@ -40,7 +40,11 @@ public final class ClientDiagnostics {
 
     /** The mode and its revocable permission travel together from observation to send. */
     private record Observation(Authorization token, ClientDiagnosticsSettings settings,
-                               ClientFlightRecorder recorder) { }
+                               ClientFlightRecorder recorder, UiHistory history) {
+        Observation(Authorization token, ClientDiagnosticsSettings settings, ClientFlightRecorder recorder) {
+            this(token, settings, recorder, new UiHistory());
+        }
+    }
 
     private final Path settingsPath;
     private final Path reportDirectory;
@@ -62,6 +66,12 @@ public final class ClientDiagnostics {
     private volatile long framesObserved, eligibleFramesObserved;
     private Object previousLevel;
     private boolean previousEligible;
+    private DiagnosticWorkload previousWorkload = DiagnosticWorkload.INELIGIBLE;
+    private long previousSceneRevision, previousConnectionGeneration;
+    private Observation previousObservation;
+    private final long[] lastSignal = new long[DiagnosticSignal.values().length];
+    private final boolean[] seenSignal = new boolean[DiagnosticSignal.values().length];
+    private int anomalyReports;
     private boolean previousSprinting, previousMoving;
     private String previousPhase = "NO_MATCH", previousScreen = "menu";
     private long tickStarted, lastEnvironmentRefresh;
@@ -109,6 +119,7 @@ public final class ClientDiagnostics {
         });
         ClientLifecycleEvents.CLIENT_STARTED.register(client -> instance.refreshEnvironment(client));
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            if(!net.methanium.veiled.client.ClientRoomSession.currentConnection(handler.getConnection()))return;
             var current = instance;
             if (current != null) {
                 current.observation.recorder().suspend();
@@ -137,6 +148,73 @@ public final class ClientDiagnostics {
 
     public static long start() { return System.nanoTime(); }
 
+    public static final class WorkToken {
+        private final Observation observation;
+        private final long startedNanos;
+        private final net.methanium.veiled.client.ClientRoomSession.Token connection;
+        private WorkToken(Observation observation) {
+            this(observation,net.methanium.veiled.client.ClientRoomSession.token());
+        }
+        private WorkToken(Observation observation,net.methanium.veiled.client.ClientRoomSession.Token connection) {
+            this.observation = observation;
+            startedNanos = System.nanoTime();
+            this.connection = connection;
+        }
+    }
+
+    public static WorkToken beginWork() {
+        var current = instance;
+        if (current == null) return null;
+        var observed = current.observation;
+        return current.collecting(observed) ? new WorkToken(observed) : null;
+    }
+    public static WorkToken beginWork(WorkToken permission) {
+        var current=instance;
+        if(current==null || permission==null || !current.collecting(permission.observation)
+            || !permission.connection.equals(net.methanium.veiled.client.ClientRoomSession.token()))return null;
+        return new WorkToken(permission.observation,permission.connection);
+    }
+
+    public static void finishWork(DiagnosticStage stage, WorkToken work, long units) {
+        var current = instance;
+        if (current == null || work == null || !current.collecting(work.observation)
+                || !work.connection.equals(net.methanium.veiled.client.ClientRoomSession.token())) return;
+        try { work.observation.recorder().span(stage, work.startedNanos, System.nanoTime() - work.startedNanos, units); }
+        catch (RuntimeException | LinkageError ignored) { current.dropped.incrementAndGet(); }
+    }
+
+    public static void navigation(UiMark mark) {
+        var current = instance;
+        if (current == null) return;
+        var observed = current.observation;
+        if (current.collecting(observed)) observed.history().add(mark);
+    }
+
+    public static void signal(DiagnosticSignal signal) { signal(signal, beginWork()); }
+
+    public static void signal(DiagnosticSignal signal, WorkToken work) {
+        var current = instance;
+        if (current == null || work == null || signal == null || !current.collecting(work.observation)
+                || !work.connection.equals(net.methanium.veiled.client.ClientRoomSession.token())) return;
+        long now = System.nanoTime();
+        int index = signal.ordinal();
+        synchronized (current) {
+            // Process-wide budget survives mode changes and repeated screen repairs.
+            if (current.anomalyReports >= 12 || current.seenSignal[index]
+                    && now - current.lastSignal[index] < REPORT_COOLDOWN_NANOS) {
+                current.dropped.incrementAndGet(); return;
+            }
+            current.seenSignal[index] = true;
+            current.lastSignal[index] = now;
+            current.anomalyReports++;
+        }
+        try {
+            current.enqueue(new DiagnosticReport(UUID.randomUUID(), current.session, System.currentTimeMillis(), now,
+                DiagnosticReport.Kind.ANOMALY, null, null, 0, 0, current.currentContext(),
+                work.observation.recorder().snapshot(), signal, work.observation.history().snapshot()), false, work.observation);
+        } catch (RuntimeException | LinkageError ignored) { current.dropped.incrementAndGet(); }
+    }
+
     public static void finish(DiagnosticStage stage, long startedNanos, long actualWorkUnits) {
         var current = instance;
         if (current == null) return;
@@ -156,22 +234,29 @@ public final class ClientDiagnostics {
         long now = System.nanoTime();
         boolean eligible = client.level != null && client.player != null
             && client.getWindow().isFocused() && !client.getWindow().isIconified()
-            && !client.isPaused() && client.gui.screen() == null && client.gui.overlay() == null;
-        if (current.previousLevel != client.level) {
+            && client.gui.overlay() == null
+            && (RoomDiagnosticScene.stable(client) || !client.isPaused() && client.gui.screen() == null);
+        var workload = RoomDiagnosticScene.classify(client.gui.screen());
+        long revision = RoomDiagnosticScene.revision();
+        long connectionGeneration = net.methanium.veiled.client.ClientRoomSession.token().generation();
+        boolean sameWindow = current.previousLevel == client.level && current.previousObservation == observed
+            && current.previousWorkload == workload && current.previousSceneRevision == revision
+            && current.previousConnectionGeneration == connectionGeneration;
+        if (!sameWindow) {
             observed.recorder().suspend();
             current.previousEligible = false;
             current.previousLevel = client.level;
         }
         current.framesObserved++;
         if (eligible && current.previousEligible) current.eligibleFramesObserved++;
-        var stall = observed.recorder().frame(now, eligible && current.previousEligible);
+        var stall = observed.recorder().frame(now, eligible && current.previousEligible && sameWindow, workload);
         if (stall.isPresent()) {
             var incident = stall.get();
             var context = current.context(current.previousPhase, current.previousScreen,
                 current.previousSprinting, current.previousMoving, true);
             current.enqueue(new DiagnosticReport(UUID.randomUUID(), current.session,
                 System.currentTimeMillis(), now, DiagnosticReport.Kind.FRAME_STALL, null, null,
-                incident.intervalNanos(), incident.baselineNanos(), context, incident.snapshot()), false, observed);
+                incident.intervalNanos(), incident.baselineNanos(), context, incident.snapshot(), null, observed.history().snapshot()), false, observed);
         }
         current.focused = client.getWindow().isFocused();
         current.sprinting = client.player != null && client.player.isSprinting();
@@ -185,14 +270,23 @@ public final class ClientDiagnostics {
         current.previousMoving = current.moving;
         current.previousPhase = current.phase;
         current.previousScreen = current.screen;
+        current.previousWorkload = workload;
+        current.previousSceneRevision = revision;
+        current.previousConnectionGeneration = connectionGeneration;
+        current.previousObservation = observed;
     }
 
     /** Capture unexpected faults at their recovery boundary, keeping existing game behavior. */
     public static void error(DiagnosticFailurePoint point, Throwable failure) {
+        error(point,failure,beginWork());
+    }
+
+    public static void error(DiagnosticFailurePoint point, Throwable failure, WorkToken work) {
         var current = instance;
         if (current == null || point == null || failure == null
+                || work==null || !work.connection.equals(net.methanium.veiled.client.ClientRoomSession.token())
                 || failure instanceof VirtualMachineError || failure instanceof ThreadDeath) return;
-        Observation observed = current.observation;
+        Observation observed = work.observation;
         if (!current.collecting(observed)) return;
         try {
             if (SanitizedFailure.expected(failure)) return;
@@ -200,7 +294,7 @@ public final class ClientDiagnostics {
             if (!current.admitError(point, now)) return;
             var report = new DiagnosticReport(UUID.randomUUID(), current.session, System.currentTimeMillis(),
                 now, DiagnosticReport.Kind.ERROR, point, SanitizedFailure.capture(failure), 0, 0,
-                current.currentContext(), observed.recorder().snapshot());
+                current.currentContext(), observed.recorder().snapshot(), null, observed.history().snapshot());
             var pending = current.enqueue(report, point == DiagnosticFailurePoint.CLIENT_CRASH, observed);
             if (point == DiagnosticFailurePoint.CLIENT_CRASH) {
                 // Fatal path only. Do not delay normal frames or recoverable error handling.
@@ -239,8 +333,11 @@ public final class ClientDiagnostics {
             if (crash) closeResources();
             byte[] bytes = DiagnosticJson.encode(report).getBytes(StandardCharsets.UTF_8);
             Path path = store.write(report, bytes);
-            boolean permitted = report.kind() == DiagnosticReport.Kind.ERROR || report.kind() == DiagnosticReport.Kind.TEST_UPLOAD
-                ? captured.mode().remote() : captured.mode() == ClientDiagnosticsSettings.Mode.DIAGNOSTICS;
+            boolean permitted = switch (report.kind()) {
+                case ERROR, TEST_UPLOAD -> captured.mode().remote();
+                case FRAME_STALL, ANOMALY -> captured.mode() == ClientDiagnosticsSettings.Mode.DIAGNOSTICS;
+                case MANUAL -> false;
+            };
             if (report.kind() != DiagnosticReport.Kind.MANUAL && permitted
                     && !captured.sentryDsn().isEmpty() && collecting(observed)) {
                 if (transport == null || transportAuthorization != token) {
@@ -277,7 +374,7 @@ public final class ClientDiagnostics {
         if (!current.collecting(observed)) return CompletableFuture.completedFuture("Diagnostics are off.");
         var report = new DiagnosticReport(UUID.randomUUID(), current.session, System.currentTimeMillis(),
             System.nanoTime(), DiagnosticReport.Kind.MANUAL, null, null, 0, 0,
-            current.currentContext(), observed.recorder().snapshot());
+            current.currentContext(), observed.recorder().snapshot(), null, observed.history().snapshot());
         return current.enqueue(report, false, observed);
     }
 
@@ -318,19 +415,19 @@ public final class ClientDiagnostics {
             // Publish a mode/permission pair atomically. An observation begun under
             // LOCAL can never inherit a later remote choice while it is being captured.
             previous.token().revoke();
-            var token = new Authorization();
             var requested = previous.settings().withMode(next);
             // Begin the new choice with a fresh timing history. This also keeps a
             // newly authorized report from attaching the preceding local history.
-            var nextRecorder = newRecorder();
-            current.observation = new Observation(token,
-                requested.withMode(next.remote() ? ClientDiagnosticsSettings.Mode.LOCAL : next), nextRecorder);
+            var pending = new Observation(new Authorization(),
+                requested.withMode(next.remote() ? ClientDiagnosticsSettings.Mode.LOCAL : next), newRecorder());
+            current.observation = pending;
             current.previousEligible = false;
             String message;
             try {
                 // This is an explicit settings command, never a frame/error callback.
                 requested.save(current.settingsPath);
-                current.observation = new Observation(token, requested, nextRecorder);
+                pending.token().revoke();
+                current.observation = new Observation(new Authorization(), requested, newRecorder());
                 message = "Diagnostics mode saved: " + next.name().toLowerCase(Locale.ROOT)
                     + (next.remote() ? ". Uploads use sanitized reports; content and raw logs are excluded."
                         : ". Queued uploads are blocked; an upload already started cannot be recalled.");
@@ -391,6 +488,25 @@ public final class ClientDiagnostics {
     private Map<String, String> context(String phase, String screen, boolean sprinting, boolean moving, boolean focused) {
         Map<String, String> values = new HashMap<>(environment);
         values.put("phase", phase); values.put("screen", screen);
+        values.put("workload", previousWorkload.name());
+        var room=net.methanium.veiled.client.ClientRoomState.view();
+        if(room!=null){values.put("room_surface",room.surface().name());values.put("startup_stage",room.stage().name());}
+        var history=observation.history().snapshot();
+        if(!history.isEmpty())values.put("navigation_reason",history.getLast().reason().name());
+        var panorama=net.methanium.veiled.client.panorama.ClientPanoramaPresentation.room();
+        values.put("panorama_state",net.methanium.veiled.client.panorama.ClientPanoramaPresentation.replacing()?"REPLACING":panorama.textures()==null?"FALLBACK":"READY");
+        var operation=net.methanium.veiled.client.hosting.ClientHostedMapProgress.view();
+        if(operation!=null)values.put("map_operation_stage",operation.phase().name());
+        var voice=net.methanium.veiled.voice.ClientVoiceStatusBridge.local();
+        values.put("voice_state",!voice.connected()?"DISCONNECTED":voice.disabled()?"DISABLED":voice.muted()?"MUTED":voice.talking()?"TALKING":"CONNECTED");
+        values.put("voice_activation_mode",net.methanium.veiled.client.voice.SvcClientUiAdapter.activationMode());
+        var host=net.methanium.veiled.client.hosting.PrivateHosting.host();
+        if(host!=null && host.context()!=null) {
+            values.put("launch_mode",host.context().launch().mode().name());
+            var advertisement=host.context().advertisement().get();
+            if(advertisement!=null && host.state()!=net.methanium.veiled.client.hosting.HostController.State.RUNNING)
+                values.put("selection_matches",Boolean.toString(advertisement.selection().equals(host.context().selectedMap())));
+        }
         values.put("sprinting", Boolean.toString(sprinting)); values.put("moving", Boolean.toString(moving));
         values.put("focused", Boolean.toString(focused));
         Runtime runtime = Runtime.getRuntime();

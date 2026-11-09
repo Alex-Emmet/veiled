@@ -12,8 +12,16 @@ final class RoleBookRenderer {
     private static final Identifier TEXTURE = Identifier.fromNamespaceAndPath(
         "veiled", "textures/gui/sprites/ui/spritesheets/role_book.png");
     private final long pageRotationSeed = new Random().nextLong();
+    private long submitted;
+    private int rotationColumns,rotationRows;
+    private int[] pageRotations=new int[0];
 
     void extract(GuiGraphicsExtractor graphics, UiRect book) {
+        long started=net.methanium.veiled.client.diagnostics.ClientDiagnostics.start();submitted=0;
+        try {extractBook(graphics,book);}
+        finally {net.methanium.veiled.client.diagnostics.ClientDiagnostics.finish(net.methanium.veiled.debug.client.DiagnosticStage.BOOK_EXTRACT,started,submitted);}
+    }
+    private void extractBook(GuiGraphicsExtractor graphics, UiRect book) {
         if (book.width() <= PATCH_SIZE * 2 || book.height() <= PATCH_SIZE * 2) return;
 
         int left = book.left();
@@ -71,56 +79,67 @@ final class RoleBookRenderer {
         }
     }
 
-    private static void drawPatch(GuiGraphicsExtractor graphics, RoleBookPatch patch,
+    private void drawPatch(GuiGraphicsExtractor graphics, RoleBookPatch patch,
             int x, int y, boolean flipX, boolean flipY) {
+        drawPatch(graphics,patch,x,y,flipX,flipY,PATCH_SIZE,PATCH_SIZE);
+    }
+    private void drawPatch(GuiGraphicsExtractor graphics, RoleBookPatch patch,
+            int x, int y, boolean flipX, boolean flipY,int width,int height) {
         // Mirror texture coordinates, keeping quad winding unchanged for face culling.
         int u = patch.u() + (flipX ? PATCH_SIZE : 0);
         int v = patch.v() + (flipY ? PATCH_SIZE : 0);
-        int sourceWidth = flipX ? -PATCH_SIZE : PATCH_SIZE;
-        int sourceHeight = flipY ? -PATCH_SIZE : PATCH_SIZE;
+        int sourceWidth = flipX ? -width : width;
+        int sourceHeight = flipY ? -height : height;
         graphics.blit(RenderPipelines.GUI_TEXTURED, TEXTURE, x, y, u, v,
-            PATCH_SIZE, PATCH_SIZE, sourceWidth, sourceHeight, TEXTURE_SIZE, TEXTURE_SIZE, 0xFFFFFFFF);
+            width, height, sourceWidth, sourceHeight, TEXTURE_SIZE, TEXTURE_SIZE, 0xFFFFFFFF);
+        submitted++;
     }
 
-    private static void tileHorizontal(GuiGraphicsExtractor graphics, RoleBookPatch patch,
+    private void tileHorizontal(GuiGraphicsExtractor graphics, RoleBookPatch patch,
             int x, int y, int width, boolean flipY) {
         for (int offset = 0; offset < width; offset += PATCH_SIZE) {
             int visibleWidth = Math.min(PATCH_SIZE, width - offset);
             int tileX = x + offset;
             // Crop partial tiles at native pixel density instead of stretching them.
-            graphics.enableScissor(tileX, y, tileX + visibleWidth, y + PATCH_SIZE);
-            drawPatch(graphics, patch, tileX, y, false, flipY);
-            graphics.disableScissor();
+            drawPatch(graphics, patch, tileX, y, false, flipY,visibleWidth,PATCH_SIZE);
         }
     }
 
-    private static void tileVertical(GuiGraphicsExtractor graphics, RoleBookPatch patch,
+    private void tileVertical(GuiGraphicsExtractor graphics, RoleBookPatch patch,
             int x, int y, int height, boolean flipX) {
         for (int offset = 0; offset < height; offset += PATCH_SIZE) {
             int visibleHeight = Math.min(PATCH_SIZE, height - offset);
             int tileY = y + offset;
-            graphics.enableScissor(x, tileY, x + PATCH_SIZE, tileY + visibleHeight);
-            drawPatch(graphics, patch, x, tileY, flipX, false);
-            graphics.disableScissor();
+            drawPatch(graphics, patch, x, tileY, flipX, false,PATCH_SIZE,visibleHeight);
         }
     }
 
     private void tileArea(GuiGraphicsExtractor graphics, RoleBookPatch patch,
             int left, int top, int right, int bottom) {
-        Random rotations = patch == RoleBookPatch.PAGE ? new Random(pageRotationSeed) : null;
+        int columns=(right-left+PATCH_SIZE-1)/PATCH_SIZE;
+        int rows=(bottom-top+PATCH_SIZE-1)/PATCH_SIZE;
+        if(columns!=rotationColumns || rows!=rotationRows) {
+            rotationColumns=columns;rotationRows=rows;
+            pageRotations=new int[columns*rows];
+            var random=new Random(pageRotationSeed);
+            for(int i=0;i<pageRotations.length;i++)pageRotations[i]=random.nextInt(4);
+        }
+        int tile=0;
         for (int y = top; y < bottom; y += PATCH_SIZE) {
             int visibleHeight = Math.min(PATCH_SIZE, bottom - y);
             for (int x = left; x < right; x += PATCH_SIZE) {
                 int visibleWidth = Math.min(PATCH_SIZE, right - x);
-                graphics.enableScissor(x, y, x + visibleWidth, y + visibleHeight);
-                int rotation = rotations == null ? 0 : rotations.nextInt(4);
+                int rotation = patch==RoleBookPatch.PAGE?pageRotations[tile]:0;
+                tile++;
+                var crop=TileCrop.rotated(PATCH_SIZE,visibleWidth,visibleHeight,rotation);
                 graphics.pose().pushMatrix();
                 graphics.pose().translate(x + PATCH_SIZE / 2f, y + PATCH_SIZE / 2f);
                 graphics.pose().rotate(rotation * (float) (Math.PI / 2));
                 graphics.pose().translate(-PATCH_SIZE / 2f, -PATCH_SIZE / 2f);
-                drawPatch(graphics, patch, 0, 0, false, false);
+                graphics.blit(RenderPipelines.GUI_TEXTURED,TEXTURE,crop.x(),crop.y(),patch.u()+crop.x(),patch.v()+crop.y(),
+                    crop.width(),crop.height(),crop.width(),crop.height(),TEXTURE_SIZE,TEXTURE_SIZE,0xFFFFFFFF);
+                submitted++;
                 graphics.pose().popMatrix();
-                graphics.disableScissor();
             }
         }
     }

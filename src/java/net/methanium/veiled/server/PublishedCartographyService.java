@@ -57,7 +57,7 @@ final class PublishedCartographyService {
             if (sent.next() >= pages || tick < sent.retryAfter()) continue;
             int from = sent.next() * 32;
             var rows = index.entries().subList(Math.min(from, index.entries().size()), Math.min(from + 32, index.entries().size())).stream()
-                .map(e -> new CartographyCatalogueEntry(e.id(), e.mapId(), e.displayName(), e.document(), e.packageAvailable(), e.compatible(),
+                .map(e -> e.capabilities(
                     manager.installedSources() ? manager.hostedMaps.source() != null && e.id().equals("release:" + manager.hostedMaps.source().release().releaseId())
                         : e.packageAvailable() && e.mapId().equals(manager.waitingConfig().mapId()),
                     access.get(id) && e.packageAvailable() && e.compatible() && !manager.installedSources())).toList();
@@ -98,8 +98,14 @@ final class PublishedCartographyService {
                     map.schemaVersion() == MapDefinition.CURRENT_SCHEMA, false, false));
             }
             if (catalogueOrigin != null) try (var catalogue = new PublishedCatalogue(catalogueOrigin)) {
-                for (var release : catalogue.list()) {
-                    if (installed != null && installed.equals(release.selection())) continue;
+                for (var family : catalogue.families()) for(var version:family.releases()) {
+                    var release=version.release();
+                    if (installed != null && installed.equals(release.selection())) {
+                        entries.replaceAll(e -> e.id().equals("release:"+release.releaseId())
+                            ? new CartographyCatalogueEntry(e.id(),e.mapId(),e.displayName(),e.document(),true,e.compatible(),false,false,
+                                family.key(),version.versionLabel(),version.publicationSequence(),version.preferred()):e);
+                        continue;
+                    }
                     if (entries.size() >= 10_000) break;
                     var preview = release.preview();
                     var key = preview == null ? null : new CartographyDocumentKey("catalogue", release.selection().mapId(), release.releaseId(), preview.sha256());
@@ -107,7 +113,7 @@ final class PublishedCartographyService {
                     boolean installedRelease = installed != null && installed.equals(release.selection());
                     boolean compatible = release.compatibility().equals(net.methanium.veiled.hosting.HostCompatibility.current(release.compatibility().requiredStemIds()));
                     entries.add(new CartographyCatalogueEntry("release:" + release.releaseId(), release.selection().mapId(), release.displayName(), key,
-                        installedRelease, compatible, false, false));
+                         installedRelease, compatible, false, false,family.key(),version.versionLabel(),version.publicationSequence(),version.preferred()));
                 }
             } catch (Exception failure) { net.methanium.veiled.Veiled.LOGGER.warn("Configured cartography catalogue could not be refreshed", failure); }
             entries.sort(Comparator.comparing(CartographyCatalogueEntry::displayName, String.CASE_INSENSITIVE_ORDER).thenComparing(CartographyCatalogueEntry::id));

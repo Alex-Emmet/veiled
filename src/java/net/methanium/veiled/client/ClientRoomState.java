@@ -12,6 +12,7 @@ public final class ClientRoomState {
     public static boolean update(RoomView incoming) {
         if (view != null && (!view.roomEpoch().equals(incoming.roomEpoch()) || incoming.roomRevision() <= view.roomRevision())) return false;
         view = incoming;
+        if (pendingReady != null && !pendingReady.token().equals(incoming.readyToken())) pendingReady = null;
         ClientBookReferenceState.authorize(incoming);
         if (!incoming.capabilities().editSetup()) ClientSetupSnapshotState.clear();
         return true;

@@ -67,6 +67,7 @@ class NightDecisionTest {
         assertTrue(session.actions().nightComplete(actor));
         assertTrue(session.actions().nightComplete(target));
         assertTrue(session.actions().allNightDecisionsResolved());
+        session.nightResponses().confirm(actor.id(), session.round(), session.nightResponses().confirmation(actor.id()).revision());
         session.tick(6);
         assertEquals(MatchPhase.NIGHT_RESOLUTION, session.phase());
     }
@@ -173,6 +174,8 @@ class NightDecisionTest {
         assertFalse(session.actions().nightReady(actor.id()));
         session.actions().passNightAbility(actor.id(), ability.instanceId());
         assertEquals(NightDecisionState.PASSED, session.actions().nightDecisionState(actor, ability));
+        assertFalse(session.actions().nightReady(actor.id()));
+        session.nightResponses().confirm(actor.id(), session.round(), session.nightResponses().confirmation(actor.id()).revision());
         assertTrue(session.actions().nightReady(actor.id()));
         session.actions().clearNightDecision(actor.id(), ability.instanceId());
         assertEquals(NightDecisionState.UNRESOLVED, session.actions().nightDecisionState(actor, ability));
@@ -184,6 +187,8 @@ class NightDecisionTest {
         var ability = addAbility("advocate_choose");
         assertFalse(session.actions().nightReady(actor.id()));
         session.actions().select(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id()));
+        assertFalse(session.actions().nightReady(actor.id()));
+        session.nightResponses().confirm(actor.id(), session.round(), session.nightResponses().confirmation(actor.id()).revision());
         assertTrue(session.actions().nightReady(actor.id()));
     }
 
@@ -248,7 +253,7 @@ class NightDecisionTest {
         session.actions().select(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id()));
         assertEquals(0, ability.usesRemaining());
         assertTrue(new net.methanium.veiled.network.PlayerViewService().build(session, actor.id())
-            .abilities().stream().filter(view -> view.instanceId().equals(ability.instanceId())).findFirst().orElseThrow().availableNow());
+            .abilities().stream().filter(view -> view.id().equals(ability.definition().id())).findFirst().orElseThrow().availableNow());
         session.actions().select(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id()));
         assertEquals(0, ability.usesRemaining());
         session.actions().clearNightDecision(actor.id(), ability.instanceId());

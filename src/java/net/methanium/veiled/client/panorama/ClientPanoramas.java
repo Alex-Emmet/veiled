@@ -20,6 +20,7 @@ public final class ClientPanoramas {
     private static final WorldIoExecutor media=new WorldIoExecutor("Veiled-Panorama-Download",4);
     private static final LinkedHashMap<String,PanoramaTextures> textures=new LinkedHashMap<>(4,.75f,true);
     private static Info room;
+    private static Info pendingRoom;
     private static Command command;
     private static UUID upload;
     private static volatile Path captureRoot;
@@ -49,6 +50,7 @@ public final class ClientPanoramas {
     public static MapPanoramaRef roomReference() { return room==null?null:room.reference(); }
     public static PanoramaTextures texture(String digest) { return textures.get(digest); }
     public static void rejectTexture(PanoramaTextures texture){
+        texture.reject();
         failedDigest=texture.digest();if(textures.remove(texture.digest(),texture))texture.release();
     }
     private static void send(net.minecraft.network.protocol.common.custom.CustomPacketPayload packet) {
@@ -169,10 +171,14 @@ public final class ClientPanoramas {
     private static void failCapture(String error){cancel();status=error;}
     private static void finishCapture(){MinecraftPanoramaCapture.cancel();command=null;upload=null;lastUpload=null;var root=captureRoot;captureRoot=null;if(root!=null)encoder.run(() -> FileTreeOps.deleteTree(root));}
     public static void info(Info info) {
-        var view=ClientRoomState.view();if(view==null || !view.roomEpoch().equals(info.epoch()))return;
+        var view=ClientRoomState.view();if(view==null){
+            if(pendingRoom==null || !pendingRoom.epoch().equals(info.epoch()) || info.revision()>=pendingRoom.revision())pendingRoom=info;
+            return;
+        }if(!view.roomEpoch().equals(info.epoch()))return;
         if(room!=null && room.epoch().equals(info.epoch()) && room.revision()>info.revision())return;
         if(!info.equals(room))failedDigest=null;room=info;
     }
+    public static void roomAccepted(){var pending=pendingRoom;pendingRoom=null;if(pending!=null)info(pending);}
     public static void tick() {
         var capturePhase=MinecraftPanoramaCapture.phase();
         if(command!=null && capturePhase!=null)status=switch(capturePhase){
@@ -256,7 +262,11 @@ public final class ClientPanoramas {
             try {
                 if(error!=null){failDownload(d);return;}
                 if(d.cancelled || d!=download || d.generation!=generation)return;
-                ready=new PanoramaTextures(d.digest,stacked);var old=textures.put(d.digest,ready);ready=null;if(old!=null)old.release();
+                long started=net.methanium.veiled.client.diagnostics.ClientDiagnostics.start();
+                try{ready=new PanoramaTextures(d.digest,stacked);}
+                finally{net.methanium.veiled.client.diagnostics.ClientDiagnostics.finish(net.methanium.veiled.debug.client.DiagnosticStage.PANORAMA_UPLOAD,started,1);}
+                if(d.cancelled || d!=download || d.generation!=generation){ready.release();ready=null;return;}
+                var old=textures.put(d.digest,ready);ready=null;if(old!=null)old.release();
                 while(textures.size()>2){var key=textures.keySet().iterator().next();textures.remove(key).release();}
                 download=null;
             }catch(RuntimeException | OutOfMemoryError allocation){
@@ -269,8 +279,8 @@ public final class ClientPanoramas {
     private static void cancelDownload(Download d){d.cancelled=true;if(download==d)download=null;if(d.epoch!=null && d.release==null)send(new Request(d.epoch,d.request,d.digest,0,0,true));
         if(d.transport!=null)try{d.transport.close();}catch(Exception closing){net.methanium.veiled.Veiled.LOGGER.debug("Cancelled panorama transport close failed",closing);}cleanup(d);}
     private static void cleanup(Download d){if(d.root!=null)media.run(() -> FileTreeOps.deleteTree(d.root));}
-    public static void reload(){if(command!=null)cancel();generation++;if(download!=null)cancelDownload(download);textures.values().forEach(PanoramaTextures::release);textures.clear();failedDigest=null;}
-    public static void disconnect(){cancel();room=null;reload();cancelledOperations.clear();}
+    public static void reload(){ClientPanoramaPresentation.reload();net.methanium.veiled.client.diagnostics.RoomDiagnosticScene.changed();if(command!=null)cancel();generation++;if(download!=null)cancelDownload(download);textures.values().forEach(PanoramaTextures::release);textures.clear();failedDigest=null;}
+    public static void disconnect(){cancel();room=null;pendingRoom=null;reload();ClientPanoramaPresentation.disconnect();cancelledOperations.clear();}
     public static void shutdown(){
         Minecraft.getInstance().gameRenderer.gameRenderState().guiRenderState.reset();
         disconnect();CompletableFuture.allOf(encoder.drain(),media.drain()).whenComplete((ignored,failure) -> {

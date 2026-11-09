@@ -17,6 +17,19 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import org.junit.jupiter.api.Test;
 
 class CartographyCodecTest {
+    @Test void familyCatalogueFieldsRoundTripWithoutChangingLegacyLocalEntries() {
+        var buffer=new RegistryFriendlyByteBuf(Unpooled.buffer(),RegistryAccess.EMPTY);
+        try {
+            var family=new net.methanium.veiled.hosting.catalogue.MapFamilyKey(UUID.randomUUID(),"publisher","map");
+            var entries=List.of(new net.methanium.veiled.network.view.CartographyCatalogueEntry("remote","map","Map",null,
+                    true,true,true,false,family,"Release 2",2,true),
+                new net.methanium.veiled.network.view.CartographyCatalogueEntry("local","map","Map",null,true,true,false,false));
+            var catalogue=new PublishedCartographyProtocol.Catalogue(UUID.randomUUID(),4,0,1,entries);
+            PublishedCartographyProtocol.Catalogue.CODEC.encode(buffer,catalogue);
+            assertEquals(catalogue,PublishedCartographyProtocol.Catalogue.CODEC.decode(buffer));
+            assertFalse(buffer.isReadable());
+        } finally {buffer.release();}
+    }
     @Test void recoveryCarriesOperationIdentityAndServerOutcome() {
         var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
         try {

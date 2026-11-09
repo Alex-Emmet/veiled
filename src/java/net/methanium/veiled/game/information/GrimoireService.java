@@ -35,6 +35,7 @@ public final class GrimoireService {
         for (GamePlayer actor : session.playersBySeat()) {
             if (!actor.alive()) continue;
             for (AbilityInstance ability : actor.abilities()) {
+                if (ability.nature() == net.methanium.veiled.game.ability.AbilityNature.APPARENT) continue;
                 var definition = ability.definition();
                 List<GrimoireMark> projections = GrimoireProjections.forAbility(definition.id());
                 if (projections.isEmpty() || definition.actionWindow() != net.methanium.veiled.game.ability.ActionWindow.NIGHT

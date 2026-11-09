@@ -8,7 +8,9 @@ import net.methanium.veiled.hosting.protocol.*;
 import net.methanium.veiled.map.packageio.InstalledPackageRegistry;
 
 public record HostedServerContext(SessionKey session, UUID owner, VeiledStoragePaths storage, SharingMode sharingMode,
-        AdmissionPolicy admissionPolicy, InstalledPackageRegistry.Lease source,java.util.Set<UUID> approvedPlayers) {
+        AdmissionPolicy admissionPolicy, InstalledPackageRegistry.Lease source,java.util.Set<UUID> approvedPlayers,
+        net.methanium.veiled.hosting.HostLaunchRequest launch, UUID expectedCommit, java.io.Closeable profileLease,
+        java.util.concurrent.atomic.AtomicReference<HostedMapAdvertisement> advertisement) {
     public HostedServerContext {
         Objects.requireNonNull(session);
         Objects.requireNonNull(owner);
@@ -16,6 +18,9 @@ public record HostedServerContext(SessionKey session, UUID owner, VeiledStorageP
         Objects.requireNonNull(sharingMode);
         Objects.requireNonNull(admissionPolicy);
         Objects.requireNonNull(source);
+        Objects.requireNonNull(launch);
+        Objects.requireNonNull(profileLease);
+        Objects.requireNonNull(advertisement);
         approvedPlayers=java.util.Set.copyOf(approvedPlayers);
         if (!source.root().equals(storage.installedPackages().resolve(source.selection().archiveSha256()))) {
             throw new IllegalArgumentException("Source lease does not match package storage");

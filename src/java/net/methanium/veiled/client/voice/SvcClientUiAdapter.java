@@ -1,7 +1,5 @@
 package net.methanium.veiled.client.voice;
 
-import de.maxhenkel.voicechat.gui.VoiceChatScreen;
-import de.maxhenkel.voicechat.gui.onboarding.OnboardingManager;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -17,9 +15,43 @@ public final class SvcClientUiAdapter {
         "de.maxhenkel.voicechat.gui.onboarding.SpeakerOnboardingScreen", "de.maxhenkel.voicechat.gui.onboarding.VoiceActivationOnboardingScreen",
         "de.maxhenkel.voicechat.gui.onboarding.FinalOnboardingScreen");
     private SvcClientUiAdapter() {}
+    private static Screen returnTo;
+    private static net.methanium.veiled.client.ClientRoomSession.Token returnOwner;
+    public static boolean supported() {
+        return net.fabricmc.loader.api.FabricLoader.getInstance().getModContainer("voicechat")
+            .map(mod -> mod.getMetadata().getVersion().getFriendlyString().equals("2.6.24+26.3")).orElse(false);
+    }
+    public static boolean canToggleMicrophone() { return supported() && Svc263Controls.canToggleMicrophone(); }
+    public static boolean canToggleVoiceChat() { return supported() && Svc263Controls.canToggleVoiceChat(); }
+    public static void toggleMicrophone() { if (supported()) Svc263Controls.toggleMicrophone(); }
+    public static void toggleVoiceChat() { if (supported()) Svc263Controls.toggleVoiceChat(); }
+    public static boolean shortcut(net.minecraft.client.input.KeyEvent event, Screen parent) {
+        return supported() && !permitted(parent) && Svc263Controls.shortcut(event,parent);
+    }
+    public static boolean matches(net.minecraft.client.input.KeyEvent event,Screen parent){return supported() && !permitted(parent) && Svc263Controls.matches(event);}
+    public static boolean matches(net.minecraft.client.input.MouseButtonEvent event,Screen parent){return supported() && !permitted(parent) && Svc263Controls.matches(event);}
+    public static boolean shortcut(net.minecraft.client.input.MouseButtonEvent event,Screen parent){return supported() && !permitted(parent) && Svc263Controls.shortcut(event,parent);}
+    public static net.minecraft.network.chat.Component talkKey(){return supported()?Svc263Controls.talkKey():net.minecraft.network.chat.Component.translatable("key.keyboard.unknown");}
+    public static String activationMode(){return supported()?Svc263Controls.activationMode():"UNAVAILABLE";}
     public static void open(Screen parent) {
-        if (OnboardingManager.isOnboarding()) OnboardingManager.startOnboarding(parent);
-        else Minecraft.getInstance().gui.setScreen(new VoiceChatScreen());
+        if (!supported()) return;
+        returnTo=parent;
+        returnOwner=net.methanium.veiled.client.ClientRoomSession.token();
+        Pinned.open(parent);
+    }
+    public static Screen returning(Screen previous, Screen requested) {
+        if (returnOwner == null || !returnOwner.equals(net.methanium.veiled.client.ClientRoomSession.token())
+                || !net.methanium.veiled.client.screen.RoomNavigation.required()) { clear(); return requested; }
+        if (requested == null && permitted(previous)) { var parent=returnTo; clear(); return parent; }
+        return requested;
+    }
+    public static void clear() { returnTo=null;returnOwner=null; }
+    private static final class Pinned {
+        static void open(Screen parent) {
+            if (de.maxhenkel.voicechat.gui.onboarding.OnboardingManager.isOnboarding())
+                de.maxhenkel.voicechat.gui.onboarding.OnboardingManager.startOnboarding(parent);
+            else net.methanium.veiled.client.screen.RoomNavigation.openChild(new de.maxhenkel.voicechat.gui.VoiceChatScreen());
+        }
     }
     public static boolean permitted(Screen screen) { return screen != null && SCREENS.contains(screen.getClass().getName()); }
 }

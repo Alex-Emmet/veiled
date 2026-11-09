@@ -18,6 +18,10 @@ import net.methanium.veiled.server.VeiledOperationException;
 
 public final class MapEditorService {
     public record PanoramaContext(UUID session, UUID workspace, long draftRevision, long worldRevision) {}
+    public synchronized boolean ownsPanoramaRevision(UUID actor,UUID session,long revision) {
+        var current=sessions.get(actor);
+        return current!=null && current.sessionId().equals(session) && current.document().draftRevision()==revision;
+    }
     public synchronized PanoramaContext panoramaContext(ServerPlayer actor, UUID attachment, long revision) {
         var current = session(actor);
         current.workspace().requireEditable(); editorWorlds.requireCurrent(actor);
